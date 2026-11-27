@@ -20,7 +20,7 @@ $$
 
 0.8
 
-) σ~0~
+) σ<sub>0</sub>
 
 |  | 1.0 |  |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ $$
 
 2
 
-hσ~0~(t
+hσ<sub>0</sub>(t
 
 0.6
 
@@ -64,13 +64,13 @@ i
 
 0.4
 
-0(∞) σ~0~(0)
+0(∞) σ<sub>0</sub>(0)
 
 0.2
 
 hσ
 
-L = 4 L = 200 L = 4 (M~S~) L = 6 L = 400 L = 6 (M~S~) 0.0 1 2 3 S
+L = 4 L = 200 L = 4 (M<sub>S</sub>) L = 6 L = 400 L = 6 (M<sub>S</sub>) 0.0 1 2 3 S
 
 FIG. 2. (Color online). **Localized dynamics of the matter autocorrelator.**
 

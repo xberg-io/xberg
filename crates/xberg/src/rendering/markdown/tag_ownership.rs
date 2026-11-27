@@ -3,9 +3,11 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Options, format_commonmark};
 use std::ops::Range;
 
-const TAGS: [(&str, &str); 4] = [
+const TAGS: [(&str, &str); 6] = [
     ("<sup>", "<SUP>"),
     ("</sup>", "</SUP>"),
+    ("<sub>", "<SUB>"),
+    ("</sub>", "</SUB>"),
     ("<u>", "<U>"),
     ("</u>", "</U>"),
 ];
@@ -104,5 +106,6 @@ mod tests {
         assert_eq!(ranges(output, b"<SUP>2</SUP> <SUP> <sup>", 2), Some(vec![0..5, 6..12]));
         assert_eq!(ranges(output, b"<SUP>3</SUP> <SUP> <sup>", 2), None);
         assert_eq!(ranges(output, b"<SUP>2</SUP> <SUP> <SUP>", 2), None);
+        assert_eq!(ranges(b"H<sub>2</sub>O", b"H<SUB>2</SUB>O", 2), Some(vec![1..6, 7..13]));
     }
 }

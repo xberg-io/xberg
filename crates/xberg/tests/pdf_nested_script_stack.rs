@@ -106,12 +106,15 @@ fn assert_no_markup(name: &str, fragment: &str) {
 
 #[test]
 fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_arxiv_02305_equation_3() {
-    assert_markup("arxiv-2305.08917v2-p2", "H~⟨xy⟩,f~ <sup>Z</sup>~2~ = t c s");
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H~⟨xy⟩,f~ <sup>Z</sup>~2~<sup>,des</sup> = −2t",
+        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub> = t c s",
     );
-    assert_no_markup("arxiv-2305.08917v2-p2", "~2 ⟨xy⟩,f~");
+    assert_markup(
+        "arxiv-2305.08917v2-p2",
+        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub><sup>,des</sup> = −2t",
+    );
+    assert_no_markup("arxiv-2305.08917v2-p2", "<sub>2 ⟨xy⟩,f</sub>");
 }
 
 #[test]
@@ -129,22 +132,25 @@ fn should_not_take_the_closing_bracket_piece_for_a_superscript_in_openstax_busin
 
 #[test]
 fn should_hold_the_exponent_n_in_the_superscript_of_r_in_plos_1010783() {
-    assert_markup("plos-journal.pcbi.1010783-p4", "2 R~þ~ <sup>n</sup>");
-    assert_no_markup("plos-journal.pcbi.1010783-p4", "\nn~x~ n~y~\n");
+    assert_markup("plos-journal.pcbi.1010783-p4", "2 R<sub>þ</sub> <sup>n</sup>");
+    assert_no_markup("plos-journal.pcbi.1010783-p4", "\nn<sub>x</sub> n<sub>y</sub>\n");
 }
 
 #[test]
 fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base() {
     assert_markup("arxiv-2403.01153v1-p3", "· e<sup>iθ</sup> (2)");
     assert_markup("arxiv-2403.01153v1-p3", "∥H(f, t)∥ · e<sup>jθ</sup>\n");
-    assert_markup("arxiv-2403.01153v1-p3", "= ∥H~s~(f, t)∥ · e<sup>jθs</sup>");
-    assert_markup("arxiv-2403.01153v1-p3", "\\+ ∥H~m~(f, t)∥ · e<sup>jθm</sup> (3)");
+    assert_markup("arxiv-2403.01153v1-p3", "= ∥H<sub>s</sub>(f, t)∥ · e<sup>jθs</sup>");
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "\\+ ∥H<sub>m</sub>(f, t)∥ · e<sup>jθm</sup> (3)",
+    );
     assert_no_markup("arxiv-2403.01153v1-p3", "\njθs\n\n∥H");
 }
 
 #[test]
 fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
-    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ~*m*~ = ∑");
+    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ<sub>*m*</sub> = ∑");
 }
 
 /// The sources set a fraction in each exponent or index: the glyph stream of gutenberg-33283-p84 reads
@@ -162,8 +168,8 @@ fn should_not_flatten_the_fractional_powers_of_gutenberg_33283_p84_and_p161_into
 
 #[test]
 fn should_not_move_a_denominator_into_the_half_cell_index_of_arxiv_00569_p4() {
-    assert_no_markup("arxiv-2405.00569v2-p4", "f~j+2~ 3");
-    assert_no_markup("arxiv-2405.00569v2-p4", "f~j+2~ 1");
+    assert_no_markup("arxiv-2405.00569v2-p4", "f<sub>j+2</sub> 3");
+    assert_no_markup("arxiv-2405.00569v2-p4", "f<sub>j+2</sub> 1");
     assert_one_line("arxiv-2405.00569v2-p4", "(2.5)f");
 }
 
@@ -188,9 +194,9 @@ fn should_read_the_plus_of_r_as_its_own_run_before_the_exponent_and_its_index_in
     }
     assert_markup(
         "plos-journal.pcbi.1010783-p4",
-        "R~þ~ <sup>n</sup>~x~ is the vector of state variables",
+        "R<sub>þ</sub> <sup>n</sup><sub>x</sub> is the vector of state variables",
     );
-    assert_no_markup("plos-journal.pcbi.1010783-p4", "~x þ~");
+    assert_no_markup("plos-journal.pcbi.1010783-p4", "<sub>x þ</sub>");
 }
 
 #[test]
@@ -227,23 +233,23 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
             .0
     };
     let markdown = page(1555);
-    let expression = "γ<sup>j+</sup> ~k~<sup>−</sup>";
+    let expression = "γ<sup>j+</sup> <sub>k</sub><sup>−</sup>";
     assert!(markdown.contains(expression), "page 1555 is missing {expression:?}");
     assert!(!markdown.contains("<sup>− j"), "page 1555 fused distinct script runs");
-    let equation = "θ<sup>+</sup> = u~k~<sup>−</sup>/γ<sup>j+</sup> ~k~<sup>−</sup> ≥ 0,";
+    let equation = "θ<sup>+</sup> = u<sub>k</sub><sup>−</sup>/γ<sup>j+</sup> <sub>k</sub><sup>−</sup> ≥ 0,";
     assert!(
         markdown.lines().any(|line| line == equation),
         "page 1555 split the denominator or inequality from the θ equation"
     );
-    let markers = markdown.matches("<sup>").count()
-        + markdown.matches("<sub>").count()
-        + regex::Regex::new(r"~[^~\n]+~").unwrap().find_iter(markdown).count();
+    let markers = markdown.matches("<sup>").count() + markdown.matches("<sub>").count();
     assert!(markers >= 59, "page 1555 has {markers} script markers");
     let neighbor = page(1524);
-    assert!(neighbor.contains("γ<sup>j</sup> ~K~<sup>+</sup>"));
+    assert!(neighbor.contains("γ<sup>j</sup> <sub>K</sub><sup>+</sup>"));
     assert!(neighbor.contains("j<sup>+</sup> is the index of the incoming basis vector"));
-    assert!(page(1514).contains("A<sup>j</sup> = γ<sup>j+</sup> ~k~<sup>−</sup>A<sup>k</sup> + γ~k~ A<sup>k</sup>,"));
+    assert!(page(1514).contains(
+        "A<sup>j</sup> = γ<sup>j+</sup> <sub>k</sub><sup>−</sup>A<sup>k</sup> + γ<sub>k</sub> A<sup>k</sup>,"
+    ));
     assert!(page(1521).contains("determine which index k for which γ<sup>j+</sup>"));
     assert!(page(1522).trim_start().starts_with("1522\n\nSince "));
-    assert!(page(1523).contains("The entry γ<sup>j+</sup> ~k~<sup>−</sup> is called the pivot element."));
+    assert!(page(1523).contains("The entry γ<sup>j+</sup> <sub>k</sub><sup>−</sup> is called the pivot element."));
 }
