@@ -217,7 +217,8 @@ impl<'a> PinTables<'a> {
     /// Move a file in `output_dir` that is not the pinned `model` pack of `lang` out of the way
     /// (to `<lang>.traineddata.unverified`, or a unique name beside it when an earlier file holds
     /// that one), so the pinned pack can be published there without replacing anything. A
-    /// language with no pin is left alone.
+    /// language with no pin is left alone, and a pinned pack another process published just
+    /// before the move is put back ([`SetAside::Untouched`]).
     ///
     /// For the directories xberg vouches for: a wrong file there would otherwise keep being
     /// served as the pinned pack. A directory that cannot be written (permissions, a read-only
@@ -242,9 +243,15 @@ impl<'a> PinTables<'a> {
         if self.pin(lang, model).is_none() || self.classify(lang, &path).is(model) {
             return Ok(SetAside::Untouched);
         }
-        let aside = unused_unverified_path(output_dir, lang);
-        match rename_aside(&path, &aside) {
-            Ok(()) => {}
+        let moved = reserve_unverified_path(output_dir, lang).and_then(|aside| match rename_aside(&path, &aside) {
+            Ok(()) => Ok(aside),
+            Err(error) => {
+                let _ = std::fs::remove_file(&aside);
+                Err(error)
+            }
+        });
+        let aside = match moved {
+            Ok(aside) => aside,
             // ~keep Another process moved it first.
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SetAside::Untouched),
             Err(error)
@@ -257,6 +264,12 @@ impl<'a> PinTables<'a> {
                 return Ok(SetAside::Blocked);
             }
             Err(error) => return Err(error),
+        };
+        // ~keep MOVING does not reach other processes: one may have moved the wrong file and
+        // published the pack between the classification above and the rename.
+        if self.classify(lang, &aside).is(model) {
+            put_back(&aside, &path);
+            return Ok(SetAside::Untouched);
         }
         tracing::warn!(
             path = %path.display(),
@@ -304,17 +317,41 @@ fn rename_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// `<lang>.traineddata.unverified` in `output_dir`, or, when an earlier set-aside file holds that
-/// name, one made unique by the time and process.
-fn unused_unverified_path(output_dir: &Path, lang: &str) -> PathBuf {
-    let plain = output_dir.join(format!("{lang}.traineddata.unverified"));
-    if matches!(std::fs::symlink_metadata(&plain), Err(error) if error.kind() == ErrorKind::NotFound) {
-        return plain;
+/// Create an empty `<lang>.traineddata.unverified` in `output_dir`, or, when an earlier set-aside
+/// file holds that name, one made unique by the time and process, and return its path. The name
+/// is created rather than only checked, so two processes setting files aside never pick the same
+/// one and the second never replaces the first one's file.
+fn reserve_unverified_path(output_dir: &Path, lang: &str) -> std::io::Result<PathBuf> {
+    let reserve = |path: PathBuf| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map(|_| path)
+    };
+    match reserve(output_dir.join(format!("{lang}.traineddata.unverified"))) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos());
+            reserve(output_dir.join(format!("{lang}.traineddata.unverified.{nanos}.{}", std::process::id())))
+        }
+        reserved => reserved,
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    output_dir.join(format!("{lang}.traineddata.unverified.{nanos}.{}", std::process::id()))
+}
+
+/// Return the pinned pack wrongly moved to `aside` to `path` without replacing a file published
+/// there since, then drop the copy at `aside`. When it cannot be put back it stays at `aside`, and
+/// the caller publishes the pack again.
+fn put_back(aside: &Path, path: &Path) {
+    let restored = match std::fs::hard_link(aside, path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => true,
+        Err(_) => std::fs::read(aside).is_ok_and(|bytes| publish(&bytes, path).is_ok()),
+    };
+    if restored {
+        let _ = std::fs::remove_file(aside);
+    }
 }
 
 /// Warn, once per file in this process, that a wrong file in a verified directory stays because
@@ -1364,6 +1401,40 @@ mod tests {
             [b"".to_vec(), b"fast".to_vec()],
             "the earlier set-aside file is kept, not overwritten"
         );
+    }
+
+    #[test]
+    fn each_set_aside_name_is_reserved_so_no_mover_replaces_another() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let first = super::reserve_unverified_path(directory.path(), "eng").unwrap();
+        let second = super::reserve_unverified_path(directory.path(), "eng").unwrap();
+
+        assert_eq!(first, directory.path().join("eng.traineddata.unverified"));
+        assert_ne!(
+            first, second,
+            "a name checked free but not yet used is not handed out twice"
+        );
+        assert!(first.is_file() && second.is_file());
+    }
+
+    #[test]
+    fn a_pinned_pack_moved_aside_by_a_race_is_put_back_without_replacing_a_newer_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (pack, aside) = (
+            directory.path().join("eng.traineddata"),
+            directory.path().join("eng.traineddata.unverified"),
+        );
+
+        std::fs::write(&aside, b"best!").unwrap();
+        super::put_back(&aside, &pack);
+        assert_eq!(std::fs::read(&pack).unwrap(), b"best!");
+        assert!(!aside.exists(), "the copy set aside is dropped once the pack is back");
+
+        std::fs::write(&aside, b"older").unwrap();
+        super::put_back(&aside, &pack);
+        assert_eq!(std::fs::read(&pack).unwrap(), b"best!", "a pack published since stays");
+        assert!(!aside.exists());
     }
 
     #[test]
