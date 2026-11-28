@@ -1535,10 +1535,24 @@ impl XYCutStrategy {
         // The column extents come from the column spans below the title, span by span: rows set a
         // tight gutter apart join into lines as wide as the region, and a span of the left column
         // that runs on into the right one (a full-width footer or rule line) is no column edge.
+        // The right column starts where its lines do, at a line's first span or after a seam-wide
+        // gap: the prose cut splits at the midpoint of the line starts, so the later piece of a
+        // left-column line can fall on its right. ~keep
         let in_row = span_mask(all_spans.len(), &row);
+        let mut starts_line = vec![false; all_spans.len()];
+        for line in &lines {
+            let mut order = line.clone();
+            order.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+            let mut run_right = f32::MIN;
+            for &i in &order {
+                let span = &all_spans[i];
+                starts_line[i] = span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size;
+                run_right = run_right.max(span.bbox.right());
+            }
+        }
         let right_start = right
             .iter()
-            .filter(|&&i| !in_row[i])
+            .filter(|&&i| !in_row[i] && starts_line[i])
             .map(|&i| all_spans[i].bbox.left())
             .fold(f32::MAX, f32::min);
         let left_end = left
@@ -7575,6 +7589,22 @@ mod tests {
 
         let order = flattened_partition(&XYCutStrategy::new(), &spans);
         assert_eq!(&order[..2], [0, left[0]]);
+    }
+
+    /// A left-column line set as two spans, whose second piece starts past the prose cut, does not
+    /// pull the right column's start left of the merged title: the title is still read first.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_first_over_split_left_column_lines_gh3489() {
+        let mut spans = vec![make_span_text(200.0, 700.0, 330.0, 30.0, &text_of(60, 'T'), 14.0)];
+        for row in 0..8 {
+            let y = 690.0 - 11.0 * row as f32;
+            spans.push(make_span_text(54.0, y, 136.0, 8.4, &text_of(30, 'l'), 8.5));
+            spans.push(make_span_text(195.0, y, 95.0, 8.4, &text_of(21, 'm'), 8.5));
+            spans.push(make_span_text(322.0, y, 236.0, 8.4, &text_of(51, 'r'), 8.5));
+        }
+
+        let order = flattened_partition(&XYCutStrategy::new(), &spans);
+        assert_eq!(order[0], 0);
     }
 
     /// Four authors of three aligned lines each, between a crossing title and a crossing abstract,
