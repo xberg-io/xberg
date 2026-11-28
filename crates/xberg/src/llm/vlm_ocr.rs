@@ -243,7 +243,7 @@ pub(crate) fn build_vlm_result(
 ) -> crate::Result<crate::ExtractedDocument> {
     let formulas = extract_formulas(&text);
     let mut ocr_internal_document = structure
-        .then(|| super::vlm_markdown::markdown_ocr_document(&text, limits))
+        .then(|| crate::extraction::ocr_markdown::markdown_ocr_document(&text, limits))
         .transpose()?
         .flatten();
     // A response is one page, so every table it parsed sits on page 1. ~keep

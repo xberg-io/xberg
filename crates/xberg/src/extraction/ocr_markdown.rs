@@ -1,4 +1,5 @@
-//! Document structure for VLM OCR output that is already Markdown.
+//! Document structure for OCR output that is already Markdown: the VLM backend's response and
+//! the candle backends' (GLM-OCR, PaddleOCR-VL, DeepSeek-OCR) output.
 //!
 //! Modern OCR VLMs answer in Markdown, with HTML `<table>` for merged cells. Handing that text to
 //! the renderers as plain paragraphs escapes it (`\#`, `\<table\>`) and joins its lines, so the
@@ -59,7 +60,7 @@ enum Segment<'a> {
 /// page keeps the unstructured route it always took, and when a segment fails to parse. Fails
 /// with a security error when a table, or the tables of the whole page together, exceed
 /// `max_table_cells`.
-pub(super) fn markdown_ocr_document(
+pub(crate) fn markdown_ocr_document(
     text: &str,
     limits: Option<&SecurityLimits>,
 ) -> crate::Result<Option<InternalDocument>> {

@@ -1,6 +1,8 @@
 #[cfg(any(feature = "pdf", feature = "office", feature = "ocr"))]
 pub mod blank_detection;
 pub mod derive;
+// The Markdown parse the VLM and candle OCR backends share; gated on the backends that call it, as
+// `candle_ocr::ocr_result` is, so a build with none of them has no dead code. ~keep
 /// Deterministic node/edge recovery from vector diagrams. The SVG front end
 /// needs `svg` for the geometry and `xml` for the source-text pass that
 /// recovers labels; the PDF front end needs `pdf`; the flat ODF drawing front
@@ -25,6 +27,16 @@ pub(crate) mod grid_flatten;
 ))]
 pub(crate) mod image_decode;
 pub mod image_kind;
+#[cfg(any(
+    all(feature = "liter-llm", not(target_arch = "wasm32")),
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
+pub(crate) mod ocr_markdown;
 pub mod plan_geometry;
 pub mod structured;
 pub mod transform;
