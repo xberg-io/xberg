@@ -268,7 +268,7 @@ impl<'a> PinTables<'a> {
         // ~keep MOVING does not reach other processes: one may have moved the wrong file and
         // published the pack between the classification above and the rename.
         if self.classify(lang, &aside).is(model) {
-            put_back(&aside, &path);
+            put_back(&aside, &path, |landed| self.classify(lang, landed).is(model));
             return Ok(SetAside::Untouched);
         }
         tracing::warn!(
@@ -341,13 +341,17 @@ fn reserve_unverified_path(output_dir: &Path, lang: &str) -> std::io::Result<Pat
 }
 
 /// Return the pinned pack wrongly moved to `aside` to `path` without replacing a file published
-/// there since, then drop the copy at `aside`. When it cannot be put back it stays at `aside`, and
-/// the caller publishes the pack again.
-fn put_back(aside: &Path, path: &Path) {
+/// there since, then drop the copy at `aside`. The copy is kept when it cannot be put back, or
+/// when the file found at `path` instead is not the pack (`is_pinned`), so the pack is never lost.
+fn put_back(aside: &Path, path: &Path, is_pinned: impl Fn(&Path) -> bool) {
     let restored = match std::fs::hard_link(aside, path) {
         Ok(()) => true,
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => true,
-        Err(_) => std::fs::read(aside).is_ok_and(|bytes| publish(&bytes, path).is_ok()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => is_pinned(path),
+        Err(_) => match std::fs::read(aside).map(|bytes| publish(&bytes, path)) {
+            Ok(Ok(true)) => true,
+            Ok(Ok(false)) => is_pinned(path),
+            _ => false,
+        },
     };
     if restored {
         let _ = std::fs::remove_file(aside);
@@ -1431,15 +1435,28 @@ mod tests {
             directory.path().join("eng.traineddata.unverified"),
         );
 
+        let is_pinned = |path: &std::path::Path| std::fs::read(path).is_ok_and(|bytes| bytes == b"best!");
+
         std::fs::write(&aside, b"best!").unwrap();
-        super::put_back(&aside, &pack);
+        super::put_back(&aside, &pack, is_pinned);
         assert_eq!(std::fs::read(&pack).unwrap(), b"best!");
         assert!(!aside.exists(), "the copy set aside is dropped once the pack is back");
 
         std::fs::write(&aside, b"older").unwrap();
-        super::put_back(&aside, &pack);
+        super::put_back(&aside, &pack, is_pinned);
         assert_eq!(std::fs::read(&pack).unwrap(), b"best!", "a pack published since stays");
         assert!(!aside.exists());
+
+        std::fs::remove_file(&pack).unwrap();
+        std::fs::write(&pack, b"wrong").unwrap();
+        std::fs::write(&aside, b"best!").unwrap();
+        super::put_back(&aside, &pack, is_pinned);
+        assert_eq!(std::fs::read(&pack).unwrap(), b"wrong");
+        assert_eq!(
+            std::fs::read(&aside).unwrap(),
+            b"best!",
+            "the pack is kept when a wrong file landed in its place"
+        );
     }
 
     #[test]
