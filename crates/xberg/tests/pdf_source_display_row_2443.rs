@@ -13,6 +13,14 @@ const ROW: &str = "w0 = 2b7e1516 w1 = 28aed2a6 w2 = abf71588 w3 = 09cf4f3c";
 const MARKDOWN_ROW: &str =
     "w<sub>0</sub> = 2b7e1516 w<sub>1</sub> = 28aed2a6 w<sub>2</sub> = abf71588 w<sub>3</sub> = 09cf4f3c";
 
+/// The flattened key-expansion table header after the row: every label reads as words,
+/// `(dec)`, `RotWord()`, `SubWord()` and `with Rcon` included, and its leading
+/// `w[i] = i` is inline math.
+const HEADER_ROW: &str = concat!(
+    "$w[i] = i$ (dec) temp After ROTWORD() After SUBWORD() ",
+    "Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]"
+);
+
 fn extract_source(page: u8, sha: &str) -> ExtractedDocument {
     let path = helpers::get_test_file_path(&format!("pdf/regression_pages/nist-fips-197-upd1-p{page}.pdf"));
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required source {}: {error}", path.display()));
@@ -103,8 +111,7 @@ fn source_display_assignments_are_a_separate_paragraph_with_four_scripts() {
     assert!(matches!(&nodes[index - 1].content, NodeContent::Paragraph { text } if text == PROSE));
     assert!(matches!(&nodes[index - 2].content, NodeContent::Heading { text, .. }
         if text == "This section contains the key expansion of the following key:"));
-    assert!(matches!(&nodes[index + 1].content, NodeContent::Paragraph { text }
-        if text == "w[i] = i After After After XOR temp Rcon[i/Nk] w[i−Nk] temp⊕"));
+    assert!(matches!(&nodes[index + 1].content, NodeContent::Paragraph { text } if text == HEADER_ROW));
     let bbox = node.bbox.expect("display row geometry");
     assert!(bbox.y0 < 519.062 && bbox.y1 > 519.062 && bbox.y1 < 545.435);
     assert_eq!(result.content.lines().filter(|line| *line == MARKDOWN_ROW).count(), 1);

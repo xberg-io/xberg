@@ -8,9 +8,7 @@ This appendix shows the development of the key schedule for each key size. Note 
 
 Key = 2b 7e 15 16 28 ae d2 a6 ab f7 15 88 09 cf 4f 3c for Nk = 4, which results in
 
-$$
-w_{0} = 2b7e1516 w_{1} = 28aed2a6 w_{2} = abf71588 w_{3} = 09cf4f3c
-$$
+w<sub>0</sub> = 2b7e1516 w<sub>1</sub> = 28aed2a6 w<sub>2</sub> = abf71588 w<sub>3</sub> = 09cf4f3c
 
 $w&#91;i&#93; = i$ (dec) temp After ROTWORD() After SUBWORD() Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]
 
