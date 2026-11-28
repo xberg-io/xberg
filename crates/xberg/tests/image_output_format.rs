@@ -553,6 +553,10 @@ fn unsupported_source_format_warns_and_preserves() {
 /// HEIF output: extract a PDF with embedded JPEG, force `output_format = Heif`,
 /// and verify that every returned image has `format == "heif"`.
 ///
+/// Decode-only libheif builds (the Linux CI and release artifacts keep the GPL x265
+/// encoder out) must instead keep each source image and say why. Set
+/// `XBERG_TEST_HEIC_ENCODER=1` on an encoder-enabled build to require the HEIF path. ~keep
+///
 /// Requires the `heic` Cargo feature. Skipped automatically when not compiled in.
 #[cfg(all(feature = "heic", feature = "pdf"))]
 #[test]
@@ -564,6 +568,14 @@ fn heif_output() {
         return;
     }
     let path = get_test_file_path(fixture);
+
+    let hevc_encoder = xberg_libheif::LibHeif::new()
+        .encoder_for_format(xberg_libheif::CompressionFormat::Hevc)
+        .is_ok();
+    assert!(
+        hevc_encoder || std::env::var_os("XBERG_TEST_HEIC_ENCODER").is_none(),
+        "XBERG_TEST_HEIC_ENCODER requires a libheif build with an HEVC encoder"
+    );
 
     let config = config_with_output_format(ImageOutputFormat::Heif { quality: 80 });
     let result = extract_uri_document_blocking(&path, None, &config).expect("HEIF extraction must succeed");
@@ -577,6 +589,33 @@ fn heif_output() {
         !images.is_empty(),
         "embedded_images_tables.pdf must yield at least one image after HEIF re-encode"
     );
+
+    if !hevc_encoder {
+        let unavailable = result
+            .processing_warnings
+            .iter()
+            .filter(|w| w.source.as_ref() == "image_encoder" && w.message.contains("encoder for heif is unavailable"))
+            .count();
+        assert!(
+            unavailable > 0,
+            "a decode-only libheif must report the unavailable HEIF encoder; warnings: {:?}",
+            result.processing_warnings
+        );
+        for img in images {
+            assert_ne!(
+                img.format.as_ref(),
+                "heif",
+                "image at index {} cannot be HEIF without an encoder",
+                img.image_index
+            );
+            assert!(
+                !img.data.is_empty(),
+                "image at index {} keeps its source bytes",
+                img.image_index
+            );
+        }
+        return;
+    }
 
     for img in images {
         assert_eq!(
