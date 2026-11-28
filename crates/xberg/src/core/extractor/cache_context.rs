@@ -528,7 +528,7 @@ struct ModelSelection {
 /// neither. The MIME types are those the extractors register, aliases included. Office formats
 /// extract their embedded objects only while `max_archive_depth` allows another level.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
+pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     #[allow(unused_imports)]
     use crate::plugins::DocumentExtractor;
 

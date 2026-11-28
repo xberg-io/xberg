@@ -447,6 +447,35 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
     assert!(model_request(&opted_out, Some("image/jpeg")).is_none());
 }
 
+#[test]
+fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
+    let config = ExtractionConfig::default();
+    let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    for (mime, registered) in [
+        ("application/zip", cfg!(feature = "archives")),
+        ("Application/ZIP; charset=binary", cfg!(feature = "archives")),
+        ("application/x-7z-compressed", cfg!(feature = "archives")),
+        ("message/rfc822", cfg!(feature = "email")),
+        ("application/vnd.ms-outlook", cfg!(feature = "email")),
+        (docx, cfg!(feature = "office")),
+    ] {
+        assert_eq!(model_request(&config, Some(mime)).is_some(), registered, "{mime}");
+    }
+    let flat = ExtractionConfig {
+        max_archive_depth: 0,
+        ..Default::default()
+    };
+    assert!(
+        model_request(&flat, Some(docx)).is_none(),
+        "an Office file with no depth left extracts no children"
+    );
+    let disabled = ExtractionConfig {
+        disable_ocr: true,
+        ..Default::default()
+    };
+    assert!(model_request(&disabled, Some("application/zip")).is_none());
+}
+
 fn model_set(cache: &std::path::Path) -> crate::paddle_ocr::RequiredModelSet {
     let base = crate::paddle_ocr::PaddleOcrConfig {
         cache_dir: Some(cache.to_path_buf()),
