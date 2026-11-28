@@ -217,7 +217,12 @@ merges `file_type: "wp"` (3 fixtures) and `file_type: "wpd"` (4 fixtures).
 A benchmarked framework must not grade itself, so ground truth for a format it competes in comes from a reader
 that is not one: `scripts/office_gt.py` walks docx (`python-docx`), pptx (`python-pptx`), xlsx (`openpyxl`),
 odt/ods/odp (`odfpy`), epub (`epub_spine`: the OPF spine, each document walked as HTML) and html
-(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. Its readers
+(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. The text and
+legacy formats follow the same rules: csv/tsv (`csv_module`), rtf (`rtf_tokenizer`, an own RTF tokenizer), xls
+(`xlrd`), ipynb (`nbformat_json`), markdown (`markdown_it`), rst (`docutils`), opml, DocBook, JATS and FictionBook
+(`opml_xml`, `docbook_xml`, `jats_xml`, `fb2_xml`), org (`org_parser`), LaTeX (`pylatexenc`) and Word 97-2003
+(`olefile_piece_table`). Typst has no independent reader: no permissive Python parser exists and the Typst
+compiler rejects most fixtures, so those keep their current ground truth. Its readers
 live in the `bench-gt` dependency group (`mise run benchmark:validate:office-gt` runs their tests).
 
 What the ground truth keeps is what a reader of the document sees:
