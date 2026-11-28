@@ -62,6 +62,8 @@ use unicode_normalization::UnicodeNormalization;
 pub mod assignment;
 pub mod formula;
 pub mod geometry;
+#[cfg(test)]
+mod goldens;
 pub mod html_tables;
 pub mod html_tree;
 pub mod ignorable;
