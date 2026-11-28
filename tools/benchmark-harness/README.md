@@ -474,8 +474,9 @@ when its declared format table (`get_supported_formats` in `src/adapters/externa
 extension and its OCR-language policy accepts `metadata.ocr_language`; anything else is filtered
 before execution, absent from the framework's eligible count in `provenance.json`, listed under the
 aggregate's `format_support.unsupported`, and left out of the shared-corpus quality ranking. A
-routed fixture that fails or returns nothing is a framework failure and counts as 0. The declared
-table therefore lists only formats a framework turns into text: MarkItDown declares no image
+routed fixture that fails or returns nothing is an accountable framework failure, and a format
+bucket with no successes ranks at 0. The declared table therefore lists only formats a framework
+turns into text: MarkItDown declares no image
 formats because its image converter returns EXIF metadata and LLM captions, never OCR text.
 `expected_frameworks` in a fixture descriptor is documentation; routing never reads it.
 
