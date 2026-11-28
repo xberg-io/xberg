@@ -77,7 +77,10 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
         .count();
     // A last line that lies within the extent of the row below it is a spanning header
     // ("Fiscal Year 2024" over its columns), part of the table, not a title.
-    while title_rows > 0 && lies_within(&rows[title_rows - 1], &rows[title_rows]) {
+    while title_rows > 0
+        && (lies_within(&rows[title_rows - 1], &rows[title_rows])
+            || sits_over_cells(&rows[title_rows - 1], &rows[title_rows]))
+    {
         title_rows -= 1;
     }
     if title_rows == 0 || rows.len() - title_rows < MIN_TABLE_ROWS {
@@ -92,9 +95,6 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
             .iter()
             .any(|row| row.iter().filter(|word| super::is_numeric_word(&word.text)).count() >= 2)
     {
-        return None;
-    }
-    if titles.last().is_some_and(|line| sits_over_cells(line, &table[0])) {
         return None;
     }
     let (left, right) = extent(table.iter().flatten().copied())?;
@@ -356,5 +356,28 @@ mod tests {
             words.push(word("986", 215, top, 20));
         }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
+    }
+
+    #[test]
+    fn a_title_above_close_set_header_labels_leaves_the_table_region() {
+        let mut words = vec![
+            word("Annual", 111, 89, 35),
+            word("Financial", 150, 89, 55),
+            word("Results", 210, 89, 30),
+            word("Summary", 244, 89, 40),
+            word("Year", 111, 158, 30),
+            word("Revenue", 147, 158, 50),
+            word("Expenses", 203, 158, 45),
+        ];
+        for index in 0..4_u32 {
+            let top = 190 + 19 * index;
+            words.push(word("2021", 111, top, 30));
+            words.push(word("1,204", 175, top, 40));
+            words.push(word("986", 245, top, 20));
+        }
+        let rest = without_leading_titles(&words, 792.0, false).expect("the title is found");
+        let texts: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
+        assert!(!texts.contains(&"Annual") && !texts.contains(&"Summary"), "{texts:?}");
+        assert!(texts.contains(&"Year") && texts.contains(&"Expenses"), "{texts:?}");
     }
 }

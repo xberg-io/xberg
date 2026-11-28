@@ -489,7 +489,7 @@ fn classify(text: &str, font_name: &str) -> Class {
 
 /// Text-font content that reads as math: no word except an operator name.
 fn is_neutral(text: &str) -> bool {
-    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×±∓≤≥…⋯⟨⟩∗";
+    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
     let allowed = |c: char| {
         c.is_ascii_digit()
             || c.is_whitespace()

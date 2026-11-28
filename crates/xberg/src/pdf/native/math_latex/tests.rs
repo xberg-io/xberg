@@ -676,3 +676,35 @@ fn should_not_take_a_script_as_the_argument_of_a_tall_radical() {
     let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
     assert_eq!(texts(&rewritten), ["$$y=\\sqrt{\\frac{ta}{b}}$$"]);
 }
+
+/// The same exercise with a `÷` in the text font.
+#[test]
+fn should_take_a_text_font_division_between_two_fraction_rows_as_the_axis() {
+    let cmr8 = "GFCZPI+CMR8";
+    let cmr12 = "FQBHCU+CMR12";
+    let mmi = "PDPVDU+CMMI12";
+    let spans = vec![
+        span("a", mmi, 11.96, 210.34, 6.14, 416.54),
+        span("2", cmr8, 7.97, 216.49, 4.23, 420.1),
+        span("\u{2212}", MSY12, 11.96, 223.88, 9.30, 416.54),
+        span(" 100", cmr12, 11.96, 233.18, 20.21, 416.54),
+        span("10.", "XULGOR+CMBX12", 11.96, 184.16, 17.19, 408.45),
+        span("a", mmi, 11.96, 273.32, 6.14, 416.54),
+        span(" \u{2212}", MSY12, 11.96, 279.47, 11.95, 416.54),
+        span(" 3", cmr12, 11.96, 291.42, 8.51, 416.54),
+        span("\u{f7}", cmr12, 11.96, 257.24, 9.30, 408.45),
+        span(".", cmr12, 11.96, 304.05, 3.25, 408.45),
+        span("a", mmi, 11.96, 216.20, 6.14, 400.25),
+        span("2", cmr8, 7.97, 222.34, 4.23, 403.8),
+        span("\u{2212}", MSY12, 11.96, 229.73, 9.30, 400.25),
+        span(" 9", cmr12, 11.96, 239.03, 8.51, 400.25),
+        span("a", mmi, 11.96, 270.39, 6.14, 400.25),
+        span(" \u{2212}", MSY12, 11.96, 276.54, 11.95, 400.25),
+        span(" 10", cmr12, 11.96, 288.49, 14.36, 400.25),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
+    );
+}
