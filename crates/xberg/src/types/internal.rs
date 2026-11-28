@@ -39,6 +39,8 @@ pub use element_id::InternalElementId;
 pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
 pub(crate) const MARKDOWN_PLAIN_TEXT_ATTRIBUTE: &str = "xberg:internal:markdown-plain-text";
 pub(crate) const MARKDOWN_ROW_LINES_ATTRIBUTE: &str = "xberg:internal:markdown-row-lines";
+/// Marks a paragraph whose line breaks Markdown output keeps as soft breaks; a blank line ends the paragraph.
+pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown-line-breaks";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
 
@@ -897,6 +899,7 @@ impl InternalElement {
 fn is_internal_only_attribute(key: &str) -> bool {
     key == MARKDOWN_PLAIN_TEXT_ATTRIBUTE
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
+        || key == MARKDOWN_LINE_BREAKS_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE
