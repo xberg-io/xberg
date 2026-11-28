@@ -1202,6 +1202,7 @@ impl PdfDocument {
     ) -> Result<RawPageSpans> {
         let filtered = !excluded_layers.is_empty() || !excluded_inks.is_empty();
         let read = if filtered {
+            self.note_page_pass(PagePassEvent::UncachedRead);
             // Captured only so that a later ordering can repeat them; the pushes and charges
             // still reach the document now. ~keep
             let ((page, warnings), recovered) =
