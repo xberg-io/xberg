@@ -691,6 +691,56 @@ async fn cancellation_during_the_read_discards_the_candidate() {
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
 }
 
+/// Records the target of every span and of every event carrying a `consulted` field.
+#[derive(Clone, Default)]
+struct TargetCapture {
+    spans: Arc<std::sync::Mutex<Vec<(&'static str, &'static str)>>>,
+    consulted_events: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for TargetCapture {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let metadata = attrs.metadata();
+        self.spans.lock().unwrap().push((metadata.name(), metadata.target()));
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let metadata = event.metadata();
+        if metadata.fields().field("consulted").is_some() {
+            self.consulted_events.lock().unwrap().push(metadata.target());
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_fallback_span_and_skip_event_use_the_ocr_target() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let capture = TargetCapture::default();
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+
+    let (primary, candidate) = receipt();
+    let (_, adopted, _) = run(Some(MockPaddle::new("paddle-ocr", Some(candidate))), primary, true).await;
+    assert!(adopted);
+    let (_, adopted, _) = run(Some(MockPaddle::new("paddle-ocr", None)), tesseract_read(3, 3), true).await;
+    assert!(!adopted);
+
+    let fallback_targets: Vec<_> = capture
+        .spans
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| *name == "xberg::ocr::paddle_fallback")
+        .map(|(_, target)| *target)
+        .collect();
+    assert_eq!(fallback_targets, vec!["xberg::ocr"]);
+    assert_eq!(*capture.consulted_events.lock().unwrap(), vec!["xberg::ocr"]);
+}
+
 fn stamps(size: u64) -> Option<FileStamps> {
     Some(vec![(PathBuf::from("rec.onnx"), size, None)])
 }
