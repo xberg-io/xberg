@@ -3296,7 +3296,7 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
-        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(&content, config, layout_pages).await;
+        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
         let (blocking_content, borrowed_content) = content.into_parts();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
