@@ -38,6 +38,20 @@ pub(super) struct RawSpanKey {
     pub(super) script_geometry: ScriptGeometry,
 }
 
+/// One interpretation of a page's content stream: the page, the extraction options, and how the
+/// read is reported (`caller` names it in the trace span).
+struct PageInterpretation {
+    page_index: usize,
+    config: crate::extractors::TextExtractionConfig,
+    excluded_layers: HashSet<String>,
+    excluded_inks: HashSet<String>,
+    script_geometry: ScriptGeometry,
+    skip_nonpainting_text: bool,
+    capture_cmsy: bool,
+    pair_geometries: bool,
+    caller: &'static str,
+}
+
 /// What one content interpretation produced, including its effects on the
 /// document, so a cached copy can reproduce them exactly. The page-pass cache,
 /// the paired preserved entry and a [`RawPageSpans`] share the parts they only read.
@@ -542,17 +556,17 @@ impl PdfDocument {
         let ((page, warnings), recovered) =
             crate::extractors::recovery_tally::capture_recoveries(self.recovery_counts(), || {
                 crate::extractors::warnings::capture_pushes(&self.warning_sink, || {
-                    self.interpret_page_spans(
+                    self.interpret_page_spans(PageInterpretation {
                         page_index,
-                        crate::extractors::TextExtractionConfig::default(),
-                        HashSet::new(),
-                        HashSet::new(),
+                        config: crate::extractors::TextExtractionConfig::default(),
+                        excluded_layers: HashSet::new(),
+                        excluded_inks: HashSet::new(),
                         script_geometry,
-                        false,
-                        capture,
+                        skip_nonpainting_text: false,
+                        capture_cmsy: capture,
                         pair_geometries,
-                        "page_pass",
-                    )
+                        caller: "page_pass",
+                    })
                 })
             });
         let mut page = page?;
@@ -772,17 +786,17 @@ impl PdfDocument {
         skip_nonpainting_text: bool,
     ) -> Result<Vec<crate::layout::TextSpan>> {
         self.note_page_pass(PagePassEvent::UncachedRead);
-        let page = self.interpret_page_spans(
+        let page = self.interpret_page_spans(PageInterpretation {
             page_index,
             config,
             excluded_layers,
             excluded_inks,
             script_geometry,
             skip_nonpainting_text,
-            false,
-            false,
-            "uncached",
-        )?;
+            capture_cmsy: false,
+            pair_geometries: false,
+            caller: "uncached",
+        })?;
         self.record_mc_actualtext(page_index, page.mc_actualtext.map(Arc::unwrap_or_clone));
         Ok(Arc::unwrap_or_clone(page.spans))
     }
@@ -842,18 +856,18 @@ impl PdfDocument {
     /// effect it produces is returned in [`InterpretedPage`] for the caller to
     /// record. With `pair_geometries`, a [`ScriptGeometry::Flatten`] read also
     /// returns the page's preserved-geometry spans from the same content run.
-    fn interpret_page_spans(
-        &self,
-        page_index: usize,
-        config: crate::extractors::TextExtractionConfig,
-        excluded_layers: HashSet<String>,
-        excluded_inks: HashSet<String>,
-        script_geometry: ScriptGeometry,
-        skip_nonpainting_text: bool,
-        capture_cmsy: bool,
-        pair_geometries: bool,
-        caller: &'static str,
-    ) -> Result<InterpretedPage> {
+    fn interpret_page_spans(&self, request: PageInterpretation) -> Result<InterpretedPage> {
+        let PageInterpretation {
+            page_index,
+            config,
+            excluded_layers,
+            excluded_inks,
+            script_geometry,
+            skip_nonpainting_text,
+            capture_cmsy,
+            pair_geometries,
+            caller,
+        } = request;
         #[cfg(test)]
         PAGE_SPAN_INTERPRETATIONS.with(|count| count.set(count.get() + 1));
         self.note_page_pass(PagePassEvent::Interpretation);
@@ -1225,17 +1239,17 @@ impl PdfDocument {
             let ((page, warnings), recovered) =
                 crate::extractors::recovery_tally::capture_recoveries(self.recovery_counts(), || {
                     crate::extractors::warnings::capture_pushes(&self.warning_sink, || {
-                        self.interpret_page_spans(
+                        self.interpret_page_spans(PageInterpretation {
                             page_index,
-                            crate::extractors::TextExtractionConfig::default(),
+                            config: crate::extractors::TextExtractionConfig::default(),
                             excluded_layers,
                             excluded_inks,
-                            ScriptGeometry::Flatten,
-                            false,
-                            false,
-                            false,
-                            "raw_filtered",
-                        )
+                            script_geometry: ScriptGeometry::Flatten,
+                            skip_nonpainting_text: false,
+                            capture_cmsy: false,
+                            pair_geometries: false,
+                            caller: "raw_filtered",
+                        })
                     })
                 });
             let mut page = page?;
