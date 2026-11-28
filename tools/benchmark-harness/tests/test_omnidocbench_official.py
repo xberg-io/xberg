@@ -361,7 +361,9 @@ class EvaluatorContractTest(unittest.TestCase):
         pins = pinned_requirements()
         assert pins["apted"] == "1.0.3"
         assert pins["lxml"] == "4.9.1"
-        assert len(pins) == 17
+        # 17 upstream pins plus pyarrow, which upstream leaves unpinned but must stay below 15 for numpy 1.24.4.
+        assert pins["pyarrow"] == "14.0.2"
+        assert len(pins) == 18
 
 
 if __name__ == "__main__":
