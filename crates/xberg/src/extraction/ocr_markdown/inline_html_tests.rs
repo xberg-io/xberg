@@ -242,3 +242,26 @@ fn literal_angle_brackets_in_a_decorated_cell_are_escaped_in_the_table_markdown(
         "| A |\n| --- |\n| K<sup>2</sup> \\<b\\>x\\</b\\> |\n"
     );
 }
+
+#[test]
+fn a_script_nested_to_the_end_of_another_closes_first_in_the_table_markdown() {
+    let document = markdown_ocr_document("| A |\n|---|\n| <sup>a<sub>b</sub></sup> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(
+        document.tables[0].markdown,
+        "| A |\n| --- |\n| <sup>a<sub>b</sub></sup> |\n"
+    );
+}
+
+#[test]
+fn a_backslash_before_an_angle_bracket_cannot_unescape_it_in_the_table_markdown() {
+    let document = markdown_ocr_document("| A |\n|---|\n| x<sup>2</sup> \\\\<script> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(document.tables[0].cells[1][0], "x2 \\<script>");
+    assert_eq!(
+        document.tables[0].markdown,
+        "| A |\n| --- |\n| x<sup>2</sup> \\\\\\<script\\> |\n"
+    );
+}

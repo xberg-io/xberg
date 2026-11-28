@@ -120,10 +120,11 @@ fn cells_with_script_tags(cells: &[Vec<String>], records: &[CellScriptAnnotation
     tagged
 }
 
-/// One cell's text with its script tags, every other `<` and `>` escaped so the cell's own text
-/// cannot read as HTML. Closing tags come before opening ones at one offset; a wider span opens
-/// first and closes last, and of two spans with equal bounds the one recorded last (the outer, as
-/// the inner closes first) opens first. ~keep
+/// One cell's text with its script tags, every other `<`, `>` and `\` escaped so the cell's own
+/// text cannot read as HTML (a source `\<` would otherwise unescape the `<`). Closing tags come
+/// before opening ones at one offset; a wider span opens first and closes last (the later-starting
+/// span closes first), and of two spans with equal bounds the one recorded last (the outer, as the
+/// inner closes first) opens first. ~keep
 fn cell_with_script_tags(cell: &str, annotations: &[&TextAnnotation]) -> String {
     let mut tags: Vec<(u32, bool, u32, usize, &str)> = Vec::new();
     for (index, annotation) in annotations.iter().enumerate() {
@@ -139,12 +140,12 @@ fn cell_with_script_tags(cell: &str, annotations: &[&TextAnnotation]) -> String 
             usize::MAX - index,
             open,
         ));
-        tags.push((annotation.end, false, annotation.start, index, close));
+        tags.push((annotation.end, false, u32::MAX - annotation.start, index, close));
     }
     tags.sort_by_key(|&(at, opening, order, tiebreak, _)| (at, opening, order, tiebreak));
     let escape = |out: &mut String, text: &str| {
         for ch in text.chars() {
-            if matches!(ch, '<' | '>') {
+            if matches!(ch, '<' | '>' | '\\') {
                 out.push('\\');
             }
             out.push(ch);
