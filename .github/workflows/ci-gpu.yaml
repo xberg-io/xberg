@@ -54,7 +54,9 @@ jobs:
         with:
           package: xberg
           test-name: gpu_acceleration
-          features: "paddle-ocr,layout-detection,embeddings,pdf,ocr,ort-dynamic"
+          # The tests request the CUDA execution provider, which only the `cuda` feature compiles
+          # in; TensorRT stays out, so no test needs the TensorRT libraries. ~keep
+          features: "paddle-ocr,layout-detection,embeddings,pdf,ocr,ort-dynamic,cuda"
           output-name: gpu-acceleration-test
 
       - name: Upload test binary
