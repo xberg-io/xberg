@@ -89,11 +89,11 @@ pub struct SectionProperties {
     /// Document grid line pitch in twips (from `w:docGrid w:linePitch`).
     pub doc_grid_line_pitch: Option<i32>,
     /// `w:headerReference` entries: the page set each covers and the relationship id of its part.
-    pub header_refs: Vec<(HeaderFooterType, String)>,
+    pub(crate) header_refs: Vec<(HeaderFooterType, String)>,
     /// `w:footerReference` entries, shaped like `header_refs`.
-    pub footer_refs: Vec<(HeaderFooterType, String)>,
+    pub(crate) footer_refs: Vec<(HeaderFooterType, String)>,
     /// `w:titlePg`: the section's first page uses its first-page header and footer.
-    pub title_page: bool,
+    pub(crate) title_page: bool,
 }
 
 /// Get a namespaced integer attribute.
@@ -303,9 +303,11 @@ fn apply_section_element(e: &BytesStart, props: &mut SectionProperties) {
         "w:headerReference" | "w:footerReference" => {
             if let Some(id) = exact_attr(e, "r:id") {
                 let kind = match exact_attr(e, "w:type").as_deref() {
+                    None | Some("default") => HeaderFooterType::Default,
                     Some("first") => HeaderFooterType::First,
                     Some("even") => HeaderFooterType::Even,
-                    _ => HeaderFooterType::Default,
+                    // An unknown type names no page set; it must not displace the default reference.
+                    Some(_) => return,
                 };
                 let refs = if e.name().as_ref() == "w:headerReference" {
                     &mut props.header_refs

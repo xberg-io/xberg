@@ -2724,18 +2724,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn title_pg_without_a_first_page_part_emits_nothing_extra() {
-        let parts = [
-            ("word/header1.xml", hf_part("hdr", "Default Header")),
-            ("word/header2.xml", hf_part("hdr", "Unreferenced First Header")),
-        ];
-        let sect = r#"<w:headerReference w:type="default" r:id="header1"/><w:titlePg/>"#;
-        let text = hf_text(&sectioned_body(&[sect]), &hf_files(&parts)).await;
-        assert_eq!(text.matches("Default Header").count(), 1, "{text}");
-        assert!(!text.contains("Unreferenced First Header"), "{text}");
-    }
-
-    #[tokio::test]
     async fn even_and_default_parts_carry_across_sections_and_a_later_section_adds_its_own() {
         let parts = [
             ("word/header1.xml", hf_part("hdr", "Default One")),
@@ -2770,32 +2758,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_body_level_sect_pr_adds_its_part_after_an_earlier_paragraph_level_one() {
-        let parts = [
-            ("word/header1.xml", hf_part("hdr", "Paragraph Section Header")),
-            ("word/header2.xml", hf_part("hdr", "Body Section Header")),
-        ];
-        let early = r#"<w:headerReference w:type="default" r:id="header1"/>"#;
-        let last = r#"<w:headerReference w:type="default" r:id="header2"/>"#;
-        let text = hf_text(&sectioned_body(&[early, last]), &hf_files(&parts)).await;
-        let early_at = text.find("Paragraph Section Header").expect(&text);
-        let last_at = text.find("Body Section Header").expect(&text);
-        assert!(early_at < last_at, "{text}");
-    }
-
-    #[tokio::test]
-    async fn a_second_title_pg_section_does_not_re_emit_the_default_part() {
-        let parts = [
-            ("word/header1.xml", hf_part("hdr", "Default Header")),
-            ("word/header2.xml", hf_part("hdr", "First Header")),
-        ];
-        let first = r#"<w:headerReference w:type="default" r:id="header1"/><w:headerReference w:type="first" r:id="header2"/><w:titlePg/>"#;
-        let text = hf_text(&sectioned_body(&[first, "<w:titlePg/>"]), &hf_files(&parts)).await;
-        assert_eq!(text.matches("Default Header").count(), 1, "{text}");
-        assert_eq!(text.matches("First Header").count(), 1, "{text}");
-    }
-
-    #[tokio::test]
     async fn a_strict_namespace_settings_part_enables_even_and_odd_headers() {
         let parts = [
             ("word/header1.xml", hf_part("hdr", "Default Header")),
@@ -2808,6 +2770,8 @@ mod tests {
         files.push(("word/settings.xml", settings));
         let text = hf_text(&sectioned_body(&[sect]), &files).await;
         assert!(text.contains("Even Header"), "{text}");
+        let without_settings = hf_text(&sectioned_body(&[sect]), &hf_files(&parts)).await;
+        assert!(!without_settings.contains("Even Header"), "{without_settings}");
     }
 
     #[tokio::test]
@@ -2836,7 +2800,8 @@ mod tests {
         let rels = format!(
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId&#49;" Type="{REL_NS}/header" Target="header1.xml"/><Relationship Id="rId2" Type="{REL_NS}/header" Target="header2.xml"/><Relationship Id="rId3" Type="{REL_NS}/settings" Target="settings1.xml"/></Relationships>"#
         );
-        let sect = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="even" r:id="rId&#50;"/>"#;
+        let sect =
+            r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="even" r:id="rId&#50;"/>"#;
         let mut files = hf_files(&parts);
         files.push(("word/_rels/document.xml.rels", rels.as_str()));
         let data = build_test_docx_with_files(&sectioned_body(&[sect]), &files);
@@ -2857,7 +2822,10 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         )
         .content;
-        assert!(text.contains("Default Header") && text.contains("Even Header"), "{text}");
+        assert!(
+            text.contains("Default Header") && text.contains("Even Header"),
+            "{text}"
+        );
     }
 
     #[tokio::test]

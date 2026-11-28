@@ -942,7 +942,10 @@ impl Document {
                 let Some(id) = inherited[slot].filter(|_| active) else {
                     continue;
                 };
-                if let Some(part) = rel_ids.iter().position(|rel_id| rel_id == id).and_then(|at| parts.get(at))
+                if let Some(part) = rel_ids
+                    .iter()
+                    .position(|rel_id| rel_id == id)
+                    .and_then(|at| parts.get(at))
                     && !out.iter().any(|seen| std::ptr::eq(*seen, part))
                 {
                     out.push(part);
@@ -951,16 +954,16 @@ impl Document {
         }
         fn kind_slot(kind: HeaderFooterType) -> usize {
             match kind {
-                HeaderFooterType::First => 1,
+                HeaderFooterType::First => 0,
+                HeaderFooterType::Default | HeaderFooterType::Odd => 1,
                 HeaderFooterType::Even => 2,
-                HeaderFooterType::Default | HeaderFooterType::Odd => 0,
             }
         }
 
         let (mut headers, mut footers) = (Vec::new(), Vec::new());
         let (mut inherited_headers, mut inherited_footers) = ([None; 3], [None; 3]);
         for section in &self.sections {
-            let wanted = [true, section.title_page, self.even_and_odd_headers];
+            let wanted = [section.title_page, true, self.even_and_odd_headers];
             resolve(
                 &self.headers,
                 &self.header_rel_ids,
@@ -3444,6 +3447,10 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut in_run_property_change = false;
         // Inside `w:pPrChange`, whose paragraph properties (and any `w:sectPr` in them) are the old ones.
         let mut paragraph_property_change_depth = 0usize;
+        // Inside a paragraph's `w:pPr`, and whether its `w:rPr` marks the paragraph mark as a tracked
+        // deletion: a section break in such a paragraph is gone in the final view.
+        let mut in_paragraph_properties = false;
+        let mut paragraph_mark_deleted = false;
         let mut pending_format_revision_attrs: Option<(Option<String>, Option<String>, Option<String>)> = None;
         let mut pending_property_changes: Vec<PropertyChange> = Vec::new();
 
@@ -3459,6 +3466,7 @@ impl<R: Read + Seek> DocxParser<R> {
                     }
                     match name.as_ref() {
                         "w:p" => {
+                            paragraph_mark_deleted = false;
                             if let Some(ctx) = table_stack.last_mut() {
                                 ctx.paragraph = Some(Paragraph::new());
                             } else {
@@ -3741,6 +3749,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 &mut page_breaks,
                             );
                         }
+                        "w:pPr" => in_paragraph_properties = true,
                         "w:pPrChange" => paragraph_property_change_depth += 1,
                         "w:sectPr" if paragraph_property_change_depth > 0 => {
                             super::section::parse_section_properties_streaming(reader, budget)?;
@@ -3750,7 +3759,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             // through and balances its own `</w:sectPr>` end tag against the
                             // `enter()` above internally, so no manual `budget.leave()` is
                             // needed here. ~keep
-                            let sect_props = super::section::parse_section_properties_streaming(reader, budget)?;
+                            let mut sect_props = super::section::parse_section_properties_streaming(reader, budget)?;
+                            if std::mem::take(&mut paragraph_mark_deleted) {
+                                // The break is a tracked deletion: its paragraphs merge into the next
+                                // section, whose references govern them.
+                                sect_props.header_refs.clear();
+                                sect_props.footer_refs.clear();
+                                sect_props.title_page = false;
+                            }
                             let section_index = out.sections.len();
                             out.sections.push(ParsedSection {
                                 properties: sect_props,
@@ -3772,6 +3788,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_text.clear();
                         }
                         "w:del" => {
+                            paragraph_mark_deleted |= in_paragraph_properties && paragraph_property_change_depth == 0;
                             revision_kind = Some(RevisionKind::Deletion);
                             revision_attrs = collect_revision_attrs(e);
                             revision_text.clear();
@@ -3919,6 +3936,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
+                        "w:del" if in_paragraph_properties && paragraph_property_change_depth == 0 => {
+                            paragraph_mark_deleted = true;
+                        }
                         "w:sectPr" if paragraph_property_change_depth > 0 => {}
                         "w:sectPr" => {
                             let section_index = out.sections.len();
@@ -4039,6 +4059,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:rPrChange" => {
                             in_run_property_change = false;
                         }
+                        "w:pPr" => in_paragraph_properties = false,
                         "w:pPrChange" => {
                             paragraph_property_change_depth = paragraph_property_change_depth.saturating_sub(1);
                         }
@@ -4329,7 +4350,6 @@ impl<R: Read + Seek> DocxParser<R> {
             .into_iter()
             .filter(|(_, _, rel_id)| referenced.contains(rel_id.as_str()))
             .collect();
-        drop(referenced);
 
         for (is_header, path, rel_id) in targets {
             match self.read_file(&path) {
@@ -4359,7 +4379,8 @@ impl<R: Read + Seek> DocxParser<R> {
             }
         }
 
-        let settings_path = Self::parse_settings_relationship_target(&rels_xml).unwrap_or_else(|| "word/settings.xml".into());
+        let settings_path =
+            Self::parse_settings_relationship_target(&rels_xml).unwrap_or_else(|| "word/settings.xml".into());
         if let Ok(settings_xml) = self.read_file(&settings_path) {
             document.even_and_odd_headers = Self::parse_even_and_odd_headers(&settings_xml, budget)?;
         }
@@ -4378,7 +4399,9 @@ impl<R: Read + Seek> DocxParser<R> {
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
                             "Target" => target = Some(super::section::unescape_attribute(&attr.value)),
-                            "Type" => is_settings = super::section::unescape_attribute(&attr.value).ends_with("/settings"),
+                            "Type" => {
+                                is_settings = super::section::unescape_attribute(&attr.value).ends_with("/settings")
+                            }
                             _ => {}
                         }
                     }
@@ -4403,7 +4426,10 @@ impl<R: Read + Seek> DocxParser<R> {
                 Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) if e.name().as_ref() == "w:evenAndOddHeaders" => {
                     return Ok(!e.attributes().flatten().any(|attr| {
                         attr.key.as_ref() == "w:val"
-                            && matches!(super::section::unescape_attribute(&attr.value).as_str(), "0" | "false" | "off")
+                            && matches!(
+                                super::section::unescape_attribute(&attr.value).as_str(),
+                                "0" | "false" | "off"
+                            )
                     }));
                 }
                 Ok(Event::Eof) | Err(_) => return Ok(false),
@@ -8634,6 +8660,84 @@ mod tests {
         ));
         assert_eq!(doc.headers.len(), 1, "header part was picked up");
         assert_eq!(doc.headers[0].paragraphs[0].numbering_id, Some(1));
+    }
+
+    /// Texts of the active headers, in emitted order, for a body of sections closed by `sects`
+    /// (every one but the last by a paragraph-level `w:sectPr`; `mark` goes in the paragraph's
+    /// `w:pPr` before it) over the header parts `header1..` with the given texts.
+    fn active_header_texts(sects: &[(&str, &str)], headers: &[&str], settings: Option<&str>) -> Vec<String> {
+        const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let wml = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let mut body = String::new();
+        for (i, (mark, inner)) in sects.iter().enumerate() {
+            let sect = format!(r#"<w:sectPr xmlns:r="{REL}">{inner}</w:sectPr>"#);
+            if i + 1 == sects.len() {
+                body.push_str(&sect);
+            } else {
+                body.push_str(&format!("<w:p><w:pPr>{mark}{sect}</w:pPr></w:p>"));
+            }
+        }
+        let mut rels =
+            String::from(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#);
+        let mut parts: Vec<(String, String)> = Vec::new();
+        for (i, text) in headers.iter().enumerate() {
+            let n = i + 1;
+            rels.push_str(&format!(
+                r#"<Relationship Id="rId{n}" Type="{REL}/header" Target="header{n}.xml"/>"#
+            ));
+            parts.push((
+                format!("word/header{n}.xml"),
+                format!(r#"<w:hdr xmlns:w="{wml}"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:hdr>"#),
+            ));
+        }
+        rels.push_str("</Relationships>");
+        parts.push(("word/_rels/document.xml.rels".into(), rels));
+        if let Some(settings) = settings {
+            parts.push(("word/settings.xml".into(), settings.into()));
+        }
+        let extra: Vec<(&str, &str)> = parts.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
+        let doc = parse_bytes(&docx_with_list_style(&body, &extra));
+        doc.active_headers_footers()
+            .0
+            .iter()
+            .map(|header| header.paragraphs[0].runs_to_markdown())
+            .collect()
+    }
+
+    const HDR_DEFAULT_1: &str = r#"<w:headerReference w:type="default" r:id="rId1"/>"#;
+
+    #[test]
+    fn a_second_title_pg_section_adds_no_duplicate_of_the_parts_it_inherits() {
+        let first = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/><w:titlePg/>"#;
+        let active = active_header_texts(&[("", first), ("", "<w:titlePg/>")], &["Default", "First"], None);
+        assert_eq!(active, ["First", "Default"]);
+    }
+
+    #[test]
+    fn a_tracked_deleted_section_break_leaves_its_references_to_the_following_section() {
+        let deleted = r#"<w:rPr><w:del w:id="1" w:author="A"/></w:rPr>"#;
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let kept = active_header_texts(&[("", HDR_DEFAULT_1), ("", second), ("", "")], &["A", "B"], None);
+        assert_eq!(kept, ["A", "B"], "control: a live break activates its own header");
+        let removed = active_header_texts(&[("", HDR_DEFAULT_1), (deleted, second), ("", "")], &["A", "B"], None);
+        assert_eq!(removed, ["A"]);
+        let start_form = r#"<w:rPr><w:del w:id="1" w:author="A"></w:del></w:rPr>"#;
+        let removed = active_header_texts(
+            &[("", HDR_DEFAULT_1), (start_form, second), ("", "")],
+            &["A", "B"],
+            None,
+        );
+        assert_eq!(removed, ["A"]);
+    }
+
+    #[test]
+    fn a_reference_with_an_unknown_type_does_not_displace_the_default_reference() {
+        let sect =
+            r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="bogus" r:id="rId2"/>"#;
+        assert_eq!(
+            active_header_texts(&[("", sect)], &["Default", "Bogus"], None),
+            ["Default"]
+        );
     }
 
     #[test]
