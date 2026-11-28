@@ -418,6 +418,11 @@ fixtures, and a manifest fixture count that is not divisible by its batch size. 
 filters unsupported fixtures; its final native batch may therefore contain fewer documents than
 the configured batch size. Sharding cannot be combined with exact cohorts or fixed batch sizing.
 
+A cohort manifest has no performance-only field. `cohorts/native-pdf-long-perf-v1.json` is
+performance-only by design: none of its fixtures has ground truth, so it runs without
+`--measure-quality` and its rows carry no quality block. That is the intended result, not missing
+ground truth; `--measure-quality` rejects the run instead (see its cohort README).
+
 `--min-success-rate` counts successful results over successful results plus framework-accountable
 failures (`FrameworkError`, `Timeout`, `EmptyContent`, and `ZeroOverlap`). Unsupported fixtures are filtered before
 execution. Infrastructure failures are reported separately and do not enter this rate; a framework
