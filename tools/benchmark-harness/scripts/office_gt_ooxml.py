@@ -1,16 +1,17 @@
-"""pptx and xlsx readers for office_gt: python-pptx and openpyxl walks into blocks."""
+"""pptx and xlsx readers for office_gt: python-pptx and openpyxl walks into blocks, plus chart parts."""
 
 from __future__ import annotations
 
-import contextlib
+import io
+import posixpath
 import re
-from typing import IO, TYPE_CHECKING, Any
+import zipfile
+from pathlib import Path
+from typing import IO, Any
+from xml.etree import ElementTree as ET
 
 from office_gt_blocks import SECTION_HEADING_LEVEL, Block, alpha, collapse, roman, trim_grid
 from office_gt_numfmt import format_value
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 # ---------------------------------------------------------------------------------------------
 # PPTX (python-pptx)
@@ -155,27 +156,6 @@ class _PptxSlide:
             else:
                 out.append(("para", text))
 
-    def _chart(self, chart: Any, out: list[Block]) -> None:
-        """Chart title, axis titles, category labels and series names: the text a chart shows."""
-        texts = []
-        with contextlib.suppress(Exception):
-            if chart.has_title:
-                texts.append(chart.chart_title.text_frame.text)
-        for axis in ("category_axis", "value_axis"):
-            with contextlib.suppress(Exception):
-                found = getattr(chart, axis)
-                if found.has_title:
-                    texts.append(found.axis_title.text_frame.text)
-        out += [("para", collapse(text)) for text in texts if collapse(text)]
-        with contextlib.suppress(Exception):
-            categories = [collapse(str(label)) for label in chart.plots[0].categories]
-            if any(categories):
-                out.append(("para", " ".join(c for c in categories if c)))
-        with contextlib.suppress(Exception):
-            names = [collapse(series.name or "") for plot in chart.plots for series in plot.series]
-            if any(names):
-                out.append(("para", " ".join(n for n in names if n)))
-
     def _smartart(self, shape: Any, out: list[Block]) -> None:
         """SmartArt node text from the diagram data part the frame points at."""
         rel_ids = shape._element.find(f".//{_DGM}relIds")
@@ -194,7 +174,7 @@ class _PptxSlide:
             for child in sorted(shape.shapes, key=_shape_position):
                 self.shape(child, out)
         elif tag == f"{_P}graphicFrame" and getattr(shape, "has_chart", False):
-            self._chart(shape.chart, out)
+            out += chart_xml_blocks(shape.chart_part.blob)
         elif tag == f"{_P}graphicFrame" and shape._element.find(f".//{_DGM}relIds") is not None:
             self._smartart(shape, out)
         elif tag == f"{_P}graphicFrame":
@@ -246,24 +226,104 @@ def _cell_text(cell: Any, date1904: bool) -> str:
     )
 
 
+_C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_AXES = {f"{_C}{name}" for name in ("catAx", "valAx", "dateAx", "serAx")}
+
+
+def chart_xml_blocks(xml: bytes) -> list[Block]:
+    """Title, axis titles, category labels and series names of a DrawingML chart part (`c:chartSpace`)."""
+    root = ET.fromstring(xml)
+
+    def rich(element: Any) -> str:
+        if element is None:
+            return ""
+        paragraphs = ["".join(t.text or "" for t in p.iter(f"{_A}t")) for p in element.iter(f"{_A}p")]
+        return collapse(" ".join(paragraphs) or " ".join(v.text or "" for v in element.iter(f"{_C}v")))
+
+    chart = root.find(f"{_C}chart")
+    if chart is None:
+        return []
+    texts = [rich(chart.find(f"{_C}title"))]
+    plot = chart.find(f"{_C}plotArea")
+    axes = [child for child in plot if child.tag in _AXES] if plot is not None else []
+    texts += [rich(axis.find(f"{_C}title")) for axis in axes]
+    out: list[Block] = [("para", text) for text in texts if text]
+    series = list(root.iter(f"{_C}ser"))
+    category = series[0].find(f"{_C}cat") if series else None
+    labels = [collapse(v.text or "") for v in category.iter(f"{_C}v")] if category is not None else []
+    if any(labels):
+        out.append(("para", " ".join(label for label in labels if label)))
+    names = [rich(s.find(f"{_C}tx")) for s in series]
+    if any(names):
+        out.append(("para", " ".join(name for name in names if name)))
+    return out
+
+
+def _resolve_target(folder: str, target: str) -> str:
+    """A relationship target as a package path: absolute targets from the root, others from `folder`."""
+    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+
+
+def _relationships(archive: zipfile.ZipFile, part: str) -> list[tuple[str, str]]:
+    """(type suffix, resolved target) for each relationship of a package part."""
+    folder, name = posixpath.split(part)
+    try:
+        root = ET.fromstring(archive.read(posixpath.join(folder, "_rels", f"{name}.rels")))
+    except KeyError:
+        return []
+    return [
+        (rel.get("Type", "").rsplit("/", 1)[-1], _resolve_target(folder, rel.get("Target", "")))
+        for rel in root.iter(f"{_PKG_REL}Relationship")
+        if rel.get("TargetMode") != "External"
+    ]
+
+
+def _sheet_charts(archive: zipfile.ZipFile) -> dict[str, list[Block]]:
+    """Chart blocks per sheet name, through sheet -> drawing -> chart relationships."""
+    workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+    targets = {}
+    root = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+    for rel in root.iter(f"{_PKG_REL}Relationship"):
+        targets[rel.get("Id")] = _resolve_target("xl", rel.get("Target", ""))
+    charts: dict[str, list[Block]] = {}
+    for sheet in workbook.iter(f"{_S}sheet"):
+        part = targets.get(sheet.get(f"{_R}id"), "")
+        blocks: list[Block] = []
+        for kind, drawing in _relationships(archive, part):
+            if kind != "drawing":
+                continue
+            for chart_kind, chart in _relationships(archive, drawing):
+                if chart_kind == "chart":
+                    blocks += chart_xml_blocks(archive.read(chart))
+        charts[sheet.get("name", "")] = blocks
+    return charts
+
+
 def xlsx_blocks(source: str | Path | IO[bytes]) -> list[Block]:
-    """Each visible worksheet as a heading plus a table of its used range of cached values."""
+    """Each visible sheet as a heading, its used range of displayed values and its charts' text."""
     from openpyxl import load_workbook
 
-    workbook = load_workbook(source, read_only=True, data_only=True)
+    data = Path(source).read_bytes() if isinstance(source, (str, Path)) else source.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        charts = _sheet_charts(archive)
+    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     date1904 = workbook.epoch.year == 1904
     out: list[Block] = []
     try:
-        for sheet in workbook.worksheets:
+        for name in workbook.sheetnames:
+            sheet = workbook[name]
             if getattr(sheet, "sheet_state", "visible") != "visible":
                 continue
-            # Declared dimensions can claim millions of empty cells; read only the rows that exist. ~keep
-            sheet.reset_dimensions()
-            rows = [[_cell_text(cell, date1904) for cell in row] for row in sheet.iter_rows()]
-            out.append(("heading", SECTION_HEADING_LEVEL, sheet.title))
-            grid = trim_grid(rows)
-            if grid:
-                out.append(("table", grid))
+            out.append(("heading", SECTION_HEADING_LEVEL, name))
+            if hasattr(sheet, "iter_rows"):
+                # Declared dimensions can claim millions of empty cells; read only the rows that exist. ~keep
+                sheet.reset_dimensions()
+                grid = trim_grid([[_cell_text(cell, date1904) for cell in row] for row in sheet.iter_rows()])
+                if grid:
+                    out.append(("table", grid))
+            out += charts.get(name, [])
     finally:
         workbook.close()
     return out

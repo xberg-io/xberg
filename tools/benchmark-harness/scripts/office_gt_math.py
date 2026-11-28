@@ -79,6 +79,15 @@ def tex_text(text: str) -> str:
     return "".join(out)
 
 
+_TEXT_ESCAPED = {"\\": "\\textbackslash{}", "{": "\\{", "}": "\\}", "$": "\\$", "%": "\\%", "#": "\\#"}
+_TEXT_ESCAPED |= {"&": "\\&", "_": "\\_", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}"}
+
+
+def text_mode(text: str) -> str:
+    """Wrap text in a LaTeX text command with text-mode escapes, so no character ends the math span."""
+    return "\\text{" + "".join(_TEXT_ESCAPED.get(char, char) for char in text) + "}"
+
+
 def group(latex: str) -> str:
     """`latex` as a script or command argument: bare when it is one character or command."""
     stripped = latex.strip()
@@ -158,7 +167,7 @@ class _Omml:
         style = _prop(run, "rPr", "sty")
         stripped = text.strip()
         if _on(_prop(run, "rPr", "nor")):
-            return "\\text{" + text.replace("{", "\\{").replace("}", "\\}") + "}"
+            return text_mode(text)
         if stripped in FUNCTIONS and (style == "p" or self.in_function_name):
             return f"\\{stripped} "
         script = _prop(run, "rPr", "scr")
@@ -188,7 +197,8 @@ class _Omml:
         return f"\\sqrt[{degree}]{{{body}}}" if degree.strip() else f"\\sqrt{{{body}}}"
 
     def nary(self, element: Any) -> str:
-        char = _prop(element, "naryPr", "chr") or "∫"
+        char = _prop(element, "naryPr", "chr")
+        char = "∫" if char is None else char
         operator = f"\\{_SYMBOLS[char]}" if char in _SYMBOLS else tex_text(char)
         sub = "" if _on(_prop(element, "naryPr", "subHide")) else self.child(element, "sub")
         sup = "" if _on(_prop(element, "naryPr", "supHide")) else self.child(element, "sup")
@@ -259,6 +269,7 @@ class _Omml:
                 f"\\{'overline' if _prop(e, 'barPr', 'pos') == 'top' else 'underline'}{{{self.child(e, 'e')}}}"
             ),
             "borderBox": lambda e: f"\\boxed{{{self.child(e, 'e')}}}",
+            "phant": lambda e: "" if _prop(e, "phantPr", "show") in {"0", "false", "off"} else self.child(e, "e"),
             "eqArr": lambda e: (
                 "\\begin{aligned} " + " \\\\ ".join(self.convert(x) for x in e.findall(f"{_M}e")) + " \\end{aligned}"
             ),
@@ -343,7 +354,7 @@ class _MathML:
         self.result.leaves.append(text)
         tag = _tag(node)
         if tag in {"mtext", "ms"}:
-            return "\\text{" + text.replace("{", "\\{").replace("}", "\\}") + "}"
+            return text_mode(text)
         if text in FUNCTIONS:
             return f"\\{text} "
         if tag == "mi" and len(text) > 1 and text.isalpha():
@@ -366,6 +377,8 @@ class _MathML:
             else None
         )
         over_text = _text(over_node) if over_node is not None else ""
+        if tag == "mover" and over_text in _ACCENTS and _text(base_node or MathNode("", {})) not in _BIG_OPERATORS:
+            return f"\\{_ACCENTS[over_text]}{{{base}}}"
         over = self.convert(over_node) if over_node is not None else ""
         big = base_node is not None and _text(base_node) in _BIG_OPERATORS | FUNCTIONS
         if big:

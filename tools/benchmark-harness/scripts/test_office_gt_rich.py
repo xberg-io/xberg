@@ -60,6 +60,16 @@ class NumberFormatTests(unittest.TestCase):
             (1.5, "[h]:mm", "36:00"),
             (45000, "mm-dd-yy", "03-15-23"),
             (True, "General", "TRUE"),
+            (1.15, "0%", "115%"),
+            (0.083333333, "[h]:mm:ss", "2:00:00"),
+            (12, "00,000", "00,012"),
+            (5.25, ".00", "5.25"),
+            (dt.time(0, 0, 5, 996000), "ss.00", "06.00"),
+            (1, "yyyy-mm-dd", "1900-01-01"),
+            (61, "yyyy-mm-dd", "1900-03-01"),
+            (3e6, "yyyy-mm-dd", "3000000"),
+            (0.5, "0 ?/?", "0 1/2"),
+            (1e30, "0", "1" + "0" * 30),
         ]
         for value, code, expected in cases:
             with self.subTest(value=value, code=code):
@@ -115,7 +125,47 @@ class MathTests(unittest.TestCase):
             latex,
             "\\int_{0}^{1} \\left( x , y \\right) \\hat{a} \\begin{matrix} 1 \\end{matrix} \\sin \\text{if} \\sqrt[3]{z}",
         )
-        self.assertEqual(plain, "∫ 0 1 x y a ^ 1 sin if z 3")
+        self.assertEqual(plain, "∫ 0 1 x y a 1 sin if z 3")
+
+
+class EdgeTests(unittest.TestCase):
+    def test_should_keep_math_that_opens_a_paragraph_or_item_as_math(self):
+        x2 = blocks_mod.inline_math("x^{2}", "x 2")
+
+        self.assertEqual(
+            blocks_mod.render_markdown([("para", f"{x2} is positive"), ("item", 0, False, f"{x2} too")]),
+            "$x^{2}$ is positive\n\n- $x^{2}$ too\n",
+        )
+
+    def test_should_escape_text_mode_specials_inside_math_text(self):
+        xml = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>cost $5 &amp; 10%</mtext></math>'
+
+        latex, _ = math_mod.mathml_to_latex(math_mod.from_etree(ET.fromstring(xml)))
+
+        self.assertEqual(latex, "\\text{cost \\$5 \\& 10\\%}")
+
+    def test_should_number_an_html_item_whose_content_is_not_a_paragraph(self):
+        html = "<ol><li><table><tr><td>x</td></tr></table></li><li>b</li></ol>"
+
+        self.assertEqual(blocks_mod.render_markdown(markup.html_blocks(html)), "1.\n\n   | x |\n   | --- |\n\n2. b\n")
+
+    @unittest.skipUnless(_has("docx"), "python-docx is not installed (uv group bench-gt)")
+    def test_should_restart_a_level_only_after_its_lvl_restart_level(self):
+        import office_gt_docx as docx_mod
+        from docx.oxml.parser import parse_xml
+
+        numbering = parse_xml(
+            f'<w:numbering xmlns:w="{_W_NS}"><w:abstractNum w:abstractNumId="1">'
+            '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1."/></w:lvl>'
+            '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:lvlText w:val="%2."/></w:lvl>'
+            '<w:lvl w:ilvl="2"><w:start w:val="1"/><w:lvlRestart w:val="1"/><w:lvlText w:val="%3."/></w:lvl>'
+            '</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>'
+        )
+        counter = docx_mod._Numbering(numbering, lambda _style: None)
+
+        labels = [counter.next("1", level)[0] for level in (0, 1, 2, 1, 2, 0, 2)]
+
+        self.assertEqual(labels, ["1.", "1.", "1.", "2.", "2.", "2.", "1."])
 
 
 class HtmlTests(unittest.TestCase):
@@ -353,6 +403,31 @@ class XlsxTests(unittest.TestCase):
             "| Refund | (\\$42) | 12.5% |\n",
         )
 
+    def test_should_add_chart_titles_after_the_sheet_table(self):
+        import office_gt_ooxml as ooxml
+        from openpyxl import Workbook
+        from openpyxl.chart import BarChart, Reference
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Ducks"
+        sheet.append(["Year", "Count"])
+        sheet.append([2024, 5])
+        chart = BarChart()
+        chart.title = "Ducks per year"
+        chart.x_axis.title = "Year"
+        chart.y_axis.title = "Count"
+        chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+        sheet.add_chart(chart, "D2")
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+
+        self.assertEqual(
+            blocks_mod.render_text(ooxml.xlsx_blocks(buffer)),
+            "Ducks\nYear Count\n2024 5\nDucks per year\nYear\nCount\n",
+        )
+
 
 @unittest.skipUnless(_has("odf"), "odfpy is not installed (uv group bench-gt)")
 class OdtTests(unittest.TestCase):
@@ -425,6 +500,38 @@ class OdtTests(unittest.TestCase):
                 "1. Intro\n(c) Plan\n(d) Build\nPause\n(e) Ship\nBody\nE = m c 2\nNote body\n",
             ),
         )
+
+
+@unittest.skipUnless(_has("odf"), "odfpy is not installed (uv group bench-gt)")
+class OdtListTests(unittest.TestCase):
+    def test_should_nest_text_after_a_sublist_under_its_item(self):
+        import office_gt_odf as odf_mod
+        from odf.opendocument import OpenDocumentText
+        from odf.text import List, ListItem, ListLevelStyleNumber, ListStyle, P
+
+        document = OpenDocumentText()
+        numbered = ListStyle(name="Numbered")
+        numbered.addElement(ListLevelStyleNumber(level=1, numformat="1", numsuffix=".", startvalue=0))
+        document.automaticstyles.addElement(numbered)
+        outer = List(stylename="Numbered")
+        item = ListItem()
+        item.addElement(P(text="A"))
+        inner = List()
+        child = ListItem()
+        child.addElement(P(text="A1"))
+        inner.addElement(child)
+        item.addElement(inner)
+        item.addElement(P(text="B"))
+        outer.addElement(item)
+        second = ListItem()
+        second.addElement(P(text="C"))
+        outer.addElement(second)
+        document.text.addElement(outer)
+        buffer = io.BytesIO()
+        document.save(buffer)
+        buffer.seek(0)
+
+        self.assertEqual(blocks_mod.render_text(odf_mod.odf_blocks(buffer)), "0. A\n0. A1\nB\n1. C\n")
 
 
 if __name__ == "__main__":

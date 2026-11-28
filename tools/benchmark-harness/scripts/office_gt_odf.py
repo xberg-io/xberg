@@ -58,11 +58,15 @@ def _int(value: str | None, default: int) -> int:
     return int(value) if value and value.lstrip("-").isdigit() else default
 
 
+def _value(counter: int | None, start: int) -> int:
+    return start if counter is None else counter
+
+
 @dataclass
 class _ListContext:
     depth: int
     style: str | None
-    counters: list[int]
+    counters: list[int | None]
 
 
 class _OdfNumbering:
@@ -71,8 +75,8 @@ class _OdfNumbering:
     def __init__(self, list_styles: dict[str, dict[int, dict[str, Any]]], outline: dict[int, dict[str, Any]]) -> None:
         self.list_styles = list_styles
         self.outline = outline
-        self.list_counters: dict[str, list[int]] = {}
-        self.heading_counters = [0] * 11
+        self.list_counters: dict[str, list[int | None]] = {}
+        self.heading_counters: list[int | None] = [None] * 11
 
     def heading(self, level: int, restart: bool, start: str | None) -> str:
         """Advance the outline counter at `level` and return the label it displays."""
@@ -81,15 +85,17 @@ class _OdfNumbering:
         if restart or start:
             current = _int(start, spec["start"] if spec else 1)
         else:
-            current = current + 1 if current else (spec["start"] if spec else 1)
+            current = current + 1 if current is not None else (spec["start"] if spec else 1)
         self.heading_counters[level] = current
-        self.heading_counters[level + 1 :] = [0] * (len(self.heading_counters) - level - 1)
+        self.heading_counters[level + 1 :] = [None] * (len(self.heading_counters) - level - 1)
         if not spec or not spec["numbered"]:
             return ""
         numbers = []
         for k in range(max(1, level - spec["display"] + 1), level + 1):
             level_spec = self.outline.get(k, spec)
-            numbers.append(format_odf_number(self.heading_counters[k] or level_spec["start"], level_spec["format"]))
+            numbers.append(
+                format_odf_number(_value(self.heading_counters[k], level_spec["start"]), level_spec["format"])
+            )
         return f"{spec['prefix']}{'.'.join(numbers)}{spec['suffix']}"
 
     def level_spec(self, style: str | None, level: int) -> dict[str, Any] | None:
@@ -97,10 +103,10 @@ class _OdfNumbering:
         defined = [lvl for lvl in levels if lvl <= level]
         return levels[max(defined)] if defined else None
 
-    def counters(self, style: str | None, resumes: bool) -> list[int]:
+    def counters(self, style: str | None, resumes: bool) -> list[int | None]:
         """The counters of a top-level list: its style's previous ones when it continues numbering."""
         counters = self.list_counters.get(style or "") if resumes else None
-        counters = counters if counters is not None else [0] * 11
+        counters = counters if counters is not None else [None] * 11
         self.list_counters[style or ""] = counters
         return counters
 
@@ -115,8 +121,9 @@ class _OdfNumbering:
         if start_value:
             counters[depth] = _int(start_value, 1)
         else:
-            counters[depth] = counters[depth] + 1 if counters[depth] else (spec["start"] if spec else 1)
-        counters[depth + 1 :] = [0] * (len(counters) - depth - 1)
+            current = counters[depth]
+            counters[depth] = current + 1 if current is not None else (spec["start"] if spec else 1)
+        counters[depth + 1 :] = [None] * (len(counters) - depth - 1)
         if not spec or not spec["ordered"]:
             return None, None
         if not spec["numbered"]:
@@ -124,7 +131,7 @@ class _OdfNumbering:
         numbers = []
         for k in range(max(0, depth - spec["display"] + 1), depth + 1):
             level_spec = self.level_spec(context.style, k + 1) or spec
-            numbers.append(format_odf_number(counters[k] or level_spec["start"], level_spec["format"]))
+            numbers.append(format_odf_number(_value(counters[k], level_spec["start"]), level_spec["format"]))
         return f"{spec['prefix']}{'.'.join(numbers)}{spec['suffix']}", counters[depth]
 
 
@@ -332,7 +339,10 @@ class _OdfReader:
             pending.clear()
             if not text:
                 return
-            label, number = numbering if first[0] else (None, None)
+            if not first[0]:
+                out.append(("sub", context.depth, ("para", text)))
+                return
+            label, number = numbering
             first[0] = False
             ordered = self.numbering.ordered(context)
             if label:

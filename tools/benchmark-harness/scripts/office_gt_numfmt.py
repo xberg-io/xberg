@@ -17,7 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from typing import Any
 
@@ -28,6 +28,7 @@ _EPOCH_1900 = dt.datetime(1899, 12, 30)  # noqa: DTZ001
 _EPOCH_1904 = dt.datetime(1904, 1, 1)  # noqa: DTZ001
 _LOCALE_PATTERNS = {"F800": "dddd, mmmm d, yyyy", "F400": "h:mm:ss AM/PM"}
 _BUILTIN_EN_US = {14: "m/d/yyyy", 22: "m/d/yyyy h:mm"}
+_MAX_SERIAL = 2958466
 _CONDITION = re.compile(r"^(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)$")
 
 
@@ -157,8 +158,15 @@ def _is_date(tokens: list[tuple]) -> bool:
     return any(token[0] in {"date", "elapsed", "ampm", "locale"} for token in tokens)
 
 
-def _round(value: float, places: int) -> Decimal:
-    return Decimal(repr(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+def _decimal(value: Any) -> Decimal:
+    """A cell number as an exact decimal of its shortest repr, so scaling adds no binary-float error."""
+    return value if isinstance(value, Decimal) else Decimal(repr(value) if isinstance(value, float) else str(value))
+
+
+def _round(value: Any, places: int) -> Decimal:
+    with localcontext() as context:
+        context.prec = 400
+        return _decimal(value).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def _place_integer(zone: list[tuple], digits: str) -> str:
@@ -217,44 +225,47 @@ def _zones(tokens: list[tuple]) -> tuple[list[tuple], list[tuple], list[tuple], 
     return integer, fraction, exponent, point is not None, scale, grouping
 
 
-def _format_fraction(value: float, tokens: list[tuple]) -> str:
+def _format_fraction(value: Decimal, tokens: list[tuple]) -> str:
     slash = next(i for i, t in enumerate(tokens) if t[0] == "slash")
     before, after = tokens[:slash], tokens[slash + 1 :]
     numerator_start = slash
     while numerator_start > 0 and before[numerator_start - 1][0] == "digit":
         numerator_start -= 1
-    has_whole = any(t[0] == "digit" for t in before[:numerator_start])
+    whole_places = [t[1] for t in before[:numerator_start] if t[0] == "digit"]
     fixed = "".join(t[1] for t in after if t[0] == "lit" and t[1].isdigit())
     den_places = sum(1 for t in after if t[0] == "digit")
-    whole = int(value) if has_whole else 0
+    whole = int(value) if whole_places else 0
     rest = value - whole
     if fixed:
         denominator = int(fixed)
-        numerator = round(rest * denominator)
+        numerator = int(_round(rest * denominator, 0))
     else:
         approx = Fraction(rest).limit_denominator(max(1, 10 ** max(den_places, 1) - 1))
         numerator, denominator = approx.numerator, approx.denominator
     if numerator == denominator:
         whole, numerator = whole + 1, 0
+    show_whole = bool(whole) or "0" in whole_places
     if numerator == 0:
-        return str(whole) if has_whole or whole else "0"
-    prefix = f"{whole} " if has_whole and whole else ""
+        return str(whole) if whole_places or whole else "0"
+    prefix = f"{whole} " if whole_places and show_whole else ""
     return f"{prefix}{numerator}/{denominator}"
 
 
-def _format_scientific(value: float, integer: list[tuple], fraction: list[tuple], exponent: list[tuple]) -> str:
+def _format_scientific(value: Decimal, integer: list[tuple], fraction: list[tuple], exponent: list[tuple]) -> str:
     int_places = [t[1] for t in integer if t[0] == "digit"] or ["0"]
     frac_places = sum(1 for t in fraction if t[0] == "digit")
+    engineering = len(int_places) > 1 and int_places[0] == "#"
+    leading = max(int_places.count("0"), 1)
     if value == 0:
         power = 0
-    elif len(int_places) > 1 and int_places[0] == "#":
-        power = math.floor(math.log10(value)) // len(int_places) * len(int_places)
+    elif engineering:
+        power = value.adjusted() // len(int_places) * len(int_places)
     else:
-        power = math.floor(math.log10(value)) - max(int_places.count("0"), 1) + 1
-    mantissa = _round(value / 10**power, frac_places) if value else Decimal(0)
-    if mantissa >= 10 ** max(int_places.count("0"), 1) and not (len(int_places) > 1 and int_places[0] == "#"):
+        power = value.adjusted() - leading + 1
+    mantissa = _round(value.scaleb(-power), frac_places)
+    if not engineering and mantissa >= 10**leading:
         power += 1
-        mantissa = _round(value / 10**power, frac_places)
+        mantissa = _round(value.scaleb(-power), frac_places)
     whole, _, decimals = f"{mantissa:f}".partition(".")
     text = _place_integer(integer, "" if whole == "0" and "0" not in int_places else whole)
     if fraction or any(t[0] == "point" for t in exponent):
@@ -266,34 +277,41 @@ def _format_scientific(value: float, integer: list[tuple], fraction: list[tuple]
     return f"{text}E{marker}{abs(power):0{exp_digits}d}{tail}"
 
 
-def format_number(value: float, tokens: list[tuple]) -> str:
+def _grouped_integer(integer: list[tuple], digits: str) -> str:
+    """The integer zone with thousands separators: digits padded to the `0` placeholders, then grouped."""
+    zeros = sum(1 for t in integer if t == ("digit", "0"))
+    padded = digits.rjust(zeros, "0")
+    number = ",".join(reversed([padded[max(0, i - 3) : i] for i in range(len(padded), 0, -3)]))
+    first = next(i for i, t in enumerate(integer) if t[0] == "digit")
+    last = max(i for i, t in enumerate(integer) if t[0] == "digit")
+    lead = "".join(t[1] for t in integer[:first] if t[0] == "lit")
+    trail = "".join(t[1] for t in integer[last + 1 :] if t[0] == "lit")
+    return lead + number + trail
+
+
+def format_number(value: Any, tokens: list[tuple]) -> str:
     """A non-negative number in one non-date section."""
     if any(t[0] == "general" for t in tokens):
         return "".join(general(value) if t[0] == "general" else t[1] if t[0] == "lit" else "" for t in tokens)
     if not any(t[0] == "digit" for t in tokens):
         return "".join(t[1] for t in tokens if t[0] == "lit")
-    value *= 100 ** sum(1 for t in tokens if t[0] == "percent")
+    number = _decimal(value).scaleb(2 * sum(1 for t in tokens if t[0] == "percent"))
     if any(t[0] == "slash" for t in tokens):
-        return _format_fraction(value, tokens)
+        return _format_fraction(number, tokens)
     tokens = [("lit", "%") if t[0] == "percent" else t for t in tokens]
     integer, fraction, exponent, has_point, scale, grouping = _zones(tokens)
-    value /= 1000**scale
+    number = number.scaleb(-3 * scale)
     if exponent:
-        return _format_scientific(value, integer, fraction, exponent)
+        return _format_scientific(number, integer, fraction, exponent)
     places = sum(1 for t in fraction if t[0] == "digit")
-    whole, _, decimals = f"{_round(value, places):f}".partition(".")
+    whole, _, decimals = f"{_round(number, places):f}".partition(".")
     digits = "" if whole == "0" else whole
     if grouping:
-        zeros = sum(1 for t in integer if t == ("digit", "0"))
-        number = f"{int(digits or 0):,}" if digits or zeros else ""
-        number = number.rjust(zeros, "0") if len(digits) < zeros else number
-        first = next(i for i, t in enumerate(integer) if t[0] == "digit")
-        last = max(i for i, t in enumerate(integer) if t[0] == "digit")
-        lead = "".join(t[1] for t in integer[:first] if t[0] == "lit")
-        trail = "".join(t[1] for t in integer[last + 1 :] if t[0] == "lit")
-        text = lead + number + trail
-    else:
+        text = _grouped_integer(integer, digits)
+    elif any(t[0] == "digit" for t in integer):
         text = _place_integer(integer, digits)
+    else:
+        text = "".join(t[1] for t in integer if t[0] == "lit") + digits
     if has_point:
         text += "." + _place_fraction(fraction, decimals)
     return text
@@ -312,6 +330,12 @@ def _to_datetime(value: Any, epoch: dt.datetime) -> tuple[dt.datetime, float]:
     if isinstance(value, dt.timedelta):
         return epoch + value, value.total_seconds() / 86400
     serial = float(value)
+    if not 0 <= serial < _MAX_SERIAL:
+        raise ValueError(f"serial {serial} is outside Excel's date range")
+    if epoch == _EPOCH_1900 and serial < 61:
+        # Excel's 1900 system counts a 29 February 1900 that does not exist, so serials 1-60 sit one day
+        # later than plain day arithmetic; serial 60 itself has no real date and renders as 28 February. ~keep
+        return _EPOCH_1900 + dt.timedelta(days=max(serial, 1) + (1 if serial < 60 else 0)), serial
     return epoch + dt.timedelta(days=serial), serial
 
 
@@ -335,8 +359,11 @@ def format_date(value: Any, tokens: list[tuple], epoch: dt.datetime) -> str:
         tokens = tokenize(_LOCALE_PATTERNS[locale])
     moment, serial = _to_datetime(value, epoch)
     subsecond = next((t[1] for t in tokens if t[0] == "subsec"), 0)
-    if not subsecond:
-        moment = (moment + dt.timedelta(microseconds=500_000)).replace(microsecond=0)
+    # Round once, to the shown precision, so a carry reaches seconds, minutes and elapsed units alike. ~keep
+    step = 10 ** (6 - subsecond)
+    shift = (moment.microsecond + step // 2) // step * step - moment.microsecond
+    moment += dt.timedelta(microseconds=shift)
+    elapsed_seconds = round(serial * 86400 * 10**subsecond) / 10**subsecond
     twelve = any(t[0] == "ampm" for t in tokens)
     minutes = _minute_positions(tokens)
     out = []
@@ -345,15 +372,14 @@ def format_date(value: Any, tokens: list[tuple], epoch: dt.datetime) -> str:
         if kind in {"lit", "comma", "slash", "percent", "digit"}:
             out.append(token[1])
         elif kind == "subsec":
-            fraction = _round(moment.microsecond / 1e6, token[1])
-            out.append("." + f"{fraction:f}".partition(".")[2])
+            out.append("." + f"{moment.microsecond:06d}"[: token[1]])
         elif kind == "ampm":
             upper = token[1][0].isupper()
             text = ("AM" if moment.hour < 12 else "PM") if len(token[1]) == 5 else ("A" if moment.hour < 12 else "P")
             out.append(text if upper else text.lower())
         elif kind == "elapsed":
-            total = serial * {"h": 24, "m": 1440, "s": 86400}[token[1]]
-            out.append(f"{math.floor(total + 1e-9):0{token[2]}d}")
+            total = elapsed_seconds / {"h": 3600, "m": 60, "s": 1}[token[1]]
+            out.append(f"{math.floor(total):0{token[2]}d}")
         elif kind == "date":
             out.append(_date_part(moment, token[1], token[2], index in minutes, twelve))
         elif kind == "general":
@@ -457,7 +483,10 @@ def format_value(value: Any, code: str | None, *, date1904: bool = False, builti
         section = next((s for s in sections if _is_date(s)), None)
         if section is None:
             return _temporal_fallback(value)
-        return format_date(value, _date_tokens(section), epoch).strip()
+        try:
+            return format_date(value, _date_tokens(section), epoch).strip()
+        except (OverflowError, ValueError):
+            return general(value) if isinstance(value, (int, float)) else _temporal_fallback(value)
     number = float(value) if not isinstance(value, int) else value
     section, signed = _choose(sections, number)
     if not section:

@@ -255,9 +255,9 @@ class _HtmlWalker:
             content = inner.blocks
             text = content[0][1] if content and content[0][0] == "para" else ""
             content = content[1:] if text else content
-            if text and ordered:
+            if ordered:
                 self.blocks.append(("item", depth, True, text, f"{_ordinal(counter, kind)}.", counter))
-            elif text:
+            elif text or content:
                 self.blocks.append(("item", depth, False, text))
             self.blocks += [block if block[0] in {"item", "sub"} else ("sub", depth, block) for block in content]
 

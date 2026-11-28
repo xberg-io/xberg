@@ -59,7 +59,7 @@ def escape_inline(text: str) -> str:
 def escape_block(text: str) -> str:
     """Escape inline markup plus a leading list or thematic-break marker."""
     text = escape_inline(text)
-    if text[:1] in "-+":
+    if text.startswith(("-", "+")):
         return "\\" + text
     return _ORDERED_START.sub(r"\1\\\2", text, count=1)
 
@@ -146,14 +146,17 @@ def _render_list_markdown(group: list[Block]) -> str:
     out: list[str] = []
     for indent, marker, text, block in _list_lines(group):
         if marker is not None:
-            out.append(f"{' ' * indent}{marker} {_markdown_text(text, block_start=True)}")
+            out.append(f"{' ' * indent}{marker} {_markdown_text(text, block_start=True)}".rstrip())
             continue
         nested = _render_block_markdown(block)
         if nested:
-            out.append("")
+            if out and out[-1]:
+                out.append("")
             out += [f"{' ' * indent}{line}" if line else "" for line in nested.split("\n")]
             out.append("")
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n")
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out)
 
 
 def _render_block_markdown(block: Block) -> str:

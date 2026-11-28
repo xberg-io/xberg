@@ -165,7 +165,9 @@ class _Numbering:
             counters[ilvl] += 1
         for deeper in range(ilvl + 1, 9):
             deeper_lvl = self._level(num_id, abstract, deeper)
-            if _wval(deeper_lvl, "lvlRestart") != "0":
+            # ECMA-376 17.9.10: lvlRestart k restarts this level only after a level numbered k or lower. ~keep
+            restart = _wval(deeper_lvl, "lvlRestart")
+            if restart is None or (restart.isdigit() and int(restart) >= ilvl + 1):
                 counters[deeper] = None
         legal = _flag(lvl.find(f"{_W}isLgl")) is True
         template = _wval(lvl, "lvlText")
@@ -283,11 +285,11 @@ class _DocxReader:
         return previous
 
     def _drawing(self, drawing: Any, state: Inline) -> None:
-        if any(True for _ in drawing.iter(_A_BLIP, _V_IMAGEDATA)):
+        stops = {f"{_MC}Fallback", f"{_W}txbxContent"}
+        if any(not _nested_under(image, drawing, stops) for image in drawing.iter(_A_BLIP, _V_IMAGEDATA)):
             state.images += 1
             if not "".join(state.text).strip():
                 state.images_before += 1
-        stops = {f"{_MC}Fallback", f"{_W}txbxContent"}
         state.boxes += [box for box in drawing.iter(f"{_W}txbxContent") if not _nested_under(box, drawing, stops)]
 
     def _inline(self, element: Any, state: Inline) -> None:
@@ -313,7 +315,7 @@ class _DocxReader:
             elif tag == f"{_W}p":
                 previous = self._start_paragraph(child)
                 numbered = self.numbered(child)
-                if numbered and numbered[3] != "none" and numbered[1]:
+                if numbered and numbered[3] not in _UNNUMBERED and numbered[1]:
                     state.text.append(f"{numbered[1]} ")
                 self._inline(child, state)
                 state.text.append(" ")
