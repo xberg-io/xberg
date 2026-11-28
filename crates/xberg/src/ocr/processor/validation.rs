@@ -10,13 +10,7 @@ use std::borrow::Cow;
 use std::env;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::ocr::tessdata_download::{PINNED, PinTables};
-/// WASM stand-in: no pins, since nothing is downloaded or adopted there.
-#[cfg(target_arch = "wasm32")]
-struct PinTables<'a>(std::marker::PhantomData<&'a ()>);
-#[cfg(target_arch = "wasm32")]
-const PINNED: PinTables<'static> = PinTables(std::marker::PhantomData);
 
 /// Validate language configuration and check for traineddata files.
 ///
@@ -174,16 +168,8 @@ struct Provision<'a> {
     fetch: &'a dyn Fn(&str, TessdataModel, &Path) -> Result<bool, OcrError>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn download_pack(lang: &str, model: TessdataModel, directory: &Path) -> Result<bool, OcrError> {
     crate::ocr::tessdata_download::ensure_language_pack(lang, model, directory, &[])
-}
-
-#[cfg(target_arch = "wasm32")]
-fn download_pack(lang: &str, _model: TessdataModel, _directory: &Path) -> Result<bool, OcrError> {
-    Err(OcrError::TesseractInitializationFailed(format!(
-        "Cannot download language pack '{lang}' on WASM"
-    )))
 }
 
 /// [`resolve_tessdata_path_in`] with the pack sources given as an argument.
@@ -403,7 +389,6 @@ fn hash_pack_identities_with<'a>(
 
 /// Hash what tells the regular file at `path` from every other version of it, or return false
 /// when nothing can.
-#[cfg(not(target_arch = "wasm32"))]
 fn hash_pack_key(
     hasher: &mut blake3::Hasher,
     lang: &str,
@@ -482,7 +467,6 @@ fn adoption_sources(
 /// [`adoption_sources`] for a caller that fills a set directory outside the resolver (`cache
 /// warm`): the same list for the cache whose flat tessdata directory is `flat`, with the system
 /// directories unless `XBERG_TESSDATA_SYSTEM_PATHS` turns them off.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn adoption_sources_beside(flat: &Path, model: TessdataModel) -> Vec<PathBuf> {
     adoption_sources(
         flat,
@@ -494,7 +478,6 @@ pub(crate) fn adoption_sources_beside(flat: &Path, model: TessdataModel) -> Vec<
 
 /// The size and modification time of each candidate source file, to tell whether a failed
 /// adoption is worth retrying.
-#[cfg(not(target_arch = "wasm32"))]
 type SourceState = Vec<Option<(u64, std::time::SystemTime)>>;
 
 /// Copy the packs both sets share (`osd`, `equ`) into the managed directory from verified local
@@ -507,7 +490,6 @@ type SourceState = Vec<Option<(u64, std::time::SystemTime)>>;
 /// `repair` is whether `directory` was reached as xberg's own verified best directory
 /// ([`holds_verified_best`]); a directory the caller named (`tessdata_path`, `TESSDATA_PREFIX`)
 /// keeps a pack it already has, even when it is the managed one.
-#[cfg(not(target_arch = "wasm32"))]
 fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf], pins: &PinTables<'_>, repair: bool) {
     static FAILED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, SourceState>>> =
         std::sync::LazyLock::new(Default::default);
@@ -545,16 +527,6 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn adopt_shared_packs(
-    _directory: &Path,
-    _model: TessdataModel,
-    _sources: &[PathBuf],
-    _pins: &PinTables<'_>,
-    _repair: bool,
-) {
-}
-
 fn log_resolved(
     directory: &str,
     languages: &[String],
@@ -581,7 +553,6 @@ fn log_resolved(
 /// `tessdata_best`, once per directory and finding: naming the languages when their packs are
 /// verified `tessdata_fast`, and with the general notice when a pack is no pinned one (a
 /// user-trained model stays usable). Silent when every requested pack is verified `best`.
-#[cfg(not(target_arch = "wasm32"))]
 fn warn_unverified_best(directory: &str, languages: &[String], pins: &PinTables<'_>) {
     if pins.verified_model(Path::new(directory), languages) == Some(TessdataModel::Best) {
         return;
@@ -616,7 +587,6 @@ fn warn_explicit_directory_used_as_given(directory: &str) {
 
 /// The requested languages whose pack in `directory` is verified to be the pinned
 /// `tessdata_fast` one.
-#[cfg(not(target_arch = "wasm32"))]
 fn packs_verified_fast<'a>(directory: &str, languages: &'a [String], pins: &PinTables<'_>) -> Vec<&'a str> {
     languages
         .iter()
@@ -719,7 +689,6 @@ fn directory_serves(directory: &str, languages: &[String], verified_best: bool, 
         })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn pack_serves(pack: &Path, lang: &str, verified_best: bool, pins: &PinTables<'_>) -> bool {
     if verified_best && pins.pin(lang, TessdataModel::Best).is_some() {
         pins.classify(lang, pack).is(TessdataModel::Best)
@@ -871,7 +840,6 @@ const SYSTEM_TESSDATA_PATHS: &[&str] = &[
 ///
 /// Returns the languages whose wrong file in the `best` directory could not be moved aside
 /// because the directory cannot be written: they are left as they are.
-#[cfg(not(target_arch = "wasm32"))]
 fn materialize_missing_languages(
     tessdata_path: &Path,
     languages: &[String],
@@ -931,22 +899,6 @@ fn materialize_missing_languages(
     }
 
     Ok(used_as_given)
-}
-
-/// WASM stub: no network access, no file writes.
-#[cfg(target_arch = "wasm32")]
-fn materialize_missing_languages(
-    _tessdata_path: &Path,
-    languages: &[String],
-    _model: TessdataModel,
-    _sources: &[PathBuf],
-    _provision: &Provision<'_>,
-    _verified_best: bool,
-) -> Result<Vec<String>, OcrError> {
-    Err(OcrError::TesseractInitializationFailed(format!(
-        "Cannot download language packs on WASM. Requested: {:?}",
-        languages
-    )))
 }
 
 /// Resolve all installed Tesseract languages from the tessdata directory.

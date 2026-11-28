@@ -5,13 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 
 use super::error::OcrError;
 #[cfg(paddle_ocr)]
 use super::tessdata_download::pinned_source_url;
-#[cfg(not(target_arch = "wasm32"))]
 use super::tessdata_download::{ensure_language_pack, pinned_packs};
 use crate::core::config::TessdataModel;
 
@@ -21,13 +19,11 @@ use crate::core::config::TessdataModel;
 pub struct TessdataManager {
     cache_dir: PathBuf,
     model: TessdataModel,
-    #[cfg(not(target_arch = "wasm32"))]
     adopt_from: Vec<PathBuf>,
 }
 
 /// The local directories a manager writing into `set_dir` may copy verified packs from: those
 /// OCR resolution adopts from when `set_dir` is a `<root>/<model>` set directory, none otherwise.
-#[cfg(not(target_arch = "wasm32"))]
 fn adoption_sources(set_dir: &Path, model: TessdataModel) -> Vec<PathBuf> {
     match set_dir.parent() {
         Some(flat) if set_dir.file_name().is_some_and(|name| name == model.as_str()) => {
@@ -61,7 +57,6 @@ impl TessdataManager {
         let cache_dir =
             cache_dir.unwrap_or_else(|| crate::cache_dir::resolve_cache_dir("tessdata").join(model.as_str()));
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
             adopt_from: adoption_sources(&cache_dir, model),
             cache_dir,
             model,
@@ -85,7 +80,6 @@ impl TessdataManager {
     /// reported as not cached and replaced by the next download.
     pub fn is_language_cached(&self, lang: &str) -> bool {
         let pack = self.cache_dir.join(format!("{lang}.traineddata"));
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let pins = &super::tessdata_download::PINNED;
             if self.model == TessdataModel::Best && pins.pin(lang, self.model).is_some() {
@@ -122,27 +116,9 @@ impl TessdataManager {
             .collect()
     }
 
-    /// WebAssembly cannot download tessdata, so this is an error there rather than a count of
-    /// zero, which would read as "already cached".
-    #[cfg(target_arch = "wasm32")]
-    pub fn ensure_all_languages(&self) -> Result<usize, OcrError> {
-        self.ensure_languages(&[])
-    }
-
-    /// WebAssembly cannot download tessdata, so this is an error there rather than a count of
-    /// zero, which would read as "already cached".
-    #[cfg(target_arch = "wasm32")]
-    pub fn ensure_languages(&self, _languages: &[&str]) -> Result<usize, OcrError> {
-        Err(OcrError::TesseractInitializationFailed(format!(
-            "tessdata_{} cannot be downloaded on WebAssembly; supply the models through OcrConfig::tessdata_bytes",
-            self.model
-        )))
-    }
-
     /// Downloads every pinned traineddata file of this manager's model set.
     ///
     /// Skips files that already exist. Returns the count of newly downloaded files.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn ensure_all_languages(&self) -> Result<usize, OcrError> {
         let languages: Vec<&str> = pinned_packs(self.model).iter().map(|&(lang, _, _)| lang).collect();
         self.ensure_languages(&languages)
@@ -155,7 +131,6 @@ impl TessdataManager {
     /// against the pins before anything is written, and one with no pinned pack is an error.
     /// Returns the count of newly published files, or an error naming the languages whose wrong
     /// file in a `best` directory could not be replaced because the directory cannot be written.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn ensure_languages(&self, languages: &[&str]) -> Result<usize, OcrError> {
         let languages: Vec<&str> = languages
             .iter()
