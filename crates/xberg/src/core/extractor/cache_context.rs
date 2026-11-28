@@ -301,10 +301,10 @@ fn unidentified_model() -> Option<String> {
 ///
 /// Stats files: it never creates a directory or downloads, and reads a model only to identify it
 /// (a pinned-size pack against its pin, and off Unix any other pack by its bytes), on Unix once
-/// per file version, since it runs for requests that may not reach OCR at all. A selection that no directory serves yet (the engine
-/// would download its packs) is keyed on its set, languages, candidate directories and the
-/// identity of the packs already in them instead; once the packs exist the key changes, so
-/// nothing read before is served after.
+/// per file version, since it runs for requests that may not reach OCR at all. A selection that
+/// no directory serves yet (the engine would download its packs) is keyed on its set, languages,
+/// candidate directories and the identity of the packs already in them instead; once the packs
+/// exist the key changes, so nothing read before is served after.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[must_use]
 fn hash_tessdata_selection(
@@ -335,6 +335,19 @@ fn hash_tessdata_selection(
     } else {
         languages.iter().map(|language| (*language).to_owned()).collect()
     };
+    // ~keep A name that is a path is rejected when OCR runs; its key must not stat or read the
+    // file it names.
+    if !wildcard
+        && languages
+            .iter()
+            .any(|language| !language.is_empty() && !crate::core::config::ocr::is_tesseract_language_name(language))
+    {
+        hash.update(&[2]);
+        for language in &languages {
+            frame(hash, language.as_bytes());
+        }
+        return true;
+    }
     let override_path = selection.directory.as_deref();
     let Some(directory) = existing_tessdata_dir_for(&required, override_path, env) else {
         hash.update(&[0]);
@@ -367,10 +380,31 @@ fn hash_tessdata_selection(
             })
             .collect();
         installed.sort();
-        hash_pack_identities(hash, &directory, installed.iter().map(String::as_str))
+        hash_observed_packs(
+            hash,
+            &directory,
+            &installed.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
     } else {
-        hash_pack_identities(hash, &directory, languages.iter().copied())
+        hash_observed_packs(hash, &directory, &languages)
     }
+}
+
+/// [`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities) of
+/// `languages` in `directory`, also recorded as the identity this request's key saw, so the
+/// engine that later reads them can tell a pack swapped and restored in between.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[must_use]
+fn hash_observed_packs(hash: &mut blake3::Hasher, directory: &std::path::Path, languages: &[&str]) -> bool {
+    let mut packs = blake3::Hasher::new();
+    let identified =
+        crate::ocr::processor::validation::hash_pack_identities(&mut packs, directory, languages.iter().copied());
+    let identity = packs.finalize();
+    if identified {
+        super::cacheability::observe_primary_packs(directory, languages, identity);
+    }
+    hash.update(identity.as_bytes());
+    identified
 }
 
 /// The vertical Japanese and Han retry models of every request, as the outer key follows them.
@@ -444,6 +478,23 @@ struct ModelSelection {
     vertical_japanese_retry: bool,
 }
 
+/// Formats whose children are extracted with the same config, so a page image inside one is read
+/// with the request's Tesseract models even though the container itself is not an image or PDF.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn is_ocr_container_mime(mime: &str) -> bool {
+    [
+        "application/zip",
+        "application/x-tar",
+        "application/gzip",
+        "application/x-7z-compressed",
+        "message/rfc822",
+        "application/vnd.ms-outlook",
+        "application/vnd.ms-outlook-pst",
+    ]
+    .iter()
+    .any(|container| mime.eq_ignore_ascii_case(container))
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl ModelSelection {
     fn for_script_retry(config: &ExtractionConfig, mime: Option<&str>) -> Option<Self> {
@@ -460,12 +511,13 @@ impl ModelSelection {
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
         });
         let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        if !(image || pdf || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
+        let container = mime.is_some_and(is_ocr_container_mime);
+        if !(image || pdf || container || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
             return None;
         }
         let default_ocr = config.ocr_or_default();
         let ocr: &crate::core::config::OcrConfig = &default_ocr;
-        if ocr.backend != "tesseract" || ocr.pipeline.is_some() {
+        if !ocr.backend.eq_ignore_ascii_case("tesseract") || ocr.pipeline.is_some() {
             return None;
         }
 
@@ -526,7 +578,8 @@ impl ModelSelection {
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
         });
         let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        if !(image || pdf || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
+        let container = mime.is_some_and(is_ocr_container_mime);
+        if !(image || pdf || container || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
             return Vec::new();
         }
         let default_ocr = config.ocr_or_default();
@@ -545,7 +598,7 @@ impl ModelSelection {
         if let Some(pipeline) = &ocr.pipeline {
             for stage in pipeline.stages.iter().take(MAX_MODEL_SELECTIONS) {
                 let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
-                if inputs.backend() != "tesseract" {
+                if !inputs.backend().eq_ignore_ascii_case("tesseract") {
                     continue;
                 }
                 let stage = selection(inputs.languages(), inputs.directory().map(std::path::Path::to_path_buf));
@@ -575,7 +628,7 @@ impl ModelSelection {
         if ocr.pipeline.is_some() {
             return None;
         }
-        if !(pdf || image) || !ocr.enabled || ocr.backend != "tesseract" {
+        if !(pdf || image) || !ocr.enabled || !ocr.backend.eq_ignore_ascii_case("tesseract") {
             return None;
         }
         let explicit_osd = matches!(
@@ -727,7 +780,7 @@ impl CacheDependency {
         }
         for stage in &pipeline.stages {
             let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
-            if inputs.backend() != "tesseract"
+            if !inputs.backend().eq_ignore_ascii_case("tesseract")
                 || !matches!(inputs.tesseract().and_then(|tesseract| tesseract.psm), Some(0 | 1 | 12))
             {
                 continue;
@@ -894,6 +947,119 @@ mod tests {
         with_section.use_cache = true;
         with_section.disable_ocr = true;
         assert!(selected(&with_section, Some("image/png")).is_empty());
+    }
+
+    #[test]
+    fn containers_that_ocr_their_children_select_the_tesseract_models() {
+        let selected =
+            |config: &ExtractionConfig, mime: &str| CacheDependency::for_config(config, Some(mime)).tessdata.len();
+        let default = ExtractionConfig::default();
+        for container in [
+            "application/zip",
+            "application/x-tar",
+            "application/gzip",
+            "application/x-7z-compressed",
+            "message/rfc822",
+            "application/vnd.ms-outlook",
+            "application/vnd.ms-outlook-pst",
+            "Application/ZIP; charset=binary",
+        ] {
+            assert_eq!(selected(&default, container), 1, "{container}");
+        }
+        let disabled = ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(selected(&disabled, "application/zip"), 0);
+    }
+
+    #[test]
+    fn a_language_that_is_a_path_is_keyed_by_name_without_touching_the_file_it_names() {
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let named = models.path().join("x.traineddata");
+        std::fs::write(&named, b"a model that must not be read").unwrap();
+        let path_language = format!("{}/x", models.path().display());
+        let selection = |language: &str| ModelSelection {
+            languages: vec![language.into()],
+            directory: None,
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: crate::core::config::TessdataModel::Fast,
+        };
+        let context = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection(&path_language), &env));
+            hash.finalize()
+        };
+        let before = context();
+        // ~keep A different length, so a stat of the named file would change the key.
+        std::fs::write(&named, b"replaced with other bytes entirely").unwrap();
+        assert_eq!(before, context(), "the file the name points at is not part of the key");
+    }
+
+    #[tokio::test]
+    async fn a_primary_pack_swapped_and_restored_between_key_and_ocr_cannot_publish() {
+        use crate::core::extractor::cacheability;
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let english = models.path().join("eng.traineddata");
+        std::fs::write(&english, b"model A").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: Some(models.path().to_owned()),
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: crate::core::config::TessdataModel::Fast,
+        };
+
+        cacheability::scope(async {
+            let mut key = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut key, &selection, &env));
+            assert!(cacheability::can_publish_outer_result());
+
+            // ~keep Different lengths: two writes in one clock tick can share a modification time.
+            std::fs::write(&english, b"model B, read by OCR").unwrap();
+            let mut engine = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut engine, &selection, &env));
+            std::fs::write(&english, b"model A").unwrap();
+
+            let mut restored = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut restored, &selection, &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            let mut key = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut key, &selection, &env));
+            let mut again = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut again, &selection, &env));
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "an unchanged pack still publishes"
+            );
+        })
+        .await;
     }
 
     #[test]

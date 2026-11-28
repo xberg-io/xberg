@@ -1350,8 +1350,9 @@ impl OcrConfig {
                 if let Some(ref languages) = stage.language {
                     validate_languages(languages)?;
                 }
+                // ~keep A stage without its own Tesseract section reads the parent's.
                 validate_tesseract_tuning(
-                    stage.tesseract_config.as_ref(),
+                    stage.tesseract_config.as_ref().or(self.tesseract_config.as_ref()),
                     stage.language.as_deref().unwrap_or(&self.language),
                     &stage.backend,
                 )?;
@@ -2012,6 +2013,22 @@ mod tests {
         }))
         .unwrap();
         assert!(tuned.validate().is_err(), "tuning checks stay on for every backend");
+    }
+
+    #[test]
+    fn should_reject_a_path_inherited_by_a_tesseract_pipeline_stage() {
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["../x"]},
+            "pipeline": {"stages": [{"backend": "tesseract"}]}
+        }))
+        .unwrap();
+
+        let message = config
+            .validate()
+            .expect_err("the stage reads the parent's section")
+            .to_string();
+        assert!(message.contains("'../x'"), "{message}");
     }
 
     #[test]

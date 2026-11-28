@@ -254,11 +254,14 @@ impl<'a> PinTables<'a> {
             Ok(aside) => aside,
             // ~keep Another process moved it first.
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SetAside::Untouched),
+            // ~keep A denied rename is read-only only when the directory cannot be written at all;
+            // otherwise (a sticky directory, a file owned by someone else) the wrong pack is not
+            // served as given.
             Err(error)
                 if matches!(
                     error.kind(),
                     ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
-                ) =>
+                ) && !directory_is_writable(output_dir) =>
             {
                 warn_blocked_once(&path, model, &error);
                 return Ok(SetAside::Blocked);
@@ -307,6 +310,15 @@ pub(crate) enum SetAside {
     /// The file is not the pinned pack, but the directory cannot be written, so it stays and is
     /// used as given.
     Blocked,
+}
+
+/// Whether a file can be created in `directory`, probed by creating and removing one.
+fn directory_is_writable(directory: &Path) -> bool {
+    #[cfg(test)]
+    if read_only_for_tests::contains(directory) {
+        return false;
+    }
+    tempfile::Builder::new().tempfile_in(directory).is_ok()
 }
 
 fn rename_aside(from: &Path, to: &Path) -> std::io::Result<()> {

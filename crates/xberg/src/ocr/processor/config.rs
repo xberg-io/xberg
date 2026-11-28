@@ -500,6 +500,17 @@ mod tests {
     }
 
     #[test]
+    fn test_result_schema_version_is_pinned() {
+        // Bump it whenever recognition output for the same input and config can change (an
+        // engine or Leptonica upgrade, a changed post-processing step): the engine version is not
+        // part of the key, so the schema version is what retires results cached by the old one.
+        assert_eq!(
+            TESSERACT_RESULT_SCHEMA_VERSION, 22,
+            "a schema bump is deliberate: update this pin and say why in the changelog"
+        );
+    }
+
+    #[test]
     fn test_hash_config_frames_result_schema_version() {
         let config = create_test_config();
 

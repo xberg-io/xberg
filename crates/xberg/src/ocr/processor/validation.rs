@@ -232,13 +232,13 @@ fn resolve_tessdata_path_with(
     })?;
 
     // ~keep A best request is only ever filled into the managed best directory, whose packs are
-    // held to their pins.
-    let destination_is_verified = tessdata_env.model == TessdataModel::Best;
-    let used_as_given =
-        materialize_missing_languages(&destination, languages, tessdata_env.model, &sources, provision)?;
+    // held to their pins unless the caller named that directory, which then keeps its packs.
     let repair = destination
         .to_str()
         .is_some_and(|dir| holds_verified_best(dir, override_path, tessdata_env, provision.system));
+    let destination_is_verified = repair;
+    let used_as_given =
+        materialize_missing_languages(&destination, languages, tessdata_env.model, &sources, provision, repair)?;
     adopt_shared_packs(&destination, tessdata_env.model, &sources, provision.pins, repair);
 
     let dest_str = destination
@@ -350,17 +350,6 @@ impl FileStamp {
         };
         settled(self.modified) && changed.is_some_and(settled)
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn hash_into(&self, hasher: &mut blake3::Hasher) {
-        hasher.update(&self.len.to_le_bytes());
-        let (side, offset) = match self.modified.duration_since(std::time::UNIX_EPOCH) {
-            Ok(after) => (1_u8, after),
-            Err(before) => (2, before.duration()),
-        };
-        hasher.update(&[side]);
-        hasher.update(&offset.as_nanos().to_le_bytes());
-    }
 }
 
 /// Hash what identifies each language's model file in `directory`: the language, then for a
@@ -444,27 +433,6 @@ fn hash_pack_key(
     };
     hasher.update(&[4]);
     hasher.update(digest.as_bytes());
-    true
-}
-
-#[cfg(target_arch = "wasm32")]
-fn hash_pack_key(
-    hasher: &mut blake3::Hasher,
-    _lang: &str,
-    _path: &Path,
-    metadata: &std::fs::Metadata,
-    _pins: &PinTables<'_>,
-) -> bool {
-    hash_stamp(hasher, metadata)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn hash_stamp(hasher: &mut blake3::Hasher, metadata: &std::fs::Metadata) -> bool {
-    let Some(stamp) = FileStamp::of(metadata) else {
-        return false;
-    };
-    hasher.update(&[1]);
-    stamp.hash_into(hasher);
     true
 }
 
@@ -636,14 +604,6 @@ fn warn_unverified_best(directory: &str, languages: &[String], pins: &PinTables<
     }
 }
 
-/// WASM has no pins to verify a pack against.
-#[cfg(target_arch = "wasm32")]
-fn warn_unverified_best(directory: &str, _languages: &[String], _pins: &PinTables<'_>) {
-    if first_best_warning_for(directory) {
-        warn_explicit_directory_used_as_given(directory);
-    }
-}
-
 fn warn_explicit_directory_used_as_given(directory: &str) {
     tracing::warn!(
         directory,
@@ -731,9 +691,13 @@ fn holds_verified_best(
     tessdata_env: &TessdataEnv,
     system: &SystemTessdataDirs<'_>,
 ) -> bool {
-    if tessdata_env.model != TessdataModel::Best
-        || override_path.and_then(Path::to_str) == Some(directory)
-        || tessdata_env.tessdata_prefix.as_deref() == Some(directory)
+    if tessdata_env.model != TessdataModel::Best {
+        return false;
+    }
+    let canonical = canonical_tessdata_dir(directory);
+    let names_directory = |named: &str| canonical_tessdata_dir(named) == canonical;
+    if override_path.and_then(Path::to_str).is_some_and(names_directory)
+        || tessdata_env.tessdata_prefix.as_deref().is_some_and(names_directory)
     {
         return false;
     }
@@ -760,12 +724,6 @@ fn pack_serves(pack: &Path, lang: &str, verified_best: bool, pins: &PinTables<'_
     } else {
         pack.is_file()
     }
-}
-
-/// WASM has no pins to hold a pack to.
-#[cfg(target_arch = "wasm32")]
-fn pack_serves(pack: &Path, _lang: &str, _verified_best: bool, _pins: &PinTables<'_>) -> bool {
-    pack.is_file()
 }
 
 /// A candidate tessdata directory and whether the primary resolution holds its packs to the
@@ -918,12 +876,12 @@ fn materialize_missing_languages(
     model: TessdataModel,
     sources: &[PathBuf],
     provision: &Provision<'_>,
+    verified_best: bool,
 ) -> Result<Vec<String>, OcrError> {
     let mut used_as_given = Vec::new();
-    // ~keep Best packs are only ever filled into the managed best directory, where a file that
-    // is not the pinned pack (hand-copied fast data, an empty or truncated file) is replaced
-    // rather than served.
-    let verified_best = model == TessdataModel::Best;
+    // ~keep In the managed best directory reached through the search order, a file that is not
+    // the pinned pack (hand-copied fast data, an empty or truncated file) is replaced rather than
+    // served; a directory the caller named keeps its packs.
     for lang in languages {
         let traineddata_path = tessdata_path.join(format!("{}.traineddata", lang));
         if pack_serves(&traineddata_path, lang, verified_best, provision.pins) {
@@ -980,6 +938,7 @@ fn materialize_missing_languages(
     _model: TessdataModel,
     _sources: &[PathBuf],
     _provision: &Provision<'_>,
+    _verified_best: bool,
 ) -> Result<Vec<String>, OcrError> {
     Err(OcrError::TesseractInitializationFailed(format!(
         "Cannot download language packs on WASM. Requested: {:?}",

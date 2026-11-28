@@ -47,6 +47,9 @@ enum ModelObservation {
     /// The candidate directories and the `+`-joined list the Han retry reads with.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     HanRetry(Vec<String>, String),
+    /// The canonical directory and the `+`-joined languages of the primary model files.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    PrimaryPacks(PathBuf, String),
 }
 
 #[derive(Default)]
@@ -338,6 +341,19 @@ pub(crate) fn observe_han_retry_models(directories: &[String], languages: &str, 
         context.observe_model(
             ModelObservation::HanRetry(directories.to_vec(), languages.to_owned()),
             revision.unwrap_or_else(|| blake3::hash(b"missing-han-retry")),
+        );
+    }
+}
+
+/// Record the identity of the primary packs of `languages` in `directory` as the request's key and
+/// engine saw them, so a pack swapped and swapped back between the two cannot publish text read
+/// from the other one under the key of the first.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identity: blake3::Hash) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::PrimaryPacks(directory.to_path_buf(), languages.join("+")),
+            identity,
         );
     }
 }

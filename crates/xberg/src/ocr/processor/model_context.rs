@@ -350,6 +350,13 @@ impl ModelContext {
     fn for_config(directory: String, psm: u8, languages: Vec<String>) -> Result<Self, OcrError> {
         let mut context = Self::for_path(directory, psm)?;
         let (hash, known) = identify_packs(&context.directory, &languages);
+        if known {
+            crate::core::extractor::cacheability::observe_primary_packs(
+                &context.canonical_directory,
+                &languages.iter().map(String::as_str).collect::<Vec<_>>(),
+                hash,
+            );
+        }
         context.identity = Some(PackIdentity {
             languages: languages.clone(),
             hash,
@@ -785,6 +792,40 @@ mod tests {
             Some(false),
             "the recheck compares snapshots, sees the change, and never hashes a pack identity"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn primary_pack_rollback_between_key_and_ocr_cannot_publish() {
+        use crate::core::extractor::cacheability;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().to_str().unwrap().to_owned();
+        let english = root.path().join("eng.traineddata");
+        std::fs::write(&english, b"primary model A").unwrap();
+        let open = || ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+
+        cacheability::scope(async {
+            open();
+            assert!(cacheability::can_publish_outer_result());
+            // ~keep A different length: two writes in one clock tick can share a modification time.
+            std::fs::write(&english, b"primary model B, read meanwhile").unwrap();
+            open();
+            std::fs::write(&english, b"primary model A").unwrap();
+            open();
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+
+        cacheability::scope(async {
+            open();
+            open();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "an unchanged pack still publishes"
+            );
+        })
+        .await;
     }
 
     #[cfg(not(target_arch = "wasm32"))]

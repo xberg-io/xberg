@@ -520,7 +520,7 @@ fn test_materialize_eng_from_bundled_bytes() {
     let langs = vec!["eng".to_string()];
 
     let provision = offline(&NO_SYSTEM, &PINNED);
-    materialize_missing_languages(dir.path(), &langs, TessdataModel::Fast, &[], &provision).unwrap();
+    materialize_missing_languages(dir.path(), &langs, TessdataModel::Fast, &[], &provision, false).unwrap();
     assert!(dir.path().join("eng.traineddata").exists());
     assert!(directory_serves(dir.path().to_str().unwrap(), &langs, false, &PINNED));
     assert_eq!(
@@ -697,6 +697,50 @@ fn test_a_wrong_file_in_the_managed_best_directory_is_replaced_not_served() {
             resolved
         );
         assert_eq!(fetched.get(), 1, "the verified pack is not fetched again");
+    }
+}
+
+#[test]
+fn test_a_named_managed_best_directory_missing_a_language_keeps_the_users_packs() {
+    let (fast_pack, best_pack) = (sha256_hex(b"fast"), sha256_hex(b"best!"));
+    let fast = [("deu", fast_pack.as_str(), 4), ("eng", fast_pack.as_str(), 4)];
+    let best = [("deu", best_pack.as_str(), 5), ("eng", best_pack.as_str(), 5)];
+    let pins = PinTables {
+        fast: &fast,
+        best: &best,
+    };
+    for spelling in ["", "/", "/./"] {
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("eng.traineddata"), b"my own english").unwrap();
+        let named = PathBuf::from(format!("{}{spelling}", managed.display()));
+        let fetch = |lang: &str, _: TessdataModel, directory: &Path| -> Result<bool, OcrError> {
+            assert_eq!(lang, "deu", "only the missing language is fetched");
+            std::fs::write(directory.join("deu.traineddata"), b"best!").unwrap();
+            Ok(true)
+        };
+        let provision = Provision {
+            system: &NO_SYSTEM,
+            pins: &pins,
+            fetch: &fetch,
+        };
+
+        let resolved = resolve_tessdata_path_with(
+            &["eng".to_string(), "deu".to_string()],
+            Some(named.as_path()),
+            &cache_env(cache.path(), TessdataModel::Best),
+            &provision,
+        )
+        .unwrap();
+
+        assert_eq!(resolved, managed.to_str().unwrap(), "{spelling:?}");
+        assert_eq!(
+            std::fs::read(managed.join("eng.traineddata")).unwrap(),
+            b"my own english",
+            "{spelling:?}"
+        );
+        assert!(!managed.join("eng.traineddata.unverified").exists(), "{spelling:?}");
     }
 }
 
