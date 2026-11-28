@@ -127,14 +127,14 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
     }
     let base = axis[0].base;
     let rest: Vec<&Piece<'_>> = glyphs.iter().copied().filter(|piece| !contains(&axis, piece)).collect();
+    let on_axis = |piece: &Piece<'_>| {
+        (piece.base - base).abs() <= size * OFF_AXIS_EM
+            || (piece.radical && covers_axis_radicand(piece, &axis, &glyphs, size))
+    };
     let mut items: Vec<Item<'_, '_>> = axis
         .iter()
         .copied()
-        .chain(
-            rest.iter()
-                .copied()
-                .filter(|piece| (piece.base - base).abs() <= size * OFF_AXIS_EM),
-        )
+        .chain(rest.iter().copied().filter(|piece| on_axis(piece)))
         .map(|piece| Item::new(piece.x0, piece.x1, ItemKind::Base(piece)))
         .collect();
     for item in &mut items {
@@ -149,18 +149,42 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
     let above = clusters(
         rest.iter()
             .copied()
-            .filter(|piece| piece.base > base + size * OFF_AXIS_EM),
+            .filter(|piece| !on_axis(piece) && piece.base > base + size * OFF_AXIS_EM),
         size,
     );
     let below = clusters(
         rest.iter()
             .copied()
-            .filter(|piece| piece.base < base - size * OFF_AXIS_EM),
+            .filter(|piece| !on_axis(piece) && piece.base < base - size * OFF_AXIS_EM),
         size,
     );
     let (above, below) = pair_stacks(&mut items, above, below, &axis, base, size);
     attach_scripts(&mut items, above, below, size);
     write_items(&items, depth)
+}
+
+/// Whether the axis row carries the radicand of a radical sign drawn off the axis: a glyph of
+/// the row, or another radical sign that has it in turn, starts right after it. A radical
+/// over a fraction part has its radicand in that part.
+fn covers_axis_radicand(radical: &Piece<'_>, axis: &[&Piece<'_>], glyphs: &[&Piece<'_>], size: f32) -> bool {
+    let reach = |from: &Piece<'_>, to: &Piece<'_>| {
+        to.x0 >= from.x1 - size * AXIS_OVERLAP_EM && to.x0 - from.x1 <= size * CLUSTER_GAP_EM
+    };
+    let mut current = radical;
+    for _ in 0..MAX_DEPTH {
+        if axis.iter().any(|glyph| reach(current, glyph)) {
+            return true;
+        }
+        match glyphs
+            .iter()
+            .copied()
+            .find(|next| next.radical && !std::ptr::eq(*next, current) && reach(current, next))
+        {
+            Some(next) => current = next,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// Two axis glyphs sharing most of their width: one row drawn over another, not a formula.
@@ -362,10 +386,18 @@ fn attach_scripts<'p, 'a>(items: &mut Vec<Item<'p, 'a>>, above: Clusters<'p, 'a>
 
 fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
     let mut tex = Tex::default();
-    let mut open_radical = false;
-    for item in items {
+    // Radical signs whose argument is still to come: each takes the item after it, the
+    // innermost last, so the braces of all of them close after that item.
+    let mut pending = 0_usize;
+    for (index, item) in items.iter().enumerate() {
         let subscript = group_tex(&item.subscripts, depth + 1)?;
         let superscript = group_tex(&item.superscripts, depth + 1)?;
+        if !radical_context_is_readable(items, index) {
+            return None;
+        }
+        // `Some(command)` for a radical sign still awaiting its argument.
+        let mut radical_sign = None;
+        let mut body = Tex::default();
         match &item.kind {
             ItemKind::Base(piece) => {
                 let (mut spelled, command) = spell_piece(piece);
@@ -373,33 +405,101 @@ fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
                     spelled = format!("\\{accent}{{{spelled}}}");
                 }
                 let radical = spelled.ends_with("\\sqrt") && item.accents.is_empty();
-                if radical && !(subscript.is_empty() && superscript.is_empty()) {
-                    tex.push(&format!("{spelled}{{{subscript}{superscript}}}"), false);
-                    continue;
-                }
-                if open_radical {
-                    tex.raw(&format!("{{{spelled}}}"));
+                if radical && has_degree(item) {
+                    if !subscript.is_empty() {
+                        return None;
+                    }
+                    radical_sign = Some(format!("{spelled}[{superscript}]"));
+                } else if radical && !(subscript.is_empty() && superscript.is_empty()) {
+                    body.raw(&format!("{spelled}{{{subscript}{superscript}}}"));
+                } else if radical {
+                    radical_sign = Some(spelled);
                 } else {
-                    tex.push(&spelled, command && item.accents.is_empty());
+                    body.push(&spelled, command && item.accents.is_empty());
+                    write_scripts(&mut body, &subscript, &superscript);
                 }
-                open_radical = radical;
             }
             ItemKind::Fraction(upper, lower) => {
                 let (numerator, denominator) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
-                tex.raw(&format!("\\frac{{{numerator}}}{{{denominator}}}"));
+                body.raw(&format!("\\frac{{{numerator}}}{{{denominator}}}"));
+                write_scripts(&mut body, &subscript, &superscript);
             }
             ItemKind::Limits(upper, lower) => {
                 let (upper, lower) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
-                tex.raw(&format!("{{}}_{{{lower}}}^{{{upper}}}"));
+                body.raw(&format!("{{}}_{{{lower}}}^{{{upper}}}"));
+                write_scripts(&mut body, &subscript, &superscript);
             }
-            ItemKind::Orphan => tex.raw("{}"),
+            ItemKind::Orphan => {
+                body.raw("{}");
+                write_scripts(&mut body, &subscript, &superscript);
+            }
         }
-        write_scripts(&mut tex, &subscript, &superscript);
+        if let Some(sign) = radical_sign {
+            if pending > 0 {
+                tex.raw("{");
+            }
+            tex.push(&sign, false);
+            pending += 1;
+        } else if pending > 0 {
+            tex.raw(&format!("{{{}}}{}", body.out, "}".repeat(pending - 1)));
+            pending = 0;
+        } else {
+            let command = body.after_command;
+            tex.push(&body.out, command);
+        }
     }
-    if open_radical {
-        tex.raw("{}");
+    if pending > 0 {
+        tex.raw(&format!("{{}}{}", "}".repeat(pending - 1)));
     }
     Some(tex.out)
+}
+
+/// Whether the extension-font radical sign at `items[index]` can be read, its radicand being
+/// the item after it. A tall sign covers a fraction, over anything else the radicand is a guess.
+/// A small sign is read only where the radicand ends the formula or a relation, punctuation or
+/// a closing delimiter follows it: `\sqrt{x^2+y^2}` arrives as x, 2, +, y, 2, and the radicand
+/// is not drawn.
+fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
+    let ItemKind::Base(sign) = &items[index].kind else {
+        return true;
+    };
+    if !sign.radical {
+        return true;
+    }
+    let mut radicand = index + 1;
+    while matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Base(next)) if next.radical) {
+        radicand += 1;
+    }
+    if sign.tall {
+        // A script of the sign would be written as its argument, not the fraction.
+        return items[index].superscripts.is_empty()
+            && items[index].subscripts.is_empty()
+            && matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Fraction(..)));
+    }
+    match items.get(radicand + 1).map(|item| &item.kind) {
+        None => true,
+        Some(ItemKind::Base(after)) => match after.text.trim().chars().next() {
+            // A decimal point or comma arrives as a span of its own between two digit spans.
+            Some('.' | ',') => !matches!(
+                items.get(radicand + 2).map(|item| &item.kind),
+                Some(ItemKind::Base(digit)) if digit.text.trim().starts_with(|c: char| c.is_ascii_digit())
+            ),
+            Some(c) => ends_a_radicand(c),
+            None => false,
+        },
+        Some(_) => false,
+    }
+}
+
+/// Whether `c` can follow a radicand: a relation, punctuation or a closing delimiter.
+fn ends_a_radicand(c: char) -> bool {
+    glyphs::is_relation(c) || matches!(c, ')' | ']' | '}' | '.' | ',' | ';' | ':' | '⟩')
+}
+
+/// Whether a radical's superscript starts over the radical sign: its degree, where a script
+/// drawn after the sign is the radicand.
+fn has_degree(item: &Item<'_, '_>) -> bool {
+    !item.superscripts.is_empty() && extent(&item.superscripts).0 < (item.x0 + item.x1) / 2.0
 }
 
 fn write_scripts(tex: &mut Tex, subscript: &str, superscript: &str) {
