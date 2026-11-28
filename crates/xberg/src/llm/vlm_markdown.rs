@@ -17,7 +17,7 @@ use crate::types::internal::{ElementKind, InternalDocument, Relationship, Relati
 static TABLE_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?)table(?:[\s>/]|$)").expect("table tag regex is valid"));
 
-/// Indentation, in bytes, from which a line is an indented code block and opens no fence or table.
+/// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
 
 enum Segment<'a> {
@@ -94,7 +94,7 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
     while offset < text.len() {
         let line_end = text[offset..].find('\n').map_or(text.len(), |at| offset + at + 1);
         let line = &text[offset..line_end];
-        let indent = line.len() - line.trim_start().len();
+        let indent = indent_columns(line);
         let trimmed = line.trim_start();
         if indent < CODE_INDENT
             && let Some((marker, length)) = fence_marker(trimmed)
@@ -130,6 +130,19 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
 }
 
 /// The marker and run length of a code fence line (three or more backticks or tildes).
+/// The columns of a line's leading whitespace, a tab advancing to the next multiple of four.
+fn indent_columns(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .fold(0, |columns, c| {
+            if c == '\t' {
+                (columns / CODE_INDENT + 1) * CODE_INDENT
+            } else {
+                columns + 1
+            }
+        })
+}
+
 fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
     let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = trimmed.chars().take_while(|c| *c == marker).count();
@@ -137,10 +150,10 @@ fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
 }
 
 fn table_start(line: &str) -> Option<usize> {
-    let indent = line.len() - line.trim_start().len();
-    if indent >= CODE_INDENT {
+    if indent_columns(line) >= CODE_INDENT {
         return None;
     }
+    let indent = line.len() - line.trim_start().len();
     let opens = TABLE_TAG.captures(&line[indent..]).filter(|caps| {
         caps.get(0).is_some_and(|tag| tag.start() == 0) && caps.get(1).is_some_and(|slash| slash.as_str().is_empty())
     });
@@ -240,6 +253,12 @@ mod tests {
     #[test]
     fn an_indented_marker_does_not_close_a_fence() {
         let text = "```\n    ```\n<table><tr><td>x</td></tr></table>\n```";
+        assert!(matches!(split_html_tables(text).as_slice(), [Segment::Markdown(whole)] if *whole == text));
+    }
+
+    #[test]
+    fn a_tab_indented_table_is_code() {
+        let text = "\t<table><tr><td>x</td></tr></table>";
         assert!(matches!(split_html_tables(text).as_slice(), [Segment::Markdown(whole)] if *whole == text));
     }
 
