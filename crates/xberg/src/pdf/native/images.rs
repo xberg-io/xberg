@@ -43,6 +43,13 @@ fn detect_image_format_from_bytes(data: &[u8]) -> &'static str {
     }
 }
 
+/// Wrap an owned encoded-image buffer without copying it; the shrink keeps the
+/// held allocation at the encoded length, as `Bytes::copy_from_slice` did.
+fn owned_bytes(mut data: Vec<u8>) -> Bytes {
+    data.shrink_to_fit();
+    Bytes::from(data)
+}
+
 /// Extract at most `limit` images in content-stream paint order.
 ///
 /// `page_image_handles` performs the cheap content-stream/CTM pass first, allowing
@@ -84,29 +91,27 @@ fn raw_pixels_to_png(
     w: u32,
     h: u32,
     format: &xberg_native_pdf::extractors::PixelFormat,
-    pixels: &[u8],
+    pixels: Vec<u8>,
 ) -> Result<Bytes> {
     let dynamic = match *format {
         xberg_native_pdf::extractors::PixelFormat::Grayscale => {
             let checked = exact_pixel_buffer(w, h, 1, pixels, "grayscale")?;
+            let len = checked.len();
             let buf = image::GrayImage::from_raw(w, h, checked).ok_or_else(|| {
                 PdfError::ExtractionFailed(format!(
                     "grayscale pixel buffer ({} bytes) does not fit {}×{} image",
-                    pixels.len(),
-                    w,
-                    h
+                    len, w, h
                 ))
             })?;
             DynamicImage::ImageLuma8(buf)
         }
         xberg_native_pdf::extractors::PixelFormat::RGB => {
             let checked = exact_pixel_buffer(w, h, 3, pixels, "RGB")?;
+            let len = checked.len();
             let buf = image::RgbImage::from_raw(w, h, checked).ok_or_else(|| {
                 PdfError::ExtractionFailed(format!(
                     "RGB pixel buffer ({} bytes) does not fit {}×{} image",
-                    pixels.len(),
-                    w,
-                    h
+                    len, w, h
                 ))
             })?;
             DynamicImage::ImageRgb8(buf)
@@ -122,7 +127,8 @@ fn raw_pixels_to_png(
                 rgb.push(((1.0 - m) * (1.0 - k) * 255.0) as u8);
                 rgb.push(((1.0 - y) * (1.0 - k) * 255.0) as u8);
             }
-            let checked = exact_pixel_buffer(w, h, 3, &rgb, "CMYK→RGB")?;
+            drop(pixels);
+            let checked = exact_pixel_buffer(w, h, 3, rgb, "CMYK→RGB")?;
             let buf = image::RgbImage::from_raw(w, h, checked)
                 .ok_or_else(|| PdfError::ExtractionFailed(format!("CMYK→RGB buffer does not fit {}×{} image", w, h)))?;
             DynamicImage::ImageRgb8(buf)
@@ -147,7 +153,7 @@ fn raw_pixels_to_png(
 /// Checking the length here turns that panic into the same recoverable
 /// `ExtractionFailed` this function already returns for an undersized buffer.
 /// `to_png_bytes` in `xberg-native-pdf` carries the same guard for the same reason.
-fn exact_pixel_buffer(w: u32, h: u32, channels: usize, pixels: &[u8], kind: &str) -> Result<Vec<u8>> {
+fn exact_pixel_buffer(w: u32, h: u32, channels: usize, pixels: Vec<u8>, kind: &str) -> Result<Vec<u8>> {
     let expected = (w as usize)
         .checked_mul(h as usize)
         .and_then(|px| px.checked_mul(channels))
@@ -161,7 +167,7 @@ fn exact_pixel_buffer(w: u32, h: u32, channels: usize, pixels: &[u8], kind: &str
             h
         )));
     }
-    Ok(pixels.to_vec())
+    Ok(pixels)
 }
 
 /// Build the `ProcessingWarning` for an image that was dropped because its raw
@@ -376,16 +382,16 @@ pub(crate) fn page_ocr_fallback_image_bytes(
             continue;
         }
         match handle.decode() {
-            Ok(img) => match img.data() {
-                xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes) => out.push(PageFallbackImage {
-                    bytes: Bytes::copy_from_slice(jpeg_bytes),
+            Ok(img) => match (img.width(), img.height(), img.into_data()) {
+                (_, _, xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes)) => out.push(PageFallbackImage {
+                    bytes: owned_bytes(jpeg_bytes),
                     format: "jpeg",
                     recovery: XObjectRecovery::EmbeddedJpeg,
                     paint_order: handle.paint_order,
                     source_dpi: None,
                 }),
-                xberg_native_pdf::extractors::ImageData::Raw { pixels, format } => {
-                    match raw_pixels_to_png(img.width(), img.height(), format, pixels) {
+                (width, height, xberg_native_pdf::extractors::ImageData::Raw { pixels, format }) => {
+                    match raw_pixels_to_png(width, height, &format, pixels) {
                         Ok(bytes) => out.push(PageFallbackImage {
                             bytes,
                             format: "png",
@@ -553,18 +559,28 @@ fn skipped_image_outcome(
 /// pixel buffer could not be re-encoded to PNG (issue #71). Shared by both the capped and
 /// uncapped extraction paths so the conversion logic exists once.
 fn image_outcome_from_decoded(
-    native_img: &xberg_native_pdf::extractors::PdfImage,
+    native_img: xberg_native_pdf::extractors::PdfImage,
     page_number: u32,
     alt_text: Option<String>,
 ) -> PageImageOutcome {
-    let (data, format) = match native_img.data() {
+    let width = native_img.width();
+    let height = native_img.height();
+    let colorspace = format!("{:?}", native_img.color_space());
+    let bits_per_component = native_img.bits_per_component() as u32;
+    let bounding_box = native_img.bbox().map(|r| crate::types::BoundingBox {
+        x0: r.x as f64,
+        y0: r.y as f64,
+        x1: (r.x + r.width) as f64,
+        y1: (r.y + r.height) as f64,
+    });
+    let (data, format) = match native_img.into_data() {
         xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes) => {
-            let data_bytes = Bytes::copy_from_slice(jpeg_bytes);
+            let data_bytes = owned_bytes(jpeg_bytes);
             let actual_format = detect_image_format_from_bytes(data_bytes.as_ref());
             (data_bytes, Cow::Borrowed(actual_format))
         }
         xberg_native_pdf::extractors::ImageData::Raw { pixels, format } => {
-            let bytes = raw_pixels_to_png(native_img.width(), native_img.height(), format, pixels)?;
+            let bytes = raw_pixels_to_png(width, height, &format, pixels)?;
             (bytes, Cow::Borrowed("png"))
         }
     };
@@ -575,19 +591,14 @@ fn image_outcome_from_decoded(
         // Replaced with the document-global index by `extract_images_with_data`. ~keep
         image_index: 0,
         page_number: Some(page_number),
-        width: Some(native_img.width()),
-        height: Some(native_img.height()),
-        colorspace: Some(format!("{:?}", native_img.color_space())),
-        bits_per_component: Some(native_img.bits_per_component() as u32),
+        width: Some(width),
+        height: Some(height),
+        colorspace: Some(colorspace),
+        bits_per_component: Some(bits_per_component),
         is_mask: false,
         description: alt_text,
         ocr_result: None,
-        bounding_box: native_img.bbox().map(|r| crate::types::BoundingBox {
-            x0: r.x as f64,
-            y0: r.y as f64,
-            x1: (r.x + r.width) as f64,
-            y1: (r.y + r.height) as f64,
-        }),
+        bounding_box,
         source_path: None,
         image_kind: None,
         kind_confidence: None,
@@ -858,7 +869,7 @@ fn outcomes_from_uncapped_page(
             continue;
         }
         match handle.decode() {
-            Ok(native_img) => outcomes.push(image_outcome_from_decoded(&native_img, page_number, alt_text)),
+            Ok(native_img) => outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text)),
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
             }
@@ -876,7 +887,7 @@ fn decoded_images_to_outcomes(
     page_alt_texts: Option<&Vec<Option<String>>>,
 ) -> Vec<PageImageOutcome> {
     let mut outcomes = Vec::with_capacity(native_images.len());
-    for (page_image_position, native_img) in native_images.iter().enumerate() {
+    for (page_image_position, native_img) in native_images.into_iter().enumerate() {
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
