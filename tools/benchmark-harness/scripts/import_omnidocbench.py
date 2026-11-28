@@ -22,10 +22,15 @@ Modes:
     import_omnidocbench.py <dataset_dir> <repo_root> --stratify          freeze a stratified subset
     import_omnidocbench.py <dataset_dir> <repo_root> --select <lock>     re-import a frozen subset
 
-`--stratify` picks `--target` pages stratified by page_attribute data_source x language x layout
-(deterministic for a `--seed`), writes the selection lock `cohorts/<name>.selection.json` and the
-cohort manifest `cohorts/<name>.json`. `--select` re-imports exactly the pages a lock names. Both
-require OmniDocBench.json to match the SHA-256 pinned in data/omnidocbench-upstream.json.
+`--stratify` classifies every eligible page by its text layer (`pdftotext -l 1`, at least 50
+non-space characters), then stratifies each class separately by page_attribute data_source x
+language x layout (deterministic for a `--seed`): `--native-target` text-layer pages form
+`cohorts/<prefix>-native-v1.json` (OCR off) and `--ocr-target` scans form
+`cohorts/<prefix>-ocr-v1.json` (OCR on, `metadata.ocr_language` mapped from the page language;
+scans in language "other" are left out). Both are recorded in one lock,
+`cohorts/<prefix>-v1.selection.json`. `--select` re-imports exactly the pages a lock names and
+fails if a page's text-layer class no longer matches. Both modes require OmniDocBench.json to match
+the SHA-256 pinned in data/omnidocbench-upstream.json.
 
 Ground-truth rules follow upstream `src/dataset/end2end_dataset.py` at the pinned evaluator
 revision: blocks are ordered by the annotation `order`, blocks joined by a `truncated` relation
@@ -52,21 +57,30 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 from build_structural_sidecar import build_for_markdown_file  # noqa: E402
+from omnidocbench_selection import (  # noqa: E402
+    SELECTION_SCHEMA_VERSION,
+    STRATA_ATTRIBUTES,
+    build_selection,
+    classify_text_layer,
+    selection_documents,
+    strata_key,
+    text_layer_chars,
+    text_layer_of,
+)
 
 DEFAULT_UPSTREAM = SCRIPT_DIR / "data" / "omnidocbench-upstream.json"
 UPSTREAM_SOURCE_KEY = "omnidocbench-v1"
 FIXTURE_SUBDIR = "omnidocbench"
 CACHE_SUBDIR = Path("test_documents") / ".reference-ocr-cache" / "omnidocbench"
 LOCK_FRAGMENT = "corpus.lock.fragment.json"
-DEFAULT_COHORT_NAME = "omnidocbench-v1"
-DEFAULT_TARGET_PAGES = 150
+DEFAULT_COHORT_PREFIX = "omnidocbench"
+DEFAULT_NATIVE_TARGET = 100
+DEFAULT_OCR_TARGET = 50
 DEFAULT_SEED = 20261128
 DEFAULT_BATCH_SIZE = 10
 DEFAULT_TITLE_LEVEL = 2
 MAX_HEADING_LEVEL = 6
 SMALL_DOCUMENT_BYTES = 500_000
-STRATA_ATTRIBUTES = ("data_source", "language", "layout")
-
 # The same competitor set the committed native PDF cohorts expect (native-pdf-structured-v1). ~keep
 COMPETITOR_FRAMEWORKS = [
     "xberg",
@@ -445,57 +459,6 @@ def find_pdf_for_document(pdf_name: str, pages: list[dict], ori_pdfs_dir: Path) 
     return find_pdf_by_stem_prefix(subdir_path, pdf_name)
 
 
-def strata_key(pages: list[dict]) -> tuple[str, ...]:
-    """The (data_source, language, layout) stratum of a document, from its first page."""
-    attributes = pages[0].get("page_info", {}).get("page_attribute", {}) or {}
-    return tuple(str(attributes.get(name) or "unknown") for name in STRATA_ATTRIBUTES)
-
-
-def allocate(sizes: dict[tuple[str, ...], int], target: int) -> dict[tuple[str, ...], int]:
-    """Split `target` picks across strata in proportion to size (largest remainder).
-
-    Every stratum gets at least one pick when there are no more strata than picks, and no stratum
-    gets more than it holds. Ties break on the stratum key, so the result is deterministic.
-    """
-    total = sum(sizes.values())
-    if target < 1 or target > total:
-        raise ValueError(f"cannot select {target} of {total} eligible pages")
-    floor_one = len(sizes) <= target
-    quota = {key: target * size / total for key, size in sizes.items()}
-    counts = {key: min(sizes[key], max(1 if floor_one else 0, int(quota[key]))) for key in sizes}
-    while sum(counts.values()) < target:
-        grow = [key for key in sizes if counts[key] < sizes[key]]
-        best = min(grow, key=lambda key: (-(quota[key] - counts[key]), key))
-        counts[best] += 1
-    while sum(counts.values()) > target:
-        floor = 1 if floor_one else 0
-        shrink = [key for key in sizes if counts[key] > floor]
-        worst = min(shrink, key=lambda key: (quota[key] - counts[key], key))
-        counts[worst] -= 1
-    return counts
-
-
-def seeded_rank(seed: int, pdf_name: str) -> str:
-    """Order-independent, seed-dependent rank of a document within its stratum."""
-    return hashlib.sha256(f"{seed}:{pdf_name}".encode()).hexdigest()
-
-
-def stratified_selection(
-    strata: dict[str, tuple[str, ...]], target: int, seed: int
-) -> tuple[list[str], dict[tuple[str, ...], tuple[int, int]]]:
-    """Pick `target` documents stratified by key; return them sorted by (stratum, name)."""
-    members: dict[tuple[str, ...], list[str]] = defaultdict(list)
-    for pdf_name, key in strata.items():
-        members[key].append(pdf_name)
-    counts = allocate({key: len(names) for key, names in members.items()}, target)
-    chosen: list[str] = []
-    for key in sorted(members):
-        ranked = sorted(members[key], key=lambda name: seeded_rank(seed, name))
-        chosen.extend(sorted(ranked[: counts[key]]))
-    summary = {key: (len(members[key]), counts[key]) for key in sorted(members)}
-    return chosen, summary
-
-
 # Outcomes of importing a single OmniDocBench document group; `main` uses these to keep its
 # summary counters, so they must stay in sync with the branches in `import_single_document`. ~keep
 IMPORT_STATUS_EXISTS = "exists"
@@ -609,10 +572,12 @@ def write_ground_truth(
     return ground_truth, sidecars
 
 
-def fixture_metadata(pdf_name: str, doc_pages: list[dict], size: int, provenance: dict) -> dict:
-    """Descriptor metadata: strata attributes, private-reference flags and pinned revisions."""
+def fixture_metadata(
+    pdf_name: str, doc_pages: list[dict], size: int, provenance: dict, text_layer: dict | None
+) -> dict:
+    """Descriptor metadata: strata attributes, private-reference flags, OCR need and pinned revisions."""
     page_attr = doc_pages[0].get("page_info", {}).get("page_attribute", {}) or {}
-    return {
+    metadata = {
         "description": f"OmniDocBench: {page_attr.get('data_source', 'unknown')} (reference-only, private bucket)",
         "source": "omnidocbench",
         "dataset": "omnidocbench",
@@ -631,6 +596,12 @@ def fixture_metadata(pdf_name: str, doc_pages: list[dict], size: int, provenance
             "evaluator_revision": provenance.get("evaluator_revision", "unpinned"),
         },
     }
+    if text_layer is not None:
+        metadata["requires_ocr"] = not text_layer["has_text_layer"]
+        metadata["text_layer_chars"] = text_layer["text_layer_chars"]
+        if text_layer.get("ocr_language"):
+            metadata["ocr_language"] = text_layer["ocr_language"]
+    return metadata
 
 
 def import_single_document(
@@ -642,6 +613,7 @@ def import_single_document(
     *,
     pdf_out_dir: Path | None = None,
     provenance: dict | None = None,
+    text_layer: dict | None = None,
 ) -> str:
     """Import one OmniDocBench document group into a fixture and ground truth, if possible."""
     fixture_name = fixture_name_for(pdf_name)
@@ -679,7 +651,7 @@ def import_single_document(
     ground_truth["revision"] = provenance.get("dataset_revision", "unpinned")
 
     size = document_path.stat().st_size
-    metadata = fixture_metadata(pdf_name, doc_pages, size, provenance)
+    metadata = fixture_metadata(pdf_name, doc_pages, size, provenance, text_layer)
     metadata["layout_ground_truth"] = staged["metadata"]["layout_ground_truth"]
     metadata.update(sidecars)
     fixture = {
@@ -726,6 +698,14 @@ def write_lock_fragment(cache_root: Path) -> int:
     return len(objects)
 
 
+def classify_document(pdf_name: str, pages: list[dict], ori_pdfs_dir: Path) -> dict:
+    pdf_path = find_pdf_for_document(pdf_name, pages, ori_pdfs_dir)
+    if pdf_path is None:
+        raise ValueError(f"no original PDF for {pdf_name}")
+    language = strata_key(pages)[STRATA_ATTRIBUTES.index("language")]
+    return classify_text_layer(text_layer_chars(pdf_path), language)
+
+
 def eligible_documents(doc_groups: dict[str, list[dict]], ori_pdfs_dir: Path) -> dict[str, tuple[str, ...]]:
     """Documents that have an original PDF and nonempty text ground truth, with their stratum."""
     eligible = {}
@@ -740,31 +720,6 @@ def eligible_documents(doc_groups: dict[str, list[dict]], ori_pdfs_dir: Path) ->
     return eligible
 
 
-def build_selection(args: argparse.Namespace, eligible: dict, annotations_sha256: str, source: dict) -> dict:
-    chosen, summary = stratified_selection(eligible, args.target, args.seed)
-    return {
-        "schema_version": 1,
-        "name": args.cohort_name,
-        "dataset": source["dataset"],
-        "dataset_revision": source["dataset_revision"],
-        "pdf_revision": source["pdf_revision"],
-        "evaluator_revision": source["evaluator_revision"],
-        "annotations_sha256": annotations_sha256,
-        "seed": args.seed,
-        "target": args.target,
-        "batch_size": args.batch_size,
-        "strata_attributes": list(STRATA_ATTRIBUTES),
-        "eligible_documents": len(eligible),
-        "strata": [
-            {**dict(zip(STRATA_ATTRIBUTES, key, strict=True)), "available": available, "selected": selected}
-            for key, (available, selected) in summary.items()
-        ],
-        "documents": [
-            {"page_id": name, **dict(zip(STRATA_ATTRIBUTES, eligible[name], strict=True))} for name in chosen
-        ],
-    }
-
-
 def parse_args(argv: list[str] | None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser = argparse.ArgumentParser(
         description="Import OmniDocBench pages as private reference fixtures.",
@@ -775,10 +730,11 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.ArgumentParser, argpars
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stratify", action="store_true", help="freeze a stratified subset and import it")
     mode.add_argument("--select", type=Path, metavar="SELECTION", help="re-import a frozen selection lock")
-    parser.add_argument("--target", type=int, default=DEFAULT_TARGET_PAGES)
+    parser.add_argument("--native-target", type=int, default=DEFAULT_NATIVE_TARGET)
+    parser.add_argument("--ocr-target", type=int, default=DEFAULT_OCR_TARGET)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
-    parser.add_argument("--cohort-name", default=DEFAULT_COHORT_NAME)
+    parser.add_argument("--cohort-prefix", default=DEFAULT_COHORT_PREFIX)
     parser.add_argument("--upstream", type=Path, default=DEFAULT_UPSTREAM)
     parser.add_argument("--cache-root", type=Path, help=f"default: <repo_root>/{CACHE_SUBDIR}")
     parser.add_argument("--expected-documents", type=int)
@@ -786,20 +742,33 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.ArgumentParser, argpars
     args = parser.parse_args(argv)
     if any(count is not None and count < 1 for count in (args.expected_documents, args.expected_pages)):
         parser.error("expected counts must be a positive integer")
-    if args.stratify and (args.target < 1 or args.batch_size < 1 or args.target % args.batch_size):
-        parser.error("--target must be a positive multiple of --batch-size")
+    targets = (args.native_target, args.ocr_target)
+    if args.stratify and (args.batch_size < 1 or any(t < 1 or t % args.batch_size for t in targets)):
+        parser.error("--native-target and --ocr-target must be positive multiples of --batch-size")
     return parser, args
 
 
 def resolve_selection(
     args: argparse.Namespace, doc_groups: dict, ori_pdfs_dir: Path, annotations_sha256: str, source: dict
 ) -> dict | None:
-    """Build (`--stratify`) or load and check (`--select`) the selection lock; None imports all."""
+    """Build (`--stratify`) or load and re-check (`--select`) the selection lock; None imports all."""
     if args.stratify:
-        return build_selection(args, eligible_documents(doc_groups, ori_pdfs_dir), annotations_sha256, source)
+        eligible = eligible_documents(doc_groups, ori_pdfs_dir)
+        classes = {name: classify_document(name, doc_groups[name], ori_pdfs_dir) for name in eligible}
+        plan = {
+            "prefix": args.cohort_prefix,
+            "native_target": args.native_target,
+            "ocr_target": args.ocr_target,
+            "seed": args.seed,
+            "batch_size": args.batch_size,
+            "annotations_sha256": annotations_sha256,
+        }
+        return build_selection(eligible, classes, plan, source)
     if not args.select:
         return None
     selection = json.loads(args.select.read_text(encoding="utf-8"))
+    if selection.get("schema_version") != SELECTION_SCHEMA_VERSION:
+        raise ValueError(f"selection lock schema_version must be {SELECTION_SCHEMA_VERSION}")
     if selection.get("annotations_sha256") != annotations_sha256:
         raise ValueError("selection lock was frozen from different annotations")
     if (selection.get("dataset_revision"), selection.get("pdf_revision")) != (
@@ -807,26 +776,43 @@ def resolve_selection(
         source["pdf_revision"],
     ):
         raise ValueError("selection lock revisions differ from the upstream pin")
+    for page_id, entry in selection_documents(selection).items():
+        if page_id not in doc_groups:
+            continue
+        current = classify_document(page_id, doc_groups[page_id], ori_pdfs_dir)
+        if (current["has_text_layer"], current.get("ocr_language")) != (
+            entry["has_text_layer"],
+            entry.get("ocr_language"),
+        ):
+            raise ValueError(f"text-layer class of {page_id} differs from the selection lock")
     return selection
 
 
-def freeze_cohort(selection: dict, imported: list[str], cohorts_dir: Path) -> Path:
-    """Write the selection lock and the cohort manifest, refusing to change frozen copies."""
-    name = selection["name"]
-    cohort = {
-        "schema_version": 1,
-        "name": name,
-        "batch_size": selection["batch_size"],
-        "ocr_enabled": False,
-        "fixtures": [f"{FIXTURE_SUBDIR}/{fixture_name_for(doc)}.json" for doc in imported],
-    }
-    write_frozen(cohorts_dir / f"{name}.selection.json", selection)
-    write_frozen(cohorts_dir / f"{name}.json", cohort)
-    return cohorts_dir / f"{name}.json"
+def freeze_cohorts(selection: dict, cohorts_dir: Path) -> list[Path]:
+    """Write the selection lock and one cohort manifest per class, refusing to change frozen copies."""
+    write_frozen(cohorts_dir / f"{selection['name']}.selection.json", selection)
+    paths = []
+    for name, cohort in selection["cohorts"].items():
+        manifest = {
+            "schema_version": 1,
+            "name": name,
+            "batch_size": selection["batch_size"],
+            "ocr_enabled": cohort["ocr_enabled"],
+            "fixtures": [f"{FIXTURE_SUBDIR}/{fixture_name_for(doc['page_id'])}.json" for doc in cohort["documents"]],
+        }
+        write_frozen(cohorts_dir / f"{name}.json", manifest)
+        paths.append(cohorts_dir / f"{name}.json")
+    return paths
 
 
 def import_documents(
-    doc_groups: dict[str, list[dict]], ori_pdfs_dir: Path, cache_root: Path, fixtures_dir: Path, provenance: dict
+    doc_groups: dict[str, list[dict]],
+    ori_pdfs_dir: Path,
+    cache_root: Path,
+    fixtures_dir: Path,
+    *,
+    provenance: dict,
+    text_layers: dict[str, dict],
 ) -> tuple[dict[str, int], int, list[str]]:
     """Import documents in the given order; return status counts, validated pages, imported ids."""
     gt_dir = cache_root / "ground_truth" / "pdf"
@@ -844,6 +830,7 @@ def import_documents(
             gt_dir,
             pdf_out_dir=cache_root / "pdf",
             provenance=provenance,
+            text_layer=text_layers.get(pdf_name),
         )
         counts[status] += 1
         if status in (IMPORT_STATUS_CREATED, IMPORT_STATUS_EXISTS):
@@ -899,19 +886,23 @@ def main(argv: list[str] | None = None) -> None:
             raise ValueError("invalid source page identity: two documents map to one fixture id")
         print(f"Loaded {len(pages)} pages, {len(doc_groups)} documents", file=sys.stderr)
         selection = resolve_selection(args, doc_groups, ori_pdfs_dir, annotations_sha256, source)
+        text_layers: dict[str, dict] = {}
         if selection is not None:
-            selected = [entry["page_id"] for entry in selection["documents"]]
-            missing = [name for name in selected if name not in doc_groups]
-            if missing or len(set(selected)) != len(selected):
-                raise ValueError(f"selection names unknown or duplicate documents: {missing[:5]}")
+            entries = selection_documents(selection)
+            missing = [name for name in entries if name not in doc_groups]
+            if missing:
+                raise ValueError(f"selection names unknown documents: {missing[:5]}")
             check_frozen(harness / "cohorts" / f"{selection['name']}.selection.json", selection)
-            doc_groups = {name: doc_groups[name] for name in selected}
+            doc_groups = {name: doc_groups[name] for name in entries}
+            text_layers = {name: text_layer_of(entry) for name, entry in entries.items()}
     except ValueError as error:
         parser.error(str(error))
 
     fixtures_dir = harness / "fixtures-reference" / FIXTURE_SUBDIR
     cache_root = (args.cache_root or repo_root / CACHE_SUBDIR).resolve()
-    counts, validated_pages, imported = import_documents(doc_groups, ori_pdfs_dir, cache_root, fixtures_dir, provenance)
+    counts, validated_pages, imported = import_documents(
+        doc_groups, ori_pdfs_dir, cache_root, fixtures_dir, provenance=provenance, text_layers=text_layers
+    )
 
     validated_documents = counts[IMPORT_STATUS_CREATED] + counts[IMPORT_STATUS_EXISTS]
     if validated_documents == 0 or validated_pages == 0:
@@ -927,10 +918,11 @@ def main(argv: list[str] | None = None) -> None:
         if imported != list(doc_groups):
             parser.error(f"selected documents failed to import: {[d for d in doc_groups if d not in imported][:5]}")
         try:
-            cohort_path = freeze_cohort(selection, imported, harness / "cohorts")
+            cohort_paths = freeze_cohorts(selection, harness / "cohorts")
         except ValueError as error:
             parser.error(str(error))
-        print(f"  Cohort: {cohort_path} ({len(imported)} fixtures)", file=sys.stderr)
+        for path, cohort in zip(cohort_paths, selection["cohorts"].values(), strict=True):
+            print(f"  Cohort: {path} ({len(cohort['documents'])} fixtures)", file=sys.stderr)
 
     write_lock_fragment(cache_root)
     print_summary(counts, validated_pages, fixtures_dir, cache_root)

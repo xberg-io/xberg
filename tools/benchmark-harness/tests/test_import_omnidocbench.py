@@ -16,6 +16,7 @@ assert SPEC is not None and SPEC.loader is not None
 ImportSource = tuple[Path, Path, Path, list[dict]]
 
 IMPORTER = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = IMPORTER  # dataclasses resolve annotations through sys.modules ~keep
 SPEC.loader.exec_module(IMPORTER)
 
 

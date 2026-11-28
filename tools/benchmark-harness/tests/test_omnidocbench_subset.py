@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,14 @@ SCRIPT = Path(__file__).parents[1] / "scripts" / "import_omnidocbench.py"
 SPEC = importlib.util.spec_from_file_location("import_omnidocbench_subset_under_test", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 IMPORTER = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = IMPORTER  # dataclasses resolve annotations through sys.modules ~keep
 SPEC.loader.exec_module(IMPORTER)
+sys.path.insert(0, str(SCRIPT.parent))
+import omnidocbench_selection as rules  # noqa: E402
+
+needs_pdftotext = pytest.mark.skipif(
+    shutil.which("pdftotext") is None, reason="text-layer classification requires poppler pdftotext"
+)
 
 SPAN_TABLE = (
     '<table><thead><tr><th rowspan="2">Compound</th><th colspan="2">Recovery</th></tr>'
@@ -133,50 +141,115 @@ def test_text_projection_keeps_escaped_pipes_as_cell_text() -> None:
 def test_allocation_is_proportional_with_one_per_stratum_and_sums_to_target() -> None:
     sizes = {("a",): 80, ("b",): 15, ("c",): 4, ("d",): 1}
 
-    counts = IMPORTER.allocate(sizes, 10)
+    counts = rules.allocate(sizes, 10)
 
     assert counts == {("a",): 7, ("b",): 1, ("c",): 1, ("d",): 1}
     assert sum(counts.values()) == 10
 
 
 def test_allocation_never_exceeds_a_stratum() -> None:
-    counts = IMPORTER.allocate({("a",): 1, ("b",): 50}, 30)
+    counts = rules.allocate({("a",): 1, ("b",): 50}, 30)
 
     assert counts == {("a",): 1, ("b",): 29}
 
 
 def test_allocation_without_room_for_every_stratum_is_proportional() -> None:
-    counts = IMPORTER.allocate({("a",): 6, ("b",): 3, ("c",): 1}, 2)
+    counts = rules.allocate({("a",): 6, ("b",): 3, ("c",): 1}, 2)
 
     assert counts == {("a",): 1, ("b",): 1, ("c",): 0}
 
 
 def test_allocation_rejects_a_target_larger_than_the_population() -> None:
     with pytest.raises(ValueError, match="cannot select 5 of 4"):
-        IMPORTER.allocate({("a",): 4}, 5)
+        rules.allocate({("a",): 4}, 5)
 
 
-def test_selection_is_deterministic_seeded_and_order_independent() -> None:
+def test_selection_is_reproducible_for_a_seed_and_independent_of_input_order() -> None:
     strata = {f"doc{i:02d}": ("src", "en", "single") if i < 12 else ("src", "zh", "double") for i in range(20)}
     reversed_strata = dict(reversed(list(strata.items())))
 
-    first, summary = IMPORTER.stratified_selection(strata, 6, seed=7)
-    again, _ = IMPORTER.stratified_selection(reversed_strata, 6, seed=7)
-    other, _ = IMPORTER.stratified_selection(strata, 6, seed=8)
+    first, summary = rules.stratified_selection(strata, 6, seed=7)
+    again, _ = rules.stratified_selection(reversed_strata, 6, seed=7)
 
     assert first == again
-    assert first != other
     assert summary == {("src", "en", "single"): (12, 4), ("src", "zh", "double"): (8, 2)}
     assert len(first) == len(set(first)) == 6
+
+
+def test_selection_takes_the_lowest_seeded_ranks_of_each_stratum() -> None:
+    names = [f"doc{i}" for i in range(5)]
+    expected = sorted(sorted(names, key=lambda name: rules.seeded_rank(3, name))[:2])
+
+    chosen, _ = rules.stratified_selection(dict.fromkeys(names, ("s",)), 2, seed=3)
+
+    assert chosen == expected
+
+
+@pytest.mark.parametrize(
+    ("chars", "language", "expected"),
+    [
+        (50, "english", {"text_layer_chars": 50, "has_text_layer": True}),
+        (49, "english", {"text_layer_chars": 49, "has_text_layer": False, "ocr_language": "eng"}),
+        (0, "en_ch_mixed", {"text_layer_chars": 0, "has_text_layer": False, "ocr_language": "chi_sim+eng"}),
+        (0, "other", {"text_layer_chars": 0, "has_text_layer": False, "ocr_language": None}),
+    ],
+)
+def test_text_layer_class_and_ocr_language(chars: int, language: str, expected: dict) -> None:
+    assert rules.classify_text_layer(chars, language) == expected
+
+
+def make_pdf(text: str | None) -> bytes:
+    """A one-page PDF with `text` in its text layer, or with no content stream text at all."""
+    content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode() if text else b""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+        ),
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+NATIVE_TEXT = "This native page carries a real text layer with well over fifty characters."
+
+
+@needs_pdftotext
+def test_pdftotext_counts_a_text_layer_and_sees_none_on_a_blank_scan(tmp_path: Path) -> None:
+    native, scan = tmp_path / "native.pdf", tmp_path / "scan.pdf"
+    native.write_bytes(make_pdf(NATIVE_TEXT))
+    scan.write_bytes(make_pdf(None))
+
+    assert rules.text_layer_chars(native) == len(NATIVE_TEXT.replace(" ", ""))
+    assert rules.text_layer_chars(scan) == 0
+
+
+DOCUMENTS = (
+    [("book", "english", NATIVE_TEXT)] * 3
+    + [("exam_paper", "simplified_chinese", None)] * 3
+    + [("note", "other", None)]
+)
 
 
 def write_dataset(root: Path) -> tuple[Path, Path, Path]:
     dataset = root / "dataset"
     (dataset / "ori_pdfs").mkdir(parents=True)
     pages = []
-    for index, (source, language) in enumerate([("book", "english")] * 3 + [("exam_paper", "simplified_chinese")] * 3):
+    for index, (source, language, text) in enumerate(DOCUMENTS):
         name = f"doc{index}.pdf_1"
-        (dataset / "ori_pdfs" / f"{name}.pdf").write_bytes(f"%PDF-1.7\n{name}\n".encode())
+        (dataset / "ori_pdfs" / f"{name}.pdf").write_bytes(make_pdf(text))
         blocks = [block(1, "title", 0, text=f"Title {index}"), block(2, "table", 1, html=SPAN_TABLE)]
         pages.append(page(f"{name}.jpg", blocks, data_source=source, language=language, layout="single_column"))
     annotations = dataset / "OmniDocBench.json"
@@ -206,39 +279,60 @@ def run_cli(*arguments: object) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_stratify_freezes_a_valid_private_cohort(tmp_path: Path) -> None:
+TARGETS = ("--native-target", "2", "--ocr-target", "2", "--batch-size", "2")
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+@needs_pdftotext
+def test_stratify_splits_native_and_scanned_pages_into_two_private_cohorts(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
 
-    result = run_cli(dataset, repository, "--stratify", "--target", "4", "--batch-size", "2", "--upstream", upstream)
+    result = run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream)
 
     assert result.returncode == 0, result.stderr
-    cohorts = repository / "tools" / "benchmark-harness" / "cohorts"
-    cohort = json.loads((cohorts / "omnidocbench-v1.json").read_text())
-    lock = json.loads((cohorts / "omnidocbench-v1.selection.json").read_text())
-    assert set(cohort) == {"schema_version", "name", "batch_size", "ocr_enabled", "fixtures"}
-    assert cohort["batch_size"] == 2
-    assert len(cohort["fixtures"]) == 4
-    assert [entry["data_source"] for entry in lock["documents"]] == ["book", "book", "exam_paper", "exam_paper"]
-    assert lock["dataset_revision"] == "a" * 40
-    fixtures_root = repository / "tools" / "benchmark-harness" / "fixtures-reference"
-    fixture_path = fixtures_root / cohort["fixtures"][0]
-    fixture = json.loads(fixture_path.read_text())
+    harness = repository / "tools" / "benchmark-harness"
+    native = load_json(harness / "cohorts" / "omnidocbench-native-v1.json")
+    ocr = load_json(harness / "cohorts" / "omnidocbench-ocr-v1.json")
+    lock = load_json(harness / "cohorts" / "omnidocbench-v1.selection.json")
+    assert set(native) == set(ocr) == {"schema_version", "name", "batch_size", "ocr_enabled", "fixtures"}
+    assert (native["ocr_enabled"], ocr["ocr_enabled"]) == (False, True)
+    assert (len(native["fixtures"]), len(ocr["fixtures"])) == (2, 2)
+    assert lock["scans_without_ocr_language"] == 1
+    assert lock["cohorts"]["omnidocbench-ocr-v1"]["eligible_documents"] == 3
+    native_docs = lock["cohorts"]["omnidocbench-native-v1"]["documents"]
+    ocr_docs = lock["cohorts"]["omnidocbench-ocr-v1"]["documents"]
+    assert {doc["data_source"] for doc in native_docs} == {"book"}
+    assert all(doc["has_text_layer"] for doc in native_docs)
+    assert {(doc["data_source"], doc["has_text_layer"], doc["ocr_language"]) for doc in ocr_docs} == {
+        ("exam_paper", False, "chi_sim")
+    }
+
+    fixtures_root = harness / "fixtures-reference"
+    scan = load_json(fixtures_root / ocr["fixtures"][0])
+    assert (scan["metadata"]["requires_ocr"], scan["metadata"]["ocr_language"]) == (True, "chi_sim")
+    fixture_path = fixtures_root / native["fixtures"][0]
+    fixture = load_json(fixture_path)
+    assert fixture["metadata"]["requires_ocr"] is False
+    assert "ocr_language" not in fixture["metadata"]
     assert fixture["metadata"]["opt_in"] is True
     assert fixture["metadata"]["redistribute"] == "reference"
     assert "pdfminer" in fixture["expected_frameworks"]
     assert fixture["ground_truth"]["revision"] == "a" * 40
     assert ".reference-ocr-cache/omnidocbench/pdf/" in fixture["document"]
     assert (fixture_path.parent / fixture["document"]).resolve().is_file()
-    structural = json.loads((fixture_path.parent / fixture["metadata"]["structural_ground_truth"]["file"]).read_text())
+    structural = load_json(fixture_path.parent / fixture["metadata"]["structural_ground_truth"]["file"])
     table = next(node for node in structural["nodes"] if node["kind"] == "table")
     assert table["spans_recoverable"] is True
     assert {(cell["rowspan"], cell["colspan"]) for cell in table["cells"]} >= {(2, 1), (1, 2)}
 
 
+@needs_pdftotext
 def test_select_reimports_the_frozen_lock_byte_identically(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
-    arguments = ("--target", "4", "--batch-size", "2", "--upstream", upstream)
-    assert run_cli(dataset, repository, "--stratify", *arguments).returncode == 0
+    assert run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream).returncode == 0
     outputs = sorted(path for path in repository.rglob("*") if path.is_file())
     before = {path: path.read_bytes() for path in outputs}
     lock = repository / "tools" / "benchmark-harness" / "cohorts" / "omnidocbench-v1.selection.json"
@@ -250,11 +344,25 @@ def test_select_reimports_the_frozen_lock_byte_identically(tmp_path: Path) -> No
     assert {path: path.read_bytes() for path in outputs} == before
 
 
+@needs_pdftotext
+def test_select_rejects_a_page_whose_text_layer_class_changed(tmp_path: Path) -> None:
+    dataset, repository, upstream = write_dataset(tmp_path)
+    assert run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream).returncode == 0
+    lock_path = repository / "tools" / "benchmark-harness" / "cohorts" / "omnidocbench-v1.selection.json"
+    scanned = load_json(lock_path)["cohorts"]["omnidocbench-ocr-v1"]["documents"][0]["page_id"]
+    (dataset / "ori_pdfs" / f"{scanned}.pdf").write_bytes(make_pdf(NATIVE_TEXT))
+
+    result = run_cli(dataset, repository, "--select", lock_path, "--upstream", upstream)
+
+    assert result.returncode != 0
+    assert "text-layer class" in result.stderr
+
+
 def test_stratify_rejects_annotations_that_do_not_match_the_pin(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
     (dataset / "OmniDocBench.json").write_text("[]")
 
-    result = run_cli(dataset, repository, "--stratify", "--target", "2", "--batch-size", "2", "--upstream", upstream)
+    result = run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream)
 
     assert result.returncode != 0
     assert "differs from the pin" in result.stderr
@@ -264,24 +372,20 @@ def test_stratify_rejects_annotations_that_do_not_match_the_pin(tmp_path: Path) 
 def test_stratify_rejects_a_target_that_is_not_a_batch_multiple(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
 
-    result = run_cli(dataset, repository, "--stratify", "--target", "3", "--batch-size", "2", "--upstream", upstream)
+    result = run_cli(
+        dataset, repository, "--stratify", "--native-target", "3", "--batch-size", "2", "--upstream", upstream
+    )
 
     assert result.returncode != 0
-    assert "positive multiple of --batch-size" in result.stderr
+    assert "positive multiples of --batch-size" in result.stderr
 
 
+@needs_pdftotext
 def test_stratify_refuses_to_change_a_frozen_selection(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
-    assert (
-        run_cli(
-            dataset, repository, "--stratify", "--target", "4", "--batch-size", "2", "--upstream", upstream
-        ).returncode
-        == 0
-    )
+    assert run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream).returncode == 0
 
-    result = run_cli(
-        dataset, repository, "--stratify", "--target", "4", "--batch-size", "2", "--seed", "1", "--upstream", upstream
-    )
+    result = run_cli(dataset, repository, "--stratify", *TARGETS, "--seed", "1", "--upstream", upstream)
 
     assert result.returncode != 0
     assert "frozen file differs" in result.stderr

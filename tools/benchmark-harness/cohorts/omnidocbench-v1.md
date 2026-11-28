@@ -1,7 +1,19 @@
-# `omnidocbench-v1` cohort
+# `omnidocbench-native-v1` and `omnidocbench-ocr-v1` cohorts
 
-150 OmniDocBench pages, stratified by page attribute `data_source` x `language` x `layout`, each run as its
-original single-page PDF by every PDF competitor (`expected_frameworks` matches `native-pdf-structured-v1`).
+150 OmniDocBench pages, each run as its original single-page PDF by every PDF competitor (`expected_frameworks`
+matches `native-pdf-structured-v1`), split by text layer:
+
+| Cohort | Pages | Members | `ocr_enabled` |
+| --- | ---: | --- | --- |
+| `omnidocbench-native-v1` | 100 | first page has a text layer (`pdftotext -l 1` yields at least 50 non-space characters) | `false` |
+| `omnidocbench-ocr-v1` | 50 | no text layer (a scan); `metadata.ocr_language` comes from the page language | `true` |
+
+Each cohort is stratified separately by page attribute `data_source` x `language` x `layout`. Scans map
+`english` to `eng`, `simplified_chinese` to `chi_sim`, `traditional_chinese` to `chi_tra` and `en_ch_mixed` to
+`chi_sim+eng`; scans in language `other` have no defined script, so they are left out of the OCR cohort. Every
+member fixture carries `requires_ocr` and `text_layer_chars`. One lock, `omnidocbench-v1.selection.json`, records
+both cohorts: revisions, annotation hash, seed, the text-layer probe and threshold, strata counts, and each
+member's class and OCR language.
 
 ## Sources
 
@@ -17,7 +29,7 @@ Pins and licence notes: `scripts/data/omnidocbench-upstream.json`. File checksum
 ## Licence and storage
 
 The dataset card names no licence and restricts use to research, not commercial use; the pages are third-party
-documents. So the cohort is reference-only, handled like `ocr-xfund-v1`: descriptors live in
+documents. So both cohorts are reference-only, handled like `ocr-xfund-v1`: descriptors live in
 `fixtures-reference/omnidocbench/` with `metadata.opt_in`, and PDFs and ground truth live in the gitignored
 `test_documents/.reference-ocr-cache/omnidocbench/`, published only to the private `gs://xberg-benchmark-corpus`
 bucket. Never commit a page, PDF or ground-truth file.
@@ -34,20 +46,33 @@ bucket. Never commit a page, PDF or ground-truth file.
   page footnotes.
 - `.layout.json`: every original annotation, bound to the PDF and annotation hashes.
 
+## Download modes
+
+`scripts/download_omnidocbench.sh [--write-manifest | --verify-only] [TARGET_DIR]`:
+
+- no flag: `hf download` at the pinned revisions (this re-fetches any missing or locally changed file), then
+  verify every file against `scripts/data/omnidocbench-sha256.json`.
+- `--write-manifest`: `hf download`, check every file against the pinned Hub tree (LFS SHA-256 or Git blob SHA-1),
+  then rewrite the manifest. Only for creating or deliberately renewing the pins.
+- `--verify-only`: no network and no download; fail on any missing, extra or changed file. Use this to check an
+  existing copy.
+
 ## Reproduce
 
+Needs poppler's `pdftotext` for the text-layer split.
+
 ```bash
-tools/benchmark-harness/scripts/download_omnidocbench.sh --write-manifest   # first time only
-tools/benchmark-harness/scripts/download_omnidocbench.sh                    # later: verify against the manifest
+tools/benchmark-harness/scripts/download_omnidocbench.sh --verify-only
 python3 tools/benchmark-harness/scripts/import_omnidocbench.py \
   tools/benchmark-harness/datasets/omnidocbench . --stratify               # freeze and import
 python3 tools/benchmark-harness/scripts/import_omnidocbench.py \
   tools/benchmark-harness/datasets/omnidocbench . --select tools/benchmark-harness/cohorts/omnidocbench-v1.selection.json
-cargo run -p benchmark-harness -- run \
-  --fixtures tools/benchmark-harness/fixtures-reference \
-  --cohort tools/benchmark-harness/cohorts/omnidocbench-v1.json --mode single-file --measure-quality
+cargo run -p benchmark-harness -- run --fixtures tools/benchmark-harness/fixtures-reference \
+  --cohort tools/benchmark-harness/cohorts/omnidocbench-native-v1.json --mode single-file --measure-quality
+cargo run -p benchmark-harness -- run --fixtures tools/benchmark-harness/fixtures-reference \
+  --cohort tools/benchmark-harness/cohorts/omnidocbench-ocr-v1.json --mode single-file --measure-quality --ocr
 ```
 
-`--stratify` uses seed `20261128`, 150 pages and batch size 10. It writes `omnidocbench-v1.selection.json`
-(revisions, annotation hash, strata counts, members) and `omnidocbench-v1.json`, and refuses to change either once
-written.
+`--stratify` uses seed `20261128`, `--native-target 100`, `--ocr-target 50` and batch size 10. It writes the lock
+and both cohort manifests and refuses to change any of them once written. `--select` re-imports exactly the
+locked pages and fails if a page's text-layer class or OCR language no longer matches the lock.
