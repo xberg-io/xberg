@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/csv/stanley_cups.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/csv/stanley_cups.md",
-		"source": "pandoc"
+		"source": "csv_module"
 	}
 }

@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/docx/issue_359_list_whitespace.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/docx/issue_359_list_whitespace.md",
-		"source": "pandoc"
+		"source": "python-docx"
 	}
 }
