@@ -2772,8 +2772,7 @@ pub(super) fn build_mixed_ocr_page_document(
             ocr_paragraphs_plain_text(&paragraphs)
         };
     }
-    if (outcome.missing_geometry
-        || (!has_structure && paragraphs.is_empty() && !result.content.trim().is_empty()))
+    if (outcome.missing_geometry || (!has_structure && paragraphs.is_empty() && !result.content.trim().is_empty()))
         && (margins.top != 0.0 || margins.bottom != 0.0)
     {
         assembled
@@ -5760,7 +5759,8 @@ mod vlm_markdown_page_tests {
     #[test]
     fn vlm_markdown_page_keeps_its_structure_on_the_mixed_route() {
         let text = "# MINUTES\n\n- [X] done\n- [ ] open\n\n| Item | Vote |\n|---|---|\n| 1 | Approved |\n\nClosing.";
-        let mut result = crate::llm::vlm_ocr::build_vlm_result(text.into(), None, &[], vec!["eng".into()], true, None);
+        let mut result =
+            crate::llm::vlm_ocr::build_vlm_result(text.into(), None, &[], vec!["eng".into()], true, None).unwrap();
         assert!(result.tables.is_empty(), "the table travels in the page document");
         let margins = crate::pdf::native::text::PageMarginFractions::default();
         let (page, paragraphs) =

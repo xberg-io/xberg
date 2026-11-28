@@ -10463,14 +10463,14 @@ mod inline_vlm_tables {
             image: &[u8],
             config: &OcrConfig,
         ) -> crate::Result<crate::types::ExtractedDocument> {
-            Ok(crate::llm::vlm_ocr::build_vlm_result(
+            crate::llm::vlm_ocr::build_vlm_result(
                 "| H |\n|---|\n| v |".into(),
                 None,
                 image,
                 vec!["eng".into()],
                 matches!(config.output_format, Some(OutputFormat::Markdown)),
                 None,
-            ))
+            )
         }
     }
 

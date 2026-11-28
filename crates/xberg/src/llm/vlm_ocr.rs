@@ -92,14 +92,14 @@ impl OcrBackend for VlmOcrBackend {
         let (text, usage) = vlm_ocr(image_bytes, mime, lang_str, vlm_config, config.vlm_prompt.as_deref()).await?;
 
         let structure = matches!(config.output_format, Some(crate::core::config::OutputFormat::Markdown));
-        Ok(build_vlm_result(
+        build_vlm_result(
             text,
             usage,
             image_bytes,
             languages,
             structure,
             config.security_limits.as_ref(),
-        ))
+        )
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -240,10 +240,11 @@ pub(crate) fn build_vlm_result(
     languages: Vec<String>,
     structure: bool,
     limits: Option<&crate::extractors::security::SecurityLimits>,
-) -> crate::ExtractedDocument {
+) -> crate::Result<crate::ExtractedDocument> {
     let formulas = extract_formulas(&text);
     let mut ocr_internal_document = structure
         .then(|| super::vlm_markdown::markdown_ocr_document(&text, limits))
+        .transpose()?
         .flatten();
     // A response is one page, so every table it parsed sits on page 1. ~keep
     for table in ocr_internal_document
@@ -262,7 +263,7 @@ pub(crate) fn build_vlm_result(
         .map_or(tables.len(), |document| document.tables.len());
     let metadata = build_metadata(image_bytes, table_count as u32);
 
-    crate::ExtractedDocument {
+    Ok(crate::ExtractedDocument {
         content: text,
         mime_type: Cow::Borrowed("text/plain"),
         llm_usage: usage.map(|u| vec![u]),
@@ -272,7 +273,7 @@ pub(crate) fn build_vlm_result(
         detected_languages: Some(languages),
         ocr_internal_document,
         ..Default::default()
-    }
+    })
 }
 
 /// Normalize the VLM model id for the target endpoint.

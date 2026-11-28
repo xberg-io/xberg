@@ -851,7 +851,8 @@ mod tests {
             vec!["eng".into()],
             true,
             None,
-        );
+        )
+        .unwrap();
         assert!(result.tables.is_empty());
         let mut images = [crate::types::ExtractedImage::default()];
         let mut warnings = Vec::new();

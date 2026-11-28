@@ -34,14 +34,14 @@ impl OcrBackend for CannedVlmBackend {
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         let structure = matches!(config.output_format, Some(OutputFormat::Markdown));
-        Ok(crate::llm::vlm_ocr::build_vlm_result(
+        crate::llm::vlm_ocr::build_vlm_result(
             self.response.to_string(),
             None,
             image,
             vec!["eng".to_string()],
             structure,
             None,
-        ))
+        )
     }
 }
 

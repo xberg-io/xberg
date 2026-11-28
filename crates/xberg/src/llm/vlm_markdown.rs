@@ -13,7 +13,7 @@ use pulldown_cmark::Event;
 use regex::Regex;
 
 use crate::extractors::MarkdownExtractor;
-use crate::extractors::security::SecurityLimits;
+use crate::extractors::security::{SecurityLimits, TableValidator};
 use crate::types::internal::{ElementKind, InternalDocument, Relationship, RelationshipTarget};
 
 /// `<table ...>` and `</table>` tags, to pair a table's own tags across nested tables.
@@ -32,28 +32,41 @@ enum Segment<'a> {
 /// security limits, applied to the HTML table parse.
 ///
 /// Returns `None` when the text carries no structure beyond plain paragraphs, so a plain prose
-/// page keeps the unstructured route it always took, and when a segment fails to parse.
-pub(super) fn markdown_ocr_document(text: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
+/// page keeps the unstructured route it always took, and when a segment fails to parse. Fails
+/// when the tables of the whole page together exceed `max_table_cells`.
+pub(super) fn markdown_ocr_document(
+    text: &str,
+    limits: Option<&SecurityLimits>,
+) -> crate::Result<Option<InternalDocument>> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut document = InternalDocument::new("markdown");
     for segment in split_html_tables(&text) {
         let part = match segment {
             Segment::Markdown(markdown) => parse_markdown(markdown),
             Segment::HtmlTable(html) => parse_html_table(html, limits).or_else(|| parse_markdown(html)),
-        }?;
+        };
+        let Some(part) = part else {
+            return Ok(None);
+        };
         append(&mut document, part);
+    }
+    // Each table parse counts its own cells, so the page's total is checked here. ~keep
+    let mut cells =
+        TableValidator::new(limits.map_or_else(|| SecurityLimits::default().max_table_cells, |l| l.max_table_cells));
+    for table in &document.tables {
+        cells.add_cells(table.cells.iter().map(Vec::len).sum())?;
     }
     let structured = document
         .elements
         .iter()
         .any(|element| !matches!(element.kind, ElementKind::Paragraph));
-    structured.then(|| {
+    Ok(structured.then(|| {
         document.metadata.additional.insert(
             crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
             serde_json::Value::Bool(true),
         );
         document
-    })
+    }))
 }
 
 /// Raw HTML blocks become paragraphs, which the renderers escape, so model output is never
@@ -186,6 +199,7 @@ fn table_start(line: &str) -> Option<usize> {
 fn table_spans(text: &str) -> HashMap<usize, usize> {
     let mut spans = HashMap::new();
     let mut open = Vec::new();
+    let closers: Vec<usize> = text.match_indices('>').map(|(at, _)| at).collect();
     for tag in TABLE_TAG.captures_iter(text) {
         let (Some(whole), Some(slash)) = (tag.get(0), tag.get(1)) else {
             continue;
@@ -196,9 +210,9 @@ fn table_spans(text: &str) -> HashMap<usize, usize> {
             let end = if whole.as_str().ends_with('>') {
                 whole.end()
             } else {
-                text[whole.end()..]
-                    .find('>')
-                    .map_or(text.len(), |at| whole.end() + at + 1)
+                closers
+                    .get(closers.partition_point(|&at| at < whole.end()))
+                    .map_or(text.len(), |at| at + 1)
             };
             spans.insert(start, end);
         }
@@ -240,12 +254,18 @@ mod tests {
 
     #[test]
     fn plain_prose_has_no_structure() {
-        assert!(markdown_ocr_document("One line.\n\nAnother paragraph, 5 EUR.", None).is_none());
+        assert!(
+            markdown_ocr_document("One line.\n\nAnother paragraph, 5 EUR.", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn headings_lists_and_tables_make_a_structured_document() {
-        let document = markdown_ocr_document("# Title\n\n- a\n- b\n\n| H |\n|---|\n| v |", None).expect("structure");
+        let document = markdown_ocr_document("# Title\n\n- a\n- b\n\n| H |\n|---|\n| v |", None)
+            .unwrap()
+            .expect("structure");
         let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
         assert_eq!(
             kinds,
@@ -263,19 +283,27 @@ mod tests {
 
     #[test]
     fn crlf_line_endings_parse_like_lf() {
-        let document = markdown_ocr_document("# T\r\n\r\n- a\r\n- b\r\n", None).expect("structure");
+        let document = markdown_ocr_document("# T\r\n\r\n- a\r\n- b\r\n", None)
+            .unwrap()
+            .expect("structure");
         let texts: Vec<_> = document.elements.iter().map(|element| element.text.as_str()).collect();
         assert_eq!(texts, ["T", "", "a", "b", ""]);
     }
 
     #[test]
     fn a_response_of_only_raw_html_is_not_structure() {
-        assert!(markdown_ocr_document("<script>alert(1)</script>", None).is_none());
+        assert!(
+            markdown_ocr_document("<script>alert(1)</script>", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn block_html_other_than_a_table_becomes_paragraph_text() {
-        let document = markdown_ocr_document("# T\n\n<div onclick=\"x()\">hi</div>", None).expect("structure");
+        let document = markdown_ocr_document("# T\n\n<div onclick=\"x()\">hi</div>", None)
+            .unwrap()
+            .expect("structure");
         let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
         assert_eq!(kinds, [ElementKind::Heading { level: 1 }, ElementKind::Paragraph]);
         assert_eq!(document.elements[1].text, "<div onclick=\"x()\">hi</div>");
@@ -285,9 +313,28 @@ mod tests {
     #[test]
     fn an_uppercase_table_tag_with_attributes_is_a_table() {
         let document = markdown_ocr_document("<TABLE border=\"1\"><TR><TD>a</TD><TD>b</TD></TR></TABLE>", None)
+            .unwrap()
             .expect("structure");
         assert_eq!(document.tables.len(), 1);
         assert_eq!(document.tables[0].cells, [["a", "b"]]);
+    }
+
+    #[test]
+    fn many_closing_tags_without_a_terminator_are_paired_in_one_pass() {
+        let text = format!("<table>{}", "</table\n".repeat(50_000));
+        assert_eq!(table_spans(&text).len(), 1);
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn the_tables_of_a_page_share_one_cell_limit() {
+        let limits = SecurityLimits {
+            max_table_cells: 1,
+            ..Default::default()
+        };
+        let page = "<table><tr><td>a</td></tr></table>\n\n<table><tr><td>b</td></tr></table>";
+        assert!(markdown_ocr_document(page, Some(&limits)).is_err());
+        assert!(markdown_ocr_document("<table><tr><td>a</td></tr></table>", Some(&limits)).is_ok());
     }
 
     #[test]
@@ -311,7 +358,9 @@ mod tests {
 
     #[test]
     fn links_in_a_parsed_page_keep_their_uris() {
-        let document = markdown_ocr_document("# T\n\nSee [site](https://example.com/a).", None).expect("structure");
+        let document = markdown_ocr_document("# T\n\nSee [site](https://example.com/a).", None)
+            .unwrap()
+            .expect("structure");
         assert!(
             document.uris.iter().any(|uri| uri.url == "https://example.com/a"),
             "{:?}",
