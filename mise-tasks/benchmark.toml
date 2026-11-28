@@ -18,6 +18,10 @@ run = [
   "python3 -m unittest tools/benchmark-harness/tests/test_mineru_extract.py",
 ]
 
+["benchmark:validate:language-sidecar"]
+description = "Validate the independent (Lingua) ground-truth language labeller"
+run = "uv run --frozen --only-group bench-language-labels --python 3.13 python -m unittest tools/benchmark-harness/tests/test_build_language_sidecar.py"
+
 ["benchmark:validate:layout-annotations"]
 description = "Validate independent layout ground-truth preservation and identity checks"
 run = "uv run --frozen --only-dev python -m pytest -q tools/benchmark-harness/tests/test_import_omnidocbench.py"
