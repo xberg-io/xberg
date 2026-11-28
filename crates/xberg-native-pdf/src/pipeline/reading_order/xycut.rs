@@ -1532,27 +1532,20 @@ impl XYCutStrategy {
         if !row.iter().all(|&i| on_right[i]) {
             return Vec::new();
         }
-        let on_left = span_mask(all_spans.len(), left);
-        let region = union_bboxes(all_spans, indices);
-        // The column extents come from the column lines below the title: a full-width footer or
-        // rule line runs past the left column's edge and would hide that the title crosses it.
-        let (mut left_end, mut right_start) = (f32::MIN, f32::MAX);
-        for row_below in &rows[1..] {
-            for &line_index in &row_below.lines {
-                let line = &lines[line_index];
-                let line_box = union_bboxes(all_spans, line);
-                if line_box.width >= FULL_WIDTH_LINE_FRACTION * region.width {
-                    continue;
-                }
-                for &i in line {
-                    if on_left[i] {
-                        left_end = left_end.max(all_spans[i].bbox.right());
-                    } else if on_right[i] {
-                        right_start = right_start.min(all_spans[i].bbox.left());
-                    }
-                }
-            }
-        }
+        // The column extents come from the column spans below the title, span by span: rows set a
+        // tight gutter apart join into lines as wide as the region, and a span of the left column
+        // that runs on into the right one (a full-width footer or rule line) is no column edge.
+        let in_row = span_mask(all_spans.len(), &row);
+        let right_start = right
+            .iter()
+            .filter(|&&i| !in_row[i])
+            .map(|&i| all_spans[i].bbox.left())
+            .fold(f32::MAX, f32::min);
+        let left_end = left
+            .iter()
+            .map(|&i| all_spans[i].bbox.right())
+            .filter(|&end| end <= right_start)
+            .fold(f32::MIN, f32::max);
         let spans_both = row.iter().any(|&i| {
             let span = &all_spans[i];
             span.bbox.height.abs() >= MERGED_LINES_MIN_HEIGHT_EM * span.font_size
@@ -7561,6 +7554,24 @@ mod tests {
         let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
         let (left, _) = push_columns(&mut spans, 690.0, 8, 11.0);
         spans.push(make_span_text(54.0, 602.0, 504.0, 8.4, &text_of(110, 'f'), 8.5));
+
+        let order = flattened_partition(&XYCutStrategy::new(), &spans);
+        assert_eq!(&order[..2], [0, left[0]]);
+    }
+
+    /// Over columns a 10 pt gutter apart, whose rows the line grouping joins into lines as wide as
+    /// the region, the merged title is still read first; a full-width footer still does not count.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_first_over_a_tight_gutter_gh3489() {
+        let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        let mut left = Vec::new();
+        for row in 0..8 {
+            let y = 690.0 - 12.0 * row as f32;
+            left.push(spans.len());
+            spans.push(make_span_text(54.0, y, 236.0, 10.0, &text_of(52, 'l'), 10.0));
+            spans.push(make_span_text(300.0, y, 236.0, 10.0, &text_of(52, 'r'), 10.0));
+        }
+        spans.push(make_span_text(54.0, 592.0, 482.0, 10.0, &text_of(105, 'f'), 10.0));
 
         let order = flattened_partition(&XYCutStrategy::new(), &spans);
         assert_eq!(&order[..2], [0, left[0]]);
