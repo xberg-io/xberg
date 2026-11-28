@@ -6,9 +6,9 @@
 /// global default subscriber, and its spans would have no parent. [`Self::run`] installs both
 /// around one unit of work.
 ///
-/// Use it at per-page or per-task granularity. While a scoped dispatcher is installed, every
-/// `get_default` on the thread takes the thread-local slow path, so a hot inner loop should not
-/// run inside it.
+/// Use it at per-page or per-task granularity. While a scoped dispatcher is installed anywhere in
+/// the process, every `get_default` takes the thread-local slow path, so a hot inner loop should
+/// not run inside it.
 // Image-only builds use it only for layout and OCR workers that need extra features. ~keep
 #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) struct WorkerContext {
@@ -27,8 +27,9 @@ impl WorkerContext {
 
     /// Run `work` under the captured subscriber with the captured span entered.
     ///
-    /// `work` must not start nested rayon work: its workers would not inherit the context, and
-    /// they may run on this thread's pool while the scoped dispatcher is installed. ~keep
+    /// When this runs on a rayon worker, `work` must not start nested rayon work: its jobs would
+    /// not inherit the context, and this worker may steal other jobs while the scoped dispatcher
+    /// is installed. ~keep
     pub(crate) fn run<R>(&self, work: impl FnOnce() -> R) -> R {
         tracing::dispatcher::with_default(&self.dispatch, || {
             let _entered = self.span.enter();
