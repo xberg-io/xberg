@@ -373,8 +373,15 @@ fn hash_tessdata_selection(
             frame(hash, candidate.as_bytes());
             // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
             // here but is read as given, so its identity has to follow the file.
-            let required_refs: Vec<&str> = required.iter().map(String::as_str).collect();
-            identified &= hash_observed_packs(hash, &canonical_tessdata_dir(&candidate), &required_refs);
+            let candidate = canonical_tessdata_dir(&candidate);
+            let mut names = required.clone();
+            if wildcard {
+                names.extend(installed_packs(&candidate));
+                names.sort();
+                names.dedup();
+            }
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            identified &= hash_observed_packs(hash, &candidate, &names);
         }
         for language in &languages {
             frame(hash, language.as_bytes());
@@ -385,15 +392,7 @@ fn hash_tessdata_selection(
     hash.update(&[1]);
     frame(hash, directory.as_os_str().as_encoded_bytes());
     if wildcard {
-        let mut installed: Vec<String> = std::fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.ok()?.file_name().into_string().ok()?;
-                name.strip_suffix(".traineddata").map(str::to_owned)
-            })
-            .collect();
-        installed.sort();
+        let installed = installed_packs(&directory);
         hash_observed_packs(
             hash,
             &directory,
@@ -417,6 +416,21 @@ pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> 
     };
     let env = crate::ocr::processor::validation::TessdataEnv::from_process().for_model(TessdataModel::Fast);
     hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
+}
+
+/// The languages of every `.traineddata` file in `directory`, sorted.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn installed_packs(directory: &std::path::Path) -> Vec<String> {
+    let mut installed: Vec<String> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".traineddata").map(str::to_owned)
+        })
+        .collect();
+    installed.sort();
+    installed
 }
 
 /// [`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities) of
@@ -1033,7 +1047,10 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(selected(&with_section, Some(docx)), [("deu+fra".to_string(), fast)]);
+        assert_eq!(
+            selected(&with_section, Some("image/png")),
+            [("deu+fra".to_string(), fast)]
+        );
         with_section.use_cache = false;
         assert!(selected(&with_section, Some("image/png")).is_empty());
         with_section.use_cache = true;
@@ -1187,6 +1204,43 @@ mod tests {
             assert!(!cacheability::can_publish_outer_result());
         })
         .await;
+    }
+
+    #[test]
+    fn a_wildcard_request_served_by_a_wrong_best_pack_is_keyed_on_every_installed_pack() {
+        use crate::core::config::TessdataModel;
+        use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
+
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("eng.traineddata"), b"not the pinned best pack").unwrap();
+        let german = managed.join("deu.traineddata");
+        std::fs::write(&german, b"first german model").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["*".into()],
+            directory: None,
+            tessdata_model: TessdataModel::Best,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: TessdataModel::Best,
+        };
+        let key = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection, &env));
+            hash.finalize()
+        };
+
+        let before = key();
+        assert_eq!(before, key());
+        // ~keep A different length: two writes in one clock tick can share a modification time.
+        std::fs::write(&german, b"a replaced german model").unwrap();
+        assert_ne!(before, key(), "the engine reads every installed pack for the wildcard");
     }
 
     #[test]

@@ -379,6 +379,11 @@ fn hash_pack_identities_with<'a>(
                     hasher.update(&metadata.len().to_le_bytes());
                 }
             }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                // ~keep A file that cannot be inspected is not an absent one.
+                identified = false;
+                hasher.update(&[2]);
+            }
             _ => {
                 hasher.update(&[0]);
             }
@@ -507,6 +512,10 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
                 );
             if !moved {
                 continue;
+            }
+            // ~keep A failure recorded before the wrong pack was moved aside says nothing now.
+            if let Ok(mut failed) = FAILED.lock() {
+                failed.remove(&target);
             }
         }
         let state: SourceState = sources

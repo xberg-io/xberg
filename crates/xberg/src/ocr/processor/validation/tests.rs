@@ -921,6 +921,62 @@ fn test_a_custom_shared_pack_in_a_named_managed_best_directory_is_kept() {
 }
 
 #[test]
+fn test_a_wrong_shared_pack_moved_aside_after_a_failed_adoption_is_adopted_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("osd.traineddata"), b"orientation").unwrap();
+    let sources = [source.path().to_path_buf()];
+    let right = sha256_hex(b"orientation");
+    let other = sha256_hex(b"another pack");
+
+    let unmatched = [("osd", other.as_str(), 11)];
+    adopt_shared_packs(
+        directory.path(),
+        TessdataModel::Best,
+        &sources,
+        &PinTables {
+            fast: &unmatched,
+            best: &unmatched,
+        },
+        true,
+    );
+    assert!(
+        !directory.path().join("osd.traineddata").exists(),
+        "nothing verified yet"
+    );
+
+    std::fs::write(directory.path().join("osd.traineddata"), b"damaged one").unwrap();
+    let matched = [("osd", right.as_str(), 11)];
+    adopt_shared_packs(
+        directory.path(),
+        TessdataModel::Best,
+        &sources,
+        &PinTables {
+            fast: &matched,
+            best: &matched,
+        },
+        true,
+    );
+    assert_eq!(
+        std::fs::read(directory.path().join("osd.traineddata")).unwrap(),
+        b"orientation"
+    );
+}
+
+#[test]
+fn test_a_pack_that_cannot_be_inspected_is_not_an_absent_one() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut hasher = blake3::Hasher::new();
+    assert!(
+        !super::hash_pack_identities(&mut hasher, file.path(), ["eng"]),
+        "a directory that is a file cannot be inspected"
+    );
+    let mut absent = blake3::Hasher::new();
+    let empty = tempfile::tempdir().unwrap();
+    assert!(super::hash_pack_identities(&mut absent, empty.path(), ["eng"]));
+}
+
+#[test]
 fn test_a_custom_pack_in_the_flat_cache_keeps_serving_fast_requests() {
     let cache = tempfile::tempdir().unwrap();
     let flat = cache.path().join("tessdata");

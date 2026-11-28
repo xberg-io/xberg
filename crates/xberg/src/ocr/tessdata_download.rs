@@ -395,6 +395,20 @@ fn warn_blocked_once(path: &Path, model: TessdataModel, error: &std::io::Error) 
 #[cfg(unix)]
 type SeenDigest = (FileStamp, String);
 #[cfg(unix)]
+const MAX_MEMOIZED_DIGESTS: usize = 4096;
+
+/// Remember `digest` for `path` at `state`, forgetting everything first when the memo is full: a
+/// service that OCRs against successive directories would otherwise keep every path it ever used,
+/// and dropping the memo only turns later lookups into a read.
+#[cfg(unix)]
+fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
+    let mut seen = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.len() >= MAX_MEMOIZED_DIGESTS {
+        seen.clear();
+    }
+    seen.insert(path, (state, digest));
+}
+#[cfg(unix)]
 static DIGESTS: LazyLock<Mutex<HashMap<PathBuf, SeenDigest>>> = LazyLock::new(Default::default);
 
 std::thread_local! {
@@ -496,10 +510,7 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     let digest = hex::encode(hasher.finalize());
     #[cfg(unix)]
     if state.settled_at(read_at) {
-        DIGESTS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_path_buf(), (state, digest.clone()));
+        remember_digest(path.to_path_buf(), state, digest.clone());
     }
     Some(digest)
 }
@@ -1538,6 +1549,29 @@ mod tests {
             left,
             [pack],
             "the reserved set-aside name is removed when the move fails"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_digest_memo_is_bounded() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("eng.traineddata");
+        std::fs::write(&file, b"model").unwrap();
+        let stamp = super::FileStamp::of(&std::fs::metadata(&file).unwrap()).unwrap();
+        for index in 0..=super::MAX_MEMOIZED_DIGESTS {
+            super::remember_digest(
+                directory.path().join(format!("{index}.traineddata")),
+                stamp,
+                "digest".into(),
+            );
+        }
+        assert!(
+            super::DIGESTS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len()
+                <= super::MAX_MEMOIZED_DIGESTS
         );
     }
 
