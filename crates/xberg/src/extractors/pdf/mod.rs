@@ -260,13 +260,24 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 /// `TooManyPages`, masking the real error on documents the extraction path may still
 /// recover.
 #[cfg(feature = "pdf")]
-fn enforce_page_limit(content: &[u8], config: &ExtractionConfig) -> Result<()> {
+fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
+    enforce_page_limit_with(content, config, || native_page_count(content))
+}
+
+/// [`enforce_page_limit`] with the `xberg_native_pdf` count supplied by a caller that has
+/// already taken it, so the document is not opened a second time to count it again.
+#[cfg(feature = "pdf")]
+fn enforce_page_limit_with(
+    content: &[u8],
+    config: &ExtractionConfig,
+    native_count: impl FnOnce() -> Option<usize>,
+) -> Result<()> {
     let max_pages = config.security_limits.as_ref().and_then(|limits| limits.max_pages);
     let Some(max_pages) = max_pages else {
         return Ok(());
     };
 
-    let Some(page_count) = native_page_count(content).or_else(|| lopdf_page_count(content)) else {
+    let Some(page_count) = native_count().or_else(|| lopdf_page_count(content)) else {
         return Ok(());
     };
 
@@ -312,8 +323,8 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
-fn native_page_count(content: &[u8]) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
+fn native_page_count(content: &PdfSource<'_>) -> Option<usize> {
+    xberg_native_pdf::PdfDocument::from_bytes(content.to_shared())
         .ok()?
         .page_count()
         .ok()
@@ -429,6 +440,11 @@ enum PdfSource<'a> {
     /// A heap buffer, or a file mapping from [`crate::core::io::open_file_bytes`].
     #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
     Shared(bytes::Bytes),
+    /// A borrowed caller buffer together with the one shared copy every reader of it takes,
+    /// so the page count, the layout pass and the native engine do not each copy the slice.
+    /// It still derefs to the caller's slice, which later stages keep reading.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+    Copied(&'a [u8], bytes::Bytes),
 }
 
 impl std::ops::Deref for PdfSource<'_> {
@@ -436,8 +452,37 @@ impl std::ops::Deref for PdfSource<'_> {
 
     fn deref(&self) -> &[u8] {
         match self {
-            Self::Borrowed(bytes) => bytes,
+            Self::Borrowed(bytes) | Self::Copied(bytes, _) => bytes,
             Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
+#[cfg(feature = "pdf")]
+impl<'a> PdfSource<'a> {
+    /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
+    fn to_shared(&self) -> bytes::Bytes {
+        match self {
+            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
+        }
+    }
+
+    /// Take the shared copy of a borrowed source now, so every later reader shares it.
+    fn into_copied(self) -> Self {
+        match self {
+            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            source => source,
+        }
+    }
+
+    /// The shared buffer the native engine takes over, and the caller's slice when the
+    /// source was borrowed.
+    fn into_parts(self) -> (bytes::Bytes, Option<&'a [u8]>) {
+        match self {
+            Self::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
+            Self::Copied(bytes, shared) => (shared, Some(bytes)),
+            Self::Shared(bytes) => (bytes, None),
         }
     }
 }
@@ -3087,12 +3132,14 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
                 "explicit layout-page selection requires the native PDF backend".to_string(),
             ));
         }
-        enforce_page_limit(content, config)?;
-        let page_count = native_page_count(content).ok_or_else(|| {
+        let content = PdfSource::Borrowed(content).into_copied();
+        let native_count = native_page_count(&content);
+        enforce_page_limit_with(&content, config, || native_count)?;
+        let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())
         })?;
         let mut document = self
-            .extract_core_native_with_layout_pages(content.into(), mime_type, config, None, Some(pages))
+            .extract_core_native_with_layout_pages(content, mime_type, config, None, Some(pages))
             .await?;
         for warning in pages.warnings(page_count) {
             crate::core::diagnostics::push_warning_deduped(&mut document.processing_warnings, warning);
@@ -3189,7 +3236,7 @@ impl PdfExtractor {
     #[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
     async fn extract_core_pdfium(
         &self,
-        content: &[u8],
+        content: &PdfSource<'_>,
         mime_type: &str,
         config: &ExtractionConfig,
         _path: Option<&std::path::Path>,
@@ -3234,6 +3281,7 @@ impl PdfExtractor {
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let config = scoped_region_config.as_ref();
 
+        let content = content.into_copied();
         enforce_page_limit(&content, config)?;
 
         #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -3250,10 +3298,7 @@ impl PdfExtractor {
             mut markdown_rendered_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(&content, config, layout_pages).await;
 
-        let (blocking_content, borrowed_content) = match content {
-            PdfSource::Shared(bytes) => (bytes, None),
-            PdfSource::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
-        };
+        let (blocking_content, borrowed_content) = content.into_parts();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
         let blocking_config = Box::new(config.clone());
         #[cfg(feature = "layout-detection")]
