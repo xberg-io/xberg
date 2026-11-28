@@ -14,6 +14,9 @@ fn extract(relative: &str) -> Option<ExtractedDocument> {
     let path = get_test_file_path(relative);
     let pdf = match std::fs::read(&path) {
         Ok(pdf) => pdf,
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("fixture {} exists but cannot be read: {error}", path.display())
+        }
         Err(error) => {
             eprintln!(
                 "SKIP: fixture {} not available ({error}); run `scripts/benchmarks/restore-corpus-cache.sh`",

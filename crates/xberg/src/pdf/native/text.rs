@@ -4095,9 +4095,12 @@ mod tests {
             // `.corpus-cache/` is the license-restricted benchmark reference corpus. The public
             // bucket refuses it and the fixture fetch cannot materialise it, so requiring it
             // would fail every CI run. ~keep
+            if relative.starts_with(".corpus-cache/") {
+                eprintln!("SKIP: {relative} comes from `scripts/benchmarks/restore-corpus-cache.sh`");
+                return None;
+            }
             assert!(
-                relative.starts_with(".corpus-cache/")
-                    || std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+                std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
                 "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
             );
             return None;
