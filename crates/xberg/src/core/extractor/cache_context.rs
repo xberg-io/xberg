@@ -631,6 +631,9 @@ impl ModelSelection {
         let region_ocr = false;
         let children = mime.is_some_and(|mime| extracts_children(config, mime));
         let tessdata_model = ocr.effective_tessdata_model();
+        // ~keep An explicit pipeline never requests the mixed-PDF Khmer retry: the forced retry
+        // needs the default pipeline and the mixed hint is set only on the single-backend route.
+        let pipeline = ocr.pipeline.is_some();
         let selection = |backend: &str,
                          languages: Vec<String>,
                          directory: Option<&std::path::Path>,
@@ -645,7 +648,8 @@ impl ModelSelection {
             {
                 return None;
             }
-            let mixed_pdf_khmer = (pdf || children || mime.is_none_or(str::is_empty))
+            let mixed_pdf_khmer = !pipeline
+                && (pdf || children || mime.is_none_or(str::is_empty))
                 && cfg!(feature = "pdf")
                 && config.ocr.is_some()
                 && if config.force_ocr {
@@ -666,21 +670,24 @@ impl ModelSelection {
                     .is_none_or(|psm| matches!(psm, 3 | 11)),
             })
         };
+        // ~keep With a pipeline the section's own backend reads only embedded images; a build
+        // without `pdf` has no pipeline runner and reads with the section.
+        let section_reads = !(cfg!(feature = "pdf") && pipeline) || config.runs_ocr_on_embedded_images();
         #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
-        let mut selections: Vec<Self> = selection(
-            &ocr.backend,
-            ocr.effective_tesseract_language(),
-            ocr.tessdata_path.as_deref(),
-            ocr.tesseract_config.as_ref(),
-        )
-        .into_iter()
-        .collect();
+        let mut selections: Vec<Self> = section_reads
+            .then(|| {
+                selection(
+                    &ocr.backend,
+                    ocr.effective_tesseract_language(),
+                    ocr.tessdata_path.as_deref(),
+                    ocr.tesseract_config.as_ref(),
+                )
+            })
+            .flatten()
+            .into_iter()
+            .collect();
         #[cfg(feature = "pdf")]
         Self::push_stage_retries(&mut selections, ocr, selection);
-        #[cfg(not(feature = "pdf"))]
-        if ocr.pipeline.is_some() {
-            return Vec::new();
-        }
         selections
     }
 

@@ -173,26 +173,30 @@ async fn non_osd_and_other_backend_stages_keep_the_original_empty_context() {
     assert_eq!(context.as_deref(), Some(""));
 }
 
+fn retry_languages(dependency: &CacheDependency) -> Vec<String> {
+    dependency
+        .script_retry
+        .iter()
+        .map(|retry| retry.languages.join("+"))
+        .collect()
+}
+
 #[tokio::test]
 async fn han_retry_models_of_a_tesseract_stage_are_keyed() {
     let models = tempfile::tempdir().unwrap();
     let pack = |name: &str| models.path().join(format!("{name}.traineddata"));
-    for name in ["eng", "osd", "chi_sim"] {
+    for name in ["eng", "deu", "osd", "chi_sim"] {
         std::fs::write(pack(name), format!("{name} fixture")).unwrap();
     }
     let mut config = configuration(vec![stage("eng", 3)]);
-    config.ocr.as_mut().unwrap().tessdata_path = Some(models.path().into());
-    // ~keep Not `auto`: its Khmer retry bypasses the cache on a host whose tessdata holds `khm`.
-    config.ocr_strategy = crate::core::config::OcrStrategy::ScannedPages { min_confidence: 0.5 };
+    let ocr = config.ocr.as_mut().unwrap();
+    ocr.language = vec!["deu".into()];
+    ocr.tessdata_path = Some(models.path().into());
     let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
     assert_eq!(
-        dependency
-            .script_retry
-            .iter()
-            .map(|retry| retry.languages.join("+"))
-            .collect::<Vec<_>>(),
-        ["eng"],
-        "the stage may retry its read with the Han models"
+        retry_languages(&dependency),
+        ["deu", "eng"],
+        "the section reads embedded images and the stage reads pages, each may retry"
     );
     let dependencies = [dependency];
     let context = || fingerprint(&dependencies, None);
@@ -206,5 +210,34 @@ async fn han_retry_models_of_a_tesseract_stage_are_keyed() {
     assert_ne!(
         replaced, present,
         "a stale extraction must not be served after the Han pack changes"
+    );
+}
+
+#[test]
+fn a_tesseract_stage_under_another_backend_is_keyed_alone() {
+    let mut config = configuration(vec![stage("eng", 3)]);
+    config.ocr.as_mut().unwrap().backend = "paddleocr".into();
+    assert_eq!(
+        retry_languages(&CacheDependency::for_config(&config, Some("application/pdf"))),
+        ["eng"]
+    );
+    config.ocr_embedded_images = Some(false);
+    config.ocr.as_mut().unwrap().backend = "tesseract".into();
+    config.ocr.as_mut().unwrap().language = vec!["deu".into()];
+    assert_eq!(
+        retry_languages(&CacheDependency::for_config(&config, Some("application/pdf"))),
+        ["eng"],
+        "a section that reads no embedded image never runs its own retry"
+    );
+}
+
+#[test]
+fn an_explicit_pipeline_never_takes_the_mixed_pdf_khmer_retry() {
+    let config = configuration(vec![stage("eng", 3)]);
+    let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert!(!dependency.script_retry.is_empty());
+    assert!(
+        dependency.script_retry.iter().all(|retry| !retry.mixed_pdf_khmer),
+        "the stages never run in the Khmer retry scope, so no host Khmer pack bypasses the cache"
     );
 }
