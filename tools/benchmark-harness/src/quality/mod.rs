@@ -61,6 +61,7 @@ use unicode_normalization::UnicodeNormalization;
 // relative to this file's directory (`src/quality/`), hence `../`. ~keep
 pub mod geometry;
 pub mod html_tables;
+pub mod ignorable;
 #[path = "../structural_sidecar.rs"]
 pub mod structural_sidecar;
 pub mod teds;
