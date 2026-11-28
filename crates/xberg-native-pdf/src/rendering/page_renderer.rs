@@ -4943,30 +4943,36 @@ impl PageRenderer {
         } else {
             (&gs.stroke_color_space, &gs.stroke_spot_inks)
         };
-        let is_separation = self
+        let family = self
             .color_spaces
             .get(name)
             .and_then(Object::as_array)
             .and_then(|space| space.first())
-            .and_then(Object::as_name)
-            == Some("Separation");
-        let [(ink, tint)] = inks.as_slice() else {
-            return Some(source);
-        };
-        if !is_separation {
+            .and_then(Object::as_name);
+        if !matches!(family, Some("Separation" | "DeviceN")) {
             return Some(source);
         }
-        let tint = tint.clamp(0.0, 1.0);
-        let (channel, cmyk) = match ink.as_str() {
-            "Cyan" => (ProcessChannel::C, (tint, 0.0, 0.0, 0.0)),
-            "Magenta" => (ProcessChannel::M, (0.0, tint, 0.0, 0.0)),
-            "Yellow" => (ProcessChannel::Y, (0.0, 0.0, tint, 0.0)),
-            "Black" => (ProcessChannel::K, (0.0, 0.0, 0.0, tint)),
-            _ => return Some(source),
-        };
+        // Table 149 row 3: a Separation or DeviceN colorant named Cyan, Magenta, Yellow or Black
+        // is a process colorant (§8.6.6.4), so its tint writes that plate. ~keep
+        let mut named = ProcessPlates::default();
+        let mut tints = [0.0_f32; 4];
+        for (ink, tint) in inks {
+            let channel = match ink.as_str() {
+                "Cyan" => ProcessChannel::C,
+                "Magenta" => ProcessChannel::M,
+                "Yellow" => ProcessChannel::Y,
+                "Black" => ProcessChannel::K,
+                _ => continue,
+            };
+            named.0[channel as usize] = true;
+            tints[channel as usize] = tint.clamp(0.0, 1.0);
+        }
+        if named == ProcessPlates::default() {
+            return Some(source);
+        }
         Some(OverprintSource {
-            class: SourceCsClass::ProcessSeparation(channel),
-            cmyk,
+            class: SourceCsClass::NamedProcess(named),
+            cmyk: (tints[0], tints[1], tints[2], tints[3]),
         })
     }
 
@@ -5726,7 +5732,7 @@ impl PageRenderer {
         // and recover effective coverage·alpha per pixel. Mirrors the
         // `apply_cmyk_compose_after_paint` recovery for byte-identity
         // with the compose-first path. ~keep
-        let src_rgb_ic = if matches!(source.class, SourceCsClass::ProcessSeparation(_)) {
+        let src_rgb_ic = if matches!(source.class, SourceCsClass::NamedProcess(_)) {
             // Coverage must be recovered from the alternate RGB the paint actually used. ~keep
             let side = if fill_side { PaintSide::Fill } else { PaintSide::Stroke };
             let (r, g, b) = self.pipeline_resolve_rgba(doc, gs, side).map_or(
@@ -8415,8 +8421,8 @@ enum SourceCsClass {
     /// in the graphics state when the current colour space is
     /// DeviceCMYK").
     OtherProcess,
-    /// A Separation naming one of the four process plates writes that plate only.
-    ProcessSeparation(ProcessChannel),
+    /// A Separation or DeviceN naming process plates writes the named plates only.
+    NamedProcess(ProcessPlates),
     /// Spot Separation or non-process DeviceN. Table 149 row 3: process
     /// colour components preserve backdrop (`B = c_b`); the named-spot
     /// lanes carry `c_s`; unnamed spot lanes preserve backdrop. The
@@ -8437,6 +8443,11 @@ enum ProcessChannel {
     Y,
     K,
 }
+
+/// Which of the C, M, Y and K plates a Separation or DeviceN colour space names, by
+/// [`ProcessChannel`] index.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ProcessPlates([bool; 4]);
 
 /// Resolved source colour for the §11.7.4.3 CompatibleOverprint path.
 ///
@@ -8625,8 +8636,8 @@ fn compose_overprint_channel(
             // component of the group CS regardless of OPM. ~keep
             c_s
         }
-        SourceCsClass::ProcessSeparation(named) => {
-            if channel == named {
+        SourceCsClass::NamedProcess(named) => {
+            if named.0[channel as usize] {
                 c_s
             } else {
                 c_b
