@@ -12,6 +12,9 @@ nltk==3.9.1
 numpy==1.24.4
 pandas==2.0.3
 Pillow==10.4.0
+# Not pinned upstream: evaluate pulls in datasets, which imports pyarrow, and pyarrow >= 15 needs
+# NumPy 2, which conflicts with numpy==1.24.4 above.
+pyarrow==14.0.2
 pylatexenc==2.10
 PyYAML==6.0.2
 scipy==1.10.1
