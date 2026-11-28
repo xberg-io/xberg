@@ -4329,11 +4329,9 @@ pub(super) fn process_image_files_batch(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let span = tracing::Span::current();
         file_paths
             .par_iter()
             .map(|path| {
-                let _entered = span.enter();
                 let image_bytes = match std::fs::read(path) {
                     Ok(b) => b,
                     Err(e) => {

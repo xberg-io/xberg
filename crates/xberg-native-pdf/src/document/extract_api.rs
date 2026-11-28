@@ -570,7 +570,8 @@ impl PdfDocument {
             let preserved_bytes = self.admitted_bytes(&preserved_key, &preserved, paced);
             let spans = preserved.spans.len();
             // Walking the spans of a refused entry costs more than the read's own event, so it is
-            // measured only when that event is recorded. ~keep
+            // measured only when that event is recorded. `enabled!` takes no fields, so a layer
+            // that filters on them can still drop the event after the walk. ~keep
             let estimated_bytes = match preserved_bytes {
                 Some(bytes) => bytes,
                 None if tracing::enabled!(target: LOG_TARGET, tracing::Level::TRACE) => preserved.estimated_bytes(),

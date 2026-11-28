@@ -5012,9 +5012,10 @@ fn build_document_structure_with_native(
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     let worker_context = crate::core::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
-        worker_context.run(|| {
+        let page_work = || {
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
             let mut accepted_folio = None;
             let paragraphs = process_single_page_with_folio(
@@ -5025,7 +5026,16 @@ fn build_document_structure_with_native(
                 &mut accepted_folio,
             );
             (paragraphs, accepted_folio)
-        })
+        };
+        // wasm32 runs the pages on the calling thread, which already has both. ~keep
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            worker_context.run(page_work)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            page_work()
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =

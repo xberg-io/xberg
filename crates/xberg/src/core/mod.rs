@@ -54,7 +54,13 @@ pub mod server_config;
 /// binding surface (see `alef.toml` `[crates.exclude]`).
 #[cfg(feature = "pdf")]
 pub mod split;
-#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+#[cfg(any(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    all(test, feature = "tokio-runtime")
+))]
 pub(crate) mod worker_context;
 
 #[cfg(feature = "pdf")]
