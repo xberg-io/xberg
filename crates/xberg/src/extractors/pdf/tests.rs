@@ -9267,6 +9267,76 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
     );
 }
 
+/// The native PDF stages run on the blocking pool, which inherits neither the caller's scoped
+/// subscriber nor its span.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn native_pdf_stage_spans_keep_the_callers_subscriber_and_span() {
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    type Recorded = Vec<(String, Vec<String>)>;
+
+    #[derive(Clone, Default)]
+    struct Ancestry(Arc<Mutex<Recorded>>);
+
+    impl<S> tracing_subscriber::Layer<S> for Ancestry
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            id: &tracing::span::Id,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let ancestors = ctx
+                .span(id)
+                .map(|span| {
+                    span.scope()
+                        .skip(1)
+                        .map(|ancestor| ancestor.name().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.0
+                .lock()
+                .unwrap()
+                .push((attrs.metadata().name().to_string(), ancestors));
+        }
+    }
+
+    let capture = Ancestry::default();
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let caller = tracing::info_span!("native_pdf_caller");
+    let result = tracing::Instrument::instrument(
+        PdfExtractor::new().extract_content(
+            &build_two_page_text_pdf(),
+            "application/pdf",
+            &ExtractionConfig::default(),
+        ),
+        caller,
+    )
+    .await;
+    result.expect("the native extraction succeeds");
+
+    let recorded = capture.0.lock().unwrap();
+    let text_pass: Vec<_> = recorded
+        .iter()
+        .filter(|(name, _)| name == "xberg::pdf::text_pass")
+        .collect();
+    assert!(
+        !text_pass.is_empty(),
+        "the text pass span reached the caller's subscriber"
+    );
+    assert!(
+        text_pass
+            .iter()
+            .all(|(_, ancestors)| ancestors.iter().any(|name| name == "native_pdf_caller")),
+        "every text pass span descends from the caller's span: {text_pass:?}"
+    );
+}
+
 /// A minimal 2-page PDF carrying real text content, for tests that only need page
 /// structure and must not depend on the `test_documents/` corpus (see `read_test_fixture`).
 #[cfg(feature = "pdf")]
