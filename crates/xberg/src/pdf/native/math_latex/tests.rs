@@ -708,3 +708,48 @@ fn should_take_a_text_font_division_between_two_fraction_rows_as_the_axis() {
         ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
     );
 }
+
+/// `\sqrt{2.5}`: the decimal point is a span of its own, so a radicand `2` followed by `.5` is
+/// not closed before the point; main's reading is kept.
+#[test]
+fn should_not_close_a_radicand_before_a_decimal_point() {
+    let spans = vec![
+        span("y", MMI, 11.96, 60.0, 5.71, 429.39),
+        span("=", MR, 11.96, 68.0, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 80.0, 11.96, 439.37),
+        span("2", MR, 11.96, 92.0, 5.85, 429.39),
+        span(".", MMI, 11.96, 98.0, 3.25, 429.39),
+        span("5", MR, 11.96, 102.0, 5.85, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
+    assert_eq!(texts(&rewritten), Vec::<&str>::new());
+}
+
+/// A script that belongs to a tall sign, ending before the fraction, is not the fraction's
+/// numerator: the sign is read as main did, the letter `r` with its script.
+#[test]
+fn should_not_read_a_tall_sign_that_carries_its_own_script() {
+    let spans = vec![
+        span("y", MMI, 10.0, 0.0, 4.0, 100.0),
+        span("=", MR, 10.0, 6.0, 4.0, 100.0),
+        span("r", "QTXDXT+CMEX10", 10.0, 12.0, 10.0, 100.0),
+        span("t", MMI, 5.0, 12.0, 4.0, 106.0),
+        span("a", MMI, 10.0, 24.0, 6.0, 106.0),
+        span("b", MMI, 10.0, 24.0, 6.0, 94.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("main's reading of the group");
+    assert_eq!(texts(&rewritten), ["$$y=r^{t}\\frac{a}{b}$$"]);
+}
+
+#[test]
+fn should_count_the_degree_pieces_over_a_sign_from_its_members() {
+    use super::{Class, Piece, radical_tex_is_sound};
+    let sign_span = span("p", "QTXDXT+CMEX10", 12.0, 100.0, 12.0, 439.0);
+    let degree_span = span("3", "PXXQUV+CMR7", 7.0, 102.0, 4.0, 436.0);
+    let sign = Piece::new(0, &sign_span, 439.0).expect("the sign is a piece");
+    let degree = Piece::new(1, &degree_span, 436.0).expect("the degree is a piece");
+    assert!(matches!(degree.class, Class::Neutral | Class::Math(_)));
+    let members = [&sign, &degree];
+    assert!(radical_tex_is_sound("\\sqrt[3]{x}", &members));
+    assert!(!radical_tex_is_sound("3^{3}\\sqrt{x}", &members));
+}

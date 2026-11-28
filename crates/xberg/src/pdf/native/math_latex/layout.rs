@@ -478,7 +478,15 @@ fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
     }
     match items.get(radicand + 1).map(|item| &item.kind) {
         None => true,
-        Some(ItemKind::Base(after)) => after.text.trim().chars().next().is_some_and(ends_a_radicand),
+        Some(ItemKind::Base(after)) => match after.text.trim().chars().next() {
+            // A decimal point or comma arrives as a span of its own between two digit spans.
+            Some('.' | ',') => !matches!(
+                items.get(radicand + 2).map(|item| &item.kind),
+                Some(ItemKind::Base(digit)) if digit.text.trim().starts_with(|c: char| c.is_ascii_digit())
+            ),
+            Some(c) => ends_a_radicand(c),
+            None => false,
+        },
         Some(_) => false,
     }
 }

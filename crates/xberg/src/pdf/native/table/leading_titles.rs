@@ -139,14 +139,14 @@ fn has_word_spacing(row: &[&HocrWord], median_height: u32) -> bool {
     })
 }
 
-/// Whether every word of `line` lies over a word of its own in `below`: the labels of a header
+/// Whether every word of `line` has its centre inside a word of its own in `below`: the labels of a header
 /// over the first row of its columns, however close together they are set.
 fn sits_over_cells(line: &[&HocrWord], below: &[&HocrWord]) -> bool {
     let mut claimed: Vec<usize> = Vec::with_capacity(line.len());
     for word in line {
         let Some(cell) = below
             .iter()
-            .position(|cell| word.left < cell.right() && cell.left < word.right())
+            .position(|cell| (cell.left..=cell.right()).contains(&((word.left + word.right()) / 2)))
         else {
             return false;
         };
@@ -326,19 +326,44 @@ mod tests {
     fn the_cells_of_a_compact_header_are_not_a_title_line() {
         // `Year Revenue Cost` is the table's own header: three cells 15 pt apart (125% of a word
         // height, under the 24 pt run limit, so one run), centred over the numeric rows 32 pt
-        // below it. Only the spacing of its words tells it from a title.
+        // below it, whose columns do not sit under the labels. Only the spacing of its words
+        // tells it from a title.
         let mut words = vec![
+            word("Year", 120, 158, 30),
+            word("Revenue", 165, 158, 50),
+            word("Cost", 230, 158, 30),
+        ];
+        for index in 0..4_u32 {
+            let top = 190 + 19 * index;
+            words.push(word("2021", 111, top, 20));
+            words.push(word("1,204", 210, top, 30));
+            words.push(word("986", 290, top, 20));
+        }
+        assert!(without_leading_titles(&words, 792.0, false).is_none());
+    }
+
+    #[test]
+    fn a_three_word_title_wider_than_the_header_cells_is_not_a_header() {
+        // `Annual Financial Results` over `Year Revenue Expenses`: the title's words overlap the
+        // cells but their centres lie outside them.
+        let mut words = vec![
+            word("Annual", 111, 89, 70),
+            word("Financial", 186, 89, 45),
+            word("Results", 236, 89, 30),
             word("Year", 111, 158, 30),
-            word("Revenue", 156, 158, 50),
-            word("Cost", 221, 158, 30),
+            word("Revenue", 147, 158, 50),
+            word("Expenses", 203, 158, 45),
         ];
         for index in 0..4_u32 {
             let top = 190 + 19 * index;
             words.push(word("2021", 111, top, 30));
-            words.push(word("1,204", 160, top, 40));
-            words.push(word("986", 225, top, 20));
+            words.push(word("1,204", 175, top, 40));
+            words.push(word("986", 245, top, 20));
         }
-        assert!(without_leading_titles(&words, 792.0, false).is_none());
+        let rest = without_leading_titles(&words, 792.0, false).expect("the title is found");
+        let texts: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
+        assert!(!texts.contains(&"Annual") && !texts.contains(&"Results"), "{texts:?}");
+        assert!(texts.contains(&"Year") && texts.contains(&"Expenses"), "{texts:?}");
     }
 
     #[test]
