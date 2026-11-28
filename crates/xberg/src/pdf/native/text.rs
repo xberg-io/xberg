@@ -4091,19 +4091,39 @@ mod tests {
 
     /// Page `page_index`'s column-aware text, or `None` when the fixture is absent.
     fn extract_fixture_page_at(relative: &str, page_index: usize) -> Option<String> {
-        let Some(bytes) = crate::utils::read_test_fixture(relative) else {
-            // `.corpus-cache/` is the license-restricted benchmark reference corpus. The public
-            // bucket refuses it and the fixture fetch cannot materialise it, so requiring it
-            // would fail every CI run. ~keep
-            if relative.starts_with(".corpus-cache/") {
-                eprintln!("SKIP: {relative} comes from `scripts/benchmarks/restore-corpus-cache.sh`");
-                return None;
+        // `.corpus-cache/` is the license-restricted benchmark reference corpus. The public
+        // bucket refuses it and the fixture fetch cannot materialise it, so requiring it would
+        // fail every CI run; the benchmarks workflow restores it and runs these tests with
+        // `XBERG_REQUIRE_CORPUS_CACHE=1`. ~keep
+        let bytes = if relative.starts_with(".corpus-cache/") {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test_documents")
+                .join(relative);
+            match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(
+                        std::env::var_os("XBERG_REQUIRE_CORPUS_CACHE").is_none_or(|value| value != "1"),
+                        "XBERG_REQUIRE_CORPUS_CACHE=1 but {} is missing",
+                        path.display()
+                    );
+                    eprintln!(
+                        "SKIP: {} is missing; run `scripts/benchmarks/restore-corpus-cache.sh`",
+                        path.display()
+                    );
+                    return None;
+                }
+                Err(error) => panic!("fixture {} exists but cannot be read: {error}", path.display()),
             }
-            assert!(
-                std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
-                "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
-            );
-            return None;
+        } else {
+            let Some(bytes) = crate::utils::read_test_fixture(relative) else {
+                assert!(
+                    std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+                    "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
+                );
+                return None;
+            };
+            bytes
         };
         let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("PDF fixture must parse");
         Some(

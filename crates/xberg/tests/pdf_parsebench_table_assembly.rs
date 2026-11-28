@@ -1,13 +1,15 @@
 //! Native table assembly on ParseBench pages from the license-restricted benchmark reference
-//! corpus (`.corpus-cache/`), which the public fixture fetch cannot materialise. Each test prints
-//! a SKIP line and returns when its page is not present, even under `XBERG_REQUIRE_TEST_FIXTURES`.
+//! corpus (`.corpus-cache/`), which the public fixture fetch cannot materialise. A missing
+//! `.corpus-cache/` page prints a SKIP line and returns, even under `XBERG_REQUIRE_TEST_FIXTURES`;
+//! the benchmarks workflow restores the cache and runs these tests with
+//! `XBERG_REQUIRE_CORPUS_CACHE=1`, which fails on a missing page.
 
 #![cfg(feature = "pdf")]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 mod helpers;
 
-use helpers::{extract_bytes_document_blocking, get_test_file_path};
+use helpers::{extract_bytes_document_blocking, get_test_file_path, require_test_fixtures};
 use xberg::{ExtractedDocument, ExtractionConfig, OutputFormat};
 
 fn extract(relative: &str) -> Option<ExtractedDocument> {
@@ -16,6 +18,15 @@ fn extract(relative: &str) -> Option<ExtractedDocument> {
         Ok(pdf) => pdf,
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             panic!("fixture {} exists but cannot be read: {error}", path.display())
+        }
+        Err(error) if !relative.starts_with(".corpus-cache/") && require_test_fixtures() => {
+            panic!("required fixture {} unavailable: {error}", path.display())
+        }
+        Err(error) if std::env::var_os("XBERG_REQUIRE_CORPUS_CACHE").is_some_and(|value| value == "1") => {
+            panic!(
+                "XBERG_REQUIRE_CORPUS_CACHE=1 but {} is unavailable: {error}",
+                path.display()
+            )
         }
         Err(error) => {
             eprintln!(
