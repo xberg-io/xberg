@@ -100,7 +100,7 @@ fn distinct_stage_languages_sharing_a_canonical_root_hash_osd_once_per_snapshot(
     for model in &models {
         model_fingerprint_with_reader(model, &mut revisions, |path| {
             reads += 1;
-            super::super::cacheability::osd_revision(path)
+            super::super::cacheability::osd_identity(path)
         })
         .unwrap();
     }

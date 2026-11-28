@@ -381,7 +381,7 @@ fn hash_pack_identities_with<'a>(
             }
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 // ~keep A file that cannot be inspected is not an absent one.
-                tracing::warn!(path = %path.display(), %error, "Cannot inspect a Tesseract model file");
+                warn_uninspectable_once(&path, &error);
                 identified = false;
                 hasher.update(&[2]);
             }
@@ -425,6 +425,19 @@ fn hash_pack_key(
     hasher.update(&[4]);
     hasher.update(digest.as_bytes());
     true
+}
+
+/// Warn, once per file in this process, that a model file cannot be inspected.
+fn warn_uninspectable_once(path: &Path, error: &std::io::Error) {
+    static WARNED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::LazyLock::new(Default::default);
+    if WARNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(path.to_path_buf())
+    {
+        tracing::warn!(path = %path.display(), %error, "Cannot inspect a Tesseract model file");
+    }
 }
 
 /// Refuse a language that is not a model name before it is joined into a file path.
