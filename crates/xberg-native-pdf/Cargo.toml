@@ -76,7 +76,7 @@ budget-probe = []
 
 [dependencies]
 aes = "0.9"
-ahash = "0.8.15"
+ahash = { workspace = true }
 base64 = "0.23"
 brotli = "9"
 byteorder = "1.5"
