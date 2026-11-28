@@ -23,7 +23,10 @@ use evidence::{
     has_math_evidence, has_structure, is_trailing_note_mark, missing_closers, only_operator_glyphs,
     reads_as_numeric_row,
 };
-use glyphs::{MathFont, accent_command, is_mark, is_operator, is_radical_glyph, is_relation, is_unmapped, math_font};
+use glyphs::{
+    MathFont, accent_command, is_mark, is_operator, is_radical_glyph, is_relation, is_tall_radical_slot, is_unmapped,
+    math_font,
+};
 use layout::group_tex;
 use reliability::tex_is_reliable;
 use xberg_native_pdf::layout::TextSpan;
@@ -368,6 +371,11 @@ struct Piece<'a> {
     class: Class,
     /// A radical sign of a TeX extension font, drawn off the axis of the radicand it covers.
     radical: bool,
+    /// A tall radical sign, which covers a fraction.
+    tall: bool,
+    /// The text of the span as read, before a radical sign was named; its class.
+    source_text: &'a str,
+    source_class: Class,
 }
 
 impl<'a> Piece<'a> {
@@ -393,6 +401,9 @@ impl<'a> Piece<'a> {
             size: source.font_size,
             class: classify(text, &source.font_name),
             radical,
+            tall: radical && is_tall_radical_slot(&source.text),
+            source_text: source.text.as_str(),
+            source_class: classify(source.text.as_str(), &source.font_name),
         })
     }
 
@@ -412,8 +423,13 @@ impl<'a> Piece<'a> {
         self.text.trim().chars().all(is_unmapped)
     }
 
-    fn is_radical(&self) -> bool {
-        self.radical
+    /// The piece as main read it: a radical sign is the letter of its slot.
+    fn without_radical(mut self) -> Self {
+        self.radical = false;
+        self.tall = false;
+        self.text = self.source_text;
+        self.class = self.source_class;
+        self
     }
 
     fn accent(&self) -> Option<&'static str> {
@@ -742,7 +758,7 @@ fn hangs_off(piece: &Piece<'_>, unit: &[&Piece<'_>], base: f32, size: f32) -> bo
 
 /// The row a formula is built around: one holding a relation, else the widest.
 fn axis_row<'p, 'a>(pieces: &[&'p Piece<'a>]) -> Option<Vec<&'p Piece<'a>>> {
-    let on_axis = |piece: &Piece<'_>| !piece.is_blank() && !piece.is_radical();
+    let on_axis = |piece: &Piece<'_>| !piece.is_blank() && !piece.radical;
     let size = pieces
         .iter()
         .filter(|piece| on_axis(piece))
@@ -802,36 +818,41 @@ fn rows<'p, 'a>(pieces: &[&'p Piece<'a>], size: f32) -> Vec<Vec<&'p Piece<'a>>> 
     rows
 }
 
-fn build_formula<'a>(mut members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a> {
-    match build_formula_inner(&mut members, prose) {
-        Ok(formula) => formula.map_or(Built::NotMath, |formula| Built::Formula(Box::new(formula))),
-        Err(()) => Built::Refused,
+fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a> {
+    let built = |result: Result<Option<Formula<'a>>, ()>| match result {
+        Ok(formula) => Some(formula.map_or(Built::NotMath, |formula| Built::Formula(Box::new(formula)))),
+        Err(()) => None,
+    };
+    let radicals = members.iter().any(|piece| piece.radical);
+    if let Some(result) = built(build_formula_inner(&mut members.clone(), prose)) {
+        return result;
     }
+    if !radicals {
+        return Built::Refused;
+    }
+    // The radical could not be read (its radicand is not drawn): read the group as main did,
+    // with the sign as the letter of its slot, rather than lose a formula main published.
+    let plain: Vec<Piece<'a>> = members.iter().map(|piece| (**piece).without_radical()).collect();
+    built(build_formula_inner(&mut plain.iter().collect(), prose)).unwrap_or(Built::Refused)
 }
 
-/// Whether the TeX of a formula with a radical sign can be trusted. A radical's extent is not
-/// drawn, so its radicand is taken to be the item after the sign; that guess is no better than
-/// the plain reading once the group holds a script with no base (rows already mixed), or a
-/// one-digit script right before the sign (a degree set on the glyph before it).
-fn radical_tex_is_sound(tex: &str) -> bool {
+/// Whether the TeX of a formula with a radical sign can be trusted: no script without a base,
+/// which marks rows already mixed, and every script-size piece over the left half of a sign (its
+/// degree) written as the sign's own degree, not hung on a glyph beside it.
+fn radical_tex_is_sound(tex: &str, members: &[&Piece<'_>]) -> bool {
     if tex.contains("{}_") || tex.contains("{}^") {
         return false;
     }
-    !tex.match_indices("\\sqrt").any(|(at, _)| {
-        let before = &tex[..at];
-        (0..=2).any(|closers| {
-            let split = before.len().saturating_sub(closers);
-            if !before.is_char_boundary(split) {
-                return false;
-            }
-            let (head, tail) = before.split_at(split);
-            tail.bytes().all(|b| b == b'}')
-                && head.len() >= 4
-                && head.ends_with('}')
-                && head.as_bytes()[head.len() - 2].is_ascii_digit()
-                && head[..head.len() - 2].ends_with("^{")
+    let degree_over_sign = members.iter().filter(|sign| sign.radical).any(|sign| {
+        members.iter().any(|piece| {
+            !piece.radical
+                && piece.size <= sign.size * SCRIPT_SIZE_RATIO
+                && piece.x1 > sign.x0
+                && piece.x0 < sign.x0 + sign.width() / 2.0
+                && (piece.base - sign.base).abs() <= sign.size * SAME_ROW_EM * 2.0
         })
-    })
+    });
+    !degree_over_sign || tex.contains("\\sqrt[")
 }
 
 fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Result<Option<Formula<'a>>, ()> {
@@ -869,13 +890,13 @@ fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) 
     if !structured && !related && (only_operator_glyphs(members) || reads_as_numeric_row(members)) {
         return Ok(None);
     }
-    let (Some(axis), tex) = (axis_row(members), group_tex(members, 0)) else {
+    let Some(axis) = axis_row(members) else {
         return Ok(None);
     };
-    let Some(tex) = tex else {
+    let Some(tex) = group_tex(members, 0) else {
         return Err(());
     };
-    if members.iter().any(|piece| piece.is_radical()) && !radical_tex_is_sound(&tex) {
+    if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
         return Err(());
     }
     let Some(anchor) = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0)) else {

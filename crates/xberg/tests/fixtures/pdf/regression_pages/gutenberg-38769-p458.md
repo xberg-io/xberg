@@ -4,29 +4,21 @@
 
 [In this and the succeeding examples it is of course supposed that the arbitrary functions which occur are such that the integrals considered have a meaning in accordance with the definitions of ?? 177 et seq.]
 
-31. Show that if 2y = ax−(b/x), where a and b are positive, then y increases steadily from −∞ to ∞ as x increases from 0 to ∞. Hence show that Z
-
-∞
-
-1
+31. Show that if 2y = ax−(b/x), where a and b are positive, then y increases steadily from −∞ to ∞ as x increases from 0 to ∞. Hence show that
 
 $$
 {}^{Z}{}_{0}{}^{\infty}f\frac{1}{2}ax+\frac{b}{x}
 $$
 
-dx = a
+$$
+dx=\frac{1}{a}^{Z}{}_{-\infty}^{\infty}f\{^{p}y^{2}+ab\}1+p_{y^{2}+ab}{}^{y}dy
+$$
 
-−∞
+( )
 
-Z
+$$=\frac{2}{a}^{Z}{}&#95;{0}{}^{\infty}f\\{^{p}y^{2}+ab\\}dy.$$
 
-∞
-
-2 ( ) p y f{ y<sup>2</sup> + ab} 1 + p dy y<sup>2</sup> + ab $p = f{ y^{2}$ + ab} dy. a
-
-0
-
-32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of√ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from ab towards ∞, p p $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
+32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of√ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from towards ∞, p $p{}^{ab}$ $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
 
 ∞
 

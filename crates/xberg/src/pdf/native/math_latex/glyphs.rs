@@ -37,10 +37,14 @@ fn font_family(font_name: &str) -> &[u8] {
     name.split(['-', ',']).next().unwrap_or_default().trim().as_bytes()
 }
 
-/// TeX extension fonts whose `p`..`t` slots draw the radical signs of growing size.
-const RADICAL_FAMILIES: &[&str] = &["CMEX", "LMEX"];
+/// TeX extension fonts whose `p`..`s` slots draw the radical signs of growing size: CMEX, and
+/// Latin Modern's `LMMathExtension10-Regular`. The slots after them (`t`, `u`, `v`) are the pieces
+/// of an extensible radical, not signs.
+const RADICAL_FAMILIES: &[&str] = &["CMEX", "LMMATHEXTENSION"];
 /// The first and last slot of a radical sign in those fonts.
-const RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'p'..='t';
+const RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'p'..='s';
+/// The slots of the two tallest signs (`\\bigg`, `\\Bigg`), which cover a fraction.
+const TALL_RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'r'..='s';
 
 /// Whether `text` set in `font_name` is a radical sign: the extension fonts hold no ToUnicode
 /// entry for it, so it reads as the letter of its slot.
@@ -50,9 +54,8 @@ pub(crate) fn is_radical_glyph(font_name: &str, text: &str) -> bool {
         && is_extension_font(font_name)
 }
 
-/// Whether `font_name` is a TeX extension font, whose glyphs are the big operator, bracket and
-/// radical signs.
-pub(crate) fn is_extension_font(font_name: &str) -> bool {
+/// Whether `font_name` is a TeX extension font.
+fn is_extension_font(font_name: &str) -> bool {
     let family = font_family(font_name);
     RADICAL_FAMILIES
         .iter()
@@ -450,4 +453,10 @@ pub(crate) fn spell_glyph(c: char, font: Option<MathFont>) -> Spelling {
         return Spelling::literal(spelling);
     }
     Spelling::literal(c.to_string())
+}
+
+/// Whether `text` is the slot of a tall radical sign (`\\bigg`, `\\Bigg`).
+pub(crate) fn is_tall_radical_slot(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if TALL_RADICAL_SLOTS.contains(&c))
 }

@@ -45,6 +45,11 @@ const MIN_GAP_PITCH_PERCENT: u32 = 125;
 /// text is under one height, a column gutter several.
 const RUN_GAP_HEIGHTS: u32 = 2;
 
+/// Widest gap between the words of a title line, as a percentage of a word height: the spaces of
+/// the log table's justified title lines measure 33% to 58% (4 to 7 pt on 12 pt type), a column
+/// gutter is a height or more.
+const MAX_WORD_GAP_PERCENT: u32 = 75;
+
 /// Smallest row-grouping tolerance, in the units of the words, so that a region of tiny words
 /// does not split one line into several rows.
 const MIN_ROW_TOLERANCE: u32 = 3;
@@ -66,7 +71,9 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
     let mut title_rows = rows
         .iter()
         .take(MAX_TITLE_ROWS)
-        .take_while(|row| is_title_words(row) && row_runs(row, gap_limit).len() == 1)
+        .take_while(|row| {
+            is_title_words(row) && row_runs(row, gap_limit).len() == 1 && has_word_spacing(row, median_height)
+        })
         .count();
     // A last line that lies within the extent of the row below it is a spanning header
     // ("Fiscal Year 2024" over its columns), part of the table, not a title.
@@ -115,6 +122,18 @@ fn lies_within(line: &[&HocrWord], other: &[&HocrWord]) -> bool {
         (Some((start, end)), Some((left, right))) => start >= left && end <= right,
         _ => false,
     }
+}
+
+/// Whether the words of `row` are set with the spaces of prose: no gap wider than three quarters of a
+/// word height. The cells of a compact header (`Year Revenue Cost`) sit in one run at the run-gap
+/// limit but a column apart, which is wider.
+fn has_word_spacing(row: &[&HocrWord], median_height: u32) -> bool {
+    let mut words: Vec<&HocrWord> = row.to_vec();
+    words.sort_by_key(|word| word.left);
+    words.windows(2).all(|pair| {
+        pair[1].left.saturating_sub(pair[0].right()).saturating_mul(100)
+            <= median_height.saturating_mul(MAX_WORD_GAP_PERCENT)
+    })
 }
 
 /// The leftmost and rightmost edge of `words`.
@@ -279,5 +298,16 @@ mod tests {
         let texts: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
         assert!(!texts.contains(&"Annual") && !texts.contains(&"Summary"), "{texts:?}");
         assert!(texts.contains(&"Fiscal") && texts.contains(&"Tables"), "{texts:?}");
+    }
+
+    #[test]
+    fn the_cells_of_a_compact_header_are_not_a_title_line() {
+        let mut words = log_table();
+        words.retain(|word| word.top >= 150);
+        // `Year Revenue Cost`: three header cells a column apart, centred over the table.
+        words.push(word("Year", 120, 120, 30));
+        words.push(word("Revenue", 190, 120, 50));
+        words.push(word("Cost", 280, 120, 30));
+        assert!(without_leading_titles(&words, 792.0, false).is_none());
     }
 }

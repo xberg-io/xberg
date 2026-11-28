@@ -129,7 +129,7 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
     let rest: Vec<&Piece<'_>> = glyphs.iter().copied().filter(|piece| !contains(&axis, piece)).collect();
     let on_axis = |piece: &Piece<'_>| {
         (piece.base - base).abs() <= size * OFF_AXIS_EM
-            || (piece.is_radical() && covers_axis_radicand(piece, &axis, &glyphs, size))
+            || (piece.radical && covers_axis_radicand(piece, &axis, &glyphs, size))
     };
     let mut items: Vec<Item<'_, '_>> = axis
         .iter()
@@ -178,7 +178,7 @@ fn covers_axis_radicand(radical: &Piece<'_>, axis: &[&Piece<'_>], glyphs: &[&Pie
         match glyphs
             .iter()
             .copied()
-            .find(|next| next.is_radical() && !std::ptr::eq(*next, current) && reach(current, next))
+            .find(|next| next.radical && !std::ptr::eq(*next, current) && reach(current, next))
         {
             Some(next) => current = next,
             None => return false,
@@ -389,9 +389,12 @@ fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
     // Radical signs whose argument is still to come: each takes the item after it, the
     // innermost last, so the braces of all of them close after that item.
     let mut pending = 0_usize;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let subscript = group_tex(&item.subscripts, depth + 1)?;
         let superscript = group_tex(&item.superscripts, depth + 1)?;
+        if !radical_context_is_readable(items, index) {
+            return None;
+        }
         // `Some(command)` for a radical sign still awaiting its argument.
         let mut radical_sign = None;
         let mut body = Tex::default();
@@ -449,6 +452,21 @@ fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
         tex.raw(&format!("{{}}{}", "}".repeat(pending - 1)));
     }
     Some(tex.out)
+}
+
+/// Whether the radical sign at `items[index]` or right after it can be read: a script of this
+/// item that reaches the sign after it is the sign's degree, set on the glyph before it; and a
+/// tall sign covers a fraction, over anything else its radicand is a guess.
+fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
+    let item = &items[index];
+    let next = items.get(index + 1);
+    let degree_beside_sign = !item.superscripts.is_empty()
+        && next.is_some_and(|next| {
+            matches!(&next.kind, ItemKind::Base(sign) if sign.radical) && extent(&item.superscripts).1 > next.x0
+        });
+    let tall_over_other = matches!(&item.kind, ItemKind::Base(sign) if sign.tall)
+        && !matches!(next.map(|next| &next.kind), Some(ItemKind::Fraction(..)));
+    !degree_beside_sign && !tall_over_other
 }
 
 /// Whether a radical's superscript starts over the radical sign: its degree, where a script

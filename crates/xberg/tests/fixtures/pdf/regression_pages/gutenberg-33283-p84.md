@@ -43,7 +43,7 @@ dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − p √ , dθ
 - (3) If $\theta=\sqrt{x^{3}{}^{2}x};\omega=\frac{1-\theta^{2}}{1+\theta};$ and ϕ = 3 − √ , find ω 2 dx We get
 
 $$
-\sqrt{1}-\theta
+{}^{r}1-\theta
 $$
 
 √ 1

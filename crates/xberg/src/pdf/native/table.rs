@@ -1083,7 +1083,12 @@ fn without_title_lines(
     regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
     page_height: f32,
     region_rules: &[usize],
+    source_frame: bool,
 ) -> Option<Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>> {
+    // Without a source frame no rule is attributed to a region, so a ruled region cannot be told apart.
+    if !source_frame {
+        return None;
+    }
     let stripped: Vec<Option<Vec<crate::pdf::table_reconstruct::HocrWord>>> = regions
         .iter()
         .enumerate()
@@ -1122,7 +1127,12 @@ fn reconstruct_page_region_tables(
     column_rules: &source_columns::PageRules<'_>,
 ) -> (Vec<RegionTable>, Vec<bool>) {
     let trimmed: Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>;
-    let regions = match without_title_lines(regions, page_height, region_rules) {
+    let regions = match without_title_lines(
+        regions,
+        page_height,
+        region_rules,
+        column_rules.attributes_source_rules(),
+    ) {
         Some(titled_out) => {
             trimmed = titled_out;
             &trimmed[..]

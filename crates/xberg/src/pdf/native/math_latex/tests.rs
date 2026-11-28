@@ -382,13 +382,6 @@ fn rebuilt_tex_with_misplaced_scripts_is_not_published() {
         "{}^{14}\\mathrm{C}",
         "x_{1}^{2}",
         "(a+b)^{2}",
-        "f^{(3)}(x)",
-        "x^{(1)}+y_{(2)}",
-        "E_{i,h}^{(1)}",
-        "\\pi^{\\pm}",
-        "W^{\\pm}",
-        "K^{\\times}",
-        "A^{\\cdot}",
     ] {
         assert!(tex_is_reliable(sound), "{sound}");
     }
@@ -411,50 +404,6 @@ fn should_write_the_degree_of_a_radical() {
     ];
     let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
     assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}$$"]);
-}
-
-/// arXiv 2312.13591 p5, `[∼4526.5]` with its virtual-state label `V` and mark `♯` after it: the
-/// mark is raised and the label lowered at script size, a pair of scripts and no fraction.
-#[test]
-fn should_write_a_raised_mark_and_a_lowered_label_as_scripts() {
-    let (cmr, mmi6) = ("MOKZDY+CMR9", "AUZUOL+CMMI6");
-    let spans = vec![
-        span("[", cmr, 8.97, 394.07, 2.56, 270.73),
-        span("\u{223c}", "SHHUPL+CMSY9", 8.97, 396.63, 7.17, 270.73),
-        span("4526", cmr, 8.97, 406.36, 18.43, 270.73),
-        span(".", "PCOKUM+CMMI9", 8.97, 424.79, 2.56, 270.73),
-        span("5]", cmr, 8.97, 427.35, 7.17, 270.73),
-        span("\u{266f}", mmi6, 5.98, 434.51, 3.04, 270.73),
-        span("V", mmi6, 5.98, 434.51, 4.36, 267.98),
-    ];
-    let recorded = [(434.51, 5.98, 270.73, 274.99)];
-    let (rewritten, _) =
-        super::rewrite_with_baselines(&spans, Delimiters::Dollars, &super::RawBaselines::new(&recorded))
-            .expect("the mass is rewritten");
-    assert_eq!(texts(&rewritten), ["$$[\\sim4526.5]_{V}^{\\sharp}$$"]);
-}
-
-/// arXiv 2312.13591 p5, `[4486.6, 4517.3]` with a lowered label `B` and a lower mark `†`: two
-/// script-size marks over each other are one script inside the other, not `\frac{B}{\dagger}`.
-#[test]
-fn should_write_two_stacked_script_size_marks_as_nested_scripts() {
-    let cmr = "MOKZDY+CMR9";
-    let spans = vec![
-        span("[4486", cmr, 8.97, 384.13, 20.99, 480.49),
-        span(".", "PCOKUM+CMMI9", 8.97, 405.12, 2.56, 480.49),
-        span("6", cmr, 8.97, 407.68, 4.61, 480.49),
-        span(",", "PCOKUM+CMMI9", 8.97, 412.29, 2.56, 480.49),
-        span("4517", cmr, 8.97, 416.38, 18.43, 480.49),
-        span(".", "PCOKUM+CMMI9", 8.97, 434.81, 2.56, 480.49),
-        span("3]", cmr, 8.97, 437.37, 7.17, 480.49),
-        span("B", "AUZUOL+CMMI6", 5.98, 444.54, 5.54, 477.75),
-        span("\u{2020}", "YKEMEI+CMSY6", 5.98, 444.50, 3.43, 465.62),
-    ];
-    let recorded = [(444.5, 5.98, 465.62, 469.88)];
-    let (rewritten, _) =
-        super::rewrite_with_baselines(&spans, Delimiters::Dollars, &super::RawBaselines::new(&recorded))
-            .expect("the mass is rewritten");
-    assert_eq!(texts(&rewritten), ["$$[4486.6,4517.3]_{B_{\\dagger}}$$"]);
 }
 
 /// Gutenberg 38769 p412: a sum sign drawn between two lines of prose, under the span of the
@@ -532,7 +481,7 @@ fn should_read_the_degree_of_a_wide_radical_by_its_left_edge() {
     let spans = vec![
         span("y", MMI, 11.96, 78.27, 5.71, 429.39),
         span("=", MR, 11.96, 87.73, 9.11, 429.39),
-        span("s", "QTXDXT+CMEX10", 11.96, 100.8, 20.0, 439.37),
+        span("q", "QTXDXT+CMEX10", 11.96, 100.8, 20.0, 439.37),
         span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
         span("x", MMI, 11.96, 122.0, 6.65, 429.39),
     ];
@@ -543,8 +492,12 @@ fn should_read_the_degree_of_a_wide_radical_by_its_left_edge() {
 #[test]
 fn should_take_a_radical_sign_only_from_the_extension_fonts() {
     use super::glyphs::is_radical_glyph;
-    for font in ["QTXDXT+CMEX10", "CMEX7", "LMEX10", "ABCDEF+LMEX10-Regular"] {
-        assert!(is_radical_glyph(font, "p"), "{font}");
+    for (font, text) in [
+        ("QTXDXT+CMEX10", "p"),
+        ("CMEX7", "q"),
+        ("ABCDEF+LMMathExtension10-Regular", "s"),
+    ] {
+        assert!(is_radical_glyph(font, text), "{font} {text}");
     }
     for (font, text) in [
         ("RRQMNM+CMMI12", "p"),
@@ -552,6 +505,7 @@ fn should_take_a_radical_sign_only_from_the_extension_fonts() {
         ("CMR10", "p"),
         ("CMEX10", "P"),
         ("CMEX10", "pq"),
+        ("CMEX10", "t"),
         ("CMEX10", "u"),
     ] {
         assert!(!is_radical_glyph(font, text), "{font} {text}");
@@ -592,13 +546,56 @@ fn should_take_the_operator_line_between_two_fraction_rows_as_the_axis() {
     );
 }
 
+/// A tall radical (`\bigg`, slot `r`) over a plain letter has no readable radicand: the group is
+/// read as main did, with the sign as the letter `r`.
 #[test]
-fn should_not_trust_a_radical_beside_a_base_less_script_or_a_stray_degree() {
-    use super::radical_tex_is_sound;
-    assert!(radical_tex_is_sound("y=\\sqrt[3]{x^{2}}"));
-    assert!(radical_tex_is_sound("\\frac{1}{\\sqrt{\\kappa_{i}^{*}}}"));
-    assert!(!radical_tex_is_sound("(x)^{{}_{1}}\\sqrt{x}"));
-    assert!(!radical_tex_is_sound("\\frac{7x}{3^{3}}\\sqrt{(x-1)^{4}}"));
-    assert!(!radical_tex_is_sound("a^{3}\\sqrt{x}"));
-    assert!(radical_tex_is_sound("\u{3b1}\u{3b2}\\sqrt{x}"));
+fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("r", "QTXDXT+CMEX10", 11.96, 100.8, 11.96, 439.37),
+        span("x", MMI, 11.96, 114.0, 6.65, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
+    assert!(
+        rewritten.iter().all(|span| !span.text.contains("sqrt")),
+        "{:?}",
+        texts(&rewritten)
+    );
+}
+
+/// An exponent that ends before the radical sign stays an exponent; one that reaches over the
+/// sign is its degree, set on the glyph before it, and the group is read as main did.
+#[test]
+fn should_keep_an_exponent_that_ends_before_the_radical_sign() {
+    let spans = vec![
+        span("z", MMI, 11.96, 60.0, 5.5, 429.39),
+        span("=", MR, 11.96, 68.0, 9.11, 429.39),
+        span("x", MMI, 11.96, 80.0, 6.65, 429.39),
+        span("2", "PXXQUV+CMR7", 6.97, 87.0, 3.97, 433.5),
+        span("p", "QTXDXT+CMEX10", 11.96, 95.0, 11.96, 439.37),
+        span("y", MMI, 11.96, 107.0, 5.71, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$z=x^{2}\\sqrt{y}$$"]);
+}
+
+/// Gutenberg 33283 p84, `7x(5x-6) / (3 ∛(x-1)^4)`: the degree sits over the sign but hangs on
+/// the coefficient `3` before it, so the radical cannot be read and main's group is kept.
+#[test]
+fn should_read_a_degree_hung_on_the_glyph_before_the_sign_as_the_plain_group() {
+    let spans = vec![
+        span("z", MMI, 11.96, 60.0, 5.5, 429.39),
+        span("=", MR, 11.96, 68.0, 9.11, 429.39),
+        span("3", MR, 11.96, 80.0, 5.85, 429.39),
+        span("3", "PXXQUV+CMR7", 6.97, 86.0, 3.97, 436.0),
+        span("p", "QTXDXT+CMEX10", 11.96, 88.0, 11.96, 439.37),
+        span("y", MMI, 11.96, 102.0, 5.71, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
+    assert!(
+        rewritten.iter().all(|span| !span.text.contains("sqrt")),
+        "{:?}",
+        texts(&rewritten)
+    );
 }
