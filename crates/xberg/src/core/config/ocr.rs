@@ -1336,7 +1336,7 @@ impl OcrConfig {
             )));
         }
         self.validate_quality_thresholds()?;
-        validate_tesseract_tuning(self.tesseract_config.as_ref())?;
+        validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language, &self.backend)?;
         validate_backend_owned_options(
             &self.backend,
             self.backend_options.as_ref(),
@@ -1350,7 +1350,12 @@ impl OcrConfig {
                 if let Some(ref languages) = stage.language {
                     validate_languages(languages)?;
                 }
-                validate_tesseract_tuning(stage.tesseract_config.as_ref())?;
+                // ~keep A stage without its own Tesseract section reads the parent's.
+                validate_tesseract_tuning(
+                    stage.tesseract_config.as_ref().or(self.tesseract_config.as_ref()),
+                    stage.language.as_deref().unwrap_or(&self.language),
+                    &stage.backend,
+                )?;
                 validate_backend_owned_options(
                     &stage.backend,
                     stage.backend_options.as_ref(),
@@ -1627,16 +1632,73 @@ fn validate_languages(languages: &[String]) -> Result<(), XbergError> {
     Ok(())
 }
 
+/// Whether `name` can name a Tesseract model: one or two `/`-separated components of ASCII
+/// letters, digits, `_` and `-`, none starting with `-` (`eng`, `chi_sim`, `jpn_vert`, a
+/// user-trained `my_font`, upstream's `script/Latin`), or the `*` wildcard.
+///
+/// The name is joined onto a tessdata directory as `<name>.traineddata`, so `..`, an absolute
+/// path, a drive prefix or a backslash must never reach that join. ~keep
+pub(crate) fn is_tesseract_language_name(name: &str) -> bool {
+    name == "*"
+        || (name.split('/').count() <= 2
+            && name.split('/').all(|component| {
+                !component.is_empty()
+                    && !component.starts_with('-')
+                    && component
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            }))
+}
+
+/// Whether Tesseract reads `tesseract_config.language`: only when `ocr_language` is the default,
+/// the rule [`effective_tesseract_language_for`] applies. Otherwise the nested value is never used,
+/// and `ocr.language` is validated as ISO codes by [`validate_languages`].
+fn tesseract_language_is_selected(ocr_language: &[String], tesseract: &crate::types::TesseractConfig) -> bool {
+    ocr_language.len() == 1 && ocr_language[0] == DEFAULT_OCR_LANGUAGE && !tesseract.language.is_empty()
+}
+
+/// Validate every non-blank, `+`-separated entry of `tesseract_config.language` as a model name.
+///
+/// Unlike `ocr.language` these are not limited to the known codes, so a user-trained model keeps
+/// working; they only have to be names, never paths.
+fn validate_tesseract_languages(languages: &[String]) -> Result<(), XbergError> {
+    for name in languages
+        .iter()
+        .flat_map(|entry| entry.split('+'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        if !is_tesseract_language_name(name) {
+            return Err(XbergError::validation(format!(
+                "Invalid Tesseract language '{name}' in tesseract_config.language: a language is a model \
+                 name of letters, digits, '_' and '-' (for example 'eng' or 'chi_sim'), not a path. \
+                 Set ocr.tessdata_path to use models from another directory."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Validate the Tesseract tuning knobs that are plain integers and strings rather than enums.
 ///
 /// `psm`, `oem`, `thresholding_method` and `binarization_method` are the only OCR fields whose
 /// type does not already constrain them at deserialization time, so an out-of-range mode
 /// reaches the backend and fails there — far from the config that caused it. Validating here
-/// keeps the error next to the input.
-fn validate_tesseract_tuning(tesseract_config: Option<&crate::types::TesseractConfig>) -> Result<(), XbergError> {
+/// keeps the error next to the input. `language` is validated as model names because it is
+/// joined into file paths.
+fn validate_tesseract_tuning(
+    tesseract_config: Option<&crate::types::TesseractConfig>,
+    ocr_language: &[String],
+    backend: &str,
+) -> Result<(), XbergError> {
     let Some(tesseract_config) = tesseract_config else {
         return Ok(());
     };
+    // ~keep Only the Tesseract backend reads the nested language; another backend carrying one is
+    // not joined into a model path.
+    if backend.eq_ignore_ascii_case("tesseract") && tesseract_language_is_selected(ocr_language, tesseract_config) {
+        validate_tesseract_languages(&tesseract_config.language)?;
+    }
     if let Some(psm) = tesseract_config.psm {
         crate::core::config_validation::validate_tesseract_psm(psm)?;
     }
@@ -1737,13 +1799,35 @@ pub(crate) fn effective_tesseract_language_for(
     language: &[String],
     tesseract: Option<&crate::types::TesseractConfig>,
 ) -> Vec<String> {
-    if language.len() == 1
-        && language[0] == DEFAULT_OCR_LANGUAGE
-        && let Some(tesseract) = tesseract.filter(|tesseract| !tesseract.language.is_empty())
-    {
-        return tesseract.language.clone();
+    let selected = match tesseract {
+        Some(tesseract) if tesseract_language_is_selected(language, tesseract) => tesseract.language.clone(),
+        _ => effective_languages_for(language),
+    };
+    split_tesseract_names(&selected)
+}
+
+/// One trimmed model name per entry of `languages`, splitting the `+`-joined form Tesseract
+/// accepts (`eng+deu`) so the resolver and the WASM byte lookup never see a joined name.
+#[cfg(any(
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    paddle_ocr,
+    all(feature = "liter-llm", not(target_arch = "wasm32"))
+))]
+fn split_tesseract_names(languages: &[String]) -> Vec<String> {
+    let names: Vec<String> = languages
+        .iter()
+        .flat_map(|entry| entry.split('+'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        vec![DEFAULT_OCR_LANGUAGE.to_string()]
+    } else {
+        names
     }
-    effective_languages_for(language)
 }
 
 fn default_eng() -> Vec<String> {
@@ -1816,6 +1900,151 @@ mod tests {
         };
 
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn should_reject_tesseract_languages_that_are_paths() {
+        let with_language = |language: &str| OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                language: vec![language.to_string()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        for language in [
+            "../x",
+            "/etc/passwd",
+            "eng/../../x",
+            "eng+../x",
+            r"..\x",
+            r"C:\tessdata\eng",
+            "eng.traineddata",
+            "/eng",
+            "eng/",
+            "-eng",
+            "script/-Latin",
+            "script/Latin/x",
+        ] {
+            let message = with_language(language)
+                .validate()
+                .expect_err("a path must not be accepted as a Tesseract language")
+                .to_string();
+            assert!(message.contains("tesseract_config.language"), "{language}: {message}");
+        }
+        for language in [
+            "eng",
+            "eng+deu",
+            " eng + deu ",
+            "chi_sim",
+            "jpn_vert",
+            "deu_latf",
+            "my_custom-font2",
+            "script/Latin",
+            "all",
+            "*",
+            "",
+        ] {
+            assert!(with_language(language).validate().is_ok(), "{language}");
+        }
+    }
+
+    #[test]
+    fn should_not_validate_the_nested_language_when_ocr_language_is_selected() {
+        let nested = |language: Vec<&str>, nested: &str| OcrConfig {
+            language: language.into_iter().map(str::to_owned).collect(),
+            tesseract_config: Some(crate::types::TesseractConfig {
+                language: vec![nested.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert!(nested(vec!["deu"], "eng.traineddata").validate().is_ok());
+        assert!(
+            nested(vec!["eng"], "eng.traineddata")
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("tesseract_config.language")
+        );
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_split_joined_and_padded_tesseract_languages() {
+        let split = |language: &str| {
+            effective_tesseract_language_for(
+                &["eng".to_owned()],
+                Some(&crate::types::TesseractConfig {
+                    language: vec![language.to_owned()],
+                    ..Default::default()
+                }),
+            )
+        };
+
+        assert_eq!(split(" deu + fra "), ["deu", "fra"]);
+        assert_eq!(split("deu+fra+"), ["deu", "fra"]);
+        assert_eq!(split(" + "), ["eng"]);
+        assert_eq!(
+            effective_tesseract_language_for(&["deu+fra".to_owned()], None),
+            ["deu", "fra"]
+        );
+    }
+
+    #[test]
+    fn should_not_validate_the_nested_language_for_a_non_tesseract_backend() {
+        let top: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["eng.traineddata"]}
+        }))
+        .unwrap();
+        assert!(top.validate().is_ok());
+        let stage: OcrConfig = serde_json::from_value(serde_json::json!({
+            "pipeline": {"stages": [
+                {"backend": "paddleocr", "tesseract_config": {"language": ["eng.traineddata"]}}
+            ]}
+        }))
+        .unwrap();
+        assert!(stage.validate().is_ok());
+        let tuned: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["eng.traineddata"], "psm": 99}
+        }))
+        .unwrap();
+        assert!(tuned.validate().is_err(), "tuning checks stay on for every backend");
+    }
+
+    #[test]
+    fn should_reject_a_path_inherited_by_a_tesseract_pipeline_stage() {
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["../x"]},
+            "pipeline": {"stages": [{"backend": "tesseract"}]}
+        }))
+        .unwrap();
+
+        let message = config
+            .validate()
+            .expect_err("the stage reads the parent's section")
+            .to_string();
+        assert!(message.contains("'../x'"), "{message}");
+    }
+
+    #[test]
+    fn should_reject_a_path_as_a_pipeline_stage_tesseract_language() {
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "pipeline": {"stages": [
+                {"backend": "tesseract", "tesseract_config": {"language": ["../x"]}}
+            ]}
+        }))
+        .unwrap();
+
+        let message = config
+            .validate()
+            .expect_err("stage languages are validated too")
+            .to_string();
+        assert!(message.contains("'../x'"), "{message}");
     }
 
     #[test]
