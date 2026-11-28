@@ -326,6 +326,9 @@ fn span_mask(len: usize, members: &[usize]) -> Vec<bool> {
 /// `header` a header band to partition, then `parts`.
 struct RegionSplit {
     /// Whether the parts of the split are still inside the header band the region belongs to.
+    /// A column cut that emitted a running head hands it to both parts and, through them, to every
+    /// region their row, peel and prose splits yield: limiting it to the two parts leaves the
+    /// crossing table title below the head (fr-2026-08190-hcbs p15) to be read after the cells.
     parts_in_header: bool,
     read_as_is: Vec<usize>,
     header: Vec<usize>,
@@ -2299,11 +2302,15 @@ impl XYCutStrategy {
         if !shapes[..header_end].iter().any(|shape| shape.crosses) {
             return (Vec::new(), false);
         }
-        // A title and a tag set on one row, paired across the gutter, directly over a row that crosses
-        // it head a worksheet read as rows: cutting the header again reads the right-hand tag and
-        // the right column of the worksheet after everything on the left. A paired row directly
-        // under it (author cells over affiliation cells) is a column block, cut again as before.
-        let in_rows = shapes[0].paired && shapes.get(1).is_some_and(|next| next.crosses);
+        // A header whose top row pairs a cell on each side and whose other rows mostly cross the
+        // gutter, with no two paired rows in a row, is a table of full rows: cutting it again
+        // reads the right-hand cells after everything on the left. Consecutive paired rows are
+        // two stacks of cells, which the cut reads column by column.
+        let header_shapes = &shapes[..header_end];
+        let crossing_rows = header_shapes[1..].iter().filter(|shape| shape.crosses).count();
+        let in_rows = header_shapes[0].paired
+            && crossing_rows * 2 > header_shapes.len() - 1
+            && !header_shapes.windows(2).any(|pair| pair[0].paired && pair[1].paired);
         let spans = rows[..header_end].iter().flat_map(|row| {
             let mut row_spans: Vec<usize> = row
                 .lines
@@ -2636,9 +2643,6 @@ impl XYCutStrategy {
         // GH#3446: a header band above both columns also crosses the gutter, but no row split
         // peels it when it is narrower than a full-width line and set close to the body, so
         // refusing there read the page row by row. It does not count; it is read first.
-        //
-        // The line grouping is taken first: the straddling count, the running-head test and the
-        // partition below all read it.
         let grouped;
         let lines: &[Vec<usize>] = match lines {
             Some(lines) => lines,
@@ -7266,7 +7270,7 @@ mod tests {
         assert_eq!((cut.left, cut.right), (left, right));
     }
 
-    /// Outside a header band the same merged title is not lifted ahead of the columns.
+    /// Outside a header band the same merged title is not lifted ahead of the columns (#3489).
     #[test]
     fn column_split_leaves_a_merged_wrapped_title_with_its_side_outside_a_header_band_gh3465() {
         let strategy = XYCutStrategy::new();
@@ -7280,5 +7284,92 @@ mod tests {
         assert_eq!(cut.header, Vec::<usize>::new());
         assert_eq!(cut.left, left);
         assert_eq!(cut.right, [0].into_iter().chain(right).collect::<Vec<_>>());
+    }
+
+    /// A column cut that is not a running-head cut does not hand the header scope to its parts: a
+    /// crossing top row of the right part stays with its side instead of leading the page.
+    #[test]
+    fn header_scope_does_not_reach_the_parts_of_an_ordinary_column_cut_gh3465() {
+        let strategy = XYCutStrategy::new();
+        // A left column, then a right part holding the merged-title shape over two columns.
+        let mut spans = vec![make_span_text(590.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        for row in 0..8 {
+            let y = 690.0 - 11.0 * row as f32;
+            spans.push(make_span_text(54.0, y, 236.0, 8.4, &text_of(52, 'l'), 8.5));
+            if row < 4 {
+                spans.push(make_span_text(454.0, y, 236.0, 8.4, &text_of(52, 'm'), 8.5));
+                spans.push(make_span_text(722.0, y, 236.0, 8.4, &text_of(51, 'r'), 8.5));
+            }
+        }
+        let indices: Vec<usize> = (0..spans.len()).collect();
+        let order = |in_header: bool| -> Vec<usize> {
+            strategy
+                .partition_indexed_in(&spans, &indices, 0, in_header)
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+
+        let outside = order(false);
+        assert_eq!(order(true), outside);
+        let title_at = outside.iter().position(|&i| i == 0).expect("the title is read");
+        let first_middle = outside.iter().position(|&i| i == 2).expect("the middle column is read");
+        assert!(
+            first_middle < title_at,
+            "the title stays with the right part: {outside:?}"
+        );
+    }
+
+    /// The author block shape with a crossing line under the names: two stacks of cells, read column
+    /// by column, not row by row.
+    #[test]
+    fn column_split_does_not_read_names_over_a_shared_line_and_cells_in_rows_gh3465() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![
+            make_span_text(70.0, 700.0, 60.0, 11.0, &text_of(12, 'A'), 11.0),
+            make_span_text(340.0, 700.0, 60.0, 11.0, &text_of(12, 'B'), 11.0),
+            make_span_text(54.0, 686.0, 504.0, 10.0, &text_of(110, 'x'), 9.0),
+            make_span_text(70.0, 672.0, 60.0, 10.0, &text_of(10, 'M'), 9.0),
+            make_span_text(340.0, 672.0, 60.0, 10.0, &text_of(10, 'S'), 9.0),
+            make_span_text(70.0, 658.0, 60.0, 10.0, &text_of(14, 'e'), 9.0),
+            make_span_text(340.0, 658.0, 60.0, 10.0, &text_of(14, 'f'), 9.0),
+            make_span_text(54.0, 644.0, 504.0, 10.0, &text_of(110, 'y'), 9.0),
+            make_span_text(54.0, 632.0, 504.0, 10.0, &text_of(110, 'z'), 9.0),
+        ];
+        let (left, right) = push_columns(&mut spans, 616.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the abstract");
+        assert!(!cut.header_in_rows);
+        assert_eq!((cut.left, cut.right), (left, right));
+    }
+
+    /// A form title and number paired on one row over full-width instructions are read as rows; the
+    /// two stacks of field rows below them stay with the columns.
+    #[test]
+    fn column_split_reads_a_form_title_row_and_instructions_in_rows_gh3465() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![
+            make_span_text(54.0, 720.0, 200.0, 14.0, &text_of(30, 'F'), 14.0),
+            make_span_text(400.0, 720.0, 150.0, 14.0, &text_of(14, 'N'), 14.0),
+            make_span_text(54.0, 700.0, 504.0, 10.0, &text_of(110, 'i'), 9.0),
+            make_span_text(54.0, 688.0, 504.0, 10.0, &text_of(110, 'j'), 9.0),
+        ];
+        for y in [670.0, 658.0] {
+            spans.push(make_span_text(54.0, y, 60.0, 10.0, &text_of(10, 'a'), 9.0));
+            spans.push(make_span_text(340.0, y, 60.0, 10.0, &text_of(10, 'b'), 9.0));
+        }
+        let (left, right) = push_columns(&mut spans, 640.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the fields");
+        assert!(cut.header_in_rows);
+        assert_eq!(cut.header, vec![0, 1, 2, 3]);
+        assert_eq!(cut.left, [4, 6].into_iter().chain(left).collect::<Vec<_>>());
+        assert_eq!(cut.right, [5, 7].into_iter().chain(right).collect::<Vec<_>>());
     }
 }
