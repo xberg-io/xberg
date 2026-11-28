@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import struct
 import sys
 import unittest
@@ -368,6 +369,156 @@ class DocTests(_RenderCase):
             doc.stream_blocks(word, table),
             "# Title\n\nBody link\n\n![](image)\n\n| A | B |\n| --- | --- |\n\nAfter\n",
             "Title\nBody link\nA B\nAfter\n",
+        )
+
+
+class DelimitedTests(_RenderCase):
+    def test_should_sniff_the_delimiter_and_drop_blank_rows(self):
+        import office_gt_text as text
+
+        self.assert_renders(
+            text.csv_blocks(io.BytesIO(b"name;age\nAnn;30\n\nBob;\n")),
+            "| name | age |\n| --- | --- |\n| Ann | 30 |\n| Bob |  |\n",
+            "name age\nAnn 30\nBob\n",
+        )
+        self.assert_renders(
+            text.tsv_blocks(io.BytesIO(b"a\tb\n1\t2\n")), "| a | b |\n| --- | --- |\n| 1 | 2 |\n", "a b\n1 2\n"
+        )
+
+    def test_should_decode_shift_jis_when_the_bytes_are_not_utf8(self):
+        import office_gt_text as text
+
+        blocks = text.csv_blocks(io.BytesIO("名前,年齢\n佐藤,30\n".encode("cp932")))
+
+        self.assertEqual(blocks, [("table", [["名前", "年齢"], ["佐藤", "30"]])])
+
+
+@unittest.skipUnless(_has("xlrd"), "xlrd is not installed (uv group bench-gt)")
+class XlsTests(unittest.TestCase):
+    def test_should_display_general_numbers_percentages_dates_booleans_and_errors(self):
+        import office_gt_text as text
+        import xlrd
+
+        cases = [
+            ((3.0, xlrd.XL_CELL_NUMBER, "General"), "3"),
+            ((2.5, xlrd.XL_CELL_NUMBER, "General"), "2.5"),
+            ((0.25, xlrd.XL_CELL_NUMBER, "0%"), "25%"),
+            ((45000.0, xlrd.XL_CELL_DATE, "yyyy-mm-dd"), "2023-03-15"),
+            ((45000.5, xlrd.XL_CELL_DATE, "yyyy-mm-dd hh:mm"), "2023-03-15 12:00:00"),
+            ((1, xlrd.XL_CELL_BOOLEAN, "General"), "TRUE"),
+            ((7, xlrd.XL_CELL_ERROR, "General"), "#DIV/0!"),
+            (("  a  b ", xlrd.XL_CELL_TEXT, "@"), "a b"),
+            (("", xlrd.XL_CELL_BLANK, "General"), ""),
+        ]
+        for (value, cell_type, fmt), expected in cases:
+            with self.subTest(value=value, fmt=fmt):
+                self.assertEqual(text.display_value(value, cell_type, fmt, 0), expected)
+
+
+@unittest.skipUnless(_has("markdown_it") and _has("mdit_py_plugins"), "markdown-it-py is not installed")
+class MarkdownTests(_RenderCase):
+    def test_should_read_commonmark_with_tables_math_and_html_and_skip_front_matter(self):
+        import office_gt_text as text
+
+        source = b"""---
+title: Front
+---
+# Head
+
+Para with `code`, $x$ and ![alt](a.png).
+
+3. three
+4. four
+
+   more
+
+   - nested
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+```py
+x = 1
+```
+
+$$
+E = mc^2
+$$
+
+<div>html <b>block</b></div>
+
+> quoted
+"""
+
+        self.assert_renders(
+            text.markdown_blocks(io.BytesIO(source)),
+            "# Head\n\nPara with code, $x$ and .\n\n![](image)\n\n3. three\n4. four\n\n   more\n\n   - nested\n\n"
+            "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```\nx = 1\n```\n\n$$E = mc^2$$\n\nhtml block\n\nquoted\n",
+            "Head\nPara with code, x and .\n3. three\n4. four\nmore\nnested\na b\n1 2\nx = 1\nE = mc^2\nhtml block\n"
+            "quoted\n",
+        )
+
+    def test_should_render_notebook_cells_and_the_output_jupyter_displays(self):
+        import office_gt_text as text
+
+        notebook = {
+            "cells": [
+                {"cell_type": "markdown", "source": ["# Title\n", "Text"]},
+                {
+                    "cell_type": "code",
+                    "source": "print(1)",
+                    "outputs": [
+                        {"output_type": "stream", "name": "stdout", "text": ["1\n"]},
+                        {
+                            "output_type": "execute_result",
+                            "data": {"text/plain": ["'x'"], "text/html": ["<p>Rich</p>"]},
+                        },
+                        {"output_type": "display_data", "data": {"image/png": "AAAA", "text/plain": ["<Figure>"]}},
+                        {
+                            "output_type": "display_data",
+                            "data": {"text/html": ["\\[E = mc^2\\]"], "text/plain": ["E = mc^2"]},
+                        },
+                        {"output_type": "error", "traceback": ["\x1b[31mValueError\x1b[0m: bad"]},
+                    ],
+                },
+                {"cell_type": "raw", "source": "raw text"},
+            ]
+        }
+
+        self.assert_renders(
+            text.ipynb_blocks(io.BytesIO(json.dumps(notebook).encode())),
+            "# Title\n\nText\n\n```\nprint(1)\n```\n\n```\n1\n```\n\nRich\n\n![](image)\n\n$$E = mc^2$$\n\n"
+            "```\nValueError: bad\n```\n",
+            "Title\nText\nprint(1)\n1\nRich\nE = mc^2\nValueError: bad\n",
+        )
+
+
+class DispatchTests(unittest.TestCase):
+    def test_should_map_every_text_format_to_a_source_name_and_reader(self):
+        import office_gt_text as text
+
+        self.assertEqual(
+            {kind: source for kind, (source, _) in text.EXTRACTORS.items()},
+            {
+                "csv": "csv_module",
+                "tsv": "csv_module",
+                "xls": "xlrd",
+                "ipynb": "nbformat_json",
+                "md": "markdown_it",
+                "markdown": "markdown_it",
+                "rtf": "rtf_tokenizer",
+                "rst": "docutils",
+                "opml": "opml_xml",
+                "docbook": "docbook_xml",
+                "dbk": "docbook_xml",
+                "jats": "jats_xml",
+                "fb2": "fb2_xml",
+                "org": "org_parser",
+                "latex": "pylatexenc",
+                "tex": "pylatexenc",
+                "doc": "olefile_piece_table",
+            },
         )
 
 
