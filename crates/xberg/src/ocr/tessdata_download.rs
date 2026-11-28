@@ -416,7 +416,7 @@ fn lock_pack_within(output_dir: &Path, lang: &str, timeout: Duration) -> std::io
         return Ok(None);
     };
     loop {
-        match file.try_lock() {
+        match try_lock_file(&file, output_dir) {
             Ok(()) => break,
             Err(std::fs::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
@@ -436,6 +436,16 @@ fn lock_pack_within(output_dir: &Path, lang: &str, timeout: Duration) -> std::io
     }
     lock._file = Some(file);
     Ok(Some(lock))
+}
+
+/// [`std::fs::File::try_lock`], or, in tests, the answer of a file system with no file locks.
+fn try_lock_file(file: &std::fs::File, directory: &Path) -> Result<(), std::fs::TryLockError> {
+    #[cfg(test)]
+    if lock_waits_for_tests::takes_no_locks(directory) {
+        return Err(std::fs::TryLockError::Error(ErrorKind::Unsupported.into()));
+    }
+    let _ = directory;
+    file.try_lock()
 }
 
 /// Open (creating it) the lock file at `path` in `output_dir`, read-only when it exists but
@@ -497,6 +507,23 @@ mod lock_waits_for_tests {
 
     pub(super) fn waited(path: &Path) -> bool {
         WAITED.lock().unwrap_or_else(PoisonError::into_inner).contains(path)
+    }
+
+    static NO_LOCKS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+    /// Make `directory` act as a file system that takes no file locks.
+    pub(super) fn take_no_locks(directory: &Path) {
+        NO_LOCKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(directory.to_path_buf());
+    }
+
+    pub(super) fn takes_no_locks(directory: &Path) -> bool {
+        NO_LOCKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(directory)
     }
 }
 
@@ -1906,6 +1933,30 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(waited.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        drop(held);
+        assert!(super::lock_pack(directory.path(), "eng").unwrap().is_some());
+    }
+
+    #[test]
+    fn threads_of_one_process_exclude_each_other_where_the_file_system_takes_no_locks() {
+        let directory = tempfile::tempdir().unwrap();
+        super::lock_waits_for_tests::take_no_locks(directory.path());
+        let held = super::lock_pack(directory.path(), "eng").unwrap();
+        assert!(
+            held.is_some(),
+            "a file system without locks still moves, with a warning"
+        );
+        let waited = std::thread::scope(|scope| {
+            scope
+                .spawn(|| super::lock_pack_within(directory.path(), "eng", Duration::from_millis(100)))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(
+            waited.unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut,
+            "a second thread must not move the pack while the first one replaces it"
+        );
         drop(held);
         assert!(super::lock_pack(directory.path(), "eng").unwrap().is_some());
     }
