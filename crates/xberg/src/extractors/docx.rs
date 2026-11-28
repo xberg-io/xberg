@@ -2829,6 +2829,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_malformed_inactive_first_page_part_does_not_fail_the_extraction() {
+        let malformed = format!(r#"<w:hdr xmlns:w="{WML_NS}"><w:p><w:r><w:t>Broken</w:r></w:p>"#);
+        let parts = [
+            ("word/header1.xml", hf_part("hdr", "Default Header")),
+            ("word/header2.xml", malformed),
+        ];
+        let sect =
+            r#"<w:headerReference w:type="default" r:id="header1"/><w:headerReference w:type="first" r:id="header2"/>"#;
+        let text = hf_text(&sectioned_body(&[sect]), &hf_files(&parts)).await;
+        assert!(text.contains("Default Header"), "{text}");
+        assert!(!text.contains("Broken"), "{text}");
+    }
+
+    #[tokio::test]
     async fn header_and_footer_parts_no_section_references_are_not_emitted() {
         let parts = [
             ("word/header1.xml", hf_part("hdr", "Referenced Header")),

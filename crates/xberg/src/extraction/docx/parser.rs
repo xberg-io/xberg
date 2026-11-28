@@ -915,6 +915,50 @@ fn heading_level_from_style_name(style: &str) -> Option<u8> {
     }
 }
 
+/// The relationship ids of the header and footer parts the sections show, each once, in section order.
+///
+/// A section shows its default-type reference, plus its first-page reference when it sets
+/// `w:titlePg` and its even-page reference when `evenAndOddHeaders` is on. A type a section
+/// gives no reference for is inherited from the previous section.
+fn active_reference_ids(
+    sections: &[super::section::SectionProperties],
+    even_and_odd_headers: bool,
+) -> (Vec<&str>, Vec<&str>) {
+    fn slot(kind: HeaderFooterType) -> usize {
+        match kind {
+            HeaderFooterType::First => 0,
+            HeaderFooterType::Default | HeaderFooterType::Odd => 1,
+            HeaderFooterType::Even => 2,
+        }
+    }
+    fn resolve<'a>(
+        inherited: &mut [Option<&'a str>; 3],
+        refs: &'a [(HeaderFooterType, String)],
+        wanted: [bool; 3],
+        out: &mut Vec<&'a str>,
+    ) {
+        for (kind, id) in refs {
+            inherited[slot(*kind)] = Some(id.as_str());
+        }
+        for (index, active) in wanted.into_iter().enumerate() {
+            if let Some(id) = inherited[index].filter(|_| active)
+                && !out.contains(&id)
+            {
+                out.push(id);
+            }
+        }
+    }
+
+    let (mut headers, mut footers) = (Vec::new(), Vec::new());
+    let (mut inherited_headers, mut inherited_footers) = ([None; 3], [None; 3]);
+    for section in sections {
+        let wanted = [section.title_page, true, even_and_odd_headers];
+        resolve(&mut inherited_headers, &section.header_refs, wanted, &mut headers);
+        resolve(&mut inherited_footers, &section.footer_refs, wanted, &mut footers);
+    }
+    (headers, footers)
+}
+
 impl Document {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -927,61 +971,19 @@ impl Document {
     /// `w:evenAndOddHeaders`. A type a section gives no reference for is inherited from the
     /// previous section; a part no section reaches is not returned.
     pub(crate) fn active_headers_footers(&self) -> (Vec<&HeaderFooter>, Vec<&HeaderFooter>) {
-        fn resolve<'a>(
-            parts: &'a [HeaderFooter],
-            rel_ids: &[String],
-            inherited: &mut [Option<&'a str>; 3],
-            refs: &'a [(HeaderFooterType, String)],
-            wanted: [bool; 3],
-            out: &mut Vec<&'a HeaderFooter>,
-        ) {
-            for (kind, id) in refs {
-                inherited[kind_slot(*kind)] = Some(id.as_str());
-            }
-            for (slot, active) in wanted.into_iter().enumerate() {
-                let Some(id) = inherited[slot].filter(|_| active) else {
-                    continue;
-                };
-                if let Some(part) = rel_ids
-                    .iter()
-                    .position(|rel_id| rel_id == id)
-                    .and_then(|at| parts.get(at))
-                    && !out.iter().any(|seen| std::ptr::eq(*seen, part))
-                {
-                    out.push(part);
-                }
-            }
+        fn parts<'a>(parts: &'a [HeaderFooter], rel_ids: &[String], ids: Vec<&str>) -> Vec<&'a HeaderFooter> {
+            ids.into_iter()
+                .filter_map(|id| {
+                    let at = rel_ids.iter().position(|rel_id| rel_id == id)?;
+                    parts.get(at)
+                })
+                .collect()
         }
-        fn kind_slot(kind: HeaderFooterType) -> usize {
-            match kind {
-                HeaderFooterType::First => 0,
-                HeaderFooterType::Default | HeaderFooterType::Odd => 1,
-                HeaderFooterType::Even => 2,
-            }
-        }
-
-        let (mut headers, mut footers) = (Vec::new(), Vec::new());
-        let (mut inherited_headers, mut inherited_footers) = ([None; 3], [None; 3]);
-        for section in &self.sections {
-            let wanted = [section.title_page, true, self.even_and_odd_headers];
-            resolve(
-                &self.headers,
-                &self.header_rel_ids,
-                &mut inherited_headers,
-                &section.header_refs,
-                wanted,
-                &mut headers,
-            );
-            resolve(
-                &self.footers,
-                &self.footer_rel_ids,
-                &mut inherited_footers,
-                &section.footer_refs,
-                wanted,
-                &mut footers,
-            );
-        }
-        (headers, footers)
+        let (header_ids, footer_ids) = active_reference_ids(&self.sections, self.even_and_odd_headers);
+        (
+            parts(&self.headers, &self.header_rel_ids, header_ids),
+            parts(&self.footers, &self.footer_rel_ids, footer_ids),
+        )
     }
 
     /// The numbers the notes' definitions are written under in the parser's own text.
@@ -3788,7 +3790,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_text.clear();
                         }
                         "w:del" => {
-                            paragraph_mark_deleted |= in_paragraph_properties && paragraph_property_change_depth == 0;
+                            paragraph_mark_deleted |= in_paragraph_properties
+                                && paragraph_property_change_depth == 0
+                                && !in_run_property_change;
                             revision_kind = Some(RevisionKind::Deletion);
                             revision_attrs = collect_revision_attrs(e);
                             revision_text.clear();
@@ -3936,7 +3940,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
-                        "w:del" if in_paragraph_properties && paragraph_property_change_depth == 0 => {
+                        "w:del"
+                            if in_paragraph_properties
+                                && paragraph_property_change_depth == 0
+                                && !in_run_property_change =>
+                        {
                             paragraph_mark_deleted = true;
                         }
                         "w:sectPr" if paragraph_property_change_depth > 0 => {}
@@ -4329,9 +4337,10 @@ impl<R: Read + Seek> DocxParser<R> {
     /// Parse every header/footer part the document relationships declare (#83).
     ///
     /// The relationships in `word/_rels/document.xml.rels` are the authoritative index, in
-    /// declaration order, so a package may carry any number of parts. A part no section
-    /// references is not shown, so it is not read. Which parts a section
-    /// shows is decided from its `w:sectPr` references by [`Document::active_headers_footers`].
+    /// declaration order, so a package may carry any number of parts. Only the parts a
+    /// section activates (see [`active_reference_ids`]) are read: an unreferenced part, a
+    /// first-page part without `w:titlePg` and an even-page part without `evenAndOddHeaders`
+    /// are never shown, so a malformed one cannot fail the extraction.
     fn parse_headers_footers(
         &mut self,
         document: &mut Document,
@@ -4340,15 +4349,21 @@ impl<R: Read + Seek> DocxParser<R> {
         let rels_xml = self.read_file("word/_rels/document.xml.rels").unwrap_or_default();
         let targets = Self::parse_header_footer_relationship_targets(&rels_xml);
 
-        let referenced: ahash::AHashSet<&str> = document
-            .sections
-            .iter()
-            .flat_map(|section| section.header_refs.iter().chain(&section.footer_refs))
-            .map(|(_, id)| id.as_str())
+        let settings_path =
+            Self::parse_settings_relationship_target(&rels_xml).unwrap_or_else(|| "word/settings.xml".into());
+        if let Ok(settings_xml) = self.read_file(&settings_path) {
+            document.even_and_odd_headers = Self::parse_even_and_odd_headers(&settings_xml, budget)?;
+        }
+
+        let (active_headers, active_footers) = active_reference_ids(&document.sections, document.even_and_odd_headers);
+        let active: ahash::AHashSet<String> = active_headers
+            .into_iter()
+            .chain(active_footers)
+            .map(str::to_string)
             .collect();
         let targets: Vec<_> = targets
             .into_iter()
-            .filter(|(_, _, rel_id)| referenced.contains(rel_id.as_str()))
+            .filter(|(_, _, rel_id)| active.contains(rel_id))
             .collect();
 
         for (is_header, path, rel_id) in targets {
@@ -4377,12 +4392,6 @@ impl<R: Read + Seek> DocxParser<R> {
                     );
                 }
             }
-        }
-
-        let settings_path =
-            Self::parse_settings_relationship_target(&rels_xml).unwrap_or_else(|| "word/settings.xml".into());
-        if let Ok(settings_xml) = self.read_file(&settings_path) {
-            document.even_and_odd_headers = Self::parse_even_and_odd_headers(&settings_xml, budget)?;
         }
 
         Ok(())
@@ -8728,6 +8737,18 @@ mod tests {
             None,
         );
         assert_eq!(removed, ["A"]);
+    }
+
+    #[test]
+    fn a_deletion_recorded_in_a_mark_property_change_does_not_remove_the_section_break() {
+        let historical = r#"<w:rPr><w:rPrChange w:id="2" w:author="A"><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:rPrChange></w:rPr>"#;
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let active = active_header_texts(
+            &[("", HDR_DEFAULT_1), (historical, second), ("", "")],
+            &["A", "B"],
+            None,
+        );
+        assert_eq!(active, ["A", "B"]);
     }
 
     #[test]
