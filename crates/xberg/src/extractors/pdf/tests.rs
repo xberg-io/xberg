@@ -10496,3 +10496,87 @@ mod unread_page_blank_flag_tests {
         );
     }
 }
+
+#[cfg(all(feature = "pdf", feature = "liter-llm", feature = "ocr-pipeline"))]
+mod inline_vlm_tables {
+    use super::*;
+    use crate::core::config::{OcrConfig, OutputFormat};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+
+    struct CannedVlm;
+
+    impl Plugin for CannedVlm {
+        fn name(&self) -> &str {
+            "vlm"
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for CannedVlm {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(
+            &self,
+            image: &[u8],
+            config: &OcrConfig,
+        ) -> crate::Result<crate::types::ExtractedDocument> {
+            crate::llm::vlm_ocr::build_vlm_result(
+                "| H |\n|---|\n| v |".into(),
+                None,
+                image,
+                vec!["eng".into()],
+                matches!(config.output_format, Some(OutputFormat::Markdown)),
+                None,
+            )
+        }
+    }
+
+    struct RestoreBuiltin;
+
+    impl Drop for RestoreBuiltin {
+        fn drop(&mut self) {
+            crate::plugins::unregister_ocr_backend("vlm").expect("remove owned test backend");
+            crate::plugins::register_ocr_backend(std::sync::Arc::new(crate::llm::vlm_ocr::VlmOcrBackend))
+                .expect("restore the built-in vlm backend");
+        }
+    }
+
+    /// An embedded PDF image read by the VLM backend keeps the table of its parsed page in the
+    /// public `ocr_result.tables` (#3474).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_lists_the_tables_of_a_parsed_vlm_page() {
+        let _ = crate::plugins::unregister_ocr_backend("vlm");
+        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
+        let _restore = RestoreBuiltin;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ocr: Some(OcrConfig {
+                backend: "vlm".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage::default()];
+        apply_inline_image_ocr(&mut images, &config)
+            .await
+            .expect("inline image OCR");
+        let tables = &images[0].ocr_result.as_ref().expect("ocr result").tables;
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].cells, [["H"], ["v"]]);
+        assert_eq!(tables[0].page_number, 1);
+    }
+}

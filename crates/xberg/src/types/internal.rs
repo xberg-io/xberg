@@ -762,7 +762,8 @@ impl InternalElement {
         feature = "archives",
         // The only bare-`ocr-pipeline` caller lives in `extractors::pdf::ocr`, so gate on
         // pdf+ocr-pipeline. `ocr-wasm` enables ocr-pipeline without pdf and has no caller. ~keep
-        all(feature = "pdf", feature = "ocr-pipeline")
+        all(feature = "pdf", feature = "ocr-pipeline"),
+        feature = "liter-llm"
     ))]
     pub(crate) fn with_index(mut self, index: u32) -> Self {
         self.id = InternalElementId::generate(self.kind.discriminant(), &self.text, self.page, index);

@@ -2109,6 +2109,10 @@ fn resolve_mixed_ocr_routing(
     if ocr_config_resolved.security_limits.is_none() {
         ocr_config_resolved.security_limits = config.security_limits.clone();
     }
+    // The single-backend fast path hands this config to the backend as is, and the VLM backend
+    // parses its Markdown response only when it knows the output format (#3474). ~keep
+    let backend_name = ocr_config_resolved.backend.clone();
+    default_vlm_output_format(&mut ocr_config_resolved, &backend_name, config);
 
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi =
@@ -8357,9 +8361,28 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
     }
 }
 
+/// Whether `ocr` should be told the output format for `backend`: the VLM backend parses its
+/// Markdown response into structure only for Markdown output, and a caller-set
+/// `output_format` is kept. One rule for every route that hands the backend its config. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {
+    ocr.output_format.is_none() && crate::plugins::registry::canonical_ocr_backend_name(backend) == "vlm"
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn default_vlm_output_format(ocr: &mut crate::core::config::OcrConfig, backend: &str, config: &ExtractionConfig) {
+    if wants_vlm_output_format(ocr, backend) {
+        ocr.output_format = Some(config.output_format.clone());
+    }
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pre_page_ocr_config(config: &ExtractionConfig) -> Cow<'_, crate::core::config::OcrConfig> {
     let mut resolved = super::resolve_ocr_config(config);
+    if wants_vlm_output_format(&resolved, &resolved.backend) {
+        let backend = resolved.backend.clone();
+        default_vlm_output_format(resolved.to_mut(), &backend, config);
+    }
     if (resolved.acceleration.is_none() && config.acceleration.is_some())
         || (resolved.security_limits.is_none() && config.security_limits.is_some())
     {
@@ -8672,6 +8695,7 @@ async fn run_ocr_pipeline_stages(
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
         stage_ocr.vlm_config = stage.vlm_config.clone();
         stage_ocr.backend_options = stage.backend_options.clone();
+        default_vlm_output_format(&mut stage_ocr, &stage.backend, config);
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         let stage_ocr = sparse_glyph_read::ocr_config(stage_ocr, sparse_trial);
 
