@@ -522,6 +522,9 @@ pub(crate) fn ensure_language_pack(
     Ok(published)
 }
 
+/// The lock of each output path a [`materialize_once`] caller holds or waits for.
+static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+
 /// Run `materialize` unless `output_path` is already a file, one caller at a time per path in
 /// this process, so the pages of one document do not each download the same pack. A caller that
 /// waited finds the file and returns `Ok(false)`.
@@ -529,8 +532,6 @@ fn materialize_once(
     output_path: &Path,
     materialize: impl FnOnce() -> Result<bool, OcrError>,
 ) -> Result<bool, OcrError> {
-    static IN_FLIGHT: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
-
     if output_path.is_file() {
         return Ok(false);
     }
@@ -541,11 +542,24 @@ fn materialize_once(
             .entry(output_path.to_path_buf())
             .or_default(),
     );
-    let _alone = flight.lock().unwrap_or_else(PoisonError::into_inner);
-    if output_path.is_file() {
-        return Ok(false);
+    let result = {
+        let _alone = flight.lock().unwrap_or_else(PoisonError::into_inner);
+        if output_path.is_file() {
+            Ok(false)
+        } else {
+            materialize()
+        }
+    };
+    // ~keep Callers clone the entry under the map lock, so with the map locked a count of two
+    // (the map's and ours) means no other caller holds or waits for this lock.
+    let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+    if in_flight
+        .get(output_path)
+        .is_some_and(|entry| Arc::ptr_eq(entry, &flight) && Arc::strong_count(&flight) == 2)
+    {
+        in_flight.remove(output_path);
     }
-    materialize()
+    result
 }
 
 /// Download failures of this process per (set, language), so a pack that just failed to download
@@ -1402,6 +1416,42 @@ mod tests {
         assert_eq!(verified(&["deu"]), Some(TessdataModel::Fast));
         write("deu", b"user trained");
         assert_eq!(verified(&["deu"]), None);
+    }
+
+    #[test]
+    fn a_materialization_lock_is_released_when_its_last_caller_leaves() {
+        use super::{IN_FLIGHT, OcrError, materialize_once};
+        use std::sync::{Arc, PoisonError};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("eng.traineddata");
+        let callers = || {
+            IN_FLIGHT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&path)
+                .map(Arc::strong_count)
+        };
+
+        assert!(materialize_once(&path, || Err(OcrError::ProcessingFailed("offline".into()))).is_err());
+        assert_eq!(callers(), None, "a failed caller leaves no entry");
+
+        std::thread::scope(|scope| {
+            let mut waiter = None;
+            let published = materialize_once(&path, || {
+                waiter = Some(scope.spawn(|| materialize_once(&path, || panic!("the waiter finds the file"))));
+                let deadline = Instant::now() + TIMEOUT;
+                while callers() < Some(3) {
+                    assert!(Instant::now() < deadline, "the waiter never queued");
+                    std::thread::sleep(POLL_INTERVAL);
+                }
+                std::fs::write(&path, b"pack").unwrap();
+                Ok(true)
+            });
+            assert!(published.unwrap());
+            assert!(!waiter.unwrap().join().unwrap().unwrap());
+        });
+        assert_eq!(callers(), None, "the last caller removes the entry");
     }
 
     #[test]
