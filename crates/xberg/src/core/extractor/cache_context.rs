@@ -589,6 +589,7 @@ impl ModelSelection {
         if mime.is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain")) {
             return None;
         }
+        #[cfg(feature = "layout-detection")]
         let image = mime.is_some_and(|mime| {
             mime.split('/')
                 .next()
