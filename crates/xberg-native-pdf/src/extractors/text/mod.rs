@@ -27,6 +27,7 @@ use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
 use crate::text::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector};
+use ahash::{AHashMap, AHashSet};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2566,7 +2567,7 @@ pub struct TextExtractor<'doc> {
     /// merge breaks words between such spans (see `merge_adjacent_spans`). Form XObject text is not
     /// noted, so a cached form replays the same merge as its first walk. Reset with
     /// `span_sequence_counter`. ~keep
-    ocr_layer_spans: HashSet<SpanKey>,
+    ocr_layer_spans: AHashSet<SpanKey>,
     /// History of TJ array offsets for statistical analysis
     ///
     /// Tracks TJ offset values to detect justified vs. normal text through
@@ -2613,10 +2614,10 @@ pub struct TextExtractor<'doc> {
     /// `/BaseFont` of `cached_current_font`, shared by every glyph drawn in it. ~keep
     glyph_font_name: FontName,
     /// Font names this extractor handed out, so glyphs and spans of one font share an allocation. ~keep
-    font_names: HashSet<FontName>,
+    font_names: AHashSet<FontName>,
     /// Extraction-only simple-font width tables, keyed by stable `Arc` identity.
     /// Each embedded font is parsed at most once per extractor. ~keep
-    extraction_width_tables: HashMap<usize, (Arc<FontInfo>, Arc<[f32; 256]>)>,
+    extraction_width_tables: AHashMap<usize, (Arc<FontInfo>, Arc<[f32; 256]>)>,
     /// Width table paired with `cached_current_font` for the text hot path. ~keep
     cached_extraction_widths: Option<Arc<[f32; 256]>>,
     /// Stack of MCID content-stream scopes (ISO 32000-1:2008 §14.7.4.3).
