@@ -46,8 +46,8 @@ const MIN_GAP_PITCH_PERCENT: u32 = 125;
 const RUN_GAP_HEIGHTS: u32 = 2;
 
 /// Widest gap between the words of a title line, as a percentage of a word height: the spaces of
-/// the log table's justified title lines measure 33% to 58% (4 to 7 pt on 12 pt type), a column
-/// gutter is a height or more.
+/// the justified title lines of gutenberg-33283 p155 measure up to 58% (7 pt on 12 pt type), the
+/// cells of a compact header 100% and more.
 const MAX_WORD_GAP_PERCENT: u32 = 75;
 
 /// Smallest row-grouping tolerance, in the units of the words, so that a region of tiny words
@@ -304,10 +304,11 @@ mod tests {
     fn the_cells_of_a_compact_header_are_not_a_title_line() {
         let mut words = log_table();
         words.retain(|word| word.top >= 150);
-        // `Year Revenue Cost`: three header cells a column apart, centred over the table.
+        // `Year Revenue Cost`: three header cells 15 pt apart (125% of a word height), under the
+        // run limit of 24 pt so they form one run, centred over the table.
         words.push(word("Year", 120, 120, 30));
-        words.push(word("Revenue", 190, 120, 50));
-        words.push(word("Cost", 280, 120, 30));
+        words.push(word("Revenue", 165, 120, 50));
+        words.push(word("Cost", 230, 120, 30));
         assert!(without_leading_titles(&words, 792.0, false).is_none());
     }
 }

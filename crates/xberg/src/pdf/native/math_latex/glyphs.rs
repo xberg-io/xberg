@@ -43,7 +43,7 @@ fn font_family(font_name: &str) -> &[u8] {
 const RADICAL_FAMILIES: &[&str] = &["CMEX", "LMMATHEXTENSION"];
 /// The first and last slot of a radical sign in those fonts.
 const RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'p'..='s';
-/// The slots of the two tallest signs (`\\bigg`, `\\Bigg`), which cover a fraction.
+/// The slots of the two tallest signs (`\bigg`, `\Bigg`), which cover a fraction.
 const TALL_RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'r'..='s';
 
 /// Whether `text` set in `font_name` is a radical sign: the extension fonts hold no ToUnicode
@@ -455,7 +455,7 @@ pub(crate) fn spell_glyph(c: char, font: Option<MathFont>) -> Spelling {
     Spelling::literal(c.to_string())
 }
 
-/// Whether `text` is the slot of a tall radical sign (`\\bigg`, `\\Bigg`).
+/// Whether `text` is the slot of a tall radical sign (`\bigg`, `\Bigg`).
 pub(crate) fn is_tall_radical_slot(text: &str) -> bool {
     let mut chars = text.trim().chars();
     matches!((chars.next(), chars.next()), (Some(c), None) if TALL_RADICAL_SLOTS.contains(&c))

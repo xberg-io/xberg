@@ -556,12 +556,7 @@ fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
         span("r", "QTXDXT+CMEX10", 11.96, 100.8, 11.96, 439.37),
         span("x", MMI, 11.96, 114.0, 6.65, 429.39),
     ];
-    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
-    assert!(
-        rewritten.iter().all(|span| !span.text.contains("sqrt")),
-        "{:?}",
-        texts(&rewritten)
-    );
+    assert!(rewrite_math_spans(&spans).is_none());
 }
 
 /// An exponent that ends before the radical sign stays an exponent; one that reaches over the
@@ -592,10 +587,32 @@ fn should_read_a_degree_hung_on_the_glyph_before_the_sign_as_the_plain_group() {
         span("p", "QTXDXT+CMEX10", 11.96, 88.0, 11.96, 439.37),
         span("y", MMI, 11.96, 102.0, 5.71, 429.39),
     ];
-    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
-    assert!(
-        rewritten.iter().all(|span| !span.text.contains("sqrt")),
-        "{:?}",
-        texts(&rewritten)
-    );
+    let rewritten = rewrite_math_spans(&spans).expect("main's reading of the group");
+    assert_eq!(texts(&rewritten), ["$$z=3^{{}_{3}p}y$$"]);
+}
+
+/// `r = \sqrt{x^2+y^2}`: the radicand is not drawn, so the sum after its first term is read as
+/// outside the sign and the group is kept as main read it.
+#[test]
+fn should_not_close_a_small_radical_after_the_first_term_of_its_radicand() {
+    let spans = vec![
+        span("r", MMI, 11.96, 60.0, 5.0, 429.39),
+        span("=", MR, 11.96, 68.0, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 80.0, 11.96, 439.37),
+        span("x", MMI, 11.96, 92.0, 6.65, 429.39),
+        span("2", "PXXQUV+CMR7", 6.97, 99.0, 3.97, 433.5),
+        span("+", MR, 11.96, 105.0, 9.11, 429.39),
+        span("y", MMI, 11.96, 116.0, 5.71, 429.39),
+        span("2", "PXXQUV+CMR7", 6.97, 122.0, 3.97, 433.5),
+    ];
+    assert!(rewrite_math_spans(&spans).is_none());
+}
+
+#[test]
+fn should_not_trust_a_bare_or_empty_radical() {
+    use super::radical_tex_is_sound;
+    assert!(radical_tex_is_sound("y=\\sqrt[3]{x^{2}}", &[]));
+    assert!(!radical_tex_is_sound("x^{\\sqrt}", &[]));
+    assert!(!radical_tex_is_sound("y=\\sqrt{}", &[]));
+    assert!(!radical_tex_is_sound("a\\sqrt", &[]));
 }

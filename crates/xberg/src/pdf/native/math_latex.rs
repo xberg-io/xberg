@@ -570,13 +570,7 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
                 .map(|piece| piece.span)
                 .collect();
             match build_formula(unit, &prose) {
-                Built::Formula(formula) => {
-                    if tex_is_reliable(&formula.tex) {
-                        formulas.push(*formula);
-                    } else {
-                        refused.extend(math_spans);
-                    }
-                }
+                Built::Formula(formula) => formulas.push(*formula),
                 Built::Refused => refused.extend(math_spans),
                 Built::NotMath => {}
             }
@@ -837,22 +831,33 @@ fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a
 }
 
 /// Whether the TeX of a formula with a radical sign can be trusted: no script without a base,
-/// which marks rows already mixed, and every script-size piece over the left half of a sign (its
-/// degree) written as the sign's own degree, not hung on a glyph beside it.
+/// which marks rows already mixed; no sign left bare or empty (a sign alone in a script or a
+/// fraction part has no radicand); and every script-size piece over the left half of a sign (its
+/// degree) written as a sign's degree, not hung on a glyph beside it.
 fn radical_tex_is_sound(tex: &str, members: &[&Piece<'_>]) -> bool {
-    if tex.contains("{}_") || tex.contains("{}^") {
+    if tex.contains("{}_") || tex.contains("{}^") || tex.contains("\\sqrt{}") {
         return false;
     }
-    let degree_over_sign = members.iter().filter(|sign| sign.radical).any(|sign| {
-        members.iter().any(|piece| {
-            !piece.radical
-                && piece.size <= sign.size * SCRIPT_SIZE_RATIO
-                && piece.x1 > sign.x0
-                && piece.x0 < sign.x0 + sign.width() / 2.0
-                && (piece.base - sign.base).abs() <= sign.size * SAME_ROW_EM * 2.0
+    if tex
+        .match_indices("\\sqrt")
+        .any(|(at, sign)| !tex[at + sign.len()..].starts_with(['{', '[']))
+    {
+        return false;
+    }
+    let signs_with_degree = members
+        .iter()
+        .filter(|sign| sign.radical)
+        .filter(|sign| {
+            members.iter().any(|piece| {
+                !piece.radical
+                    && piece.size <= sign.size * SCRIPT_SIZE_RATIO
+                    && piece.x1 > sign.x0
+                    && piece.x0 < sign.x0 + sign.width() / 2.0
+                    && (piece.base - sign.base).abs() <= sign.size * SAME_ROW_EM * 2.0
+            })
         })
-    });
-    !degree_over_sign || tex.contains("\\sqrt[")
+        .count();
+    tex.matches("\\sqrt[").count() >= signs_with_degree
 }
 
 fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Result<Option<Formula<'a>>, ()> {
@@ -897,6 +902,9 @@ fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) 
         return Err(());
     };
     if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
+        return Err(());
+    }
+    if !tex_is_reliable(&tex) {
         return Err(());
     }
     let Some(anchor) = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0)) else {

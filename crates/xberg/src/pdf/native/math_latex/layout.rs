@@ -454,19 +454,35 @@ fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
     Some(tex.out)
 }
 
-/// Whether the radical sign at `items[index]` or right after it can be read: a script of this
-/// item that reaches the sign after it is the sign's degree, set on the glyph before it; and a
-/// tall sign covers a fraction, over anything else its radicand is a guess.
+/// Whether the extension-font radical sign at `items[index]` can be read, its radicand being
+/// the item after it. A tall sign covers a fraction, over anything else the radicand is a guess.
+/// A small sign is read only where the radicand ends the formula or a relation, punctuation or
+/// a closing delimiter follows it: `\sqrt{x^2+y^2}` arrives as x, 2, +, y, 2, and the radicand
+/// is not drawn.
 fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
-    let item = &items[index];
-    let next = items.get(index + 1);
-    let degree_beside_sign = !item.superscripts.is_empty()
-        && next.is_some_and(|next| {
-            matches!(&next.kind, ItemKind::Base(sign) if sign.radical) && extent(&item.superscripts).1 > next.x0
-        });
-    let tall_over_other = matches!(&item.kind, ItemKind::Base(sign) if sign.tall)
-        && !matches!(next.map(|next| &next.kind), Some(ItemKind::Fraction(..)));
-    !degree_beside_sign && !tall_over_other
+    let ItemKind::Base(sign) = &items[index].kind else {
+        return true;
+    };
+    if !sign.radical {
+        return true;
+    }
+    let mut radicand = index + 1;
+    while matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Base(next)) if next.radical) {
+        radicand += 1;
+    }
+    if sign.tall {
+        return matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Fraction(..)));
+    }
+    match items.get(radicand + 1).map(|item| &item.kind) {
+        None => true,
+        Some(ItemKind::Base(after)) => after.text.trim().chars().next().is_some_and(ends_a_radicand),
+        Some(_) => false,
+    }
+}
+
+/// Whether `c` can follow a radicand: a relation, punctuation or a closing delimiter.
+fn ends_a_radicand(c: char) -> bool {
+    glyphs::is_relation(c) || matches!(c, ')' | ']' | '}' | '.' | ',' | ';' | ':' | '⟩')
 }
 
 /// Whether a radical's superscript starts over the radical sign: its degree, where a script
