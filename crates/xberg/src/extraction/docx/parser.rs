@@ -3762,7 +3762,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             // `enter()` above internally, so no manual `budget.leave()` is
                             // needed here. ~keep
                             let mut sect_props = super::section::parse_section_properties_streaming(reader, budget)?;
-                            if std::mem::take(&mut paragraph_mark_deleted) {
+                            let mark_deleted = std::mem::take(&mut paragraph_mark_deleted);
+                            if mark_deleted && current_paragraph.is_some() {
                                 // The break is a tracked deletion: its paragraphs merge into the next
                                 // section, whose references govern them.
                                 sect_props.header_refs.clear();
@@ -4102,6 +4103,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         "w:p" => {
+                            paragraph_mark_deleted = false;
                             if let Some(ctx) = table_stack.last_mut() {
                                 if let Some(para) = ctx.paragraph.take()
                                     && let Some(ref mut cell) = ctx.current_cell
@@ -8675,9 +8677,19 @@ mod tests {
     /// (every one but the last by a paragraph-level `w:sectPr`; `mark` goes in the paragraph's
     /// `w:pPr` before it) over the header parts `header1..` with the given texts.
     fn active_header_texts(sects: &[(&str, &str)], headers: &[&str], settings: Option<&str>) -> Vec<String> {
+        active_header_texts_after("", sects, headers, settings)
+    }
+
+    /// Like [`active_header_texts`], with `lead` body content ahead of the sections.
+    fn active_header_texts_after(
+        lead: &str,
+        sects: &[(&str, &str)],
+        headers: &[&str],
+        settings: Option<&str>,
+    ) -> Vec<String> {
         const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         let wml = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-        let mut body = String::new();
+        let mut body = String::from(lead);
         for (i, (mark, inner)) in sects.iter().enumerate() {
             let sect = format!(r#"<w:sectPr xmlns:r="{REL}">{inner}</w:sectPr>"#);
             if i + 1 == sects.len() {
@@ -8749,6 +8761,13 @@ mod tests {
             None,
         );
         assert_eq!(active, ["A", "B"]);
+    }
+
+    #[test]
+    fn a_deleted_paragraph_mark_without_a_section_break_leaves_the_final_section_alone() {
+        let lead = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr></w:p><w:p/>"#;
+        let active = active_header_texts_after(lead, &[("", HDR_DEFAULT_1)], &["A"], None);
+        assert_eq!(active, ["A"]);
     }
 
     #[test]
