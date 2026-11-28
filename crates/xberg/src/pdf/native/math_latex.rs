@@ -11,14 +11,24 @@
 //! math-font span and at least one formula is rewritten; text fonts alone (CMR included)
 //! never start a formula.
 
+mod evidence;
 mod glyphs;
 mod layout;
+mod reliability;
 pub(crate) mod sentinels;
 #[cfg(test)]
 mod tests;
 
-use glyphs::{MathFont, accent_command, is_mark, is_operator, is_relation, is_unmapped, math_font};
+use evidence::{
+    has_math_evidence, has_structure, is_trailing_note_mark, missing_closers, only_operator_glyphs,
+    reads_as_numeric_row,
+};
+use glyphs::{
+    MathFont, accent_command, is_mark, is_operator, is_radical_glyph, is_relation, is_tall_radical_slot, is_unmapped,
+    math_font,
+};
 use layout::group_tex;
+use reliability::tex_is_reliable;
 use xberg_native_pdf::layout::TextSpan;
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
@@ -81,6 +91,9 @@ const MAX_DEPTH: usize = 6;
 const COLLISION_SHARE: f32 = 0.5;
 /// Distance, in ems, within which a glyph run with the same text is an overdraw of another.
 const OVERDRAW_EM: f32 = 0.1;
+
+/// The text a radical sign of a TeX extension font is read as.
+const RADICAL: &str = "√";
 
 /// How a rewritten formula is delimited in its span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,8 +246,8 @@ fn rewrite_with_baselines(
         .filter_map(|(i, span)| Piece::new(i, span, baselines.of(span)))
         .collect();
     let (pieces, overdraws) = without_overdraws(all);
-    let mut formulas = find_formulas(&pieces);
-    if formulas.is_empty() {
+    let (mut formulas, refused) = find_formulas(&pieces);
+    if formulas.is_empty() && refused.is_empty() {
         return None;
     }
     let mut replacement: Vec<Option<TextSpan>> = vec![None; spans.len()];
@@ -258,6 +271,17 @@ fn rewrite_with_baselines(
         }
         replacement[formula.anchor_span] = Some(formula.to_span(&spans[formula.anchor_span], delimiters));
     }
+    for &index in &refused {
+        if replacement[index].is_none()
+            && !removed[index]
+            && let Some(piece) = pieces.iter().find(|piece| piece.span == index)
+        {
+            replacement[index] = set_apart(&spans[index], piece, &pieces);
+        }
+    }
+    if formulas.is_empty() && replacement.iter().all(Option::is_none) {
+        return None;
+    }
     let mut rewritten = Vec::with_capacity(spans.len());
     let mut index_map = Vec::with_capacity(spans.len());
     for (i, span) in spans.iter().enumerate() {
@@ -272,6 +296,38 @@ fn rewrite_with_baselines(
         }));
     }
     Some((rewritten, index_map))
+}
+
+/// `span` with a space on each side where prose reaches it, so a math glyph kept as source
+/// text is never read as part of the word beside it; `None` when no side needs one. Prose
+/// runs under the glyph on its line: a span that covers it, as a line of prose does a sum sign
+/// drawn between two lines.
+fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option<TextSpan> {
+    let same_line =
+        |other: &&Piece<'_>| other.class == Class::Prose && (other.base - piece.base).abs() <= piece.size * SAME_ROW_EM;
+    let prose_before = pieces
+        .iter()
+        .filter(same_line)
+        .any(|other| other.x0 < piece.x0 && other.x1 > piece.x0);
+    let prose_after = pieces
+        .iter()
+        .filter(same_line)
+        .any(|other| other.x1 > piece.x1 && other.x0 < piece.x1);
+    let lead = prose_before && !span.text.starts_with(char::is_whitespace);
+    let trail = prose_after && !span.text.ends_with(char::is_whitespace);
+    if !lead && !trail {
+        return None;
+    }
+    let mut apart = span.clone();
+    apart.text = format!(
+        "{}{}{}",
+        if lead { " " } else { "" },
+        span.text,
+        if trail { " " } else { "" }
+    );
+    apart.char_widths.clear();
+    apart.char_x_offsets.clear();
+    Some(apart)
 }
 
 /// `span` without its first `count` characters, its left edge moved to the next glyph;
@@ -313,12 +369,20 @@ struct Piece<'a> {
     base: f32,
     size: f32,
     class: Class,
+    /// A radical sign of a TeX extension font, drawn off the axis of the radicand it covers.
+    radical: bool,
+    /// A tall radical sign, which covers a fraction.
+    tall: bool,
+    /// The text of the span as read, before a radical sign was named; its class.
+    source_text: &'a str,
+    source_class: Class,
 }
 
 impl<'a> Piece<'a> {
     fn new(span: usize, source: &'a TextSpan, baseline: f32) -> Option<Self> {
         let upright = source.rotation_degrees == 0.0 && !source.mirrored && source.wmode == 0;
-        let text = source.text.as_str();
+        let radical = is_radical_glyph(&source.font_name, &source.text);
+        let text = if radical { RADICAL } else { source.text.as_str() };
         let geometry_ok = source.font_size.is_finite()
             && source.font_size > 0.0
             && source.bbox.x.is_finite()
@@ -336,6 +400,10 @@ impl<'a> Piece<'a> {
             base: baseline + source.text_rise * source.font_size,
             size: source.font_size,
             class: classify(text, &source.font_name),
+            radical,
+            tall: radical && is_tall_radical_slot(&source.text),
+            source_text: source.text.as_str(),
+            source_class: classify(source.text.as_str(), &source.font_name),
         })
     }
 
@@ -353,6 +421,15 @@ impl<'a> Piece<'a> {
     /// A glyph that decoded to nothing (an unmapped big delimiter or operator).
     fn is_blank(&self) -> bool {
         self.text.trim().chars().all(is_unmapped)
+    }
+
+    /// The piece as main read it: a radical sign is the letter of its slot.
+    fn without_radical(mut self) -> Self {
+        self.radical = false;
+        self.tall = false;
+        self.text = self.source_text;
+        self.class = self.source_class;
+        self
     }
 
     fn accent(&self) -> Option<&'static str> {
@@ -412,7 +489,7 @@ fn classify(text: &str, font_name: &str) -> Class {
 
 /// Text-font content that reads as math: no word except an operator name.
 fn is_neutral(text: &str) -> bool {
-    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×±∓≤≥…⋯⟨⟩∗";
+    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
     let allowed = |c: char| {
         c.is_ascii_digit()
             || c.is_whitespace()
@@ -476,54 +553,38 @@ impl Formula<'_> {
     }
 }
 
-/// Whether rebuilt TeX is well formed enough to publish. Wrong math is worse than the plain prose
-/// reading, so a formula the layout pass could not structure is left as its source spans: an
-/// empty group that scripts nothing (`{}` outside `{}^{14}C`), a script after an operator
-/// (`=_{2}`, a leading `^{`) or unbalanced braces mark a base or fraction part that landed in the
-/// wrong place.
-fn tex_is_reliable(tex: &str) -> bool {
-    if tex
-        .match_indices("{}")
-        .any(|(at, group)| !tex[at + group.len()..].starts_with(['^', '_']))
-    {
-        return false;
-    }
-    let mut depth = 0i32;
-    let mut previous: Option<char> = None;
-    for ch in tex.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            '^' | '_' if previous.is_none_or(|before| matches!(before, '=' | '+' | '-' | ',' | ';' | '(' | '[')) => {
-                return false;
-            }
-            _ => {}
-        }
-        previous = Some(ch);
-    }
-    depth == 0
-}
-
-fn find_formulas<'a>(pieces: &[Piece<'a>]) -> Vec<Formula<'a>> {
+/// The formulas rebuilt from `pieces`, and the spans of the math glyphs of each group whose
+/// rebuild was refused: they stay as the source's plain reading, set apart from the prose
+/// around them.
+fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut prose: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class == Class::Prose).collect();
     prose.sort_by(|a, b| a.base.total_cmp(&b.base));
     let candidates: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class != Class::Prose).collect();
     let mut formulas = Vec::new();
+    let mut refused = Vec::new();
     for component in connected_components(&candidates, &prose) {
         for unit in split_rows(component) {
-            if let Some(formula) = build_formula(unit, &prose)
-                && tex_is_reliable(&formula.tex)
-            {
-                formulas.push(formula);
+            let math_spans: Vec<usize> = unit
+                .iter()
+                .filter(|piece| piece.is_math())
+                .map(|piece| piece.span)
+                .collect();
+            match build_formula(unit, &prose) {
+                Built::Formula(formula) => formulas.push(*formula),
+                Built::Refused => refused.extend(math_spans),
+                Built::NotMath => {}
             }
         }
     }
-    formulas
+    (formulas, refused)
+}
+
+/// What a group of pieces came to.
+enum Built<'a> {
+    Formula(Box<Formula<'a>>),
+    /// A structured group whose geometry cannot be spelled as one formula.
+    Refused,
+    NotMath,
 }
 
 /// Group candidate pieces that sit on one formula row or stack into one formula. A component
@@ -637,6 +698,7 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         let mut unit = axis.clone();
         let covers_axis = |piece: &Piece<'_>| {
             piece.accent().is_none()
+                && !piece.radical
                 && axis
                     .iter()
                     .any(|glyph| piece.overlap(glyph.x0, glyph.x1) > size * AXIS_OVERLAP_EM)
@@ -691,28 +753,47 @@ fn hangs_off(piece: &Piece<'_>, unit: &[&Piece<'_>], base: f32, size: f32) -> bo
 
 /// The row a formula is built around: one holding a relation, else the widest.
 fn axis_row<'p, 'a>(pieces: &[&'p Piece<'a>]) -> Option<Vec<&'p Piece<'a>>> {
+    let on_axis = |piece: &Piece<'_>| !piece.is_blank() && !piece.radical;
     let size = pieces
         .iter()
-        .filter(|piece| !piece.is_blank())
+        .filter(|piece| on_axis(piece))
         .map(|piece| piece.size)
         .fold(0.0_f32, f32::max);
     let full: Vec<&'p Piece<'a>> = pieces
         .iter()
         .copied()
-        .filter(|piece| !piece.is_blank() && piece.size >= size * SCRIPT_SIZE_RATIO)
+        .filter(|piece| on_axis(piece) && piece.size >= size * SCRIPT_SIZE_RATIO)
         .collect();
-    rows(&full, size).into_iter().max_by(|a, b| {
-        row_rank(a)
-            .partial_cmp(&row_rank(b))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    })
+    let lines = rows(&full, size);
+    let ranks: Vec<(bool, bool, f32)> = (0..lines.len()).map(|index| row_rank(&lines, index, size)).collect();
+    let best =
+        (0..lines.len()).max_by(|&a, &b| ranks[a].partial_cmp(&ranks[b]).unwrap_or(std::cmp::Ordering::Equal))?;
+    lines.into_iter().nth(best)
 }
 
-fn row_rank(row: &[&Piece<'_>]) -> (bool, f32) {
+/// How well a row anchors a formula: whether it holds a relation, whether it is the line of
+/// operators between two lines of fractions, and its width.
+fn row_rank(lines: &[Vec<&Piece<'_>>], index: usize, size: f32) -> (bool, bool, f32) {
+    let row = &lines[index];
     let relation = row
         .iter()
         .any(|piece| piece.accent().is_none() && piece.text.chars().any(is_relation));
-    (relation, row.iter().map(|piece| piece.width()).sum())
+    let (x0, x1) = (
+        row.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min),
+        row.iter().map(|piece| piece.x1).fold(f32::NEG_INFINITY, f32::max),
+    );
+    let neighbour = |other: Option<&Vec<&Piece<'_>>>| {
+        other.is_some_and(|other| {
+            (other[0].base - row[0].base).abs() <= size * LIMIT_EM
+                && other.iter().any(|piece| piece.overlap(x0, x1) > 0.0)
+        })
+    };
+    let joins_fractions = row
+        .iter()
+        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')))
+        && neighbour(index.checked_sub(1).and_then(|below| lines.get(below)))
+        && neighbour(lines.get(index + 1));
+    (relation, joins_fractions, row.iter().map(|piece| piece.width()).sum())
 }
 
 /// Group pieces into rows of one baseline, bottom to top.
@@ -732,7 +813,55 @@ fn rows<'p, 'a>(pieces: &[&'p Piece<'a>], size: f32) -> Vec<Vec<&'p Piece<'a>>> 
     rows
 }
 
-fn build_formula<'a>(mut members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Option<Formula<'a>> {
+fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a> {
+    let built = |result: Result<Option<Formula<'a>>, ()>| match result {
+        Ok(formula) => Some(formula.map_or(Built::NotMath, |formula| Built::Formula(Box::new(formula)))),
+        Err(()) => None,
+    };
+    let radicals = members.iter().any(|piece| piece.radical);
+    if let Some(result) = built(build_formula_inner(&mut members.clone(), prose)) {
+        return result;
+    }
+    if !radicals {
+        return Built::Refused;
+    }
+    // The radical could not be read (its radicand is not drawn): read the group as main did,
+    // with the sign as the letter of its slot, rather than lose a formula main published.
+    let plain: Vec<Piece<'a>> = members.iter().map(|piece| (**piece).without_radical()).collect();
+    built(build_formula_inner(&mut plain.iter().collect(), prose)).unwrap_or(Built::Refused)
+}
+
+/// Whether the TeX of a formula with a radical sign can be trusted: no script without a base,
+/// which marks rows already mixed; no sign left bare or empty (a sign alone in a script or a
+/// fraction part has no radicand); and every script-size piece over the left half of a sign (its
+/// degree) written as a sign's degree, not hung on a glyph beside it.
+fn radical_tex_is_sound(tex: &str, members: &[&Piece<'_>]) -> bool {
+    if tex.contains("{}_") || tex.contains("{}^") || tex.contains("\\sqrt{}") {
+        return false;
+    }
+    if tex
+        .match_indices("\\sqrt")
+        .any(|(at, sign)| !tex[at + sign.len()..].starts_with(['{', '[']))
+    {
+        return false;
+    }
+    let signs_with_degree = members
+        .iter()
+        .filter(|sign| sign.radical)
+        .filter(|sign| {
+            members.iter().any(|piece| {
+                !piece.radical
+                    && piece.size <= sign.size * SCRIPT_SIZE_RATIO
+                    && piece.x1 > sign.x0
+                    && piece.x0 < sign.x0 + sign.width() / 2.0
+                    && (piece.base - sign.base).abs() <= sign.size * SAME_ROW_EM * 2.0
+            })
+        })
+        .count();
+    tex.matches("\\sqrt[").count() >= signs_with_degree
+}
+
+fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Result<Option<Formula<'a>>, ()> {
     members.sort_by(|a, b| a.x0.total_cmp(&b.x0));
     while members
         .last()
@@ -740,11 +869,11 @@ fn build_formula<'a>(mut members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Opti
     {
         members.pop();
     }
-    while is_trailing_note_mark(&members) {
+    while is_trailing_note_mark(members) {
         members.pop();
     }
-    if !has_math_evidence(&members) {
-        return None;
+    if !has_math_evidence(members) {
+        return Ok(None);
     }
     let size = members.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
     let x0 = members.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min);
@@ -758,135 +887,45 @@ fn build_formula<'a>(mut members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Opti
     let display = !prose_near(prose, bottom - band, top + band).iter().any(|other| {
         other.bottom() < top && other.top() > bottom && other.x0.max(x0) - other.x1.min(x1) < size * PROSE_DISTANCE_EM
     });
-    let structured = has_structure(&members, size);
+    let structured = has_structure(members, size);
     let related = members.iter().any(|piece| piece.text.chars().any(is_relation));
     let operated = related || members.iter().any(|piece| piece.text.chars().any(is_operator));
     if !structured && !(display && operated) {
-        return None;
+        return Ok(None);
     }
-    if !structured && !related && (only_operator_glyphs(&members) || reads_as_numeric_row(&members)) {
-        return None;
+    if !structured && !related && (only_operator_glyphs(members) || reads_as_numeric_row(members)) {
+        return Ok(None);
     }
-    let axis = axis_row(&members)?;
-    let anchor = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0))?;
-    let tex = group_tex(&members, 0)?;
+    let Some(axis) = axis_row(members) else {
+        return Ok(None);
+    };
+    let Some(tex) = group_tex(members, 0) else {
+        return Err(());
+    };
+    if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
+        return Err(());
+    }
+    if !tex_is_reliable(&tex) {
+        return Err(());
+    }
+    let Some(anchor) = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0)) else {
+        return Ok(None);
+    };
     if tex.is_empty() {
-        return None;
+        return Ok(None);
     }
     let closers = (!display)
-        .then(|| missing_closers(&members, prose, x1, anchor.base, size))
+        .then(|| missing_closers(members, prose, x1, anchor.base, size))
         .flatten();
-    Some(Formula {
+    Ok(Some(Formula {
         closers,
         anchor_span: anchor.span,
         base: anchor.base,
-        members: members.into_iter().copied().collect(),
+        members: members.iter().map(|piece| **piece).collect(),
         display,
         tex,
         x0,
         x1,
         size,
-    })
-}
-
-/// A raised script-size number right after sentence punctuation: a footnote mark that
-/// follows the formula, not its exponent.
-fn is_trailing_note_mark(members: &[&Piece<'_>]) -> bool {
-    let [.., before, last] = members else {
-        return false;
-    };
-    let size = members.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
-    let digits = last.text.trim();
-    !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && last.size < size * SCRIPT_SIZE_RATIO
-        && last.base > before.base + size * STRUCTURE_OFFSET_EM
-        && before.text.trim_end().ends_with(['.', ',', ';', ':'])
-}
-
-/// The prose span right after an inline formula that opens with the closing brackets the
-/// formula is missing, and how many of them it lends: (span, count).
-fn missing_closers(
-    members: &[&Piece<'_>],
-    prose: &[&Piece<'_>],
-    x1: f32,
-    base: f32,
-    size: f32,
-) -> Option<(usize, usize)> {
-    let balance = |open: char, close: char| {
-        members
-            .iter()
-            .flat_map(|piece| piece.text.chars())
-            .fold(0_isize, |depth, c| {
-                depth + isize::from(c == open) - isize::from(c == close)
-            })
-    };
-    let (mut parens, mut brackets) = (balance('(', ')'), balance('[', ']'));
-    if parens <= 0 && brackets <= 0 {
-        return None;
-    }
-    let reach = size * STRUCTURE_OFFSET_EM;
-    let next = prose_near(prose, base - reach, base + reach)
-        .iter()
-        .filter(|piece| piece.x0 >= x1 - size * AXIS_OVERLAP_EM && piece.x0 - x1 <= size * CLUSTER_GAP_EM)
-        .min_by(|a, b| a.x0.total_cmp(&b.x0))?;
-    let mut count = 0;
-    for c in next.text.chars() {
-        match c {
-            ')' if parens > 0 => parens -= 1,
-            ']' if brackets > 0 => brackets -= 1,
-            _ => break,
-        }
-        count += 1;
-    }
-    (count > 0).then_some((next.span, count))
-}
-
-/// Whether every math-font glyph is a binary operator, as a LaTeX table's `$-$3.4` minus is.
-fn only_operator_glyphs(members: &[&Piece<'_>]) -> bool {
-    members
-        .iter()
-        .filter(|piece| piece.is_math())
-        .flat_map(|piece| piece.text.chars())
-        .filter(|&c| !c.is_whitespace() && !is_unmapped(c))
-        .all(is_operator)
-}
-
-/// Several text runs that are all signed numbers: table cells, not a formula.
-fn reads_as_numeric_row(members: &[&Piece<'_>]) -> bool {
-    let numeric = |text: &str| {
-        let text = text.trim();
-        text.chars().any(|c| c.is_ascii_digit())
-            && text
-                .chars()
-                .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ',' | '%' | '−' | '-' | '+'))
-    };
-    let neutral: Vec<&&Piece<'_>> = members.iter().filter(|piece| piece.class == Class::Neutral).collect();
-    neutral.len() > MAX_NUMERIC_RUNS && neutral.iter().all(|piece| numeric(piece.text))
-}
-
-/// A math-font glyph that is more than a footnote or list mark.
-fn has_math_evidence(members: &[&Piece<'_>]) -> bool {
-    members.iter().filter(|piece| piece.is_math()).any(|piece| {
-        piece.text.chars().any(|c| {
-            !c.is_whitespace()
-                && !is_unmapped(c)
-                && !is_mark(c)
-                && (c.is_alphanumeric()
-                    || glyphs::greek_command(c).is_some()
-                    || glyphs::symbol_command(c).is_some()
-                    || is_relation(c)
-                    || is_operator(c))
-        })
-    })
-}
-
-/// Scripts, stacked parts or accents: what prose assembly breaks apart.
-fn has_structure(members: &[&Piece<'_>], size: f32) -> bool {
-    let first = members[0].base;
-    members.iter().any(|piece| {
-        (piece.base - first).abs() > size * STRUCTURE_OFFSET_EM
-            || piece.size < size * SCRIPT_SIZE_RATIO
-            || piece.accent().is_some()
-    })
+    }))
 }

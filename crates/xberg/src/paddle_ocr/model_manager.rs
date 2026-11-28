@@ -291,6 +291,9 @@ pub struct ResolvedRecModel {
 }
 
 /// Paths to shared models (detection + classification).
+///
+/// The PaddleOCR backend no longer builds this: it resolves the classifier only for reads that
+/// run it. The type stays for callers that name it.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone)]
 pub struct SharedModelPaths {
@@ -591,7 +594,7 @@ impl ModelManager {
     /// Cache status of every artifact a run with the given version, script
     /// family, and tier would need — WITHOUT downloading.
     ///
-    /// Mirrors the resolution arms of [`Self::ensure_shared_models_versioned`]
+    /// Mirrors the resolution arms of [`Self::ensure_det_model_versioned`]
     /// and [`Self::resolve_rec_model_versioned`] so doctor reports on exactly
     /// the files the runtime would request. Invalid version/tier/family
     /// combinations error the same way the runtime would.
@@ -602,11 +605,14 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<(String, bool)>, XbergError> {
-        Ok(Self::required_artifacts(version, family, tier, include_doc_ori)?
-            .into_iter()
-            .map(|(label, remote, sha)| (label, self.cached_artifact_ok(&remote, sha)))
-            .collect())
+        Ok(
+            Self::required_artifacts(version, family, tier, include_doc_ori, include_cls)?
+                .into_iter()
+                .map(|(label, remote, sha)| (label, self.cached_artifact_ok(&remote, sha)))
+                .collect(),
+        )
     }
 
     /// Where every artifact [`Self::check_models_cached`] lists lives in the local cache: the
@@ -618,11 +624,14 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<PathBuf>, XbergError> {
-        Ok(Self::required_artifacts(version, family, tier, include_doc_ori)?
-            .iter()
-            .map(|(_, remote, _)| self.manifest_cache_path(remote))
-            .collect())
+        Ok(
+            Self::required_artifacts(version, family, tier, include_doc_ori, include_cls)?
+                .iter()
+                .map(|(_, remote, _)| self.manifest_cache_path(remote))
+                .collect(),
+        )
     }
 
     /// The local paths of every artifact [`Self::check_models_cached`] lists, or `None` when any
@@ -634,8 +643,9 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Option<Vec<PathBuf>>, XbergError> {
-        let paths = self.model_file_paths(version, family, tier, include_doc_ori)?;
+        let paths = self.model_file_paths(version, family, tier, include_doc_ori, include_cls)?;
         Ok(paths.iter().all(|path| path.is_file()).then_some(paths))
     }
 
@@ -647,6 +657,7 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<(String, String, &'static str)>, XbergError> {
         let mut artifacts: Vec<(String, String, &'static str)> = Vec::new();
 
@@ -677,11 +688,13 @@ impl ModelManager {
                 det.sha256_checksum,
             ));
         }
-        artifacts.push((
-            "cls (PP-LCNet textline_ori)".to_string(),
-            V2_CLS_MODEL.remote_filename.to_string(),
-            V2_CLS_MODEL.sha256_checksum,
-        ));
+        if include_cls {
+            artifacts.push((
+                "cls (PP-LCNet textline_ori)".to_string(),
+                V2_CLS_MODEL.remote_filename.to_string(),
+                V2_CLS_MODEL.sha256_checksum,
+            ));
+        }
 
         if version == "pp-ocrv6" && V6_UNIFIED_FAMILIES.contains(&family) {
             let tier = effective_v6_tier(tier);
@@ -954,13 +967,6 @@ impl ModelManager {
         self.hf_download(V2_DOC_ORI_MODEL.remote_filename, V2_DOC_ORI_MODEL.sha256_checksum)
     }
 
-    /// Ensures shared models (det + cls) are cached for the given tier.
-    pub(crate) fn ensure_shared_models(&self, tier: &str) -> Result<SharedModelPaths, XbergError> {
-        let det_model = self.ensure_v2_det_model(tier)?;
-        let cls_model = self.ensure_v2_cls_model()?;
-        Ok(SharedModelPaths { det_model, cls_model })
-    }
-
     /// Resolves the recognition model for a script family and tier.
     ///
     /// Returns the model directory, dict file path, and a model key for
@@ -1047,23 +1053,27 @@ impl ModelManager {
         })
     }
 
-    /// Ensures shared models (det + cls) for the given model version and tier.
+    /// Ensures the detection model for the given model version and tier is cached locally.
     ///
-    /// For `pp-ocrv6` the detector comes from the v6 tree (`medium`/`small`/`tiny`) while the
-    /// classifier reuses the PP-LCNet textline-orientation model (v6 ships no dedicated cls).
-    /// Any other version resolves to the PP-OCRv5 shared models.
-    pub(crate) fn ensure_shared_models_versioned(
-        &self,
-        version: &str,
-        tier: &str,
-    ) -> Result<SharedModelPaths, XbergError> {
+    /// For `pp-ocrv6` the detector comes from the v6 tree (`medium`/`small`/`tiny`); any other
+    /// version resolves to the PP-OCRv5 detector. Reads that never run the angle classifier stop
+    /// here, so they neither download nor hash it (see [`Self::ensure_v2_cls_model`]; v6 ships no
+    /// dedicated classifier and reuses the PP-LCNet textline-orientation model).
+    pub(crate) fn ensure_det_model_versioned(&self, version: &str, tier: &str) -> Result<PathBuf, XbergError> {
         if version == "pp-ocrv6" {
-            let det_model = self.ensure_v6_det_model(tier)?;
-            let cls_model = self.ensure_v2_cls_model()?;
-            Ok(SharedModelPaths { det_model, cls_model })
+            self.ensure_v6_det_model(tier)
         } else {
-            self.ensure_shared_models(tier)
+            self.ensure_v2_det_model(tier)
         }
+    }
+
+    /// The pinned SHA-256 of the catalog artifact stored at `path`, found by the logical path the
+    /// artifact has below the Hub snapshot.
+    pub(crate) fn pinned_sha256(path: &std::path::Path) -> Option<String> {
+        Self::manifest()
+            .into_iter()
+            .find(|entry| path.ends_with(&entry.relative_path))
+            .map(|entry| entry.sha256)
     }
 
     /// Resolves the recognition model for a script family, model version, and tier.
@@ -1151,6 +1161,55 @@ mod tests {
             assert!(hit.contains("failed checksum verification"), "{name}: {hit}");
             assert!(hit.contains(&format!("@{revision}")), "{name}: {hit}");
         }
+    }
+
+    #[test]
+    fn no_catalog_path_ends_with_another_catalog_path() {
+        let entries = ModelManager::manifest();
+        for entry in &entries {
+            for other in &entries {
+                if entry.relative_path != other.relative_path {
+                    assert!(
+                        !Path::new(&entry.relative_path).ends_with(&other.relative_path),
+                        "{} would match the suffix lookup of {}",
+                        entry.relative_path,
+                        other.relative_path
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_classifier_is_required_only_for_reads_that_load_it() {
+        let labels = |include_cls| -> Vec<String> {
+            ModelManager::required_artifacts("pp-ocrv6", "english", "small", false, include_cls)
+                .unwrap()
+                .into_iter()
+                .map(|(label, _, _)| label)
+                .collect()
+        };
+        assert!(labels(true).iter().any(|label| label.starts_with("cls")));
+        assert!(!labels(false).iter().any(|label| label.starts_with("cls")));
+    }
+
+    #[test]
+    fn a_catalog_artifact_path_resolves_to_its_pinned_checksum() {
+        let det = ModelManager::new(PathBuf::from("/cache")).manifest_cache_path("v6/det/small/model.onnx");
+        assert_eq!(
+            ModelManager::pinned_sha256(&det).as_deref(),
+            Some(
+                V6_DET_MODELS
+                    .iter()
+                    .find(|d| d.tier == "small")
+                    .unwrap()
+                    .sha256_checksum
+            )
+        );
+        assert_eq!(
+            ModelManager::pinned_sha256(Path::new("/cache/unlisted/model.onnx")),
+            None
+        );
     }
 
     #[test]
@@ -1501,7 +1560,7 @@ mod check_cached_tests {
         let temp = TempDir::new().unwrap();
         let manager = ModelManager::new(temp.path().to_path_buf());
         let artifacts = manager
-            .check_models_cached("pp-ocrv6", "english", "server", false)
+            .check_models_cached("pp-ocrv6", "english", "server", false, true)
             .unwrap();
         assert!(artifacts.len() >= 4, "det + cls + rec + dict, got {artifacts:?}");
         assert!(artifacts.iter().all(|(_, cached)| !cached));
@@ -1543,7 +1602,7 @@ mod check_cached_tests {
         let temp = TempDir::new().unwrap();
         let manager = ModelManager::new(temp.path().to_path_buf());
         let artifacts = manager
-            .check_models_cached("pp-ocrv5", "eslav", "server", false)
+            .check_models_cached("pp-ocrv5", "eslav", "server", false, true)
             .unwrap();
         assert!(artifacts.iter().any(|(label, _)| label.contains("eslav")));
     }
@@ -1554,12 +1613,12 @@ mod check_cached_tests {
         let manager = ModelManager::new(temp.path().to_path_buf());
         assert!(
             manager
-                .check_models_cached("pp-ocrv5", "english", "huge", false)
+                .check_models_cached("pp-ocrv5", "english", "huge", false, true)
                 .is_err()
         );
         assert!(
             manager
-                .check_models_cached("pp-ocrv5", "klingon", "server", false)
+                .check_models_cached("pp-ocrv5", "klingon", "server", false, true)
                 .is_err()
         );
     }

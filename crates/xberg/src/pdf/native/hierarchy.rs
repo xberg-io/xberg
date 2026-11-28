@@ -1412,18 +1412,31 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     {
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
+        // Each page runs under the caller's subscriber and span, which rayon workers do not
+        // inherit; the page span below is then a child of the caller's stage span. ~keep
+        let context = crate::core::worker_context::WorkerContext::capture();
         let pages: Vec<Result<T>> = (0..count)
             .into_par_iter()
             .map(|page| {
-                let _memo = memo.enter();
-                read(page)
+                context.run(|| {
+                    let _memo = memo.enter();
+                    let _span = tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::page_read", page_index = page)
+                        .entered();
+                    read(page)
+                })
             })
             .collect();
         pages.into_iter().collect()
     }
     #[cfg(target_arch = "wasm32")]
     {
-        (0..count).map(read).collect()
+        (0..count)
+            .map(|page| {
+                let _span =
+                    tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::page_read", page_index = page).entered();
+                read(page)
+            })
+            .collect()
     }
 }
 
@@ -1433,6 +1446,7 @@ type PageHeadingRoles = Vec<HashMap<u32, Option<u8>>>;
 /// Each page's MCID heading roles from a reliable structure tree, or `None` when the document
 /// has no structure tree its headings can be read from.
 pub(super) fn structure_tree_page_roles(doc: &NativeDocument) -> Result<Option<PageHeadingRoles>> {
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_tree_roles").entered();
     let Some(all_page_content) = reliable_heading_content(doc) else {
         return Ok(None);
     };
@@ -3189,5 +3203,53 @@ mod tests {
                 "{mark_info} {heading}: must fall back to font-size clustering"
             );
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_pages_opens_each_page_span_under_the_callers_span() {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        type Recorded = Vec<(String, Option<u64>)>;
+
+        #[derive(Clone, Default)]
+        struct PageSpans(Arc<Mutex<Recorded>>);
+
+        impl<S> tracing_subscriber::Layer<S> for PageSpans
+        where
+            S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+        {
+            fn on_new_span(
+                &self,
+                attrs: &tracing::span::Attributes<'_>,
+                id: &tracing::span::Id,
+                ctx: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                let parent = ctx.span(id).and_then(|span| span.parent()).map(|p| p.id().into_u64());
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((attrs.metadata().name().to_string(), parent));
+            }
+        }
+
+        let capture = PageSpans::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+        let stage = tracing::debug_span!("stage");
+        let stage_id = stage.id().expect("the stage span is enabled").into_u64();
+        let pages = {
+            let _entered = stage.enter();
+            super::read_pages(4, Ok).unwrap()
+        };
+
+        assert_eq!(pages, vec![0, 1, 2, 3]);
+        let recorded = capture.0.lock().unwrap();
+        let page_spans: Vec<_> = recorded
+            .iter()
+            .filter(|(name, _)| name == "xberg::pdf::page_read")
+            .collect();
+        assert_eq!(page_spans.len(), 4);
+        assert!(page_spans.iter().all(|(_, parent)| *parent == Some(stage_id)));
     }
 }

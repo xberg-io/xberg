@@ -22,6 +22,7 @@ use std::mem::size_of;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 
 mod definition_grid;
+mod leading_titles;
 mod open_columns;
 pub(crate) mod repeated_schema_header;
 pub(crate) mod scripts;
@@ -248,10 +249,16 @@ pub(crate) fn extract_ruled_tables(
 ) -> Result<RuledTableExtraction> {
     use xberg_native_pdf::structure::spatial_table_detector::TableDetectionConfig;
 
+    let span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::ruled_tables",
+        page_count = tracing::field::Empty,
+        tables = tracing::field::Empty
+    );
+    let _entered = span.enter();
     let page_count = doc
         .doc
         .page_count()
         .map_err(|e| PdfError::MetadataExtractionFailed(format!("xberg_native_pdf: failed to get page count: {e}")))?;
+    span.record("page_count", page_count);
     let strict_config = TableDetectionConfig::strict();
     let bordered_config = bordered_table_config();
 
@@ -261,6 +268,9 @@ pub(crate) fn extract_ruled_tables(
     let mut recovered_only = HashMap::new();
     let mut bordered_warnings = Vec::new();
     for page_idx in 0..page_count {
+        let _page_span =
+            tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::ruled_tables_page", page_index = page_idx)
+                .entered();
         let page_number = (page_idx + 1) as u32;
         let extracted = doc
             .doc
@@ -337,6 +347,7 @@ pub(crate) fn extract_ruled_tables(
     }
 
     append_bordered_tables(&mut strict, bordered);
+    span.record("tables", strict.len());
     strict_warnings.extend(bordered_warnings);
     Ok(RuledTableExtraction {
         tables: strict,
@@ -942,6 +953,9 @@ pub(crate) fn extract_tables_heuristic(
     artifacts: crate::pdf::native::hierarchy::ArtifactRetention,
     page_paths: &mut TablePagePaths,
 ) -> Result<HeuristicTableExtraction> {
+    let _span =
+        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::heuristic_tables", skipped_pages = skip_pages.len())
+            .entered();
     let (per_page_segments, used_structure_tree) =
         crate::pdf::native::hierarchy::extract_all_segments_for_tables(doc, artifacts, |page_idx| {
             skip_pages.contains(&((page_idx + 1) as u32))
@@ -1076,6 +1090,38 @@ pub(crate) fn extract_tables_heuristic(
     })
 }
 
+/// The regions with each leading title line taken out of its table, or `None` when no region
+/// has one.
+fn without_title_lines(
+    regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
+    page_height: f32,
+    region_rules: &[usize],
+    source_frame: bool,
+) -> Option<Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>> {
+    // Without a source frame no rule is attributed to a region, so a ruled region cannot be told apart.
+    if !source_frame {
+        return None;
+    }
+    let stripped: Vec<Option<Vec<crate::pdf::table_reconstruct::HocrWord>>> = regions
+        .iter()
+        .enumerate()
+        .map(|(index, region)| {
+            let ruled = region_rules.get(index).is_some_and(|rules| *rules > 0);
+            leading_titles::without_leading_titles(region, page_height, ruled)
+        })
+        .collect();
+    if stripped.iter().all(Option::is_none) {
+        return None;
+    }
+    Some(
+        stripped
+            .into_iter()
+            .zip(regions)
+            .map(|(stripped, region)| stripped.unwrap_or_else(|| region.clone()))
+            .collect(),
+    )
+}
+
 /// A reconstructed table, its grid, and whether the definition-grid path produced it.
 type RegionTable = (Table, Option<crate::types::TableGrid>, bool);
 
@@ -1093,6 +1139,19 @@ fn reconstruct_page_region_tables(
     region_rules: &[usize],
     column_rules: &source_columns::PageRules<'_>,
 ) -> (Vec<RegionTable>, Vec<bool>) {
+    let trimmed: Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>;
+    let regions = match without_title_lines(
+        regions,
+        page_height,
+        region_rules,
+        column_rules.attributes_source_rules(),
+    ) {
+        Some(titled_out) => {
+            trimmed = titled_out;
+            &trimmed[..]
+        }
+        None => regions,
+    };
     let ruling_paths = column_rules.paths();
     let mut tables = Vec::new();
     let mut definition_tables = Vec::new();

@@ -16,7 +16,7 @@ The probabilities for $M = Q = 32$ have been calculated and inserted into the te
 
 ## 2.6.1 Test Purpose
 
-$N = 97$ *F*~*M*~ = 23, *F*~*M-1*~ = 60, N – F~M~ – *F*~*M-1*~= 14
+$N = 97$ *F*<sub>*M*</sub> = 23, *F*<sub>*M-1*</sub> = 60, N – F<sub>M</sub> – *F*<sub>*M-1*</sub>= 14
 
 *2*
 

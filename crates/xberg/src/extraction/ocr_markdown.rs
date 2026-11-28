@@ -762,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn many_unterminated_closing_tags_are_not_tags_and_cost_one_short_scan_each() {
+    fn many_unterminated_closing_tags_are_not_tags() {
         let text = format!("<table>{}", "</table\n".repeat(50_000));
         assert!(table_spans(&text).is_empty());
     }
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn an_apostrophe_in_prose_does_not_open_a_quote() {
-        let text = "<p it's> not a quote\n<table><tr><td>x</td></tr></table>";
+        let text = "<p it's> a\n<table><tr><td>it's > 3</td></tr></table>";
         let spans = table_spans(text);
         let start = text.find("<table>").unwrap();
         assert_eq!(spans.get(&start), Some(&text.len()));
