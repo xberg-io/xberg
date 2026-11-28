@@ -46,7 +46,7 @@ inline = 0
 for workflow in (root / ".github/workflows").glob("*.y*ml"):
     text = workflow.read_text()
     env = re.findall(r"(?m)^\s+ORT_VERSION:[ \t]*([^\n]+)$", text)
-    uses = rf"(?m)^\s*(?:- )?uses: \./{re.escape(action_path)}[ \t]*$"
+    uses = rf"(?m)^\s*(?:- )?uses: \./(?:\.ort-tools/)?{re.escape(action_path)}[ \t]*$"
     remaining = len(re.findall(uses, text))
     for step in re.split(r"(?m)^      - ", text):
         if not re.search(uses, step):

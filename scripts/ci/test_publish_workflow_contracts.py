@@ -1378,6 +1378,85 @@ def test_python_manylinux_arm64_requires_thin_lto_in_container() -> None:
             assert "ARM64 manylinux build requires CARGO_PROFILE_RELEASE_LTO=thin" in result.stderr
 
 
+ORT_TOOLS = ".ort-tools"
+ORT_ACTION = ".github/actions/setup-onnx-runtime"
+ORT_SCRIPTS = "scripts/ci/actions/setup-onnx-runtime"
+
+
+def assert_ort_tools_checkout(steps: list[dict], job: str) -> None:
+    checkouts = [index for index, step in enumerate(steps) if step.get("uses") == "actions/checkout@v7"]
+    tools = [index for index in checkouts if (steps[index].get("with") or {}).get("path") == ORT_TOOLS]
+    assert len(tools) == 1, (job, "one workflow-revision ONNX Runtime checkout before the setup")
+    step = steps[tools[0]]
+    assert "if" not in step, job
+    assert step["with"]["ref"] == "${{ github.workflow_sha }}", job
+    assert step["with"]["persist-credentials"] is False, job
+    assert step["with"]["sparse-checkout-cone-mode"] is False, job
+    assert step["with"]["sparse-checkout"].split() == [f"{ORT_ACTION}/", f"{ORT_SCRIPTS}/"], job
+    sources = [index for index in checkouts if "path" not in (steps[index].get("with") or {})]
+    assert sources and max(sources) < tools[0], (job, "a later source checkout would clean the tools away")
+
+
+def test_publish_runs_onnx_runtime_setup_from_the_workflow_revision() -> None:
+    # A retried older tag checks out source whose action, stager and pins can predate the
+    # runtime version this workflow selects. ~keep
+    text = WORKFLOW.read_text()
+    assert f"uses: ./{ORT_ACTION}" not in text
+    sites = {}
+    for name, job in yaml.safe_load(text)["jobs"].items():
+        steps = job.get("steps", [])
+        calls = [index for index, step in enumerate(steps) if ORT_ACTION in str(step.get("uses", ""))]
+        if not calls:
+            continue
+        for index in calls:
+            assert steps[index]["uses"] == f"./{ORT_TOOLS}/{ORT_ACTION}", (name, steps[index].get("name"))
+        assert_ort_tools_checkout(steps[: calls[0]], name)
+        sites[name] = len(calls)
+    assert sites == {
+        "python-wheels": 1,
+        "node-bindings": 1,
+        "php-extension": 2,
+        "cli-binaries": 2,
+        "go-ffi-libraries": 1,
+        "c-ffi-libraries": 1,
+        "java-natives": 1,
+        "csharp-natives": 1,
+        "elixir-natives": 1,
+        "dart-server-natives": 1,
+    }, sites
+
+
+def test_onnx_runtime_action_resolves_scripts_beside_itself() -> None:
+    root = WORKFLOW.parents[2]
+    action = yaml.safe_load((root / ORT_ACTION / "action.yml").read_text())
+    runs = {step["name"]: step for step in action["runs"]["steps"] if "run" in step}
+    beside = f"/../../../{ORT_SCRIPTS}/"
+    assert runs["Prepare ONNX Runtime (Linux)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}linux.sh" ')
+    assert runs["Prepare ONNX Runtime (macOS)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}macos.sh" ')
+    assert runs["Prepare ONNX Runtime (Windows)"]["run"].startswith(f'& "$env:GITHUB_ACTION_PATH{beside}windows.ps1" ')
+    assert len(runs) == 3, sorted(runs)
+    with tempfile.TemporaryDirectory() as directory:
+        tools = Path(directory) / "tools"
+        shutil.copytree(root / ORT_ACTION, tools / ORT_ACTION)
+        shutil.copytree(root / ORT_SCRIPTS, tools / ORT_SCRIPTS)
+        workspace = Path(directory) / "workspace"
+        (workspace / "runner").mkdir(parents=True)
+        script = runs["Prepare ONNX Runtime (Linux)"]["run"]
+        for key, value in {"ort-version": "1.32.0", "dest-dir": "out", "arch-id": "riscv64"}.items():
+            script = script.replace("${{ inputs." + key + " }}", value)
+        script = re.sub(r"\$\{\{ inputs\.[a-z-]+ \}\}", "", script)
+        env = {
+            **os.environ,
+            "GITHUB_ACTION_PATH": str(tools / ORT_ACTION),
+            "GITHUB_WORKSPACE": str(workspace),
+            "GITHUB_ENV": str(workspace / "env"),
+            "RUNNER_TEMP": str(workspace / "runner"),
+        }
+        result = run(["bash", "-c", script], workspace, env)
+        assert result.returncode == 1, (result.returncode, result.stderr)
+        assert "Unsupported Linux arch-id: riscv64" in result.stderr, result.stderr
+
+
 def test_python_manylinux_verifies_onnx_runtime_before_extraction() -> None:
     with tempfile.TemporaryDirectory() as directory:
         _check_python_manylinux_onnx_runtime_verification(Path(directory))
@@ -1387,7 +1466,7 @@ def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
     repo_root = WORKFLOW.parents[2]
     source_path = Path("scripts/ci/actions/setup-onnx-runtime")
     # A retried older tag lacks the stager, so publish loads it from the workflow revision. ~keep
-    release_tools_path = Path(".release-tools") / source_path
+    release_tools_path = Path(".ort-tools") / source_path
     project = tmp_path / "staged project"
     assert (repo_root / source_path / "stage-runtime.sh").is_file()
     for integrity_path in (source_path, release_tools_path):
@@ -1418,16 +1497,7 @@ def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
         steps = workflow["steps"]
         [step] = [step for step in steps if step.get("uses") == "xberg-io/actions/build-python-wheels@v1"]
         if integrity_path == release_tools_path:
-            [tools] = [
-                tools
-                for tools in steps[: steps.index(step)]
-                if tools.get("uses") == "actions/checkout@v7" and tools.get("with", {}).get("path") == ".release-tools"
-            ]
-            assert tools["with"]["ref"] == "${{ github.workflow_sha }}", filename
-            assert tools.get("if") in (None, "runner.os == 'Linux'"), filename
-            sparse = tools["with"]["sparse-checkout"].split()
-            for name in ("stage-runtime.sh", "verify-archive.sh", "checksums.sha256"):
-                assert str(source_path / name) in sparse, (filename, name)
+            assert_ort_tools_checkout(steps[: steps.index(step)], job_name)
         hook = step["with"]["cibw-before-build-linux"]
         assert hook.startswith("set -euo pipefail\n"), filename
         prefix, boundary, stage = hook.partition("\nort_version=")
@@ -1752,7 +1822,8 @@ def test_macos_onnx_action_forwards_rpath_option_only_to_macos() -> None:
     )
     assert len(macos) == 1, "one actual macOS action run step must be examined"
     arguments = re.findall(r'"(\$\{\{ inputs\.[a-z-]+ \}\})"', macos[0])
-    assert macos[0].startswith("scripts/ci/actions/setup-onnx-runtime/macos.sh ")
+    script = '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/macos.sh"'
+    assert macos[0].startswith(f"'{script} ")
     expected_arguments = [
         "${{ inputs.ort-version }}",
         "${{ inputs.dest-dir }}",
@@ -1761,12 +1832,7 @@ def test_macos_onnx_action_forwards_rpath_option_only_to_macos() -> None:
         "${{ inputs.add-macos-rpath }}",
     ]
     assert arguments == expected_arguments
-    assert macos[0] == " ".join(
-        [
-            "scripts/ci/actions/setup-onnx-runtime/macos.sh",
-            *(f'"{argument}"' for argument in expected_arguments),
-        ]
-    )
+    assert macos[0] == "'" + " ".join([script, *(f'"{argument}"' for argument in expected_arguments)]) + "'"
     assert len(re.findall(r"(?m)^      run: .*inputs\.add-macos-rpath", action)) == 1
 
 
@@ -1774,7 +1840,7 @@ def test_csharp_native_build_leaves_rpath_to_generated_ffi_package() -> None:
     csharp = job_block(WORKFLOW.read_text(), "csharp-natives")
     setup = re.findall(
         r"(?m)^      - name: Setup ONNX Runtime\n"
-        r"        uses: \./\.github/actions/setup-onnx-runtime\n"
+        r"        uses: \./\.ort-tools/\.github/actions/setup-onnx-runtime\n"
         r"        with:\n((?:^          [^\n]*\n)+)",
         csharp,
     )
@@ -2171,7 +2237,7 @@ def test_unix_cli_loads_a_shipped_onnx_runtime_instead_of_linking_it() -> None:
     steps = block["steps"]
     names = [step.get("name") for step in steps]
     [setup] = [step for step in steps if step.get("name") == "Setup ONNX Runtime (ort-dynamic CLI)"]
-    assert setup["uses"] == "./.github/actions/setup-onnx-runtime"
+    assert setup["uses"] == "./.ort-tools/.github/actions/setup-onnx-runtime"
     assert setup["if"] == "runner.os != 'Windows'"
     assert setup["with"]["verify-linux-archive"] == "true", "the shipped runtime must be digest-verified on Linux"
     build = next(

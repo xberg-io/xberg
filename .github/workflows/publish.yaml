@@ -706,6 +706,19 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       # pyke's default download strategy links a Windows ORT build that always
       # imports DirectML.dll (ort-sys's static_link_prerequisites is
       # unconditional on windows targets), which this repo never ships and
@@ -717,25 +730,10 @@ jobs:
       # runs, so the DirectML import is never introduced in the first place.
       - name: Setup ONNX Runtime (Windows)
         if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-py
-
-      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
-      # stager and pins: the release checkout can predate them. ~keep
-      - name: Checkout ONNX Runtime staging tools
-        if: runner.os == 'Linux'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh
-            scripts/ci/actions/setup-onnx-runtime/verify-archive.sh
-            scripts/ci/actions/setup-onnx-runtime/checksums.sha256
 
       - name: Build wheels
         uses: xberg-io/actions/build-python-wheels@v1
@@ -771,7 +769,7 @@ jobs:
             # Link Microsoft's glibc-clean ONNX Runtime, not the pyke prebuilt; auditwheel bundles it (#1284).
             ort_version=1.32.0
             case "$(uname -m)" in aarch64 | arm64) ort_rid=linux-arm64 ;; *) ort_rid=linux-x64 ;; esac
-            ort_integrity="{project}/.release-tools/scripts/ci/actions/setup-onnx-runtime"
+            ort_integrity="{project}/.ort-tools/scripts/ci/actions/setup-onnx-runtime"
             ort_tmp=$(mktemp -d)
             trap 'rm -rf -- "$ort_tmp"' EXIT
             RUNNER_TEMP="$ort_tmp" bash "$ort_integrity/stage-runtime.sh" "$ort_version" "$ort_rid" /opt/msort "$ort_integrity/checksums.sha256"
@@ -1102,8 +1100,21 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
 
@@ -1835,12 +1846,25 @@ jobs:
         shell: bash
         run: echo "LZMA_API_STATIC=1" >> "$GITHUB_ENV"
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       # See the equivalent step on python-wheels for the DirectML root cause
       # (xberg-io/xberg#1456). This leg had no ORT setup step at all on
       # Windows, so it defaulted to the pyke download strategy every time.
       - name: Setup ONNX Runtime (Windows)
         if: contains(matrix.platform.target, 'windows')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-php
@@ -1852,7 +1876,7 @@ jobs:
       # beside xberg.so below. ~keep
       - name: Setup ONNX Runtime (Linux)
         if: contains(matrix.platform.target, '-linux-gnu')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-php
@@ -2155,9 +2179,22 @@ jobs:
             echo "PKG_CONFIG_PATH=/tmp/xberg-heif/lib/pkgconfig"
           } >>"$GITHUB_ENV"
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
         if: contains(matrix.target, 'windows')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
 
@@ -2245,7 +2282,7 @@ jobs:
       # last self-contained release. ~keep
       - name: Setup ONNX Runtime (ort-dynamic CLI)
         if: runner.os != 'Windows'
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: ${{ matrix.target == 'x86_64-apple-darwin' && '1.23.2' || '1.32.0' }}
           arch-id: ${{ startsWith(matrix.target, 'x86_64-') && 'x64' || 'arm64' }}
@@ -2800,9 +2837,22 @@ jobs:
         if: ${{ !matrix.musl }}
         uses: ./.github/actions/install-system-deps
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
         if: contains(matrix.target, 'windows') || contains(matrix.target, '-linux-gnu')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
@@ -2884,9 +2934,22 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
         if: contains(matrix.target, 'windows') || contains(matrix.target, '-linux-gnu')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
@@ -3043,9 +3106,22 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
         if: contains(matrix.target, 'windows') || contains(matrix.target, '-linux-gnu')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
@@ -3231,8 +3307,21 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           add-macos-rpath: "false"
@@ -3453,6 +3542,19 @@ jobs:
             echo "PKG_CONFIG_PATH=$XBERG_HEIF_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           } >> "$GITHUB_ENV"
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       # Windows falls through to pyke's default download strategy, which
       # always imports DirectML.dll on Windows (xberg-io/xberg#1456), so
       # force ORT_STRATEGY=system so that import is never introduced. The
@@ -3460,7 +3562,7 @@ jobs:
       # which sets up ONNX Runtime inside its own Docker build instead.
       - name: Setup ONNX Runtime
         if: contains(matrix.target, 'windows')
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
@@ -3847,8 +3949,21 @@ jobs:
           target: ${{ matrix.target }}
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
       - name: Setup ONNX Runtime
-        uses: ./.github/actions/setup-onnx-runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
       - name: Setup Zig for glibc 2.28 floor

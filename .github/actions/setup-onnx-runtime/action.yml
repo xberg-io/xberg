@@ -39,17 +39,19 @@ runs:
           onnx-v5-${{ runner.os }}-${{ inputs.arch-id != '' && inputs.arch-id || runner.arch }}-
           onnx-v5-${{ runner.os }}-
 
+    # Scripts and pins resolve beside this action, never from the workspace, so a caller that
+    # runs it from a workflow-revision checkout stages with that revision's pins. ~keep
     - name: Prepare ONNX Runtime (Linux)
       if: runner.os == 'Linux'
       shell: bash
-      run: scripts/ci/actions/setup-onnx-runtime/linux.sh "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.verify-linux-archive }}"
+      run: '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/linux.sh" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.verify-linux-archive }}"'
 
     - name: Prepare ONNX Runtime (macOS)
       if: runner.os == 'macOS'
       shell: bash
-      run: scripts/ci/actions/setup-onnx-runtime/macos.sh "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.add-macos-rpath }}"
+      run: '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/macos.sh" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.add-macos-rpath }}"'
 
     - name: Prepare ONNX Runtime (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
-      run: scripts/ci/actions/setup-onnx-runtime/windows.ps1 "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}"
+      run: '& "$env:GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/windows.ps1" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}"'
