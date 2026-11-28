@@ -441,8 +441,10 @@ pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
 
 /// What the outer key sees of the orientation model in `directory`: its content digest through
 /// the per-file memo ([`content_sha256`](crate::ocr::tessdata_download::content_sha256)), so on
-/// Unix a file already read costs a `stat`. Observed like [`osd_revision`], but under its own key,
-/// since the engine reads the file through a different digest.
+/// Unix a file already read costs a `stat`. Observed like [`osd_revision`], but under its own key
+/// (`OsdIdentity`); the engine calls it too, beside its own reading, so a swap between the key and
+/// the engine meets here. A file the memo cannot answer for (cold, under a run that may not read)
+/// is an error that also invalidates the operation, which such a run discards.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn osd_identity(directory: &Path) -> crate::Result<blake3::Hash> {
     let result = read_osd_revision(directory, |path| {

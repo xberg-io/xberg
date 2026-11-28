@@ -606,7 +606,8 @@ fn warn_blocked_once(path: &Path, model: TessdataModel, error: &std::io::Error) 
 
 /// Stamp and SHA-256 of the files [`memoized_sha256`] has read.
 #[cfg(unix)]
-type SeenDigest = (FileStamp, String);
+/// Stamp, SHA-256 and the insertion number that orders eviction.
+type SeenDigest = (FileStamp, String, u64);
 #[cfg(unix)]
 const MAX_MEMOIZED_DIGESTS: usize = 4096;
 
@@ -616,7 +617,9 @@ const MAX_MEMOIZED_DIGESTS: usize = 4096;
 #[cfg(unix)]
 fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
     let mut seen = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
-    remember_within(&mut seen, MAX_MEMOIZED_DIGESTS, path, (state, digest));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let order = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    remember_within(&mut seen, MAX_MEMOIZED_DIGESTS, path, (state, digest, order));
 }
 
 /// [`remember_digest`] into `seen`, which holds at most `capacity` entries.
@@ -624,9 +627,12 @@ fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
 fn remember_within(seen: &mut HashMap<PathBuf, SeenDigest>, capacity: usize, path: PathBuf, entry: SeenDigest) {
     if seen.len() >= capacity
         && !seen.contains_key(&path)
-        && let Some(evicted) = seen.keys().next().cloned()
+        && let Some(oldest) = seen
+            .iter()
+            .min_by_key(|(_, entry)| entry.2)
+            .map(|(path, _)| path.clone())
     {
-        seen.remove(&evicted);
+        seen.remove(&oldest);
     }
     seen.insert(path, entry);
 }
@@ -701,7 +707,7 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     }
     let state = FileStamp::of(&metadata)?;
     #[cfg(unix)]
-    if let Some((seen, digest)) = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner).get(path)
+    if let Some((seen, digest, _)) = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner).get(path)
         && *seen == state
     {
         return Some(digest.clone());
@@ -1788,17 +1794,22 @@ mod tests {
                 &mut seen,
                 4,
                 directory.path().join(format!("{index}.traineddata")),
-                (stamp, "digest".into()),
+                (stamp, "digest".into(), index),
             );
             assert!(seen.len() <= 4);
         }
-        assert!(
-            seen.contains_key(&directory.path().join("9.traineddata")),
-            "the newest entry is kept"
-        );
+        for index in 0..6 {
+            assert!(!seen.contains_key(&directory.path().join(format!("{index}.traineddata"))));
+        }
+        for index in 6..10 {
+            assert!(
+                seen.contains_key(&directory.path().join(format!("{index}.traineddata"))),
+                "the newest entries are kept"
+            );
+        }
 
         let kept: Vec<_> = seen.keys().cloned().collect();
-        super::remember_within(&mut seen, 4, kept[0].clone(), (stamp, "newer digest".into()));
+        super::remember_within(&mut seen, 4, kept[0].clone(), (stamp, "newer digest".into(), 99));
         assert_eq!(seen.len(), 4, "re-inserting a known path evicts nothing");
         assert!(kept.iter().all(|path| seen.contains_key(path)));
     }

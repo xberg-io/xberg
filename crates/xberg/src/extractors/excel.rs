@@ -116,15 +116,16 @@ fn validate_workbook_budget(workbook: &crate::types::ExcelWorkbook, budget: &mut
 /// (OpenDocument, different embedding convention) are excluded.
 #[cfg(feature = "office")]
 pub(crate) fn is_ooxml_zip_mime(mime_type: &str) -> bool {
-    matches!(
-        mime_type,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-excel.sheet.macroEnabled.12"
-            | "application/vnd.ms-excel.addin.macroEnabled.12"
-            | "application/vnd.ms-excel.template.macroEnabled.12"
-            | "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
-            | "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
-    )
+    [
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-excel.sheet.macroEnabled.12",
+        "application/vnd.ms-excel.addin.macroEnabled.12",
+        "application/vnd.ms-excel.template.macroEnabled.12",
+        "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+    ]
+    .iter()
+    .any(|known| known.eq_ignore_ascii_case(mime_type))
 }
 
 /// Excel spreadsheet extractor using calamine.

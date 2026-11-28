@@ -256,6 +256,8 @@ impl ModelSet {
         if implicit_osd {
             let revision = crate::core::extractor::cacheability::osd_revision_with(root, hash_model_file)
                 .map_err(|error| engine_error("fingerprint implicit OSD model", error))?;
+            crate::core::extractor::cacheability::osd_identity(root)
+                .map_err(|error| engine_error("identify implicit OSD model", error))?;
             hash.update(revision.as_bytes());
         }
         Ok(hash.finalize())

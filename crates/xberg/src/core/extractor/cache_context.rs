@@ -123,8 +123,10 @@ async fn fingerprint_with_reader(
     let has_paddle_fallback = paddle_fallback_requested(dependencies);
     let has_tessdata = dependencies.iter().any(|dependency| !dependency.tessdata.is_empty());
     // ~keep Once the pack digests and the vertical model's revision are memoized, the tessdata and
-    // script-retry contexts are stat calls and skip the blocking-pool hop. Orientation and Paddle
-    // models are always read, and off Unix so is every pack (no memo is kept), so it is not tried.
+    // script-retry contexts are stat calls and skip the blocking-pool hop. A request with an
+    // orientation or Paddle model keeps the blocking pool (the orientation model is memoized too,
+    // but its fingerprint is not tried inline), and off Unix every pack is read, since no memo is
+    // kept.
     if cfg!(unix)
         && (has_tessdata || has_script_retry)
         && !(has_orientation_models || has_paddle_fallback)
@@ -573,7 +575,7 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
         }
     }
     #[cfg(all(feature = "office", any(feature = "excel", feature = "excel-wasm")))]
-    return crate::extractors::excel::is_ooxml_zip_mime(&mime.to_ascii_lowercase());
+    return crate::extractors::excel::is_ooxml_zip_mime(mime);
     #[cfg(not(all(feature = "office", any(feature = "excel", feature = "excel-wasm"))))]
     false
 }
@@ -1132,7 +1134,7 @@ mod tests {
         let archives = cfg!(feature = "archives");
         let email = cfg!(feature = "email");
         let office = cfg!(feature = "office");
-        let excel = cfg!(any(feature = "excel", feature = "excel-wasm"));
+        let excel = cfg!(all(feature = "office", any(feature = "excel", feature = "excel-wasm")));
         let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         for (mime, registered) in [
             ("application/zip", archives),
@@ -1158,6 +1160,10 @@ mod tests {
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 excel,
             ),
+            ("application/vnd.ms-excel.sheet.macroEnabled.12", excel),
+            ("application/vnd.ms-excel.sheet.macroenabled.12", excel),
+            ("application/vnd.ms-excel", false),
+            ("application/vnd.oasis.opendocument.spreadsheet", false),
         ] {
             assert_eq!(selected(&default, mime), usize::from(registered), "{mime}");
         }
@@ -1214,7 +1220,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn containers_keyed_before_their_primary_pack_exists_stay_cacheable_and_follow_it() {
+    async fn a_missing_primary_pack_keeps_the_request_cacheable_and_the_key_follows_it() {
         use crate::core::extractor::cacheability;
 
         let models = tempfile::tempdir().unwrap();

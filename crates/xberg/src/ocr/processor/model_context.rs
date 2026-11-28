@@ -376,7 +376,12 @@ impl ModelContext {
     pub(super) fn for_path(directory: String, psm: u8) -> Result<Self, OcrError> {
         // Match pinned Tesseract's PSM_OSD_ENABLED: these modes load and retain osd.traineddata. ~keep
         let osd_revision = if matches!(psm, 0 | 1 | 12) {
-            Some(osd_revision_with(std::path::Path::new(&directory), hash_model_file)?)
+            let revision = osd_revision_with(std::path::Path::new(&directory), hash_model_file)?;
+            // ~keep The outer key identified this file through the memo; observing it the same way
+            // here is what meets a swap and restore between the key and the engine.
+            crate::core::extractor::cacheability::osd_identity(std::path::Path::new(&directory))
+                .map_err(|error| OcrError::ProcessingFailed(format!("identify the OSD model: {error}")))?;
+            Some(revision)
         } else {
             None
         };
@@ -912,6 +917,42 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "a read from the keyed directory, or of languages the key did not bind, still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn osd_model_swapped_after_the_key_and_restored_before_ocr_cannot_publish() {
+        use crate::core::extractor::cacheability;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().to_str().unwrap().to_owned();
+        let osd = root.path().join("osd.traineddata");
+        std::fs::write(&osd, b"orientation model A").unwrap();
+
+        cacheability::scope(async {
+            cacheability::osd_identity(root.path()).unwrap();
+            assert!(cacheability::can_publish_outer_result());
+            // ~keep A different length: two writes in one clock tick can share a modification time.
+            std::fs::write(&osd, b"orientation model B, read meanwhile").unwrap();
+            ModelContext::for_path(directory.clone(), 1).unwrap();
+            std::fs::write(&osd, b"orientation model A").unwrap();
+            cacheability::osd_identity(root.path()).unwrap();
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read with model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            cacheability::osd_identity(root.path()).unwrap();
+            ModelContext::for_path(directory.clone(), 1).unwrap();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "an unchanged model still publishes"
             );
         })
         .await;
