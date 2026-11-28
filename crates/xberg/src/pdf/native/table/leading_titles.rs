@@ -302,13 +302,20 @@ mod tests {
 
     #[test]
     fn the_cells_of_a_compact_header_are_not_a_title_line() {
-        let mut words = log_table();
-        words.retain(|word| word.top >= 150);
-        // `Year Revenue Cost`: three header cells 15 pt apart (125% of a word height), under the
-        // run limit of 24 pt so they form one run, centred over the table.
-        words.push(word("Year", 120, 120, 30));
-        words.push(word("Revenue", 165, 120, 50));
-        words.push(word("Cost", 230, 120, 30));
+        // `Year Revenue Cost` is the table's own header: three cells 15 pt apart (125% of a word
+        // height, under the 24 pt run limit, so one run), centred over the numeric rows 32 pt
+        // below it. Only the spacing of its words tells it from a title.
+        let mut words = vec![
+            word("Year", 111, 158, 30),
+            word("Revenue", 156, 158, 50),
+            word("Cost", 221, 158, 30),
+        ];
+        for index in 0..4_u32 {
+            let top = 190 + 19 * index;
+            words.push(word("2021", 111, top, 30));
+            words.push(word("1,204", 160, top, 40));
+            words.push(word("986", 225, top, 20));
+        }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
     }
 }
