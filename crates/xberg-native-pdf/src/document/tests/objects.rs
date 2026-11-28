@@ -176,6 +176,60 @@ fn warm_object_reads_keep_depth_and_cycle_guards() {
     assert!(document.load_object_for_read(reference).is_ok());
 }
 
+fn resolving_state() -> (usize, u32) {
+    (
+        RESOLVING_STACK.with(|stack| stack.borrow().len()),
+        RECURSION_DEPTH.with(|depth| *depth.borrow()),
+    )
+}
+
+#[test]
+fn a_panic_while_resolving_leaves_no_entry_for_the_next_document() {
+    use super::super::objects::{RESOLVE_FAULT, ResolveFault};
+
+    let reference = ObjectRef::new(1, 0);
+    let first = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
+    first.object_cache.lock_or_recover().clear();
+    let before = resolving_state();
+
+    RESOLVE_FAULT.with(|fault| fault.set(Some((reference, ResolveFault::Panic))));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| first.load_object(reference)));
+    assert!(outcome.is_err(), "the injected fault must panic inside load_object");
+    assert_eq!(
+        resolving_state(),
+        before,
+        "the unwound resolution must not stay on the stack"
+    );
+
+    let second = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
+    second.object_cache.lock_or_recover().clear();
+    let catalog = second
+        .load_object(reference)
+        .expect("the same object id in a new document must resolve");
+    assert_eq!(
+        catalog.as_dict().unwrap().get("Type").unwrap().as_name(),
+        Some("Catalog")
+    );
+}
+
+#[test]
+fn an_error_while_resolving_restores_the_depth_and_stack() {
+    use super::super::objects::{RESOLVE_FAULT, ResolveFault};
+
+    let reference = ObjectRef::new(1, 0);
+    let document = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
+    document.object_cache.lock_or_recover().clear();
+    let before = resolving_state();
+
+    RESOLVE_FAULT.with(|fault| fault.set(Some((reference, ResolveFault::Fail))));
+    let result = document.load_object(reference);
+    assert!(matches!(result, Err(Error::ObjectNotFound(1, 0))), "got {result:?}");
+    assert_eq!(resolving_state(), before);
+
+    assert!(document.load_object(reference).is_ok());
+    assert_eq!(resolving_state(), before);
+}
+
 #[test]
 fn load_fonts_borrows_cached_resources_and_font_dictionaries() {
     let document = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
