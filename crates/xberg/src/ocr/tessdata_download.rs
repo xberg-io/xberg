@@ -1474,6 +1474,17 @@ mod tests {
         let outcome = pins.set_aside_unverified("eng", TessdataModel::Best, directory.path());
         assert_eq!(outcome.unwrap(), SetAside::Blocked);
         assert_eq!(std::fs::read(&pack).unwrap(), b"fast");
+        let left: Vec<_> = directory
+            .path()
+            .read_dir()
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(
+            left,
+            [pack],
+            "the reserved set-aside name is removed when the move fails"
+        );
     }
 
     #[test]
