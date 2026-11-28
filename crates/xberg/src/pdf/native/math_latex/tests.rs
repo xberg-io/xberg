@@ -600,5 +600,5 @@ fn should_not_trust_a_radical_beside_a_base_less_script_or_a_stray_degree() {
     assert!(!radical_tex_is_sound("(x)^{{}_{1}}\\sqrt{x}"));
     assert!(!radical_tex_is_sound("\\frac{7x}{3^{3}}\\sqrt{(x-1)^{4}}"));
     assert!(!radical_tex_is_sound("a^{3}\\sqrt{x}"));
+    assert!(radical_tex_is_sound("\u{3b1}\u{3b2}\\sqrt{x}"));
 }
-

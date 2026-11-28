@@ -821,6 +821,9 @@ fn radical_tex_is_sound(tex: &str) -> bool {
         let before = &tex[..at];
         (0..=2).any(|closers| {
             let split = before.len().saturating_sub(closers);
+            if !before.is_char_boundary(split) {
+                return false;
+            }
             let (head, tail) = before.split_at(split);
             tail.bytes().all(|b| b == b'}')
                 && head.len() >= 4
