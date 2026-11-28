@@ -163,10 +163,48 @@ async fn non_osd_and_other_backend_stages_keep_the_original_empty_context() {
         "every Tesseract stage's models are keyed, whatever its mode"
     );
     dependency.tessdata.clear();
+    // ~keep The stages' script-retry models are keyed apart from OSD.
+    dependency.script_retry.clear();
     let context = fingerprint_with_reader(&[dependency], None, |_, _| {
         panic!("no effective OSD stage may read models")
     })
     .await
     .unwrap();
     assert_eq!(context.as_deref(), Some(""));
+}
+
+#[tokio::test]
+async fn han_retry_models_of_a_tesseract_stage_are_keyed() {
+    let models = tempfile::tempdir().unwrap();
+    let pack = |name: &str| models.path().join(format!("{name}.traineddata"));
+    for name in ["eng", "osd", "chi_sim"] {
+        std::fs::write(pack(name), format!("{name} fixture")).unwrap();
+    }
+    let mut config = configuration(vec![stage("eng", 3)]);
+    config.ocr.as_mut().unwrap().tessdata_path = Some(models.path().into());
+    // ~keep Not `auto`: its Khmer retry bypasses the cache on a host whose tessdata holds `khm`.
+    config.ocr_strategy = crate::core::config::OcrStrategy::ScannedPages { min_confidence: 0.5 };
+    let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert_eq!(
+        dependency
+            .script_retry
+            .iter()
+            .map(|retry| retry.languages.join("+"))
+            .collect::<Vec<_>>(),
+        ["eng"],
+        "the stage may retry its read with the Han models"
+    );
+    let dependencies = [dependency];
+    let context = || fingerprint(&dependencies, None);
+
+    let present = context().await.unwrap().expect("a complete Han retry set is keyed");
+    assert!(present.contains(":script-retry-outer-v3:"), "{present}");
+    assert_eq!(context().await.unwrap().as_deref(), Some(present.as_str()));
+    // ~keep A different length: two writes within one clock tick can share a modification time.
+    std::fs::write(pack("chi_sim"), b"chi_sim fixture, replaced").unwrap();
+    let replaced = context().await.unwrap().expect("a replaced Han pack is keyed");
+    assert_ne!(
+        replaced, present,
+        "a stale extraction must not be served after the Han pack changes"
+    );
 }

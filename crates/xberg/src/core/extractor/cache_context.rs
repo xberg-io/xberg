@@ -10,8 +10,9 @@ pub(crate) struct CacheDependency {
     model: Option<ModelSelection>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     stage_models: Vec<ModelSelection>,
+    /// The script-retry models of the `ocr` section and of each Tesseract pipeline stage.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    script_retry: Option<ModelSelection>,
+    script_retry: Vec<ModelSelection>,
     /// The Tesseract models a request may read when OCR runs. Their resolved directory and the
     /// identity of their files enter the key, so text read with one set of model files is never
     /// served for another.
@@ -116,7 +117,9 @@ async fn fingerprint_with_reader(
     let has_orientation_models = dependencies
         .iter()
         .any(|dependency| dependency.model.is_some() || !dependency.stage_models.is_empty());
-    let has_script_retry = dependencies.iter().any(|dependency| dependency.script_retry.is_some());
+    let has_script_retry = dependencies
+        .iter()
+        .any(|dependency| !dependency.script_retry.is_empty());
     let has_paddle_fallback = paddle_fallback_requested(dependencies);
     let has_tessdata = dependencies.iter().any(|dependency| !dependency.tessdata.is_empty());
     // ~keep Once the pack digests and the vertical model's revision are memoized, the tessdata and
@@ -465,10 +468,7 @@ fn script_retry_cache_context(
 
     let mut checked = std::collections::HashSet::new();
     let mut retry = blake3::Hasher::new();
-    for model in dependencies
-        .iter()
-        .filter_map(|dependency| dependency.script_retry.as_ref())
-    {
+    for model in dependencies.iter().flat_map(|dependency| &dependency.script_retry) {
         check_cancelled(cancel)?;
         if !checked.insert(model) {
             continue;
@@ -595,13 +595,16 @@ fn may_run_ocr(config: &ExtractionConfig, mime: Option<&str>) -> bool {
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl ModelSelection {
-    fn for_script_retry(config: &ExtractionConfig, mime: Option<&str>) -> Option<Self> {
+    /// The script-retry models of the `ocr` section and of each Tesseract pipeline stage, as the
+    /// processor running that read would select them. Past the selection bound the outer cache
+    /// is bypassed ([`script_retry_cache_context`]).
+    fn for_script_retry(config: &ExtractionConfig, mime: Option<&str>) -> Vec<Self> {
         if !config.use_cache || config.effective_disable_ocr() {
-            return None;
+            return Vec::new();
         }
         let mime = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim());
         if mime.is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain")) {
-            return None;
+            return Vec::new();
         }
         #[cfg(feature = "layout-detection")]
         let image = mime.is_some_and(|mime| {
@@ -611,50 +614,103 @@ impl ModelSelection {
         });
         let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
         if !may_run_ocr(config, mime) {
-            return None;
+            return Vec::new();
         }
         let default_ocr = config.ocr_or_default();
         let ocr: &crate::core::config::OcrConfig = &default_ocr;
-        if !ocr.backend.eq_ignore_ascii_case("tesseract") || ocr.pipeline.is_some() {
-            return None;
-        }
 
         // Layout region OCR can request text even when the whole-image OCR format is hOCR or TSV. ~keep
         #[cfg(feature = "layout-detection")]
         let region_ocr = (image || mime.is_none_or(str::is_empty)) && config.layout.is_some();
         #[cfg(not(feature = "layout-detection"))]
         let region_ocr = false;
-        if !region_ocr
-            && ocr.tesseract_config.as_ref().is_some_and(|tesseract| {
-                !crate::ocr::processor::script_retry::supports_retry_format(&tesseract.output_format)
-            })
-        {
-            return None;
-        }
-        let languages = ocr.effective_tesseract_language();
         let children = mime.is_some_and(|mime| extracts_children(config, mime));
-        let mixed_pdf_khmer = (pdf || children || mime.is_none_or(str::is_empty))
-            && cfg!(feature = "pdf")
-            && config.ocr.is_some()
-            && if config.force_ocr {
-                languages.as_slice() == ["eng"]
-            } else {
-                matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
-            };
-        if !mixed_pdf_khmer && !crate::ocr::processor::script_retry::may_retry_language(&languages.join("+")) {
-            return None;
+        let tessdata_model = ocr.effective_tessdata_model();
+        let selection = |backend: &str,
+                         languages: Vec<String>,
+                         directory: Option<&std::path::Path>,
+                         tesseract: Option<&crate::types::TesseractConfig>| {
+            if !backend.eq_ignore_ascii_case("tesseract") {
+                return None;
+            }
+            if !region_ocr
+                && tesseract.is_some_and(|tesseract| {
+                    !crate::ocr::processor::script_retry::supports_retry_format(&tesseract.output_format)
+                })
+            {
+                return None;
+            }
+            let mixed_pdf_khmer = (pdf || children || mime.is_none_or(str::is_empty))
+                && cfg!(feature = "pdf")
+                && config.ocr.is_some()
+                && if config.force_ocr {
+                    languages.as_slice() == ["eng"]
+                } else {
+                    matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
+                };
+            if !mixed_pdf_khmer && !crate::ocr::processor::script_retry::may_retry_language(&languages.join("+")) {
+                return None;
+            }
+            Some(Self {
+                languages,
+                directory: directory.map(std::path::Path::to_path_buf),
+                tessdata_model,
+                mixed_pdf_khmer,
+                vertical_japanese_retry: tesseract
+                    .and_then(|tesseract| tesseract.psm)
+                    .is_none_or(|psm| matches!(psm, 3 | 11)),
+            })
+        };
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
+        let mut selections: Vec<Self> = selection(
+            &ocr.backend,
+            ocr.effective_tesseract_language(),
+            ocr.tessdata_path.as_deref(),
+            ocr.tesseract_config.as_ref(),
+        )
+        .into_iter()
+        .collect();
+        #[cfg(feature = "pdf")]
+        Self::push_stage_retries(&mut selections, ocr, selection);
+        #[cfg(not(feature = "pdf"))]
+        if ocr.pipeline.is_some() {
+            return Vec::new();
         }
-        Some(Self {
-            languages,
-            directory: ocr.tessdata_path.clone(),
-            tessdata_model: ocr.effective_tessdata_model(),
-            mixed_pdf_khmer,
-            vertical_japanese_retry: ocr
-                .tesseract_config
-                .as_ref()
-                .and_then(|tesseract| tesseract.psm)
-                .is_none_or(|psm| matches!(psm, 3 | 11)),
-        })
+        selections
+    }
+
+    /// The script-retry selection of each Tesseract stage of `ocr`'s pipeline: a stage runs the
+    /// same processor, so its first read can load the Han and vertical Japanese retry models of
+    /// its own languages.
+    #[cfg(feature = "pdf")]
+    fn push_stage_retries(
+        selections: &mut Vec<Self>,
+        ocr: &crate::core::config::OcrConfig,
+        selection: impl Fn(
+            &str,
+            Vec<String>,
+            Option<&std::path::Path>,
+            Option<&crate::types::TesseractConfig>,
+        ) -> Option<Self>,
+    ) {
+        let Some(pipeline) = &ocr.pipeline else {
+            return;
+        };
+        for stage in &pipeline.stages {
+            if selections.len() > MAX_MODEL_SELECTIONS {
+                break;
+            }
+            let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
+            if let Some(stage) = selection(
+                inputs.backend(),
+                inputs.languages(),
+                inputs.directory(),
+                inputs.tesseract(),
+            ) && !selections.contains(&stage)
+            {
+                selections.push(stage);
+            }
+        }
     }
 
     /// The Tesseract models the request may read when OCR runs: those of the `ocr` section, or of
@@ -902,7 +958,7 @@ mod tests {
 
     async fn orientation_context(config: &ExtractionConfig) -> Option<String> {
         let mut dependency = CacheDependency::for_config(config, Some("application/pdf"));
-        dependency.script_retry = None;
+        dependency.script_retry.clear();
         dependency.tessdata.clear();
         fingerprint(&[dependency], None).await.unwrap()
     }
@@ -1627,13 +1683,13 @@ mod tests {
             dependency.model.is_none()
                 && dependency
                     .script_retry
-                    .as_ref()
+                    .first()
                     .is_some_and(|retry| retry.vertical_japanese_retry)
                 && !dependency.tessdata.is_empty(),
             "the default request may retry its script, vertical Japanese included, and read the default models"
         );
         // ~keep The host's tessdata may hold no pack at all, which would leave the memo unused.
-        if let Some(retry) = dependency.script_retry.as_mut() {
+        for retry in &mut dependency.script_retry {
             retry.directory = Some(models.path().into());
         }
         for selection in &mut dependency.tessdata {
@@ -1701,11 +1757,11 @@ mod tests {
         }
         let mut dependency = CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf"));
         assert!(
-            dependency.model.is_none() && dependency.script_retry.is_some(),
+            dependency.model.is_none() && !dependency.script_retry.is_empty(),
             "a default PDF request may retry its script and reads no orientation model"
         );
         // ~keep The override is searched first, so the host's tessdata cannot serve the retry set.
-        if let Some(retry) = dependency.script_retry.as_mut() {
+        for retry in &mut dependency.script_retry {
             retry.directory = Some(models.path().into());
         }
         for selection in &mut dependency.tessdata {
