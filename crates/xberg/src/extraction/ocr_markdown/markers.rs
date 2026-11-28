@@ -103,41 +103,63 @@ fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<Text
 /// The cells with their script annotations written as `<sup>`/`<sub>`, for the table's own Markdown;
 /// the cells themselves stay plain text, as DOC and native PDF tables keep them.
 fn cells_with_script_tags(cells: &[Vec<String>], records: &[CellScriptAnnotation]) -> Vec<Vec<String>> {
+    let mut by_cell: HashMap<(usize, usize), Vec<&TextAnnotation>> = HashMap::new();
+    for record in records {
+        by_cell
+            .entry((record.row, record.col))
+            .or_default()
+            .push(&record.annotation);
+    }
     let mut tagged = cells.to_vec();
-    for (row, cells) in tagged.iter_mut().enumerate() {
-        for (col, cell) in cells.iter_mut().enumerate() {
-            // Closing tags before opening ones at one offset; a wider span opens first and closes last. ~keep
-            let mut tags: Vec<(u32, bool, u32, &str)> = Vec::new();
-            for annotation in records
-                .iter()
-                .filter(|record| record.row == row && record.col == col)
-                .map(|record| &record.annotation)
-            {
-                let (open, close) = match annotation.kind {
-                    AnnotationKind::Superscript => ("<sup>", "</sup>"),
-                    AnnotationKind::Subscript => ("<sub>", "</sub>"),
-                    _ => continue,
-                };
-                tags.push((annotation.start, true, u32::MAX - annotation.end, open));
-                tags.push((annotation.end, false, annotation.start, close));
-            }
-            if tags.is_empty() {
-                continue;
-            }
-            tags.sort_by_key(|&(at, opening, order, _)| (at, opening, order));
-            let mut out = String::with_capacity(cell.len() + tags.len() * "</sup>".len());
-            let mut last = 0;
-            for (at, _, _, tag) in tags {
-                let at = (at as usize).min(cell.len());
-                out.push_str(&cell[last..at]);
-                out.push_str(tag);
-                last = at;
-            }
-            out.push_str(&cell[last..]);
-            *cell = out;
-        }
+    for ((row, col), annotations) in by_cell {
+        let Some(cell) = tagged.get_mut(row).and_then(|cells| cells.get_mut(col)) else {
+            continue;
+        };
+        *cell = cell_with_script_tags(cell, &annotations);
     }
     tagged
+}
+
+/// One cell's text with its script tags, every other `<` and `>` escaped so the cell's own text
+/// cannot read as HTML. Closing tags come before opening ones at one offset; a wider span opens
+/// first and closes last, and of two spans with equal bounds the one recorded last (the outer, as
+/// the inner closes first) opens first. ~keep
+fn cell_with_script_tags(cell: &str, annotations: &[&TextAnnotation]) -> String {
+    let mut tags: Vec<(u32, bool, u32, usize, &str)> = Vec::new();
+    for (index, annotation) in annotations.iter().enumerate() {
+        let (open, close) = match annotation.kind {
+            AnnotationKind::Superscript => ("<sup>", "</sup>"),
+            AnnotationKind::Subscript => ("<sub>", "</sub>"),
+            _ => continue,
+        };
+        tags.push((
+            annotation.start,
+            true,
+            u32::MAX - annotation.end,
+            usize::MAX - index,
+            open,
+        ));
+        tags.push((annotation.end, false, annotation.start, index, close));
+    }
+    tags.sort_by_key(|&(at, opening, order, tiebreak, _)| (at, opening, order, tiebreak));
+    let escape = |out: &mut String, text: &str| {
+        for ch in text.chars() {
+            if matches!(ch, '<' | '>') {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+    };
+    let mut out = String::with_capacity(cell.len() + tags.len() * "</sup>".len());
+    let mut last = 0;
+    for (at, _, _, _, tag) in tags {
+        let at = (at as usize).clamp(last, cell.len());
+        escape(&mut out, &cell[last..at]);
+        out.push_str(tag);
+        last = at;
+    }
+    escape(&mut out, &cell[last..]);
+    out
 }
 
 /// Resolve the markers in the cells of the source grid the HTML table parse retained (header roles and

@@ -193,3 +193,52 @@ fn numeric_character_references_to_the_markers_do_not_forge_scripts_in_an_html_t
     assert_eq!(document.tables[0].cells, [["A"], ["x y z\u{E0041}"]]);
     assert!(!crate::rendering::render_html(&document).contains("<sup>"));
 }
+
+#[cfg(feature = "html")]
+#[test]
+fn adjacent_semicolonless_marker_references_are_all_removed() {
+    let document = markdown_ocr_document(
+        "<table><tr><th>A</th></tr><tr><td>&#xE000&#xE001x&#57346&#57347y</td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A"], ["xy"]]);
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn a_br_form_the_markdown_path_keeps_as_text_is_not_lifted_in_an_html_table_either() {
+    let document = markdown_ocr_document("<table><tr><th>A</th></tr><tr><td>a<br  />b</td></tr></table>", None)
+        .unwrap()
+        .expect("structure");
+    assert!(
+        !document.tables[0].cells[1][0].contains('\n'),
+        "{:?}",
+        document.tables[0].cells
+    );
+    assert!(markdown("# T\n\na<BR/>b<Br />c").contains("a\\\nb\\\nc"));
+}
+
+#[test]
+fn nested_scripts_with_equal_bounds_keep_their_nesting_in_the_table_markdown() {
+    let document = markdown_ocr_document("| A |\n|---|\n| <sup><sub>2</sub></sup> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(
+        document.tables[0].markdown,
+        "| A |\n| --- |\n| <sup><sub>2</sub></sup> |\n"
+    );
+}
+
+#[test]
+fn literal_angle_brackets_in_a_decorated_cell_are_escaped_in_the_table_markdown() {
+    let document = markdown_ocr_document("| A |\n|---|\n| K<sup>2</sup> <b>x</b> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(document.tables[0].cells[1][0], "K2 <b>x</b>");
+    assert_eq!(
+        document.tables[0].markdown,
+        "| A |\n| --- |\n| K<sup>2</sup> \\<b\\>x\\</b\\> |\n"
+    );
+}

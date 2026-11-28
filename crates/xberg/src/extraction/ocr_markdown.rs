@@ -44,7 +44,8 @@ const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK
 
 /// A numeric character reference to a marker (`&#xE000;`, `&#57344`), which the HTML parser would
 /// decode into one. Without its `;` a reference ends at the first character that cannot continue it,
-/// which the replacement keeps.
+/// which the replacement keeps; that character can open the next reference, so the replacement runs
+/// until nothing matches.
 #[cfg(feature = "html")]
 static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)&#x0*e00[0-4](?:;|([^0-9a-f;]|$))|&#0*5734[4-8](?:;|([^0-9;]|$))")
@@ -54,7 +55,7 @@ static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// The inline tags lifted from an HTML table: `<br>`, `<br/>`, and `<sup>`/`<sub>` without attributes.
 #[cfg(feature = "html")]
 static LIFTED_HTML_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br\s*/?>").expect("lifted tag regex is valid"));
+    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br ?/?>").expect("lifted tag regex is valid"));
 
 /// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
@@ -299,7 +300,11 @@ fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Resul
         security_limits: limits.cloned(),
         ..Default::default()
     };
-    let html = MARKER_REFERENCE.replace_all(html, "${1}${2}");
+    let mut html = std::borrow::Cow::Borrowed(html);
+    // Each pass removes at least one reference, so the loop ends. ~keep
+    while MARKER_REFERENCE.is_match(&html) {
+        html = std::borrow::Cow::Owned(MARKER_REFERENCE.replace_all(&html, "${1}${2}").into_owned());
+    }
     let html = LIFTED_HTML_TAG.replace_all(&html, |caps: &regex::Captures<'_>| {
         let closing = caps.get(1).is_some_and(|slash| !slash.as_str().is_empty());
         match caps.get(2).map(|name| name.as_str().to_ascii_lowercase()).as_deref() {
