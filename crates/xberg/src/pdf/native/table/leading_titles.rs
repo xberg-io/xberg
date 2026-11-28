@@ -325,19 +325,19 @@ mod tests {
     #[test]
     fn the_cells_of_a_compact_header_are_not_a_title_line() {
         // `Year Revenue Cost` is the table's own header: three cells 15 pt apart (125% of a word
-        // height, under the 24 pt run limit, so one run), centred over the numeric rows 32 pt
-        // below it, whose columns do not sit under the labels. Only the spacing of its words
-        // tells it from a title.
+        // height, under the 24 pt run limit, so one run), centred over numeric rows 32 pt below
+        // it. The header sticks out past the rows, and its labels do not sit in their cells, so
+        // only the spacing of its words tells it from a title.
         let mut words = vec![
-            word("Year", 120, 158, 30),
-            word("Revenue", 165, 158, 50),
-            word("Cost", 230, 158, 30),
+            word("Year", 110, 158, 30),
+            word("Revenue", 155, 158, 50),
+            word("Cost", 220, 158, 30),
         ];
         for index in 0..4_u32 {
             let top = 190 + 19 * index;
-            words.push(word("2021", 111, top, 20));
-            words.push(word("1,204", 210, top, 30));
-            words.push(word("986", 290, top, 20));
+            words.push(word("2021", 140, top, 20));
+            words.push(word("1,204", 200, top, 30));
+            words.push(word("986", 240, top, 15));
         }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
     }
