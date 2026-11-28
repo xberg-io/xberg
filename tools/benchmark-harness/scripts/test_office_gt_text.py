@@ -263,5 +263,51 @@ Some /emphasis/ and a [[http://x][link]] with =code=.
         )
 
 
+@unittest.skipUnless(_has("pylatexenc"), "pylatexenc is not installed (uv group bench-gt)")
+class LatexTests(_RenderCase):
+    def test_should_walk_the_document_environment_into_blocks(self):
+        import office_gt_text_latex as latex
+
+        source = rb"""\documentclass{article}
+\usepackage{amsmath}
+\title{Paper}\author{Ann \and Bob}\date{}
+\begin{document}
+\maketitle
+\section{Intro}\label{s}
+Text with $x^2$ and \textbf{bold}\footnote{A note.} \cite{k}.
+
+\subsection*{Lists}
+\begin{enumerate}
+\item One
+\begin{enumerate}\item Inner\end{enumerate}
+\item[x.] Two
+\end{enumerate}
+\begin{description}\item[Term] Meaning\end{description}
+\begin{tabular}{|l|c|}\hline
+A & B \\ \hline
+\multicolumn{2}{c}{Wide} \\
+\end{tabular}
+\begin{align}
+a &= b \label{e}\\
+c &= d
+\end{align}
+\begin{verbatim}
+raw {code}
+\end{verbatim}
+\begin{figure}\includegraphics{f.png}\caption{Fig}\end{figure}
+\end{document}
+"""
+
+        self.assert_renders(
+            latex.latex_blocks(io.BytesIO(source)),
+            "# Paper\n\nAnn, Bob\n\n## Intro\n\nText with $x^2$ and bold .\n\n### Lists\n\n1. One\n   1. Inner\n2. Two\n"
+            "- Term Meaning\n\n| A | B |\n| --- | --- |\n| Wide |  |\n\n"
+            "$$\\begin{aligned}a &= b \\\\ c &= d\\end{aligned}$$\n\n```\nraw {code}\n```\n\n![](image)\n\nFig\n\n"
+            "A note.\n",
+            "Paper\nAnn, Bob\nIntro\nText with x^2 and bold .\nLists\n1. One\n(a) Inner\nx. Two\nTerm Meaning\nA B\n"
+            "Wide\na = b c = d\nraw {code}\nFig\nA note.\n",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
