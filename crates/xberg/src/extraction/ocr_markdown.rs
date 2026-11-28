@@ -249,25 +249,60 @@ fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
     lifted
 }
 
-/// Text with its markers resolved: line breaks as `\n`, balanced script markers as annotations (an
-/// unbalanced one is dropped), trimmed, and the element's own annotations moved to the new offsets.
+/// Text with its markers resolved: line breaks as `\n`, balanced script markers as annotations, an
+/// unbalanced one as the literal tag it stood for (the renderers escape it), trimmed, and the
+/// element's own annotations moved to the new offsets.
 fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<TextAnnotation>) {
+    // Pair the script markers first, so an unpaired one can be written back as its tag. ~keep
+    let mut open: Vec<(Script, usize)> = Vec::new();
+    let mut paired = std::collections::HashSet::new();
+    for (at, ch) in text.char_indices() {
+        match ch {
+            SUP_OPEN => open.push((Script::Super, at)),
+            SUB_OPEN => open.push((Script::Sub, at)),
+            SUP_CLOSE | SUB_CLOSE => {
+                let script = if ch == SUP_CLOSE { Script::Super } else { Script::Sub };
+                if let Some(index) = open.iter().rposition(|(open_script, _)| *open_script == script) {
+                    paired.insert(open.remove(index).1);
+                    paired.insert(at);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut resolved = String::with_capacity(text.len());
     // `offsets[i]` is where byte `i` of `text` lands. ~keep
     let mut offsets = Vec::with_capacity(text.len() + 1);
-    let mut open: Vec<(Script, u32)> = Vec::new();
+    let mut starts: Vec<(Script, u32)> = Vec::new();
     let mut scripts = Vec::new();
-    for ch in text.chars() {
+    for (at, ch) in text.char_indices() {
         offsets.extend(std::iter::repeat_n(resolved.len() as u32, ch.len_utf8()));
         let position = resolved.len() as u32;
+        let tag = match ch {
+            SUP_OPEN => "<sup>",
+            SUP_CLOSE => "</sup>",
+            SUB_OPEN => "<sub>",
+            SUB_CLOSE => "</sub>",
+            LINE_BREAK => {
+                resolved.push('\n');
+                continue;
+            }
+            _ => {
+                resolved.push(ch);
+                continue;
+            }
+        };
+        if !paired.contains(&at) {
+            resolved.push_str(tag);
+            continue;
+        }
         match ch {
-            LINE_BREAK => resolved.push('\n'),
-            SUP_OPEN => open.push((Script::Super, position)),
-            SUB_OPEN => open.push((Script::Sub, position)),
-            SUP_CLOSE | SUB_CLOSE => {
+            SUP_OPEN => starts.push((Script::Super, position)),
+            SUB_OPEN => starts.push((Script::Sub, position)),
+            _ => {
                 let script = if ch == SUP_CLOSE { Script::Super } else { Script::Sub };
-                if let Some(at) = open.iter().rposition(|(open_script, _)| *open_script == script) {
-                    let (_, start) = open.remove(at);
+                if let Some(index) = starts.iter().rposition(|(open_script, _)| *open_script == script) {
+                    let (_, start) = starts.remove(index);
                     let kind = match script {
                         Script::Super => AnnotationKind::Superscript,
                         Script::Sub => AnnotationKind::Subscript,
@@ -279,7 +314,6 @@ fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<Text
                     });
                 }
             }
-            _ => resolved.push(ch),
         }
     }
     offsets.push(resolved.len() as u32);

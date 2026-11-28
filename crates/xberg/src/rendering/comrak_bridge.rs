@@ -640,9 +640,12 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                 "paragraph consolidation candidate"
             );
         }
+        // A merged paragraph carries no attributes, so a paragraph whose line breaks must be kept is
+        // never merged. ~keep
         if elem.kind == ElementKind::Paragraph
             && elem.layer == ContentLayer::Body
             && !elem.text.is_empty()
+            && !has_hard_line_breaks(elem.attributes.as_ref())
             && let Some(kind) = uniform_annotation_kind(elem)
         {
             let mut merged_text = elem.text.clone();
@@ -652,7 +655,11 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     break;
                 }
                 let next = &elements[j];
-                if next.kind != ElementKind::Paragraph || next.layer != ContentLayer::Body || next.text.is_empty() {
+                if next.kind != ElementKind::Paragraph
+                    || next.layer != ContentLayer::Body
+                    || next.text.is_empty()
+                    || has_hard_line_breaks(next.attributes.as_ref())
+                {
                     break;
                 }
                 if let Some(next_kind) = uniform_annotation_kind(next)

@@ -107,3 +107,26 @@ fn tags_in_code_spans_and_escaped_entities_stay_literal() {
         "# T\n\n`a<br>b` and \\<br\\> and \\<sup\\>x\\</sup\\>\n"
     );
 }
+
+#[cfg(feature = "html")]
+#[test]
+fn an_unpaired_script_tag_in_an_html_table_cell_stays_escaped_text() {
+    let document = markdown_ocr_document(
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>x<sup>2</td><td>y</sub>3</td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A", "B"], ["x<sup>2", "y</sub>3"]]);
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "| A | B |\n| --- | --- |\n| x\\<sup\\>2 | y\\</sub\\>3 |\n"
+    );
+}
+
+#[test]
+fn a_line_break_survives_the_merge_of_uniformly_bold_paragraphs() {
+    let rendered = markdown("**bold<br>line**\n\n**next bold**");
+    assert!(rendered.contains("\\\n"), "{rendered}");
+    assert!(!rendered.contains("bold line"), "{rendered}");
+}
