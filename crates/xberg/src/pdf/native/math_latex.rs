@@ -247,7 +247,8 @@ fn rewrite_with_baselines(
         .collect();
     let (pieces, overdraws) = without_overdraws(all);
     let (mut formulas, refused) = find_formulas(&pieces);
-    if formulas.is_empty() && refused.is_empty() {
+    let has_radical_sign = spans.iter().any(|span| is_radical_glyph(&span.font_name, &span.text));
+    if formulas.is_empty() && refused.is_empty() && !has_radical_sign {
         return None;
     }
     let mut replacement: Vec<Option<TextSpan>> = vec![None; spans.len()];
@@ -279,6 +280,7 @@ fn rewrite_with_baselines(
             replacement[index] = set_apart(&spans[index], piece, &pieces);
         }
     }
+    name_kept_radicals(spans, &removed, &mut replacement);
     if formulas.is_empty() && replacement.iter().all(Option::is_none) {
         return None;
     }
@@ -328,6 +330,18 @@ fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option
     apart.char_widths.clear();
     apart.char_x_offsets.clear();
     Some(apart)
+}
+
+/// Each radical sign no formula took, read as `√` rather than the letter of its slot; the
+/// whitespace around it stays.
+fn name_kept_radicals(spans: &[TextSpan], removed: &[bool], replacement: &mut [Option<TextSpan>]) {
+    for (index, span) in spans.iter().enumerate() {
+        if !removed[index] && is_radical_glyph(&span.font_name, &span.text) {
+            let mut kept = replacement[index].take().unwrap_or_else(|| span.clone());
+            kept.text = kept.text.replacen(kept.text.trim(), RADICAL, 1);
+            replacement[index] = Some(kept);
+        }
+    }
 }
 
 /// `span` without its first `count` characters, its left edge moved to the next glyph;

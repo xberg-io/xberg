@@ -1,4 +1,4 @@
-And considering (3.22), we have the following estimate s ¯$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ~i,h~ 1 +
+And considering (3.22), we have the following estimate √ ¯$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ~i,h~ 1 +
 
 a,h
 
@@ -74,7 +74,7 @@ $$
 
 (3.26)
 
-where s \! η<sup>2</sup>(W~H~) 1 ¯ ¯
+where √ \! η<sup>2</sup>(W~H~) 1 ¯ ¯
 
 a 2
 

@@ -547,7 +547,7 @@ fn should_take_the_operator_line_between_two_fraction_rows_as_the_axis() {
 }
 
 /// A tall radical (`\bigg`, slot `r`) over a plain letter has no readable radicand: the group is
-/// read as main did, with the sign as the letter `r`.
+/// kept as source text, the sign read as `√`.
 #[test]
 fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
     let spans = vec![
@@ -556,7 +556,8 @@ fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
         span("r", "QTXDXT+CMEX10", 11.96, 100.8, 11.96, 439.37),
         span("x", MMI, 11.96, 114.0, 6.65, 429.39),
     ];
-    assert!(rewrite_math_spans(&spans).is_none());
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["y", "=", "√", "x"]);
 }
 
 /// An exponent that ends before the radical sign stays an exponent; one that reaches over the
@@ -592,7 +593,7 @@ fn should_read_a_degree_hung_on_the_glyph_before_the_sign_as_the_plain_group() {
 }
 
 /// `r = \sqrt{x^2+y^2}`: the radicand is not drawn, so the sum after its first term is read as
-/// outside the sign and the group is kept as main read it.
+/// outside the sign and the group is kept as source text, the sign read as `√`.
 #[test]
 fn should_not_close_a_small_radical_after_the_first_term_of_its_radicand() {
     let spans = vec![
@@ -604,6 +605,32 @@ fn should_not_close_a_small_radical_after_the_first_term_of_its_radicand() {
         span("+", MR, 11.96, 105.0, 9.11, 429.39),
         span("y", MMI, 11.96, 116.0, 5.71, 429.39),
         span("2", "PXXQUV+CMR7", 6.97, 122.0, 3.97, 433.5),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["r", "=", "√", "x", "2", "+", "y", "2"]);
+}
+
+/// Gutenberg 33283 p161: a radical sign left as source text, beside prose and outside every
+/// formula, reads `√`, not the letter of its slot (`= p .`).
+#[test]
+fn should_read_a_radical_sign_kept_as_source_text_as_the_sign() {
+    let spans = vec![
+        span("Hence", "TRYITZ+CMR12", 11.96, 20.0, 30.0, 429.39),
+        span("=", MR, 11.96, 56.0, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 68.0, 11.96, 439.37),
+        span("p ", "TRYITZ+CMR12", 11.96, 140.0, 8.0, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["Hence", "=", "√", "p "]);
+}
+
+/// A slot letter of an extension font that is not a radical sign keeps its text.
+#[test]
+fn should_leave_a_page_whose_extension_glyphs_are_not_radicals_untouched() {
+    let spans = vec![
+        span("Let", "TRYITZ+CMR12", 11.96, 60.0, 18.0, 429.39),
+        span("P", "QTXDXT+CMEX10", 11.96, 90.0, 11.96, 429.39),
+        span("hold", "TRYITZ+CMR12", 11.96, 120.0, 22.0, 429.39),
     ];
     assert!(rewrite_math_spans(&spans).is_none());
 }
@@ -721,8 +748,8 @@ fn should_not_close_a_radicand_before_a_decimal_point() {
         span(".", MMI, 11.96, 98.0, 3.25, 429.39),
         span("5", MR, 11.96, 102.0, 5.85, 429.39),
     ];
-    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
-    assert_eq!(texts(&rewritten), Vec::<&str>::new());
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["y", "=", "√", "2", ".", "5"]);
 }
 
 /// A script that belongs to a tall sign, ending before the fraction, is not the fraction's

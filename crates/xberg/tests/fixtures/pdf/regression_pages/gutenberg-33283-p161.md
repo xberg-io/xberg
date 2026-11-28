@@ -16,11 +16,11 @@ $$
 
 ϵ
 
-p
+√
 
 1 1 3
 
-- (11) y = log~ϵ~x = (log~ϵ~x)<sup>3</sup>. Let z = log~ϵ~x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = p .
+- (11) y = log~ϵ~x = (log~ϵ~x)<sup>3</sup>. Let z = log~ϵ~x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = √ .
 
 3 2
 

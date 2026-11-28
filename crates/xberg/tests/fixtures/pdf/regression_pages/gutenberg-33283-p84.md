@@ -20,7 +20,7 @@ dy 168x<sup>3</sup> 28 = − √ = − √ . dx (2 1 + v)z<sup>3</sup> 3x<sup>5<
 
 - (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ
 
-dv 7x(5x − 6) dt $1 = p$ ;
+dv 7x(5x − 6) dt 1 = √ ;
 
 $$
 \frac{dx}{dt}=3t^{2}+\frac{1}{2};
@@ -34,7 +34,7 @@ dx 3 (x − 1)<sup>4</sup> dθ 10 θ<sup>3</sup>
 
 1
 
-dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − p √ , dθ
+dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − √ √ , dθ
 
 3
 
