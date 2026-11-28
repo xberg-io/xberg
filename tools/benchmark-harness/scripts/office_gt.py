@@ -213,8 +213,8 @@ def process_fixture(path: Path, options: _Options) -> tuple[str, str]:
         md_rel = added_md = re.sub(r"\.txt$", "", text_rel) + ".md"
     document = _resolve(path, fixture["document"], options.test_documents)
     md, txt, reader = convert(document, kind)
-    if not txt.strip():
-        return "error", f"{reader} produced no text for {document}"
+    if not txt.strip() and not md.strip():
+        return "error", f"{reader} produced nothing for {document}"
     targets = [(rel, content) for rel, content in ((text_rel, txt), (md_rel, md)) if rel]
     if options.diff:
         return "diff", _diff_report(path, options, source, reader, targets)
