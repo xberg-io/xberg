@@ -106,6 +106,36 @@ fn utf8_cmap_ascii_space_takes_word_spacing() {
     assert_advance(advance_of(utf8_cmap_type0_font(), b"\xE6\x97\xA5", 5.0), 12.0);
 }
 
+/// A predefined UTF-8 CMap's code is the character's UTF-8 bytes, so /W is keyed by the CID of the
+/// decoded character: Adobe-Japan1 gives 'A' CID 34 and U+65E5 CID 3284, not the byte value 65
+/// or a multi-byte code that overflows to CID 0.
+#[test]
+fn predefined_utf8_cmap_widths_key_on_the_decoded_character_cid() {
+    let font = FontInfo {
+        cid_widths: Some([(34, 500.0), (3284, 700.0)].into_iter().collect()),
+        ..utf8_cmap_type0_font()
+    };
+    assert_eq!(font.code_to_cid(0x41), 34);
+    assert_eq!(font.code_to_cid(0xE697A5), 3284);
+    // A truncated sequence decodes to no character, so /DW applies. ~keep
+    assert_eq!(font.code_to_cid(0xE697), 0);
+    assert_advance(advance_of(font.clone(), b"A\xE6\x97\xA5", 0.0), 14.4);
+
+    let mut extractor = TextExtractor::new();
+    extractor.merging_config = SpanMergingConfig::legacy();
+    extractor.add_font("F1".to_string(), font);
+    let spans = extractor
+        .extract_text_spans(b"BT /F1 12 Tf 100 700 Td (A\xE6\x97\xA5) Tj ET")
+        .unwrap();
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    let widths = &spans[0].char_widths;
+    assert_eq!(widths.len(), 2, "{widths:?}");
+    assert!(
+        (widths[0] - 6.0).abs() < 1e-3 && (widths[1] - 8.4).abs() < 1e-3,
+        "{widths:?}"
+    );
+}
+
 /// Control: an Identity-H font keeps fixed two-byte codes. The same six bytes are three codes, and
 /// the two-byte code 0x0020 takes no Tw.
 #[test]
