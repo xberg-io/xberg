@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -306,6 +307,67 @@ raw {code}
             "A note.\n",
             "Paper\nAnn, Bob\nIntro\nText with x^2 and bold .\nLists\n1. One\n(a) Inner\nx. Two\nTerm Meaning\nA B\n"
             "Wide\na = b c = d\nraw {code}\nFig\nA note.\n",
+        )
+
+
+def _word97_streams(paragraphs: list[tuple[str, int, bytes]]) -> tuple[bytes, bytes]:
+    """A minimal WordDocument and table stream: one compressed piece and one PAPX page.
+
+    Each paragraph is (text with its end mark, istd, grpprl).
+    """
+    text_fc, page_number = 0x600, 4
+    text = "".join(chunk for chunk, _, _ in paragraphs).encode("cp1252")
+    word = bytearray(0xA00)
+    struct.pack_into("<HH", word, 0, 0xA5EC, 0xC1)
+    struct.pack_into("<H", word, 0x20, 14)
+    struct.pack_into("<H", word, 0x3E, 22)
+    struct.pack_into("<II", word, 0x40 + 12, len(text), 0)
+    struct.pack_into("<H", word, 0x98, 93)
+    word[text_fc : text_fc + len(text)] = text
+    page = bytearray(512)
+    fc, papx_offset = text_fc, 0x100
+    for index, (chunk, istd, grpprl) in enumerate(paragraphs):
+        struct.pack_into("<I", page, 4 * index, fc)
+        fc += len(chunk)
+        data = struct.pack("<H", istd) + grpprl
+        data += b"\0" * (1 - len(data) % 2)
+        page[4 * (len(paragraphs) + 1) + 13 * index] = papx_offset // 2
+        page[papx_offset : papx_offset + 1 + len(data)] = bytes([(len(data) + 1) // 2]) + data
+        papx_offset += 2 + len(data) + len(data) % 2
+    struct.pack_into("<I", page, 4 * len(paragraphs), fc)
+    page[511] = len(paragraphs)
+    word[page_number * 512 : page_number * 512 + 512] = page
+    stshi = struct.pack("<H", 2) + b"\0" * 16
+    stsh = struct.pack("<H", len(stshi)) + stshi + struct.pack("<HH", 2, 0) + struct.pack("<HH", 2, 1)
+    plc_pcd = struct.pack("<II", 0, len(text)) + struct.pack("<HIH", 0, (text_fc * 2) | 0x40000000, 0)
+    clx = b"\x02" + struct.pack("<I", len(plc_pcd)) + plc_pcd
+    bte = struct.pack("<III", text_fc, fc, page_number)
+    table = stsh + clx + bte
+    for index, (offset, size) in {1: (0, len(stsh)), 33: (len(stsh), len(clx)), 13: (len(stsh) + len(clx), 12)}.items():
+        struct.pack_into("<II", word, 0x9A + 8 * index, offset, size)
+    return bytes(word), table
+
+
+class DocTests(_RenderCase):
+    def test_should_read_piece_table_text_with_heading_styles_fields_and_table_rows(self):
+        import office_gt_text_doc as doc
+
+        in_table = struct.pack("<HB", 0x2416, 1)
+        word, table = _word97_streams(
+            [
+                ("Title\r", 1, b""),
+                ("Body \x13 HYPERLINK x \x14link\x15\x01\r", 0, b""),
+                ("A\x07", 0, in_table),
+                ("B\x07", 0, in_table),
+                ("\x07", 0, in_table + struct.pack("<HB", 0x2417, 1)),
+                ("After\r", 0, b""),
+            ]
+        )
+
+        self.assert_renders(
+            doc.stream_blocks(word, table),
+            "# Title\n\nBody link\n\n![](image)\n\n| A | B |\n| --- | --- |\n\nAfter\n",
+            "Title\nBody link\nA B\nAfter\n",
         )
 
 
