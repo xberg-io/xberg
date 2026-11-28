@@ -1336,7 +1336,7 @@ impl OcrConfig {
             )));
         }
         self.validate_quality_thresholds()?;
-        validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language)?;
+        validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language, &self.backend)?;
         validate_backend_owned_options(
             &self.backend,
             self.backend_options.as_ref(),
@@ -1353,6 +1353,7 @@ impl OcrConfig {
                 validate_tesseract_tuning(
                     stage.tesseract_config.as_ref(),
                     stage.language.as_deref().unwrap_or(&self.language),
+                    &stage.backend,
                 )?;
                 validate_backend_owned_options(
                     &stage.backend,
@@ -1687,11 +1688,14 @@ fn validate_tesseract_languages(languages: &[String]) -> Result<(), XbergError> 
 fn validate_tesseract_tuning(
     tesseract_config: Option<&crate::types::TesseractConfig>,
     ocr_language: &[String],
+    backend: &str,
 ) -> Result<(), XbergError> {
     let Some(tesseract_config) = tesseract_config else {
         return Ok(());
     };
-    if tesseract_language_is_selected(ocr_language, tesseract_config) {
+    // ~keep Only the Tesseract backend reads the nested language; another backend carrying one is
+    // not joined into a model path.
+    if backend.eq_ignore_ascii_case("tesseract") && tesseract_language_is_selected(ocr_language, tesseract_config) {
         validate_tesseract_languages(&tesseract_config.language)?;
     }
     if let Some(psm) = tesseract_config.psm {
@@ -1985,6 +1989,29 @@ mod tests {
             effective_tesseract_language_for(&["deu+fra".to_owned()], None),
             ["deu", "fra"]
         );
+    }
+
+    #[test]
+    fn should_not_validate_the_nested_language_for_a_non_tesseract_backend() {
+        let top: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["eng.traineddata"]}
+        }))
+        .unwrap();
+        assert!(top.validate().is_ok());
+        let stage: OcrConfig = serde_json::from_value(serde_json::json!({
+            "pipeline": {"stages": [
+                {"backend": "paddleocr", "tesseract_config": {"language": ["eng.traineddata"]}}
+            ]}
+        }))
+        .unwrap();
+        assert!(stage.validate().is_ok());
+        let tuned: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "paddleocr",
+            "tesseract_config": {"language": ["eng.traineddata"], "psm": 99}
+        }))
+        .unwrap();
+        assert!(tuned.validate().is_err(), "tuning checks stay on for every backend");
     }
 
     #[test]

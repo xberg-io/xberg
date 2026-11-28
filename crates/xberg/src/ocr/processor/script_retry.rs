@@ -352,7 +352,7 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
     let failed = |error: crate::XbergError| engine_error(&format!("fingerprint model '{}'", path.display()), error);
     #[cfg(unix)]
     let read_at = std::time::SystemTime::now();
-    let file = std::fs::File::open(&path).map_err(|error| {
+    let file = crate::cache::open_regular_file(&path).map_err(|error| {
         failed(crate::XbergError::cache(format!(
             "Failed to open file for hashing: {error}"
         )))
@@ -1853,6 +1853,30 @@ mod tests {
     use super::*;
 
     const HAN_LINE: &str = "今天天气很好我们去公园散步";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vertical_model_replaced_by_a_fifo_is_refused_without_blocking() {
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join(format!("{VERTICAL_JAPANESE_MODEL}.traineddata"));
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let path = directory.path().to_path_buf();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(memoized_vertical_revision(&path).is_err());
+        });
+        let refused = finished
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("opening a FIFO must not block");
+        assert!(refused);
+    }
 
     #[test]
     fn han_plausibility_requires_script_evidence() {

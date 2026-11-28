@@ -203,7 +203,13 @@ fn resolve_tessdata_path_with(
 
     if let Some(dir) = first_serving_dir(languages, override_path, tessdata_env, provision.system, provision.pins) {
         if xberg_owned(Path::new(&dir)) {
-            adopt_shared_packs(Path::new(&dir), tessdata_env.model, &sources, provision.pins);
+            adopt_shared_packs(
+                Path::new(&dir),
+                tessdata_env.model,
+                &sources,
+                provision.pins,
+                holds_verified_best(&dir, override_path, tessdata_env, provision.system),
+            );
         }
         log_resolved(&dir, languages, override_path, tessdata_env, provision.pins);
         return Ok(dir);
@@ -230,7 +236,10 @@ fn resolve_tessdata_path_with(
     let destination_is_verified = tessdata_env.model == TessdataModel::Best;
     let used_as_given =
         materialize_missing_languages(&destination, languages, tessdata_env.model, &sources, provision)?;
-    adopt_shared_packs(&destination, tessdata_env.model, &sources, provision.pins);
+    let repair = destination
+        .to_str()
+        .is_some_and(|dir| holds_verified_best(dir, override_path, tessdata_env, provision.system));
+    adopt_shared_packs(&destination, tessdata_env.model, &sources, provision.pins, repair);
 
     let dest_str = destination
         .to_str()
@@ -526,8 +535,12 @@ type SourceState = Vec<Option<(u64, std::time::SystemTime)>>;
 /// Presence is checked on every call, so concurrent first requests cannot skip it; a failed
 /// attempt is retried only once a candidate source file changes, so an unusable source is not
 /// re-hashed on every request.
+///
+/// `repair` is whether `directory` was reached as xberg's own verified best directory
+/// ([`holds_verified_best`]); a directory the caller named (`tessdata_path`, `TESSDATA_PREFIX`)
+/// keeps a pack it already has, even when it is the managed one.
 #[cfg(not(target_arch = "wasm32"))]
-fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf], pins: &PinTables<'_>) {
+fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf], pins: &PinTables<'_>, repair: bool) {
     static FAILED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, SourceState>>> =
         std::sync::LazyLock::new(Default::default);
 
@@ -537,7 +550,7 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
         if target.is_file() {
             // ~keep The managed best directory vouches for its packs, so a shared one that is not
             // the pinned file is moved aside and adopted again; a fast directory keeps what it has.
-            let moved = model == TessdataModel::Best
+            let moved = repair
                 && matches!(
                     pins.set_aside_unverified(lang, model, directory),
                     Ok(crate::ocr::tessdata_download::SetAside::Moved)
@@ -565,7 +578,14 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
 }
 
 #[cfg(target_arch = "wasm32")]
-fn adopt_shared_packs(_directory: &Path, _model: TessdataModel, _sources: &[PathBuf], _pins: &PinTables<'_>) {}
+fn adopt_shared_packs(
+    _directory: &Path,
+    _model: TessdataModel,
+    _sources: &[PathBuf],
+    _pins: &PinTables<'_>,
+    _repair: bool,
+) {
+}
 
 fn log_resolved(
     directory: &str,

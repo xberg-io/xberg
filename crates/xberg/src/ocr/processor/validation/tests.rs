@@ -818,6 +818,7 @@ fn test_shared_packs_never_adopt_an_unverified_file() {
         TessdataModel::Best,
         &[source.path().to_path_buf()],
         &pins,
+        true,
     );
 
     assert!(!directory.path().join("osd.traineddata").exists());
@@ -834,18 +835,45 @@ fn test_a_wrong_shared_pack_in_the_managed_best_directory_is_replaced_from_a_ver
     let pins = PinTables { fast: &pin, best: &pin };
     let sources = [source.path().to_path_buf()];
 
-    adopt_shared_packs(directory.path(), TessdataModel::Fast, &sources, &pins);
+    adopt_shared_packs(directory.path(), TessdataModel::Fast, &sources, &pins, false);
     assert_eq!(
         std::fs::read(directory.path().join("osd.traineddata")).unwrap(),
         b"damaged one",
         "a fast directory keeps the file it has"
     );
 
-    adopt_shared_packs(directory.path(), TessdataModel::Best, &sources, &pins);
+    adopt_shared_packs(directory.path(), TessdataModel::Best, &sources, &pins, true);
     assert_eq!(
         std::fs::read(directory.path().join("osd.traineddata")).unwrap(),
         b"orientation"
     );
+}
+
+#[test]
+fn test_a_custom_shared_pack_in_a_named_managed_best_directory_is_kept() {
+    let cache = tempfile::tempdir().unwrap();
+    let best = model_cache_dir(cache.path(), TessdataModel::Best);
+    let source = model_cache_dir(cache.path(), TessdataModel::Fast);
+    std::fs::create_dir_all(&best).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(best.join("eng.traineddata"), b"custom english").unwrap();
+    std::fs::write(best.join("osd.traineddata"), b"my own osd").unwrap();
+    std::fs::write(source.join("osd.traineddata"), b"orientation").unwrap();
+    let digest = sha256_hex(b"orientation");
+    let pin = [("osd", digest.as_str(), 11)];
+    let pins = PinTables { fast: &pin, best: &pin };
+
+    let resolved = resolve_tessdata_path_with(
+        &["eng".to_string()],
+        Some(best.as_path()),
+        &cache_env(cache.path(), TessdataModel::Best),
+        &offline(&NO_SYSTEM, &pins),
+    )
+    .unwrap();
+
+    assert_eq!(resolved, best.to_str().unwrap());
+    assert_eq!(std::fs::read(best.join("osd.traineddata")).unwrap(), b"my own osd");
+    assert_eq!(best.read_dir().unwrap().count(), 2, "nothing was moved aside");
 }
 
 #[test]

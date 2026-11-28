@@ -444,7 +444,7 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     // outside the racy window is known to have seen the bytes the stamp names.
     #[cfg(unix)]
     let read_at = std::time::SystemTime::now();
-    let file = std::fs::File::open(path).ok()?;
+    let file = crate::cache::open_regular_file(path).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > limit {
         return None;
@@ -704,7 +704,7 @@ fn adopt_verified(source: &Path, output_path: &Path, expected_sha256: &str, size
         if !metadata.is_file() || metadata.len() != size {
             return Ok(None);
         }
-        let file = std::fs::File::open(source)?;
+        let file = crate::cache::open_regular_file(source)?;
         if !file.metadata()?.is_file() {
             return Ok(None);
         }
@@ -1004,6 +1004,27 @@ mod tests {
             .expect("adopting a FIFO must not block on opening it");
         assert!(!adopted);
         assert_eq!(target.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_has_no_digest_and_is_not_waited_for() {
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join("eng.traineddata");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(super::memoized_sha256(&fifo, 1 << 20));
+        });
+        let digest = finished.recv_timeout(TIMEOUT).expect("hashing a FIFO must not block");
+        assert_eq!(digest, None);
     }
 
     #[test]

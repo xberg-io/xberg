@@ -29,6 +29,8 @@ pub(crate) use utilities::blake3_hash_bytes;
 pub(crate) use utilities::blake3_hash_file;
 #[cfg(feature = "ocr")]
 pub(crate) use utilities::blake3_hash_opened;
+#[cfg(feature = "ocr")]
+pub(crate) use utilities::open_regular_file;
 #[cfg(all(test, feature = "ocr"))]
 pub(crate) use utilities::unreadable_for_tests;
 #[cfg(test)]
