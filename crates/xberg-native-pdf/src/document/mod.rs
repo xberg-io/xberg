@@ -2047,6 +2047,7 @@ mod images;
 mod key_value_rows;
 mod objects;
 mod open;
+mod page_artifact_digest;
 mod page_pass_cache;
 mod page_pass_stats;
 mod pages;

@@ -1,5 +1,6 @@
 use super::super::extract_api::page_span_interpretations;
 use super::super::*;
+use super::pdf_fixtures::build_catalog_test_pdf;
 use super::raw_span_cache::{many_pages_pdf, no_retention_caches, option_set_pdf, warning_pdf};
 
 /// Reads outside the page passes are not counted, and the counters start at zero for each run.
@@ -229,4 +230,174 @@ fn the_recent_cache_is_first_in_first_out_and_bounded_by_bytes() {
     assert_eq!((cache.len(), cache.used_bytes()), (0, 0));
     let mut none = crate::cache::RecentBudgetCache::new(0, 10);
     assert!(!none.insert(0, "a", 1), "a cache of no entries stores nothing");
+}
+
+const REPORT_PAGES: usize = 6;
+
+/// Pages with a running header, a numbered footer and body text, so the signature sweep finds
+/// signatures.
+fn report_pdf() -> Vec<u8> {
+    let streams: Vec<String> = (0..REPORT_PAGES)
+        .map(|page| {
+            format!(
+                "BT /F1 12 Tf 72 770 Td (Annual Report) Tj ET\n\
+                 BT /F1 12 Tf 72 400 Td (Body text of page {page}) Tj ET\n\
+                 BT /F1 10 Tf 280 40 Td (Page {}) Tj ET\n",
+                page + 1
+            )
+        })
+        .collect();
+    let pages: Vec<(&str, &str)> = streams
+        .iter()
+        .map(|stream| ("[0 0 600 800]", stream.as_str()))
+        .collect();
+    super::common::build_pages_pdf(&pages, &[], "", "")
+}
+
+/// A document of Type 3 font pages (a structured warning at font load) that also draw with a font
+/// their resources lack (a missing-font recovery per decode).
+fn warning_report_pdf(pages: usize) -> Vec<u8> {
+    let content = "BT /F3 12 Tf 72 700 Td (A) Tj ET\nBT /F9 12 Tf 72 680 Td (Hello) Tj ET\n\
+                   BT /F3 10 Tf 72 40 Td (A) Tj ET\n";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let kids: String = (0..pages).map(|page| format!("{} 0 R ", 10 + 2 * page)).collect();
+    let pages_dict = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>");
+    let page_dict = |content_id: usize| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content_id} 0 R \
+             /Resources << /Font << /F3 5 0 R >> >> >>"
+        )
+    };
+    let type3 = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+                 /CharProcs << >> /Encoding << /Type /Encoding /Differences [65 /A] >> \
+                 /FirstChar 65 /LastChar 65 /Widths [500] /Resources << >> >>";
+    let mut objects: Vec<(u32, Vec<u8>)> = vec![(5, type3.as_bytes().to_vec())];
+    for page in 0..pages {
+        objects.push((10 + 2 * page as u32, page_dict(11 + 2 * page).into_bytes()));
+        objects.push((11 + 2 * page as u32, stream.clone().into_bytes()));
+    }
+    let objects: Vec<(u32, &[u8])> = objects.iter().map(|(id, body)| (*id, body.as_slice())).collect();
+    build_catalog_test_pdf(b"<< /Type /Catalog /Pages 2 0 R >>", pages_dict.as_bytes(), &objects)
+}
+
+/// Everything the signature sweep leaves for later readers of the document.
+fn sweep_snapshot(
+    doc: &PdfDocument,
+    pages: usize,
+    start: &crate::extractors::recovery_tally::RecoverySnapshot,
+) -> String {
+    let signatures = doc.ensure_running_artifact_signatures().unwrap();
+    let mut signatures: Vec<String> = signatures
+        .iter()
+        .map(|(sig, signature)| format!("{sig:?} {} {:?}", signature.first_seen_page, signature.occurrences))
+        .collect();
+    signatures.sort();
+    let mut actual_text: Vec<_> = doc
+        .mc_actualtext_mcids
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(p, m)| (*p, m.len()))
+        .collect();
+    actual_text.sort();
+    let baselines: Vec<_> = (0..pages).map(|page| doc.flattened_script_baselines(page)).collect();
+    format!(
+        "{signatures:#?}\n{:?}\n{:?}\n{actual_text:?}\n{baselines:?}",
+        doc.take_structured_warnings(),
+        doc.recovery_counts().snapshot().since(start),
+    )
+}
+
+/// Open `pdf`, run the text pass over `pages` (draining its warnings) with caches that keep
+/// nothing, then the signature sweep. Returns the document, the sweep's interpretations and the
+/// snapshot of what it left.
+fn sweep_after_text_pass(
+    pdf: &[u8],
+    pages: usize,
+    read: impl Iterator<Item = usize>,
+    caches: super::super::page_pass_cache::PagePassCaches,
+) -> (PdfDocument, u64, String) {
+    let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    let start = doc.recovery_counts().snapshot();
+    for page in read {
+        drop(doc.extract_spans_raw(page).unwrap());
+    }
+    let before = doc.page_pass_stats().interpretations;
+    let snapshot = sweep_snapshot(&doc, pages, &start);
+    let interpretations = doc.page_pass_stats().interpretations - before;
+    (doc, interpretations, snapshot)
+}
+
+#[test]
+fn the_running_artifact_sweep_replays_digests_instead_of_interpreting_refused_pages() {
+    let fixtures = [
+        (report_pdf(), REPORT_PAGES),
+        (warning_report_pdf(4), 4),
+        (option_set_pdf(), 5),
+    ];
+    for (pdf, pages) in fixtures {
+        let digests = super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
+        let reads = super::super::page_pass_cache::PagePassCaches::new(0)
+            .without_recent()
+            .without_digests();
+        let (doc, saved, with_digests) = sweep_after_text_pass(&pdf, pages, 0..pages, digests);
+        let (_, repeated, with_reads) = sweep_after_text_pass(&pdf, pages, 0..pages, reads);
+        assert_eq!(repeated, pages as u64, "without digests the sweep reads every page");
+        assert_eq!(saved, 0, "with digests it reads none");
+        assert_eq!(doc.page_pass_stats().digest_replays, pages as u64);
+        assert_eq!(with_digests, with_reads);
+    }
+}
+
+/// The equivalence test above compares a non-empty result: the footer's page numbers are found.
+#[test]
+fn the_sweep_finds_the_page_number_footer_with_digests() {
+    let digests = super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
+    let (_, _, snapshot) = sweep_after_text_pass(&report_pdf(), REPORT_PAGES, 0..REPORT_PAGES, digests);
+    assert!(snapshot.contains("\"Page #\""), "{snapshot}");
+}
+
+/// A page the text pass never read has no digest: the sweep reads that one page and replays the rest.
+#[test]
+fn a_page_without_a_digest_is_read_by_the_sweep() {
+    let pdf = report_pdf();
+    let caches = || super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
+    let skipped = (0..REPORT_PAGES).filter(|&page| page != 2);
+    let (doc, interpretations, with_digests) = sweep_after_text_pass(&pdf, REPORT_PAGES, skipped, caches());
+    assert_eq!(interpretations, 1);
+    assert_eq!(doc.page_pass_stats().digest_replays, REPORT_PAGES as u64 - 1);
+    let (_, _, with_reads) = sweep_after_text_pass(&pdf, REPORT_PAGES, 0..REPORT_PAGES, caches().without_digests());
+    assert_eq!(with_digests, with_reads);
+}
+
+/// A page the main cache holds is served by it, not by a digest.
+#[test]
+fn no_digest_is_kept_for_pages_the_main_cache_holds() {
+    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
+    doc.begin_page_passes();
+    for page in 0..REPORT_PAGES {
+        drop(doc.extract_spans_raw(page).unwrap());
+    }
+    drop(doc.ensure_running_artifact_signatures().unwrap());
+    let stats = doc.page_pass_stats();
+    assert_eq!((stats.interpretations, stats.digest_replays), (REPORT_PAGES as u64, 0));
+    assert_eq!(stats.hits, REPORT_PAGES as u64);
+}
+
+/// Digests are part of the page-pass state: a sweep after the passes ended reads its pages.
+#[test]
+fn digests_do_not_outlive_the_page_passes() {
+    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(0).without_recent());
+    for page in 0..REPORT_PAGES {
+        drop(doc.extract_spans_raw(page).unwrap());
+    }
+    doc.release_page_caches();
+    let before = page_span_interpretations();
+    drop(doc.ensure_running_artifact_signatures().unwrap());
+    assert_eq!(page_span_interpretations() - before, REPORT_PAGES);
 }

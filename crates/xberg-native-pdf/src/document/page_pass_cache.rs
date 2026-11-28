@@ -2,8 +2,10 @@
 
 use super::PdfDocument;
 use super::extract_api::{InterpretedPage, PAGE_PASS_CACHE_MAX_BYTES, RawSpanKey};
+use super::page_artifact_digest::{PAGE_ARTIFACT_DIGEST_MAX_BYTES, PageArtifactDigest};
 use super::page_pass_stats::{PagePassEvent, PagePassStats, PagePassStatsSnapshot};
 use crate::cache::{AdmissionBudgetCache, MutexExt as _, RecentBudgetCache};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Everything kept for the page passes of one extraction. Dropped as a whole by
@@ -13,6 +15,10 @@ pub(super) struct PagePassCaches {
     /// The latest interpretations `main` refused, so the reads that follow a page's first one
     /// find it while the passes move on to the next pages.
     recent: RecentBudgetCache<RawSpanKey, Arc<InterpretedPage>>,
+    /// What the running-artifact sweep needs of each page the main cache does not hold.
+    digests: HashMap<usize, Arc<PageArtifactDigest>>,
+    digest_bytes: usize,
+    digests_enabled: bool,
     stats: Arc<PagePassStats>,
 }
 
@@ -41,8 +47,18 @@ impl PagePassCaches {
                 RECENT_ENTRIES_PER_THREAD * threads + RECENT_ENTRIES_SPARE,
                 PAGE_PASS_CACHE_MAX_BYTES,
             ),
+            digests: HashMap::new(),
+            digest_bytes: 0,
+            digests_enabled: true,
             stats: Arc::new(PagePassStats::default()),
         }
+    }
+
+    /// Keep no page digests, so the running-artifact sweep reads every page it needs.
+    #[cfg(test)]
+    pub(super) fn without_digests(mut self) -> Self {
+        self.digests_enabled = false;
+        self
     }
 
     /// Replace the recent cache with one of `entries` entries and `bytes` bytes.
@@ -61,6 +77,28 @@ impl PagePassCaches {
     pub(super) fn clear(&mut self) {
         self.main.clear();
         self.recent.clear();
+        self.digests.clear();
+        self.digest_bytes = 0;
+    }
+
+    /// Whether a flattened interpretation of `page_index` read under `key` should leave a digest:
+    /// none exists, there is room, and the main cache will not serve the page's later reads.
+    pub(super) fn wants_digest(&self, page_index: usize, key: &RawSpanKey) -> bool {
+        self.digests_enabled
+            && self.digest_bytes < PAGE_ARTIFACT_DIGEST_MAX_BYTES
+            && !self.digests.contains_key(&page_index)
+            && self.main.get(key).is_none()
+    }
+
+    pub(super) fn insert_digest(&mut self, page_index: usize, digest: Arc<PageArtifactDigest>, bytes: usize) {
+        if self.digest_bytes + bytes <= PAGE_ARTIFACT_DIGEST_MAX_BYTES && !self.digests.contains_key(&page_index) {
+            self.digest_bytes += bytes;
+            self.digests.insert(page_index, digest);
+        }
+    }
+
+    pub(super) fn digest(&self, page_index: usize) -> Option<Arc<PageArtifactDigest>> {
+        self.digests.get(&page_index).cloned()
     }
 
     /// The entry a read with or without CMSY capture is served from: the main cache first, then

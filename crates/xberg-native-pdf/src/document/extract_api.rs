@@ -12,7 +12,7 @@ const MAX_PAGE_CONTENT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_PAGE_CONTENT_ITEMS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ScriptGeometry {
+pub(super) enum ScriptGeometry {
     Flatten,
     Preserve,
 }
@@ -559,6 +559,9 @@ impl PdfDocument {
             estimated_bytes = admitted.unwrap_or_else(|| page.estimated_bytes()),
             "page pass read"
         );
+        if script_geometry == ScriptGeometry::Flatten {
+            self.record_artifact_digest(page_index, &key, &page);
+        }
         if let Some(preserved) = preserved {
             // The preserved read shares the content run, so it has the same document effects;
             // only the flattened read records script baselines. ~keep
@@ -615,7 +618,12 @@ impl PdfDocument {
     /// Repeat the document effects `page`'s interpretation had, as a cache hit does: push its
     /// warnings (the sink collapses repeats as it did for them), charge its recoveries, and record
     /// its MC-scope /ActualText entry and, for `Some` geometry, its script baselines.
-    fn replay_read_effects(&self, page_index: usize, script_geometry: Option<ScriptGeometry>, page: &InterpretedPage) {
+    pub(super) fn replay_read_effects(
+        &self,
+        page_index: usize,
+        script_geometry: Option<ScriptGeometry>,
+        page: &InterpretedPage,
+    ) {
         self.warning_sink.extend(page.warnings.iter().cloned());
         self.recovery_counts().charge(&page.recovered);
         self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());

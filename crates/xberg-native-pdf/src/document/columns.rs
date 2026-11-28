@@ -9,6 +9,7 @@
 // these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
 // note and the file's baseline entry together once it goes green. Help wanted.
 
+use super::page_artifact_digest::PageArtifactInputs;
 use super::*;
 
 // Baselines this thread compared against a bare page-number candidate's line, so a test can prove the
@@ -2655,7 +2656,7 @@ impl PdfDocument {
         });
     }
 
-    fn ensure_running_artifact_signatures(
+    pub(super) fn ensure_running_artifact_signatures(
         &self,
     ) -> Result<std::sync::Arc<std::collections::HashMap<String, RunningArtifactSignature>>> {
         {
@@ -2689,24 +2690,32 @@ impl PdfDocument {
         let mut signature_positions: std::collections::HashMap<String, Vec<(usize, crate::geometry::Rect, String)>> =
             std::collections::HashMap::new();
         for pi in 0..page_count {
-            let mut spans = match self.extract_spans_raw(pi) {
-                Ok(s) => s,
-                Err(_) => continue,
+            // A page whose first read left a digest is not read again: the digest holds what the
+            // loop derives from the spans, and replaying it does what that read does. ~keep
+            let digest = self.replay_artifact_digest(pi);
+            let read_inputs;
+            let inputs = match &digest {
+                Some(digest) => &digest.inputs,
+                None => {
+                    let mut spans = match self.extract_spans_raw(pi) {
+                        Ok(s) => s,
+                        Err(_) => continue,
+                    };
+                    self.map_spans_into_displayed_frame(pi, &mut spans);
+                    let (page_width, page_height) = match self.get_page_media_box(pi) {
+                        Ok((_, _, w, h)) if h > 0.0 => (w, h),
+                        _ => continue,
+                    };
+                    read_inputs = PageArtifactInputs::from_spans(&spans, page_width, page_height);
+                    &read_inputs
+                }
             };
-            self.map_spans_into_displayed_frame(pi, &mut spans);
-            let (page_width, page_height) = match self.get_page_media_box(pi) {
-                Ok((_, _, w, h)) if h > 0.0 => (w, h),
-                _ => continue,
-            };
-            let vertical = Self::page_is_vertical(&spans);
             // Require that the page has CONTENT outside the chrome band(s)
             // before counting band spans as candidate artifacts. Otherwise, a
             // page consisting only of a title near the top would have its own
             // title classified as a "running header" across all pages. (For
             // horizontal pages this is identical to the prior top/bottom test.) ~keep
-            let has_body_content = spans.iter().any(|s| {
-                !s.text.trim().is_empty() && !Self::in_chrome_band(&s.bbox, page_width, page_height, vertical)
-            });
+            let has_body_content = inputs.has_body_content;
             if has_body_content {
                 body_content_pages.insert(pi);
             }
@@ -2714,14 +2723,7 @@ impl PdfDocument {
             // even when there's no body content so an all-chrome cover page
             // still registers as the signature's first appearance. ~keep
             let mut seen_this_page: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-            for s in spans.iter() {
-                let trimmed = s.text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if !Self::in_chrome_band(&s.bbox, page_width, page_height, vertical) {
-                    continue;
-                }
+            for (bbox, trimmed) in &inputs.chrome {
                 let sig = Self::normalize_artifact_signature(trimmed);
                 if sig.is_empty() || sig.chars().count() < 2 {
                     continue;
@@ -2729,7 +2731,7 @@ impl PdfDocument {
                 signature_positions
                     .entry(sig.clone())
                     .or_default()
-                    .push((pi, s.bbox, trimmed.to_string()));
+                    .push((pi, *bbox, trimmed.to_string()));
                 seen_this_page.entry(sig).or_insert_with(|| trimmed.to_string());
             }
             // Track literal variants — if the literal text for a signature
