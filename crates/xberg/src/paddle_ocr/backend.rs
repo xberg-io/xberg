@@ -377,9 +377,12 @@ struct SharedEngineModels {
 }
 
 /// The pool key of the shared models a read resolves.
+///
+/// The classifier mode leads the key, so a tier name that ends in `/cls` cannot collide with the
+/// key of a classified read of the tier before it.
 fn shared_models_key(config: &PaddleOcrConfig, angle_classifier: bool) -> String {
-    let key = format!("{}/{}", config.model_version, config.model_tier);
-    if angle_classifier { key + "/cls" } else { key }
+    let mode = if angle_classifier { "cls" } else { "plain" };
+    format!("{mode}:{}/{}", config.model_version, config.model_tier)
 }
 
 /// Resolves the shared models of one read, asking for the classifier only when it runs.
@@ -420,15 +423,16 @@ fn confirm_models_unchanged(loaded: &[VerifiedSnapshot]) -> Result<()> {
     }
 }
 
-/// Confirms the models an engine just loaded are the verified ones. When one changed, the shared
-/// paths cached under `shared_key` are forgotten: they would fail the same way on every retry,
-/// where a fresh resolution re-hashes the changed file and downloads it again if it is bad.
-fn confirm_models_or_forget_shared(
-    loaded: &[VerifiedSnapshot],
+/// Passes an engine start's outcome through, forgetting the shared paths cached under
+/// `shared_key` when it failed. A start that fails after resolving them (a model changed while
+/// loading, a file missing from the cache, a snapshot that cannot be taken) would otherwise fail
+/// the same way on every retry; a fresh resolution re-hashes the files and downloads them again
+/// if they are bad.
+fn forget_shared_on_failure<T>(
+    outcome: Result<T>,
     shared_paths: &InitPool<SharedEngineModels>,
     shared_key: &str,
-) -> Result<()> {
-    let outcome = confirm_models_unchanged(loaded);
+) -> Result<T> {
     if outcome.is_err() {
         shared_paths
             .lock()
@@ -988,15 +992,19 @@ impl PaddleOcrBackend {
             plugin_name: "paddle-ocr".to_string(),
         })?;
         let engine = init_cell.get_or_try_init(|| -> Result<Arc<PaddleOcrEngine>> {
-            let shared = Self::get_or_init_shared_paths(model_manager, shared_paths, config, plan.angle_classifier)?;
-            #[cfg(feature = "paddle-ocr-ort")]
-            let _options_guard = PaddleOptionsGuard::set(options);
-            let (engine, loaded) =
-                Self::initialize_engine(family, tier, plan.models(&shared, &resolved), accel.cloned(), backend)?;
-            // The engines open the model files by path, after the checksum was verified.
-            confirm_models_or_forget_shared(&loaded, shared_paths, &shared_models_key(config, plan.angle_classifier))?;
-            tracing::info!(family, model_key = %resolved.model_key, "PaddleOCR engine initialized successfully");
-            Ok(engine)
+            let start = || -> Result<Arc<PaddleOcrEngine>> {
+                let shared =
+                    Self::get_or_init_shared_paths(model_manager, shared_paths, config, plan.angle_classifier)?;
+                #[cfg(feature = "paddle-ocr-ort")]
+                let _options_guard = PaddleOptionsGuard::set(options);
+                let (engine, loaded) =
+                    Self::initialize_engine(family, tier, plan.models(&shared, &resolved), accel.cloned(), backend)?;
+                // The engines open the model files by path, after the checksum was verified.
+                confirm_models_unchanged(&loaded)?;
+                tracing::info!(family, model_key = %resolved.model_key, "PaddleOCR engine initialized successfully");
+                Ok(engine)
+            };
+            forget_shared_on_failure(start(), shared_paths, &shared_models_key(config, plan.angle_classifier))
         })?;
 
         Ok(Arc::clone(engine))
@@ -2893,7 +2901,8 @@ mod tests {
         let pool = pool_holding("v6/small");
         let other = init_cell_for_key(&pool, "v6/medium").unwrap();
 
-        confirm_models_or_forget_shared(&loading(&det, &rec), &pool, "v6/small").expect("unchanged models pass");
+        forget_shared_on_failure(confirm_models_unchanged(&loading(&det, &rec)), &pool, "v6/small")
+            .expect("unchanged models pass");
         assert_eq!(
             pool.lock().unwrap().len(),
             2,
@@ -2901,12 +2910,34 @@ mod tests {
         );
 
         std::fs::write(&det, b"tampered det weights").unwrap();
-        let error = confirm_models_or_forget_shared(&loading(&det, &rec), &pool, "v6/small").unwrap_err();
+        let error =
+            forget_shared_on_failure(confirm_models_unchanged(&loading(&det, &rec)), &pool, "v6/small").unwrap_err();
 
         assert!(error.to_string().contains("changed while it was loaded"), "{error}");
         let pool = pool.lock().unwrap();
         assert!(!pool.contains_key("v6/small"), "the cached paths are evicted");
         assert!(pool.get("v6/medium").is_some_and(|cell| Arc::ptr_eq(cell, &other)));
+    }
+
+    #[test]
+    fn an_engine_start_that_fails_before_the_load_check_forgets_the_shared_paths_too() {
+        let pool = pool_holding("cls:v6/small");
+        let rec = ResolvedRecModel {
+            model_dir: PathBuf::from("/nonexistent/rec"),
+            dict_file: PathBuf::from("/nonexistent/dict.txt"),
+            model_key: "v6:small".to_string(),
+        };
+        let models = EngineModels {
+            det_model: Path::new("/nonexistent/det"),
+            cls_model: None,
+            rec: &rec,
+        };
+
+        let outcome = PaddleOcrBackend::initialize_engine("latin", "small", models, None, PaddleInferenceBackend::Ort);
+        assert!(outcome.is_err(), "a model missing from the cache fails the start");
+
+        assert!(forget_shared_on_failure(outcome, &pool, "cls:v6/small").is_err());
+        assert!(pool.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -2927,8 +2958,18 @@ mod tests {
             model_tier: "small".to_string(),
             ..PaddleOcrConfig::default()
         };
-        assert_eq!(shared_models_key(&config, false), "pp-ocrv6/small");
-        assert_eq!(shared_models_key(&config, true), "pp-ocrv6/small/cls");
+        assert_eq!(shared_models_key(&config, false), "plain:pp-ocrv6/small");
+        assert_eq!(shared_models_key(&config, true), "cls:pp-ocrv6/small");
+
+        let fallback_tier = PaddleOcrConfig {
+            model_tier: "small/cls".to_string(),
+            ..config.clone()
+        };
+        assert_ne!(
+            shared_models_key(&fallback_tier, false),
+            shared_models_key(&config, true),
+            "an unclassified read of tier `small/cls` is not a classified read of `small`"
+        );
     }
 
     #[test]

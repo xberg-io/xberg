@@ -1428,8 +1428,8 @@ pub(crate) struct VerifiedSnapshot {
 #[cfg(model_download)]
 #[cfg_attr(not(paddle_ocr), allow(dead_code))]
 impl VerifiedSnapshot {
-    /// The stamp [`verify_sha256`] recorded for `path`; a file with no record is hashed against
-    /// `expected` first. A file that cannot be hashed to `expected` is an error, and one that
+    /// The stamp [`verify_sha256`] recorded for `path` under the digest `expected`; a file with no
+    /// record, or one made under another digest, is hashed against `expected` first. A file that cannot be hashed to `expected` is an error, and one that
     /// changed while it was hashed (or that has no checksum to hash against) keeps no record, so
     /// its snapshot fails [`Self::unchanged_since_verified`].
     pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
@@ -1438,6 +1438,7 @@ impl VerifiedSnapshot {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(path)
+                .filter(|verified| verified.sha256 == expected)
                 .map(|verified| verified.stamp.clone())
         };
         let stamp = match recorded() {
@@ -1916,6 +1917,20 @@ mod verified_memo_tests {
         let snapshot = VerifiedSnapshot::take_verified(&path, "", "model").unwrap();
 
         assert!(!snapshot.unchanged_since_verified());
+    }
+
+    #[test]
+    fn a_record_made_under_another_digest_does_not_pass_for_the_requested_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.onnx");
+        write_aged(&path, b"weights", HOUR);
+        verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
+
+        let error = VerifiedSnapshot::take_verified(&path, &sha256(b"other weights"), "model")
+            .err()
+            .expect("the file does not hold the requested digest");
+
+        assert!(error.contains("Checksum mismatch"), "{error}");
     }
 
     #[test]

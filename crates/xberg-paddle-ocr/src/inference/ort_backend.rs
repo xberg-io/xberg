@@ -222,19 +222,14 @@ mod tests {
         assert_eq!(APPLIED_THREADS.with(|cell| cell.get()), Some(3));
     }
 
-    /// A unique scratch path; the crate has no temp-file dev-dependency.
-    fn scratch_model_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("xberg-paddle-ocr-{}-{name}.onnx", std::process::id()))
-    }
-
     #[test]
     fn a_file_that_is_not_a_model_fails_to_load_like_its_bytes_do() {
-        let path = scratch_model_path("not-a-model");
+        let dir = tempfile::tempdir().expect("private scratch directory");
+        let path = dir.path().join("not-a-model.onnx");
         std::fs::write(&path, b"not an ONNX model").expect("write the scratch file");
 
         let from_file = OrtBackend::load_file(&path, 1, None).err();
         let from_memory = OrtBackend::load(b"not an ONNX model", 1, None).err();
-        let _ = std::fs::remove_file(&path);
 
         for error in [from_file, from_memory] {
             let error = error.expect("garbage is not a model");
@@ -244,7 +239,8 @@ mod tests {
 
     #[test]
     fn a_missing_model_file_fails_to_load() {
-        let error = OrtBackend::load_file(&scratch_model_path("missing"), 1, None)
+        let dir = tempfile::tempdir().expect("private scratch directory");
+        let error = OrtBackend::load_file(&dir.path().join("missing.onnx"), 1, None)
             .err()
             .expect("a missing file is not a model");
 
