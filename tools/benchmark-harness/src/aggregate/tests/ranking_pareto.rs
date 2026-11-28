@@ -29,6 +29,9 @@ fn markdown_pdf_result(
         extra_tokens: vec![],
         correct: false,
         reading_order_score: None,
+        f1_score_text_excluding_ignorable: None,
+        table_teds: None,
+        table_teds_structure: None,
     });
     result
 }

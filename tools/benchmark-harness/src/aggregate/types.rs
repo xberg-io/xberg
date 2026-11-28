@@ -1,4 +1,4 @@
-//! Schema types for the aggregated benchmark output (v2.13.0).
+//! Schema types for the aggregated benchmark output (v2.14.0).
 //!
 //! Pure data definitions only — see [`super`] for the aggregation logic that populates them.
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Schema version for the aggregated output format.
-pub const SCHEMA_VERSION: &str = "2.13.0";
+pub const SCHEMA_VERSION: &str = "2.14.0";
 
 /// Consolidated results using aggregation format v2.8.0.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +259,16 @@ pub struct PerFixtureRow {
     pub f1_numeric: Option<f64>,
     /// Overall quality score (optional)
     pub quality_score: Option<f64>,
+    /// Text F1 excluding ground-truth ignorable spans; `None` without an `.ignorable.json` sidecar
+    /// (v2.14.0+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f1_text_excluding_ignorable: Option<f64>,
+    /// Table TEDS; `None` for plaintext output or without ground-truth tables (v2.14.0+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_teds: Option<f64>,
+    /// Structure-only table TEDS (TEDS-S); `None` whenever `table_teds` is (v2.14.0+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_teds_structure: Option<f64>,
     /// Whether extraction was correct (optional)
     pub correct: Option<bool>,
     /// Whether extraction succeeded
@@ -752,6 +762,23 @@ pub struct QualityPercentiles {
     /// Number of results whose `quality.reading_order_score` is present (v2.12.0+).
     #[serde(default)]
     pub reading_order_sample_count: usize,
+    /// Median `quality.f1_score_text_excluding_ignorable` over the results that carry one;
+    /// report-only. `None` when no result has an `.ignorable.json` sidecar (v2.14.0+).
+    #[serde(default)]
+    pub f1_text_excluding_ignorable_p50: Option<f64>,
+    /// Number of results whose `quality.f1_score_text_excluding_ignorable` is present (v2.14.0+).
+    #[serde(default)]
+    pub f1_text_excluding_ignorable_sample_count: usize,
+    /// Median `quality.table_teds` over the results that carry one; report-only. `None` when no
+    /// result was scored against ground-truth tables (v2.14.0+).
+    #[serde(default)]
+    pub table_teds_p50: Option<f64>,
+    /// Median `quality.table_teds_structure` (TEDS-S) over the same results (v2.14.0+).
+    #[serde(default)]
+    pub table_teds_structure_p50: Option<f64>,
+    /// Number of results whose `quality.table_teds` is present (v2.14.0+).
+    #[serde(default)]
+    pub table_teds_sample_count: usize,
 }
 
 /// Per-document and family-clustered quality means (v2.13.0+), over successful results plus

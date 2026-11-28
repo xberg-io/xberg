@@ -2,6 +2,7 @@
 
 use crate::adapter::OcrLanguagePolicy;
 use crate::fixture::FixtureManager;
+use crate::quality::sidecars::ScoringSidecars;
 use crate::stats::percentile_r7;
 use crate::types::{BatchCapability, BatchTimingScope, DurationStatistics, IterationResult, PerformanceMetrics};
 use crate::{Error, Result};
@@ -156,6 +157,30 @@ pub(super) fn load_quality_ground_truth(
     }
 
     Ok((ground_truth_map, markdown_gt_map))
+}
+
+/// Scoring sidecars (`.structural.json`/`.html` tables, `.ignorable.json`) per document, found beside
+/// each fixture's markdown ground truth, else its text ground truth. Fixtures without any sidecar
+/// map to an empty [`ScoringSidecars`], whose scores stay `None`.
+pub(super) fn load_scoring_sidecars(fixtures: &FixtureManager) -> Result<HashMap<PathBuf, ScoringSidecars>> {
+    let mut sidecars = HashMap::new();
+    for (fixture_path, fixture) in fixtures.fixtures() {
+        let fixture_dir = fixture_path.parent().unwrap_or_else(|| Path::new("."));
+        let Some(ground_truth) = fixture
+            .resolve_ground_truth_markdown_path(fixture_dir)
+            .or_else(|| fixture.resolve_ground_truth_path(fixture_dir))
+        else {
+            continue;
+        };
+        let loaded = ScoringSidecars::load_beside(&ground_truth).map_err(|error| {
+            Error::Benchmark(format!(
+                "failed to load scoring sidecars for {}: {error}",
+                fixture.document.display()
+            ))
+        })?;
+        sidecars.insert(fixture.resolve_document_path(fixture_dir), loaded);
+    }
+    Ok(sidecars)
 }
 
 /// Calculate statistics from iteration results

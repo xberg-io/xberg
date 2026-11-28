@@ -277,6 +277,9 @@ fn build_quality_percentiles(results: &[&BenchmarkResult]) -> Option<QualityPerc
         .collect();
     reading_orders.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let reading_order_p50 = (!reading_orders.is_empty()).then(|| sanitize_f64(percentile_r7(&reading_orders, 0.50)));
+    let f1_texts_excluding_ignorable = sorted_optional_quality(results, |q| q.f1_score_text_excluding_ignorable);
+    let table_teds = sorted_optional_quality(results, |q| q.table_teds);
+    let table_teds_structure = sorted_optional_quality(results, |q| q.table_teds_structure);
 
     f1_texts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     f1_numerics.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -314,7 +317,31 @@ fn build_quality_percentiles(results: &[&BenchmarkResult]) -> Option<QualityPerc
         quality_score_p99: sanitize_f64(percentile_r7(&quality_scores, 0.99)),
         reading_order_p50,
         reading_order_sample_count: reading_orders.len(),
+        f1_text_excluding_ignorable_p50: median_of_sorted(&f1_texts_excluding_ignorable),
+        f1_text_excluding_ignorable_sample_count: f1_texts_excluding_ignorable.len(),
+        table_teds_p50: median_of_sorted(&table_teds),
+        table_teds_structure_p50: median_of_sorted(&table_teds_structure),
+        table_teds_sample_count: table_teds.len(),
     })
+}
+
+/// The finite values of an optional quality metric across `results`, sorted ascending.
+fn sorted_optional_quality(
+    results: &[&BenchmarkResult],
+    metric: impl Fn(&crate::types::QualityMetrics) -> Option<f64>,
+) -> Vec<f64> {
+    let mut values: Vec<f64> = results
+        .iter()
+        .filter_map(|r| r.quality.as_ref().and_then(&metric))
+        .filter(|v| v.is_finite())
+        .collect();
+    values.sort_by(f64::total_cmp);
+    values
+}
+
+/// R-7 median of ascending `values`; `None` when there are none, never a fabricated 0.
+fn median_of_sorted(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| sanitize_f64(percentile_r7(values, 0.50)))
 }
 
 /// Family a result is clustered under: its declared `fixture_family`, else its own document.

@@ -350,6 +350,9 @@ fn build_results(
                     extra_tokens: vec![],
                     correct: false,
                     reading_order_score: None,
+                    f1_score_text_excluding_ignorable: None,
+                    table_teds: None,
+                    table_teds_structure: None,
                 }),
                 iterations: (0..ITERATIONS)
                     .map(|index| IterationResult {

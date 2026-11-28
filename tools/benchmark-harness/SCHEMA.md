@@ -1,4 +1,4 @@
-# Aggregation Schema v2.13.0
+# Aggregation Schema v2.14.0
 
 This document describes the structure of `aggregated.json` produced by `benchmark-harness consolidate`.
 
@@ -6,7 +6,7 @@ This document describes the structure of `aggregated.json` produced by `benchmar
 
 ```json
 {
-  "schema_version": "2.13.0",
+  "schema_version": "2.14.0",
   "by_framework_mode": {
     "<aggregate_key>": {
       /* FrameworkModeAggregation */
@@ -180,13 +180,27 @@ Includes p50, p95, p99 for all F1 metrics. Layout percentiles are `null` for pla
   "quality_score_p95": 0.8,
   "quality_score_p99": 0.7,
   "reading_order_p50": 0.81, // null when no result carries a reading-order score (v2.12.0+)
-  "reading_order_sample_count": 38 // results with a reading-order score (v2.12.0+)
+  "reading_order_sample_count": 38, // results with a reading-order score (v2.12.0+)
+  "f1_text_excluding_ignorable_p50": 0.9, // null when no fixture has an .ignorable.json sidecar (v2.14.0+)
+  "f1_text_excluding_ignorable_sample_count": 12, // (v2.14.0+)
+  "table_teds_p50": 0.74, // null when no result was scored against ground-truth tables (v2.14.0+)
+  "table_teds_structure_p50": 0.86, // TEDS-S on the same table pairs (v2.14.0+)
+  "table_teds_sample_count": 9 // (v2.14.0+)
 }
 ```
 
 `reading_order_p50` is the median of `quality.reading_order_score` over the successful results that
 have one; results without it (too few anchor tokens, see `quality::reading_order_score`) are not
 counted as 0. It is report-only and is not part of `quality_score`.
+
+The v2.14.0 medians follow the same rule: each covers only the results that carry the metric, and
+none is part of `quality_score`. `f1_text_excluding_ignorable` is TF1 after removing the output's
+spans that match a ground-truth ignorable block (`<id>.ignorable.json`: headers, footers, page
+numbers, captions, ...), as OmniDocBench's matcher sets them aside. `table_teds` and
+`table_teds_structure` are TEDS and TEDS-S (PubTabNet; OmniDocBench's evaluator) of the output's
+GFM and HTML tables against the ground-truth tables of `<id>.structural.json`, else `<id>.html`,
+matched one to one with an unmatched table on either side scoring 0; plaintext output and fixtures
+without ground-truth tables have none.
 
 `quality` covers successful results only; the quality rankings read it and apply success coverage
 separately, so a failure is penalised once. `quality_including_failures` (v2.13.0+) is the same
@@ -290,6 +304,9 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
     /* SystemLoad — Optional, v2.8.0+ */
   },
   "fixture_family": "ocr_image", // Optional, v2.13.0+; the fixture's metadata.family, omitted when it declares none
+  "f1_text_excluding_ignorable": 0.94, // Optional, v2.14.0+; omitted without an .ignorable.json sidecar
+  "table_teds": 0.81, // Optional, v2.14.0+; omitted for plaintext or without ground-truth tables
+  "table_teds_structure": 0.9, // Optional, v2.14.0+; TEDS-S, present whenever table_teds is
   "iterations": [
     {
       "iteration": 1,
@@ -532,6 +549,20 @@ exactly `min(count, 50)` ids.
 a quality metric means xberg scored higher. All medians cover only the shared fixtures, so a
 competitor that ran 3 of 4 documents is compared on those 3 rather than credited or penalised for
 the fourth.
+
+## Migration from v2.13.0 to v2.14.0
+
+Additive only; 2.13.0 aggregates still deserialize (every new field defaults); `validate-artifacts`
+accepts only the current version.
+
+- **`QualityMetrics.f1_score_text_excluding_ignorable`**, **`PerFixtureRow.f1_text_excluding_ignorable`**
+  and **`QualityPercentiles.f1_text_excluding_ignorable_p50` / `_sample_count`**: TF1 with
+  ground-truth ignorable spans removed from the output, for fixtures with an `.ignorable.json`.
+- **`QualityMetrics.table_teds` / `table_teds_structure`**, the matching `PerFixtureRow` columns
+  and **`QualityPercentiles.table_teds_p50` / `table_teds_structure_p50` / `table_teds_sample_count`**:
+  table TEDS and TEDS-S for fixtures with a `.structural.json` or `.html` table sidecar.
+- None of them enters `quality_score` or a ranking; a fixture without the sidecar reports no value,
+  never 0.
 
 ## Migration from v2.12.0 to v2.13.0
 

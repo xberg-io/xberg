@@ -19,6 +19,9 @@ fn quality(tf1: f64, sf1: Option<f64>, score: f64, reading_order: Option<f64>) -
         extra_tokens: vec![],
         correct: false,
         reading_order_score: reading_order,
+        f1_score_text_excluding_ignorable: None,
+        table_teds: None,
+        table_teds_structure: None,
     }
 }
 

@@ -593,6 +593,23 @@ pub struct QualityMetrics {
     /// side was empty or too few unambiguous anchor tokens were found to report a number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading_order_score: Option<f64>,
+
+    /// Text token F1 (0.0-1.0) after removing the extraction's spans that match a ground-truth
+    /// ignorable block (headers, footers, page numbers, captions, ...), so they are neither
+    /// rewarded nor penalised. REPORT-ONLY. `None` when the fixture has no `.ignorable.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f1_score_text_excluding_ignorable: Option<f64>,
+
+    /// Table TEDS (0.0-1.0): tree-edit-distance similarity of the output's tables to the
+    /// ground-truth tables, one-to-one matched, an unmatched table counting 0. REPORT-ONLY.
+    /// `None` for plaintext output, or when the fixture has no table sidecar or no table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_teds: Option<f64>,
+
+    /// Structure-only table TEDS (TEDS-S, cell text ignored) on the same table pairs as
+    /// `table_teds`. REPORT-ONLY. `None` whenever `table_teds` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_teds_structure: Option<f64>,
 }
 
 /// Framework capability metadata

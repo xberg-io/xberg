@@ -1,8 +1,8 @@
-//! Aggregation module for benchmark results (v2.13.0 output schema).
+//! Aggregation module for benchmark results (v2.14.0 output schema).
 //!
 //! Groups [`BenchmarkResult`] records by framework-and-mode, output format, file type, and
 //! OCR usage (yes/no), then computes percentile-based statistics for each
-//! group. The output schema (`schema_version: "2.13.0"`) surfaces TF1 and SF1 separately
+//! group. The output schema (`schema_version: "2.14.0"`) surfaces TF1 and SF1 separately
 //! with per-fixture rows preserved and split rankings by output format, plus a cohort-wide
 //! [`FailureSummary`] rolling up framework-fault vs infrastructure failures (v2.9.0+), plus
 //! paired layout-vs-baseline ([`LayoutImpact`]) and xberg-vs-competitor ([`HeadToHead`])
@@ -376,17 +376,7 @@ fn build_per_fixture_results(results: &[BenchmarkResult]) -> Vec<PerFixtureRow> 
             None
         };
 
-        let (f1_text, f1_layout, f1_numeric, quality_score, correct) = if let Some(q) = &result.quality {
-            (
-                Some(q.f1_score_text),
-                q.f1_score_layout,
-                Some(q.f1_score_numeric),
-                Some(q.quality_score),
-                Some(q.correct),
-            )
-        } else {
-            (None, None, None, None, None)
-        };
+        let scores = result.quality.as_ref();
 
         fixture_rows.push(PerFixtureRow {
             framework: framework.to_string(),
@@ -398,11 +388,14 @@ fn build_per_fixture_results(results: &[BenchmarkResult]) -> Vec<PerFixtureRow> 
             file_type: result.file_extension.clone(),
             duration_ms: result.duration.as_secs_f64() * 1000.0,
             peak_memory_mb: result.metrics.peak_memory_bytes as f64 / 1_000_000.0,
-            f1_text,
-            f1_layout,
-            f1_numeric,
-            quality_score,
-            correct,
+            f1_text: scores.map(|q| q.f1_score_text),
+            f1_layout: scores.and_then(|q| q.f1_score_layout),
+            f1_numeric: scores.map(|q| q.f1_score_numeric),
+            quality_score: scores.map(|q| q.quality_score),
+            f1_text_excluding_ignorable: scores.and_then(|q| q.f1_score_text_excluding_ignorable),
+            table_teds: scores.and_then(|q| q.table_teds),
+            table_teds_structure: scores.and_then(|q| q.table_teds_structure),
+            correct: scores.map(|q| q.correct),
             success: result.success,
             error_kind,
             file_size: result.file_size,
