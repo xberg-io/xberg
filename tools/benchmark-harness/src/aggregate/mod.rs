@@ -128,6 +128,7 @@ pub fn aggregate_new_format(results: &[BenchmarkResult]) -> NewConsolidatedResul
         format_support,
         layout_impact,
         head_to_head,
+        omnidocbench_official: None,
     }
 }
 
@@ -171,6 +172,7 @@ fn empty_consolidated_results() -> NewConsolidatedResults {
         format_support: FormatSupportMatrix::default(),
         layout_impact: Vec::new(),
         head_to_head: Vec::new(),
+        omnidocbench_official: None,
     }
 }
 

@@ -52,6 +52,11 @@ pub struct NewConsolidatedResults {
     /// (xberg framework, competitor framework, output format, mode, file type) (v2.12.0+). `#[serde(default)]` so pre-2.12.0 aggregates still deserialize.
     #[serde(default)]
     pub head_to_head: Vec<HeadToHead>,
+    /// OmniDocBench's official evaluator results per framework, folded in by
+    /// `consolidate --omnidocbench-official` (v2.14.0+). [`super::aggregate_new_format`] leaves it
+    /// empty; it is evaluator output, not a function of the per-fixture results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omnidocbench_official: Option<crate::omnidocbench_official::OmniDocBenchOfficialReport>,
 }
 
 /// Paired comparison of one metric over the fixtures both sides produced a value for.

@@ -40,7 +40,10 @@ This document describes the structure of `aggregated.json` produced by `benchmar
   ],
   "head_to_head": [
     /* HeadToHead[] — v2.12.0+, see "HeadToHead" */
-  ]
+  ],
+  "omnidocbench_official": {
+    /* Optional, v2.14.0+; see "OmniDocBench official evaluator" */
+  }
 }
 ```
 
@@ -561,6 +564,46 @@ a quality metric means xberg scored higher. All medians cover only the shared fi
 competitor that ran 3 of 4 documents is compared on those 3 rather than credited or penalised for
 the fourth.
 
+## OmniDocBench official evaluator (v2.14.0+)
+
+`omnidocbench_official` is present only when `consolidate --omnidocbench-official <file>` folded in
+the report `omnidocbench_official/runner.py evaluate` wrote. It holds OmniDocBench's own evaluator
+results, at the pinned evaluator revision, for the outputs a harness run saved with
+`run --save-extractions`, keyed per framework:
+
+```json
+{
+  "schema_version": 1,
+  "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7",
+  "selection": "omnidocbench-v1",
+  "cohorts": ["omnidocbench-native-v1", "omnidocbench-ocr-v1"],
+  "frameworks": {
+    "xberg-markdown-baseline-batch": {
+      "omnidocbench_official_text_edit": 0.12, // Edit_dist ALL_page_avg; lower is better
+      "omnidocbench_official_text_edit_whole": 0.1,
+      "omnidocbench_official_formula_edit": 0.3, // CDM is not run
+      "omnidocbench_official_formula_edit_whole": 0.28,
+      "omnidocbench_official_table_teds": 0.71,
+      "omnidocbench_official_table_teds_structure": 0.8,
+      "omnidocbench_official_table_edit": 0.25,
+      "omnidocbench_official_reading_order_edit": 0.15,
+      "pages": 150,
+      "empty_predictions": 2,
+      "failed_extractions": 1, // scored with an empty prediction
+      "per_page": {
+        "<fixture id>": {
+          "text_edit": 0.1, "formula_edit": null, "table_edit": null, "reading_order_edit": 0.2,
+          "table_teds": [], "table_teds_structure": []
+        }
+      }
+    }
+  }
+}
+```
+
+A metric the evaluator reported as `NaN` (no sample) is `null`, never 0. These values are not
+derived from `per_fixture_results` and `validate-artifacts` does not recompute them.
+
 ## Migration from v2.13.0 to v2.14.0
 
 Additive only; 2.13.0 aggregates still deserialize (every new field defaults); `validate-artifacts`
@@ -579,6 +622,8 @@ accepts only the current version.
   `_sample_count`**: display-formula edit distance for fixtures with ground-truth formulas.
 - None of them enters `quality_score` or a ranking; a fixture without the sidecar reports no value,
   never 0.
+- **`omnidocbench_official`**: OmniDocBench's official evaluator results per framework, when
+  `consolidate --omnidocbench-official` supplies them.
 
 ## Migration from v2.12.0 to v2.13.0
 
