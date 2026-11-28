@@ -403,10 +403,16 @@ const MAX_MEMOIZED_DIGESTS: usize = 4096;
 #[cfg(unix)]
 fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
     let mut seen = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
-    if seen.len() >= MAX_MEMOIZED_DIGESTS {
+    remember_within(&mut seen, MAX_MEMOIZED_DIGESTS, path, (state, digest));
+}
+
+/// [`remember_digest`] into `seen`, which holds at most `capacity` entries.
+#[cfg(unix)]
+fn remember_within(seen: &mut HashMap<PathBuf, SeenDigest>, capacity: usize, path: PathBuf, entry: SeenDigest) {
+    if seen.len() >= capacity {
         seen.clear();
     }
-    seen.insert(path, (state, digest));
+    seen.insert(path, entry);
 }
 #[cfg(unix)]
 static DIGESTS: LazyLock<Mutex<HashMap<PathBuf, SeenDigest>>> = LazyLock::new(Default::default);
@@ -1559,19 +1565,20 @@ mod tests {
         let file = directory.path().join("eng.traineddata");
         std::fs::write(&file, b"model").unwrap();
         let stamp = super::FileStamp::of(&std::fs::metadata(&file).unwrap()).unwrap();
-        for index in 0..=super::MAX_MEMOIZED_DIGESTS {
-            super::remember_digest(
+        // ~keep A private map: the process-wide memo is shared with tests that read it back.
+        let mut seen = std::collections::HashMap::new();
+        for index in 0..10 {
+            super::remember_within(
+                &mut seen,
+                4,
                 directory.path().join(format!("{index}.traineddata")),
-                stamp,
-                "digest".into(),
+                (stamp, "digest".into()),
             );
+            assert!(seen.len() <= 4);
         }
         assert!(
-            super::DIGESTS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .len()
-                <= super::MAX_MEMOIZED_DIGESTS
+            seen.contains_key(&directory.path().join("9.traineddata")),
+            "the newest entry is kept"
         );
     }
 
