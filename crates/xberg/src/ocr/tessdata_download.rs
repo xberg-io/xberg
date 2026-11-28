@@ -397,9 +397,9 @@ type SeenDigest = (FileStamp, String);
 #[cfg(unix)]
 const MAX_MEMOIZED_DIGESTS: usize = 4096;
 
-/// Remember `digest` for `path` at `state`, forgetting everything first when the memo is full: a
-/// service that OCRs against successive directories would otherwise keep every path it ever used,
-/// and dropping the memo only turns later lookups into a read.
+/// Remember `digest` for `path` at `state`, evicting one entry first when a new path finds the memo
+/// full: a service that OCRs against successive directories would otherwise keep every path it ever
+/// used, and dropping an entry only turns a later lookup into a read.
 #[cfg(unix)]
 fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
     let mut seen = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -409,8 +409,11 @@ fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
 /// [`remember_digest`] into `seen`, which holds at most `capacity` entries.
 #[cfg(unix)]
 fn remember_within(seen: &mut HashMap<PathBuf, SeenDigest>, capacity: usize, path: PathBuf, entry: SeenDigest) {
-    if seen.len() >= capacity {
-        seen.clear();
+    if seen.len() >= capacity
+        && !seen.contains_key(&path)
+        && let Some(evicted) = seen.keys().next().cloned()
+    {
+        seen.remove(&evicted);
     }
     seen.insert(path, entry);
 }
@@ -1580,6 +1583,11 @@ mod tests {
             seen.contains_key(&directory.path().join("9.traineddata")),
             "the newest entry is kept"
         );
+
+        let kept: Vec<_> = seen.keys().cloned().collect();
+        super::remember_within(&mut seen, 4, kept[0].clone(), (stamp, "newer digest".into()));
+        assert_eq!(seen.len(), 4, "re-inserting a known path evicts nothing");
+        assert!(kept.iter().all(|path| seen.contains_key(path)));
     }
 
     #[test]

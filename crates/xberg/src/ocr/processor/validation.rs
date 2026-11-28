@@ -381,6 +381,7 @@ fn hash_pack_identities_with<'a>(
             }
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 // ~keep A file that cannot be inspected is not an absent one.
+                tracing::warn!(path = %path.display(), %error, "Cannot inspect a Tesseract model file");
                 identified = false;
                 hasher.update(&[2]);
             }
