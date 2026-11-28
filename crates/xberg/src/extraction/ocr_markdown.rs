@@ -187,15 +187,14 @@ fn marker_text(marker: char) -> CowStr<'static> {
 }
 
 /// Lift the inline tags that are structure out of the raw inline HTML the Markdown parser reports.
-/// A `<sup>`/`<sub>` pair must open and close inside the same block and inline span, so a stray or
-/// crossed tag stays escaped text; tags in code spans and entity-escaped tags are text events and
+/// A `<sup>`/`<sub>` pair must open and close inside the same block and inline span, so a stray tag
+/// stays escaped text, and so does every tag of a crossed group (`<sup>a<sub>b</sup>c</sub>`); tags in code spans and entity-escaped tags are text events and
 /// never reach here. Outside a table cell a pair becomes the parser's own script tags; inside one,
 /// and for every `<br>` (a heading takes a space instead), a marker [`resolve_markers`] turns into
 /// annotations and line breaks. Returns whether anything was lifted.
 fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
-    // An open tag's event index, its script and whether it sits in a table cell; `None` marks the
-    // start of an inline span, which a tag must close inside. ~keep
-    let mut open: Vec<Option<(usize, Script, bool)>> = Vec::new();
+    // A tag must close inside the inline span it opened in. ~keep
+    let mut open: Vec<OpenTag> = Vec::new();
     let mut pairs = Vec::new();
     let (mut in_heading, mut in_cell, mut lifted) = (false, false, false);
     for (index, event) in events.iter_mut().enumerate() {
@@ -222,14 +221,13 @@ fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
                     lifted = true;
                 }
                 Some(LiftedTag::Open(script)) => open.push(Some((index, script, in_cell))),
-                Some(LiftedTag::Close(script)) => {
-                    if let Some(Some((start, open_script, cell))) = open.last().copied()
-                        && open_script == script
-                    {
+                Some(LiftedTag::Close(script)) => match open.last().copied() {
+                    Some(Some((start, open_script, cell))) if open_script == script => {
                         open.pop();
                         pairs.push((start, index, script, cell));
                     }
-                }
+                    _ => drop_crossed_group(&mut open, &mut pairs, script),
+                },
                 None => {}
             },
             _ => {}
@@ -249,27 +247,65 @@ fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
     lifted
 }
 
+/// An open tag, as [`lift_inline_html`] tracks it: its event index, its script and whether it sits in a
+/// table cell; `None` marks the start of an inline span.
+type OpenTag = Option<(usize, Script, bool)>;
+
+/// A close that matches an open tag below the innermost one crosses it: every tag of the group from
+/// that open tag on stays text, including pairs already made inside it.
+fn drop_crossed_group(open: &mut Vec<OpenTag>, pairs: &mut Vec<(usize, usize, Script, bool)>, script: Script) {
+    let span = open.iter().rposition(Option::is_none).map_or(0, |barrier| barrier + 1);
+    let Some(at) = open[span..]
+        .iter()
+        .rposition(|entry| entry.is_some_and(|(_, open_script, _)| open_script == script))
+    else {
+        return;
+    };
+    if let Some(Some((from, _, _))) = open.get(span + at).copied() {
+        open.truncate(span + at);
+        pairs.retain(|(start, ..)| *start < from);
+    }
+}
+
+/// The byte offsets of the script markers in `text` that pair up. A close that matches an open
+/// marker below the innermost one crosses it, and every marker of that group stays unpaired, as
+/// [`lift_inline_html`] keeps it.
+fn paired_markers(text: &str) -> std::collections::HashSet<usize> {
+    let mut open: Vec<(Script, usize)> = Vec::new();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (at, ch) in text.char_indices() {
+        let script = match ch {
+            SUP_OPEN | SUB_OPEN => {
+                open.push((if ch == SUP_OPEN { Script::Super } else { Script::Sub }, at));
+                continue;
+            }
+            SUP_CLOSE => Script::Super,
+            SUB_CLOSE => Script::Sub,
+            _ => continue,
+        };
+        match open.last().copied() {
+            Some((open_script, from)) if open_script == script => {
+                open.pop();
+                pairs.push((from, at));
+            }
+            _ => {
+                if let Some(index) = open.iter().rposition(|(open_script, _)| *open_script == script) {
+                    let from = open[index].1;
+                    open.truncate(index);
+                    pairs.retain(|(start, _)| *start < from);
+                }
+            }
+        }
+    }
+    pairs.into_iter().flat_map(|(from, to)| [from, to]).collect()
+}
+
 /// Text with its markers resolved: line breaks as `\n`, balanced script markers as annotations, an
 /// unbalanced one as the literal tag it stood for (the renderers escape it), trimmed, and the
 /// element's own annotations moved to the new offsets.
 fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<TextAnnotation>) {
     // Pair the script markers first, so an unpaired one can be written back as its tag. ~keep
-    let mut open: Vec<(Script, usize)> = Vec::new();
-    let mut paired = std::collections::HashSet::new();
-    for (at, ch) in text.char_indices() {
-        match ch {
-            SUP_OPEN => open.push((Script::Super, at)),
-            SUB_OPEN => open.push((Script::Sub, at)),
-            SUP_CLOSE | SUB_CLOSE => {
-                let script = if ch == SUP_CLOSE { Script::Super } else { Script::Sub };
-                if let Some(index) = open.iter().rposition(|(open_script, _)| *open_script == script) {
-                    paired.insert(open.remove(index).1);
-                    paired.insert(at);
-                }
-            }
-            _ => {}
-        }
-    }
+    let paired = paired_markers(text);
     let mut resolved = String::with_capacity(text.len());
     // `offsets[i]` is where byte `i` of `text` lands. ~keep
     let mut offsets = Vec::with_capacity(text.len() + 1);

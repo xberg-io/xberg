@@ -130,3 +130,31 @@ fn a_line_break_survives_the_merge_of_uniformly_bold_paragraphs() {
     assert!(rendered.contains("\\\n"), "{rendered}");
     assert!(!rendered.contains("bold line"), "{rendered}");
 }
+
+#[test]
+fn crossed_script_tags_in_a_paragraph_stay_escaped_text() {
+    assert_eq!(
+        markdown("# T\n\nx<sup>a<sub>b</sup>c</sub>"),
+        "# T\n\nx\\<sup\\>a\\<sub\\>b\\</sup\\>c\\</sub\\>\n"
+    );
+}
+
+#[test]
+fn crossed_script_tags_in_a_gfm_table_cell_stay_text() {
+    let document = markdown_ocr_document("| A |\n|---|\n| x<sup>a<sub>b</sup>c</sub> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A"], ["x<sup>a<sub>b</sup>c</sub>"]]);
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn crossed_script_tags_in_an_html_table_cell_stay_text() {
+    let document = markdown_ocr_document(
+        "<table><tr><th>A</th></tr><tr><td>x<sup>a<sub>b</sup>c</sub></td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A"], ["x<sup>a<sub>b</sup>c</sub>"]]);
+}
