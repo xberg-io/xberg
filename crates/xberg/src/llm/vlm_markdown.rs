@@ -33,7 +33,8 @@ enum Segment<'a> {
 ///
 /// Returns `None` when the text carries no structure beyond plain paragraphs, so a plain prose
 /// page keeps the unstructured route it always took, and when a segment fails to parse. Fails
-/// when the tables of the whole page together exceed `max_table_cells`.
+/// with a security error when a table, or the tables of the whole page together, exceed
+/// `max_table_cells`.
 pub(super) fn markdown_ocr_document(
     text: &str,
     limits: Option<&SecurityLimits>,
@@ -43,7 +44,7 @@ pub(super) fn markdown_ocr_document(
     for segment in split_html_tables(&text) {
         let part = match segment {
             Segment::Markdown(markdown) => parse_markdown(markdown),
-            Segment::HtmlTable(html) => parse_html_table(html, limits).or_else(|| parse_markdown(html)),
+            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html)),
         };
         let Some(part) = part else {
             return Ok(None);
@@ -93,27 +94,30 @@ fn parse_markdown(markdown: &str) -> Option<InternalDocument> {
 }
 
 #[cfg(feature = "html")]
-fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
+fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Result<Option<InternalDocument>> {
     use crate::extractors::{HtmlExtractor, SyncExtractor};
 
     let config = crate::core::config::ExtractionConfig {
         security_limits: limits.cloned(),
         ..Default::default()
     };
-    let mut document = HtmlExtractor::new()
-        .extract_sync(html.as_bytes(), "text/html", &config)
-        .ok()?;
+    // A limit breach fails the page; any other parse error falls back to Markdown. ~keep
+    let mut document = match HtmlExtractor::new().extract_sync(html.as_bytes(), "text/html", &config) {
+        Ok(document) => document,
+        Err(error @ crate::XbergError::Security { .. }) => return Err(error),
+        Err(_) => return Ok(None),
+    };
     demote_raw_html(&mut document);
     let has_table = document
         .elements
         .iter()
         .any(|element| matches!(element.kind, ElementKind::Table { .. }));
-    (has_table && document.images.is_empty()).then_some(document)
+    Ok((has_table && document.images.is_empty()).then_some(document))
 }
 
 #[cfg(not(feature = "html"))]
-fn parse_html_table(_html: &str, _limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
-    None
+fn parse_html_table(_html: &str, _limits: Option<&SecurityLimits>) -> crate::Result<Option<InternalDocument>> {
+    Ok(None)
 }
 
 /// Split the page into Markdown and whole HTML `<table>` blocks. A table is found only at the
@@ -323,6 +327,18 @@ mod tests {
     fn many_closing_tags_without_a_terminator_are_paired_in_one_pass() {
         let text = format!("<table>{}", "</table\n".repeat(50_000));
         assert_eq!(table_spans(&text).len(), 1);
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn one_html_table_over_the_cell_limit_is_a_security_error() {
+        let limits = SecurityLimits {
+            max_table_cells: 1,
+            ..Default::default()
+        };
+        let error = markdown_ocr_document("<table><tr><td>a</td><td>b</td></tr></table>", Some(&limits))
+            .expect_err("two cells exceed a limit of one");
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
     }
 
     #[cfg(feature = "html")]
