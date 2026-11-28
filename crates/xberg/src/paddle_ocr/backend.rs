@@ -1055,7 +1055,9 @@ impl PaddleOcrBackend {
             EngineAdmission::Reuse(engine) => return Ok(engine),
             EngineAdmission::Build(cell) => cell,
         };
+        let mut built_here = false;
         let engine = init_cell.get_or_try_init(|| -> Result<Arc<PaddleOcrEngine>> {
+            built_here = true;
             let start = || -> Result<Arc<PaddleOcrEngine>> {
                 let shared =
                     Self::get_or_init_shared_paths(model_manager, shared_paths, config, plan.angle_classifier)?;
@@ -1070,7 +1072,9 @@ impl PaddleOcrBackend {
             };
             forget_shared_on_failure(start(), shared_paths, &shared_models_key(config, plan.angle_classifier))
         })?;
-        drop_plain_sibling(engine_pool, &plan);
+        if built_here {
+            drop_plain_sibling(engine_pool, &plan);
+        }
 
         Ok(Arc::clone(engine))
     }

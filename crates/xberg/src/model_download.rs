@@ -1441,17 +1441,18 @@ pub(crate) struct VerifiedSnapshot {
 impl VerifiedSnapshot {
     /// Snapshots the file `path` resolves to, which the caller must then load and check by
     /// [`Self::path`]. The stamp is the one [`verify_sha256`] recorded for it under the digest
-    /// `expected`, used only while the file still has it; a file with no such record (none, another
-    /// digest, or a file replaced since) is hashed against `expected` first, so one that does not
-    /// hold it is an error before any load. A file that changed while it was hashed, or that has no
+    /// `expected`, used only while the file still has it and the memo would reuse it for a repeat
+    /// check; a file with no such record (none, another digest, a file replaced since, one still
+    /// inside the settle window, or any file off Unix) is hashed against `expected` first, so one
+    /// that does not hold it is an error before any load. A file that changed while it was hashed, or that has no
     /// checksum to hash against, keeps no record and its snapshot fails
-    /// [`Self::unchanged_since_verified`].
+    /// [`Self::check_unchanged`].
     pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
         let path = match std::fs::canonicalize(path) {
             Ok(resolved) => resolved,
-            // Off Unix a path that cannot be canonicalized (a verbatim-path limit, say) is loaded as
-            // given; the checksum below still has to hold.
-            Err(_) if cfg!(not(unix)) => {
+            // Off Unix a path that cannot be canonicalized for a reason other than being absent (a
+            // verbatim-path limit, say) is loaded as given; the checksum below still has to hold.
+            Err(e) if cfg!(not(unix)) && e.kind() != std::io::ErrorKind::NotFound => {
                 std::path::absolute(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?
             }
             Err(e) => return Err(format!("Failed to resolve {}: {e}", path.display())),
@@ -1467,12 +1468,11 @@ impl VerifiedSnapshot {
                 })
                 .map(|verified| verified.stamp.clone())
         };
-        // On Unix a record the memo would not reuse (a file still inside the settle window) cannot
-        // vouch for the file now either; only the hash taken just below can. Off Unix no record is
-        // reusable, so a matching one is accepted here and the check after the load hashes again.
-        // If the memo was cleared between the hash and the second lookup the snapshot has no stamp
-        // and fails that check, which is the safe side.
-        let stamp = match recorded(cfg!(unix)) {
+        // A record the memo would not reuse (a file still inside the settle window, or any file off
+        // Unix) cannot vouch for the file now either; only the hash taken just below can. If the
+        // memo was cleared between that hash and the second lookup the snapshot has no stamp and
+        // fails the check after the load, which is the safe side.
+        let stamp = match recorded(true) {
             Some(stamp) => Some(stamp),
             None => {
                 verify_sha256(&path, expected, label)?;
@@ -1499,9 +1499,12 @@ impl VerifiedSnapshot {
         self.check_unchanged().is_ok()
     }
 
-    /// [`Self::unchanged_since_verified`], saying why a file no longer passes.
+    /// Whether the file still holds what was verified, saying why it does not.
     pub(crate) fn check_unchanged(&self) -> Result<(), String> {
-        if self.stamp.is_none() || current_stamp(&self.path) != self.stamp {
+        let Some(stamp) = &self.stamp else {
+            return Err("no verification record was left for it".to_string());
+        };
+        if current_stamp(&self.path).as_ref() != Some(stamp) {
             return Err("it no longer holds the verified contents".to_string());
         }
         if cfg!(unix) {
@@ -1997,7 +2000,7 @@ mod verified_memo_tests {
         assert_eq!(
             hashed() - before,
             0,
-            "the settled record vouches for the unchanged file"
+            "a settled, unchanged file is not hashed a second time"
         );
         assert!(snapshot.unchanged_since_verified());
 
