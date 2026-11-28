@@ -86,24 +86,49 @@ jobs:
           include: |
             images/**
 
-      - name: Verify GPU
-        run: |
-          nvidia-smi || {
-            echo "ERROR: nvidia-smi failed — no GPU detected"
-            exit 1
-          }
-          echo "GPU detected:"
-          nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+      - name: Verify GPU and CUDA 13 driver
+        run: bash scripts/ci/gpu/check-cuda13-driver.sh
 
       - name: Download test binary
         uses: actions/download-artifact@v8
         with:
           name: gpu-test-binary
 
+      # ONNX Runtime 1.32.0's CUDA provider links CUDA 13 and loads cuDNN 9 and cuFFT at runtime;
+      # the runner ships only the driver. ~keep
+      - name: Restore CUDA 13 wheels
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/cuda13-wheels
+          key: cuda13-wheels-${{ hashFiles('scripts/ci/gpu/cuda13-runtime.sha256') }}
+
+      - name: Stage CUDA 13 and cuDNN 9 runtime libraries
+        run: |
+          set -euo pipefail
+          lib="$RUNNER_TEMP/cuda13/lib"
+          bash scripts/ci/gpu/stage-cuda13-runtime.sh scripts/ci/gpu/cuda13-runtime.sha256 "$lib" "$RUNNER_TEMP/cuda13-wheels"
+          echo "LD_LIBRARY_PATH=${lib}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >>"$GITHUB_ENV"
+
       - name: Download ONNX Runtime (GPU/CUDA)
+        id: ort
         uses: xberg-io/actions/setup-onnx-runtime-gpu@v1
         with:
           version: ${{ env.ORT_VERSION }}
+
+      - name: Verify CUDA execution provider dependencies
+        env:
+          ORT_LIB_DIR: ${{ steps.ort.outputs.lib-dir }}
+        run: |
+          set -euo pipefail
+          provider="$ORT_LIB_DIR/libonnxruntime_providers_cuda.so"
+          test -f "$provider" || { echo "::error::missing $provider"; exit 1; }
+          unresolved="$(ldd "$provider" | grep 'not found' || true)"
+          if [ -n "$unresolved" ]; then
+            echo "::error::the CUDA execution provider has unresolved libraries"
+            printf '%s\n' "$unresolved"
+            exit 1
+          fi
+          ldd "$provider" | grep -E 'libcuda\.so|libcudart|libcublas|libcurand'
 
       - name: Setup PaddleOCR models
         uses: ./.github/actions/setup-paddle-ocr-models
