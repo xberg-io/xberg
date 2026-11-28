@@ -130,8 +130,7 @@ async fn fingerprint_with_reader(
     if cfg!(unix)
         && (has_tessdata || has_script_retry)
         && !(has_orientation_models || has_paddle_fallback)
-        && let Some(result) =
-            crate::ocr::tessdata_download::without_reading_packs(|| retry_and_tessdata_context(dependencies, cancel))
+        && let Some(result) = inline_context(dependencies, cancel)
     {
         return match result {
             Ok(identified) => Ok(identified.into_context()),
@@ -207,6 +206,57 @@ impl Identified {
             Self::Bypass => None,
             Self::Unidentified => unidentified_model(),
         }
+    }
+}
+
+/// [`retry_and_tessdata_context`] answered from the memos alone, or `None` when it would have had
+/// to read a model file, so the caller computes it again where files may be read.
+///
+/// The directories it resolves are bound ([`bind_primary_directory`]) only when its answer is
+/// kept: a discarded attempt's directory is not one the key in use resolved.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn inline_context(
+    dependencies: &[CacheDependency],
+    cancel: Option<&CancellationToken>,
+) -> Option<crate::Result<Identified>> {
+    let outer = PENDING_BINDINGS.with(|pending| pending.replace(Some(Vec::new())));
+    let result =
+        crate::ocr::tessdata_download::without_reading_packs(|| retry_and_tessdata_context(dependencies, cancel));
+    let bindings = PENDING_BINDINGS
+        .with(|pending| pending.replace(outer))
+        .unwrap_or_default();
+    if result.is_some() {
+        for (directory, languages) in bindings {
+            let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
+            bind_primary_directory(&directory, &languages);
+        }
+    }
+    result
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+type PendingBindings = Option<Vec<(std::path::PathBuf, Vec<String>)>>;
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+std::thread_local! {
+    /// The bindings of the inline attempt running on this thread, held until it is kept.
+    static PENDING_BINDINGS: std::cell::RefCell<PendingBindings> = const { std::cell::RefCell::new(None) };
+}
+
+/// Record that the key resolved `languages` to `directory`, or hold it for the inline attempt
+/// running on this thread.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn bind_primary_directory(directory: &std::path::Path, languages: &[&str]) {
+    let held = PENDING_BINDINGS.with(|pending| {
+        pending.borrow_mut().as_mut().map(|bindings| {
+            bindings.push((
+                directory.to_path_buf(),
+                languages.iter().map(|language| (*language).to_owned()).collect(),
+            ));
+        })
+    });
+    if held.is_none() {
+        super::cacheability::bind_primary_directory(directory, languages);
     }
 }
 
@@ -398,7 +448,7 @@ fn hash_tessdata_selection(
     frame(hash, directory.as_os_str().as_encoded_bytes());
     // ~keep The engine expands a wildcard before it reads, so its list never matches this one.
     if !wildcard {
-        super::cacheability::bind_primary_directory(&directory, &languages);
+        bind_primary_directory(&directory, &languages);
     }
     if wildcard {
         let installed = installed_packs(&directory);
@@ -1857,6 +1907,41 @@ mod tests {
             read,
             "the inline context is the one the blocking pool computes"
         );
+    }
+
+    // ~keep Off Unix no memo is kept and nothing is tried inline.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_directory_bound_by_a_discarded_inline_attempt_does_not_let_its_text_publish() {
+        use crate::core::extractor::cacheability;
+
+        let discarded = tempfile::tempdir().unwrap();
+        let kept = tempfile::tempdir().unwrap();
+        for root in [&discarded, &kept] {
+            std::fs::write(root.path().join("eng.traineddata"), b"an english model").unwrap();
+        }
+        let dependency = |root: &tempfile::TempDir| CacheDependency {
+            tessdata: vec![ModelSelection {
+                languages: vec!["eng".into()],
+                directory: Some(root.path().into()),
+                tessdata_model: crate::core::config::TessdataModel::Fast,
+                mixed_pdf_khmer: false,
+                vertical_japanese_retry: false,
+            }],
+            ..Default::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep A pack never read before misses the memo, so the attempt is discarded.
+            assert!(inline_context(&[dependency(&discarded)], None).is_none());
+            assert!(key_for_tests(kept.path(), &["eng"]));
+            crate::ocr::processor::model_context_for_tests(discarded.path(), "eng");
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the key in use never resolved the directory the engine read"
+            );
+        })
+        .await;
     }
 
     #[tokio::test]
