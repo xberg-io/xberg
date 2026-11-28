@@ -156,7 +156,7 @@ class StagingTest(unittest.TestCase):
                 pin["url"] = pin["url"].replace(previous, "f" * 40)
         self.registry.write_text(json.dumps(self.descriptor))
         with patch.object(helper, "SOURCES", sources):
-            assert len(helper.load_inventory(self.registry)) == 1493
+            assert len(helper.load_inventory(self.registry)) == len(self.descriptor["objects"])
             with self.assertRaisesRegex(ValueError, "adapter.*frozen|frozen.*source"):
                 self._build()
         assert not (self.output / "stage.json").exists()
