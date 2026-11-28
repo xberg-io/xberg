@@ -125,6 +125,7 @@ pub(super) fn session_builder(
         .map_err(|e| ort::Error::new(e.message()))?
         .with_device_allocated_initializers()
         .map_err(|e| ort::Error::new(e.message()))?;
+    builder = crate::ort_discovery::without_spinning(builder)?;
     #[cfg(all(test, feature = "layout-detection"))]
     if let Some(path) = super::recording::profile_prefix() {
         builder = builder

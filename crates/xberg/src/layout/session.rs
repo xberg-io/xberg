@@ -59,5 +59,6 @@ pub(crate) fn session_builder(
         .map_err(|e| ort::Error::new(e.message()))?
         .with_device_allocated_initializers()
         .map_err(|e| ort::Error::new(e.message()))?;
+    let builder = crate::ort_discovery::without_spinning(builder)?;
     Ok(crate::ort_discovery::apply_execution_providers(builder, accel)?)
 }
