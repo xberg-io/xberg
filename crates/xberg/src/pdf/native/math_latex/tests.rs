@@ -780,3 +780,35 @@ fn should_count_the_degree_pieces_over_a_sign_from_its_members() {
     assert!(radical_tex_is_sound("\\sqrt[3]{x}", &members));
     assert!(!radical_tex_is_sound("3^{3}\\sqrt{x}", &members));
 }
+
+/// Gutenberg 33283 p139, exercise (15): the problem label and the full stop after the fraction
+/// sit level with its bar, so that line is the axis and the rows above and below it are the
+/// numerator and denominator, not a line hung on the numerator as a subscript (`{}_{(15)}`).
+#[test]
+fn should_take_a_problem_label_level_with_a_fraction_bar_as_the_axis() {
+    const SUP: &str = "PSEHXM+CMR8";
+    let spans = vec![
+        span("3", MR, 11.96, 94.64, 5.85, 527.64),
+        span("x", MMI, 11.96, 100.50, 6.65, 527.64),
+        span("2", SUP, 7.97, 107.15, 4.23, 531.75),
+        span("+ 2", MR, 11.96, 114.54, 17.61, 527.64),
+        span("x", MMI, 11.96, 132.15, 6.65, 527.64),
+        span("+ 1", MR, 11.96, 141.46, 17.61, 527.64),
+        span("(15)", MR, 11.96, 47.71, 20.81, 519.55),
+        span(". ", MR, 11.96, 179.35, 6.24, 519.55),
+        span("(", MR, 11.96, 75.57, 4.55, 511.35),
+        span("x", MMI, 11.96, 80.12, 6.65, 511.35),
+        span("+ 2)(", MR, 11.96, 89.43, 26.72, 511.35),
+        span("x", MMI, 11.96, 116.15, 6.65, 511.35),
+        span("2", SUP, 7.97, 122.80, 4.23, 515.46),
+        span("+", MR, 11.96, 130.19, 9.11, 511.35),
+        span("x", MMI, 11.96, 141.95, 6.65, 511.35),
+        span("+ 1)", MR, 11.96, 151.26, 22.16, 511.35),
+        span("2", SUP, 7.97, 173.42, 4.23, 515.46),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$(15)\\frac{3x^{2}+2x+1}{(x+2)(x^{2}+x+1)^{2}}.$$"]
+    );
+}

@@ -802,12 +802,29 @@ fn row_rank(lines: &[Vec<&Piece<'_>>], index: usize, size: f32) -> (bool, bool, 
                 && other.iter().any(|piece| piece.overlap(x0, x1) > 0.0)
         })
     };
-    let joins_fractions = row
+    let operator_line = row
         .iter()
-        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')))
+        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')));
+    let joins_fractions = (operator_line || is_label_line(row))
         && neighbour(index.checked_sub(1).and_then(|below| lines.get(below)))
         && neighbour(lines.get(index + 1));
     (relation, joins_fractions, row.iter().map(|piece| piece.width()).sum())
+}
+
+/// A row of only a problem label (`(15)`, `9.`) and closing punctuation: set level with the
+/// fraction bar of the exercise beside it, it is that fraction's axis, not a script of a part.
+fn is_label_line(row: &[&Piece<'_>]) -> bool {
+    let is_label = |text: &str| {
+        is_equation_number(text)
+            || text
+                .strip_suffix('.')
+                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    };
+    row.iter().any(|piece| is_label(piece.text.trim()))
+        && row.iter().all(|piece| {
+            let text = piece.text.trim();
+            piece.class == Class::Neutral && (is_label(text) || matches!(text, "." | "," | ";"))
+        })
 }
 
 /// Group pieces into rows of one baseline, bottom to top.
