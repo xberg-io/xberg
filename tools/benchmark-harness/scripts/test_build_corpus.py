@@ -96,5 +96,150 @@ class GtOverrideTests(unittest.TestCase):
             bc._read_overrides([dict(self.doc)])
 
 
+GROUPS_RS = """
+const FROZEN_DOCS: &[&str] = &[
+    "frozen-a",
+    concat!("froz", "en-b"),
+];
+
+pub const GROUPS: &[BenchmarkGroup] = &[
+    BenchmarkGroup {
+        name: "fast",
+        docs: &["inline-gate"],
+        size_tiers: &[],
+    },
+    BenchmarkGroup {
+        name: "promotion",
+        docs: FROZEN_DOCS,
+        size_tiers: &["smoke"],
+    },
+    BenchmarkGroup {
+        name: "smoke",
+        docs: &[],
+        size_tiers: &["smoke"],
+    },
+];
+"""
+
+
+def _ids_with_salted_role(role: str, count: int) -> list[str]:
+    ids = (f"doc-{n}" for n in range(10_000))
+    return [i for i in ids if bc.role_for(i, frozenset()) == role][:count]
+
+
+class RoleTests(unittest.TestCase):
+    def test_should_hold_out_some_of_the_docs_the_tier_hash_ranks_first(self):
+        ids = sorted((f"doc-{n}" for n in range(400)), key=bc._hash01)[:40]
+
+        roles = {bc.role_for(i, frozenset()) for i in ids}
+
+        self.assertTrue(all(bc._hash01(i) < bc.TUNE_FRACTION for i in ids))
+        self.assertEqual(roles, {"tune", "eval"})
+
+    def test_should_read_the_role_from_the_salted_hash(self):
+        for i in (f"doc-{n}" for n in range(200)):
+            expected = "eval" if bc._hash01(bc.ROLE_SALT + i) >= bc.TUNE_FRACTION else "tune"
+            self.assertEqual(bc.role_for(i, frozenset()), expected)
+
+    def test_should_keep_a_gate_document_in_tune_when_its_hash_would_hold_it_out(self):
+        (held_out,) = _ids_with_salted_role("eval", 1)
+
+        self.assertEqual(bc.role_for(held_out, frozenset({held_out})), "tune")
+
+
+class GateDocsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.groups_rs = Path(self.tmp.name) / "groups.rs"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_should_collect_inline_const_and_concat_docs_lists(self):
+        self.groups_rs.write_text(GROUPS_RS)
+
+        self.assertEqual(bc.gate_docs(self.groups_rs), frozenset({"frozen-a", "frozen-b", "inline-gate"}))
+
+    def test_should_fail_when_no_group_names_a_document(self):
+        self.groups_rs.write_text('BenchmarkGroup { name: "smoke", docs: &[], size_tiers: &["smoke"] },\n')
+
+        with self.assertRaises(RuntimeError):
+            bc.gate_docs(self.groups_rs)
+
+    def test_should_parse_the_maintained_groups_file(self):
+        gates = bc.gate_docs()
+
+        self.assertTrue({"pdfa_001", "160428551", "0903.1810"} <= gates)
+        self.assertFalse(any('"' in d or "concat" in d for d in gates))
+
+
+def _generated(stem: str, role: str) -> dict:
+    return {
+        "document": f"../pdf/{stem}.pdf",
+        "metadata": {"source": "readoc", "size_tier": "core", "role": role},
+        "ground_truth": {"text_file": f"../gt/{stem}.txt", "source": "readoc"},
+    }
+
+
+class ReassignRolesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.fixtures = root / "fixtures"
+        self.fixtures.mkdir()
+        self.groups_rs = root / "groups.rs"
+        self.held_out, self.tuned = _ids_with_salted_role("eval", 2)
+        self.groups_rs.write_text(f'BenchmarkGroup {{ name: "fast", docs: &["{self.tuned}"], size_tiers: &[] }},\n')
+        self.manual_text = json.dumps({"metadata": {"role": "eval"}, "ground_truth": {"source": "manual"}})
+        (self.fixtures / "manual.json").write_text(self.manual_text)
+        for stem in (self.held_out, self.tuned):
+            (self.fixtures / f"{stem}.json").write_text(
+                json.dumps(_generated(stem, "tune" if stem == self.held_out else "eval"))
+            )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _role(self, stem: str) -> str:
+        return json.loads((self.fixtures / f"{stem}.json").read_text())["metadata"]["role"]
+
+    def test_should_rewrite_generated_roles_with_the_gate_exclusion(self):
+        counts = bc.reassign_roles(False, self.fixtures, self.groups_rs)
+
+        self.assertEqual((self._role(self.held_out), self._role(self.tuned)), ("eval", "tune"))
+        self.assertEqual(counts, {("core", "eval"): 1, ("core", "tune"): 1})
+        self.assertEqual(
+            (self.fixtures / f"{self.held_out}.json").read_text(),
+            json.dumps(_generated(self.held_out, "eval"), indent=2) + "\n",
+        )
+
+    def test_should_leave_hand_written_fixtures_untouched(self):
+        bc.reassign_roles(False, self.fixtures, self.groups_rs)
+
+        self.assertEqual((self.fixtures / "manual.json").read_text(), self.manual_text)
+
+    def test_should_write_nothing_on_a_dry_run(self):
+        bc.reassign_roles(True, self.fixtures, self.groups_rs)
+
+        self.assertEqual((self._role(self.held_out), self._role(self.tuned)), ("tune", "eval"))
+
+    def test_should_assign_the_roles_curate_assigns(self):
+        records = {
+            stem: {"id": stem, "gate_verdict": "ACCEPT", "source_dataset": "readoc"}
+            for stem in (self.held_out, self.tuned)
+        }
+        missing = Path(self.tmp.name) / "missing.md"
+        with (
+            patch.object(bc, "GROUPS_RS", self.groups_rs),
+            patch.object(bc, "_parsebench_records", list),
+            patch.object(bc, "_normalized_gt", lambda _r: missing),
+        ):
+            bc.stage_curate(records, dry=True)
+        bc.reassign_roles(False, self.fixtures, self.groups_rs)
+
+        for stem, rec in records.items():
+            self.assertEqual(rec["role"], self._role(stem))
+
+
 if __name__ == "__main__":
     unittest.main()
