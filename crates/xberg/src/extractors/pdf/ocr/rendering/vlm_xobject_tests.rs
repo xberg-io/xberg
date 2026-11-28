@@ -81,5 +81,7 @@ async fn xobject_recovery_keeps_the_tables_of_a_parsed_vlm_page() {
     assert_eq!(outcome.tables.len(), 1);
     assert_eq!(outcome.tables[0].cells, [["Item", "Vote"], ["1", "Approved"]]);
     assert_eq!(outcome.tables[0].page_number, 1);
+    // Flat text: image-XObject recovery keeps a parsed VLM page's tables but not its headings
+    // and lists (#3499).
     assert_eq!(outcome.text_outside_tables, "MINUTES\n\n[x] done\n\nClosing.");
 }

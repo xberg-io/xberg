@@ -1302,10 +1302,10 @@ pub(super) fn share_rendered_page_images(
 }
 #[cfg(test)]
 mod thread_probe;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
-mod xobject_text_tests;
 #[cfg(all(test, feature = "liter-llm", feature = "pdf"))]
 mod vlm_xobject_tests;
+#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+mod xobject_text_tests;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 pub(super) use thread_probe::RENDER_CALL_THREAD_NAMES;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]

@@ -23,9 +23,12 @@ static TABLE_TAG: LazyLock<Regex> =
 /// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
 
+#[derive(Debug)]
 enum Segment<'a> {
     Markdown(&'a str),
     HtmlTable(&'a str),
+    /// What follows a table's closing tag on its line: text, never a new Markdown block.
+    Text(&'a str),
 }
 
 /// Parse the Markdown a VLM returned into an OCR page document. `limits` are the caller's
@@ -45,6 +48,7 @@ pub(super) fn markdown_ocr_document(
         let part = match segment {
             Segment::Markdown(markdown) => parse_markdown(markdown),
             Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html)),
+            Segment::Text(text) => Some(text_paragraph(text)),
         };
         let Some(part) = part else {
             return Ok(None);
@@ -81,6 +85,15 @@ fn demote_raw_html(document: &mut InternalDocument) {
             }
         }
     }
+}
+
+/// The text after a table's closing tag as one paragraph, which the renderers escape.
+fn text_paragraph(text: &str) -> InternalDocument {
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
+    if !text.trim().is_empty() {
+        builder.push_paragraph(text.trim(), Vec::new(), None, None);
+    }
+    builder.build()
 }
 
 fn parse_markdown(markdown: &str) -> Option<InternalDocument> {
@@ -147,16 +160,29 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
             };
         }
         if fence.is_none()
-            && let Some(start) = table_start(line).map(|at| offset + at)
-            && let Some(&end) = spans.get(&start)
+            && let Some(mut start) = table_start(line).map(|at| offset + at)
+            && spans.contains_key(&start)
         {
             if markdown_start < start {
                 segments.push(Segment::Markdown(&text[markdown_start..start]));
             }
-            // The rest of the closing tag's line stays with the table: parsed as Markdown it would
-            // start a block (`</table> # x`) or open a fence of its own. ~keep
-            let resume = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
-            segments.push(Segment::HtmlTable(&text[start..resume]));
+            // Tables that follow each other on one line are each a table; whatever else is on the
+            // closing tag's line is text, since parsed as Markdown it would start a block
+            // (`</table> # x`) or open a fence of its own. ~keep
+            let resume = loop {
+                let end = spans[&start];
+                segments.push(Segment::HtmlTable(&text[start..end]));
+                let line_close = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
+                let next = end + (text[end..line_close].len() - text[end..line_close].trim_start().len());
+                if spans.contains_key(&next) && next < line_close && TABLE_TAG.is_match(&text[next..line_close]) {
+                    start = next;
+                    continue;
+                }
+                if end < line_close {
+                    segments.push(Segment::Text(&text[end..line_close]));
+                }
+                break line_close;
+            };
             markdown_start = resume;
             offset = resume;
             continue;
@@ -207,7 +233,8 @@ const MAX_TAG_LEN: usize = 2048;
 /// Every `<table>` paired with its closing tag in one pass over the tags: the offset of each
 /// opening tag that closes, mapped to the offset just past its matching `</table>`. Comments and
 /// CDATA are skipped, and a `>` inside a quoted attribute value does not end a tag, so markup
-/// inside either cannot open or close a table.
+/// inside either cannot open or close a table. An unterminated comment or CDATA opener is
+/// skipped alone.
 fn table_spans(text: &str) -> HashMap<usize, usize> {
     let bytes = text.as_bytes();
     let mut spans = HashMap::new();
@@ -217,11 +244,15 @@ fn table_spans(text: &str) -> HashMap<usize, usize> {
         let start = at + found;
         let rest = &text[start..];
         if rest.starts_with("<!--") {
-            at = rest.find("-->").map_or(text.len(), |end| start + end + 3);
+            at = rest
+                .find("-->")
+                .map_or(start + "<!--".len(), |end| start + end + "-->".len());
             continue;
         }
         if rest.starts_with("<![CDATA[") {
-            at = rest.find("]]>").map_or(text.len(), |end| start + end + 3);
+            at = rest
+                .find("]]>")
+                .map_or(start + "<![CDATA[".len(), |end| start + end + "]]>".len());
             continue;
         }
         let closing = bytes.get(start + 1) == Some(&b'/');
@@ -236,7 +267,7 @@ fn table_spans(text: &str) -> HashMap<usize, usize> {
         };
         let name_len = bytes[name_start..end]
             .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-')
+            .take_while(|byte| !byte.is_ascii_whitespace() && !matches!(**byte, b'/' | b'>'))
             .count();
         if text[name_start..name_start + name_len].eq_ignore_ascii_case("table") {
             if !closing {
@@ -250,18 +281,27 @@ fn table_spans(text: &str) -> HashMap<usize, usize> {
     spans
 }
 
-/// The offset just past the `>` that ends the tag whose name starts at `name_start`, skipping
-/// quoted attribute values; `None` when no `>` ends it within [`MAX_TAG_LEN`].
+/// The offset just past the `>` that ends the tag whose name starts at `name_start`. A quote
+/// opens only right after `=`, so an apostrophe in prose is not one, and a `>` inside a quoted
+/// value does not end the tag. `None` when an unquoted `<` comes first (the `<` was text) or no
+/// `>` ends the tag within [`MAX_TAG_LEN`].
 fn tag_end(bytes: &[u8], name_start: usize) -> Option<usize> {
     let limit = bytes.len().min(name_start + MAX_TAG_LEN);
     let mut quote: Option<u8> = None;
+    let mut previous = 0u8;
     for (index, &byte) in bytes[name_start..limit].iter().enumerate() {
-        match (quote, byte) {
-            (Some(open), byte) if byte == open => quote = None,
-            (Some(_), _) => {}
-            (None, b'"' | b'\'') => quote = Some(byte),
-            (None, b'>') => return Some(name_start + index + 1),
-            (None, _) => {}
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None => match byte {
+                b'"' | b'\'' if previous == b'=' => quote = Some(byte),
+                b'>' => return Some(name_start + index + 1),
+                b'<' => return None,
+                _ => {}
+            },
+        }
+        if !byte.is_ascii_whitespace() {
+            previous = byte;
         }
     }
     None
@@ -367,9 +407,39 @@ mod tests {
     }
 
     #[test]
-    fn many_tags_without_a_terminator_cost_a_bounded_scan_each() {
-        let text = format!("<table>{}", "</table\n".repeat(5_000));
+    fn many_unterminated_closing_tags_are_not_tags_and_cost_one_short_scan_each() {
+        let text = format!("<table>{}", "</table\n".repeat(50_000));
         assert!(table_spans(&text).is_empty());
+    }
+
+    #[test]
+    fn a_stray_less_than_in_prose_does_not_swallow_the_next_table() {
+        let text = "a<b holds\n\n<table><tr><td>x</td></tr></table>";
+        let spans = table_spans(text);
+        let start = text.find("<table>").unwrap();
+        assert_eq!(spans.get(&start), Some(&text.len()));
+    }
+
+    #[test]
+    fn an_apostrophe_in_prose_does_not_open_a_quote() {
+        let text = "<p it's> not a quote\n<table><tr><td>x</td></tr></table>";
+        let spans = table_spans(text);
+        let start = text.find("<table>").unwrap();
+        assert_eq!(spans.get(&start), Some(&text.len()));
+    }
+
+    #[test]
+    fn an_unterminated_comment_or_cdata_opener_does_not_end_pairing() {
+        for opener in ["<!-- never closed", "<![CDATA[ never closed"] {
+            let text = format!("{opener}\n<table><tr><td>x</td></tr></table>");
+            let start = text.find("<table>").unwrap();
+            assert_eq!(table_spans(&text).get(&start), Some(&text.len()), "{opener}");
+        }
+    }
+
+    #[test]
+    fn names_that_only_start_with_table_are_not_tables() {
+        assert!(table_spans("<table_x><table:y></table_x></table:y>").is_empty());
     }
 
     #[test]
@@ -389,13 +459,41 @@ mod tests {
     }
 
     #[test]
-    fn text_after_the_closing_tag_stays_with_the_table_not_a_new_block() {
+    fn text_after_the_closing_tag_is_text_not_a_new_block() {
         let text = "<table><tr><td>x</td></tr></table> # not a heading\n```\nafter\n";
         let segments = split_html_tables(text);
         assert!(matches!(
             segments.as_slice(),
-            [Segment::HtmlTable(table), Segment::Markdown("```\nafter\n")] if table.ends_with("# not a heading\n")
+            [
+                Segment::HtmlTable("<table><tr><td>x</td></tr></table>"),
+                Segment::Text(" # not a heading\n"),
+                Segment::Markdown("```\nafter\n")
+            ]
         ));
+    }
+
+    #[test]
+    fn a_second_table_on_the_closing_tag_line_is_a_table() {
+        let text = "<table><tr><td>a</td></tr></table><table>\n<tr><td>b</td></tr>\n</table>\n";
+        let segments = split_html_tables(text);
+        assert!(matches!(
+            segments.as_slice(),
+            [Segment::HtmlTable(first), Segment::HtmlTable(second), Segment::Text("\n")]
+                if *first == "<table><tr><td>a</td></tr></table>" && second.starts_with("<table>\n<tr><td>b")
+        ));
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn trailing_html_after_a_table_is_escaped_text() {
+        let document = markdown_ocr_document("<table><tr><td>x</td></tr></table><h1>Big</h1>\n", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "| x |\n| --- |\n\n\\<h1\\>Big\\</h1\\>\n"
+        );
     }
 
     #[test]
@@ -484,7 +582,8 @@ mod tests {
         let segments = split_html_tables(text);
         assert!(matches!(
             segments.as_slice(),
-            [Segment::HtmlTable(table), Segment::Markdown("after")] if table.ends_with("</table></td></tr></table>\n")
+            [Segment::HtmlTable(table), Segment::Text("\n"), Segment::Markdown("after")]
+                if table.ends_with("</table></td></tr></table>")
         ));
     }
 
