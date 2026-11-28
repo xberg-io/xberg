@@ -507,8 +507,9 @@ pub(crate) fn ensure_language_pack(
         }
         download_missing_language_pack(lang, model, output_dir)
     })?;
-    if !published
-        && model == TessdataModel::Best
+    // ~keep Also after a reported publication: adoption reports success when another writer
+    // published first, and that file may not be the pack.
+    if model == TessdataModel::Best
         && PINNED.pin(lang, model).is_some()
         && !PINNED.classify(lang, &output_path).is(model)
     {
