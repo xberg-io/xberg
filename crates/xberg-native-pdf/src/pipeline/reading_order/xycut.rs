@@ -325,6 +325,7 @@ fn span_mask(len: usize, members: &[usize]) -> Vec<bool> {
 /// The regions a split of one region yields, in reading order: `read_as_is` is a finished group,
 /// `header` a header band to partition, then `parts`.
 struct RegionSplit {
+    is_column_cut: bool,
     read_as_is: Vec<usize>,
     header: Vec<usize>,
     parts: Vec<Vec<usize>>,
@@ -1384,6 +1385,7 @@ impl XYCutStrategy {
                     (Vec::new(), cut.header)
                 };
                 Some(RegionSplit {
+                    is_column_cut: true,
                     read_as_is,
                     header,
                     parts: vec![cut.left, cut.right],
@@ -1391,6 +1393,7 @@ impl XYCutStrategy {
             } else {
                 self.find_vertical_split_indexed(all_spans, indices)
                     .map(|(top, bottom)| RegionSplit {
+                        is_column_cut: false,
                         read_as_is: Vec::new(),
                         header: Vec::new(),
                         parts: vec![top, bottom],
@@ -1400,6 +1403,7 @@ impl XYCutStrategy {
 
         for horizontal in [self.prefer_horizontal, !self.prefer_horizontal] {
             if let Some(RegionSplit {
+                is_column_cut,
                 read_as_is,
                 header,
                 parts,
@@ -1410,8 +1414,9 @@ impl XYCutStrategy {
                     result.push(read_as_is);
                 }
                 result.extend(self.partition_indexed_in(all_spans, &header, depth + 1, true));
+                let parts_in_header = in_header && !is_column_cut;
                 for part in parts.iter().filter(|part| !part.is_empty()) {
-                    result.extend(self.partition_indexed_in(all_spans, part, depth + 1, in_header));
+                    result.extend(self.partition_indexed_in(all_spans, part, depth + 1, parts_in_header));
                 }
                 return result;
             }
@@ -2292,10 +2297,11 @@ impl XYCutStrategy {
         if !shapes[..header_end].iter().any(|shape| shape.crosses) {
             return (Vec::new(), false);
         }
-        // A title and a tag set on one row, paired across the gutter, head a page whose header
-        // rows are read as rows: cutting the header again reads the right-hand tag and the right
-        // column of the worksheet below it after everything on the left.
-        let in_rows = shapes[0].paired;
+        // A title and a tag set on one row, paired across the gutter, directly over a row that crosses
+        // it head a worksheet read as rows: cutting the header again reads the right-hand tag and
+        // the right column of the worksheet after everything on the left. A paired row directly
+        // under it (author cells over affiliation cells) is a column block, cut again as before.
+        let in_rows = shapes[0].paired && shapes.get(1).is_some_and(|next| next.crosses);
         let spans = rows[..header_end].iter().flat_map(|row| {
             let mut row_spans: Vec<usize> = row
                 .lines
@@ -2628,6 +2634,9 @@ impl XYCutStrategy {
         // GH#3446: a header band above both columns also crosses the gutter, but no row split
         // peels it when it is narrower than a full-width line and set close to the body, so
         // refusing there read the page row by row. It does not count; it is read first.
+        //
+        // The line grouping is taken first: the straddling count, the running-head test and the
+        // partition below all read it.
         let grouped;
         let lines: &[Vec<usize>] = match lines {
             Some(lines) => lines,
@@ -2667,13 +2676,8 @@ impl XYCutStrategy {
         // only a straddling line's assignment changes. ~keep
         let (left, right) = self.partition_lines_at(all_spans, indices, lines, split_x);
         let in_header = span_mask(all_spans.len(), &header);
-        let (left, right) = if header.is_empty() {
-            (left, right)
-        } else {
-            let mut left_with_header: Vec<usize> = indices.iter().copied().filter(|&i| in_header[i]).collect();
-            left_with_header.extend(left.iter().copied().filter(|&i| !in_header[i]));
-            (left_with_header, right.into_iter().filter(|&i| !in_header[i]).collect())
-        };
+        let left: Vec<usize> = left.into_iter().filter(|&i| !in_header[i]).collect();
+        let right: Vec<usize> = right.into_iter().filter(|&i| !in_header[i]).collect();
 
         if left.is_empty() || right.is_empty() {
             return None;
@@ -2737,9 +2741,6 @@ impl XYCutStrategy {
         let full_width_left_rows = left
             .iter()
             .filter(|&&i| {
-                if in_header[i] {
-                    return false;
-                }
                 let s = &all_spans[i];
                 let nonws = s.text.chars().filter(|c| !c.is_whitespace()).count().max(1) as f32;
                 let approx_char_width = (s.font_size * 0.45).max(2.5);
@@ -2762,7 +2763,6 @@ impl XYCutStrategy {
             return None;
         }
 
-        let left = left.into_iter().filter(|&i| !in_header[i]).collect();
         let header = if header_in_rows {
             header
         } else {
@@ -7163,12 +7163,16 @@ mod tests {
     fn partition_reads_the_page_tag_before_the_worksheet_gh3465() {
         let texts = partition_texts(IRS_P590B_P29);
         assert_eq!(
-            &texts[..4],
+            &texts[..8],
             [
                 "Early Distribution Repayments Worksheet",
                 "Keep for Your Records",
                 "1.",
-                "Total distribution amount"
+                "Total distribution amount",
+                "............................................................",
+                "1.",
+                "2.",
+                "Current year repayment amount",
             ]
         );
     }
@@ -7178,11 +7182,16 @@ mod tests {
     fn partition_reads_the_running_head_before_the_table_cells_gh3465() {
         let texts = partition_texts(FR_HCBS_P15);
         assert_eq!(
-            &texts[..3],
+            &texts[..8],
             [
                 "Federal Register",
                 "/ Vol. 91, No. 81 / Tuesday, April 28, 2026 / Notices ",
-                "22837 "
+                "22837 ",
+                "CMIT No. ",
+                "Measure steward ",
+                "Measure name ",
+                "TABLE 5—PROPOSED VOLUNTARY MEASURES",
+                " IN THE",
             ]
         );
     }
@@ -7190,7 +7199,7 @@ mod tests {
     /// Inside a header band, a wrapped title merged into one tall span is a single crossing line,
     /// mostly right of the cut: it is still read before the columns beneath it.
     #[test]
-    fn column_split_reads_a_merged_wrapped_title_as_the_header_gh3465() {
+    fn column_split_reads_a_merged_wrapped_title_first_inside_a_header_band_gh3465() {
         let strategy = XYCutStrategy::new();
         let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
         let (left, right) = push_columns(&mut spans, 690.0, 8, 11.0);
@@ -7200,5 +7209,71 @@ mod tests {
             .find_column_cut(&spans, &indices, None, true)
             .expect("the columns start below the title");
         assert_eq!((cut.header, cut.left, cut.right), (vec![0], left, right));
+    }
+
+    /// The IRS shape through `find_column_cut`: a title and a tag paired on one row, then rows that
+    /// each cross the gutter, then the columns. The header is read row by row, left to right.
+    #[test]
+    fn column_split_reads_a_paired_title_row_over_crossing_rows_in_rows_gh3465() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![
+            make_span_text(54.0, 720.0, 200.0, 12.0, &text_of(30, 'W'), 12.0),
+            make_span_text(400.0, 720.0, 150.0, 12.0, &text_of(20, 'K'), 12.0),
+        ];
+        for y in [700.0, 688.0, 676.0] {
+            spans.push(make_span_text(54.0, y, 400.0, 8.0, &text_of(60, 'd'), 8.0));
+            spans.push(make_span_text(500.0, y, 8.0, 8.0, "9.", 8.0));
+        }
+        let (left, right) = push_columns(&mut spans, 640.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the worksheet");
+        assert!(cut.header_in_rows);
+        assert_eq!(cut.header, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!((cut.left, cut.right), (left, right));
+    }
+
+    /// Two authors on one row over a shared abstract line are an author block, not a worksheet:
+    /// the header is cut again into columns, not read row by row.
+    #[test]
+    fn column_split_does_not_read_an_author_block_in_rows_gh3465() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![
+            make_span_text(70.0, 700.0, 60.0, 11.0, &text_of(12, 'A'), 11.0),
+            make_span_text(340.0, 700.0, 60.0, 11.0, &text_of(12, 'B'), 11.0),
+            make_span_text(70.0, 686.0, 60.0, 10.0, &text_of(10, 'M'), 9.0),
+            make_span_text(340.0, 686.0, 60.0, 10.0, &text_of(10, 'S'), 9.0),
+            make_span_text(70.0, 672.0, 60.0, 10.0, &text_of(14, 'e'), 9.0),
+            make_span_text(340.0, 672.0, 60.0, 10.0, &text_of(14, 'f'), 9.0),
+            make_span_text(54.0, 656.0, 504.0, 10.0, &text_of(110, 'x'), 9.0),
+            make_span_text(54.0, 644.0, 504.0, 10.0, &text_of(110, 'y'), 9.0),
+        ];
+        let (left, right) = push_columns(&mut spans, 618.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the abstract");
+        assert!(!cut.header_in_rows);
+        assert_eq!(cut.header, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!((cut.left, cut.right), (left, right));
+    }
+
+    /// Outside a header band the same merged title is not lifted ahead of the columns.
+    #[test]
+    fn column_split_leaves_a_merged_wrapped_title_with_its_side_outside_a_header_band_gh3465() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        let (left, right) = push_columns(&mut spans, 690.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the title");
+        assert_eq!(cut.header, Vec::<usize>::new());
+        assert_eq!(cut.left, left);
+        assert_eq!(cut.right, [0].into_iter().chain(right).collect::<Vec<_>>());
     }
 }
