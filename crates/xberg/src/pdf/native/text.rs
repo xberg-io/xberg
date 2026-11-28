@@ -118,7 +118,7 @@ pub(crate) fn extract_text_and_metadata(
     let page_config = extraction_config.and_then(|c| c.pages.as_ref());
     let margins = PageMarginFractions::from_extraction_config(extraction_config);
     let (text, boundaries, page_contents, evidence) = {
-        let _span = tracing::debug_span!("xberg::pdf::text_pass").entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::text_pass").entered();
         extract_text_from_native_document(doc, page_config, extraction_config, margins)?
     };
 
@@ -145,7 +145,7 @@ pub(crate) fn extract_text_and_metadata(
         provenance_counts: evidence.provenance_counts.as_deref(),
     });
     let metadata = {
-        let _span = tracing::debug_span!("xberg::pdf::metadata_pass", scan_grading = scan_grading.is_some()).entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::metadata_pass", scan_grading = scan_grading.is_some()).entered();
         super::metadata::extract_metadata_from_native_document(doc, boundaries.as_deref(), &text, scan_grading)?
     };
 
@@ -341,7 +341,8 @@ fn extract_page_texts_until(
             break;
         }
         let page = {
-            let _span = tracing::trace_span!("xberg::pdf::text_pass_page", page_index = page_idx).entered();
+            let _span = tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::text_pass_page", page_index = page_idx)
+                .entered();
             extract_one_page_text(doc, page_idx, &excluded_layers, options)?
         };
         #[cfg(test)]

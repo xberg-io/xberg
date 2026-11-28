@@ -4380,7 +4380,9 @@ pub(crate) fn extract_document_structure_from_native_pages(
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
 ) -> Result<crate::types::internal::InternalDocument> {
-    let _span = tracing::debug_span!("xberg::pdf::structure_pipeline", pages = native_pages.len()).entered();
+    let _span =
+        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_pipeline", pages = native_pages.len())
+            .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
     // later pass is handed the segments that survived paragraph assembly instead. ~keep
     let segments = native_pages
@@ -5010,12 +5012,9 @@ fn build_document_structure_with_native(
         ));
     }
 
-    // Rayon workers inherit neither the caller's span nor a thread-local subscriber. ~keep
-    let parent_span = tracing::Span::current();
-    let dispatch = tracing::dispatcher::get_default(|current| current.clone());
+    let worker_context = crate::pdf::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
-        tracing::dispatcher::with_default(&dispatch, || {
-            let _entered = parent_span.enter();
+        worker_context.run(|| {
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
             let mut accepted_folio = None;
             let paragraphs = process_single_page_with_folio(

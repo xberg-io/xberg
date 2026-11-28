@@ -605,7 +605,7 @@ fn native_ocr_stop_check_observes_expired_deadline_without_stop_flag() {
 }
 
 pub(super) fn recognize_until_stop(api: &TesseractAPI) -> xberg_tesseract::Result<()> {
-    let _span = tracing::debug_span!("xberg::ocr::recognize").entered();
+    let _span = tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::recognize").entered();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(token) = crate::core::extractor::cacheability::ocr_stop_token() {
         let stopped = || native_ocr_stopped(&token);
@@ -2860,8 +2860,7 @@ pub(super) fn perform_ocr(
         )
     });
 
-    let _span = tracing::debug_span!(
-        "xberg::ocr::tesseract_page",
+    let _span = tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::tesseract_page",
         input_bytes = image_bytes.len(),
         psm = config.psm,
         language = %config.language
@@ -3051,8 +3050,7 @@ struct OcrRequest<'a> {
 impl OcrRequest<'_> {
     /// Prepare the raster Tesseract will recognize, under the request's security limits.
     fn prepare_page(&self) -> Result<PreparedOcrImage, OcrError> {
-        let span = tracing::debug_span!(
-            "xberg::ocr::prepare",
+        let span = tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::prepare",
             width = tracing::field::Empty,
             height = tracing::field::Empty,
             source_dpi = tracing::field::Empty,
@@ -3205,7 +3203,7 @@ impl OcrRequest<'_> {
             return None;
         }
         let _span =
-            tracing::debug_span!("xberg::ocr::preprocess", width = image.width, height = image.height).entered();
+            tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::preprocess", width = image.width, height = image.height).entered();
         // A gray raster on the contrast policy takes the 8-bit route, which frees the RGB (the
         // workspace model's `known_gray_phase_peak`); anything else keeps the colour path. ~keep
         if native_image_budget::releases_source_rgb(preprocessing)
@@ -4331,9 +4329,11 @@ pub(super) fn process_image_files_batch(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let span = tracing::Span::current();
         file_paths
             .par_iter()
             .map(|path| {
+                let _entered = span.enter();
                 let image_bytes = match std::fs::read(path) {
                     Ok(b) => b,
                     Err(e) => {

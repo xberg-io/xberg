@@ -994,7 +994,9 @@ async fn detect_image_layout(
     security_limits: crate::extractors::security::SecurityLimits,
 ) -> Result<(image::RgbImage, crate::layout::DetectionResult)> {
     let layout_content = content.to_vec();
+    let span = tracing::Span::current();
     tokio::task::spawn_blocking(move || -> Result<_> {
+        let _entered = span.enter();
         let rgb =
             crate::extraction::image::decode_image_to_rgb8_with_security_limits(&layout_content, &security_limits)?;
         drop(layout_content);
@@ -2269,7 +2271,9 @@ async fn build_rtl_recovery_crops(
 ) -> crate::Result<Vec<(usize, String, Vec<u8>)>> {
     #[cfg(feature = "tokio-runtime")]
     {
+        let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || {
+            let _entered = span.enter();
             build_rtl_recovery_crops_blocking(
                 image_bytes.as_slice(),
                 suspects,
@@ -3013,7 +3017,9 @@ async fn recognize_cached_image_tables(
     if !has_table_region {
         return (crate::ocr::layout_assembly::RecognizedTablesOutcome::default(), None);
     }
+    let span = tracing::Span::current();
     let recognized = tokio::task::spawn_blocking(move || {
+        let _entered = span.enter();
         let mut model = crate::layout::take_or_create_tatr(acceleration.as_ref(), thread_budget)?;
         Some(crate::ocr::layout_assembly::recognize_page_tables_with_fallback(
             &page_image,

@@ -209,8 +209,7 @@ pub(super) fn reorder(
     }
     tracing::trace!(
         page_index,
-        outcome = "miss",
-        memo = shared.is_some(),
+        outcome = if shared.is_some() { "miss" } else { "unshared" },
         stored_mismatch = had_stored,
         admits = keys.is_some(),
         spans = spans.len(),

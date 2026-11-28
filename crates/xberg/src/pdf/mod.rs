@@ -52,6 +52,8 @@ pub mod table_reconstruct;
 #[cfg(feature = "pdf")]
 pub(crate) mod text;
 #[cfg(feature = "pdf")]
+pub(crate) mod worker_context;
+#[cfg(feature = "pdf")]
 pub(crate) mod xref_revisions;
 
 #[cfg(feature = "pdf")]

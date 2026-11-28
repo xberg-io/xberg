@@ -373,7 +373,11 @@ where
     #[cfg(not(target_arch = "wasm32"))]
     {
         use rayon::prelude::*;
-        (0..page_count).into_par_iter().map(page_work).collect()
+        let context = super::worker_context::WorkerContext::capture();
+        (0..page_count)
+            .into_par_iter()
+            .map(|page| context.run(|| page_work(page)))
+            .collect()
     }
     #[cfg(target_arch = "wasm32")]
     {

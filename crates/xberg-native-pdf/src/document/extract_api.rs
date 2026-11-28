@@ -368,7 +368,8 @@ impl PdfDocument {
     /// none of them alive. A later read records its page's baselines again.
     #[doc(hidden)]
     pub fn release_page_caches(&self) {
-        if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().take() {
+        let released = self.raw_page_spans_cache.lock_or_recover().take();
+        if let Some(cache) = released {
             tracing::debug!(
                 target: LOG_TARGET,
                 entries = cache.len(),
@@ -568,7 +569,13 @@ impl PdfDocument {
             });
             let preserved_bytes = self.admitted_bytes(&preserved_key, &preserved, paced);
             let spans = preserved.spans.len();
-            let estimated_bytes = preserved_bytes.unwrap_or_else(|| preserved.estimated_bytes());
+            // Walking the spans of a refused entry costs more than the read's own event, so it is
+            // measured only when that event is recorded. ~keep
+            let estimated_bytes = match preserved_bytes {
+                Some(bytes) => bytes,
+                None if tracing::enabled!(target: LOG_TARGET, tracing::Level::TRACE) => preserved.estimated_bytes(),
+                None => 0,
+            };
             let admitted = match preserved_bytes {
                 Some(bytes) => self
                     .raw_page_spans_cache
