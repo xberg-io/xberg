@@ -2109,6 +2109,13 @@ fn resolve_mixed_ocr_routing(
     if ocr_config_resolved.security_limits.is_none() {
         ocr_config_resolved.security_limits = config.security_limits.clone();
     }
+    // The single-backend fast path hands this config to the backend as is, and the VLM backend
+    // parses its Markdown response only when it knows the output format (#3474). ~keep
+    if ocr_config_resolved.output_format.is_none()
+        && crate::plugins::registry::canonical_ocr_backend_name(&ocr_config_resolved.backend) == "vlm"
+    {
+        ocr_config_resolved.output_format = Some(config.output_format.clone());
+    }
 
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi =
