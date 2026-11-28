@@ -741,8 +741,6 @@ fn should_count_words_after_an_unpaired_dollar() {
 /// Kelvin sign.
 #[test]
 fn pdf_token_keys_match_the_lowercased_tokens() {
-    use std::hash::BuildHasher;
-
     let text = "Coverage COVERAGE coverage ΟΔΟΣ οδος İstanbul \u{212A}elvin Été été naïve — (Title), 42 \
                 SupercalifragilisticExpialidociousAndMore supercalifragilisticexpialidociousandmore \
                 supercalifragilisticexpialidociousandmost \
