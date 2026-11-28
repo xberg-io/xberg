@@ -82,6 +82,7 @@ fn the_page_pass_summary_reports_the_recent_pages_and_digests() {
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
         Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(4, RECENT_TEST_BYTES));
+    doc.expect_running_artifact_sweep();
     drop(doc.extract_spans_raw(0).unwrap());
     drop(doc.extract_spans_raw(1).unwrap());
     let ((), events) = super::common::capture_events(|| doc.release_page_caches());
@@ -364,6 +365,7 @@ fn sweep_after_text_pass(
     let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    doc.expect_running_artifact_sweep();
     let start = doc.recovery_counts().snapshot();
     for page in read {
         drop(doc.extract_spans_raw(page).unwrap());
@@ -447,6 +449,7 @@ fn digests_do_not_outlive_the_page_passes() {
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
         Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
+    doc.expect_running_artifact_sweep();
     for page in 0..REPORT_PAGES {
         drop(doc.extract_spans_raw(page).unwrap());
     }
@@ -463,6 +466,7 @@ fn run_passes(pdf: &[u8], pages: usize, caches: super::super::page_pass_cache::P
     let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    doc.expect_running_artifact_sweep();
     let start = doc.recovery_counts().snapshot();
     let before = page_span_interpretations();
     let mut reads = Vec::new();
@@ -670,6 +674,7 @@ fn a_digest_replay_after_interleaved_reads_leaves_a_fresh_reads_effects() {
             let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
             doc.begin_page_passes();
             *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+            doc.expect_running_artifact_sweep();
             for page in 0..pages {
                 drop(doc.extract_spans_raw(page).unwrap());
             }
@@ -713,6 +718,7 @@ fn stored_by_one_read(
         doc.expect_preserved_script_geometry();
     }
     *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    doc.expect_running_artifact_sweep();
     if clear {
         after_next_page_pass_interpretation(|doc| doc.set_keep_white_text(!doc.keeps_white_text()));
     }
@@ -747,4 +753,37 @@ fn a_read_interpreting_across_a_clear_stores_nothing() {
     assert_eq!(stored_by_one_read(main(), true, true), (false, false, false));
     assert_eq!(stored_by_one_read(recent(), false, true), (false, false, false));
     assert_eq!(stored_by_one_read(digests(), false, true), (false, false, false));
+}
+
+/// Whether any page of `report_pdf` has a digest after `reads` ran in page passes whose caches
+/// refuse every page, so each read that may keep a digest does.
+fn any_digest_after(reads: impl FnOnce(&PdfDocument)) -> bool {
+    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
+    reads(&doc);
+    let guard = doc.raw_page_spans_cache.lock().unwrap();
+    let caches = guard.as_ref().unwrap();
+    (0..REPORT_PAGES).any(|page| caches.digest(page).is_some())
+}
+
+/// Digests cost a copy of each refused page's spans and only a later sweep replays them: passes
+/// that declare no sweep build none, and the pages a declared sweep reads itself leave none.
+#[test]
+fn digests_are_built_only_for_a_sweep_still_to_run() {
+    let read_every_page = |doc: &PdfDocument| {
+        for page in 0..REPORT_PAGES {
+            drop(doc.extract_spans_raw(page).unwrap());
+        }
+    };
+    assert!(any_digest_after(|doc| {
+        doc.expect_running_artifact_sweep();
+        read_every_page(doc);
+    }));
+    assert!(!any_digest_after(read_every_page));
+    assert!(!any_digest_after(|doc| {
+        doc.expect_running_artifact_sweep();
+        drop(doc.ensure_running_artifact_signatures().unwrap());
+    }));
 }

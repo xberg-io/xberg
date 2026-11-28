@@ -2689,6 +2689,7 @@ impl PdfDocument {
         // position-consistent cluster by `ensure_position_consistency`. ~keep
         let mut signature_positions: std::collections::HashMap<String, Vec<(usize, crate::geometry::Rect, String)>> =
             std::collections::HashMap::new();
+        self.note_artifact_sweep_started();
         for pi in 0..page_count {
             // A page whose first read left a digest is not read again: the digest holds what the
             // loop derives from the spans, and replaying it does what that read does. ~keep

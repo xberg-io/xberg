@@ -58,10 +58,28 @@ pub(super) struct PageArtifactDigest {
 }
 
 impl PdfDocument {
-    /// Keep the sweep inputs of `page`, a fresh flattened interpretation, when the passes run, no
-    /// digest of the page exists yet and the page-pass cache does not hold the page (its later
-    /// reads are hits then), and the read started under the caches' `generation`. A page whose
-    /// digest cannot be built or kept is read by the sweep.
+    /// Declare that the running-artifact sweep runs later in these page passes, after the reads
+    /// that follow: from then on, a page the page-pass cache refuses keeps what the sweep needs of
+    /// it so the sweep does not interpret it again. Without the declaration no page digest is
+    /// built. It lasts until the sweep starts or the passes end, and does nothing outside them.
+    #[doc(hidden)]
+    pub fn expect_running_artifact_sweep(&self) {
+        if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+            caches.expect_sweep();
+        }
+    }
+
+    /// Stop building digests: the sweep is reading the pages now.
+    pub(super) fn note_artifact_sweep_started(&self) {
+        if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+            caches.sweep_started();
+        }
+    }
+
+    /// Keep the sweep inputs of `page`, a fresh flattened interpretation, when the passes run, a
+    /// sweep is expected, no digest of the page exists yet and the page-pass cache does not hold
+    /// the page (its later reads are hits then), and the read started under the caches'
+    /// `generation`. A page whose digest cannot be built or kept is read by the sweep.
     pub(super) fn record_artifact_digest(
         &self,
         page_index: usize,
@@ -69,15 +87,16 @@ impl PdfDocument {
         page: &InterpretedPage,
         generation: Option<u64>,
     ) {
-        let signatures_unset = self.running_artifact_signatures.lock_or_recover().is_none();
-        let sweep_pending = signatures_unset && self.page_count().is_ok_and(|pages| pages >= 2);
-        let wanted = sweep_pending
-            && self
-                .raw_page_spans_cache
-                .lock_or_recover()
-                .as_ref()
-                .is_some_and(|caches| caches.wants_digest(page_index, key));
+        let wanted = self
+            .raw_page_spans_cache
+            .lock_or_recover()
+            .as_ref()
+            .is_some_and(|caches| caches.wants_digest(page_index, key));
         if !wanted {
+            return;
+        }
+        let signatures_unset = self.running_artifact_signatures.lock_or_recover().is_none();
+        if !signatures_unset || !self.page_count().is_ok_and(|pages| pages >= 2) {
             return;
         }
         let Some(digest) = self.build_artifact_digest(page_index, page) else {

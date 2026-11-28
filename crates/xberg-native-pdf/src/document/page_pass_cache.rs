@@ -20,6 +20,9 @@ pub(super) struct PagePassCaches {
     digests: HashMap<usize, Arc<PageArtifactDigest>>,
     digest_bytes: usize,
     digests_enabled: bool,
+    /// Whether the running-artifact sweep is declared to run after the reads still to come. A
+    /// digest is built only then: without a later sweep nothing replays it.
+    sweep_expected: bool,
     stats: Arc<PagePassStats>,
     /// Replaced by every clear. A read stores what it interpreted only under the generation it
     /// started in: one that started before a clear read under the settings the clear retired.
@@ -61,6 +64,7 @@ impl PagePassCaches {
             digests: HashMap::new(),
             digest_bytes: 0,
             digests_enabled: true,
+            sweep_expected: false,
             stats: Arc::new(PagePassStats::default()),
             generation: next_generation(),
         }
@@ -117,10 +121,22 @@ impl PagePassCaches {
         self.is_current(generation) && self.main.insert(key, page, bytes)
     }
 
+    /// Keep digests of the pages read from now on, for a sweep that runs after those reads.
+    pub(super) fn expect_sweep(&mut self) {
+        self.sweep_expected = true;
+    }
+
+    /// The sweep started: the pages it reads itself would leave digests nothing replays.
+    pub(super) fn sweep_started(&mut self) {
+        self.sweep_expected = false;
+    }
+
     /// Whether a flattened interpretation of `page_index` read under `key` should leave a digest:
-    /// none exists, there is room, and the main cache will not serve the page's later reads.
+    /// a sweep is expected, none exists, there is room, and the main cache will not serve the
+    /// page's later reads.
     pub(super) fn wants_digest(&self, page_index: usize, key: &RawSpanKey) -> bool {
         self.digests_enabled
+            && self.sweep_expected
             && self.digest_bytes < PAGE_ARTIFACT_DIGEST_MAX_BYTES
             && !self.digests.contains_key(&page_index)
             && self.main.get(key).is_none()
