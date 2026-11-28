@@ -711,17 +711,20 @@ fn extract_all_page_images(
     #[cfg(not(target_arch = "wasm32"))]
     {
         use rayon::prelude::*;
+        let context = crate::core::worker_context::WorkerContext::capture();
         (0..page_count)
             .into_par_iter()
             .map(|page_idx| {
-                extract_page_images(
-                    doc,
-                    page_idx,
-                    max_images_per_page,
-                    alt_text_by_page,
-                    cancel_token,
-                    ocr_skip_candidate_pages,
-                )
+                context.run(|| {
+                    extract_page_images(
+                        doc,
+                        page_idx,
+                        max_images_per_page,
+                        alt_text_by_page,
+                        cancel_token,
+                        ocr_skip_candidate_pages,
+                    )
+                })
             })
             .collect()
     }

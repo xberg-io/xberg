@@ -4380,6 +4380,9 @@ pub(crate) fn extract_document_structure_from_native_pages(
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
 ) -> Result<crate::types::internal::InternalDocument> {
+    let _span =
+        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_pipeline", pages = native_pages.len())
+            .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
     // later pass is handed the segments that survived paragraph assembly instead. ~keep
     let segments = native_pages
@@ -5009,12 +5012,30 @@ fn build_document_structure_with_native(
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_context = crate::core::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
-        input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
-        let mut accepted_folio = None;
-        let paragraphs =
-            process_single_page_with_folio(input, &heading_map, doc_body_font_size, &witnesses, &mut accepted_folio);
-        (paragraphs, accepted_folio)
+        let page_work = || {
+            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let mut accepted_folio = None;
+            let paragraphs = process_single_page_with_folio(
+                input,
+                &heading_map,
+                doc_body_font_size,
+                &witnesses,
+                &mut accepted_folio,
+            );
+            (paragraphs, accepted_folio)
+        };
+        // wasm32 runs the pages on the calling thread, which already has both. ~keep
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            worker_context.run(page_work)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            page_work()
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =
