@@ -1422,9 +1422,9 @@ fn insert_verified(files: &mut std::collections::HashMap<PathBuf, Verified>, pat
 ///
 /// The stamp recorded at verification exposes a change at any point since: on Unix through the
 /// device, inode and change time, elsewhere through size and modification time, which a same-size
-/// rewrite restoring the modification time keeps, so the check also hashes the file again there. A file with no record (never
-/// verified, or forgotten when the memo was cleared) is hashed again by
-/// [`VerifiedSnapshot::take_verified`] and fails the load if that leaves no record.
+/// rewrite restoring the modification time keeps, so the check also hashes the file again there.
+/// A file with no record (never verified, or forgotten when the memo was cleared) is hashed again
+/// by [`VerifiedSnapshot::take_verified`] and fails the load if that leaves no record.
 #[cfg(model_download)]
 #[cfg_attr(not(paddle_ocr), allow(dead_code))]
 pub(crate) struct VerifiedSnapshot {
@@ -1433,6 +1433,7 @@ pub(crate) struct VerifiedSnapshot {
     /// The digest the file was verified against, hashed again after the load where the stamp is
     /// only size and modification time.
     sha256: String,
+    label: String,
 }
 
 #[cfg(model_download)]
@@ -1446,7 +1447,15 @@ impl VerifiedSnapshot {
     /// checksum to hash against, keeps no record and its snapshot fails
     /// [`Self::unchanged_since_verified`].
     pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
-        let path = std::fs::canonicalize(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?;
+        let path = match std::fs::canonicalize(path) {
+            Ok(resolved) => resolved,
+            // Off Unix a path that cannot be canonicalized (a verbatim-path limit, say) is loaded as
+            // given; the checksum below still has to hold.
+            Err(_) if cfg!(not(unix)) => {
+                std::path::absolute(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?
+            }
+            Err(e) => return Err(format!("Failed to resolve {}: {e}", path.display())),
+        };
         let recorded = |reusable_only: bool| {
             let current = current_stamp(&path)?;
             VERIFIED_FILES
@@ -1458,10 +1467,12 @@ impl VerifiedSnapshot {
                 })
                 .map(|verified| verified.stamp.clone())
         };
-        // A record the memo would not reuse for a repeat check (a file still inside the settle
-        // window, or any file off Unix) cannot vouch for the file now either; only the hash taken
-        // just below can.
-        let stamp = match recorded(true) {
+        // On Unix a record the memo would not reuse (a file still inside the settle window) cannot
+        // vouch for the file now either; only the hash taken just below can. Off Unix no record is
+        // reusable, so a matching one is accepted here and the check after the load hashes again.
+        // If the memo was cleared between the hash and the second lookup the snapshot has no stamp
+        // and fails that check, which is the safe side.
+        let stamp = match recorded(cfg!(unix)) {
             Some(stamp) => Some(stamp),
             None => {
                 verify_sha256(&path, expected, label)?;
@@ -1472,6 +1483,7 @@ impl VerifiedSnapshot {
             path,
             stamp,
             sha256: expected.to_string(),
+            label: label.to_string(),
         })
     }
 
@@ -1482,10 +1494,20 @@ impl VerifiedSnapshot {
     /// Whether the file still has the stamp taken; `false` when it could not be read either time.
     /// Off Unix the stamp cannot expose a same-size rewrite that restores the modification time,
     /// so the file is also hashed again there.
+    #[cfg(test)]
     pub(crate) fn unchanged_since_verified(&self) -> bool {
-        self.stamp.is_some()
-            && current_stamp(&self.path) == self.stamp
-            && (cfg!(unix) || verify_sha256(&self.path, &self.sha256, "model").is_ok())
+        self.check_unchanged().is_ok()
+    }
+
+    /// [`Self::unchanged_since_verified`], saying why a file no longer passes.
+    pub(crate) fn check_unchanged(&self) -> Result<(), String> {
+        if self.stamp.is_none() || current_stamp(&self.path) != self.stamp {
+            return Err("it no longer holds the verified contents".to_string());
+        }
+        if cfg!(unix) {
+            return Ok(());
+        }
+        verify_sha256(&self.path, &self.sha256, &self.label)
     }
 }
 
@@ -1958,6 +1980,43 @@ mod verified_memo_tests {
             .expect("the file does not hold the requested digest");
 
         assert!(error.contains("Checksum mismatch"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settled_record_is_reused_by_the_snapshot_until_the_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.onnx");
+        write_aged(&path, b"verified weights", HOUR);
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        verify_sha256(&path, &sha256(b"verified weights"), "model").unwrap();
+        let before = hashed();
+
+        let snapshot = snapshot(&path, b"verified weights");
+
+        assert_eq!(
+            hashed() - before,
+            0,
+            "the settled record vouches for the unchanged file"
+        );
+        assert!(snapshot.unchanged_since_verified());
+
+        // Same size, same modification time: only the inode and change time tell it apart.
+        let sibling = dir.path().join("model.onnx.partial");
+        std::fs::write(&sibling, b"tampered weights").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&sibling)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        std::fs::rename(&sibling, &path).unwrap();
+
+        let error = VerifiedSnapshot::take_verified(&path, &sha256(b"verified weights"), "model")
+            .err()
+            .expect("the replaced file is hashed, not vouched for by the old record");
+        assert!(error.contains("Checksum mismatch"), "{error}");
+        assert!(!snapshot.unchanged_since_verified());
     }
 
     #[test]

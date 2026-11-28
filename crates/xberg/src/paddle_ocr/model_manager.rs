@@ -291,6 +291,9 @@ pub struct ResolvedRecModel {
 }
 
 /// Paths to shared models (detection + classification).
+///
+/// The PaddleOCR backend no longer builds this: it resolves the classifier only for reads that
+/// run it. The type stays for callers that name it.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone)]
 pub struct SharedModelPaths {
@@ -1157,6 +1160,23 @@ mod tests {
             let hit = result.unwrap_err().to_string();
             assert!(hit.contains("failed checksum verification"), "{name}: {hit}");
             assert!(hit.contains(&format!("@{revision}")), "{name}: {hit}");
+        }
+    }
+
+    #[test]
+    fn no_catalog_path_ends_with_another_catalog_path() {
+        let entries = ModelManager::manifest();
+        for entry in &entries {
+            for other in &entries {
+                if entry.relative_path != other.relative_path {
+                    assert!(
+                        !Path::new(&entry.relative_path).ends_with(&other.relative_path),
+                        "{} would match the suffix lookup of {}",
+                        entry.relative_path,
+                        other.relative_path
+                    );
+                }
+            }
         }
     }
 
