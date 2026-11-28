@@ -631,6 +631,9 @@ fn warm_tessdata(
     downloaded: &mut Vec<String>,
     already_cached: &mut Vec<String>,
 ) -> Result<()> {
+    if !tessdata_requested(options) {
+        return Ok(());
+    }
     let (models, languages) = (&options.tessdata_models, &options.tessdata_languages);
     let default_models = [xberg::TessdataModel::default()];
     let models = if models.is_empty() {
@@ -660,6 +663,25 @@ fn warm_tessdata(
         }
     }
     Ok(())
+}
+
+/// Whether `warm` fetches Tesseract models: always in a PaddleOCR build, which warmed them before
+/// the `ocr`-only builds had the command, otherwise only when a `--tessdata-*` flag asks, so
+/// warming another family does not first download every pinned language.
+#[cfg(all(
+    any(feature = "ocr", feature = "paddle-ocr"),
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+fn tessdata_requested(options: &WarmOptions) -> bool {
+    cfg!(feature = "paddle-ocr") || !options.tessdata_models.is_empty() || !options.tessdata_languages.is_empty()
 }
 
 /// Download the requested embedding model preset(s).
@@ -1006,5 +1028,38 @@ mod layout_warm_tests {
         );
         let error = parse_layout_model(Some("yolo")).unwrap_err();
         assert!(error.to_string().contains("Invalid --layout-model"));
+    }
+}
+
+#[cfg(all(
+    test,
+    any(feature = "ocr", feature = "paddle-ocr"),
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+mod tessdata_warm_tests {
+    use super::*;
+
+    #[test]
+    fn tessdata_is_warmed_without_a_flag_only_in_paddle_ocr_builds() {
+        assert_eq!(
+            tessdata_requested(&WarmOptions::default()),
+            cfg!(feature = "paddle-ocr")
+        );
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_languages: vec!["eng".to_string()],
+            ..Default::default()
+        }));
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_models: vec![xberg::TessdataModel::Best],
+            ..Default::default()
+        }));
     }
 }
