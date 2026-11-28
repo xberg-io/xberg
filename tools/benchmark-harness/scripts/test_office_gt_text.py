@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import office_gt_text_common as common
 import office_gt_text_rtf as rtf
+import office_gt_text_xml as xml
 from office_gt_blocks import render_markdown, render_text
 
 
@@ -80,6 +81,91 @@ class RtfTests(_RenderCase):
             rtf.rtf_blocks(io.BytesIO(source)),
             "## Sub\n\n- Point\n  2. Second\n\nUP \u00c4X\n\nline\n\nnext\n",
             "Sub\nPoint\n2. Second\nUP \u00c4X\nline\nnext\n",
+        )
+
+
+class XmlTests(_RenderCase):
+    def test_should_read_opml_outline_as_nested_items_with_notes(self):
+        source = (
+            b'<?xml version="1.0"?><opml version="2.0"><head><title>Feeds</title></head><body>'
+            b'<outline text="News"><outline text="&lt;b&gt;Tech&lt;/b&gt;" _note="Daily.&#10;&#10;Free."/></outline>'
+            b'<outline text="Blogs"/></body></opml>'
+        )
+
+        self.assert_renders(
+            xml.opml_blocks(io.BytesIO(source)),
+            "# Feeds\n\n- News\n  - Tech\n\n    Daily.\n\n    Free.\n\n- Blogs\n",
+            "Feeds\nNews\nTech\nDaily.\nFree.\nBlogs\n",
+        )
+
+    def test_should_read_docbook_sections_lists_tables_xrefs_and_footnotes(self):
+        source = b"""<!DOCTYPE article [<!ENTITY product "Widget">]>
+<article xmlns="http://docbook.org/ns/docbook"><info><title>Guide</title></info>
+<section xml:id="s1"><title>Setup</title>
+<para>Install &product;&nbsp;now<footnote><para>Needs root.</para></footnote>, see <xref linkend="s2"/>.</para>
+<orderedlist numeration="loweralpha"><listitem><para>First</para>
+<itemizedlist><listitem><para>Inner</para></listitem></itemizedlist></listitem>
+<listitem><para>Second</para></listitem></orderedlist>
+<programlisting>make
+make install</programlisting>
+<informaltable><tgroup cols="3"><colspec colname="a"/><colspec colname="b"/><colspec colname="c"/>
+<thead><row><entry namest="a" nameend="b">Wide</entry><entry>C</entry></row></thead>
+<tbody><row><entry>1</entry><entry>2</entry><entry>3</entry></row></tbody></tgroup></informaltable>
+<mediaobject><imageobject><imagedata fileref="a.png"/></imageobject></mediaobject></section>
+<section xml:id="s2"><title>Usage</title><indexterm><primary>x</primary></indexterm><para>Run it.</para></section>
+</article>"""
+
+        self.assert_renders(
+            xml.docbook_blocks(io.BytesIO(source)),
+            "# Guide\n\n## Setup\n\nInstall Widget now, see Usage.\n\n1. First\n   - Inner\n2. Second\n\n"
+            "```\nmake\nmake install\n```\n\n| Wide |  | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n\n![](image)\n\n"
+            "## Usage\n\nRun it.\n\nNeeds root.\n",
+            "Guide\nSetup\nInstall Widget now, see Usage.\na. First\nInner\nb. Second\nmake\nmake install\nWide C\n"
+            "1 2 3\nUsage\nRun it.\nNeeds root.\n",
+        )
+
+    def test_should_read_jats_front_body_back_and_formulas(self):
+        source = b"""<article xmlns:mml="http://www.w3.org/1998/Math/MathML"><front>
+<journal-meta><journal-title>J</journal-title></journal-meta><article-meta>
+<title-group><article-title>Caffeine</article-title></title-group>
+<contrib-group><contrib><name><surname>Smith</surname></name></contrib></contrib-group>
+<abstract><p>Short abstract.</p></abstract></article-meta></front>
+<body><sec><label>1</label><title>Intro</title>
+<p>Text <inline-formula><tex-math>x^2</tex-math></inline-formula> here<fn><p>A note.</p></fn>.</p>
+<list list-type="order"><list-item><p>One</p></list-item><list-item><p>Two</p></list-item></list>
+<disp-formula><mml:math><mml:mi>E</mml:mi><mml:mo>=</mml:mo><mml:mi>m</mml:mi></mml:math></disp-formula>
+<sec><title>Data</title><table-wrap><label>Table 1</label><caption><title>Results</title></caption>
+<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td colspan="2">wide</td></tr></tbody></table>
+</table-wrap></sec></sec></body>
+<back><ref-list><title>References</title><ref><element-citation><person-group><name><surname>Doe</surname>
+<given-names>J</given-names></name></person-group><year>2001</year></element-citation></ref></ref-list></back>
+</article>"""
+
+        self.assert_renders(
+            xml.jats_blocks(io.BytesIO(source)),
+            "# Caffeine\n\n## Abstract\n\nShort abstract.\n\n## 1 Intro\n\nText $x^2$ here.\n\n1. One\n2. Two\n\n"
+            "$$E=m$$\n\n### Data\n\nTable 1 Results\n\n| A | B |\n| --- | --- |\n| wide |  |\n\n## References\n\n"
+            "1. Doe J 2001\n\nA note.\n",
+            "Caffeine\nAbstract\nShort abstract.\n1 Intro\nText x^2 here.\n1. One\n2. Two\nE=m\nData\nTable 1 Results\n"
+            "A B\nwide\nReferences\n1. Doe J 2001\nA note.\n",
+        )
+
+    def test_should_read_fictionbook_body_and_notes_and_skip_description_and_binaries(self):
+        source = b"""<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>Tale</book-title><annotation><p>Excluded.</p></annotation></title-info>
+</description><body><title><p>Tale</p></title><section><title><p>Chapter</p></title><epigraph><p>Quote</p></epigraph>
+<p>Hello<a l:href="#n1" type="note">[1]</a>.</p><poem><stanza><v>Line one</v><v>Line two</v></stanza></poem>
+<table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td>b</td></tr></table><image l:href="#i"/>
+<section><title><p>Part</p></title><p>Deep.</p></section></section></body>
+<body name="notes"><section id="n1"><title><p>1</p></title><p>Footnote.</p></section></body>
+<binary id="i">AAAA</binary></FictionBook>"""
+
+        self.assert_renders(
+            xml.fb2_blocks(io.BytesIO(source)),
+            "# Tale\n\n## Chapter\n\nQuote\n\nHello\\[1\\].\n\nLine one\n\nLine two\n\n| K | V |\n| --- | --- |\n"
+            "| a | b |\n\n![](image)\n\n### Part\n\nDeep.\n\n1\n\nFootnote.\n",
+            "Tale\nChapter\nQuote\nHello[1].\nLine one\nLine two\nK V\na b\nPart\nDeep.\n1\nFootnote.\n",
         )
 
 
