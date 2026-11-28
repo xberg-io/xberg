@@ -8796,6 +8796,14 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_paragraph_mark_does_not_carry_into_the_next_paragraphs_section_break() {
+        let lead = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr></w:p>"#;
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let active = active_header_texts_after(lead, &[("", HDR_DEFAULT_1), ("", second), ("", "")], &["A", "B"], None);
+        assert_eq!(active, ["A", "B"]);
+    }
+
+    #[test]
     fn a_reference_with_an_unknown_type_does_not_displace_the_default_reference() {
         let sect =
             r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="bogus" r:id="rId2"/>"#;
