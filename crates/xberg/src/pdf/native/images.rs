@@ -50,33 +50,42 @@ fn owned_bytes(mut data: Vec<u8>) -> Bytes {
     Bytes::from(data)
 }
 
-/// Extract at most `limit` images in content-stream paint order.
+/// Decode and encode at most `limit` images in content-stream paint order.
 ///
 /// `page_image_handles` performs the cheap content-stream/CTM pass first, allowing
 /// the cap to be applied before image decompression while preserving bounding boxes,
-/// inline images, and images nested in Form XObjects.
-fn extract_n_images_from_page_handles(
+/// inline images, and images nested in Form XObjects. Each image is encoded as soon as
+/// it is decoded, so the page never holds more than one decoded pixel buffer. Alt text
+/// is looked up by the image's position among the successfully decoded images.
+fn capped_outcomes_from_page_handles(
     doc: &NativeDocument,
     page_idx: usize,
     limit: usize,
-) -> Result<Vec<xberg_native_pdf::extractors::PdfImage>> {
+    page_number: u32,
+    page_alt_texts: Option<&Vec<Option<String>>>,
+) -> Result<Vec<PageImageOutcome>> {
     let handles = doc.doc.page_image_handles(page_idx).map_err(|error| {
         PdfError::ExtractionFailed(format!(
             "enumerating image handles for PDF page {}: {error}",
             page_idx + 1
         ))
     })?;
-    let mut images = Vec::new();
+    let mut outcomes = Vec::new();
     for handle in handles.into_iter().take(limit) {
         match handle.decode() {
-            Ok(img) => images.push(img),
+            Ok(img) => {
+                let alt_text = page_alt_texts
+                    .and_then(|alts| alts.get(outcomes.len()))
+                    .and_then(|alt| alt.clone());
+                outcomes.push(image_outcome_from_decoded(img, page_number, alt_text));
+            }
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
             }
         }
     }
 
-    Ok(images)
+    Ok(outcomes)
 }
 
 /// Re-encode raw PDF pixel data as a PNG buffer.
@@ -800,8 +809,8 @@ fn outcomes_from_capped_page(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
 ) -> Vec<PageImageOutcome> {
-    let handle_images = match extract_n_images_from_page_handles(doc, page_idx, limit) {
-        Ok(images) => images,
+    let handle_outcomes = match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts) {
+        Ok(outcomes) => outcomes,
         Err(error) => {
             tracing::debug!(
                 page = page_idx,
@@ -810,18 +819,17 @@ fn outcomes_from_capped_page(
             Vec::new()
         }
     };
-    let native_images = if !handle_images.is_empty() {
-        handle_images
-    } else {
-        match doc.doc.extract_images(page_idx) {
-            Ok(imgs) => imgs.into_iter().take(limit).collect(),
-            Err(e) => {
-                tracing::debug!(
-                    page = page_idx,
-                    "xberg_native_pdf: failed to extract images (fallback): {e}"
-                );
-                return Vec::new();
-            }
+    if !handle_outcomes.is_empty() {
+        return handle_outcomes;
+    }
+    let native_images = match doc.doc.extract_images(page_idx) {
+        Ok(imgs) => imgs.into_iter().take(limit).collect(),
+        Err(e) => {
+            tracing::debug!(
+                page = page_idx,
+                "xberg_native_pdf: failed to extract images (fallback): {e}"
+            );
+            return Vec::new();
         }
     };
     decoded_images_to_outcomes(native_images, page_number, page_alt_texts)
