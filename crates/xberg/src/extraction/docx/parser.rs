@@ -3450,7 +3450,8 @@ impl<R: Read + Seek> DocxParser<R> {
         // Inside `w:pPrChange`, whose paragraph properties (and any `w:sectPr` in them) are the old ones.
         let mut paragraph_property_change_depth = 0usize;
         // Inside a paragraph's `w:pPr`, and whether its `w:rPr` marks the paragraph mark as a tracked
-        // deletion: a section break in such a paragraph is gone in the final view.
+        // deletion or move away (`w:del`, `w:moveFrom`): a section break in such a paragraph is gone in
+        // the final view.
         let mut in_paragraph_properties = false;
         let mut paragraph_mark_deleted = false;
         let mut pending_format_revision_attrs: Option<(Option<String>, Option<String>, Option<String>)> = None;
@@ -3490,6 +3491,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             in_text = true;
                         }
                         "w:moveFrom" => {
+                            paragraph_mark_deleted |= in_paragraph_properties
+                                && paragraph_property_change_depth == 0
+                                && !in_run_property_change;
                             move_from_depth += 1;
                         }
                         "w:fldChar" => {
@@ -3764,7 +3768,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             let mut sect_props = super::section::parse_section_properties_streaming(reader, budget)?;
                             let mark_deleted = std::mem::take(&mut paragraph_mark_deleted);
                             if mark_deleted && current_paragraph.is_some() {
-                                // The break is a tracked deletion: its paragraphs merge into the next
+                                // The break is tracked as deleted or moved away: its paragraphs merge into the next
                                 // section, whose references govern them.
                                 sect_props.header_refs.clear();
                                 sect_props.footer_refs.clear();
@@ -3941,7 +3945,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
-                        "w:del"
+                        "w:del" | "w:moveFrom"
                             if in_paragraph_properties
                                 && paragraph_property_change_depth == 0
                                 && !in_run_property_change =>
@@ -8779,6 +8783,45 @@ mod tests {
     #[test]
     fn a_deletion_recorded_in_a_mark_property_change_does_not_remove_the_section_break() {
         let historical = r#"<w:rPr><w:rPrChange w:id="2" w:author="A"><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:rPrChange></w:rPr>"#;
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let active = active_header_texts(
+            &[("", HDR_DEFAULT_1), (historical, second), ("", "")],
+            &["A", "B"],
+            None,
+        );
+        assert_eq!(active, ["A", "B"]);
+    }
+
+    #[test]
+    fn a_moved_away_section_break_leaves_its_references_to_the_following_section() {
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let moved_away = r#"<w:rPr><w:moveFrom w:id="1" w:author="A"/></w:rPr>"#;
+        let removed = active_header_texts(
+            &[("", HDR_DEFAULT_1), (moved_away, second), ("", "")],
+            &["A", "B"],
+            None,
+        );
+        assert_eq!(removed, ["A"]);
+        let start_form = r#"<w:rPr><w:moveFrom w:id="1" w:author="A"></w:moveFrom></w:rPr>"#;
+        let removed = active_header_texts(
+            &[("", HDR_DEFAULT_1), (start_form, second), ("", "")],
+            &["A", "B"],
+            None,
+        );
+        assert_eq!(removed, ["A"]);
+    }
+
+    #[test]
+    fn a_moved_in_section_break_keeps_its_references() {
+        let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
+        let moved_in = r#"<w:rPr><w:moveTo w:id="1" w:author="A"/></w:rPr>"#;
+        let active = active_header_texts(&[("", HDR_DEFAULT_1), (moved_in, second), ("", "")], &["A", "B"], None);
+        assert_eq!(active, ["A", "B"]);
+    }
+
+    #[test]
+    fn a_move_recorded_in_a_mark_property_change_does_not_remove_the_section_break() {
+        let historical = r#"<w:rPr><w:rPrChange w:id="2" w:author="A"><w:rPr><w:moveFrom w:id="1" w:author="A"/></w:rPr></w:rPrChange></w:rPr>"#;
         let second = r#"<w:headerReference w:type="default" r:id="rId2"/>"#;
         let active = active_header_texts(
             &[("", HDR_DEFAULT_1), (historical, second), ("", "")],

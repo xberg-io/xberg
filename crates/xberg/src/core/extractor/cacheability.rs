@@ -44,6 +44,16 @@ enum ModelObservation {
     Osd(PathBuf),
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     VerticalJapanese(Vec<String>),
+    /// The candidate directories and the `+`-joined list the Han retry reads with.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    HanRetry(Vec<String>, String),
+    /// The orientation model of a directory as the outer key saw it; the engine's own reading is
+    /// observed under [`Self::Osd`].
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    OsdIdentity(PathBuf),
+    /// The canonical directory and the `+`-joined languages of the primary model files.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    PrimaryPacks(PathBuf, String),
 }
 
 #[derive(Default)]
@@ -306,6 +316,20 @@ pub(crate) fn defer_ocr_cache_write(write: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Like [`defer_ocr_cache_write`], for a whole-extraction write: it runs after the request's
+/// OCR writes and is never displaced by them.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn defer_outer_cache_write(write: impl FnOnce() + Send + 'static) {
+    if ocr_stop_requested() {
+        return;
+    }
+    if let Some(models) = current().and_then(|context| context.2) {
+        models.defer_outer(write);
+    } else {
+        write();
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn observe_vertical_model(directories: &[String], revision: Option<blake3::Hash>) {
     if let Some(context) = current() {
@@ -317,8 +341,54 @@ pub(crate) fn observe_vertical_model(directories: &[String], revision: Option<bl
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_han_retry_models(directories: &[String], languages: &str, revision: Option<blake3::Hash>) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::HanRetry(directories.to_vec(), languages.to_owned()),
+            revision.unwrap_or_else(|| blake3::hash(b"missing-han-retry")),
+        );
+    }
+}
+
+/// Record the identity of the primary packs of `languages` in `directory` as the request's key and
+/// engine saw them, so a pack swapped and swapped back between the two cannot publish text read
+/// from the other one under the key of the first.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identity: blake3::Hash) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::PrimaryPacks(directory.to_path_buf(), languages.join("+")),
+            identity,
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
     osd_revision_with(directory, crate::cache::blake3_hash_file)
+}
+
+/// What the outer key sees of the orientation model in `directory`: its content digest through
+/// the per-file memo ([`content_sha256`](crate::ocr::tessdata_download::content_sha256)), so on
+/// Unix a file already read costs a `stat`. Observed like [`osd_revision`], but under its own key
+/// (`OsdIdentity`); the engine calls it too, beside its own reading, so a swap between the key and
+/// the engine meets here. A file the memo cannot answer for (cold, under a run that may not read)
+/// is an error that also invalidates the operation, which such a run discards.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn osd_identity(directory: &Path) -> crate::Result<blake3::Hash> {
+    let result = read_osd_revision(directory, |path| {
+        crate::ocr::tessdata_download::content_sha256(path)
+            .ok_or_else(|| crate::XbergError::cache(format!("Cannot identify '{}'", path.display())))
+    });
+    match &result {
+        Ok((root, revision)) => {
+            if let Some(context) = current() {
+                context.observe_model(ModelObservation::OsdIdentity(root.clone()), *revision);
+            }
+        }
+        Err(_) => invalidate_current(),
+    }
+    result.map(|(_, revision)| revision)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

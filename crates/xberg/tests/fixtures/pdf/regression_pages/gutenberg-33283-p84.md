@@ -34,13 +34,7 @@ dx 3 (x − 1)<sup>4</sup> dθ 10 θ<sup>3</sup>
 
 1
 
-dv 7x
-
-$$
-(5x{}^{2}+
-$$
-
-− 6)(3t )2 Hence = − p √ , dθ
+dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − p √ , dθ
 
 3
 

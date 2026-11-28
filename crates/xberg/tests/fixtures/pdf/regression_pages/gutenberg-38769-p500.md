@@ -25,7 +25,7 @@ $$
 
 1. Given that log`{}_{10}e=.`4343 and that 2<sup>10</sup> and 3<sup>21</sup> are nearly equal to
 
-powers of 10, calculate log~10~2 and log~10~3 to four places of decimals. (Math. Trip. 1905.)
+powers of 10, calculate log<sub>10</sub>2 and log<sub>10</sub>3 to four places of decimals. (Math. Trip. 1905.)
 
 √
 
@@ -33,7 +33,7 @@ powers of 10, calculate log~10~2 and log~10~3 to four places of decimals. (Math.
 
 1 1 3 π
 
-2. Determine which of (~2~e) and ( 2)<sup>2</sup> is the greater. [Take logarithms √ √ √
+2. Determine which of (<sub>2</sub>e) and ( 2)<sup>2</sup> is the greater. [Take logarithms √ √ √
 
 1 2
 

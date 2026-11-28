@@ -155,7 +155,7 @@ fn should_preserve_numeric_superscripts_on_their_own_visual_lines() {
 
 #[test]
 fn should_preserve_subscript_between_base_and_suffix() {
-    assert_eq!(markdown(&script_pdf(SUBSCRIPT)).trim(), "H~2~O");
+    assert_eq!(markdown(&script_pdf(SUBSCRIPT)).trim(), "H<sub>2</sub>O");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn should_preserve_prose_scripts_when_heuristic_table_detection_is_enabled() {
     let cases = [
         (SUPERSCRIPTS, "7,2 x 10<sup>9</sup>/l", 4),
         (POSITIONED_SUPERSCRIPTS, "7,2 x 10<sup>9</sup>/l", 4),
-        (SUBSCRIPT, "H~2~O", 2),
+        (SUBSCRIPT, "H<sub>2</sub>O", 2),
     ];
     assert_eq!(cases.len(), 3);
     for (content, expected, expected_markers) in cases {
@@ -176,7 +176,7 @@ fn should_preserve_prose_scripts_when_heuristic_table_detection_is_enabled() {
             "table detection must preserve the script exactly once: {with_tables:?}"
         );
         let marker_count = if content == SUBSCRIPT {
-            with_tables.matches('~').count()
+            with_tables.matches("<sub>").count() + with_tables.matches("</sub>").count()
         } else {
             with_tables.matches("<sup>").count() + with_tables.matches("</sup>").count()
         };
@@ -193,7 +193,7 @@ fn should_keep_same_baseline_digits_plain_with_table_detection_enabled() {
     assert_eq!(with_tables, without_tables);
     assert_eq!(with_tables.matches('9').count(), 1);
     assert_eq!(with_tables.matches('^').count(), 0);
-    assert_eq!(with_tables.matches('~').count(), 0);
+    assert_eq!(with_tables.matches("<sub>").count(), 0);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn should_leave_a_smaller_digit_on_the_base_baseline_unannotated() {
         "same-baseline digit is not an exponent: {output:?}"
     );
     assert_eq!(
-        output.matches('~').count(),
+        output.matches("<sub>").count(),
         0,
         "same-baseline digit is not a subscript: {output:?}"
     );
@@ -225,7 +225,7 @@ fn should_preserve_multidigit_exponents_and_multiple_internal_subscripts() {
         ),
         (
             "BT /F1 12 Tf 1 0 0 1 72 700 Tm (H) Tj /F1 8 Tf -2 Ts (2) Tj /F1 12 Tf 0 Ts (SO) Tj /F1 8 Tf -2 Ts (4) Tj /F1 12 Tf 0 Ts ( solution) Tj ET",
-            "H~2~SO~4~ solution",
+            "H<sub>2</sub>SO<sub>4</sub> solution",
         ),
     ];
     assert_eq!(cases.len(), 2);
@@ -310,7 +310,12 @@ fn should_preserve_scripts_inside_a_detected_ruled_pdf_table_gh2275() {
         "{}",
         result.content
     );
-    assert_eq!(result.content.matches("H~2~O").count(), 1, "{}", result.content);
+    assert_eq!(
+        result.content.matches("H<sub>2</sub>O").count(),
+        1,
+        "{}",
+        result.content
+    );
 }
 
 fn raised_number_before_words(prefix: &str, number: &str, body: &str, gap: f32) -> Vec<u8> {
@@ -538,7 +543,7 @@ const SUBSCRIPTED_BASE_WITH_EXPONENT: &str = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (g)
 #[test]
 fn should_keep_the_plus_of_a_subscripted_base_out_of_the_exponent_of_the_base() {
     let content = markdown(&script_pdf(SUBSCRIPTED_BASE_WITH_EXPONENT));
-    assert!(content.contains("g<sup>j</sup> ~K~<sup>+</sup>"), "{content}");
+    assert!(content.contains("g<sup>j</sup> <sub>K</sub><sup>+</sup>"), "{content}");
 }
 
 fn inline_superscript_pdf(prefix: &str, mark: &str, tail: &str, overhang: f32) -> Vec<u8> {

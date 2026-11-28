@@ -1,12 +1,12 @@
 [VI : 122] DERIVATIVES AND INTEGRALS 265
 
-when $ξ − δ < x < ξ$ and when $ξ < x < ξ + δ$; and we define a minimum in a similar manner. Thus in the figure the points A correspond to maxima, the points B to minima of the function whose graph is there shown. It is A~1~ A~2~
+when $ξ − δ < x < ξ$ and when $ξ < x < ξ + δ$; and we define a minimum in a similar manner. Thus in the figure the points A correspond to maxima, the points B to minima of the function whose graph is there shown. It is A<sub>1</sub> A<sub>2</sub>
 
-# C A~3~ B~1~
+# C A<sub>3</sub> B<sub>1</sub>
 
-# B~3~
+# B<sub>3</sub>
 
-# B~2~
+# B<sub>2</sub>
 
 Fig. 39. to be observed that the fact that $A_{3}$ corresponds to a maximum and $B_{1}$ to a minimum is in no way inconsistent with the fact that the value of the function is greater at $B_{1}$ than at $A_{3}.$
 

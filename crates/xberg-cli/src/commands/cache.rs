@@ -449,10 +449,10 @@ pub struct WarmOptions {
     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
     pub onnx: super::onnx_candidates::StageSelection,
     /// Tesseract model sets to warm; empty means the default set.
-    #[cfg(feature = "paddle-ocr")]
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
     pub tessdata_models: Vec<xberg::TessdataModel>,
     /// Tesseract languages to warm; empty means every pinned language.
-    #[cfg(feature = "paddle-ocr")]
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
     pub tessdata_languages: Vec<String>,
 }
 
@@ -610,13 +610,30 @@ fn warm_layout_detection(
 
 /// Download (or confirm already cached) the Tesseract language data files of each requested
 /// model set into `<cache>/tessdata/<model>`, the directory OCR resolves that set from.
-#[cfg(feature = "paddle-ocr")]
+///
+/// Needs only native Tesseract OCR (`ocr`, which `paddle-ocr` implies), in a build that has the
+/// `warm` command at all.
+#[cfg(all(
+    any(feature = "ocr", feature = "paddle-ocr"),
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
 fn warm_tessdata(
     cache_base: &Path,
     options: &WarmOptions,
     downloaded: &mut Vec<String>,
     already_cached: &mut Vec<String>,
 ) -> Result<()> {
+    if !tessdata_requested(options) {
+        return Ok(());
+    }
     let (models, languages) = (&options.tessdata_models, &options.tessdata_languages);
     let default_models = [xberg::TessdataModel::default()];
     let models = if models.is_empty() {
@@ -646,6 +663,25 @@ fn warm_tessdata(
         }
     }
     Ok(())
+}
+
+/// Whether `warm` fetches Tesseract models: always in a PaddleOCR build, which warmed them before
+/// the `ocr`-only builds had the command, otherwise only when a `--tessdata-*` flag asks, so
+/// warming another family does not first download every pinned language.
+#[cfg(all(
+    any(feature = "ocr", feature = "paddle-ocr"),
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+fn tessdata_requested(options: &WarmOptions) -> bool {
+    cfg!(feature = "paddle-ocr") || !options.tessdata_models.is_empty() || !options.tessdata_languages.is_empty()
 }
 
 /// Download the requested embedding model preset(s).
@@ -773,6 +809,7 @@ fn warm_model_families(
     hf_cache_dir: &Option<PathBuf>,
     downloaded: &mut Vec<String>,
     #[cfg(any(
+        feature = "ocr",
         feature = "paddle-ocr",
         feature = "layout-detection",
         feature = "tree-sitter",
@@ -798,7 +835,7 @@ fn warm_model_families(
         already_cached,
     )?;
 
-    #[cfg(feature = "paddle-ocr")]
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
     warm_tessdata(cache_base, options, downloaded, already_cached)?;
 
     #[cfg(feature = "embeddings")]
@@ -879,6 +916,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
 
     let mut downloaded: Vec<String> = Vec::new();
     #[cfg(any(
+        feature = "ocr",
         feature = "paddle-ocr",
         feature = "layout-detection",
         feature = "tree-sitter",
@@ -886,6 +924,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     ))]
     let mut already_cached: Vec<String> = Vec::new();
     #[cfg(not(any(
+        feature = "ocr",
         feature = "paddle-ocr",
         feature = "layout-detection",
         feature = "tree-sitter",
@@ -909,6 +948,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         &hf_cache_dir,
         &mut downloaded,
         #[cfg(any(
+            feature = "ocr",
             feature = "paddle-ocr",
             feature = "layout-detection",
             feature = "tree-sitter",
@@ -988,5 +1028,38 @@ mod layout_warm_tests {
         );
         let error = parse_layout_model(Some("yolo")).unwrap_err();
         assert!(error.to_string().contains("Invalid --layout-model"));
+    }
+}
+
+#[cfg(all(
+    test,
+    any(feature = "ocr", feature = "paddle-ocr"),
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+mod tessdata_warm_tests {
+    use super::*;
+
+    #[test]
+    fn tessdata_is_warmed_without_a_flag_only_in_paddle_ocr_builds() {
+        assert_eq!(
+            tessdata_requested(&WarmOptions::default()),
+            cfg!(feature = "paddle-ocr")
+        );
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_languages: vec!["eng".to_string()],
+            ..Default::default()
+        }));
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_models: vec![xberg::TessdataModel::Best],
+            ..Default::default()
+        }));
     }
 }

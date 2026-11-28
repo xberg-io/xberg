@@ -59,6 +59,7 @@ fn test_config(ocr: OcrConfig) -> ExtractionConfig {
 
 // The negative controls below differ from this configuration only in the field they set. ~keep
 #[test]
+#[serial_test::serial]
 fn implicit_tesseract_paddle_pipeline_reads_at_trial_density() {
     super::super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_tesseract_raster((1020, 1320), |ocr| {
@@ -68,6 +69,7 @@ fn implicit_tesseract_paddle_pipeline_reads_at_trial_density() {
 }
 
 #[test]
+#[serial_test::serial]
 fn explicit_tesseract_paddle_pipeline_keeps_the_normal_raster() {
     super::super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_normal_tesseract_raster(|ocr| {
@@ -80,6 +82,7 @@ fn explicit_tesseract_paddle_pipeline_keeps_the_normal_raster() {
 }
 
 #[test]
+#[serial_test::serial]
 fn explicit_vlm_fallback_keeps_the_normal_raster() {
     super::super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_normal_tesseract_raster(|ocr| {
