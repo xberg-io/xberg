@@ -9,5 +9,9 @@
     "redistribute": "vendor",
     "size_category": "medium",
     "pages": 14
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/pdf/2305.03393v1.txt",
+    "source": "pdf_text_layer"
   }
 }
