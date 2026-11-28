@@ -52,6 +52,7 @@ pub mod corpus;
 pub mod diagnostics;
 pub mod embed_benchmark;
 pub mod error;
+pub mod extraction_dump;
 pub mod fixture;
 pub mod gap_report;
 pub mod groups;
