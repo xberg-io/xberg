@@ -164,6 +164,36 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
     false
 }
 
+/// Whether a line sets spaced relations side by side, as a row of labelled values does.
+///
+/// `w0 = 2b7e1516 w1 = 28aed2a6` holds two operands with no operator or separator
+/// between its relations, so it is several assignments, not one equation. A compact
+/// relation's own sides are not counted, so a big operator's range (`∑ x∈S f(x) ≤ ∞`)
+/// still chains into the relation after it.
+pub(super) fn relations_side_by_side(text: &str) -> bool {
+    tokenize(text).split(Option::is_none).any(|run| {
+        let mut after_relation = false;
+        let mut operands = 0usize;
+        let mut operator = false;
+        for token in run.iter().flatten() {
+            if token.relation {
+                if after_relation && !operator && operands >= 2 {
+                    return true;
+                }
+                after_relation = true;
+                operands = 0;
+                operator = false;
+            } else if token.role == Role::Operator {
+                operator = true;
+            } else {
+                operands += 1;
+            }
+            operator |= token.separator;
+        }
+        false
+    })
+}
+
 /// Whether a bare number in the run has no relation, operator or operand beside it.
 ///
 /// A row of tick labels or table values (`0.45 0.40 0.25 S = 1`) is not an equation; a
