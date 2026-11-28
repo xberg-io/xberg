@@ -10,9 +10,21 @@ const RAW_PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/raw-records
 const TIFF: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.tiff");
 
 fn assert_recovered_records(bytes: &[u8], mime: &str, ocr: OcrConfig, target_dpi: i32, psm: Option<&str>) {
+    assert_recovered_records_within(bytes, mime, ocr, target_dpi, psm, None);
+}
+
+fn assert_recovered_records_within(
+    bytes: &[u8],
+    mime: &str,
+    ocr: OcrConfig,
+    target_dpi: i32,
+    psm: Option<&str>,
+    security_limits: Option<xberg::SecurityLimits>,
+) {
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(ocr),
+        security_limits,
         ..Default::default()
     };
     let output = helpers::extract_bytes_document_blocking(bytes, mime, &config).expect("bounded OCR succeeds");
@@ -47,8 +59,14 @@ fn assert_recovered_records(bytes: &[u8], mime: &str, ocr: OcrConfig, target_dpi
 
 #[test]
 fn oversized_unknown_dpi_png_and_tiff_keep_every_ordered_record() {
+    // Since 3314f02886 halved the glyph estimator workspace, the preprocessed 4000x3000 frame
+    // fits the default 100 MiB whole; this limit keeps the source oversized. ~keep
+    let limits = xberg::SecurityLimits {
+        max_content_size: 84 * 1024 * 1024,
+        ..Default::default()
+    };
     for (bytes, mime) in [(PNG, "image/png"), (TIFF, "image/tiff")] {
-        assert_recovered_records(bytes, mime, OcrConfig::default(), 300, None);
+        assert_recovered_records_within(bytes, mime, OcrConfig::default(), 300, None, Some(limits.clone()));
     }
 }
 
