@@ -824,6 +824,31 @@ fn test_shared_packs_never_adopt_an_unverified_file() {
 }
 
 #[test]
+fn test_a_wrong_shared_pack_in_the_managed_best_directory_is_replaced_from_a_verified_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("osd.traineddata"), b"orientation").unwrap();
+    std::fs::write(directory.path().join("osd.traineddata"), b"damaged one").unwrap();
+    let digest = sha256_hex(b"orientation");
+    let pin = [("osd", digest.as_str(), 11)];
+    let pins = PinTables { fast: &pin, best: &pin };
+    let sources = [source.path().to_path_buf()];
+
+    adopt_shared_packs(directory.path(), TessdataModel::Fast, &sources, &pins);
+    assert_eq!(
+        std::fs::read(directory.path().join("osd.traineddata")).unwrap(),
+        b"damaged one",
+        "a fast directory keeps the file it has"
+    );
+
+    adopt_shared_packs(directory.path(), TessdataModel::Best, &sources, &pins);
+    assert_eq!(
+        std::fs::read(directory.path().join("osd.traineddata")).unwrap(),
+        b"orientation"
+    );
+}
+
+#[test]
 fn test_a_custom_pack_in_the_flat_cache_keeps_serving_fast_requests() {
     let cache = tempfile::tempdir().unwrap();
     let flat = cache.path().join("tessdata");

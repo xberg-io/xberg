@@ -1336,7 +1336,7 @@ impl OcrConfig {
             )));
         }
         self.validate_quality_thresholds()?;
-        validate_tesseract_tuning(self.tesseract_config.as_ref())?;
+        validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language)?;
         validate_backend_owned_options(
             &self.backend,
             self.backend_options.as_ref(),
@@ -1350,7 +1350,10 @@ impl OcrConfig {
                 if let Some(ref languages) = stage.language {
                     validate_languages(languages)?;
                 }
-                validate_tesseract_tuning(stage.tesseract_config.as_ref())?;
+                validate_tesseract_tuning(
+                    stage.tesseract_config.as_ref(),
+                    stage.language.as_deref().unwrap_or(&self.language),
+                )?;
                 validate_backend_owned_options(
                     &stage.backend,
                     stage.backend_options.as_ref(),
@@ -1645,6 +1648,13 @@ pub(crate) fn is_tesseract_language_name(name: &str) -> bool {
             }))
 }
 
+/// Whether Tesseract reads `tesseract_config.language`: only when `ocr_language` is the default,
+/// the rule [`effective_tesseract_language_for`] applies. Otherwise the nested value is never used,
+/// and `ocr.language` is validated as ISO codes by [`validate_languages`].
+fn tesseract_language_is_selected(ocr_language: &[String], tesseract: &crate::types::TesseractConfig) -> bool {
+    ocr_language.len() == 1 && ocr_language[0] == DEFAULT_OCR_LANGUAGE && !tesseract.language.is_empty()
+}
+
 /// Validate every non-blank, `+`-separated entry of `tesseract_config.language` as a model name.
 ///
 /// Unlike `ocr.language` these are not limited to the known codes, so a user-trained model keeps
@@ -1674,11 +1684,16 @@ fn validate_tesseract_languages(languages: &[String]) -> Result<(), XbergError> 
 /// reaches the backend and fails there — far from the config that caused it. Validating here
 /// keeps the error next to the input. `language` is validated as model names because it is
 /// joined into file paths.
-fn validate_tesseract_tuning(tesseract_config: Option<&crate::types::TesseractConfig>) -> Result<(), XbergError> {
+fn validate_tesseract_tuning(
+    tesseract_config: Option<&crate::types::TesseractConfig>,
+    ocr_language: &[String],
+) -> Result<(), XbergError> {
     let Some(tesseract_config) = tesseract_config else {
         return Ok(());
     };
-    validate_tesseract_languages(&tesseract_config.language)?;
+    if tesseract_language_is_selected(ocr_language, tesseract_config) {
+        validate_tesseract_languages(&tesseract_config.language)?;
+    }
     if let Some(psm) = tesseract_config.psm {
         crate::core::config_validation::validate_tesseract_psm(psm)?;
     }
@@ -1779,13 +1794,35 @@ pub(crate) fn effective_tesseract_language_for(
     language: &[String],
     tesseract: Option<&crate::types::TesseractConfig>,
 ) -> Vec<String> {
-    if language.len() == 1
-        && language[0] == DEFAULT_OCR_LANGUAGE
-        && let Some(tesseract) = tesseract.filter(|tesseract| !tesseract.language.is_empty())
-    {
-        return tesseract.language.clone();
+    let selected = match tesseract {
+        Some(tesseract) if tesseract_language_is_selected(language, tesseract) => tesseract.language.clone(),
+        _ => effective_languages_for(language),
+    };
+    split_tesseract_names(&selected)
+}
+
+/// One trimmed model name per entry of `languages`, splitting the `+`-joined form Tesseract
+/// accepts (`eng+deu`) so the resolver and the WASM byte lookup never see a joined name.
+#[cfg(any(
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    paddle_ocr,
+    all(feature = "liter-llm", not(target_arch = "wasm32"))
+))]
+fn split_tesseract_names(languages: &[String]) -> Vec<String> {
+    let names: Vec<String> = languages
+        .iter()
+        .flat_map(|entry| entry.split('+'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        vec![DEFAULT_OCR_LANGUAGE.to_string()]
+    } else {
+        names
     }
-    effective_languages_for(language)
 }
 
 fn default_eng() -> Vec<String> {
@@ -1905,6 +1942,49 @@ mod tests {
         ] {
             assert!(with_language(language).validate().is_ok(), "{language}");
         }
+    }
+
+    #[test]
+    fn should_not_validate_the_nested_language_when_ocr_language_is_selected() {
+        let nested = |language: Vec<&str>, nested: &str| OcrConfig {
+            language: language.into_iter().map(str::to_owned).collect(),
+            tesseract_config: Some(crate::types::TesseractConfig {
+                language: vec![nested.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert!(nested(vec!["deu"], "eng.traineddata").validate().is_ok());
+        assert!(
+            nested(vec!["eng"], "eng.traineddata")
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("tesseract_config.language")
+        );
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_split_joined_and_padded_tesseract_languages() {
+        let split = |language: &str| {
+            effective_tesseract_language_for(
+                &["eng".to_owned()],
+                Some(&crate::types::TesseractConfig {
+                    language: vec![language.to_owned()],
+                    ..Default::default()
+                }),
+            )
+        };
+
+        assert_eq!(split(" deu + fra "), ["deu", "fra"]);
+        assert_eq!(split("deu+fra+"), ["deu", "fra"]);
+        assert_eq!(split(" + "), ["eng"]);
+        assert_eq!(
+            effective_tesseract_language_for(&["deu+fra".to_owned()], None),
+            ["deu", "fra"]
+        );
     }
 
     #[test]

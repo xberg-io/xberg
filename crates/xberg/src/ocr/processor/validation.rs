@@ -535,7 +535,16 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
         let file_name = format!("{lang}.traineddata");
         let target = directory.join(&file_name);
         if target.is_file() {
-            continue;
+            // ~keep The managed best directory vouches for its packs, so a shared one that is not
+            // the pinned file is moved aside and adopted again; a fast directory keeps what it has.
+            let moved = model == TessdataModel::Best
+                && matches!(
+                    pins.set_aside_unverified(lang, model, directory),
+                    Ok(crate::ocr::tessdata_download::SetAside::Moved)
+                );
+            if !moved {
+                continue;
+            }
         }
         let state: SourceState = sources
             .iter()
