@@ -676,8 +676,8 @@ fn download_failure(lang: &str, model: TessdataModel, cause: &str) -> OcrError {
     OcrError::TesseractInitializationFailed(format!(
         "Failed to download pinned {} language pack '{lang}': {cause}. To provide it without a download, run \
          `xberg cache warm --tessdata-model {model} --tessdata-languages {lang}` where the network is \
-         reachable, or point TESSDATA_PREFIX or ocr.tessdata_path at a directory that holds \
-         {lang}.traineddata",
+         reachable (with an xberg CLI whose build has `cache warm`), or point TESSDATA_PREFIX or \
+         ocr.tessdata_path at a directory that holds {lang}.traineddata",
         model.repository()
     ))
 }
