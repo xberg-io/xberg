@@ -6060,7 +6060,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15469072ec2f788a9bfa1f7ea4edca49e45c14d754ce38ae3df5396ccc9f041c"
 dependencies = [
  "g2p",
- "image 0.25.10",
+ "image 0.24.9",
  "lru 0.18.5",
  "zeroize",
 ]
@@ -9067,6 +9067,7 @@ name = "xberg-native-pdf"
 version = "1.5.5"
 dependencies = [
  "aes",
+ "ahash",
  "base64 0.23.1",
  "brotli",
  "byteorder",
