@@ -3345,7 +3345,9 @@ impl FontInfo {
     pub(crate) fn resolves_codes_to_cids(&self) -> bool {
         self.embedded_cid_map.is_some()
             || match &self.encoding {
-                Encoding::Standard(name) => is_unicode_keyed_predefined_cmap_name(name),
+                Encoding::Standard(name) => {
+                    is_unicode_keyed_predefined_cmap_name(name) || UTF8_PREDEFINED_CMAP_NAMES.contains(&name.as_str())
+                }
                 _ => true,
             }
     }

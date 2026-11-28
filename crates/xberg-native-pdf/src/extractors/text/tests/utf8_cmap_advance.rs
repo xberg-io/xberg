@@ -136,6 +136,23 @@ fn predefined_utf8_cmap_widths_key_on_the_decoded_character_cid() {
     );
 }
 
+/// The rasterizer takes the CID-keyed CFF path only for fonts whose codes resolve to CIDs; a
+/// predefined UTF-8 CMap now does, and a CMap without a table still does not.
+#[test]
+fn predefined_utf8_cmaps_resolve_codes_to_cids() {
+    let named = |name: &str| FontInfo {
+        encoding: crate::fonts::Encoding::Standard(name.to_string()),
+        ..utf8_cmap_type0_font()
+    };
+    for script in ["GB", "JIS", "CNS", "KS"] {
+        for mode in ["H", "V"] {
+            let name = format!("Uni{script}-UTF8-{mode}");
+            assert!(named(&name).resolves_codes_to_cids(), "{name}");
+        }
+    }
+    assert!(!named("90ms-RKSJ-H").resolves_codes_to_cids());
+}
+
 /// Control: an Identity-H font keeps fixed two-byte codes. The same six bytes are three codes, and
 /// the two-byte code 0x0020 takes no Tw.
 #[test]
