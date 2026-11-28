@@ -237,6 +237,14 @@ fn the_recent_cache_is_first_in_first_out_and_bounded_by_bytes() {
     assert!(!none.insert(0, "a", 1), "a cache of no entries stores nothing");
 }
 
+/// A cache of no entries refuses even an entry of no bytes, which every byte limit admits.
+#[test]
+fn a_recent_cache_of_no_entries_refuses_an_entry_of_no_bytes() {
+    let mut none = crate::cache::RecentBudgetCache::new(0, 10);
+    assert!(!none.insert(0, "a", 0));
+    assert_eq!((none.len(), none.used_bytes(), none.get(&0)), (0, 0, None));
+}
+
 const REPORT_PAGES: usize = 6;
 
 /// Pages with a running header, a numbered footer and body text, so the signature sweep finds

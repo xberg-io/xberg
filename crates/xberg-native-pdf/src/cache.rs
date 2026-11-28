@@ -192,9 +192,10 @@ impl<K: Eq, V> RecentBudgetCache<K, V> {
     }
 
     /// Store `value` under `key`, replacing an existing entry and dropping the oldest ones until
-    /// the count and the bytes fit. Returns whether it was stored.
+    /// the count and the bytes fit. Returns whether it was stored; a cache of no entries stores
+    /// nothing, not even an entry of no bytes.
     pub(crate) fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
-        if bytes > self.max_entry_bytes() {
+        if self.max_entries == 0 || bytes > self.max_bytes {
             return false;
         }
         if let Some(position) = self.entries.iter().position(|(entry_key, _, _)| *entry_key == key)
