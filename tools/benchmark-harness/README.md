@@ -212,6 +212,25 @@ merges `file_type: "wp"` (3 fixtures) and `file_type: "wpd"` (4 fixtures).
 
 **Total:** 419 fixtures with markdown ground truth across 32 formats.
 
+### Independent office, ebook and HTML ground truth
+
+A benchmarked framework must not grade itself, so ground truth for a format it competes in comes from a reader
+that is not one: `scripts/office_gt.py` walks docx (`python-docx`), pptx (`python-pptx`), xlsx (`openpyxl`),
+odt/ods/odp (`odfpy`), epub (`epub_spine`: the OPF spine, each document walked as HTML) and html
+(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. It keeps body
+content and drops page headers and footers, notes, comments, hidden text and deleted revisions. Its readers
+live in the `bench-gt` dependency group.
+
+```bash
+uv run --frozen --only-group bench-gt python tools/benchmark-harness/scripts/office_gt.py \
+  --fixtures 'tools/benchmark-harness/fixtures/**/*.json' --diff   # report, write nothing
+```
+
+Without `--diff` it rewrites the `.md`/`.txt` files of fixtures whose `ground_truth.source` names a framework
+from any fixture's `expected_frameworks` (plus `xberg`) and sets `source` to the reader; `--also-source NAME`
+widens that set, `--add-markdown` adds a `.md` for fixtures that only declare a `.txt`, and
+`--test-documents DIR` resolves corpus paths into another checkout.
+
 ## Frameworks
 
 ### Xberg CLI Pipelines

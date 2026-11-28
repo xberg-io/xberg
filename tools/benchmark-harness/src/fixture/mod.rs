@@ -220,6 +220,8 @@ impl Fixture {
                 | "nbformat"
                 | "xml_parse"
                 | "beautifulsoup"
+                | "html_parser"
+                | "epub_spine"
                 | "xlrd"
                 | "antiword"
                 | "libreoffice"
