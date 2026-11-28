@@ -529,20 +529,27 @@ fn warn_unsupported_predefined_cmap_once(name: &str, base_font: &str) {
 fn first_unsupported_predefined_cmap_warning(name: &str) -> bool {
     static WARNED: std::sync::OnceLock<std::sync::RwLock<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
-    let warned = WARNED.get_or_init(Default::default);
+    thread_local! {
+        // Names this thread has seen in `WARNED`. Entries are never removed from
+        // `WARNED`, so a hit here is a repeat there too. ~keep
+        static SEEN_BY_THREAD: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    }
     // `code_to_cid` reaches this per glyph, so a repeat must neither allocate nor
-    // exclude the other page threads. ~keep
-    if warned
+    // touch the lock the other page threads share. ~keep
+    if SEEN_BY_THREAD.with_borrow(|seen| seen.contains(name)) {
+        return false;
+    }
+    let warned = WARNED.get_or_init(Default::default);
+    let first = !warned
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .contains(name)
-    {
-        return false;
-    }
-    warned
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(name.to_string())
+        && warned
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_string());
+    SEEN_BY_THREAD.with_borrow_mut(|seen| seen.insert(name.to_string()));
+    first
 }
 
 impl FontInfo {
@@ -12734,6 +12741,30 @@ mod tests {
         assert!(!first_unsupported_predefined_cmap_warning(name));
         assert!(first_unsupported_predefined_cmap_warning(other));
         assert!(!first_unsupported_predefined_cmap_warning(other));
+    }
+
+    /// The once-per-name report holds across threads: a name one thread reported stays
+    /// reported for every other thread, and a name first seen on another thread reports there.
+    #[test]
+    fn unsupported_predefined_cmap_is_reported_once_per_name_across_threads() {
+        let name = "Test-ReportedOnceAcrossThreads-H";
+        let other = "Test-ReportedOnceAcrossThreads-V";
+
+        assert!(first_unsupported_predefined_cmap_warning(name));
+        let (repeat_elsewhere, first_elsewhere, repeat_of_first) = std::thread::spawn(move || {
+            (
+                first_unsupported_predefined_cmap_warning(name),
+                first_unsupported_predefined_cmap_warning(other),
+                first_unsupported_predefined_cmap_warning(other),
+            )
+        })
+        .join()
+        .expect("warning thread");
+        assert!(!repeat_elsewhere);
+        assert!(first_elsewhere);
+        assert!(!repeat_of_first);
+        assert!(!first_unsupported_predefined_cmap_warning(other));
+        assert!(!first_unsupported_predefined_cmap_warning(name));
     }
 
     /// Loading a Type0 font adopts its CIDFontType2 descendant's /FontFile2 without parsing the
