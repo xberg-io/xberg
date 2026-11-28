@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -188,7 +189,8 @@ class ReassignRolesTests(unittest.TestCase):
         self.fixtures = root / "fixtures"
         self.fixtures.mkdir()
         self.groups_rs = root / "groups.rs"
-        self.held_out, self.tuned = _ids_with_salted_role("eval", 2)
+        self.manifest = root / "corpus_manifest.json"
+        self.held_out, self.tuned, self.extended = _ids_with_salted_role("eval", 3)
         self.groups_rs.write_text(f'BenchmarkGroup {{ name: "fast", docs: &["{self.tuned}"], size_tiers: &[] }},\n')
         self.manual_text = json.dumps({"metadata": {"role": "eval"}, "ground_truth": {"source": "manual"}})
         (self.fixtures / "manual.json").write_text(self.manual_text)
@@ -196,15 +198,31 @@ class ReassignRolesTests(unittest.TestCase):
             (self.fixtures / f"{stem}.json").write_text(
                 json.dumps(_generated(stem, "tune" if stem == self.held_out else "eval"))
             )
+        docs = sorted(
+            [
+                {"id": self.held_out, "gate_verdict": "ACCEPT", "size_tier": "core", "role": "tune"},
+                {"id": self.tuned, "gate_verdict": "ACCEPT", "size_tier": "core", "role": "eval"},
+                {"id": self.extended, "gate_verdict": "ACCEPT", "size_tier": "extended", "role": "tune"},
+                {"id": "rejected", "gate_verdict": "REVIEW", "size_tier": "", "role": ""},
+            ],
+            key=lambda d: d["id"],
+        )
+        self.manifest.write_text(json.dumps({"schema": 1, "manifest_sha256": "stale", "documents": docs}))
 
     def tearDown(self):
         self.tmp.cleanup()
 
+    def _reassign(self, dry: bool = False) -> Counter:
+        return bc.reassign_roles(dry, self.fixtures, self.groups_rs, self.manifest)
+
     def _role(self, stem: str) -> str:
         return json.loads((self.fixtures / f"{stem}.json").read_text())["metadata"]["role"]
 
+    def _manifest_roles(self) -> dict[str, str]:
+        return {d["id"]: d["role"] for d in json.loads(self.manifest.read_text())["documents"]}
+
     def test_should_rewrite_generated_roles_with_the_gate_exclusion(self):
-        counts = bc.reassign_roles(False, self.fixtures, self.groups_rs)
+        counts = self._reassign()
 
         self.assertEqual((self._role(self.held_out), self._role(self.tuned)), ("eval", "tune"))
         self.assertEqual(counts, {("core", "eval"): 1, ("core", "tune"): 1})
@@ -213,20 +231,48 @@ class ReassignRolesTests(unittest.TestCase):
             json.dumps(_generated(self.held_out, "eval"), indent=2) + "\n",
         )
 
+    def test_should_rewrite_accepted_manifest_roles_and_the_manifest_hash(self):
+        self._reassign()
+
+        manifest = json.loads(self.manifest.read_text())
+        self.assertEqual(
+            self._manifest_roles(),
+            {self.held_out: "eval", self.tuned: "tune", self.extended: "eval", "rejected": ""},
+        )
+        self.assertEqual(manifest["manifest_sha256"], bc._manifest_sha256(manifest["documents"]))
+
     def test_should_leave_hand_written_fixtures_untouched(self):
-        bc.reassign_roles(False, self.fixtures, self.groups_rs)
+        self._reassign()
 
         self.assertEqual((self.fixtures / "manual.json").read_text(), self.manual_text)
 
     def test_should_write_nothing_on_a_dry_run(self):
-        bc.reassign_roles(True, self.fixtures, self.groups_rs)
+        before = self.manifest.read_text()
+
+        self._reassign(dry=True)
 
         self.assertEqual((self._role(self.held_out), self._role(self.tuned)), ("tune", "eval"))
+        self.assertEqual(self.manifest.read_text(), before)
+
+    def test_should_fail_without_writing_when_the_manifest_is_missing(self):
+        self.manifest.unlink()
+
+        with self.assertRaises(RuntimeError):
+            self._reassign()
+        self.assertEqual(self._role(self.held_out), "tune")
+
+    def test_should_fail_without_writing_when_a_fixture_has_no_accepted_manifest_entry(self):
+        (self.fixtures / "orphan.json").write_text(json.dumps(_generated("orphan", "tune")))
+        before = self.manifest.read_text()
+
+        with self.assertRaises(RuntimeError):
+            self._reassign()
+        self.assertEqual((self._role(self.held_out), self.manifest.read_text()), ("tune", before))
 
     def test_should_assign_the_roles_curate_assigns(self):
         records = {
             stem: {"id": stem, "gate_verdict": "ACCEPT", "source_dataset": "readoc"}
-            for stem in (self.held_out, self.tuned)
+            for stem in (self.held_out, self.tuned, self.extended)
         }
         missing = Path(self.tmp.name) / "missing.md"
         with (
@@ -235,10 +281,13 @@ class ReassignRolesTests(unittest.TestCase):
             patch.object(bc, "_normalized_gt", lambda _r: missing),
         ):
             bc.stage_curate(records, dry=True)
-        bc.reassign_roles(False, self.fixtures, self.groups_rs)
+        self._reassign()
 
+        manifest_roles = self._manifest_roles()
         for stem, rec in records.items():
-            self.assertEqual(rec["role"], self._role(stem))
+            self.assertEqual(rec["role"], manifest_roles[stem])
+        for stem in (self.held_out, self.tuned):
+            self.assertEqual(records[stem]["role"], self._role(stem))
 
 
 if __name__ == "__main__":

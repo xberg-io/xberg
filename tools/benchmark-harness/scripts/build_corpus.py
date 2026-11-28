@@ -8,7 +8,7 @@ manifest, and README under `test_documents/`. Re-running with the same pins is d
     python build_corpus.py --stage all                 # acquire → normalize → gate → assemble → manifest
     python build_corpus.py --stage normalize           # run one stage
     python build_corpus.py --stage all --dry-run       # plan only, no writes to test_documents
-    python build_corpus.py --stage roles               # recompute generated fixtures' roles in place (no ledger)
+    python build_corpus.py --stage roles               # recompute fixture + manifest roles in place (no ledger)
 
 Design principles:
 - **Pinned + recorded provenance.** Each source has a repo id + revision; the resolved commit sha,
@@ -811,32 +811,55 @@ def stage_assemble(records: dict, dry: bool) -> None:
     print(f"[assemble] vendor→committed {written['vendor']}, reference→gitignored-cache {written['reference']}")
 
 
-def reassign_roles(dry: bool, fixture_dir: Path | None = None, groups_rs: Path | None = None) -> Counter:
-    """Recompute `metadata.role` of every generated fixture in place with `role_for`, the rule curate applies.
-    Needs no ledger: the role depends only on the id (the fixture stem), the salt and gate membership.
-    Returns (size_tier, role) counts.
+def reassign_roles(
+    dry: bool, fixture_dir: Path | None = None, groups_rs: Path | None = None, manifest_path: Path | None = None
+) -> Counter:
+    """Recompute the role of every generated fixture (`metadata.role`) and every accepted manifest document in
+    place with `role_for`, the rule curate applies, and refresh the manifest hash. Needs no ledger: the role
+    depends only on the id, the salt and gate membership. Fails before writing when the manifest is absent or
+    a generated fixture has no accepted manifest entry, so the two cannot disagree. Returns fixture
+    (size_tier, role) counts.
     """
     fixture_dir = fixture_dir or FIXTURE_DIR
+    manifest_path = manifest_path or MANIFEST
+    if not manifest_path.exists():
+        raise RuntimeError(f"{manifest_path} is missing; fixture and manifest roles must be updated together")
     gates = gate_docs(groups_rs)
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    accepted = {d["id"]: d for d in manifest["documents"] if d.get("gate_verdict") == "ACCEPT"}
     counts: Counter = Counter()
-    changed = 0
+    rewrites = []
     for fx in sorted(fixture_dir.glob("*.json")):
         fixture = json.loads(fx.read_text("utf-8"))
         if not _is_managed(fixture):
             continue
+        if fx.stem not in accepted:
+            raise RuntimeError(f"{fx}: generated fixture has no accepted document in {manifest_path}")
         metadata = fixture["metadata"]
         role = role_for(fx.stem, gates)
         counts[(metadata.get("size_tier"), role)] += 1
-        if metadata.get("role") == role:
-            continue
-        changed += 1
-        metadata["role"] = role
-        if not dry:
-            fx.write_text(json.dumps(fixture, indent=2) + "\n")
+        if metadata.get("role") != role:
+            metadata["role"] = role
+            rewrites.append((fx, fixture))
     if not counts:
         raise RuntimeError(f"{fixture_dir}: no generated fixtures found")
+    manifest_changed = 0
+    for doc_id, doc in accepted.items():
+        role = role_for(doc_id, gates)
+        if doc.get("role") != role:
+            doc["role"] = role
+            manifest_changed += 1
+    if not dry:
+        for fx, fixture in rewrites:
+            fx.write_text(json.dumps(fixture, indent=2) + "\n")
+        if manifest_changed:
+            manifest["manifest_sha256"] = _manifest_sha256(manifest["documents"])
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     verb = "would change" if dry else "changed"
-    print(f"[roles] {verb} {changed} of {sum(counts.values())} fixtures; (tier, role)={dict(sorted(counts.items()))}")
+    print(
+        f"[roles] {verb} {len(rewrites)} of {sum(counts.values())} fixtures; (tier, role)={dict(sorted(counts.items()))}"
+    )
+    print(f"[roles] {verb} {manifest_changed} of {len(accepted)} accepted manifest documents")
     return counts
 
 
@@ -867,16 +890,20 @@ def stage_materialize(records: dict, dry: bool) -> None:
     print(f"[materialize] {len(ref_fixtures)} reference fixtures — cached {have}, built {built}, missing {missing}")
 
 
+def _manifest_sha256(docs: list[dict]) -> str:
+    """The manifest's frozen top-level hash over its id-sorted documents."""
+    return sha256_bytes(json.dumps(docs, sort_keys=True).encode())
+
+
 def stage_manifest(records: dict, dry: bool) -> None:
     """Write the immutable corpus manifest (every gated doc, with a frozen top-level hash) and the
     generated README.
     """
     docs = sorted(records.values(), key=lambda r: r["id"])
-    payload = json.dumps(docs, sort_keys=True).encode()
     manifest = {
         "schema": 1,
         "sources": {k: {kk: v[kk] for kk in ("repo", "revision", "license", "url")} for k, v in SOURCES.items()},
-        "manifest_sha256": sha256_bytes(payload),
+        "manifest_sha256": _manifest_sha256(docs),
         "counts": _verdict_counts(records),
         "documents": docs,
     }
@@ -1089,7 +1116,7 @@ STAGES = {
 }
 ORDER = ["acquire", "normalize", "gate", "curate", "assemble", "manifest"]
 # `materialize` is on-demand (harness pre-run step), not part of `all`. `roles` rewrites the committed
-# fixtures' roles without the ledger; the manifest's per-doc roles follow on the next full build. ~keep
+# fixtures' and manifest's roles without the ledger. ~keep
 
 
 def main() -> int:

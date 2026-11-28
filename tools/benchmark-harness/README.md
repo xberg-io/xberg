@@ -663,10 +663,11 @@ owns, and every one carries a role:
 - Otherwise `eval` when SHA-256(`pdf-role-v1:` + id), read as a fraction of 2^256, is at least 0.70,
   else `tune`: about 30% held out. Tiers are chosen by the unsalted hash of the id, so the salt keeps
   the role independent of the tier.
-- `python3 tools/benchmark-harness/scripts/build_corpus.py --stage roles` rewrites the committed
-  generated fixtures' roles in place with the function `--stage curate` uses; it needs no staging
-  ledger (`--dry-run` prints the changes). The corpus manifest's per-document roles follow on the next
-  full build.
+- `python3 tools/benchmark-harness/scripts/build_corpus.py --stage roles` rewrites the roles of the
+  committed generated fixtures and of every accepted document in `test_documents/ground_truth/corpus_manifest.json`
+  (and its hash) in place with the function `--stage curate` uses; it needs no staging ledger
+  (`--dry-run` prints the changes) and fails before writing when the manifest is missing or lacks a
+  generated fixture's document.
 
 `groups::tests::no_gate_document_is_held_out` fails when any fixture, generated or hand-written,
 named by a `docs` list is `role=eval`. Role does not change cohort membership: a held-out fixture named
