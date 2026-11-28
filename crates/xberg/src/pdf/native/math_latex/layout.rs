@@ -471,7 +471,10 @@ fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
         radicand += 1;
     }
     if sign.tall {
-        return matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Fraction(..)));
+        // A script of the sign would be written as its argument, not the fraction.
+        return items[index].superscripts.is_empty()
+            && items[index].subscripts.is_empty()
+            && matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Fraction(..)));
     }
     match items.get(radicand + 1).map(|item| &item.kind) {
         None => true,

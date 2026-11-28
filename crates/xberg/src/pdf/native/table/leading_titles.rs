@@ -94,6 +94,9 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
     {
         return None;
     }
+    if titles.last().is_some_and(|line| sits_over_cells(line, &table[0])) {
+        return None;
+    }
     let (left, right) = extent(table.iter().flatten().copied())?;
     let table_centre = (left + right) / 2;
     let table_width = right.saturating_sub(left);
@@ -134,6 +137,25 @@ fn has_word_spacing(row: &[&HocrWord], median_height: u32) -> bool {
         pair[1].left.saturating_sub(pair[0].right()).saturating_mul(100)
             <= median_height.saturating_mul(MAX_WORD_GAP_PERCENT)
     })
+}
+
+/// Whether every word of `line` lies over a word of its own in `below`: the labels of a header
+/// over the first row of its columns, however close together they are set.
+fn sits_over_cells(line: &[&HocrWord], below: &[&HocrWord]) -> bool {
+    let mut claimed: Vec<usize> = Vec::with_capacity(line.len());
+    for word in line {
+        let Some(cell) = below
+            .iter()
+            .position(|cell| word.left < cell.right() && cell.left < word.right())
+        else {
+            return false;
+        };
+        if claimed.contains(&cell) {
+            return false;
+        }
+        claimed.push(cell);
+    }
+    line.len() >= MIN_HEADER_RUNS
 }
 
 /// The leftmost and rightmost edge of `words`.
@@ -315,6 +337,23 @@ mod tests {
             words.push(word("2021", 111, top, 30));
             words.push(word("1,204", 160, top, 40));
             words.push(word("986", 225, top, 20));
+        }
+        assert!(without_leading_titles(&words, 792.0, false).is_none());
+    }
+
+    #[test]
+    fn labels_each_over_a_cell_of_the_first_row_are_a_header_however_close() {
+        // The labels are 6 pt apart (50% of a word height, a prose space), each over its column.
+        let mut words = vec![
+            word("Year", 111, 158, 30),
+            word("Revenue", 147, 158, 50),
+            word("Expenses", 203, 158, 45),
+        ];
+        for index in 0..4_u32 {
+            let top = 190 + 19 * index;
+            words.push(word("2021", 111, top, 30));
+            words.push(word("1,204", 160, top, 40));
+            words.push(word("986", 215, top, 20));
         }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
     }

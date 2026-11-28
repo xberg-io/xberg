@@ -698,6 +698,7 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         let mut unit = axis.clone();
         let covers_axis = |piece: &Piece<'_>| {
             piece.accent().is_none()
+                && !piece.radical
                 && axis
                     .iter()
                     .any(|glyph| piece.overlap(glyph.x0, glyph.x1) > size * AXIS_OVERLAP_EM)
@@ -789,7 +790,7 @@ fn row_rank(lines: &[Vec<&Piece<'_>>], index: usize, size: f32) -> (bool, bool, 
     };
     let joins_fractions = row
         .iter()
-        .any(|piece| piece.is_math() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')))
+        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')))
         && neighbour(index.checked_sub(1).and_then(|below| lines.get(below)))
         && neighbour(lines.get(index + 1));
     (relation, joins_fractions, row.iter().map(|piece| piece.width()).sum())
