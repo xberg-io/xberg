@@ -722,6 +722,21 @@ jobs:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-py
 
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime staging tools
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh
+            scripts/ci/actions/setup-onnx-runtime/verify-archive.sh
+            scripts/ci/actions/setup-onnx-runtime/checksums.sha256
+
       - name: Build wheels
         uses: xberg-io/actions/build-python-wheels@v1
         with:
@@ -756,7 +771,7 @@ jobs:
             # Link Microsoft's glibc-clean ONNX Runtime, not the pyke prebuilt; auditwheel bundles it (#1284).
             ort_version=1.32.0
             case "$(uname -m)" in aarch64 | arm64) ort_rid=linux-arm64 ;; *) ort_rid=linux-x64 ;; esac
-            ort_integrity="{project}/scripts/ci/actions/setup-onnx-runtime"
+            ort_integrity="{project}/.release-tools/scripts/ci/actions/setup-onnx-runtime"
             ort_tmp=$(mktemp -d)
             trap 'rm -rf -- "$ort_tmp"' EXIT
             RUNNER_TEMP="$ort_tmp" bash "$ort_integrity/stage-runtime.sh" "$ort_version" "$ort_rid" /opt/msort "$ort_integrity/checksums.sha256"

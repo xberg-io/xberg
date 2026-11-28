@@ -1385,15 +1385,17 @@ def test_python_manylinux_verifies_onnx_runtime_before_extraction() -> None:
 
 def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
     repo_root = WORKFLOW.parents[2]
-    integrity_path = Path("scripts/ci/actions/setup-onnx-runtime")
+    source_path = Path("scripts/ci/actions/setup-onnx-runtime")
+    # A retried older tag lacks the stager, so publish loads it from the workflow revision. ~keep
+    release_tools_path = Path(".release-tools") / source_path
     project = tmp_path / "staged project"
-    integrity = project / integrity_path
-    integrity.mkdir(parents=True)
-    assert (repo_root / integrity_path / "stage-runtime.sh").is_file()
-    (integrity / "stage-runtime.sh").write_text(
-        '#!/usr/bin/env bash\nprintf "stage %s\\n" "$*"\nprintf "runner_temp %s\\n" "${RUNNER_TEMP##*/}"\n'
-        'exit "${TEST_STAGE_STATUS:-0}"\n'
-    )
+    assert (repo_root / source_path / "stage-runtime.sh").is_file()
+    for integrity_path in (source_path, release_tools_path):
+        (project / integrity_path).mkdir(parents=True)
+        (project / integrity_path / "stage-runtime.sh").write_text(
+            '#!/usr/bin/env bash\nprintf "stage %s\\n" "$*"\nprintf "runner_temp %s\\n" "${RUNNER_TEMP##*/}"\n'
+            'exit "${TEST_STAGE_STATUS:-0}"\n'
+        )
     action = (repo_root / ".github/actions/setup-onnx-runtime/action.yml").read_text()
     [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
     stub = r"""
@@ -1407,9 +1409,25 @@ def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
         tar() { echo "unexpected tar $*" >&2; return 99; }
     """
     original_entries = set(tmp_path.iterdir())
-    for filename, job_name in (("publish.yaml", "python-wheels"), ("ci-python-wheel-smoke.yaml", "python-wheel-smoke")):
+    for filename, job_name, integrity_path in (
+        ("publish.yaml", "python-wheels", release_tools_path),
+        ("ci-python-wheel-smoke.yaml", "python-wheel-smoke", source_path),
+    ):
+        integrity = project / integrity_path
         workflow = workflow_job(WORKFLOW.with_name(filename), job_name)
-        [step] = [step for step in workflow["steps"] if step.get("uses") == "xberg-io/actions/build-python-wheels@v1"]
+        steps = workflow["steps"]
+        [step] = [step for step in steps if step.get("uses") == "xberg-io/actions/build-python-wheels@v1"]
+        if integrity_path == release_tools_path:
+            [tools] = [
+                tools
+                for tools in steps[: steps.index(step)]
+                if tools.get("uses") == "actions/checkout@v7" and tools.get("with", {}).get("path") == ".release-tools"
+            ]
+            assert tools["with"]["ref"] == "${{ github.workflow_sha }}", filename
+            assert tools.get("if") in (None, "runner.os == 'Linux'"), filename
+            sparse = tools["with"]["sparse-checkout"].split()
+            for name in ("stage-runtime.sh", "verify-archive.sh", "checksums.sha256"):
+                assert str(source_path / name) in sparse, (filename, name)
         hook = step["with"]["cibw-before-build-linux"]
         assert hook.startswith("set -euo pipefail\n"), filename
         prefix, boundary, stage = hook.partition("\nort_version=")
