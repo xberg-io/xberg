@@ -453,26 +453,51 @@ fn snapshot_verified_model(path: &Path) -> Result<VerifiedSnapshot> {
         .map_err(|message| crate::XbergError::Ocr { message, source: None })
 }
 
-/// The already built classified engine that serves a read without angle classification, if any.
-fn reusable_engine(pool: &InitPool<Arc<PaddleOcrEngine>>, plan: &EnginePlan) -> Option<Arc<PaddleOcrEngine>> {
-    if plan.angle_classifier {
-        return None;
-    }
-    built_engine(pool, &plan.classified_key)
+/// What a read finds in the engine pool.
+enum EngineAdmission {
+    /// A built classified engine that serves a read without angle classification.
+    Reuse(Arc<PaddleOcrEngine>),
+    /// The cell under the plan's own key, which the read builds into.
+    Build(InitCell<Arc<PaddleOcrEngine>>),
 }
 
-/// Drops the plain sibling of a classified engine from the pool: a plain read is served by the
-/// classified engine from now on, so the sibling would only keep a second set of detector and
-/// recognition sessions alive. Reads still holding it keep their `Arc`.
+/// Admits a read to the pool in one step under its lock. A plain read finds a built classified
+/// sibling and reuses it, and never inserts a plain cell beside one, so no classified build can
+/// finish between the check and the insertion and leave two engines.
+fn admit_engine(
+    pool: &InitPool<Arc<PaddleOcrEngine>>,
+    plan: &EnginePlan,
+) -> std::result::Result<EngineAdmission, String> {
+    let mut pool = pool.lock().map_err(|error| error.to_string())?;
+    if !plan.angle_classifier
+        && let Some(engine) = pool.get(&plan.classified_key).and_then(|cell| cell.get())
+    {
+        return Ok(EngineAdmission::Reuse(Arc::clone(engine)));
+    }
+    let cell = pool
+        .entry(plan.pool_key.clone())
+        .or_insert_with(|| Arc::new(once_cell::sync::OnceCell::new()));
+    Ok(EngineAdmission::Build(Arc::clone(cell)))
+}
+
+/// Drops the plain sibling of a built classified engine from the pool: a plain read is served by
+/// the classified engine, so the sibling would only keep a second set of detector and recognition
+/// sessions alive. Run after a build of either kind, it covers both orders of completion; reads
+/// still holding the plain engine keep their `Arc`.
 fn drop_plain_sibling(pool: &InitPool<Arc<PaddleOcrEngine>>, plan: &EnginePlan) {
-    if plan.angle_classifier {
-        pool.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&plan.plain_key);
+    let mut pool = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let classified_built = if plan.angle_classifier {
+        true
+    } else {
+        pool.get(&plan.classified_key).is_some_and(|cell| cell.get().is_some())
+    };
+    if classified_built {
+        pool.remove(&plan.plain_key);
     }
 }
 
 /// The engine already built under `key`, if any.
+#[cfg(test)]
 fn built_engine(pool: &InitPool<Arc<PaddleOcrEngine>>, key: &str) -> Option<Arc<PaddleOcrEngine>> {
     let pool = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     pool.get(key)?.get().cloned()
@@ -1023,14 +1048,13 @@ impl PaddleOcrBackend {
         // A read without angle classification is served by the classified engine of its family, version,
         // tier and accelerator when one exists, rather than building a second set of detector and
         // recognition sessions.
-        if let Some(engine) = reusable_engine(engine_pool, &plan) {
-            return Ok(engine);
-        }
-
-        let init_cell = init_cell_for_key(engine_pool, &plan.pool_key).map_err(|error| crate::XbergError::Plugin {
+        let init_cell = match admit_engine(engine_pool, &plan).map_err(|error| crate::XbergError::Plugin {
             message: format!("Failed to acquire engine pool lock: {error}"),
             plugin_name: "paddle-ocr".to_string(),
-        })?;
+        })? {
+            EngineAdmission::Reuse(engine) => return Ok(engine),
+            EngineAdmission::Build(cell) => cell,
+        };
         let engine = init_cell.get_or_try_init(|| -> Result<Arc<PaddleOcrEngine>> {
             let start = || -> Result<Arc<PaddleOcrEngine>> {
                 let shared =
@@ -3022,24 +3046,33 @@ mod tests {
         assert!(cell.set(Arc::clone(&engine)).is_ok(), "fresh cell");
 
         assert_eq!(plain.classified_key, classified.pool_key);
-        let reused = reusable_engine(&pool, &plain).expect("the classified engine is reused");
+        let Ok(EngineAdmission::Reuse(reused)) = admit_engine(&pool, &plain) else {
+            panic!("the classified engine is reused");
+        };
         assert!(Arc::ptr_eq(&reused, &engine));
         assert!(
-            reusable_engine(&pool, &classified).is_none(),
+            !pool.lock().unwrap().contains_key(&plain.pool_key),
+            "a reused read inserts no plain cell"
+        );
+        assert!(
+            matches!(admit_engine(&pool, &classified), Ok(EngineAdmission::Build(_))),
             "a classified read is never served by reuse"
         );
         let other_accelerator = {
             let config = PaddleOcrConfig::default();
             EnginePlan::new(&config, "another/engine/key".to_string())
         };
-        assert!(reusable_engine(&pool, &other_accelerator).is_none());
+        assert!(matches!(
+            admit_engine(&pool, &other_accelerator),
+            Ok(EngineAdmission::Build(_))
+        ));
         // A cell still being built is not an engine to reuse.
         init_cell_for_key(&pool, "unbuilt/cls").unwrap();
         assert!(built_engine(&pool, "unbuilt/cls").is_none());
     }
 
     #[test]
-    fn building_the_classified_engine_drops_the_plain_sibling_from_the_pool() {
+    fn a_built_classified_engine_leaves_no_plain_sibling_in_the_pool() {
         let plan = |use_angle_cls| {
             let config = PaddleOcrConfig {
                 use_angle_cls,
@@ -3050,29 +3083,34 @@ mod tests {
         let (plain, classified) = (plan(false), plan(true));
         let pool: InitPool<Arc<PaddleOcrEngine>> = Mutex::new(AHashMap::new());
         let held = Arc::new(PaddleOcrEngine::new());
-        assert!(
-            init_cell_for_key(&pool, &plain.pool_key)
-                .unwrap()
-                .set(Arc::clone(&held))
-                .is_ok()
-        );
-        assert!(
-            init_cell_for_key(&pool, &classified.pool_key)
-                .unwrap()
-                .set(Arc::new(PaddleOcrEngine::new()))
-                .is_ok()
-        );
+        let build = |key: &str, engine: &Arc<PaddleOcrEngine>| {
+            assert!(init_cell_for_key(&pool, key).unwrap().set(Arc::clone(engine)).is_ok());
+        };
+        build(&plain.pool_key, &held);
         init_cell_for_key(&pool, "another/engine/key").unwrap();
 
         drop_plain_sibling(&pool, &plain);
-        assert_eq!(pool.lock().unwrap().len(), 3, "a plain plan drops nothing");
+        assert_eq!(
+            pool.lock().unwrap().len(),
+            2,
+            "no classified engine yet, so nothing is dropped"
+        );
 
+        // Plain first, then classified: the classified build removes the plain engine.
+        build(&classified.pool_key, &Arc::new(PaddleOcrEngine::new()));
         drop_plain_sibling(&pool, &classified);
-        let pool = pool.lock().unwrap();
-        assert!(!pool.contains_key(&plain.pool_key));
-        assert!(pool.contains_key(&classified.pool_key));
-        assert!(pool.contains_key("another/engine/key"));
+        {
+            let pool = pool.lock().unwrap();
+            assert!(!pool.contains_key(&plain.pool_key));
+            assert!(pool.contains_key(&classified.pool_key));
+            assert!(pool.contains_key("another/engine/key"));
+        }
         assert_eq!(Arc::strong_count(&held), 1, "the pool no longer holds the plain engine");
+
+        // Classified finished while a plain build was in flight: the plain build removes itself.
+        build(&plain.pool_key, &held);
+        drop_plain_sibling(&pool, &plain);
+        assert!(!pool.lock().unwrap().contains_key(&plain.pool_key));
     }
 
     #[test]
