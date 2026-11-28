@@ -2,7 +2,7 @@ network to learn domain invariant features, thereby ignoring targets. So, the lo
 
 2
 
-*l* = (<sup>*HX*</sup> ~*pixel*~ −+ *Y*~*pixel*~) ε (13)
+*l* = (<sup>*HX*</sup> <sub>*pixel*</sub> −+ *Y*<sub>*pixel*</sub>) ε (13)
 
 - III. EXPERIMENTS
 

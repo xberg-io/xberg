@@ -28,6 +28,15 @@ pub(super) mod tests {
     #[cfg(feature = "pdf")]
     mod layout_page_frame;
 
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "liter-llm",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    mod vlm_markdown_mixed_route;
+
     #[cfg(feature = "ocr")]
     fn t() -> OcrQualityThresholds {
         OcrQualityThresholds::default()

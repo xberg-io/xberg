@@ -23,7 +23,7 @@ $$
 
 1 1
 
-is satisfied by $θ_{1} = ± 3$. [This example shows that the result of the theorem 2 ~18~ may hold even if the conditions under which it was proved are not satisfied.]
+is satisfied by $θ_{1} = ± 3$. [This example shows that the result of the theorem 2 <sub>18</sub> may hold even if the conditions under which it was proved are not satisfied.]
 
 7. **Newton's method of approximation to the roots of equations.**
 
@@ -39,7 +39,7 @@ so that
 
 f(ξ)
 
-f (ξ + θ~2~h) 1
+f (ξ + θ<sub>2</sub>h) 1
 
 $h = − − h^{2}$ . 2 f<sup>′</sup>(ξ) f<sup>′</sup>(ξ) It follows that in general a better approximation than $x = ξ$ is
 

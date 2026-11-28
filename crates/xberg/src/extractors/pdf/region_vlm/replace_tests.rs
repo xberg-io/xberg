@@ -326,6 +326,71 @@ fn should_put_a_replacing_answer_before_a_group_that_follows_the_table() {
     );
 }
 
+/// Markdown of a paragraph above a `class_name` region answered with `answer`, then `after`.
+fn markdown_with_answer(class_name: LayoutHintClass, answer: &str, after: Vec<InternalElement>) -> String {
+    let mut document = InternalDocument {
+        escape_markdown: true,
+        ..Default::default()
+    };
+    document.elements.push(paragraph_at(1, "above", 650.0, 700.0));
+    document.elements.extend(after);
+    inject_region_results(
+        &mut document,
+        vec![region_result(0, answer, region_hint(class_name, 300.0, 600.0))],
+    );
+    crate::rendering::render_markdown(&document)
+}
+
+#[test]
+fn should_keep_a_table_answer_on_its_own_lines_with_its_html_escaped() {
+    let answer = "| Name | Note |\n| --- | --- |\n| **Bold** | one<br>two |\n| Tag | <script>x</script> |";
+    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
+
+    assert_eq!(
+        markdown_with_answer(LayoutHintClass::Table, answer, below),
+        "above\n\n| Name | Note |\n| --- | --- |\n| **Bold** | one\\<br\\>two |\n| Tag | \\<script\\>x\\</script\\> |\n\nbelow\n"
+    );
+}
+
+#[test]
+fn should_keep_a_blank_line_in_a_table_answer_as_a_paragraph_break() {
+    let answer = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote: values in USD\n\n| C | D |\n| --- | --- |\n| 3 | 4 |";
+    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
+
+    assert_eq!(
+        markdown_with_answer(LayoutHintClass::Table, answer, below),
+        "above\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote: values in USD\n\n| C | D |\n| --- | --- |\n| 3 | 4 |\n\nbelow\n"
+    );
+}
+
+#[test]
+fn should_keep_what_follows_a_table_answer_with_an_unterminated_fence() {
+    let answer = "```\n| A | B |\n| --- | --- |\n| 1 | 2 |";
+    let markdown = markdown_with_answer(
+        LayoutHintClass::Table,
+        answer,
+        vec![
+            paragraph_at(1, "after", 100.0, 150.0),
+            element_at(ElementKind::Heading { level: 2 }, 1, "Next", 50.0, 90.0),
+        ],
+    );
+
+    assert_eq!(
+        markdown,
+        "above\n\n\\`\\`\\`\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nafter\n\n## Next\n"
+    );
+}
+
+#[test]
+fn should_fold_a_multi_line_answer_of_any_other_region_onto_one_line() {
+    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
+
+    assert_eq!(
+        markdown_with_answer(LayoutHintClass::Other, "line one\nline two", below),
+        "above\n\nline one line two\n\nbelow\n"
+    );
+}
+
 #[test]
 fn should_count_no_share_for_a_box_without_area() {
     let flat = BoundingBox {

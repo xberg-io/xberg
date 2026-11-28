@@ -320,6 +320,7 @@ fn apply_ocr_result(
                 // processing_warnings. The PDF inline-image path already stores the
                 // backend result unmodified; mirror it here. ~keep
                 let mut ocr_document = extraction_result.clone();
+                crate::extraction::derive::backfill_public_tables(&mut ocr_document);
                 // Recursion guard: OCR output must never carry nested images, or an
                 // archive/recursive consumer would extract images out of OCR output. ~keep
                 ocr_document.images = None;
@@ -836,5 +837,29 @@ mod tests {
                 .await;
             }
         }
+    }
+
+    /// A VLM page parsed into structure keeps its tables in the OCR document; the public result
+    /// stored on the embedded image must list them too (#3474).
+    #[cfg(feature = "liter-llm")]
+    #[test]
+    fn an_embedded_image_lists_the_tables_of_a_parsed_vlm_page() {
+        let result = crate::llm::vlm_ocr::build_vlm_result(
+            "| H |\n|---|\n| v |".into(),
+            None,
+            &[],
+            vec!["eng".into()],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(result.tables.is_empty());
+        let mut images = [crate::types::ExtractedImage::default()];
+        let mut warnings = Vec::new();
+        apply_ocr_result(&mut images, &[0], Ok(result), &OcrConfig::default(), &mut warnings);
+        let tables = &images[0].ocr_result.as_ref().expect("ocr result").tables;
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].cells, [["H"], ["v"]]);
+        assert_eq!(tables[0].page_number, 1);
     }
 }

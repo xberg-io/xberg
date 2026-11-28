@@ -6,11 +6,11 @@ For some transformations of the AES algorithms specifed in Sec. 5, each byte in 
 
 by GF(2 ).
 
-In order to defne addition and multiplication in GF(2<sup>8</sup>), each byte {b~7~ b~6~ b~5~ b~4~ b~3~ b~2~ b~1~ b~0~} is interpreted as a polynomial, denoted by b(x), as follows:
+In order to defne addition and multiplication in GF(2<sup>8</sup>), each byte {b<sub>7</sub> b<sub>6</sub> b<sub>5</sub> b<sub>4</sub> b<sub>3</sub> b<sub>2</sub> b<sub>1</sub> b<sub>0</sub>} is interpreted as a polynomial, denoted by b(x), as follows:
 
 7 6 5 4 3
 
-b(x) = b~7~ x +b~6~ x +b~5~ x +b~4~ x +b~3~ x +b~2~ x<sup>2</sup> +b~1~ x+b~0~. (4.1)
+b(x) = b<sub>7</sub> x +b<sub>6</sub> x +b<sub>5</sub> x +b<sub>4</sub> x +b<sub>3</sub> x +b<sub>2</sub> x<sup>2</sup> +b<sub>1</sub> x+b<sub>0</sub>. (4.1)
 
 6 5
 
@@ -20,7 +20,7 @@ For example, {01100011} is represented by the polynomial x +x +x+1.
 
 In order to add two elements in the fnite feld GF(2<sup>8</sup>), the coeffcients of the polynomials that represent the elements are added modulo 2 (i.e., with the exclusive-OR operation, denoted by ⊕), so that 1⊕1 = 0, 1⊕0 = 1, and 0 ⊕0 = 0.
 
-Equivalently, two bytes can be added by applying the exclusive-OR operation to each pair of corresponding bits in the bytes. Thus, the sum of {a a a~5~ a a a~2~ a a~0~} and {b~7~ b~6~ b~5~ b~4~ b~3~ b~2~ b~1~ b~0~} is $\\{a_{7}\oplus b_{7}a_{6}\oplus b_{6}a_{5}\oplus b_{5}a_{4}\oplus b_{4}a_{3}\oplus b_{3}^{7}a_{2}^{6}\oplus b_{2}^{4}a_{1}^{3}\oplus b_{1}^{1}a_{0}\oplus b_{0}\\}$. (In Section 5.1.4, this defnition is extended to words.) For example, the following three representations of addition are equivalent:
+Equivalently, two bytes can be added by applying the exclusive-OR operation to each pair of corresponding bits in the bytes. Thus, the sum of {a a a<sub>5</sub> a a a<sub>2</sub> a a<sub>0</sub>} and {b<sub>7</sub> b<sub>6</sub> b<sub>5</sub> b<sub>4</sub> b<sub>3</sub> b<sub>2</sub> b<sub>1</sub> b<sub>0</sub>} is $\\{a_{7}\oplus b_{7}a_{6}\oplus b_{6}a_{5}\oplus b_{5}a_{4}\oplus b_{4}a_{3}\oplus b_{3}^{7}a_{2}^{6}\oplus b_{2}^{4}a_{1}^{3}\oplus b_{1}^{1}a_{0}\oplus b_{0}\\}$. (In Section 5.1.4, this defnition is extended to words.) For example, the following three representations of addition are equivalent:
 
 6 4 2 7 7 6 4
 

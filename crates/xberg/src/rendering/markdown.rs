@@ -259,6 +259,7 @@ fn lower_standard_inline_html<'a>(
     for node in root.descendants().collect::<Vec<_>>() {
         let (opening, closing) = match node.data.borrow().value {
             NodeValue::Superscript => ("<sup>", "</sup>"),
+            NodeValue::Subscript => ("<sub>", "</sub>"),
             NodeValue::Underline => ("<u>", "</u>"),
             _ => continue,
         };

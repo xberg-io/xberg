@@ -246,6 +246,11 @@ pub fn glyph_drop_capture_layer<S: tracing::Subscriber>() -> impl tracing_subscr
 /// did, or a [`glyph_drop_capture_layer`] was composed into someone else's stack; `false` if
 /// some other component owns the dispatcher slot and no layer was composed.
 ///
+/// Extraction carries the caller's subscriber into its render workers, so a scoped subscriber
+/// (`set_default`, `with_subscriber`) active during extraction must compose
+/// [`glyph_drop_capture_layer`] itself; the global capture installed here does not see renders
+/// that run under it.
+///
 /// Without one of the two opt-ins the #1364 warnings are not produced. The glyph drop itself is
 /// decided inside `xberg_native_pdf`, which reports it only through `tracing::warn!`; there is no
 /// return-value channel to read instead.

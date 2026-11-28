@@ -91,7 +91,7 @@ fn should_not_annotate_mixed_fraction_numerators_as_exponents() {
         "a mixed fraction numerator must have no exponent annotation"
     );
     assert_eq!(
-        result.content.matches("1\n\nat 4~2~%.").count(),
+        result.content.matches("1\n\nat 4<sub>2</sub>%.").count(),
         2,
         "retain both complete legacy mixed rates, including their numerator and denominator"
     );
@@ -112,7 +112,7 @@ fn should_not_annotate_parenthesized_fraction_numerators_as_exponents() {
     assert!(
         result
             .content
-            .contains("1 1 3 π\n\n2. Determine which of (~2~e) and ( 2)<sup>2</sup> is the greater."),
+            .contains("1 1 3 π\n\n2. Determine which of (<sub>2</sub>e) and ( 2)<sup>2</sup> is the greater."),
         "retain the complete legacy fraction context and the genuine existing exponent"
     );
 }
@@ -130,9 +130,9 @@ fn should_not_omit_a_decimal_point_from_a_new_exponent_annotation() {
     );
     if scripts.is_empty() {
         assert!(
-            result
-                .content
-                .contains("and for untripped data 091. *C*~*d*~ =+0 .0017 (3) 258.\n\n0\n\n( Log Re) In arriving"),
+            result.content.contains(
+                "and for untripped data 091. *C*<sub>*d*</sub> =+0 .0017 (3) 258.\n\n0\n\n( Log Re) In arriving"
+            ),
             "retain the complete unchanged source cohort when decimal ownership is unsupported"
         );
     } else {

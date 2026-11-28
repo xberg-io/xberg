@@ -12,6 +12,11 @@ pub(crate) struct CacheDependency {
     stage_models: Vec<ModelSelection>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script_retry: Option<ModelSelection>,
+    /// The Tesseract models a request may read when OCR runs. Their resolved directory and the
+    /// identity of their files enter the key, so text read with one set of model files is never
+    /// served for another.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    tessdata: Vec<ModelSelection>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     uncertifiable: bool,
     /// The OCR configuration of a request the image PaddleOCR fallback may run for; its model
@@ -27,6 +32,7 @@ impl CacheDependency {
             let dependency = Self {
                 model: ModelSelection::for_config(config, mime),
                 script_retry: ModelSelection::for_script_retry(config, mime),
+                tessdata: ModelSelection::for_tessdata(config, mime),
                 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 paddle_image_fallback: crate::extractors::image::paddle_fallback_model_request(config, mime),
                 ..Self::default()
@@ -37,6 +43,25 @@ impl CacheDependency {
                 dependency.collect_stage_models(config, mime);
                 dependency
             };
+            // ~keep The models of the stages past the bound are not in the key, and the runtime
+            // runs stages by priority, not by position.
+            let mut dependency = dependency;
+            if !dependency.tessdata.is_empty()
+                && config
+                    .ocr
+                    .as_ref()
+                    .and_then(|ocr| ocr.pipeline.as_ref())
+                    .is_some_and(|pipeline| {
+                        pipeline
+                            .stages
+                            .iter()
+                            .filter(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+                            .count()
+                            > MAX_MODEL_SELECTIONS
+                    })
+            {
+                dependency.uncertifiable = true;
+            }
             dependency
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
@@ -93,13 +118,39 @@ async fn fingerprint_with_reader(
         .any(|dependency| dependency.model.is_some() || !dependency.stage_models.is_empty());
     let has_script_retry = dependencies.iter().any(|dependency| dependency.script_retry.is_some());
     let has_paddle_fallback = paddle_fallback_requested(dependencies);
-    if has_orientation_models || has_script_retry || has_paddle_fallback {
+    let has_tessdata = dependencies.iter().any(|dependency| !dependency.tessdata.is_empty());
+    // ~keep Once the pack digests and the vertical model's revision are memoized, the tessdata and
+    // script-retry contexts are stat calls and skip the blocking-pool hop. A request with an
+    // orientation or Paddle model keeps the blocking pool (the orientation model is memoized too,
+    // but its fingerprint is not tried inline), and off Unix every pack is read, since no memo is
+    // kept.
+    if cfg!(unix)
+        && (has_tessdata || has_script_retry)
+        && !(has_orientation_models || has_paddle_fallback)
+        && let Some(result) =
+            crate::ocr::tessdata_download::without_reading_packs(|| retry_and_tessdata_context(dependencies, cancel))
+    {
+        return match result {
+            Ok(identified) => Ok(identified.into_context()),
+            Err(crate::XbergError::Cancelled) => Err(crate::XbergError::Cancelled),
+            Err(error) => {
+                static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                super::cacheability::invalidate_current();
+                if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    tracing::warn!(%error, "Cannot identify the Tesseract model files; bypassing result cache");
+                }
+                Ok(None)
+            }
+        };
+    }
+    if has_orientation_models || has_script_retry || has_paddle_fallback || has_tessdata {
         let dependencies = dependencies.to_vec();
         let worker_cancel = cancel.cloned();
         let result = tokio::task::spawn_blocking(super::cacheability::blocking(move || {
             check_cancelled(worker_cancel.as_ref())?;
             // Retry models can appear or change during extraction; check again before an outer write. ~keep
-            let Some(retry_context) = script_retry_cache_context(&dependencies, worker_cancel.as_ref())? else {
+            let Some(retry_context) = script_retry_cache_context(&dependencies, worker_cancel.as_ref())?.into_context()
+            else {
                 return Ok(None);
             };
             let mut context = if has_orientation_models {
@@ -109,6 +160,10 @@ async fn fingerprint_with_reader(
             };
             context.push_str(&retry_context);
             context.push_str(&paddle_fallback_context(&dependencies));
+            let Some(tessdata) = tessdata_context(&dependencies, worker_cancel.as_ref())? else {
+                return Ok(unidentified_model());
+            };
+            context.push_str(&tessdata);
             Ok(Some(context))
         }))
         .await;
@@ -128,6 +183,46 @@ async fn fingerprint_with_reader(
         };
     }
     Ok(Some(String::new()))
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+enum Identified {
+    Context(String),
+    /// The script retry may read models the outer key cannot follow (a wildcard list, Khmer);
+    /// nothing is cached.
+    Bypass,
+    /// A model file cannot be identified.
+    Unidentified,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+impl Identified {
+    /// The context, or nothing when the operation must not be cached.
+    fn into_context(self) -> Option<String> {
+        match self {
+            Self::Context(context) => Some(context),
+            Self::Bypass => None,
+            Self::Unidentified => unidentified_model(),
+        }
+    }
+}
+
+/// The context of requests with no orientation or PaddleOCR models: the script-retry context,
+/// then the tessdata identities, as the blocking path joins them.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn retry_and_tessdata_context(
+    dependencies: &[CacheDependency],
+    cancel: Option<&CancellationToken>,
+) -> crate::Result<Identified> {
+    let mut context = match script_retry_cache_context(dependencies, cancel)? {
+        Identified::Context(context) => context,
+        other => return Ok(other),
+    };
+    let Some(tessdata) = tessdata_context(dependencies, cancel)? else {
+        return Ok(Identified::Unidentified);
+    };
+    context.push_str(&tessdata);
+    Ok(Identified::Context(context))
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -173,15 +268,205 @@ fn paddle_fallback_context(dependencies: &[CacheDependency]) -> String {
     }
 }
 
+/// The resolved directory and model-file identity of every Tesseract selection the requests may
+/// run OCR with, or nothing when none may. `None` when a model file cannot be identified.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn tessdata_context(
+    dependencies: &[CacheDependency],
+    cancel: Option<&CancellationToken>,
+) -> crate::Result<Option<String>> {
+    use crate::ocr::processor::validation::TessdataEnv;
+
+    let mut hash = blake3::Hasher::new();
+    let mut any = false;
+    for (index, dependency) in dependencies.iter().enumerate() {
+        for selection in &dependency.tessdata {
+            check_cancelled(cancel)?;
+            any = true;
+            hash.update(&(index as u64).to_le_bytes());
+            let env = TessdataEnv::from_process().for_model(selection.tessdata_model);
+            if !hash_tessdata_selection(&mut hash, selection, &env) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(if any {
+        format!(":tessdata-v1:{}", hash.finalize().to_hex())
+    } else {
+        String::new()
+    }))
+}
+
+/// Make the operation uncacheable because a model file cannot be identified, and return the
+/// context that says so.
+///
+/// A platform that reports no modification time does so for every file and request, so the
+/// warning is given once per process; the results stay uncached every time.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn unidentified_model() -> Option<String> {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    super::cacheability::invalidate_current();
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::warn!(
+            "Cannot identify a Tesseract model file (no modification time, or unreadable); results that \
+             may read it are not cached"
+        );
+    }
+    None
+}
+
+/// Hash the model set of `selection`, the directory that serves it and the identity
+/// ([`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities)) of each of
+/// its model files there. Returns false when a model file cannot be identified, so the key cannot
+/// be trusted.
+///
+/// Stats files: it never creates a directory or downloads, and reads a model only to identify it
+/// (a pinned-size pack against its pin, and off Unix any other pack by its bytes), on Unix once
+/// per file version, since it runs for requests that may not reach OCR at all. A selection that
+/// no directory serves yet (the engine would download its packs) is keyed on its set, languages,
+/// candidate directories and the identity of the packs already in them instead; once the packs
+/// exist the key changes, so nothing read before is served after.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[must_use]
+fn hash_tessdata_selection(
+    hash: &mut blake3::Hasher,
+    selection: &ModelSelection,
+    env: &crate::ocr::processor::validation::TessdataEnv,
+) -> bool {
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for, tessdata_search_dirs};
+
+    fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+
+    frame(hash, selection.tessdata_model.as_str().as_bytes());
+    let languages: Vec<&str> = selection
+        .languages
+        .iter()
+        .flat_map(|entry| entry.split('+'))
+        .map(str::trim)
+        .collect();
+    // ~keep The engine expands the wildcard to every model installed beside English.
+    let wildcard = matches!(languages.as_slice(), [all] if *all == "*" || all.eq_ignore_ascii_case("all"));
+    let required: Vec<String> = if wildcard {
+        vec![crate::core::config::ocr::DEFAULT_OCR_LANGUAGE.to_owned()]
+    } else {
+        languages.iter().map(|language| (*language).to_owned()).collect()
+    };
+    // ~keep A name that is a path is rejected when OCR runs; its key must not stat or read the
+    // file it names.
+    if !wildcard
+        && languages
+            .iter()
+            .any(|language| !language.is_empty() && !crate::core::config::ocr::is_tesseract_language_name(language))
+    {
+        hash.update(&[2]);
+        for language in &languages {
+            frame(hash, language.as_bytes());
+        }
+        return true;
+    }
+    let override_path = selection.directory.as_deref();
+    let Some(directory) = existing_tessdata_dir_for(&required, override_path, env) else {
+        hash.update(&[0]);
+        let mut identified = true;
+        for candidate in tessdata_search_dirs(override_path, env) {
+            frame(hash, candidate.as_bytes());
+            // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
+            // here but is read as given, so its identity has to follow the file.
+            let candidate = canonical_tessdata_dir(&candidate);
+            let mut names = required.clone();
+            if wildcard {
+                names.extend(installed_packs(&candidate));
+                names.sort();
+                names.dedup();
+            }
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            identified &= hash_observed_packs(hash, &candidate, &names);
+        }
+        for language in &languages {
+            frame(hash, language.as_bytes());
+        }
+        return identified;
+    };
+    let directory = canonical_tessdata_dir(&directory);
+    hash.update(&[1]);
+    frame(hash, directory.as_os_str().as_encoded_bytes());
+    if wildcard {
+        let installed = installed_packs(&directory);
+        hash_observed_packs(
+            hash,
+            &directory,
+            &installed.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    } else {
+        hash_observed_packs(hash, &directory, &languages)
+    }
+}
+
+/// The key side of a request that names `directory`, for tests of the engine side.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> bool {
+    use crate::core::config::TessdataModel;
+    let selection = ModelSelection {
+        languages: languages.iter().map(|language| (*language).to_owned()).collect(),
+        directory: Some(directory.to_path_buf()),
+        tessdata_model: TessdataModel::Fast,
+        mixed_pdf_khmer: false,
+        vertical_japanese_retry: false,
+    };
+    let env = crate::ocr::processor::validation::TessdataEnv::from_process().for_model(TessdataModel::Fast);
+    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
+}
+
+/// The languages of every `.traineddata` file in `directory`, sorted.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn installed_packs(directory: &std::path::Path) -> Vec<String> {
+    let mut installed: Vec<String> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".traineddata").map(str::to_owned)
+        })
+        .collect();
+    installed.sort();
+    installed
+}
+
+/// [`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities) of
+/// `languages` in `directory`, also recorded as the identity this request's key saw, so the
+/// engine that later reads them can tell a pack swapped and restored in between.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[must_use]
+fn hash_observed_packs(hash: &mut blake3::Hasher, directory: &std::path::Path, languages: &[&str]) -> bool {
+    let mut packs = blake3::Hasher::new();
+    let identified =
+        crate::ocr::processor::validation::hash_pack_identities(&mut packs, directory, languages.iter().copied());
+    let identity = packs.finalize();
+    // ~keep A candidate that does not exist yet has nothing to swap, and recording every
+    // candidate of a cold multi-stage request would fill the observation bound.
+    if identified && directory.is_dir() {
+        super::cacheability::observe_primary_packs(directory, languages, identity);
+    }
+    hash.update(identity.as_bytes());
+    identified
+}
+
+/// The vertical Japanese and Han retry models of every request, as the outer key follows them.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn script_retry_cache_context(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
-) -> crate::Result<Option<String>> {
-    use crate::ocr::processor::{script_retry, validation::TessdataEnv};
+) -> crate::Result<Identified> {
+    use crate::ocr::processor::{
+        script_retry::{self, HanRetryModels},
+        validation::TessdataEnv,
+    };
 
     let mut checked = std::collections::HashSet::new();
-    let mut vertical = blake3::Hasher::new();
+    let mut retry = blake3::Hasher::new();
     for model in dependencies
         .iter()
         .filter_map(|dependency| dependency.script_retry.as_ref())
@@ -194,10 +479,10 @@ fn script_retry_cache_context(
         let languages = model.languages.join("+");
         let directory = model.directory.as_deref();
         if checked.len() > MAX_MODEL_SELECTIONS
-            || script_retry::requires_outer_cache_bypass(&languages, directory, &env)
+            || script_retry::requires_outer_cache_bypass(&languages)
             || (model.mixed_pdf_khmer && script_retry::requires_khmer_outer_cache_bypass(&languages, directory, &env))
         {
-            return Ok(None);
+            return Ok(Identified::Bypass);
         }
         let revision = if model.vertical_japanese_retry {
             script_retry::outer_vertical_model_fingerprint(&languages, directory, &env)?
@@ -205,16 +490,29 @@ fn script_retry_cache_context(
             None
         };
         if let Some(revision) = revision {
-            vertical.update(&[1]);
-            vertical.update(revision.as_bytes());
+            retry.update(&[1]);
+            retry.update(revision.as_bytes());
         } else {
-            vertical.update(&[0]);
+            retry.update(&[0]);
+        }
+        match script_retry::outer_han_retry_models(&languages, directory, &env) {
+            HanRetryModels::Absent => {
+                retry.update(&[0]);
+            }
+            HanRetryModels::Identified(identity) => {
+                retry.update(&[1]);
+                retry.update(identity.as_bytes());
+            }
+            HanRetryModels::Unidentified => return Ok(Identified::Unidentified),
         }
     }
     if checked.is_empty() {
-        return Ok(Some(String::new()));
+        return Ok(Identified::Context(String::new()));
     }
-    Ok(Some(format!(":script-retry-outer-v2:{}", vertical.finalize().to_hex())))
+    Ok(Identified::Context(format!(
+        ":script-retry-outer-v3:{}",
+        retry.finalize().to_hex()
+    )))
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -227,6 +525,77 @@ struct ModelSelection {
     vertical_japanese_retry: bool,
 }
 
+/// Whether the extractor for `mime` extracts its children with the request's config, so a page
+/// image or PDF inside one is read with the request's Tesseract models even though the input is
+/// neither. The MIME types are those the built-in extractors register, aliases included, and each
+/// extracts its children only while `max_archive_depth` allows another level. Excel counts only
+/// for its OOXML types, the ones that carry embedded objects.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
+    #[allow(unused_imports)]
+    use crate::plugins::DocumentExtractor;
+
+    let handles = |types: &[&str]| types.iter().any(|supported| supported.eq_ignore_ascii_case(mime));
+    // ~keep Every format below extracts its children one level deeper than itself, so none does
+    // when no depth is left.
+    if config.max_archive_depth == 0 {
+        let _ = &handles;
+        return false;
+    }
+    #[cfg(feature = "archives")]
+    {
+        use crate::extractors::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
+        if handles(ZipExtractor.supported_mime_types())
+            || handles(TarExtractor.supported_mime_types())
+            || handles(SevenZExtractor.supported_mime_types())
+            || handles(GzipExtractor.supported_mime_types())
+        {
+            return true;
+        }
+    }
+    #[cfg(feature = "email")]
+    {
+        use crate::extractors::{EmailExtractor, PstExtractor};
+        if handles(EmailExtractor.supported_mime_types()) || handles(PstExtractor.supported_mime_types()) {
+            return true;
+        }
+    }
+    #[cfg(feature = "office")]
+    {
+        use crate::extractors::{docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
+        if handles(DocxExtractor.supported_mime_types())
+            || handles(PptxExtractor.supported_mime_types())
+            || handles(PptExtractor.supported_mime_types())
+        {
+            return true;
+        }
+    }
+    #[cfg(all(feature = "office", any(feature = "excel", feature = "excel-wasm")))]
+    return crate::extractors::excel::is_ooxml_zip_mime(mime);
+    #[cfg(not(all(feature = "office", any(feature = "excel", feature = "excel-wasm"))))]
+    false
+}
+
+/// Whether OCR may run for an input of `mime` (already stripped of parameters): an image, a PDF,
+/// an input of unknown type, one whose embedded images are read, or a container whose children
+/// are, among the built-in extractors. Every model selector asks this, so none keys fewer inputs
+/// than another.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn may_run_ocr(config: &ExtractionConfig, mime: Option<&str>) -> bool {
+    let Some(mime) = mime.filter(|mime| !mime.is_empty()) else {
+        return true;
+    };
+    if mime.eq_ignore_ascii_case("text/plain") {
+        return false;
+    }
+    mime.split('/')
+        .next()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
+        || (cfg!(feature = "pdf") && mime.eq_ignore_ascii_case("application/pdf"))
+        || config.runs_ocr_on_embedded_images()
+        || extracts_children(config, mime)
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl ModelSelection {
     fn for_script_retry(config: &ExtractionConfig, mime: Option<&str>) -> Option<Self> {
@@ -237,18 +606,19 @@ impl ModelSelection {
         if mime.is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain")) {
             return None;
         }
+        #[cfg(feature = "layout-detection")]
         let image = mime.is_some_and(|mime| {
             mime.split('/')
                 .next()
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
         });
         let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        if !(image || pdf || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
+        if !may_run_ocr(config, mime) {
             return None;
         }
         let default_ocr = config.ocr_or_default();
         let ocr: &crate::core::config::OcrConfig = &default_ocr;
-        if ocr.backend != "tesseract" || ocr.pipeline.is_some() {
+        if !ocr.backend.eq_ignore_ascii_case("tesseract") || ocr.pipeline.is_some() {
             return None;
         }
 
@@ -265,7 +635,8 @@ impl ModelSelection {
             return None;
         }
         let languages = ocr.effective_tesseract_language();
-        let mixed_pdf_khmer = (pdf || mime.is_none_or(str::is_empty))
+        let children = mime.is_some_and(|mime| extracts_children(config, mime));
+        let mixed_pdf_khmer = (pdf || children || mime.is_none_or(str::is_empty))
             && cfg!(feature = "pdf")
             && config.ocr.is_some()
             && if config.force_ocr {
@@ -289,6 +660,56 @@ impl ModelSelection {
         })
     }
 
+    /// The Tesseract models the request may read when OCR runs: those of the `ocr` section, or of
+    /// the default one OCR runs with when there is none, and of each Tesseract pipeline stage.
+    /// Empty when OCR cannot run for the request. Read from the config alone.
+    ///
+    /// The backend is not asked: other backends still read with Tesseract for orientation and
+    /// recovery probes. A selection whose models are never used costs a `stat` per file on Unix;
+    /// off Unix every pack is read in full per request (no digest memo), as a container's
+    /// children make a selection for inputs that may hold no scan at all.
+    fn for_tessdata(config: &ExtractionConfig, mime: Option<&str>) -> Vec<Self> {
+        if !config.use_cache || config.effective_disable_ocr() {
+            return Vec::new();
+        }
+        let mime = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim());
+        if mime.is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain")) {
+            return Vec::new();
+        }
+        if !may_run_ocr(config, mime) {
+            return Vec::new();
+        }
+        let default_ocr = config.ocr_or_default();
+        let ocr: &crate::core::config::OcrConfig = &default_ocr;
+        let tessdata_model = ocr.effective_tessdata_model();
+        let selection = move |languages, directory| Self {
+            languages,
+            directory,
+            tessdata_model,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
+        let mut selections = vec![selection(ocr.effective_tesseract_language(), ocr.tessdata_path.clone())];
+        #[cfg(feature = "pdf")]
+        if let Some(pipeline) = &ocr.pipeline {
+            for stage in &pipeline.stages {
+                let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
+                if !inputs.backend().eq_ignore_ascii_case("tesseract") {
+                    continue;
+                }
+                if selections.len() > MAX_MODEL_SELECTIONS {
+                    break;
+                }
+                let stage = selection(inputs.languages(), inputs.directory().map(std::path::Path::to_path_buf));
+                if !selections.contains(&stage) {
+                    selections.push(stage);
+                }
+            }
+        }
+        selections
+    }
+
     fn for_config(config: &ExtractionConfig, mime: Option<&str>) -> Option<Self> {
         if !config.use_cache || config.effective_disable_ocr() {
             return None;
@@ -296,18 +717,16 @@ impl ModelSelection {
         let mime = mime
             .map(|mime| mime.split(';').next().unwrap_or_default().trim())
             .filter(|mime| !mime.is_empty());
+        #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
         let pdf = mime.is_none_or(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        let image = mime.is_some_and(|mime| {
-            mime.split('/')
-                .next()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        });
+        #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
+        let children = mime.is_some_and(|mime| extracts_children(config, mime));
         let ocr = config.ocr.as_ref()?;
         #[cfg(feature = "pdf")]
         if ocr.pipeline.is_some() {
             return None;
         }
-        if !(pdf || image) || !ocr.enabled || ocr.backend != "tesseract" {
+        if !may_run_ocr(config, mime) || !ocr.enabled || !ocr.backend.eq_ignore_ascii_case("tesseract") {
             return None;
         }
         let explicit_osd = matches!(
@@ -315,7 +734,7 @@ impl ModelSelection {
             Some(0 | 1 | 12)
         );
         #[cfg(feature = "pdf")]
-        let retry = pdf && crate::extractors::pdf::ocr::recognition_retry_eligible(ocr);
+        let retry = (pdf || children) && crate::extractors::pdf::ocr::recognition_retry_eligible(ocr);
         #[cfg(not(feature = "pdf"))]
         let retry = false;
         if !explicit_osd && !retry {
@@ -335,7 +754,7 @@ impl ModelSelection {
 fn fingerprint_models(dependencies: &[CacheDependency], cancel: Option<&CancellationToken>) -> crate::Result<String> {
     let mut revisions = std::collections::HashMap::new();
     fingerprint_models_using(dependencies, cancel, |model| {
-        model_fingerprint_with_reader(model, &mut revisions, super::cacheability::osd_revision)
+        model_fingerprint_with_reader(model, &mut revisions, super::cacheability::osd_identity)
     })
 }
 
@@ -377,7 +796,7 @@ fn model_fingerprint(model: &ModelSelection) -> crate::Result<blake3::Hash> {
     model_fingerprint_with_reader(
         model,
         &mut std::collections::HashMap::new(),
-        super::cacheability::osd_revision,
+        super::cacheability::osd_identity,
     )
 }
 
@@ -389,13 +808,15 @@ fn model_fingerprint_with_reader(
 ) -> crate::Result<blake3::Hash> {
     use crate::ocr::processor::validation::{TessdataEnv, existing_tessdata_dir_for};
     let mut hash = blake3::Hasher::new();
-    let Some(directory) = existing_tessdata_dir_for(
-        &model.languages,
-        model.directory.as_deref(),
-        &TessdataEnv::from_process().for_model(model.tessdata_model),
-    ) else {
-        super::cacheability::invalidate_current();
+    let env = TessdataEnv::from_process().for_model(model.tessdata_model);
+    // ~keep The primary packs enter the key by identity, the way the tessdata context hashes them:
+    // a pack that is not installed yet is keyed by its candidate directories, so a request is not
+    // uncacheable until some OCR downloads it, and a read costs a `stat` per file on Unix.
+    let Some(directory) = existing_tessdata_dir_for(&model.languages, model.directory.as_deref(), &env) else {
         hash.update(b"primary-language-unavailable");
+        if !hash_tessdata_selection(&mut hash, model, &env) {
+            super::cacheability::invalidate_current();
+        }
         return Ok(hash.finalize());
     };
     let directory = std::fs::canonicalize(directory)?;
@@ -410,18 +831,8 @@ fn model_fingerprint_with_reader(
         revision
     };
     hash.update(revision.as_bytes());
-    for language in &model.languages {
-        let language = language.trim();
-        let model_path = directory.join(format!("{language}.traineddata"));
-        let digest = crate::cache::blake3_hash_file(&model_path).map_err(|error| {
-            crate::XbergError::cache(format!(
-                "Cannot fingerprint primary model '{}': {error}",
-                model_path.display()
-            ))
-        })?;
-        hash.update(&(language.len() as u64).to_le_bytes());
-        hash.update(language.as_bytes());
-        hash.update(digest.as_bytes());
+    if !hash_tessdata_selection(&mut hash, model, &env) {
+        super::cacheability::invalidate_current();
     }
     Ok(hash.finalize())
 }
@@ -441,25 +852,22 @@ impl CacheDependency {
         let Some(pipeline) = &ocr.pipeline else {
             return;
         };
-        let supported = mime.is_none_or(|mime| {
-            let mime = mime.split(';').next().unwrap_or_default().trim();
-            mime.is_empty()
-                || mime.eq_ignore_ascii_case("application/pdf")
-                || mime
-                    .split('/')
-                    .next()
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        });
-        if !supported {
+        let mime = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim());
+        if !may_run_ocr(config, mime) {
             return;
         }
-        if pipeline.stages.len() > MAX_MODEL_SELECTIONS {
+        let tesseract_stages = pipeline
+            .stages
+            .iter()
+            .filter(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+            .count();
+        if tesseract_stages > MAX_MODEL_SELECTIONS {
             self.uncertifiable = true;
             return;
         }
         for stage in &pipeline.stages {
             let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
-            if inputs.backend() != "tesseract"
+            if !inputs.backend().eq_ignore_ascii_case("tesseract")
                 || !matches!(inputs.tesseract().and_then(|tesseract| tesseract.psm), Some(0 | 1 | 12))
             {
                 continue;
@@ -496,6 +904,7 @@ mod tests {
     async fn orientation_context(config: &ExtractionConfig) -> Option<String> {
         let mut dependency = CacheDependency::for_config(config, Some("application/pdf"));
         dependency.script_retry = None;
+        dependency.tessdata.clear();
         fingerprint(&[dependency], None).await.unwrap()
     }
 
@@ -575,6 +984,596 @@ mod tests {
                 .is_none()
         );
         assert_eq!(orientation_context(&config).await.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn every_request_that_may_run_ocr_selects_its_tesseract_models() {
+        let selected = |config: &ExtractionConfig, mime: Option<&str>| {
+            CacheDependency::for_config(config, mime)
+                .tessdata
+                .iter()
+                .map(|selection| (selection.languages.join("+"), selection.tessdata_model))
+                .collect::<Vec<_>>()
+        };
+        let fast = crate::core::config::TessdataModel::Fast;
+        let best = crate::core::config::TessdataModel::Best;
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+        let default = ExtractionConfig::default();
+        for mime in [
+            Some("application/pdf"),
+            Some("image/png"),
+            Some("IMAGE/JPEG; q=1"),
+            None,
+        ] {
+            assert_eq!(selected(&default, mime), [("eng".to_string(), fast)], "{mime:?}");
+        }
+        assert_eq!(
+            selected(&default, Some(docx)),
+            if cfg!(feature = "office") {
+                vec![("eng".to_string(), fast)]
+            } else {
+                vec![]
+            },
+            "embedded objects are extracted with the same config while max_archive_depth allows"
+        );
+        let flat = ExtractionConfig {
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        assert!(
+            selected(&flat, Some(docx)).is_empty(),
+            "no children, no model dependency"
+        );
+        assert!(
+            selected(&default, Some("text/csv")).is_empty(),
+            "no OCR, no model dependency"
+        );
+        assert!(selected(&default, Some("text/plain")).is_empty());
+
+        let top_level = ExtractionConfig {
+            tessdata_model: Some(best),
+            ..Default::default()
+        };
+        assert_eq!(
+            selected(&top_level, Some("application/pdf")),
+            [("eng".to_string(), best)],
+            "the inherited set reaches a request with no ocr section"
+        );
+
+        let mut with_section = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                language: vec!["deu".into(), "fra".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            selected(&with_section, Some("image/png")),
+            [("deu+fra".to_string(), fast)]
+        );
+        with_section.use_cache = false;
+        assert!(selected(&with_section, Some("image/png")).is_empty());
+        with_section.use_cache = true;
+        with_section.disable_ocr = true;
+        assert!(selected(&with_section, Some("image/png")).is_empty());
+    }
+
+    #[test]
+    fn containers_that_ocr_their_children_select_the_tesseract_models() {
+        let selected =
+            |config: &ExtractionConfig, mime: &str| CacheDependency::for_config(config, Some(mime)).tessdata.len();
+        let default = ExtractionConfig::default();
+        let archives = cfg!(feature = "archives");
+        let email = cfg!(feature = "email");
+        let office = cfg!(feature = "office");
+        let excel = cfg!(all(feature = "office", any(feature = "excel", feature = "excel-wasm")));
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        for (mime, registered) in [
+            ("application/zip", archives),
+            ("Application/ZIP; charset=binary", archives),
+            ("application/x-zip-compressed", archives),
+            ("application/x-tar", archives),
+            ("application/tar", archives),
+            ("application/x-gtar", archives),
+            ("application/x-ustar", archives),
+            ("application/gzip", archives),
+            ("application/x-gzip", archives),
+            ("application/x-7z-compressed", archives),
+            ("message/rfc822", email),
+            ("application/vnd.ms-outlook", email),
+            ("application/vnd.ms-outlook-pst", email),
+            (docx, office),
+            (
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                office,
+            ),
+            ("application/vnd.ms-powerpoint", office),
+            (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                excel,
+            ),
+            ("application/vnd.ms-excel.sheet.macroEnabled.12", excel),
+            ("application/vnd.ms-excel.sheet.macroenabled.12", excel),
+            ("application/vnd.ms-excel", false),
+            ("application/vnd.oasis.opendocument.spreadsheet", false),
+        ] {
+            assert_eq!(selected(&default, mime), usize::from(registered), "{mime}");
+        }
+        let flat = ExtractionConfig {
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            selected(&flat, docx),
+            0,
+            "an Office file with no depth left extracts no children"
+        );
+        let disabled = ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(selected(&disabled, "application/zip"), 0);
+    }
+
+    #[test]
+    fn a_container_of_scans_keys_the_osd_and_retry_models_like_a_pdf() {
+        let osd: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "ocr_embedded_images": false,
+            "ocr": {"backend": "tesseract", "tesseract_config": {"psm": 1}}
+        }))
+        .unwrap();
+        for (mime, registered) in [
+            ("application/zip", cfg!(feature = "archives")),
+            ("application/x-gzip", cfg!(feature = "archives")),
+            ("message/rfc822", cfg!(feature = "email")),
+        ] {
+            assert_eq!(
+                ModelSelection::for_config(&osd, Some(mime)).is_some(),
+                registered,
+                "{mime}"
+            );
+        }
+        assert!(ModelSelection::for_config(&osd, Some("text/plain")).is_none());
+
+        let retry: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "ocr_embedded_images": false,
+            "ocr": {"backend": "tesseract"}
+        }))
+        .unwrap();
+        assert!(
+            ModelSelection::for_config(&retry, Some("application/pdf")).is_some(),
+            "a PDF takes the recognition retry on its own"
+        );
+        assert_eq!(
+            ModelSelection::for_config(&retry, Some("application/zip")).is_some(),
+            cfg!(feature = "archives"),
+            "a container's PDF children take the recognition retry like a PDF"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_primary_pack_keeps_the_request_cacheable_and_the_key_follows_it() {
+        use crate::core::extractor::cacheability;
+
+        let models = tempfile::tempdir().unwrap();
+        let selection = ModelSelection {
+            // ~keep A language no cache or system directory can already hold.
+            languages: vec!["zzcold".into()],
+            directory: Some(models.path().to_owned()),
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let fingerprint = || {
+            model_fingerprint_with_reader(
+                &selection,
+                &mut std::collections::HashMap::new(),
+                cacheability::osd_identity,
+            )
+            .unwrap()
+        };
+
+        cacheability::scope(async {
+            let cold = fingerprint();
+            assert!(cacheability::is_cacheable(), "a missing pack does not turn caching off");
+            assert_eq!(cold, fingerprint());
+            std::fs::write(models.path().join("zzcold.traineddata"), b"english model").unwrap();
+            assert_ne!(cold, fingerprint(), "the key changes once the pack exists");
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_fingerprint_of_settled_models_reads_no_pack() {
+        use crate::core::extractor::cacheability;
+        use crate::ocr::tessdata_download::without_reading_packs;
+
+        let models = tempfile::tempdir().unwrap();
+        for name in ["eng", "osd"] {
+            std::fs::write(models.path().join(format!("{name}.traineddata")), name).unwrap();
+            crate::ocr::processor::validation::wait_until_settled(&models.path().join(format!("{name}.traineddata")));
+        }
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: Some(models.path().to_owned()),
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let fingerprint = || {
+            model_fingerprint_with_reader(
+                &selection,
+                &mut std::collections::HashMap::new(),
+                cacheability::osd_identity,
+            )
+        };
+
+        assert!(
+            without_reading_packs(|| cacheability::osd_identity(models.path())).is_none(),
+            "a cold memo cannot answer without reading the orientation model"
+        );
+        assert!(
+            without_reading_packs(fingerprint).is_none(),
+            "a cold memo cannot answer without reading a pack"
+        );
+        let first = fingerprint().unwrap();
+        // ~keep A run that may only consult the memo fails if it has to read a file.
+        let second = without_reading_packs(fingerprint).expect("every digest is memoized after the first read");
+        assert_eq!(first, second.unwrap());
+    }
+
+    #[test]
+    fn a_pipeline_longer_than_the_selection_bound_makes_every_input_uncertifiable() {
+        let stages: Vec<_> = (0..=MAX_MODEL_SELECTIONS)
+            .map(|_| serde_json::json!({"backend": "tesseract"}))
+            .collect();
+        let ocr: OcrConfig = serde_json::from_value(serde_json::json!({"pipeline": {"stages": stages}})).unwrap();
+        let config = ExtractionConfig {
+            ocr: Some(ocr),
+            ..Default::default()
+        };
+        let mut mimes = vec!["application/pdf", "image/png"];
+        if cfg!(feature = "archives") {
+            mimes.push("application/zip");
+        }
+        if cfg!(feature = "email") {
+            mimes.push("message/rfc822");
+        }
+        for mime in mimes {
+            assert!(CacheDependency::for_config(&config, Some(mime)).uncertifiable, "{mime}");
+        }
+        assert!(!CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf")).uncertifiable);
+    }
+
+    #[test]
+    fn stages_of_other_backends_do_not_count_toward_the_selection_bound() {
+        let mut stages: Vec<_> = (0..MAX_MODEL_SELECTIONS)
+            .map(|_| serde_json::json!({"backend": "tesseract", "tesseract_config": {"psm": 1}}))
+            .collect();
+        stages.push(serde_json::json!({"backend": "paddleocr"}));
+        let ocr: OcrConfig = serde_json::from_value(serde_json::json!({"pipeline": {"stages": stages}})).unwrap();
+        let config = ExtractionConfig {
+            ocr: Some(ocr),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.ocr.as_ref().unwrap().pipeline.as_ref().unwrap().stages.len(),
+            MAX_MODEL_SELECTIONS + 1
+        );
+        assert!(!CacheDependency::for_config(&config, Some("application/pdf")).uncertifiable);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_best_pack_swapped_and_restored_between_two_keys_cannot_publish() {
+        use crate::core::config::TessdataModel;
+        use crate::core::extractor::cacheability;
+        use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
+
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        let pack = managed.join("eng.traineddata");
+        std::fs::write(&pack, b"not the pinned best pack").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: None,
+            tessdata_model: TessdataModel::Best,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: TessdataModel::Best,
+        };
+        let key = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection, &env));
+        };
+
+        cacheability::scope(async {
+            key();
+            assert!(cacheability::can_publish_outer_result());
+            std::fs::write(&pack, b"another wrong pack, read meanwhile").unwrap();
+            key();
+            std::fs::write(&pack, b"not the pinned best pack").unwrap();
+            key();
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[test]
+    fn a_wildcard_request_served_by_a_wrong_best_pack_is_keyed_on_every_installed_pack() {
+        use crate::core::config::TessdataModel;
+        use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
+
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("eng.traineddata"), b"not the pinned best pack").unwrap();
+        let german = managed.join("deu.traineddata");
+        std::fs::write(&german, b"first german model").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["*".into()],
+            directory: None,
+            tessdata_model: TessdataModel::Best,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: TessdataModel::Best,
+        };
+        let key = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection, &env));
+            hash.finalize()
+        };
+
+        let before = key();
+        assert_eq!(before, key());
+        // ~keep A different length: two writes in one clock tick can share a modification time.
+        std::fs::write(&german, b"a replaced german model").unwrap();
+        assert_ne!(before, key(), "the engine reads every installed pack for the wildcard");
+    }
+
+    #[test]
+    fn a_language_that_is_a_path_is_keyed_by_name_without_touching_the_file_it_names() {
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let named = models.path().join("x.traineddata");
+        std::fs::write(&named, b"a model that must not be read").unwrap();
+        let path_language = format!("{}/x", models.path().display());
+        let selection = |language: &str| ModelSelection {
+            languages: vec![language.into()],
+            directory: None,
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: crate::core::config::TessdataModel::Fast,
+        };
+        let context = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection(&path_language), &env));
+            hash.finalize()
+        };
+        let before = context();
+        // ~keep A different length, so a stat of the named file would change the key.
+        std::fs::write(&named, b"replaced with other bytes entirely").unwrap();
+        assert_eq!(before, context(), "the file the name points at is not part of the key");
+    }
+
+    #[tokio::test]
+    async fn a_primary_pack_swapped_and_restored_between_key_and_ocr_cannot_publish() {
+        use crate::core::extractor::cacheability;
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let english = models.path().join("eng.traineddata");
+        std::fs::write(&english, b"model A").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: Some(models.path().to_owned()),
+            tessdata_model: crate::core::config::TessdataModel::Fast,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: crate::core::config::TessdataModel::Fast,
+        };
+
+        cacheability::scope(async {
+            let mut key = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut key, &selection, &env));
+            assert!(cacheability::can_publish_outer_result());
+
+            // ~keep Different lengths: two writes in one clock tick can share a modification time.
+            std::fs::write(&english, b"model B, read by OCR").unwrap();
+            let mut engine = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut engine, &selection, &env));
+            std::fs::write(&english, b"model A").unwrap();
+
+            let mut restored = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut restored, &selection, &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            let mut key = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut key, &selection, &env));
+            let mut again = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut again, &selection, &env));
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "an unchanged pack still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[test]
+    fn tessdata_context_follows_the_model_files_without_creating_or_reading_anything() {
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let english = models.path().join("eng.traineddata");
+        std::fs::write(&english, b"first model").unwrap();
+        let selection = |tessdata_model| ModelSelection {
+            languages: vec!["eng".into()],
+            directory: None,
+            tessdata_model,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = |prefix: Option<String>, tessdata_model| TessdataEnv {
+            tessdata_prefix: prefix,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: tessdata_model,
+        };
+        let context = |prefix: Option<String>, tessdata_model| {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(
+                &mut hash,
+                &selection(tessdata_model),
+                &env(prefix, tessdata_model)
+            ));
+            hash.finalize()
+        };
+        let fast = crate::core::config::TessdataModel::Fast;
+        let best = crate::core::config::TessdataModel::Best;
+        let prefix = || Some(models.path().to_str().unwrap().to_owned());
+
+        let through_prefix = context(prefix(), best);
+        assert_eq!(through_prefix, context(prefix(), best));
+        assert_eq!(
+            through_prefix,
+            context(
+                prefix().map(|path| format!("{path}{}", std::path::MAIN_SEPARATOR)),
+                best
+            ),
+            "one directory, one context"
+        );
+        assert_ne!(
+            through_prefix,
+            context(prefix(), fast),
+            "the requested set is part of the context"
+        );
+
+        let unset = context(None, best);
+        assert_ne!(
+            through_prefix, unset,
+            "text read through TESSDATA_PREFIX must not be served once the prefix is unset"
+        );
+        assert_eq!(unset, context(None, best));
+        assert_ne!(unset, context(None, fast));
+        assert_eq!(
+            cache.path().read_dir().unwrap().count(),
+            0,
+            "computing a key must not create cache directories or download"
+        );
+
+        // ~keep A different length: two writes within one clock tick can share a modification time.
+        std::fs::write(&english, b"a replaced model").unwrap();
+        assert_ne!(through_prefix, context(prefix(), best), "a pack replaced in place");
+    }
+
+    #[test]
+    fn a_wrong_best_pack_served_as_given_is_part_of_the_tessdata_context() {
+        use crate::core::config::TessdataModel;
+        use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
+
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        let pack = managed.join("eng.traineddata");
+        std::fs::write(&pack, b"not the pinned best pack").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: None,
+            tessdata_model: TessdataModel::Best,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: TessdataModel::Best,
+        };
+        assert!(
+            crate::ocr::processor::validation::existing_tessdata_dir_for(&["eng".to_owned()], None, &env).is_none(),
+            "a wrong pack serves no verified directory"
+        );
+        let context = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection, &env));
+            hash.finalize()
+        };
+
+        let first = context();
+        assert_eq!(first, context());
+        // ~keep A different length: two writes within one clock tick can share a modification time.
+        std::fs::write(&pack, b"another pack that is not the pinned one").unwrap();
+        assert_ne!(
+            first,
+            context(),
+            "text read from the pack used as given must not be served once it changes"
+        );
+    }
+
+    #[test]
+    fn wildcard_tessdata_context_follows_every_installed_model() {
+        use crate::ocr::processor::validation::TessdataEnv;
+
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(models.path().join("eng.traineddata"), b"english").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["all".into()],
+            directory: Some(models.path().into()),
+            tessdata_model: Default::default(),
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let context = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(
+                &mut hash,
+                &selection,
+                &TessdataEnv::from_lookup(|_| None)
+            ));
+            hash.finalize()
+        };
+
+        let english_only = context();
+        std::fs::write(models.path().join("deu.traineddata"), b"german").unwrap();
+        assert_ne!(
+            english_only,
+            context(),
+            "an added model changes what the wildcard reads"
+        );
     }
 
     #[cfg(unix)]
@@ -660,6 +1659,177 @@ mod tests {
             "a new snapshot must re-read changed model bytes"
         );
     }
+    // ~keep Off Unix no pack digest is memoized, so a pack that exists is always read on the pool.
+    #[cfg(unix)]
+    #[test]
+    fn tessdata_identities_alone_do_not_wait_for_the_blocking_pool() {
+        use std::future::Future;
+        use std::sync::mpsc;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("eng.traineddata"), b"model fixture").unwrap();
+        crate::ocr::processor::validation::wait_until_settled(&root.path().join("eng.traineddata"));
+        let dependencies = [CacheDependency {
+            tessdata: vec![ModelSelection {
+                languages: vec!["eng".into()],
+                directory: Some(root.path().into()),
+                tessdata_model: crate::core::config::TessdataModel::Fast,
+                mixed_pdf_khmer: false,
+                vertical_japanese_retry: false,
+            }],
+            ..Default::default()
+        }];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        // ~keep The pack's digest is read once, on the pool; later requests are answered from the memo.
+        runtime.block_on(fingerprint(&dependencies, None)).unwrap();
+        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let blocker = runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        started_rx.recv().unwrap();
+
+        let context = runtime.block_on(async {
+            let mut pending = Box::pin(fingerprint(&dependencies, None));
+            let first_poll =
+                std::future::poll_fn(|context| std::task::Poll::Ready(pending.as_mut().poll(context))).await;
+            release_tx.send(()).unwrap();
+            blocker.await.unwrap();
+            first_poll
+        });
+        let std::task::Poll::Ready(context) = context else {
+            panic!("the tessdata context must not queue behind the occupied blocking worker");
+        };
+        assert!(context.unwrap().unwrap().starts_with(":tessdata-v1:"));
+    }
+
+    // ~keep Off Unix no pack digest is memoized, so a pack that exists is always read on the pool.
+    #[cfg(unix)]
+    #[test]
+    fn an_ordinary_request_does_not_wait_for_the_blocking_pool_once_its_models_were_read() {
+        use crate::ocr::tessdata_download::without_reading_packs;
+        use std::future::Future;
+        use std::sync::mpsc;
+
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(models.path().join("eng.traineddata"), b"english model fixture").unwrap();
+        std::fs::write(models.path().join("jpn_vert.traineddata"), b"vertical model fixture").unwrap();
+        for model in ["eng", "jpn_vert"] {
+            crate::ocr::processor::validation::wait_until_settled(&models.path().join(format!("{model}.traineddata")));
+        }
+        let mut dependency = CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf"));
+        assert!(
+            dependency.model.is_none()
+                && dependency
+                    .script_retry
+                    .as_ref()
+                    .is_some_and(|retry| retry.vertical_japanese_retry)
+                && !dependency.tessdata.is_empty(),
+            "the default request may retry its script, vertical Japanese included, and read the default models"
+        );
+        // ~keep The host's tessdata may hold no pack at all, which would leave the memo unused.
+        if let Some(retry) = dependency.script_retry.as_mut() {
+            retry.directory = Some(models.path().into());
+        }
+        for selection in &mut dependency.tessdata {
+            selection.directory = Some(models.path().into());
+        }
+        let dependencies = [dependency];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let read = runtime.block_on(fingerprint(&dependencies, None)).unwrap();
+        // ~keep The retry context searches the host's tessdata directories from the process env: a
+        // host with `osd` and a Han model there bypasses the cache and fails here, not vacuously.
+        assert!(
+            read.as_deref()
+                .is_some_and(|context| context.starts_with(":script-retry-outer-v3:")),
+            "the request is cacheable: {read:?}"
+        );
+        assert!(
+            tessdata_context(&dependencies, None)
+                .unwrap()
+                .is_some_and(|context| context.starts_with(":tessdata-v1:")),
+            "the pinned directory serves the pack"
+        );
+        assert!(
+            matches!(
+                without_reading_packs(|| retry_and_tessdata_context(&dependencies, None)),
+                Some(Ok(Identified::Context(_)))
+            ),
+            "the pack and the vertical model read before are answered from the memos"
+        );
+        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let blocker = runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        started_rx.recv().unwrap();
+
+        let context = runtime.block_on(async {
+            let mut pending = Box::pin(fingerprint(&dependencies, None));
+            let first_poll =
+                std::future::poll_fn(|context| std::task::Poll::Ready(pending.as_mut().poll(context))).await;
+            release_tx.send(()).unwrap();
+            blocker.await.unwrap();
+            first_poll
+        });
+        let std::task::Poll::Ready(context) = context else {
+            panic!("a request whose models were read before must not queue behind the occupied blocking worker");
+        };
+        assert_eq!(
+            context.unwrap(),
+            read,
+            "the inline context is the one the blocking pool computes"
+        );
+    }
+
+    #[tokio::test]
+    async fn han_retry_models_key_a_default_pdf_request_instead_of_bypassing_it() {
+        let models = tempfile::tempdir().unwrap();
+        let pack = |name: &str| models.path().join(format!("{name}.traineddata"));
+        for name in ["eng", "osd", "chi_sim"] {
+            std::fs::write(pack(name), format!("{name} fixture")).unwrap();
+        }
+        let mut dependency = CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf"));
+        assert!(
+            dependency.model.is_none() && dependency.script_retry.is_some(),
+            "a default PDF request may retry its script and reads no orientation model"
+        );
+        // ~keep The override is searched first, so the host's tessdata cannot serve the retry set.
+        if let Some(retry) = dependency.script_retry.as_mut() {
+            retry.directory = Some(models.path().into());
+        }
+        for selection in &mut dependency.tessdata {
+            selection.directory = Some(models.path().into());
+        }
+        let dependencies = [dependency];
+        let context = || fingerprint(&dependencies, None);
+
+        let present = context()
+            .await
+            .unwrap()
+            .expect("a complete Han retry set is keyed, not bypassed");
+        assert!(present.contains(":script-retry-outer-v3:"), "{present}");
+        assert_eq!(context().await.unwrap().as_deref(), Some(present.as_str()));
+        // ~keep A different length: two writes within one clock tick can share a modification time.
+        std::fs::write(pack("chi_sim"), b"chi_sim fixture, replaced").unwrap();
+        let han_changed = context().await.unwrap().expect("a changed Han pack is keyed");
+        assert_ne!(han_changed, present);
+        std::fs::remove_file(pack("osd")).unwrap();
+        let without_osd = context().await.unwrap().expect("a missing OSD pack is keyed");
+        assert_ne!(without_osd, han_changed);
+        assert_ne!(without_osd, present);
+    }
+
     #[test]
     fn cancellation_while_queued_prevents_the_model_job_and_all_stream_reads() {
         use std::future::Future;
@@ -801,10 +1971,16 @@ mod explicit_mode_tests {
         cache.set_default(legacy_key, legacy_result.clone(), None).unwrap();
 
         let han = root.path().join("chi_sim.traineddata");
-        for bytes in [b"han-v1", b"han-v2"] {
+        let missing_key = apply_context(Some(legacy_key.into()), &missing).expect("no retry set is keyed");
+        let mut keys = Vec::new();
+        for bytes in [b"han-v1".as_slice(), b"han-v2, longer"] {
             std::fs::write(&han, bytes).unwrap();
             super::super::cacheability::scope(async {
-                assert!(apply_context(Some("warm".into()), &context().await.unwrap()).is_none());
+                let key = apply_context(Some(legacy_key.into()), &context().await.unwrap())
+                    .expect("a complete retry set is keyed on its models");
+                assert_ne!(key, legacy_key);
+                assert_ne!(key, missing_key);
+                keys.push(key);
                 let plain_context = fingerprint(std::slice::from_ref(&plain), None).await.unwrap();
                 assert_eq!(
                     apply_context(Some("warm".into()), &plain_context).as_deref(),
@@ -817,11 +1993,17 @@ mod explicit_mode_tests {
             })
             .await;
         }
+        assert_ne!(keys[0], keys[1], "the Han pack's bytes are part of the key");
 
         let mut no_retry = config.clone();
         no_retry.ocr.as_mut().unwrap().language = vec!["chi_sim".into()];
-        let no_retry = CacheDependency::for_config(&no_retry, Some("image/png"));
+        let mut no_retry = CacheDependency::for_config(&no_retry, Some("image/png"));
+        no_retry.tessdata.clear();
         assert_eq!(fingerprint(&[no_retry], None).await.unwrap().as_deref(), Some(""));
+
+        let present_key = &keys[1];
+        let retry_result = "汉字 read while the retry set was present".as_bytes().to_vec();
+        cache.set_default(present_key, retry_result.clone(), None).unwrap();
 
         std::fs::remove_file(han).unwrap();
         let after_removal = context().await.unwrap();
@@ -829,7 +2011,12 @@ mod explicit_mode_tests {
         let current_key = apply_context(Some(legacy_key.into()), &after_removal)
             .expect("an image without the retry models remains cacheable");
         assert_eq!(cache.get_default(legacy_key, None).unwrap(), Some(legacy_result));
-        assert_eq!(cache.get_default(&current_key, None).unwrap(), None);
+        assert_eq!(cache.get_default(present_key, None).unwrap(), Some(retry_result));
+        assert_eq!(
+            cache.get_default(&current_key, None).unwrap(),
+            None,
+            "an entry stored with the retry set is not served once its packs are removed"
+        );
     }
 
     #[tokio::test]
@@ -860,8 +2047,9 @@ mod explicit_mode_tests {
             let ocr = config.ocr.as_mut().unwrap();
             ocr.tesseract_config.as_mut().unwrap().output_format = "hocr".into();
             ocr.tessdata_path = Some("unavailable-model-root".into());
-            let dependency = CacheDependency::for_config(&config, Some("image/png"));
+            let mut dependency = CacheDependency::for_config(&config, Some("image/png"));
             assert!(dependency.model.is_none());
+            dependency.tessdata.clear();
             assert_eq!(fingerprint(&[dependency], None).await.unwrap().as_deref(), Some(""));
         }
     }
