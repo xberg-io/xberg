@@ -18,7 +18,7 @@ pub(super) enum ScriptGeometry {
 }
 
 /// Most estimated bytes the page-pass cache holds, however large the document.
-pub(super) const PAGE_PASS_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
+const PAGE_PASS_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Estimated cache bytes allowed per byte of the source file.
 ///
@@ -362,10 +362,9 @@ impl PdfDocument {
     /// [`Self::release_page_caches`], so the per-page passes of one extraction
     /// interpret a page once per script geometry instead of once per read.
     ///
-    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`, the recent-pages
-    /// cache for pages past it holds at most the same again, and the page digests at most
-    /// 1 MiB; a page past the main budget is interpreted on every read the recent cache and
-    /// the digests do not serve.
+    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`, and the
+    /// recent-pages cache for pages past it holds at most the same again; a page past the main
+    /// budget is interpreted on every read the recent cache does not serve.
     #[doc(hidden)]
     pub fn begin_page_passes(&self) {
         let budget = PAGE_PASS_CACHE_MAX_BYTES.min(
@@ -597,9 +596,6 @@ impl PdfDocument {
             estimated_bytes = admitted.unwrap_or_else(|| page.estimated_bytes()),
             "page pass read"
         );
-        if script_geometry == ScriptGeometry::Flatten {
-            self.record_artifact_digest(page_index, &key, &page, generation);
-        }
         if let Some(preserved) = preserved {
             // The preserved read shares the content run, so it has the same document effects;
             // only the flattened read records script baselines. ~keep
@@ -658,12 +654,7 @@ impl PdfDocument {
     /// Repeat the document effects `page`'s interpretation had, as a cache hit does: push its
     /// warnings (the sink collapses repeats as it did for them), charge its recoveries, and record
     /// its MC-scope /ActualText entry and, for `Some` geometry, its script baselines.
-    pub(super) fn replay_read_effects(
-        &self,
-        page_index: usize,
-        script_geometry: Option<ScriptGeometry>,
-        page: &InterpretedPage,
-    ) {
+    fn replay_read_effects(&self, page_index: usize, script_geometry: Option<ScriptGeometry>, page: &InterpretedPage) {
         self.warning_sink.extend(page.warnings.iter().cloned());
         self.recovery_counts().charge(&page.recovered);
         self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());

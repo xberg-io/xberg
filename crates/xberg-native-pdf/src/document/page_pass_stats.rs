@@ -19,8 +19,6 @@ pub(super) enum PagePassEvent {
     UncachedRead,
     /// A read served from the recent-pages cache.
     RecentHit,
-    /// A read replaced by a stored digest of the page.
-    DigestReplay,
 }
 
 #[derive(Default)]
@@ -31,7 +29,6 @@ pub(super) struct PagePassStats {
     variant_misses: AtomicU64,
     uncached_reads: AtomicU64,
     recent_hits: AtomicU64,
-    digest_replays: AtomicU64,
 }
 
 /// A copy of the counters at one moment.
@@ -44,7 +41,6 @@ pub struct PagePassStatsSnapshot {
     pub variant_misses: u64,
     pub uncached_reads: u64,
     pub recent_hits: u64,
-    pub digest_replays: u64,
 }
 
 impl PagePassStats {
@@ -56,7 +52,6 @@ impl PagePassStats {
             PagePassEvent::VariantMiss => &self.variant_misses,
             PagePassEvent::UncachedRead => &self.uncached_reads,
             PagePassEvent::RecentHit => &self.recent_hits,
-            PagePassEvent::DigestReplay => &self.digest_replays,
         };
         counter.fetch_add(1, Ordering::Relaxed);
     }
@@ -69,17 +64,10 @@ impl PagePassStats {
             variant_misses: self.variant_misses.load(Ordering::Relaxed),
             uncached_reads: self.uncached_reads.load(Ordering::Relaxed),
             recent_hits: self.recent_hits.load(Ordering::Relaxed),
-            digest_replays: self.digest_replays.load(Ordering::Relaxed),
         }
     }
 
-    pub(super) fn log_summary(
-        &self,
-        pages: Option<usize>,
-        recent_entries: usize,
-        recent_bytes: usize,
-        digest_bytes: usize,
-    ) {
+    pub(super) fn log_summary(&self, pages: Option<usize>, recent_entries: usize, recent_bytes: usize) {
         let stats = self.snapshot();
         tracing::debug!(
             target: LOG_TARGET,
@@ -90,10 +78,8 @@ impl PagePassStats {
             variant_misses = stats.variant_misses,
             uncached_reads = stats.uncached_reads,
             recent_hits = stats.recent_hits,
-            digest_replays = stats.digest_replays,
             recent_entries,
             recent_bytes,
-            digest_bytes,
             "page passes finished"
         );
     }

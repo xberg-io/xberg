@@ -75,14 +75,13 @@ fn releasing_the_page_passes_logs_one_summary() {
     assert_eq!(fields.get("hits").map(String::as_str), Some("1"));
 }
 
-/// The summary reports the recent pages and the digests the passes still held when they ended.
+/// The summary reports the recent pages the passes still held when they ended.
 #[test]
-fn the_page_pass_summary_reports_the_recent_pages_and_digests() {
+fn the_page_pass_summary_reports_the_recent_pages() {
     let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
         Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(4, RECENT_TEST_BYTES));
-    doc.expect_running_artifact_sweep();
     drop(doc.extract_spans_raw(0).unwrap());
     drop(doc.extract_spans_raw(1).unwrap());
     let ((), events) = super::common::capture_events(|| doc.release_page_caches());
@@ -104,7 +103,6 @@ fn the_page_pass_summary_reports_the_recent_pages_and_digests() {
     };
     assert_eq!(count("recent_entries"), 2);
     assert!(count("recent_bytes") > 0);
-    assert!(count("digest_bytes") > 0);
 }
 
 /// Recent-cache bytes for tests whose main budget is 0.
@@ -325,18 +323,17 @@ fn warning_report_pdf(pages: usize) -> Vec<u8> {
     build_catalog_test_pdf(b"<< /Type /Catalog /Pages 2 0 R >>", pages_dict.as_bytes(), &objects)
 }
 
-/// Everything the signature sweep leaves for later readers of the document.
+/// Every page's postprocessed spans, whose first read runs the running-artifact signature sweep
+/// and whose artifact marks follow its signatures, and everything the reads left for later readers
+/// of the document.
 fn sweep_snapshot(
     doc: &PdfDocument,
     pages: usize,
     start: &crate::extractors::recovery_tally::RecoverySnapshot,
 ) -> String {
-    let signatures = doc.ensure_running_artifact_signatures().unwrap();
-    let mut signatures: Vec<String> = signatures
-        .iter()
-        .map(|(sig, signature)| format!("{sig:?} {} {:?}", signature.first_seen_page, signature.occurrences))
+    let marked: Vec<String> = (0..pages)
+        .map(|page| format!("{:?}", doc.extract_spans(page).unwrap()))
         .collect();
-    signatures.sort();
     let mut actual_text: Vec<_> = doc
         .mc_actualtext_mcids
         .lock()
@@ -347,116 +344,10 @@ fn sweep_snapshot(
     actual_text.sort();
     let baselines: Vec<_> = (0..pages).map(|page| doc.flattened_script_baselines(page)).collect();
     format!(
-        "{signatures:#?}\n{:?}\n{:?}\n{actual_text:?}\n{baselines:?}",
+        "{marked:#?}\n{:?}\n{:?}\n{actual_text:?}\n{baselines:?}",
         doc.take_structured_warnings(),
         doc.recovery_counts().snapshot().since(start),
     )
-}
-
-/// Open `pdf`, run the text pass over `pages` (draining its warnings) with caches that keep
-/// nothing, then the signature sweep. Returns the document, the sweep's interpretations and the
-/// snapshot of what it left.
-fn sweep_after_text_pass(
-    pdf: &[u8],
-    pages: usize,
-    read: impl Iterator<Item = usize>,
-    caches: super::super::page_pass_cache::PagePassCaches,
-) -> (PdfDocument, u64, String) {
-    let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
-    doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
-    doc.expect_running_artifact_sweep();
-    let start = doc.recovery_counts().snapshot();
-    for page in read {
-        drop(doc.extract_spans_raw(page).unwrap());
-    }
-    let before = doc.page_pass_stats().interpretations;
-    let snapshot = sweep_snapshot(&doc, pages, &start);
-    let interpretations = doc.page_pass_stats().interpretations - before;
-    (doc, interpretations, snapshot)
-}
-
-#[test]
-fn the_running_artifact_sweep_replays_digests_instead_of_interpreting_refused_pages() {
-    let fixtures = [
-        (report_pdf(), REPORT_PAGES, false),
-        (warning_report_pdf(4), 4, true),
-        (option_set_pdf(), 5, false),
-    ];
-    for (pdf, pages, has_diagnostics) in fixtures {
-        let digests = super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
-        let reads = super::super::page_pass_cache::PagePassCaches::new(0, 0)
-            .without_recent()
-            .without_digests();
-        let (doc, saved, with_digests) = sweep_after_text_pass(&pdf, pages, 0..pages, digests);
-        let (_, repeated, with_reads) = sweep_after_text_pass(&pdf, pages, 0..pages, reads);
-        assert_eq!(repeated, pages as u64, "without digests the sweep reads every page");
-        assert_eq!(saved, 0, "with digests it reads none");
-        assert_eq!(doc.page_pass_stats().digest_replays, pages as u64);
-        assert_eq!(with_digests, with_reads);
-        if has_diagnostics {
-            assert!(
-                with_digests.contains("Type3Font"),
-                "the fixture must warn: {with_digests}"
-            );
-            assert!(
-                doc.recovery_counts().snapshot().missing_font_decodes > 0,
-                "the fixture must charge recoveries"
-            );
-        }
-    }
-}
-
-/// The equivalence test above compares a non-empty result: the footer's page numbers are found.
-#[test]
-fn the_sweep_finds_the_page_number_footer_with_digests() {
-    let digests = super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
-    let (_, _, snapshot) = sweep_after_text_pass(&report_pdf(), REPORT_PAGES, 0..REPORT_PAGES, digests);
-    assert!(snapshot.contains("\"Page #\""), "{snapshot}");
-}
-
-/// A page the text pass never read has no digest: the sweep reads that one page and replays the rest.
-#[test]
-fn a_page_without_a_digest_is_read_by_the_sweep() {
-    let pdf = report_pdf();
-    let caches = || super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
-    let skipped = (0..REPORT_PAGES).filter(|&page| page != 2);
-    let (doc, interpretations, with_digests) = sweep_after_text_pass(&pdf, REPORT_PAGES, skipped, caches());
-    assert_eq!(interpretations, 1);
-    assert_eq!(doc.page_pass_stats().digest_replays, REPORT_PAGES as u64 - 1);
-    let (_, _, with_reads) = sweep_after_text_pass(&pdf, REPORT_PAGES, 0..REPORT_PAGES, caches().without_digests());
-    assert_eq!(with_digests, with_reads);
-}
-
-/// A page the main cache holds is served by it, not by a digest.
-#[test]
-fn no_digest_is_kept_for_pages_the_main_cache_holds() {
-    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
-    doc.begin_page_passes();
-    for page in 0..REPORT_PAGES {
-        drop(doc.extract_spans_raw(page).unwrap());
-    }
-    drop(doc.ensure_running_artifact_signatures().unwrap());
-    let stats = doc.page_pass_stats();
-    assert_eq!((stats.interpretations, stats.digest_replays), (REPORT_PAGES as u64, 0));
-    assert_eq!(stats.hits, REPORT_PAGES as u64);
-}
-
-/// Digests are part of the page-pass state: a sweep after the passes ended reads its pages.
-#[test]
-fn digests_do_not_outlive_the_page_passes() {
-    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
-    doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
-    doc.expect_running_artifact_sweep();
-    for page in 0..REPORT_PAGES {
-        drop(doc.extract_spans_raw(page).unwrap());
-    }
-    doc.release_page_caches();
-    let before = page_span_interpretations();
-    drop(doc.ensure_running_artifact_signatures().unwrap());
-    assert_eq!(page_span_interpretations() - before, REPORT_PAGES);
 }
 
 /// Run a multi-pass read sequence over `pages` pages: the text pass twice per page, a second pass
@@ -466,7 +357,6 @@ fn run_passes(pdf: &[u8], pages: usize, caches: super::super::page_pass_cache::P
     let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
-    doc.expect_running_artifact_sweep();
     let start = doc.recovery_counts().snapshot();
     let before = page_span_interpretations();
     let mut reads = Vec::new();
@@ -491,19 +381,17 @@ fn run_passes(pdf: &[u8], pages: usize, caches: super::super::page_pass_cache::P
     (page_span_interpretations() - before, format!("{reads:?}\n{snapshot}"))
 }
 
-/// With the recent cache and the digests on, a read sequence over pages the budget refuses leaves
-/// every read and every document effect equal to one with neither, in fewer interpretations.
+/// With the recent cache on, a read sequence over pages the budget refuses leaves every read and
+/// every document effect equal to one without it, in fewer interpretations.
 #[test]
-fn recent_pages_and_digests_leave_a_multi_pass_run_unchanged() {
+fn recent_pages_leave_a_multi_pass_run_unchanged() {
     for (pdf, pages) in [
         (report_pdf(), REPORT_PAGES),
         (warning_report_pdf(4), 4),
         (option_set_pdf(), 5),
     ] {
         let reuse = super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES);
-        let plain = super::super::page_pass_cache::PagePassCaches::new(0, 0)
-            .without_recent()
-            .without_digests();
+        let plain = super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
         let (reuse_runs, reused) = run_passes(&pdf, pages, reuse);
         let (plain_runs, plain_output) = run_passes(&pdf, pages, plain);
         assert_eq!(reused, plain_output);
@@ -657,59 +545,14 @@ fn a_recent_hit_after_an_interleaved_read_leaves_a_fresh_reads_effects() {
     }
 }
 
-/// A sweep that replays digests after filtered reads of every page leaves each page's ActualText
-/// entry and script baselines, the warnings and the recoveries a sweep that interprets every page
-/// leaves.
-#[test]
-fn a_digest_replay_after_interleaved_reads_leaves_a_fresh_reads_effects() {
-    let option_set: fn(&ReadEffects) -> bool =
-        |effects| effects.actual_text[3] == Some(HashSet::from([5])) && !effects.baselines[1].is_empty();
-    let recovering: fn(&ReadEffects) -> bool =
-        |effects| effects.recoveries.missing_font_decodes > 0 && effects.warnings.contains("Type3Font");
-    for (pdf, pages, fixture_has_the_effects) in [
-        (option_set_pdf(), 5, option_set),
-        (warning_report_pdf(4), 4, recovering),
-    ] {
-        let sweep = |caches: super::super::page_pass_cache::PagePassCaches| {
-            let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
-            doc.begin_page_passes();
-            *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
-            doc.expect_running_artifact_sweep();
-            for page in 0..pages {
-                drop(doc.extract_spans_raw(page).unwrap());
-            }
-            for page in 0..pages {
-                interleave_a_filtered_read(&doc, page);
-            }
-            let before = doc.page_pass_stats().interpretations;
-            let effects = effects_of(&doc, 0..pages, |doc| {
-                drop(doc.ensure_running_artifact_signatures().unwrap())
-            });
-            let stats = doc.page_pass_stats();
-            (stats.interpretations - before, stats.digest_replays, effects)
-        };
-        let (replay_runs, replays, replayed) =
-            sweep(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
-        let (read_runs, _, read) = sweep(
-            super::super::page_pass_cache::PagePassCaches::new(0, 0)
-                .without_recent()
-                .without_digests(),
-        );
-        assert_eq!((replay_runs, replays), (0, pages as u64), "every page is replayed");
-        assert_eq!(read_runs, pages as u64, "every page is interpreted");
-        assert!(fixture_has_the_effects(&read), "{read:?}");
-        assert_eq!(replayed, read);
-    }
-}
-
 /// What one flattened read of page 0 of `report_pdf` leaves in `caches`: whether the main or recent
-/// cache holds its flattened entry, whether either holds its preserved entry, and whether it left a
-/// digest. With `clear`, the white-text setting changes while the read interprets the page.
+/// cache holds its flattened entry, and whether either holds its preserved entry. With `clear`, the
+/// white-text setting changes while the read interprets the page.
 fn stored_by_one_read(
     caches: super::super::page_pass_cache::PagePassCaches,
     paired: bool,
     clear: bool,
-) -> (bool, bool, bool) {
+) -> (bool, bool) {
     use super::super::extract_api::{RawSpanKey, ScriptGeometry, after_next_page_pass_interpretation};
     use super::super::page_pass_cache::PageLookup;
     let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
@@ -718,7 +561,6 @@ fn stored_by_one_read(
         doc.expect_preserved_script_geometry();
     }
     *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
-    doc.expect_running_artifact_sweep();
     if clear {
         after_next_page_pass_interpretation(|doc| doc.set_keep_white_text(!doc.keeps_white_text()));
     }
@@ -732,58 +574,18 @@ fn stored_by_one_read(
         };
         !matches!(caches.lookup(&key, false), PageLookup::Absent)
     };
-    (
-        held(ScriptGeometry::Flatten),
-        held(ScriptGeometry::Preserve),
-        caches.digest(0).is_some(),
-    )
+    (held(ScriptGeometry::Flatten), held(ScriptGeometry::Preserve))
 }
 
 /// A read that started before a clear stores nothing in the main cache (its flattened or paired
-/// preserved entry), the recent pages or the digests: it read under the setting the clear retired.
+/// preserved entry) or the recent pages: it read under the setting the clear retired.
 #[test]
 fn a_read_interpreting_across_a_clear_stores_nothing() {
     use super::super::page_pass_cache::PagePassCaches;
     let main = || PagePassCaches::new(8 * 1024 * 1024, 0).without_recent();
-    let recent = || PagePassCaches::new(0, RECENT_TEST_BYTES).without_digests();
-    let digests = || PagePassCaches::new(0, 0).without_recent();
-    assert_eq!(stored_by_one_read(main(), true, false), (true, true, false));
-    assert_eq!(stored_by_one_read(recent(), false, false), (true, false, false));
-    assert_eq!(stored_by_one_read(digests(), false, false), (false, false, true));
-    assert_eq!(stored_by_one_read(main(), true, true), (false, false, false));
-    assert_eq!(stored_by_one_read(recent(), false, true), (false, false, false));
-    assert_eq!(stored_by_one_read(digests(), false, true), (false, false, false));
-}
-
-/// Whether any page of `report_pdf` has a digest after `reads` ran in page passes whose caches
-/// refuse every page, so each read that may keep a digest does.
-fn any_digest_after(reads: impl FnOnce(&PdfDocument)) -> bool {
-    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
-    doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
-    reads(&doc);
-    let guard = doc.raw_page_spans_cache.lock().unwrap();
-    let caches = guard.as_ref().unwrap();
-    (0..REPORT_PAGES).any(|page| caches.digest(page).is_some())
-}
-
-/// Digests cost a copy of each refused page's spans and only a later sweep replays them: passes
-/// that declare no sweep build none, and the pages a declared sweep reads itself leave none.
-#[test]
-fn digests_are_built_only_for_a_sweep_still_to_run() {
-    let read_every_page = |doc: &PdfDocument| {
-        for page in 0..REPORT_PAGES {
-            drop(doc.extract_spans_raw(page).unwrap());
-        }
-    };
-    assert!(any_digest_after(|doc| {
-        doc.expect_running_artifact_sweep();
-        read_every_page(doc);
-    }));
-    assert!(!any_digest_after(read_every_page));
-    assert!(!any_digest_after(|doc| {
-        doc.expect_running_artifact_sweep();
-        drop(doc.ensure_running_artifact_signatures().unwrap());
-    }));
+    let recent = || PagePassCaches::new(0, RECENT_TEST_BYTES);
+    assert_eq!(stored_by_one_read(main(), true, false), (true, true));
+    assert_eq!(stored_by_one_read(recent(), false, false), (true, false));
+    assert_eq!(stored_by_one_read(main(), true, true), (false, false));
+    assert_eq!(stored_by_one_read(recent(), false, true), (false, false));
 }

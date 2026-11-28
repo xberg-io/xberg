@@ -2,10 +2,8 @@
 
 use super::PdfDocument;
 use super::extract_api::{InterpretedPage, RawSpanKey};
-use super::page_artifact_digest::{PAGE_ARTIFACT_DIGEST_MAX_BYTES, PageArtifactDigest};
 use super::page_pass_stats::{PagePassEvent, PagePassStats, PagePassStatsSnapshot};
 use crate::cache::{AdmissionBudgetCache, MutexExt as _, RecentBudgetCache};
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,13 +14,6 @@ pub(super) struct PagePassCaches {
     /// The latest interpretations `main` refused, so the reads that follow a page's first one
     /// find it while the passes move on to the next pages.
     recent: RecentBudgetCache<RawSpanKey, Arc<InterpretedPage>>,
-    /// What the running-artifact sweep needs of each page the main cache does not hold.
-    digests: HashMap<usize, Arc<PageArtifactDigest>>,
-    digest_bytes: usize,
-    digests_enabled: bool,
-    /// Whether the running-artifact sweep is declared to run after the reads still to come. A
-    /// digest is built only then: without a later sweep nothing replays it.
-    sweep_expected: bool,
     stats: Arc<PagePassStats>,
     /// Replaced by every clear. A read stores what it interpreted only under the generation it
     /// started in: one that started before a clear read under the settings the clear retired.
@@ -54,27 +45,15 @@ const RECENT_ENTRIES_SPARE: usize = 2;
 impl PagePassCaches {
     /// Caches with a main budget of `main_budget_bytes`, and a recent cache of at most
     /// `recent_bytes` whose entry count follows the machine's parallelism. `begin_page_passes`
-    /// gives both the same budget, so the page-pass cache never exceeds twice that budget plus
-    /// the 1 MiB of digests.
+    /// gives both the same budget, so the page-pass cache never exceeds twice that budget.
     pub(super) fn new(main_budget_bytes: usize, recent_bytes: usize) -> Self {
         let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Self {
             main: AdmissionBudgetCache::new(main_budget_bytes),
             recent: RecentBudgetCache::new(RECENT_ENTRIES_PER_THREAD * threads + RECENT_ENTRIES_SPARE, recent_bytes),
-            digests: HashMap::new(),
-            digest_bytes: 0,
-            digests_enabled: true,
-            sweep_expected: false,
             stats: Arc::new(PagePassStats::default()),
             generation: next_generation(),
         }
-    }
-
-    /// Keep no page digests, so the running-artifact sweep reads every page it needs.
-    #[cfg(test)]
-    pub(super) fn without_digests(mut self) -> Self {
-        self.digests_enabled = false;
-        self
     }
 
     /// Replace the recent cache with one of `entries` entries and `bytes` bytes.
@@ -93,8 +72,6 @@ impl PagePassCaches {
     pub(super) fn clear(&mut self) {
         self.main.clear();
         self.recent.clear();
-        self.digests.clear();
-        self.digest_bytes = 0;
         self.generation = next_generation();
     }
 
@@ -121,47 +98,6 @@ impl PagePassCaches {
         self.is_current(generation) && self.main.insert(key, page, bytes)
     }
 
-    /// Keep digests of the pages read from now on, for a sweep that runs after those reads.
-    pub(super) fn expect_sweep(&mut self) {
-        self.sweep_expected = true;
-    }
-
-    /// The sweep started: the pages it reads itself would leave digests nothing replays.
-    pub(super) fn sweep_started(&mut self) {
-        self.sweep_expected = false;
-    }
-
-    /// Whether a flattened interpretation of `page_index` read under `key` should leave a digest:
-    /// a sweep is expected, none exists, there is room, and the main cache will not serve the
-    /// page's later reads.
-    pub(super) fn wants_digest(&self, page_index: usize, key: &RawSpanKey) -> bool {
-        self.digests_enabled
-            && self.sweep_expected
-            && self.digest_bytes < PAGE_ARTIFACT_DIGEST_MAX_BYTES
-            && !self.digests.contains_key(&page_index)
-            && self.main.get(key).is_none()
-    }
-
-    pub(super) fn insert_digest(
-        &mut self,
-        generation: Option<u64>,
-        page_index: usize,
-        digest: Arc<PageArtifactDigest>,
-        bytes: usize,
-    ) {
-        if self.is_current(generation)
-            && self.digest_bytes + bytes <= PAGE_ARTIFACT_DIGEST_MAX_BYTES
-            && !self.digests.contains_key(&page_index)
-        {
-            self.digest_bytes += bytes;
-            self.digests.insert(page_index, digest);
-        }
-    }
-
-    pub(super) fn digest(&self, page_index: usize) -> Option<Arc<PageArtifactDigest>> {
-        self.digests.get(&page_index).cloned()
-    }
-
     /// The entry a read with or without CMSY capture is served from: the main cache first, then
     /// the recent one.
     pub(super) fn lookup(&self, key: &RawSpanKey, capture_cmsy: bool) -> PageLookup {
@@ -183,10 +119,10 @@ impl PagePassCaches {
         &self.stats
     }
 
-    /// Log how the reads of the passes were served and what the recent pages and digests held.
+    /// Log how the reads of the passes were served and what the recent pages held.
     pub(super) fn log_summary(&self, pages: Option<usize>) {
         self.stats
-            .log_summary(pages, self.recent.len(), self.recent.used_bytes(), self.digest_bytes);
+            .log_summary(pages, self.recent.len(), self.recent.used_bytes());
     }
 }
 
