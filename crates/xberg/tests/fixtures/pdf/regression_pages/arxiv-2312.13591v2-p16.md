@@ -94,17 +94,17 @@
 
 0
 
-- [119] R. Aaij et al. (LHCb), Observation of five new narrow Ω~c~ states decaying to $\Xi_{c}^{+}K^{-}$, Phys. Rev. Lett.
+- [119] R. Aaij et al. (LHCb), Observation of five new narrow Ω<sub>c</sub> states decaying to $\Xi_{c}^{+}K^{-}$, Phys. Rev. Lett.
 
 **118**, 182001 (2017), arXiv:1703.04639 [hep-ex].
 
-- [120] G. Montana,˜ A. Feijoo, and A. Ramos, A meson-baryon molecular interpretation for some Ω~c~ excited states, Eur. Phys.
+- [120] G. Montana,˜ A. Feijoo, and A. Ramos, A meson-baryon molecular interpretation for some Ω<sub>c</sub> excited states, Eur. Phys.
 - J. A **54**, 64 (2018), arXiv:1709.08737 [hep-ph].
-- [121] V. R. Debastiani, J. M. Dias, W. H. Liang, and E. Oset, Molecular Ω~c~ states generated from coupled meson-baryon channels, Phys. Rev. D
+- [121] V. R. Debastiani, J. M. Dias, W. H. Liang, and E. Oset, Molecular Ω<sub>c</sub> states generated from coupled meson-baryon channels, Phys. Rev. D
 
 **97**, 094035 (2018), arXiv:1710.04231 [hep-ph].
 
-- [122] J. Nieves, R. Pavao, and L. Tolos, Ω~c~ excited states within a SU(6)~lsf~× HQSS model, Eur. Phys. J. C
+- [122] J. Nieves, R. Pavao, and L. Tolos, Ω<sub>c</sub> excited states within a SU(6)<sub>lsf</sub>× HQSS model, Eur. Phys. J. C
 
 **78**, 114 (2018), arXiv:1712.00327 [hep-ph].
 
@@ -112,13 +112,13 @@
 
 **79**, 167 (2019), arXiv:1811.11738 [hep-ph].
 
-- [124] C. Wang, L.-L. Liu, X.-W. Kang, X.-H. Guo, and R.-W. Wang, Possible open-charmed pentaquark molecule Ω~c~(3188) - the DΞ bound state - in the Bethe-Salpeter formalism, Eur. Phys.
+- [124] C. Wang, L.-L. Liu, X.-W. Kang, X.-H. Guo, and R.-W. Wang, Possible open-charmed pentaquark molecule Ω<sub>c</sub>(3188) - the DΞ bound state - in the Bethe-Salpeter formalism, Eur. Phys.
 - J. C **78**, 407 (2018), arXiv:1710.10850 [hep-ph].
 - [125] Q. Xin, X.-S. Yang, and Z.-G. Wang, The singly charmed pentaquark molecular states via the QCD sum rules, Int. J. Mod. Phys. A
 
 **38**, 2350123 (2023), arXiv:2307.08926 [hep-ph].
 
-- [126] Y. Yan, X. Hu, H. Huang, and J. Ping, Investigating excited Ω~c~ states from pentaquark perspective 10.1103/Phys- RevD.108.094045 (2023), arXiv:2309.15380 [hep-ph].
+- [126] Y. Yan, X. Hu, H. Huang, and J. Ping, Investigating excited Ω<sub>c</sub> states from pentaquark perspective 10.1103/Phys- RevD.108.094045 (2023), arXiv:2309.15380 [hep-ph].
 - [127] H. Gao, T. S. H. Lee, and V. Marinov, ϕ−N bound state, Phys. Rev. C
 
 **63**, 022201 (2001), arXiv:nucl-th/0010042.

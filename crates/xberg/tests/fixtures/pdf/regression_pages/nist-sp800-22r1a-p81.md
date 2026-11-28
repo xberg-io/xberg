@@ -6,7 +6,7 @@
 
 [4]
 
-*Y*~*i*~
+*Y*<sub>*i*</sub>
 
 **References for Test**
 
@@ -18,7 +18,7 @@ Cambridge Philos. Soc.. 47, pp. 276-284.
 - D. E. Knuth (1998), The Art of Computer Programming. Vol. 2, 3rd ed. Reading: Addison- Wesley, Inc., pp. 61-80.
 - A. J. Menezes, P. C. van Oorschot, and S. A. Vanstone (1997), Handbook of Applied Cryptography. Boca Raton, FL: CRC Press, p. 181.
 
-# ( <sup>*m*</sup>) <sup>=</sup>( <sup>ε</sup>~*i*~
+# ( <sup>*m*</sup>) <sup>=</sup>( <sup>ε</sup><sub>*i*</sub>
 
 ### 3.12 Approximate Entropy Test
 
@@ -32,7 +32,7 @@ Cambridge Philos. Soc.. 47, pp. 276-284.
 
 *m*
 
-*C*~*i*~ = *n* +1− *m* Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{<sup>*j*</sup> :1≤ $j < n − m,Y$
+*C*<sub>*i*</sub> = *n* +1− *m* Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{<sup>*j*</sup> :1≤ $j < n − m,Y$
 
 ( <sup>*m*</sup> ) <sup>=</sup> *Y*( <sup>*m*</sup>) }<sup>=</sup> π
 
@@ -49,7 +49,7 @@ logC
 
 *m*
 
-*C*~*i*~ is the relative frequency of occurrences of the pattern *Y*~*i*~(*m*) in the string, and -Φ
+*C*<sub>*i*</sub> is the relative frequency of occurrences of the pattern *Y*<sub>*i*</sub>(*m*) in the string, and -Φ
 
 *m*
 
@@ -71,7 +71,7 @@ $$
 
 $l l l =1$
 
-where π~*l*~ is the relative frequency of pattern $l = (i_{1}$, …,*i*~*m*~) in the string.
+where π<sub>*l*</sub> is the relative frequency of pattern $l = (i_{1}$, …,*i*<sub>*m*</sub>) in the string.
 
 The approximate entropy *ApEn* of order $m, m ≥ 1$ is defined as
 

@@ -10,7 +10,8 @@ const NATIVE_TEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 const SOURCE_SHA: &str = "744596302924ecc3349541572c0f51c479907866bddead64620cb94bfa8ca08c";
 const PROSE: &str = "Key = 2b 7e 15 16 28 ae d2 a6 ab f7 15 88 09 cf 4f 3c for Nk = 4, which results in";
 const ROW: &str = "w0 = 2b7e1516 w1 = 28aed2a6 w2 = abf71588 w3 = 09cf4f3c";
-const MARKDOWN_ROW: &str = "w~0~ = 2b7e1516 w~1~ = 28aed2a6 w~2~ = abf71588 w~3~ = 09cf4f3c";
+const MARKDOWN_ROW: &str =
+    "w<sub>0</sub> = 2b7e1516 w<sub>1</sub> = 28aed2a6 w<sub>2</sub> = abf71588 w<sub>3</sub> = 09cf4f3c";
 
 fn extract_source(page: u8, sha: &str) -> ExtractedDocument {
     let path = helpers::get_test_file_path(&format!("pdf/regression_pages/nist-fips-197-upd1-p{page}.pdf"));

@@ -18,9 +18,9 @@ The third derivative cell-centered compact scheme (TDCCCS) is given by (2.5) f
 
 3 − 3f 1 + 3f 1 − f 3 f 5 − 5f 1 + 5f 1 − f 5 j+ j+ j− j− j+ j+ j− j− 2 2 2 2 2 2 2 2
 
-βf<sup>′′′</sup> ~j~−2 + αf<sup>′′′</sup> ~j~−1 + f~j~ <sup>′′′</sup> + αf<sup>′′′</sup> ~j~+1 + βf<sup>′′′</sup> ~j~+2 = a + b h<sup>3</sup> 5h<sup>3</sup> f 7 − 7f 1 + 7f 1 − f~j~
+βf<sup>′′′</sup> <sub>j</sub>−2 + αf<sup>′′′</sup> <sub>j</sub>−1 + f<sub>j</sub> <sup>′′′</sup> + αf<sup>′′′</sup> <sub>j</sub>+1 + βf<sup>′′′</sup> <sub>j</sub>+2 = a + b h<sup>3</sup> 5h<sup>3</sup> f 7 − 7f 1 + 7f 1 − f<sub>j</sub>
 
-7 j+ j+ j− − 2 2 ~2 2~
+7 j+ j+ j− − 2 2 <sub>2 2</sub>
 
 \+ c .
 
