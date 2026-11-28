@@ -3092,8 +3092,11 @@ mod tests {
         assert!(!plain.has_angle_classifier());
         assert!(classified.has_angle_classifier());
         assert!(!Arc::ptr_eq(&plain, &classified));
-        assert!(Arc::ptr_eq(&plain, &engine(false)));
         assert!(Arc::ptr_eq(&classified, &engine(true)));
+        assert!(
+            Arc::ptr_eq(&classified, &engine(false)),
+            "a read without angle classification reuses the built classified engine"
+        );
         assert_eq!(context.engine_pool.lock().unwrap().len(), 2);
     }
 

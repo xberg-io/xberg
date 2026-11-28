@@ -1444,20 +1444,25 @@ impl VerifiedSnapshot {
     /// [`Self::unchanged_since_verified`].
     pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
         let path = std::fs::canonicalize(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?;
-        let usable = || {
+        let recorded = |reusable_only: bool| {
             let current = current_stamp(&path)?;
             VERIFIED_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&path)
-                .filter(|verified| verified.sha256 == expected && verified.stamp == current)
+                .filter(|verified| {
+                    verified.sha256 == expected && verified.stamp == current && (verified.reusable || !reusable_only)
+                })
                 .map(|verified| verified.stamp.clone())
         };
-        let stamp = match usable() {
+        // A record the memo would not reuse for a repeat check (a file still inside the settle
+        // window, or any file off Unix) cannot vouch for the file now either; only the hash taken
+        // just below can.
+        let stamp = match recorded(true) {
             Some(stamp) => Some(stamp),
             None => {
                 verify_sha256(&path, expected, label)?;
-                usable()
+                recorded(false)
             }
         };
         Ok(Self { path, stamp })
@@ -1942,6 +1947,21 @@ mod verified_memo_tests {
             .expect("the file does not hold the requested digest");
 
         assert!(error.contains("Checksum mismatch"), "{error}");
+    }
+
+    #[test]
+    fn a_record_the_memo_would_not_reuse_is_hashed_again_before_the_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.onnx");
+        // The change time is fresh, so the record verify_sha256 leaves is not reusable.
+        write_unsettled(&path, b"weights", HOUR);
+        verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
+        let before = hashed();
+
+        let snapshot = snapshot(&path, b"weights");
+
+        assert_eq!(hashed() - before, 1);
+        assert!(snapshot.unchanged_since_verified());
     }
 
     #[test]
