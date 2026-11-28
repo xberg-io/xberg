@@ -245,14 +245,14 @@ async fn should_reset_direct_scripts_to_the_paragraph_style_with_cplain_gh2275()
     let styles = [paragraph_style(NO_BASE, SUBSCRIPT)];
     let properties = [SUPERSCRIPT, &[0x33, 0x2a, 0]].concat();
     let bytes = style_doc(&[("2", &properties), ("\r", &[])], true, &styles, &[(0, 2, 0)], None);
-    assert_style_output(bytes, "2", "~2~").await;
+    assert_style_output(bytes, "2", "<sub>2</sub>").await;
 }
 
 #[tokio::test]
 async fn should_apply_direct_chpx_after_inherited_styles_gh2275() {
     let styles = [paragraph_style(NO_BASE, SUPERSCRIPT)];
     let bytes = style_doc(&[("2\r", SUBSCRIPT)], false, &styles, &[(0, 2, 0)], None);
-    assert_style_output(bytes, "2", "~2~").await;
+    assert_style_output(bytes, "2", "<sub>2</sub>").await;
 }
 
 #[tokio::test]
@@ -287,7 +287,7 @@ async fn should_apply_piece_scripts_after_inherited_style_properties_gh2275() {
     let offset = u32::from_le_bytes(word_doc[pair..pair + 4].try_into().unwrap()) as usize;
     assert_eq!(table[offset], 2);
     table[offset + 19..offset + 21].copy_from_slice(&0x02d0u16.to_le_bytes());
-    assert_style_output(build_doc_ole(&word_doc, &table), "2", "~2~").await;
+    assert_style_output(build_doc_ole(&word_doc, &table), "2", "<sub>2</sub>").await;
 }
 
 #[tokio::test]

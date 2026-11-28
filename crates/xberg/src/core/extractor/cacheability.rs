@@ -308,9 +308,10 @@ impl Drop for BlockingScope {
 ))]
 pub(crate) fn blocking<F: FnOnce() -> T, T>(operation: F) -> impl FnOnce() -> T {
     let inherited = current();
+    let tracing_context = crate::core::worker_context::WorkerContext::capture();
     move || {
-        let _restore = BlockingScope(BLOCKING_CONTEXT.with(|context| context.replace(inherited)));
-        operation()
+        let _restore = BlockingScope(BLOCKING_CONTEXT.with(|slot| slot.replace(inherited)));
+        tracing_context.run(operation)
     }
 }
 

@@ -4,6 +4,7 @@ use comrak::nodes::{AstNode, NodeValue};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Superscript,
+    Subscript,
     Underline,
 }
 
@@ -15,6 +16,8 @@ pub(crate) fn tag(node: &AstNode<'_>) -> Option<(Kind, bool)> {
     match html.as_str() {
         "<sup>" => Some((Kind::Superscript, true)),
         "</sup>" => Some((Kind::Superscript, false)),
+        "<sub>" => Some((Kind::Subscript, true)),
+        "</sub>" => Some((Kind::Subscript, false)),
         "<u>" => Some((Kind::Underline, true)),
         "</u>" => Some((Kind::Underline, false)),
         _ => None,
@@ -53,6 +56,7 @@ pub(super) fn decode_standard_inline_html<'a>(root: &'a AstNode<'a>, arena: &'a 
         for (opening, closing, kind) in pairs {
             let value = match kind {
                 Kind::Superscript => NodeValue::Superscript,
+                Kind::Subscript => NodeValue::Subscript,
                 Kind::Underline => NodeValue::Underline,
             };
             let wrapper = arena.alloc(AstNode::from(value));
@@ -88,7 +92,7 @@ fn original_tag_range(node: &AstNode<'_>, text: &str, lines: &[usize]) -> Option
 
 #[cfg(feature = "redaction")]
 pub(crate) fn standard_inline_html_ranges(text: &str) -> Option<Vec<std::ops::Range<usize>>> {
-    if !text.contains("<sup>") && !text.contains("<u>") {
+    if !text.contains("<sup>") && !text.contains("<sub>") && !text.contains("<u>") {
         return Some(Vec::new());
     }
     let arena = Arena::new();

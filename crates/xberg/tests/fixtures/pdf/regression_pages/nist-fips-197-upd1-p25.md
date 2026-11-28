@@ -18,9 +18,9 @@ The value of the left-most byte of Rcon[j] in polynomial form is $x^{j-1}$. Note
 
 XTIMES() to the byte represented by $x^{j-1}$ (see Eq. 4.5).
 
-Two transformations on words are called within KEYEXPANSION(): ROTWORD() and SUB-WORD(). Given an input word represented as a sequence [a~0~,a~1~,a~2~,a~3~] of four bytes,
+Two transformations on words are called within KEYEXPANSION(): ROTWORD() and SUB-WORD(). Given an input word represented as a sequence [a<sub>0</sub>,a<sub>1</sub>,a<sub>2</sub>,a<sub>3</sub>] of four bytes,
 
-ROTWORD([a~0~,a~1~,a~2~,a~3~]) = [a~1~,a~2~,a~3~,a~0~], (5.10) and SUBWORD([a~0~,...,a~3~]) = [SBOX(a~0~),SBOX(a~1~),SBOX(a~2~),SBOX(a~3~)]. (5.11) The expansion of the key proceeds according to the pseudocode in Alg. 2. The frst Nk words of the expanded key are the key itself. Every subsequent word w[i] is generated recursively from the preceding word, w[i−1], and the word Nk positions earlier, w[i−Nk], as follows:
+ROTWORD([a<sub>0</sub>,a<sub>1</sub>,a<sub>2</sub>,a<sub>3</sub>]) = [a<sub>1</sub>,a<sub>2</sub>,a<sub>3</sub>,a<sub>0</sub>], (5.10) and SUBWORD([a<sub>0</sub>,...,a<sub>3</sub>]) = [SBOX(a<sub>0</sub>),SBOX(a<sub>1</sub>),SBOX(a<sub>2</sub>),SBOX(a<sub>3</sub>)]. (5.11) The expansion of the key proceeds according to the pseudocode in Alg. 2. The frst Nk words of the expanded key are the key itself. Every subsequent word w[i] is generated recursively from the preceding word, w[i−1], and the word Nk positions earlier, w[i−Nk], as follows:
 
 - If i is a multiple of Nk, then w[i] = w[i − Nk] ⊕ SUBWORD(ROTWORD(w[i − 1])) ⊕ Rcon[i/Nk].
 - For AES-256, if i+4 is a multiple of 8, then w[i] = w[i−Nk]⊕ SUBWORD(w[i−1]).

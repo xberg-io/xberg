@@ -62,7 +62,7 @@ $$
 2a[8\sin(\frac{\omega}{2})-4\sin(\omega)]+\frac{2b}{5}[12\sin(\omega)-8\sin(\frac{3\omega}{2})]+\frac{2c}{35}[20\sin(\omega)-8\sin(\frac{5\omega}{2})]_{.}
 $$
 
-(4.1) ω<sup>′′′</sup> ~TDCCS~ =
+(4.1) ω<sup>′′′</sup> <sub>TDCCS</sub> =
 
 $$
 1+2\alpha\cos(\omega)+2\beta\cos(2\omega)

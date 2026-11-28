@@ -95,7 +95,7 @@ kx\rightarrow x_{F_{i}}k_{\infty}^{*}
 $$
 
 $$
-1/^{p}\kappa_{i}^{*}
+1/\sqrt{\kappa_{i}^{*}}
 $$
 
 **0 10**
