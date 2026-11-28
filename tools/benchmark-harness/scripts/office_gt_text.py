@@ -8,7 +8,6 @@ LaTeX and Word 97-2003 readers live in the office_gt_text_* modules.
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
 import json
 import re
@@ -16,6 +15,7 @@ from typing import IO, TYPE_CHECKING, Any
 
 from office_gt_blocks import SECTION_HEADING_LEVEL, Block, collapse, inline_math, paragraph_blocks, trim_grid
 from office_gt_markup import html_blocks
+from office_gt_numfmt import format_value
 from office_gt_text_common import decode_text, read_bytes
 from office_gt_text_doc import doc_blocks
 from office_gt_text_latex import latex_blocks
@@ -64,43 +64,23 @@ def tsv_blocks(source: str | Path | IO[bytes]) -> list[Block]:
 # ---------------------------------------------------------------------------------------------
 
 
-def _number(value: float) -> str:
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
-        return str(int(value))
-    return format(value, ".15g")
-
-
-def display_value(value: Any, cell_type: int, fmt_str: str, datemode: int) -> str:
-    """A cell value as displayed: General numbers without a trailing `.0`, percent formats scaled by 100,
-    date cells as ISO dates (with the time when it is not midnight), booleans as TRUE/FALSE and error
-    cells as their Excel error text.
-    """
+def display_value(value: Any, cell_type: int, fmt_str: str, datemode: int, builtin_id: int | None = None) -> str:
+    """A cell value as Excel displays it under its number format; booleans TRUE/FALSE, errors as their text."""
     import xlrd
 
     if cell_type in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
         return ""
-    if cell_type == xlrd.XL_CELL_TEXT:
-        return collapse(value)
     if cell_type == xlrd.XL_CELL_BOOLEAN:
         return "TRUE" if value else "FALSE"
     if cell_type == xlrd.XL_CELL_ERROR:
         return xlrd.error_text_from_code.get(value, "#ERR")
-    if cell_type == xlrd.XL_CELL_DATE:
-        try:
-            stamp = xlrd.xldate_as_datetime(value, datemode)
-        except (ValueError, OverflowError, xlrd.xldate.XLDateError):
-            return _number(value)
-        if value < 1:
-            return stamp.time().isoformat()
-        return stamp.date().isoformat() if stamp.time() == dt.time() else stamp.isoformat(sep=" ")
-    if "%" in re.sub(r'"[^"]*"', "", fmt_str or ""):
-        return _number(value * 100) + "%"
-    return _number(value)
+    return collapse(format_value(value, fmt_str or "General", date1904=datemode == 1, builtin_id=builtin_id))
 
 
 def _xls_cell(book: Any, cell: Any) -> str:
     fmt = book.format_map.get(book.xf_list[cell.xf_index].format_key) if cell.xf_index is not None else None
-    return display_value(cell.value, cell.ctype, fmt.format_str if fmt else "", book.datemode)
+    key = book.xf_list[cell.xf_index].format_key if cell.xf_index is not None else None
+    return display_value(cell.value, cell.ctype, fmt.format_str if fmt else "", book.datemode, key)
 
 
 def xls_blocks(source: str | Path | IO[bytes]) -> list[Block]:

@@ -147,9 +147,9 @@ make install</programlisting>
         self.assert_renders(
             xml.jats_blocks(io.BytesIO(source)),
             "# Caffeine\n\n## Abstract\n\nShort abstract.\n\n## 1 Intro\n\nText $x^2$ here.\n\n1. One\n2. Two\n\n"
-            "$$E=m$$\n\n### Data\n\nTable 1 Results\n\n| A | B |\n| --- | --- |\n| wide |  |\n\n## References\n\n"
+            "$$E = m$$\n\n### Data\n\nTable 1 Results\n\n| A | B |\n| --- | --- |\n| wide |  |\n\n## References\n\n"
             "1. Doe J 2001\n\nA note.\n",
-            "Caffeine\nAbstract\nShort abstract.\n1 Intro\nText x^2 here.\n1. One\n2. Two\nE=m\nData\nTable 1 Results\n"
+            "Caffeine\nAbstract\nShort abstract.\n1 Intro\nText x^2 here.\n1. One\n2. Two\nE = m\nData\nTable 1 Results\n"
             "A B\nwide\nReferences\n1. Doe J 2001\nA note.\n",
         )
 
@@ -405,7 +405,7 @@ class XlsTests(unittest.TestCase):
             ((2.5, xlrd.XL_CELL_NUMBER, "General"), "2.5"),
             ((0.25, xlrd.XL_CELL_NUMBER, "0%"), "25%"),
             ((45000.0, xlrd.XL_CELL_DATE, "yyyy-mm-dd"), "2023-03-15"),
-            ((45000.5, xlrd.XL_CELL_DATE, "yyyy-mm-dd hh:mm"), "2023-03-15 12:00:00"),
+            ((45000.5, xlrd.XL_CELL_DATE, "yyyy-mm-dd hh:mm"), "2023-03-15 12:00"),
             ((1, xlrd.XL_CELL_BOOLEAN, "General"), "TRUE"),
             ((7, xlrd.XL_CELL_ERROR, "General"), "#DIV/0!"),
             (("  a  b ", xlrd.XL_CELL_TEXT, "@"), "a b"),

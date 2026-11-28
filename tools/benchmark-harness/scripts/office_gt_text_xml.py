@@ -10,6 +10,7 @@ import re
 from typing import IO, TYPE_CHECKING, ClassVar
 
 from office_gt_blocks import Block, alpha, collapse, inline_math, paragraph_blocks, roman
+from office_gt_math import from_etree, mathml_to_latex
 from office_gt_text_common import fold_item, local, parse_xml, span_grid
 
 if TYPE_CHECKING:
@@ -398,8 +399,8 @@ def docbook_blocks(source: str | Path | IO[bytes]) -> list[Block]:
 
 
 def jats_formula(node: Element) -> tuple[str, str]:
-    """(latex, plain) of a `disp-formula` or `inline-formula`: its `tex-math` when present, else the text
-    of its MathML (or plain content) for both.
+    """(latex, plain) of a `disp-formula` or `inline-formula`: its `tex-math` when present, else its
+    MathML converted to LaTeX, else its plain content for both.
     """
     tex = next((element for element in node.iter() if local(element.tag) == "tex-math"), None)
     plain = collapse(
@@ -410,6 +411,9 @@ def jats_formula(node: Element) -> tuple[str, str]:
     alternatives = _child(node, "alternatives")
     if not plain and alternatives is not None:
         plain = collapse(" ".join("".join(c.itertext()) for c in alternatives if local(c.tag) != "tex-math"))
+    math = next((element for element in node.iter() if local(element.tag) == "math"), None)
+    if tex is None and math is not None:
+        return mathml_to_latex(from_etree(math))
     if tex is not None:
         latex = re.sub(r"^\s*\\\[|\\\]\s*$|^\s*\$+|\$+\s*$", "", "".join(tex.itertext()))
         return collapse(latex), plain or collapse(latex)
