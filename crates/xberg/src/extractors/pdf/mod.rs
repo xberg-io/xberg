@@ -761,12 +761,86 @@ const MIN_STRUCTURED_NATIVE_TOKEN_COVERAGE: f64 = 0.70;
 /// alphanumeric character (bullet and dash glyphs) are dropped: a structured list
 /// renders them as markers, so they can never be matched against the native text.
 fn normalized_pdf_tokens(text: &str) -> impl Iterator<Item = String> + '_ {
+    pdf_token_keys(text).map(PdfToken::into_lowercase)
+}
+
+/// [`normalized_pdf_tokens`] as keys that borrow `text`, for counting tokens without a
+/// `String` per word.
+fn pdf_token_keys(text: &str) -> impl Iterator<Item = PdfToken<'_>> + '_ {
     text.split_whitespace()
-        .map(|word| {
-            word.trim_matches(|character: char| character.is_ascii_punctuation())
-                .to_lowercase()
-        })
-        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| PdfToken::new(word.trim_matches(|character: char| character.is_ascii_punctuation())))
+        .filter(|token| token.stored().chars().any(char::is_alphanumeric))
+}
+
+/// Bytes a [`PdfToken`] hash is fed at a time; any fixed size gives equal tokens equal hashes.
+const PDF_TOKEN_HASH_CHUNK: usize = 32;
+
+/// A word whose identity is its `str::to_lowercase` form, built only when lowercasing changes a
+/// non-ASCII character.
+enum PdfToken<'a> {
+    /// A word whose lowercase form is its bytes with ASCII letters lowercased: an ASCII word,
+    /// or one every character of which lowercases to itself.
+    Raw(&'a str),
+    /// The `str::to_lowercase` of any other word.
+    Lowered(String),
+}
+
+impl<'a> PdfToken<'a> {
+    fn new(word: &'a str) -> Self {
+        let lowercases_to_itself = |character: char| {
+            let mut lowered = character.to_lowercase();
+            lowered.next() == Some(character) && lowered.next().is_none()
+        };
+        if word.is_ascii() || word.chars().all(lowercases_to_itself) {
+            Self::Raw(word)
+        } else {
+            Self::Lowered(word.to_lowercase())
+        }
+    }
+
+    /// The text held; ASCII case aside, the lowercase form.
+    fn stored(&self) -> &str {
+        match self {
+            Self::Raw(word) => word,
+            Self::Lowered(word) => word,
+        }
+    }
+
+    fn lowercase_bytes(&self) -> impl Iterator<Item = u8> + '_ {
+        self.stored().bytes().map(|byte| byte.to_ascii_lowercase())
+    }
+
+    fn into_lowercase(self) -> String {
+        match self {
+            Self::Raw(word) => word.to_ascii_lowercase(),
+            Self::Lowered(word) => word,
+        }
+    }
+}
+
+impl PartialEq for PdfToken<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.stored().len() == other.stored().len() && self.lowercase_bytes().eq(other.lowercase_bytes())
+    }
+}
+
+impl Eq for PdfToken<'_> {}
+
+impl std::hash::Hash for PdfToken<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let mut chunk = [0u8; PDF_TOKEN_HASH_CHUNK];
+        let mut filled = 0;
+        for byte in self.lowercase_bytes() {
+            chunk[filled] = byte;
+            filled += 1;
+            if filled == chunk.len() {
+                state.write(&chunk);
+                filled = 0;
+            }
+        }
+        state.write(&chunk[..filled]);
+        state.write_u8(0xff);
+    }
 }
 
 /// `text` without its `$..$` and `$$..$$` math. The native text and the structured elements each
@@ -797,23 +871,24 @@ fn without_math_spans(text: &str) -> String {
 }
 
 fn structured_native_token_coverage(document: &InternalDocument, native_text: &str) -> Option<f64> {
-    let native_tokens = normalized_pdf_tokens(&without_math_spans(native_text)).collect::<Vec<_>>();
+    let native_text = without_math_spans(native_text);
+    let native_tokens = pdf_token_keys(&native_text).collect::<Vec<_>>();
     if native_tokens.len() < MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE {
         return None;
     }
     let native_token_count = native_tokens.len();
 
-    let mut represented = ahash::AHashMap::<String, usize>::new();
+    let mut represented = ahash::AHashMap::<PdfToken<'_>, usize>::new();
     for token in document
         .elements
         .iter()
-        .flat_map(|element| normalized_pdf_tokens(&element.text))
+        .flat_map(|element| pdf_token_keys(&element.text))
         .chain(
             document
                 .tables
                 .iter()
                 .flat_map(|table| table.cells.iter().flatten())
-                .flat_map(|cell| normalized_pdf_tokens(cell)),
+                .flat_map(|cell| pdf_token_keys(cell)),
         )
     {
         *represented.entry(token).or_default() += 1;

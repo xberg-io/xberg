@@ -736,6 +736,38 @@ fn should_count_words_after_an_unpaired_dollar() {
     assert_eq!(without_math_spans("a $x^{2}$ b $$y$$ c"), "a   b   c");
 }
 
+/// A borrowed token key is equal to, and hashes like, the `str::to_lowercase` of its word,
+/// including where lowercasing is not per-character ASCII: final sigma, dotted capital I and the
+/// Kelvin sign.
+#[test]
+fn pdf_token_keys_match_the_lowercased_tokens() {
+    use std::hash::BuildHasher;
+
+    let text = "Coverage COVERAGE coverage ΟΔΟΣ οδος İstanbul \u{212A}elvin Été été naïve — (Title), 42";
+    let keys = pdf_token_keys(text).collect::<Vec<_>>();
+    let lowered = normalized_pdf_tokens(text).collect::<Vec<_>>();
+    let expected = text
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|character: char| character.is_ascii_punctuation())
+                .to_lowercase()
+        })
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .collect::<Vec<_>>();
+
+    assert_eq!(lowered, expected);
+    assert_eq!(keys.len(), expected.len());
+    let hasher = ahash::RandomState::new();
+    for (key, word) in keys.iter().zip(&expected) {
+        let owned = PdfToken::Lowered(word.clone());
+        assert!(*key == owned, "{word}");
+        assert_eq!(hasher.hash_one(key), hasher.hash_one(&owned), "{word}");
+    }
+    assert!(keys[0] == keys[1] && keys[1] == keys[2]);
+    assert!(keys[3] == keys[4], "ΟΔΟΣ lowercases to the final-sigma spelling");
+    assert!(keys[0] != keys[3]);
+}
+
 #[test]
 fn should_count_table_cells_as_structured_native_text() {
     let native_text = coverage_native_text();
