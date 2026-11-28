@@ -67,10 +67,10 @@ impl<'doc> TextExtractor<'doc> {
     /// millipoint grid sent every scale below 0.0005 to zero, so two distinct
     /// small-scale placements of one Form shared a key and the second was
     /// dropped as a duplicate or replayed the first one's cached spans. The
-    /// significant digits are finer than the millipoint grid but do not refine
-    /// its boundaries: scales 0.0124996 and 0.0125004 keyed 12 and 13
-    /// millipoints and now share a key, a position difference under 0.001 pt
-    /// at form coordinates near 1000. A component below 1e-5 of the matrix
+    /// significant-digit cells do not nest inside millipoint cells, so values
+    /// straddling a half-millipoint boundary (0.0124996 / 0.0125004, which
+    /// keyed 12 and 13 millipoints) now share a key, a position difference
+    /// under 0.001 pt at form coordinates near 1000. A component below 1e-5 of the matrix
     /// magnitude is rotation noise and keys as zero, but only when it also
     /// rounds to zero millipoints, so a mixed-scale matrix such as
     /// `a = 1e4, d = 0.05` keeps its small component.
@@ -115,8 +115,11 @@ impl<'doc> TextExtractor<'doc> {
             mantissa /= 10;
             exponent += 1;
         }
-        // The tag keeps these keys apart from millipoint keys of larger components; a millipoint key
-        // only reaches 1 << 50 for components near 1e12, far beyond any real CTM. ~keep
+        // The tag keeps these keys apart from millipoint keys, which cannot collide with them:
+        // exponent + 64 lies in [19, 62] here, so a significant key lies in
+        // [2^50 + 19 * 2^20, 2^50 + 2^26), and f32 `value * 1000` near 2^50 is spaced 2^27 apart,
+        // so the only millipoint key in that span's reach is exactly 2^50, which no significant
+        // key equals. ~keep
         const SIGNIFICANT_TAG: i64 = 1 << 50;
         let key = SIGNIFICANT_TAG | (i64::from(exponent + 64) << 20) | mantissa;
         if value < 0.0 { -key } else { key }
