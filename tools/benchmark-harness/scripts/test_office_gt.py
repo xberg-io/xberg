@@ -47,6 +47,26 @@ class RenderTests(unittest.TestCase):
             "A # b\n- not a list\n1. not ordered\nx\n1. y\n2. z\nw\na|b c\n1\nx = `1`\n",
         )
 
+    def test_should_render_labels_nested_blocks_and_math(self):
+        x2 = blocks_mod.inline_math("x^{2}", "x 2")
+        blocks = [
+            ("item", 0, True, "Intro", "(c)", 3),
+            ("sub", 0, ("table", [["a", x2]])),
+            ("item", 0, True, "Next", "(d)", 4),
+            *blocks_mod.paragraph_blocks(f"  {blocks_mod.inline_math('a|b', 'a b')} "),
+            ("para", f"Area {x2} m"),
+        ]
+
+        self.assertEqual(
+            blocks_mod.render_markdown(blocks),
+            "3. Intro\n\n   | a | $x^{2}$ |\n   | --- | --- |\n\n4. Next\n\n$$a|b$$\n\nArea $x^{2}$ m\n",
+        )
+        self.assertEqual(blocks_mod.render_text(blocks), "(c) Intro\na x 2\n(d) Next\na b\nArea x 2 m\n")
+        self.assertEqual(
+            blocks_mod.render_markdown([("table", [[blocks_mod.inline_math("|x|", "x")]])]),
+            "| $\\vert x\\vert$ |\n| --- |\n",
+        )
+
     def test_should_render_nothing_for_no_blocks(self):
         self.assertEqual(blocks_mod.render_markdown([]), "")
         self.assertEqual(blocks_mod.render_text([]), "")
