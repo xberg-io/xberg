@@ -60,8 +60,10 @@ use unicode_normalization::UnicodeNormalization;
 // here (rather than in `lib.rs`) via `#[path]` so the crate root stays untouched. The path is
 // relative to this file's directory (`src/quality/`), hence `../`. ~keep
 pub mod geometry;
+pub mod html_tables;
 #[path = "../structural_sidecar.rs"]
 pub mod structural_sidecar;
+pub mod teds;
 
 /// Regex to strip markdown image syntax `![alt](url)` → `alt`
 static MD_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\([^)]*\)").expect("invalid regex"));
