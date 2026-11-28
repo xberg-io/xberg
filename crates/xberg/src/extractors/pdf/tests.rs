@@ -743,7 +743,10 @@ fn should_count_words_after_an_unpaired_dollar() {
 fn pdf_token_keys_match_the_lowercased_tokens() {
     use std::hash::BuildHasher;
 
-    let text = "Coverage COVERAGE coverage ΟΔΟΣ οδος İstanbul \u{212A}elvin Été été naïve — (Title), 42";
+    let text = "Coverage COVERAGE coverage ΟΔΟΣ οδος İstanbul \u{212A}elvin Été été naïve — (Title), 42 \
+                SupercalifragilisticExpialidociousAndMore supercalifragilisticexpialidociousandmore \
+                supercalifragilisticexpialidociousandmost \
+                ÜBERSCHALLGESCHWINDIGKEITSFLUGZEUGINGENIEUR überschallgeschwindigkeitsflugzeugingenieur";
     let keys = pdf_token_keys(text).collect::<Vec<_>>();
     let lowered = normalized_pdf_tokens(text).collect::<Vec<_>>();
     let expected = text
@@ -766,6 +769,35 @@ fn pdf_token_keys_match_the_lowercased_tokens() {
     assert!(keys[0] == keys[1] && keys[1] == keys[2]);
     assert!(keys[3] == keys[4], "ΟΔΟΣ lowercases to the final-sigma spelling");
     assert!(keys[0] != keys[3]);
+
+    // ~keep Words past PDF_TOKEN_HASH_CHUNK bytes hash over more than one chunk.
+    for long in &keys[12..] {
+        assert!(long.stored().len() > PDF_TOKEN_HASH_CHUNK, "{}", long.stored());
+    }
+    assert!(matches!(keys[15], PdfToken::Lowered(_)) && matches!(keys[16], PdfToken::Raw(_)));
+    for (left, right) in [(12, 13), (15, 16)] {
+        assert!(keys[left] == keys[right], "{}", keys[left].stored());
+        assert_eq!(hasher.hash_one(&keys[left]), hasher.hash_one(&keys[right]));
+    }
+    assert!(
+        keys[13] != keys[14],
+        "a difference past the first chunk keeps tokens apart"
+    );
+}
+
+/// Two occurrences of a native token are backed by one represented occurrence only once.
+#[test]
+fn structure_coverage_consumes_one_represented_occurrence_per_native_token() {
+    let words = words_text(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE);
+    let native_text = format!("{words} word0");
+    let mut structured = InternalDocument::new("pdf");
+    structured.push_element(InternalElement::text(ElementKind::Paragraph, words, 0));
+
+    let native_token_count = MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE + 1;
+    assert_eq!(
+        structured_native_token_coverage(&structured, &native_text),
+        Some(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE as f64 / native_token_count as f64)
+    );
 }
 
 #[test]
