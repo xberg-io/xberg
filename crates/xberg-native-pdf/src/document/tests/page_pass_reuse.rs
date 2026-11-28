@@ -572,3 +572,127 @@ fn a_recent_preserved_entry_returns_the_witnesses_it_captured() {
     assert_eq!((stats.interpretations, stats.recent_hits), (1, 1));
     assert_eq!(first, second);
 }
+
+/// What reads left on the document: each page's ActualText entry and flattened script baselines,
+/// and the warnings and recoveries since the reads began.
+#[derive(Debug, PartialEq)]
+struct ReadEffects {
+    actual_text: Vec<Option<HashSet<u32>>>,
+    baselines: Vec<Vec<(f32, f32, f32, f32)>>,
+    warnings: String,
+    recoveries: crate::extractors::recovery_tally::RecoverySnapshot,
+}
+
+/// Run `reads` with the warning sink drained, and collect the effects on `pages`.
+fn effects_of(doc: &PdfDocument, pages: std::ops::Range<usize>, reads: impl FnOnce(&PdfDocument)) -> ReadEffects {
+    drop(doc.take_structured_warnings());
+    let start = doc.recovery_counts().snapshot();
+    reads(doc);
+    ReadEffects {
+        actual_text: pages
+            .clone()
+            .map(|page| doc.mc_actualtext_mcids.lock().unwrap().get(&page).cloned())
+            .collect(),
+        baselines: pages.map(|page| doc.flattened_script_baselines(page)).collect(),
+        warnings: format!("{:?}", doc.take_structured_warnings()),
+        recoveries: doc.recovery_counts().snapshot().since(&start),
+    }
+}
+
+/// Between a page's read and its replay, read the page again with a layer filter, which interprets
+/// it outside the page-pass caches and records its own effects, then overwrite the page's
+/// ActualText entry and script baselines, so only a replay that records them puts them back.
+fn interleave_a_filtered_read(doc: &PdfDocument, page: usize) {
+    drop(
+        doc.extract_spans_filtered_with_reading_order(
+            page,
+            ReadingOrder::ColumnAware,
+            HashSet::from(["Hidden".to_string()]),
+            HashSet::new(),
+        )
+        .unwrap(),
+    );
+    doc.mc_actualtext_mcids
+        .lock()
+        .unwrap()
+        .insert(page, HashSet::from([99]));
+    doc.script_baselines
+        .lock()
+        .unwrap()
+        .insert(page, vec![(1.0, 2.0, 3.0, 4.0)]);
+}
+
+/// A recent hit after a filtered read of the same page leaves the ActualText entry, the script
+/// baselines, the warnings and the recoveries a fresh interpretation of the page leaves.
+#[test]
+fn a_recent_hit_after_an_interleaved_read_leaves_a_fresh_reads_effects() {
+    let actual_text_page: fn(&ReadEffects) -> bool = |effects| effects.actual_text == [Some(HashSet::from([5]))];
+    let script_page: fn(&ReadEffects) -> bool = |effects| !effects.baselines[0].is_empty();
+    let recovering_page: fn(&ReadEffects) -> bool =
+        |effects| effects.recoveries.missing_font_decodes > 0 && effects.warnings.contains("Type3Font");
+    let cases = [
+        (option_set_pdf(), 3, actual_text_page),
+        (option_set_pdf(), 1, script_page),
+        (warning_pdf(), 0, recovering_page),
+    ];
+    for (pdf, page, fixture_has_the_effect) in cases {
+        let fresh = PdfDocument::from_bytes(pdf.clone()).unwrap();
+        let fresh_effects = effects_of(&fresh, page..page + 1, |doc| drop(doc.extract_spans_raw(page).unwrap()));
+        assert!(fixture_has_the_effect(&fresh_effects), "page {page}: {fresh_effects:?}");
+
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        doc.begin_page_passes();
+        *doc.raw_page_spans_cache.lock().unwrap() =
+            Some(super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES));
+        drop(doc.extract_spans_raw(page).unwrap());
+        interleave_a_filtered_read(&doc, page);
+        let replayed = effects_of(&doc, page..page + 1, |doc| drop(doc.extract_spans_raw(page).unwrap()));
+        let stats = doc.page_pass_stats();
+        assert_eq!((stats.recent_hits, stats.hits), (1, 0), "page {page}");
+        assert_eq!(replayed, fresh_effects, "page {page}");
+    }
+}
+
+/// A sweep that replays digests after filtered reads of every page leaves each page's ActualText
+/// entry and script baselines, the warnings and the recoveries a sweep that interprets every page
+/// leaves.
+#[test]
+fn a_digest_replay_after_interleaved_reads_leaves_a_fresh_reads_effects() {
+    let option_set: fn(&ReadEffects) -> bool =
+        |effects| effects.actual_text[3] == Some(HashSet::from([5])) && !effects.baselines[1].is_empty();
+    let recovering: fn(&ReadEffects) -> bool =
+        |effects| effects.recoveries.missing_font_decodes > 0 && effects.warnings.contains("Type3Font");
+    for (pdf, pages, fixture_has_the_effects) in [
+        (option_set_pdf(), 5, option_set),
+        (warning_report_pdf(4), 4, recovering),
+    ] {
+        let sweep = |caches: super::super::page_pass_cache::PagePassCaches| {
+            let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
+            doc.begin_page_passes();
+            *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+            for page in 0..pages {
+                drop(doc.extract_spans_raw(page).unwrap());
+            }
+            for page in 0..pages {
+                interleave_a_filtered_read(&doc, page);
+            }
+            let before = doc.page_pass_stats().interpretations;
+            let effects = effects_of(&doc, 0..pages, |doc| {
+                drop(doc.ensure_running_artifact_signatures().unwrap())
+            });
+            let stats = doc.page_pass_stats();
+            (stats.interpretations - before, stats.digest_replays, effects)
+        };
+        let (replay_runs, replays, replayed) =
+            sweep(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
+        let (read_runs, _, read) = sweep(
+            super::super::page_pass_cache::PagePassCaches::new(0, 0)
+                .without_recent()
+                .without_digests(),
+        );
+        assert_eq!((replay_runs, replays), (0, pages as u64), "every page is replayed");
+        assert_eq!(read_runs, pages as u64, "every page is interpreted");
+        assert!(fixture_has_the_effects(&read), "{read:?}");
+        assert_eq!(replayed, read);
+    }
+}
