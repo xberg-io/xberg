@@ -591,12 +591,17 @@ fn materialize_once(
             materialize()
         }
     };
-    // ~keep Callers clone the entry under the map lock, so with the map locked a count of two
-    // (the map's and ours) means no other caller holds or waits for this lock.
+    // ~keep Every caller clones and drops its handle with the map locked, so under the lock a
+    // count of one (the map's) means no caller holds or waits for this lock any more.
     let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-    if in_flight
+    let ours = in_flight
         .get(output_path)
-        .is_some_and(|entry| Arc::ptr_eq(entry, &flight) && Arc::strong_count(&flight) == 2)
+        .is_some_and(|entry| Arc::ptr_eq(entry, &flight));
+    drop(flight);
+    if ours
+        && in_flight
+            .get(output_path)
+            .is_some_and(|entry| Arc::strong_count(entry) == 1)
     {
         in_flight.remove(output_path);
     }
