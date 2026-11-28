@@ -39,7 +39,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  ORT_VERSION: "1.32.0"
+  # No ONNXRUNTIME_VERSION build-arg: each Dockerfile's default is pinned in the checksum
+  # manifest of the same checkout, so a retried older tag never meets a version its pins lack. ~keep
   MACOSX_DEPLOYMENT_TARGET: "15.0"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
@@ -320,7 +321,6 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform.docker }}
           build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
           load: true
@@ -362,7 +362,6 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform.docker }}
           build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
           labels: |
@@ -402,7 +401,6 @@ jobs:
           target: best
           platforms: ${{ matrix.platform.docker }}
           build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
           load: true
@@ -429,7 +427,6 @@ jobs:
           target: best
           platforms: ${{ matrix.platform.docker }}
           build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
           labels: |

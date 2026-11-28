@@ -1457,6 +1457,23 @@ def test_onnx_runtime_action_resolves_scripts_beside_itself() -> None:
         assert "Unsupported Linux arch-id: riscv64" in result.stderr, result.stderr
 
 
+def test_publish_docker_builds_each_dockerfile_with_its_own_onnx_runtime_pin() -> None:
+    text = DOCKER_WORKFLOW.read_text()
+    code = re.sub(r"(?m)^\s*#.*$", "", text)
+    assert "ONNXRUNTIME_VERSION" not in code and not re.search(r"(?m)^ +ORT_VERSION:", code)
+    root = WORKFLOW.parents[2]
+    action = (root / ORT_ACTION / "action.yml").read_text()
+    [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
+    dockerfiles = sorted(set(re.findall(r"dockerfile: (docker/Dockerfile[.\w-]+)", text)))
+    pinned = {
+        name: re.findall(r"(?m)^ARG ONNXRUNTIME_VERSION=(\S+)$", (root / name).read_text()) for name in dockerfiles
+    }
+    assert {name: pins for name, pins in pinned.items() if pins} == {
+        "docker/Dockerfile.core": [default],
+        "docker/Dockerfile.full": [default],
+    }, pinned
+
+
 def test_python_manylinux_verifies_onnx_runtime_before_extraction() -> None:
     with tempfile.TemporaryDirectory() as directory:
         _check_python_manylinux_onnx_runtime_verification(Path(directory))
