@@ -120,6 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replace `chrono` with `jiff` for timestamps in `xberg`, `xberg-native-pdf` and `xberg-pdfium-render`, and drop calamine's `dates` feature and rmcp's default `chrono` feature. `PdfPageAnnotationCommon::set_creation_date` and `set_modification_date` in `xberg-pdfium-render` now take `jiff::Timestamp`. `chrono` remains only through `nom-exif` and `hf-hub` (RUSTSEC-2026-0543).
 - Upgrade `crawlberg` to 1.13.6, `liter-llm` to 2.7.7, `html-to-markdown-rs` to 3.23.5, `sceptre` to 0.10.5, `tree-sitter-language-pack` to 1.28.0, `tract-onnx` to 0.23.11 and `rmcp` to 3.12.
 - **pdf:** native PDF page passes share more of their work without changing output. The page-pass cache shares its entries instead of copying them and holds an exact-capacity copy of each fresh read, pages read only for their spans no longer build per-character lists, the structure tree is parsed and traversed once per document, and memoized reading orders are fingerprinted and served outside the memo lock.
+- **ocr:** an OCR pipeline made only of built-in Tesseract stages renders no more pages ahead than recognition sessions can read, so rasters waiting for a session no longer stay resident; pipelines with any other backend keep their batch width. An extraction stopped by its time limit can stop on an earlier page boundary than before.
 
 ### Removed
 
