@@ -120,6 +120,12 @@ impl PagePassCaches {
     pub(super) fn stats(&self) -> &Arc<PagePassStats> {
         &self.stats
     }
+
+    /// Log how the reads of the passes were served and what the recent pages and digests held.
+    pub(super) fn log_summary(&self, pages: Option<usize>) {
+        self.stats
+            .log_summary(pages, self.recent.len(), self.recent.used_bytes(), self.digest_bytes);
+    }
 }
 
 impl std::ops::Deref for PagePassCaches {

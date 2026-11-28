@@ -383,7 +383,7 @@ impl PdfDocument {
                 budget_bytes = caches.budget_bytes(),
                 "page pass cache released"
             );
-            caches.stats().log_summary(self.page_count().ok());
+            caches.log_summary(self.page_count().ok());
         }
         self.paired_geometry_pages.store(0, Ordering::Relaxed);
         self.script_baselines.lock_or_recover().clear();

@@ -75,6 +75,37 @@ fn releasing_the_page_passes_logs_one_summary() {
     assert_eq!(fields.get("hits").map(String::as_str), Some("1"));
 }
 
+/// The summary reports the recent pages and the digests the passes still held when they ended.
+#[test]
+fn the_page_pass_summary_reports_the_recent_pages_and_digests() {
+    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(4, RECENT_TEST_BYTES));
+    drop(doc.extract_spans_raw(0).unwrap());
+    drop(doc.extract_spans_raw(1).unwrap());
+    let ((), events) = super::common::capture_events(|| doc.release_page_caches());
+    let summary = events
+        .iter()
+        .find(|event| {
+            event
+                .fields
+                .get("message")
+                .is_some_and(|m| m.contains("page passes finished"))
+        })
+        .unwrap_or_else(|| panic!("{events:?}"));
+    let count = |field: &str| -> usize {
+        summary
+            .fields
+            .get(field)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("{field}: {summary:?}"))
+    };
+    assert_eq!(count("recent_entries"), 2);
+    assert!(count("recent_bytes") > 0);
+    assert!(count("digest_bytes") > 0);
+}
+
 /// Recent-cache bytes for tests whose main budget is 0.
 const RECENT_TEST_BYTES: usize = 8 * 1024 * 1024;
 

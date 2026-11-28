@@ -73,7 +73,13 @@ impl PagePassStats {
         }
     }
 
-    pub(super) fn log_summary(&self, pages: Option<usize>) {
+    pub(super) fn log_summary(
+        &self,
+        pages: Option<usize>,
+        recent_entries: usize,
+        recent_bytes: usize,
+        digest_bytes: usize,
+    ) {
         let stats = self.snapshot();
         tracing::debug!(
             target: LOG_TARGET,
@@ -85,6 +91,9 @@ impl PagePassStats {
             uncached_reads = stats.uncached_reads,
             recent_hits = stats.recent_hits,
             digest_replays = stats.digest_replays,
+            recent_entries,
+            recent_bytes,
+            digest_bytes,
             "page passes finished"
         );
     }

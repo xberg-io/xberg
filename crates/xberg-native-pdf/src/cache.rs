@@ -219,12 +219,10 @@ impl<K: Eq, V> RecentBudgetCache<K, V> {
         self.used_bytes = 0;
     }
 
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
-    #[cfg(test)]
     pub(crate) fn used_bytes(&self) -> usize {
         self.used_bytes
     }
