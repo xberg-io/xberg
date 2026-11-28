@@ -2409,7 +2409,11 @@ pub(super) fn pipeline_route_recognition_sessions(pipeline: &crate::core::config
 }
 
 /// Whether the pipeline has stages and `is_tesseract` accepts the backend of every one.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    any(test, all(feature = "ocr", not(target_arch = "wasm32")))
+))]
 pub(super) fn pipeline_stages_all_match(
     pipeline: &crate::core::config::OcrPipelineConfig,
     is_tesseract: impl Fn(&str) -> bool,
