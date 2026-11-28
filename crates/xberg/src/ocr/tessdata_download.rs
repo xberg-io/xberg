@@ -399,6 +399,10 @@ pub(crate) fn memo_only_run_missed() -> bool {
 /// replaced between the two is never remembered under the stamp of the one it replaced.
 /// A file longer than `limit` bytes has no digest.
 fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
+    // ~keep Taken before the read: a same-tick rewrite keeps the stamp, so only a read that began
+    // outside the racy window is known to have seen the bytes the stamp names.
+    #[cfg(unix)]
+    let read_at = std::time::SystemTime::now();
     let file = std::fs::File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > limit {
@@ -436,7 +440,7 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     }
     let digest = hex::encode(hasher.finalize());
     #[cfg(unix)]
-    if state.settled_at(std::time::SystemTime::now()) {
+    if state.settled_at(read_at) {
         DIGESTS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

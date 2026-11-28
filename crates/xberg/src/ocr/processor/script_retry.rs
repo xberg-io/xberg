@@ -350,6 +350,8 @@ fn read_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
 fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
     let path = directory.join(format!("{VERTICAL_JAPANESE_MODEL}.traineddata"));
     let failed = |error: crate::XbergError| engine_error(&format!("fingerprint model '{}'", path.display()), error);
+    #[cfg(unix)]
+    let read_at = std::time::SystemTime::now();
     let file = std::fs::File::open(&path).map_err(|error| {
         failed(crate::XbergError::cache(format!(
             "Failed to open file for hashing: {error}"
@@ -370,11 +372,11 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
     let digest = crate::cache::blake3_hash_opened(&path, &file).map_err(failed)?;
     let revision = blake3::hash(digest.as_bytes());
     // ~keep A file that changed while it was read is not remembered under either stamp, nor one
-    // read so soon after it was written that a later write could keep the stamp.
+    // whose read began so soon after it was written that a later write could keep the stamp.
     #[cfg(unix)]
     if let Some(before) = before
         && vertical_memo::stamp(&file) == Some(before)
-        && before.settled_at(std::time::SystemTime::now())
+        && before.settled_at(read_at)
     {
         vertical_memo::insert(path, before, revision);
     }
