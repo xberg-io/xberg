@@ -170,28 +170,55 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 /// between its relations, so it is several assignments, not one equation. A compact
 /// relation's own sides are not counted, so a big operator's range (`∑ x∈S f(x) ≤ ∞`)
 /// still chains into the relation after it.
+///
+/// Every other token counts, including a two-letter word (`x = ab y = cd`) that the
+/// inline tokenizer reads as prose: [`relations_join_operands`] already accepts it as an
+/// operand of a standalone line. An operator written against its operand (`a = b +c = d`)
+/// still joins the relations.
 pub(super) fn relations_side_by_side(text: &str) -> bool {
-    tokenize(text).split(Option::is_none).any(|run| {
+    text.lines().any(|line| {
         let mut after_relation = false;
         let mut operands = 0usize;
         let mut operator = false;
-        for token in run.iter().flatten() {
-            if token.relation {
+        for raw in line.split_whitespace() {
+            let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if body.contains(is_math_relation) {
                 if after_relation && !operator && operands >= 2 {
                     return true;
                 }
                 after_relation = true;
                 operands = 0;
                 operator = false;
-            } else if token.role == Role::Operator {
+            } else if !body.chars().any(|ch| ch.is_alphanumeric() || is_operand_symbol(ch))
+                || body.starts_with(is_binary_operator)
+                || body.ends_with(is_binary_operator)
+            {
                 operator = true;
             } else {
                 operands += 1;
             }
-            operator |= token.separator;
+            operator |= raw[body.len()..].contains([',', ';']);
         }
         false
     })
+}
+
+/// Arithmetic operators that join the operands on either side of them.
+fn is_binary_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '+' | '-'
+            | '\u{2010}'
+            | '\u{2011}'
+            | '*'
+            | '/'
+            | '\u{2212}'
+            | '\u{00B1}'
+            | '\u{00D7}'
+            | '\u{00F7}'
+            | '\u{00B7}'
+            | '\u{22C5}'
+    )
 }
 
 /// Whether a bare number in the run has no relation, operator or operand beside it.
@@ -503,13 +530,34 @@ fn is_math_punctuation(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_math_annotations, relations_join_operands};
+    use super::{inline_math_annotations, relations_join_operands, relations_side_by_side};
 
     fn spans(text: &str) -> Vec<&str> {
         inline_math_annotations(text)
             .into_iter()
             .map(|(start, end)| &text[start as usize..end as usize])
             .collect()
+    }
+
+    #[test]
+    fn should_read_relations_without_a_joining_operator_as_side_by_side() {
+        for text in ["w0 = 2b7e1516 w1 = 28aed2a6", "x = ab y = cd", "L = 4 L = 200"] {
+            assert!(relations_side_by_side(text), "{text} sets its relations side by side");
+        }
+        for text in [
+            "a = b = c",
+            "x = 1, y = 2",
+            "a = b + c = d",
+            "a = b +c = d",
+            "a = b+ c = d",
+            "x = a \u{00B7} b = c",
+            "x = a\ny = b",
+        ] {
+            assert!(
+                !relations_side_by_side(text),
+                "{text} chains or separates its relations"
+            );
+        }
     }
 
     #[test]

@@ -4517,12 +4517,13 @@ mod tests {
         for text in [
             "w0 = 2b7e1516 w1 = 28aed2a6 w2 = abf71588 w3 = 09cf4f3c",
             "w3 = 809079e5 w4 = 62f8ead2 w5 = 522c6b7b",
+            "x = ab y = cd",
         ] {
             let mut paragraphs = vec![make_text_paragraph(12.0, text, false)];
             classify_formula_paragraphs(&mut paragraphs);
             assert!(!paragraphs[0].is_formula, "{text} is a row of values, not one equation");
         }
-        for text in ["a = b = c", "x = 1, y = 2", "a = b + c = d"] {
+        for text in ["a = b = c", "x = 1, y = 2", "a = b + c = d", "a = b +c = d"] {
             let mut paragraphs = vec![make_text_paragraph(12.0, text, false)];
             classify_formula_paragraphs(&mut paragraphs);
             assert!(paragraphs[0].is_formula, "{text} chains its relations");
