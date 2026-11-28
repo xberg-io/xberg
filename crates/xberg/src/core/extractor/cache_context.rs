@@ -569,9 +569,8 @@ fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
         }
     }
     #[cfg(all(feature = "office", any(feature = "excel", feature = "excel-wasm")))]
-    if crate::extractors::excel::is_ooxml_zip_mime(&mime.to_ascii_lowercase()) {
-        return true;
-    }
+    return crate::extractors::excel::is_ooxml_zip_mime(&mime.to_ascii_lowercase());
+    #[cfg(not(all(feature = "office", any(feature = "excel", feature = "excel-wasm"))))]
     false
 }
 

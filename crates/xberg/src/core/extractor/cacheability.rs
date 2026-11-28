@@ -362,7 +362,7 @@ pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identi
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
     osd_revision_with(directory, crate::cache::blake3_hash_file)
 }
