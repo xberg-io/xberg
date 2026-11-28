@@ -830,6 +830,42 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn primary_pack_swapped_after_the_key_and_restored_before_ocr_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().to_str().unwrap().to_owned();
+        let english = root.path().join("eng.traineddata");
+        std::fs::write(&english, b"primary model A").unwrap();
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["eng"]));
+            assert!(cacheability::can_publish_outer_result());
+            // ~keep A different length: two writes in one clock tick can share a modification time.
+            std::fs::write(&english, b"primary model B, read meanwhile").unwrap();
+            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            std::fs::write(&english, b"primary model A").unwrap();
+            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["eng"]));
+            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "unchanged packs still publish"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn han_retry_model_rollback_between_key_and_ocr_cannot_publish() {
         use crate::core::extractor::cacheability;
         use script_retry::HanRetryModels;

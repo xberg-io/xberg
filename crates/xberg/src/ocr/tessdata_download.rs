@@ -222,7 +222,9 @@ impl<'a> PinTables<'a> {
     ///
     /// For the directories xberg vouches for: a wrong file there would otherwise keep being
     /// served as the pinned pack. A directory that cannot be written (permissions, a read-only
-    /// file system) keeps the file, with a warning, and reports [`SetAside::Blocked`].
+    /// file system) keeps the file, with a warning, and reports [`SetAside::Blocked`]. Any other
+    /// failure is returned, including a denied move in a directory that can be written and, on
+    /// Windows, a sharing violation from a process holding the pack open: both fail closed.
     pub(crate) fn set_aside_unverified(
         &self,
         lang: &str,
@@ -323,7 +325,7 @@ fn directory_is_writable(directory: &Path) -> bool {
 
 fn rename_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
-    if from.parent().is_some_and(read_only_for_tests::contains) {
+    if from.parent().is_some_and(read_only_for_tests::denies_rename) {
         return Err(std::io::Error::from(ErrorKind::PermissionDenied));
     }
     std::fs::rename(from, to)
@@ -888,11 +890,30 @@ pub(crate) mod read_only_for_tests {
             .insert(directory.to_path_buf());
     }
 
+    static RENAME_ONLY: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+    /// Make every later move aside in `directory` fail with permission denied while the
+    /// directory stays writable, as with a sticky directory or a file owned by someone else.
+    pub(crate) fn insert_rename_only(directory: &Path) {
+        RENAME_ONLY
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(directory.to_path_buf());
+    }
+
     pub(super) fn contains(directory: &Path) -> bool {
         READ_ONLY
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(directory)
+    }
+
+    pub(super) fn denies_rename(directory: &Path) -> bool {
+        contains(directory)
+            || RENAME_ONLY
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(directory)
     }
 }
 
@@ -1517,6 +1538,28 @@ mod tests {
             left,
             [pack],
             "the reserved set-aside name is removed when the move fails"
+        );
+    }
+
+    #[test]
+    fn a_denied_move_in_a_writable_directory_fails_closed() {
+        use super::{PinTables, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        let pack = directory.path().join("eng.traineddata");
+        std::fs::write(&pack, b"fast").unwrap();
+        super::read_only_for_tests::insert_rename_only(directory.path());
+
+        let outcome = pins.set_aside_unverified("eng", TessdataModel::Best, directory.path());
+        assert_eq!(outcome.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read(&pack).unwrap(), b"fast");
+        assert_eq!(
+            directory.path().read_dir().unwrap().count(),
+            1,
+            "no reserved name is left"
         );
     }
 

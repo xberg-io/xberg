@@ -562,8 +562,10 @@ fn log_resolved(
     tessdata_env: &TessdataEnv,
     pins: &PinTables<'_>,
 ) {
-    let explicit = override_path.and_then(Path::to_str) == Some(directory)
-        || tessdata_env.tessdata_prefix.as_deref() == Some(directory);
+    let canonical = canonical_tessdata_dir(directory);
+    let names_directory = |named: &str| canonical_tessdata_dir(named) == canonical;
+    let explicit = override_path.and_then(Path::to_str).is_some_and(names_directory)
+        || tessdata_env.tessdata_prefix.as_deref().is_some_and(names_directory);
     tracing::debug!(
         directory,
         model = %tessdata_env.model,
@@ -893,7 +895,8 @@ fn materialize_missing_languages(
                 .set_aside_unverified(lang, model, tessdata_path)
                 .map_err(|e| {
                     OcrError::TesseractInitializationFailed(format!(
-                        "'{}' is not the pinned {} language pack and could not be moved aside: {e}. Remove it",
+                        "'{}' is not the pinned {} language pack and could not be moved aside: {e}. Remove or replace it (check the file and directory owner), or \
+                         set ocr.tessdata_path to a directory of your own packs to use them as given",
                         traineddata_path.display(),
                         model.repository()
                     ))

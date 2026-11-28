@@ -51,7 +51,14 @@ impl CacheDependency {
                     .ocr
                     .as_ref()
                     .and_then(|ocr| ocr.pipeline.as_ref())
-                    .is_some_and(|pipeline| pipeline.stages.len() > MAX_MODEL_SELECTIONS)
+                    .is_some_and(|pipeline| {
+                        pipeline
+                            .stages
+                            .iter()
+                            .filter(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+                            .count()
+                            > MAX_MODEL_SELECTIONS
+                    })
             {
                 dependency.uncertifiable = true;
             }
@@ -397,6 +404,21 @@ fn hash_tessdata_selection(
     }
 }
 
+/// The key side of a request that names `directory`, for tests of the engine side.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> bool {
+    use crate::core::config::TessdataModel;
+    let selection = ModelSelection {
+        languages: languages.iter().map(|language| (*language).to_owned()).collect(),
+        directory: Some(directory.to_path_buf()),
+        tessdata_model: TessdataModel::Fast,
+        mixed_pdf_khmer: false,
+        vertical_japanese_retry: false,
+    };
+    let env = crate::ocr::processor::validation::TessdataEnv::from_process().for_model(TessdataModel::Fast);
+    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
+}
+
 /// [`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities) of
 /// `languages` in `directory`, also recorded as the identity this request's key saw, so the
 /// engine that later reads them can tell a pack swapped and restored in between.
@@ -407,7 +429,9 @@ fn hash_observed_packs(hash: &mut blake3::Hasher, directory: &std::path::Path, l
     let identified =
         crate::ocr::processor::validation::hash_pack_identities(&mut packs, directory, languages.iter().copied());
     let identity = packs.finalize();
-    if identified {
+    // ~keep A candidate that does not exist yet has nothing to swap, and recording every
+    // candidate of a cold multi-stage request would fill the observation bound.
+    if identified && directory.is_dir() {
         super::cacheability::observe_primary_packs(directory, languages, identity);
     }
     hash.update(identity.as_bytes());
@@ -485,21 +509,74 @@ struct ModelSelection {
     vertical_japanese_retry: bool,
 }
 
-/// Formats whose children are extracted with the same config, so a page image inside one is read
-/// with the request's Tesseract models even though the container itself is not an image or PDF.
+/// Whether the extractor for `mime` extracts its children with the request's config, so a page
+/// image or PDF inside one is read with the request's Tesseract models even though the input is
+/// neither. The MIME types are those the extractors register, aliases included. Office formats
+/// extract their embedded objects only while `max_archive_depth` allows another level.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn is_ocr_container_mime(mime: &str) -> bool {
-    [
-        "application/zip",
-        "application/x-tar",
-        "application/gzip",
-        "application/x-7z-compressed",
-        "message/rfc822",
-        "application/vnd.ms-outlook",
-        "application/vnd.ms-outlook-pst",
-    ]
-    .iter()
-    .any(|container| mime.eq_ignore_ascii_case(container))
+fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
+    #[allow(unused_imports)]
+    use crate::plugins::DocumentExtractor;
+
+    let handles = |types: &[&str]| types.iter().any(|supported| supported.eq_ignore_ascii_case(mime));
+    #[cfg(feature = "archives")]
+    {
+        use crate::extractors::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
+        if handles(ZipExtractor.supported_mime_types())
+            || handles(TarExtractor.supported_mime_types())
+            || handles(SevenZExtractor.supported_mime_types())
+            || handles(GzipExtractor.supported_mime_types())
+        {
+            return true;
+        }
+    }
+    #[cfg(feature = "email")]
+    {
+        use crate::extractors::{EmailExtractor, PstExtractor};
+        if handles(EmailExtractor.supported_mime_types()) || handles(PstExtractor.supported_mime_types()) {
+            return true;
+        }
+    }
+    if config.max_archive_depth > 0 {
+        #[cfg(feature = "office")]
+        {
+            use crate::extractors::{docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
+            if handles(DocxExtractor.supported_mime_types())
+                || handles(PptxExtractor.supported_mime_types())
+                || handles(PptExtractor.supported_mime_types())
+            {
+                return true;
+            }
+        }
+        #[cfg(any(feature = "excel", feature = "excel-wasm"))]
+        {
+            use crate::extractors::excel::ExcelExtractor;
+            if handles(ExcelExtractor.supported_mime_types()) {
+                return true;
+            }
+        }
+    }
+    let _ = (&handles, config);
+    false
+}
+
+/// Whether OCR may run for an input of `mime` (already stripped of parameters): an image, a PDF,
+/// an input of unknown type, one whose embedded images are read, or a container whose children
+/// are. Every model selector asks this, so none keys fewer inputs than another.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn may_run_ocr(config: &ExtractionConfig, mime: Option<&str>) -> bool {
+    let Some(mime) = mime.filter(|mime| !mime.is_empty()) else {
+        return true;
+    };
+    if mime.eq_ignore_ascii_case("text/plain") {
+        return false;
+    }
+    mime.split('/')
+        .next()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
+        || (cfg!(feature = "pdf") && mime.eq_ignore_ascii_case("application/pdf"))
+        || config.runs_ocr_on_embedded_images()
+        || extracts_children(config, mime)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -518,8 +595,7 @@ impl ModelSelection {
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
         });
         let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        let container = mime.is_some_and(is_ocr_container_mime);
-        if !(image || pdf || container || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
+        if !may_run_ocr(config, mime) {
             return None;
         }
         let default_ocr = config.ocr_or_default();
@@ -541,7 +617,8 @@ impl ModelSelection {
             return None;
         }
         let languages = ocr.effective_tesseract_language();
-        let mixed_pdf_khmer = (pdf || mime.is_none_or(str::is_empty))
+        let children = mime.is_some_and(|mime| extracts_children(config, mime));
+        let mixed_pdf_khmer = (pdf || children || mime.is_none_or(str::is_empty))
             && cfg!(feature = "pdf")
             && config.ocr.is_some()
             && if config.force_ocr {
@@ -570,7 +647,9 @@ impl ModelSelection {
     /// Empty when OCR cannot run for the request. Read from the config alone.
     ///
     /// The backend is not asked: other backends still read with Tesseract for orientation and
-    /// recovery probes, and a selection whose models are never used only costs a few `stat` calls.
+    /// recovery probes. A selection whose models are never used costs a `stat` per file on Unix;
+    /// off Unix every pack is read in full per request (no digest memo), as a container's
+    /// children make a selection for inputs that may hold no scan at all.
     fn for_tessdata(config: &ExtractionConfig, mime: Option<&str>) -> Vec<Self> {
         if !config.use_cache || config.effective_disable_ocr() {
             return Vec::new();
@@ -579,14 +658,7 @@ impl ModelSelection {
         if mime.is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain")) {
             return Vec::new();
         }
-        let image = mime.is_some_and(|mime| {
-            mime.split('/')
-                .next()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        });
-        let pdf = cfg!(feature = "pdf") && mime.is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        let container = mime.is_some_and(is_ocr_container_mime);
-        if !(image || pdf || container || mime.is_none_or(str::is_empty) || config.runs_ocr_on_embedded_images()) {
+        if !may_run_ocr(config, mime) {
             return Vec::new();
         }
         let default_ocr = config.ocr_or_default();
@@ -603,10 +675,13 @@ impl ModelSelection {
         let mut selections = vec![selection(ocr.effective_tesseract_language(), ocr.tessdata_path.clone())];
         #[cfg(feature = "pdf")]
         if let Some(pipeline) = &ocr.pipeline {
-            for stage in pipeline.stages.iter().take(MAX_MODEL_SELECTIONS) {
+            for stage in &pipeline.stages {
                 let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
                 if !inputs.backend().eq_ignore_ascii_case("tesseract") {
                     continue;
+                }
+                if selections.len() > MAX_MODEL_SELECTIONS {
+                    break;
                 }
                 let stage = selection(inputs.languages(), inputs.directory().map(std::path::Path::to_path_buf));
                 if !selections.contains(&stage) {
@@ -625,17 +700,14 @@ impl ModelSelection {
             .map(|mime| mime.split(';').next().unwrap_or_default().trim())
             .filter(|mime| !mime.is_empty());
         let pdf = mime.is_none_or(|mime| mime.eq_ignore_ascii_case("application/pdf"));
-        let image = mime.is_some_and(|mime| {
-            mime.split('/')
-                .next()
-                .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        });
+        #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
+        let children = mime.is_some_and(|mime| extracts_children(config, mime));
         let ocr = config.ocr.as_ref()?;
         #[cfg(feature = "pdf")]
         if ocr.pipeline.is_some() {
             return None;
         }
-        if !(pdf || image) || !ocr.enabled || !ocr.backend.eq_ignore_ascii_case("tesseract") {
+        if !may_run_ocr(config, mime) || !ocr.enabled || !ocr.backend.eq_ignore_ascii_case("tesseract") {
             return None;
         }
         let explicit_osd = matches!(
@@ -643,7 +715,7 @@ impl ModelSelection {
             Some(0 | 1 | 12)
         );
         #[cfg(feature = "pdf")]
-        let retry = pdf && crate::extractors::pdf::ocr::recognition_retry_eligible(ocr);
+        let retry = (pdf || children) && crate::extractors::pdf::ocr::recognition_retry_eligible(ocr);
         #[cfg(not(feature = "pdf"))]
         let retry = false;
         if !explicit_osd && !retry {
@@ -769,16 +841,8 @@ impl CacheDependency {
         let Some(pipeline) = &ocr.pipeline else {
             return;
         };
-        let supported = mime.is_none_or(|mime| {
-            let mime = mime.split(';').next().unwrap_or_default().trim();
-            mime.is_empty()
-                || mime.eq_ignore_ascii_case("application/pdf")
-                || mime
-                    .split('/')
-                    .next()
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        });
-        if !supported {
+        let mime = mime.map(|mime| mime.split(';').next().unwrap_or_default().trim());
+        if !may_run_ocr(config, mime) {
             return;
         }
         if pipeline.stages.len() > MAX_MODEL_SELECTIONS {
@@ -928,7 +992,27 @@ mod tests {
         ] {
             assert_eq!(selected(&default, mime), [("eng".to_string(), fast)], "{mime:?}");
         }
-        assert!(selected(&default, Some(docx)).is_empty(), "no OCR, no model dependency");
+        assert_eq!(
+            selected(&default, Some(docx)),
+            if cfg!(feature = "office") {
+                vec![("eng".to_string(), fast)]
+            } else {
+                vec![]
+            },
+            "embedded objects are extracted with the same config while max_archive_depth allows"
+        );
+        let flat = ExtractionConfig {
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        assert!(
+            selected(&flat, Some(docx)).is_empty(),
+            "no children, no model dependency"
+        );
+        assert!(
+            selected(&default, Some("text/csv")).is_empty(),
+            "no OCR, no model dependency"
+        );
         assert!(selected(&default, Some("text/plain")).is_empty());
 
         let top_level = ExtractionConfig {
@@ -961,23 +1045,83 @@ mod tests {
         let selected =
             |config: &ExtractionConfig, mime: &str| CacheDependency::for_config(config, Some(mime)).tessdata.len();
         let default = ExtractionConfig::default();
-        for container in [
-            "application/zip",
-            "application/x-tar",
-            "application/gzip",
-            "application/x-7z-compressed",
-            "message/rfc822",
-            "application/vnd.ms-outlook",
-            "application/vnd.ms-outlook-pst",
-            "Application/ZIP; charset=binary",
+        let archives = cfg!(feature = "archives");
+        let email = cfg!(feature = "email");
+        let office = cfg!(feature = "office");
+        let excel = cfg!(any(feature = "excel", feature = "excel-wasm"));
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        for (mime, registered) in [
+            ("application/zip", archives),
+            ("Application/ZIP; charset=binary", archives),
+            ("application/x-zip-compressed", archives),
+            ("application/x-tar", archives),
+            ("application/tar", archives),
+            ("application/x-gtar", archives),
+            ("application/x-ustar", archives),
+            ("application/gzip", archives),
+            ("application/x-gzip", archives),
+            ("application/x-7z-compressed", archives),
+            ("message/rfc822", email),
+            ("application/vnd.ms-outlook", email),
+            ("application/vnd.ms-outlook-pst", email),
+            (docx, office),
+            (
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                office,
+            ),
+            ("application/vnd.ms-powerpoint", office),
+            (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                excel,
+            ),
         ] {
-            assert_eq!(selected(&default, container), 1, "{container}");
+            assert_eq!(selected(&default, mime), usize::from(registered), "{mime}");
         }
+        let flat = ExtractionConfig {
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            selected(&flat, docx),
+            0,
+            "an Office file with no depth left extracts no children"
+        );
         let disabled = ExtractionConfig {
             disable_ocr: true,
             ..Default::default()
         };
         assert_eq!(selected(&disabled, "application/zip"), 0);
+    }
+
+    #[test]
+    fn a_container_of_scans_keys_the_osd_and_retry_models_like_a_pdf() {
+        let osd: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "ocr_embedded_images": false,
+            "ocr": {"backend": "tesseract", "tesseract_config": {"psm": 1}}
+        }))
+        .unwrap();
+        for (mime, registered) in [
+            ("application/zip", cfg!(feature = "archives")),
+            ("application/x-gzip", cfg!(feature = "archives")),
+            ("message/rfc822", cfg!(feature = "email")),
+        ] {
+            assert_eq!(
+                ModelSelection::for_config(&osd, Some(mime)).is_some(),
+                registered,
+                "{mime}"
+            );
+        }
+        assert!(ModelSelection::for_config(&osd, Some("text/plain")).is_none());
+        let plain: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "ocr_embedded_images": false,
+            "ocr": {"backend": "tesseract", "tesseract_config": {"psm": 3}}
+        }))
+        .unwrap();
+        assert_eq!(
+            ModelSelection::for_config(&plain, Some("application/zip")).is_some(),
+            cfg!(feature = "archives") && ModelSelection::for_config(&plain, Some("application/pdf")).is_some(),
+            "a container's PDF children take the recognition retry like a PDF"
+        );
     }
 
     #[test]
@@ -990,14 +1134,21 @@ mod tests {
             ocr: Some(ocr),
             ..Default::default()
         };
-        for mime in ["application/zip", "message/rfc822", "application/pdf", "image/png"] {
+        let mut mimes = vec!["application/pdf", "image/png"];
+        if cfg!(feature = "archives") {
+            mimes.push("application/zip");
+        }
+        if cfg!(feature = "email") {
+            mimes.push("message/rfc822");
+        }
+        for mime in mimes {
             assert!(CacheDependency::for_config(&config, Some(mime)).uncertifiable, "{mime}");
         }
-        assert!(!CacheDependency::for_config(&ExtractionConfig::default(), Some("application/zip")).uncertifiable);
+        assert!(!CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf")).uncertifiable);
     }
 
     #[tokio::test]
-    async fn a_wrong_best_pack_swapped_and_restored_between_key_and_ocr_cannot_publish() {
+    async fn a_wrong_best_pack_swapped_and_restored_between_two_keys_cannot_publish() {
         use crate::core::config::TessdataModel;
         use crate::core::extractor::cacheability;
         use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
