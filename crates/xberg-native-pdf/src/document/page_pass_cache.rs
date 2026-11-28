@@ -104,10 +104,11 @@ impl PagePassCaches {
     /// the recent one.
     pub(super) fn lookup(&self, key: &RawSpanKey, capture_cmsy: bool) -> PageLookup {
         let main = self.main.get(key);
-        let recent = self.recent.get(key);
         if let Some(page) = main.filter(|page| page.serves(capture_cmsy)) {
-            PageLookup::Main(Arc::clone(page))
-        } else if let Some(page) = recent.filter(|page| page.serves(capture_cmsy)) {
+            return PageLookup::Main(Arc::clone(page));
+        }
+        let recent = self.recent.get(key);
+        if let Some(page) = recent.filter(|page| page.serves(capture_cmsy)) {
             PageLookup::Recent(Arc::clone(page))
         } else if main.is_some() || recent.is_some() {
             PageLookup::Variant
