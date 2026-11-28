@@ -128,7 +128,7 @@ V dΦ = dz = z + C (31) Q<sub>0</sub> − B<sub>0</sub> <sup>2</sup>Φ<sup>2</su
 
 0 0
 
-The left hand side of (31) can be solved by a combination of integration by partial fractions and substitution. After applying both methods, (31) becomes V p p √ (ln $|B_{0}Φ + Q_{0}| − ln |B_{0}Φ − Q_{0}|) = z + C$
+The left hand side of (31) can be solved by a combination of integration by partial fractions and substitution. After applying both methods, (31) becomes V √ √ √ (ln $|B_{0}Φ + Q_{0}| − ln |B_{0}Φ − Q_{0}|) = z + C$
 
 2B<sub>0</sub> Q<sub>0</sub> (32) Then, √ √ B<sub>0</sub>Φ + Q<sub>0</sub>
 
@@ -138,11 +138,11 @@ $$
 \frac{B_{0}\Phi+}{B_{0}\Phi-}\sqrt{Q_{0}Q_{0}}=\exp{}^{2B_{0}}{}_{V}{}^{Q_{0}}(z+C)
 $$
 
-√ p p
+√ √ √
 
-$2B_{0} Q_{0} B_{0}Φ+ Q_{0} = B_{0}Φ− Q_{0} exp (z+C) V (33)$ The solution to (33) can be either √ p p
+$2B_{0} Q_{0} B_{0}Φ+ Q_{0} = B_{0}Φ− Q_{0} exp (z+C) V (33)$ The solution to (33) can be either √ √ √
 
-2B<sub>0</sub> Q<sub>0</sub> B<sub>0</sub>Φ + Q<sub>0</sub> = (B<sub>0</sub>Φ − Q<sub>0</sub>) exp (z + C) V (34) or √ p p
+2B<sub>0</sub> Q<sub>0</sub> B<sub>0</sub>Φ + Q<sub>0</sub> = (B<sub>0</sub>Φ − Q<sub>0</sub>) exp (z + C) V (34) or √ √ √
 
 $$
 2B_{0} Q_{0} B_{0}Φ + Q_{0} = −(B_{0}Φ − Q_{0}) exp (z + C) V (35)
