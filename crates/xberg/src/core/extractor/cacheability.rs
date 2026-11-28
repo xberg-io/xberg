@@ -422,6 +422,7 @@ fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimaryS
         if seen.len() >= MAX_MODEL_ROOTS {
             drop(directories);
             context.invalidate();
+            tracing::warn!("Model observation bound reached; bypassing operation caches");
             return;
         }
         seen.push(directory.to_path_buf());
