@@ -19,7 +19,7 @@
       "multipage-reading-order"
     ],
     "size_tier": "core",
-    "role": "tune"
+    "role": "eval"
   },
   "ground_truth": {
     "text_file": "../../../../test_documents/ground_truth/pdf/ft_BEN_2010_page_100_t0.txt",

@@ -371,9 +371,9 @@ mod tests {
     #[test]
     fn maintained_pdf_corpus_resolves_frozen_fast_gates() {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-        assert_maintained_group_size(&fixtures, "smoke", 10);
-        assert_maintained_group_size(&fixtures, "promotion", 26);
-        assert_maintained_group_size(&fixtures, "holdout", 98);
+        assert_maintained_group_size(&fixtures, "smoke", 9);
+        assert_maintained_group_size(&fixtures, "promotion", 25);
+        assert_maintained_group_size(&fixtures, "holdout", 136);
 
         let smoke: BTreeSet<String> = resolve_maintained_group(&fixtures, "smoke").into_iter().collect();
         let promotion: BTreeSet<String> = resolve_maintained_group(&fixtures, "promotion").into_iter().collect();
