@@ -30,6 +30,9 @@ pub(super) struct ControlWordCtx<'a> {
     pub(super) uc_stack: &'a mut Vec<u8>,
     pub(super) ansi_codepage_stack: &'a mut [u32],
     pub(super) footnote_count: &'a mut usize,
+    pub(super) structured_notes: bool,
+    pub(super) footnote_markers: &'a mut Vec<usize>,
+    pub(super) text_suppressed: bool,
     pub(super) hidden_stack: &'a mut Vec<bool>,
     pub(super) fmt_tracker: &'a mut FormattingTracker,
     pub(super) font_id_stack: &'a mut [Option<u16>],
@@ -125,6 +128,12 @@ fn handle_text_emission_control_word(
         "u" => handle_u_control_word(param, chars, ctx),
         "chftn" => {
             *ctx.footnote_count += 1;
+            if ctx.structured_notes {
+                if !ctx.text_suppressed {
+                    ctx.footnote_markers.push(ctx.result.len());
+                }
+                return true;
+            }
             let marker = format!("[^{}]", *ctx.footnote_count);
             if let Some(state) = ctx.table_state.as_mut()
                 && state.in_row
@@ -275,6 +284,13 @@ fn handle_u_control_word(
         }
     }
     let uc_count = ctx.uc_stack.last().copied().unwrap_or(1);
+    skip_unicode_fallback(chars, uc_count);
+}
+
+/// Skip the `uc_count` fallback units that follow a `\uN` escape: plain characters or
+/// `\'hh` escapes. A following control word or group boundary is left unread. Shared by
+/// the text and formatting passes so both read the same characters.
+pub(super) fn skip_unicode_fallback(chars: &mut std::iter::Peekable<std::str::Chars>, uc_count: u8) {
     let mut skipped = 0u8;
     while skipped < uc_count {
         let Some(&next) = chars.peek() else { break };
@@ -286,11 +302,12 @@ fn handle_u_control_word(
             skipped += 1;
             continue;
         }
-        chars.next();
-        let Some(&apos) = chars.peek() else { break };
-        if apos != '\'' {
+        let mut lookahead = chars.clone();
+        lookahead.next();
+        if lookahead.peek() != Some(&'\'') {
             break;
         }
+        *chars = lookahead;
         chars.next();
         chars.next();
         chars.next();

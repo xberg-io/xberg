@@ -97,7 +97,14 @@ fn test_parse_row_properties_grid_before_and_after() {
     </w:trPr>"#,
     );
 
-    assert_eq!(skips, RowGridSkips { before: 2, after: 1 });
+    assert_eq!(
+        skips,
+        RowGridSkips {
+            before: 2,
+            after: 1,
+            deleted: false
+        }
+    );
 }
 
 #[test]
@@ -109,6 +116,45 @@ fn test_parse_row_properties_drops_an_implausible_grid_skip() {
     );
 
     assert_eq!(skips.before, 0);
+}
+
+#[test]
+fn test_parse_row_properties_marks_tracked_deletion_not_insertion() {
+    let deleted = parse_row_grid_skips(
+        r#"<w:trPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:del w:id="1" w:author="A"/>
+    </w:trPr>"#,
+    );
+    assert!(deleted.deleted);
+
+    let inserted = parse_row_grid_skips(
+        r#"<w:trPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:ins w:id="1" w:author="A"/>
+    </w:trPr>"#,
+    );
+    assert!(!inserted.deleted);
+}
+
+#[test]
+fn test_parse_row_properties_ignores_deletion_inside_a_properties_change() {
+    let skips = parse_row_grid_skips(
+        r#"<w:trPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:gridBefore w:val="2"/>
+        <w:trPrChange w:id="1" w:author="A">
+            <w:trPr><w:del w:id="2" w:author="A"/><w:gridAfter w:val="5"/></w:trPr>
+        </w:trPrChange>
+        <w:gridAfter w:val="1"/>
+    </w:trPr>"#,
+    );
+
+    assert_eq!(
+        skips,
+        RowGridSkips {
+            before: 2,
+            after: 1,
+            deleted: false
+        }
+    );
 }
 
 /// `RowProperties` is public, and callers may build it with an exhaustive literal. The grid
@@ -140,7 +186,7 @@ fn test_parse_cell_properties_merged() {
     buf.clear();
 
     let mut budget = SecurityBudget::with_defaults();
-    let props = parse_cell_properties(&mut reader, &mut budget).unwrap();
+    let (props, _) = parse_cell_properties(&mut reader, &mut budget).unwrap();
 
     assert_eq!(
         props.width,
@@ -172,7 +218,7 @@ fn test_parse_cell_properties_shading() {
     buf.clear();
 
     let mut budget = SecurityBudget::with_defaults();
-    let props = parse_cell_properties(&mut reader, &mut budget).unwrap();
+    let (props, _) = parse_cell_properties(&mut reader, &mut budget).unwrap();
 
     assert!(props.shading.is_some());
     let shading = props.shading.unwrap();
@@ -241,7 +287,7 @@ fn test_vmerge_continue() {
     buf.clear();
 
     let mut budget = SecurityBudget::with_defaults();
-    let props = parse_cell_properties(&mut reader, &mut budget).unwrap();
+    let (props, _) = parse_cell_properties(&mut reader, &mut budget).unwrap();
 
     assert_eq!(props.v_merge, Some(VerticalMerge::Continue));
 }
