@@ -469,6 +469,16 @@ Markdown-only single-file tools; Tika and Unstructured are plaintext-only single
 MinerU's canonical output is Markdown, so only its
 single-file entries are included as optional cells in the native, OCR, and image cohorts.
 
+A fixture a framework cannot process is unsupported, not a zero. Each adapter routes a fixture only
+when its declared format table (`get_supported_formats` in `src/adapters/external.rs`) lists the
+extension and its OCR-language policy accepts `metadata.ocr_language`; anything else is filtered
+before execution, absent from the framework's eligible count in `provenance.json`, listed under the
+aggregate's `format_support.unsupported`, and left out of the shared-corpus quality ranking. A
+routed fixture that fails or returns nothing is a framework failure and counts as 0. The declared
+table therefore lists only formats a framework turns into text: MarkItDown declares no image
+formats because its image converter returns EXIF metadata and LLM captions, never OCR text.
+`expected_frameworks` in a fixture descriptor is documentation; routing never reads it.
+
 Local profile runs also write `benchmark-profile.json`. Its `run_identity_sha256` binds the
 selected binary, profile configuration, and recursive Git worktree state at execution time,
 including executable modes, untracked files, and submodules. Untracked-file selection follows

@@ -192,8 +192,7 @@ fn supports_extension(framework: &str, extension: &str) -> bool {
             "yaml", "eml", "msg", "tex", "rst", "org", "png", "jpg", "jpeg", "tiff", "tif",
         ],
         "markitdown" => &[
-            "pdf", "docx", "pptx", "xlsx", "html", "md", "csv", "json", "epub", "msg", "png", "jpg", "jpeg", "bmp",
-            "tiff", "tif",
+            "pdf", "docx", "pptx", "xlsx", "html", "md", "csv", "json", "epub", "msg",
         ],
         "unstructured" => &[
             "pdf", "docx", "doc", "pptx", "ppt", "xlsx", "odt", "rtf", "epub", "html", "md", "rst", "org", "csv",
