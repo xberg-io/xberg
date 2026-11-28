@@ -427,6 +427,33 @@ fn is_unicode_keyed_predefined_cmap_name(name: &str) -> bool {
     UNICODE_KEYED_PREDEFINED_CMAP_NAMES.contains(&name)
 }
 
+/// The predefined UTF-8 CMaps of the four Adobe collections. A code is the
+/// UTF-8 encoding of the intended character, so it maps to a CID through the
+/// same collection tables once decoded to its Unicode scalar.
+const UTF8_PREDEFINED_CMAP_NAMES: [&str; 8] = [
+    "UniGB-UTF8-H",
+    "UniGB-UTF8-V",
+    "UniJIS-UTF8-H",
+    "UniJIS-UTF8-V",
+    "UniCNS-UTF8-H",
+    "UniCNS-UTF8-V",
+    "UniKS-UTF8-H",
+    "UniKS-UTF8-V",
+];
+
+/// The Unicode scalar a predefined UTF-8 CMap code encodes: its bytes, read
+/// big-endian without leading zero bytes, as exactly one UTF-8 character.
+/// `None` for a malformed or truncated sequence.
+fn utf8_code_scalar(code: u32) -> Option<u32> {
+    let bytes = code.to_be_bytes();
+    let start = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len() - 1);
+    let mut chars = std::str::from_utf8(&bytes[start..]).ok()?.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(u32::from(c)),
+        _ => None,
+    }
+}
+
 /// Resolve the [`super::predefined_cidfont::CharacterCollection`] a
 /// Unicode-keyed predefined CMap name belongs to.
 ///
@@ -441,7 +468,7 @@ fn unicode_keyed_predefined_collection(
 ) -> Option<super::predefined_cidfont::CharacterCollection> {
     use super::predefined_cidfont::CharacterCollection;
 
-    if !is_unicode_keyed_predefined_cmap_name(name) {
+    if !is_unicode_keyed_predefined_cmap_name(name) && !UTF8_PREDEFINED_CMAP_NAMES.contains(&name) {
         return None;
     }
 
@@ -473,8 +500,8 @@ fn unicode_keyed_predefined_collection(
 /// no code→CID table for, so a Type0 font using it falls back to the
 /// long-standing (still wrong, but not newly wrong) code-as-CID behaviour.
 /// Covers the legacy multi-byte families (`90ms-RKSJ-H`, `GBK-EUC-H`,
-/// `B5-H`, `EUC-H`, …) and the UTF-8 predefined CMaps (`UniJIS-UTF8-H`, …) —
-/// none of these have a vendored charcode→CID table in this crate.
+/// `B5-H`, `EUC-H`, …), none of which have a vendored charcode→CID table in
+/// this crate.
 fn warn_unsupported_predefined_cmap_once(name: &str, base_font: &str) {
     if !first_unsupported_predefined_cmap_warning(name) {
         return;
@@ -3268,10 +3295,10 @@ impl FontInfo {
     ///    Unicode value of the intended character, so the CID is looked up
     ///    by inverting the vendored CID→Unicode table for the font's
     ///    character collection (`/CIDSystemInfo` `Ordering` when present,
-    ///    else derived from the CMap name).
+    ///    else derived from the CMap name). A `Uni*-UTF8-*` code is first
+    ///    decoded from UTF-8 to that Unicode value.
     /// 4. Anything else — legacy multi-byte predefined CMaps this crate has
-    ///    no table for (`90ms-RKSJ-H`, `GBK-EUC-H`, `B5-H`, `UniJIS-UTF8-H`,
-    ///    …), or an unrecognised embedded CMap that parsed to no usable
+    ///    no table for (`90ms-RKSJ-H`, `GBK-EUC-H`, `B5-H`, …), or an unrecognised embedded CMap that parsed to no usable
     ///    data. There is no honest CID to produce here; this preserves the
     ///    long-standing code-as-CID behaviour (still wrong for these fonts,
     ///    but not made *newly* wrong by this change) and logs once per
@@ -3283,6 +3310,15 @@ impl FontInfo {
         match &self.encoding {
             Encoding::Identity => u16::try_from(code).unwrap_or(0),
             Encoding::Standard(name) => {
+                if UTF8_PREDEFINED_CMAP_NAMES.contains(&name.as_str()) {
+                    // As for the UCS-2 family below, a code that decodes to no CID takes CID 0. ~keep
+                    return utf8_code_scalar(code)
+                        .and_then(|unicode| {
+                            unicode_keyed_predefined_collection(name, self.cid_system_info.as_ref())?
+                                .unicode_to_cid(unicode)
+                        })
+                        .unwrap_or(0);
+                }
                 if let Some(collection) = unicode_keyed_predefined_collection(name, self.cid_system_info.as_ref())
                     && let Some(cid) = collection.unicode_to_cid(code)
                 {
@@ -3309,7 +3345,9 @@ impl FontInfo {
     pub(crate) fn resolves_codes_to_cids(&self) -> bool {
         self.embedded_cid_map.is_some()
             || match &self.encoding {
-                Encoding::Standard(name) => is_unicode_keyed_predefined_cmap_name(name),
+                Encoding::Standard(name) => {
+                    is_unicode_keyed_predefined_cmap_name(name) || UTF8_PREDEFINED_CMAP_NAMES.contains(&name.as_str())
+                }
                 _ => true,
             }
     }
