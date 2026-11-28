@@ -2996,11 +2996,8 @@ mod tests {
         );
 
         let engine = Arc::new(PaddleOcrEngine::new());
-        init_cell_for_key(&pool, &classified.pool_key)
-            .unwrap()
-            .set(Arc::clone(&engine))
-            .ok()
-            .expect("fresh cell");
+        let cell = init_cell_for_key(&pool, &classified.pool_key).unwrap();
+        assert!(cell.set(Arc::clone(&engine)).is_ok(), "fresh cell");
 
         assert_eq!(plain.classified_key, classified.pool_key);
         let reused = built_engine(&pool, &plain.classified_key).expect("the classified engine is reused");
