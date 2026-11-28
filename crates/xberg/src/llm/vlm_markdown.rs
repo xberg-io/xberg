@@ -5,20 +5,41 @@
 //! page is parsed here with the Markdown and HTML extractors into the elements the renderers
 //! understand: headings, list items, tables and paragraphs. Only `<table>` blocks are structure;
 //! any other block-level HTML stays escaped text, since a model's output is not trusted markup.
+//! Inline, only `<br>` (a line break) and a balanced `<sup>`/`<sub>` pair without attributes (a
+//! superscript or subscript annotation) become structure; every other inline tag stays escaped text.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use pulldown_cmark::Event;
+use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
 use regex::Regex;
 
 use crate::extractors::MarkdownExtractor;
 use crate::extractors::security::{SecurityLimits, TableValidator};
-use crate::types::internal::{ElementKind, InternalDocument, Relationship, RelationshipTarget};
+use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+use crate::types::document_structure::{AnnotationKind, TextAnnotation};
+use crate::types::internal::{
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,
+};
 
 /// `<table ...>` and `</table>` tags, to pair a table's own tags across nested tables.
 static TABLE_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?)table(?:[\s>/]|$)").expect("table tag regex is valid"));
+
+/// Stand-ins for the inline tags that become structure where the parsers would otherwise drop or
+/// escape them: table cells are plain strings, and the HTML table parser flattens inline tags.
+/// Private-use code points, removed from the response first, so only a lifted tag can make one. ~keep
+const SUP_OPEN: char = '\u{E000}';
+const SUP_CLOSE: char = '\u{E001}';
+const SUB_OPEN: char = '\u{E002}';
+const SUB_CLOSE: char = '\u{E003}';
+const LINE_BREAK: char = '\u{E004}';
+const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK];
+
+/// The inline tags lifted from an HTML table: `<br>`, `<br/>`, and `<sup>`/`<sub>` without attributes.
+#[cfg(feature = "html")]
+static LIFTED_HTML_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br\s*/?>").expect("lifted tag regex is valid"));
 
 /// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
@@ -42,17 +63,19 @@ pub(super) fn markdown_ocr_document(
     text: &str,
     limits: Option<&SecurityLimits>,
 ) -> crate::Result<Option<InternalDocument>> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.replace("\r\n", "\n").replace('\r', "\n").replace(MARKERS, "");
     let mut document = InternalDocument::new("markdown");
+    let mut lifted = false;
     for segment in split_html_tables(&text) {
         let part = match segment {
-            Segment::Markdown(markdown) => parse_markdown(markdown),
-            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html)),
+            Segment::Markdown(markdown) => parse_markdown(markdown, &mut lifted),
+            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html, &mut lifted)),
             Segment::Text(text) => Some(text_paragraph(text)),
         };
-        let Some(part) = part else {
+        let Some(mut part) = part else {
             return Ok(None);
         };
+        lifted |= resolve_markers(&mut part);
         append(&mut document, part);
     }
     // Each table parse counts its own cells, so the page's total is checked here. ~keep
@@ -61,10 +84,11 @@ pub(super) fn markdown_ocr_document(
     for table in &document.tables {
         cells.add_cells(table.cells.iter().map(Vec::len).sum())?;
     }
-    let structured = document
-        .elements
-        .iter()
-        .any(|element| !matches!(element.kind, ElementKind::Paragraph));
+    let structured = lifted
+        || document
+            .elements
+            .iter()
+            .any(|element| !matches!(element.kind, ElementKind::Paragraph));
     Ok(structured.then(|| {
         document.metadata.additional.insert(
             crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
@@ -96,14 +120,258 @@ fn text_paragraph(text: &str) -> InternalDocument {
     builder.build()
 }
 
-fn parse_markdown(markdown: &str) -> Option<InternalDocument> {
+/// `lifted` is set when an inline tag became structure.
+fn parse_markdown(markdown: &str, lifted: &mut bool) -> Option<InternalDocument> {
     if markdown.trim().is_empty() {
         return Some(InternalDocument::new("markdown"));
     }
-    let events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
+    let mut events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
+    *lifted |= lift_inline_html(&mut events);
     let mut document = MarkdownExtractor::build_internal_document(&events, &None);
     demote_raw_html(&mut document);
     document.images.is_empty().then_some(document)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Super,
+    Sub,
+}
+
+enum LiftedTag {
+    Open(Script),
+    Close(Script),
+    Break,
+}
+
+fn lifted_tag(html: &str) -> Option<LiftedTag> {
+    Some(match html.to_ascii_lowercase().as_str() {
+        "<sup>" => LiftedTag::Open(Script::Super),
+        "</sup>" => LiftedTag::Close(Script::Super),
+        "<sub>" => LiftedTag::Open(Script::Sub),
+        "</sub>" => LiftedTag::Close(Script::Sub),
+        "<br>" | "<br/>" | "<br />" => LiftedTag::Break,
+        _ => return None,
+    })
+}
+
+fn is_inline_tag(tag: &Tag<'_>) -> bool {
+    matches!(
+        tag,
+        Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::Link { .. }
+            | Tag::Image { .. }
+    )
+}
+
+fn is_inline_tag_end(tag: &TagEnd) -> bool {
+    matches!(
+        tag,
+        TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link
+            | TagEnd::Image
+    )
+}
+
+fn marker_text(marker: char) -> CowStr<'static> {
+    CowStr::from(marker.to_string())
+}
+
+/// Lift the inline tags that are structure out of the raw inline HTML the Markdown parser reports.
+/// A `<sup>`/`<sub>` pair must open and close inside the same block and inline span, so a stray or
+/// crossed tag stays escaped text; tags in code spans and entity-escaped tags are text events and
+/// never reach here. Outside a table cell a pair becomes the parser's own script tags; inside one,
+/// and for every `<br>` (a heading takes a space instead), a marker [`resolve_markers`] turns into
+/// annotations and line breaks. Returns whether anything was lifted.
+fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
+    // An open tag's event index, its script and whether it sits in a table cell; `None` marks the
+    // start of an inline span, which a tag must close inside. ~keep
+    let mut open: Vec<Option<(usize, Script, bool)>> = Vec::new();
+    let mut pairs = Vec::new();
+    let (mut in_heading, mut in_cell, mut lifted) = (false, false, false);
+    for (index, event) in events.iter_mut().enumerate() {
+        match event {
+            Event::Start(tag) if is_inline_tag(tag) => open.push(None),
+            Event::End(tag) if is_inline_tag_end(tag) => while let Some(Some(_)) = open.pop() {},
+            Event::Start(tag) => {
+                open.clear();
+                in_heading |= matches!(tag, Tag::Heading { .. });
+                in_cell |= matches!(tag, Tag::TableCell);
+            }
+            Event::End(tag) => {
+                open.clear();
+                in_heading &= !matches!(tag, TagEnd::Heading(_));
+                in_cell &= !matches!(tag, TagEnd::TableCell);
+            }
+            Event::InlineHtml(html) => match lifted_tag(html) {
+                Some(LiftedTag::Break) => {
+                    *event = Event::Text(if in_heading {
+                        CowStr::Borrowed(" ")
+                    } else {
+                        marker_text(LINE_BREAK)
+                    });
+                    lifted = true;
+                }
+                Some(LiftedTag::Open(script)) => open.push(Some((index, script, in_cell))),
+                Some(LiftedTag::Close(script)) => {
+                    if let Some(Some((start, open_script, cell))) = open.last().copied()
+                        && open_script == script
+                    {
+                        open.pop();
+                        pairs.push((start, index, script, cell));
+                    }
+                }
+                None => {}
+            },
+            _ => {}
+        }
+    }
+    for (start, end, script, cell) in pairs {
+        lifted = true;
+        let (opening, closing) = match (script, cell) {
+            (Script::Super, false) => (Event::Start(Tag::Superscript), Event::End(TagEnd::Superscript)),
+            (Script::Sub, false) => (Event::Start(Tag::Subscript), Event::End(TagEnd::Subscript)),
+            (Script::Super, true) => (Event::Text(marker_text(SUP_OPEN)), Event::Text(marker_text(SUP_CLOSE))),
+            (Script::Sub, true) => (Event::Text(marker_text(SUB_OPEN)), Event::Text(marker_text(SUB_CLOSE))),
+        };
+        events[start] = opening;
+        events[end] = closing;
+    }
+    lifted
+}
+
+/// Text with its markers resolved: line breaks as `\n`, balanced script markers as annotations (an
+/// unbalanced one is dropped), trimmed, and the element's own annotations moved to the new offsets.
+fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<TextAnnotation>) {
+    let mut resolved = String::with_capacity(text.len());
+    // `offsets[i]` is where byte `i` of `text` lands. ~keep
+    let mut offsets = Vec::with_capacity(text.len() + 1);
+    let mut open: Vec<(Script, u32)> = Vec::new();
+    let mut scripts = Vec::new();
+    for ch in text.chars() {
+        offsets.extend(std::iter::repeat_n(resolved.len() as u32, ch.len_utf8()));
+        let position = resolved.len() as u32;
+        match ch {
+            LINE_BREAK => resolved.push('\n'),
+            SUP_OPEN => open.push((Script::Super, position)),
+            SUB_OPEN => open.push((Script::Sub, position)),
+            SUP_CLOSE | SUB_CLOSE => {
+                let script = if ch == SUP_CLOSE { Script::Super } else { Script::Sub };
+                if let Some(at) = open.iter().rposition(|(open_script, _)| *open_script == script) {
+                    let (_, start) = open.remove(at);
+                    let kind = match script {
+                        Script::Super => AnnotationKind::Superscript,
+                        Script::Sub => AnnotationKind::Subscript,
+                    };
+                    scripts.push(TextAnnotation {
+                        start,
+                        end: position,
+                        kind,
+                    });
+                }
+            }
+            _ => resolved.push(ch),
+        }
+    }
+    offsets.push(resolved.len() as u32);
+    let moved = annotations.iter().map(|annotation| TextAnnotation {
+        start: offsets[(annotation.start as usize).min(text.len())],
+        end: offsets[(annotation.end as usize).min(text.len())],
+        kind: annotation.kind.clone(),
+    });
+    let all: Vec<TextAnnotation> = moved.chain(scripts.into_iter().filter(|a| a.start < a.end)).collect();
+    let trimmed = resolved.trim();
+    let all = crate::extractors::annotation_utils::adjust_annotations_for_trim(all, &resolved, trimmed);
+    (trimmed.to_string(), all)
+}
+
+/// Resolve the markers in the cells of the source grid the HTML table parse retained (header roles and
+/// merged cells), so the grid still matches the table's resolved cells and the renderers keep it.
+fn resolve_retained_grid(attributes: &mut ahash::AHashMap<String, String>) {
+    let key = crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE;
+    let Some(mut grid) = crate::types::document_structure::decode_retained_grid(Some(attributes)) else {
+        return;
+    };
+    for cell in grid.cells.iter_mut().filter(|cell| cell.content.contains(MARKERS)) {
+        cell.content = resolve_text(&cell.content, &[]).0;
+    }
+    if let Ok(encoded) = serde_json::to_string(&grid) {
+        attributes.insert(key.into(), encoded);
+    }
+}
+
+/// Resolve the markers [`lift_inline_html`] and the HTML table parse left in element texts and
+/// table cells. An element or table that holds a line break is marked so the renderers keep it,
+/// and a cell's scripts go to the private attribute the renderers read cell annotations from.
+/// Returns whether any marker was found.
+fn resolve_markers(document: &mut InternalDocument) -> bool {
+    let mut found = false;
+    for element in &mut document.elements {
+        if !element.text.contains(MARKERS) {
+            continue;
+        }
+        found = true;
+        let (mut text, annotations) = resolve_text(&element.text, &element.annotations);
+        if text.contains('\n') {
+            if matches!(element.kind, ElementKind::Paragraph | ElementKind::ListItem { .. }) {
+                element
+                    .attributes
+                    .get_or_insert_with(Default::default)
+                    .insert(HARD_LINE_BREAKS_ATTRIBUTE.into(), String::new());
+            } else {
+                text = text.replace('\n', " ");
+            }
+        }
+        element.text = text;
+        element.annotations = annotations;
+    }
+    for (table_index, table) in document.tables.iter_mut().enumerate() {
+        if !table.cells.iter().flatten().any(|cell| cell.contains(MARKERS)) {
+            continue;
+        }
+        found = true;
+        let mut records = Vec::new();
+        for (row, cells) in table.cells.iter_mut().enumerate() {
+            for (col, cell) in cells.iter_mut().enumerate().filter(|(_, cell)| cell.contains(MARKERS)) {
+                let (text, annotations) = resolve_text(cell, &[]);
+                *cell = text;
+                records.extend(
+                    annotations
+                        .into_iter()
+                        .map(|annotation| CellScriptAnnotation { row, col, annotation }),
+                );
+            }
+        }
+        table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
+        let line_breaks = table.cells.iter().flatten().any(|cell| cell.contains('\n'));
+        let Some(element) = document.elements.iter_mut().find(|element| {
+            element.kind
+                == ElementKind::Table {
+                    table_index: table_index as u32,
+                }
+        }) else {
+            continue;
+        };
+        let attributes = element.attributes.get_or_insert_with(Default::default);
+        resolve_retained_grid(attributes);
+        if line_breaks {
+            attributes.insert(HARD_LINE_BREAKS_ATTRIBUTE.into(), String::new());
+        }
+        if !records.is_empty()
+            && let Ok(encoded) = serde_json::to_string(&records)
+        {
+            attributes.insert(TABLE_CELL_SCRIPTS_ATTRIBUTE.into(), encoded);
+        }
+    }
+    found
 }
 
 #[cfg(feature = "html")]
@@ -114,6 +382,17 @@ fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Resul
         security_limits: limits.cloned(),
         ..Default::default()
     };
+    let html = LIFTED_HTML_TAG.replace_all(html, |caps: &regex::Captures<'_>| {
+        let closing = caps.get(1).is_some_and(|slash| !slash.as_str().is_empty());
+        match caps.get(2).map(|name| name.as_str().to_ascii_lowercase()).as_deref() {
+            Some("sup") if closing => SUP_CLOSE,
+            Some("sup") => SUP_OPEN,
+            Some(_) if closing => SUB_CLOSE,
+            Some(_) => SUB_OPEN,
+            None => LINE_BREAK,
+        }
+        .to_string()
+    });
     // A limit breach fails the page; any other parse error falls back to Markdown. ~keep
     let mut document = match HtmlExtractor::new().extract_sync(html.as_bytes(), "text/html", &config) {
         Ok(document) => document,
@@ -617,3 +896,6 @@ mod tests {
         assert!(matches!(segments.as_slice(), [Segment::Markdown(_)]));
     }
 }
+
+#[cfg(test)]
+mod inline_html_tests;

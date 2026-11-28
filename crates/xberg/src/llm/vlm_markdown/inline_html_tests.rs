@@ -1,0 +1,109 @@
+//! Inline HTML in a VLM Markdown response: what becomes structure and what stays text (#3492).
+
+use super::*;
+
+fn markdown(text: &str) -> String {
+    let document = markdown_ocr_document(text, None).unwrap().expect("structure");
+    crate::rendering::render_markdown(&document)
+}
+
+#[test]
+fn inline_sup_and_br_in_a_paragraph_become_a_superscript_and_a_line_break() {
+    assert_eq!(
+        markdown("# T\n\nE = mc<sup>2</sup><br>next line"),
+        "# T\n\nE = mc<sup>2</sup>\\\nnext line\n"
+    );
+}
+
+#[test]
+fn inline_sub_becomes_a_subscript_annotation() {
+    let document = markdown_ocr_document("# T\n\nH<SUB>2</SUB>O", None)
+        .unwrap()
+        .expect("structure");
+    let paragraph = &document.elements[1];
+    assert_eq!(paragraph.text, "H2O");
+    assert_eq!(paragraph.annotations, [crate::types::builder::subscript(1, 2)]);
+    assert_eq!(
+        crate::rendering::render_html(&document),
+        "<h1>T</h1>\n<p>H<sub>2</sub>O</p>\n"
+    );
+}
+
+#[test]
+fn a_paragraph_whose_only_markup_is_inline_html_is_structure() {
+    let document = markdown_ocr_document("E = mc<sup>2</sup>", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(crate::rendering::render_markdown(&document), "E = mc<sup>2</sup>\n");
+}
+
+#[test]
+fn br_and_sup_in_a_gfm_table_cell_become_a_cell_break_and_a_superscript() {
+    let document = markdown_ocr_document("| A | B |\n|---|---|\n| x<br/>y | m<sup>2</sup> |", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A", "B"], ["x\ny", "m2"]]);
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "| A | B |\n| --- | --- |\n| x<br>y | m<sup>2</sup> |\n"
+    );
+    assert!(
+        crate::rendering::render_html(&document).contains("<td>x<br>y</td>\n<td>m<sup>2</sup></td>"),
+        "{}",
+        crate::rendering::render_html(&document)
+    );
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn br_and_sup_in_an_html_table_cell_become_a_cell_break_and_a_superscript() {
+    let document = markdown_ocr_document(
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>x<br>y</td><td>m<sup>2</sup></td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A", "B"], ["x\ny", "m2"]]);
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "| A | B |\n| --- | --- |\n| x<br>y | m<sup>2</sup> |\n"
+    );
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn a_merged_html_table_keeps_its_spans_and_cell_breaks_in_html_output() {
+    let document = markdown_ocr_document(
+        "<table><tr><th colspan=\"2\">A<br>B</th></tr><tr><td>x</td><td>m<sup>2</sup></td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    let html = crate::rendering::render_html(&document);
+    assert!(
+        html.contains("<th colspan=\"2\">A<br />\nB</th>") && html.contains("<td>m<sup>2</sup></td>"),
+        "{html}"
+    );
+    assert!(!html.contains(MARKERS), "{html}");
+}
+
+#[test]
+fn a_br_in_a_list_item_is_a_line_break_and_in_a_heading_a_space() {
+    assert_eq!(markdown("# A<br>B\n\n- one<br>two"), "# A B\n\n- one\\\n  two\n");
+}
+
+#[test]
+fn other_tags_unpaired_tags_and_tags_with_attributes_stay_escaped_text() {
+    assert_eq!(
+        markdown("# T\n\n<b>x</b> <sup onclick=\"a()\">y</sup> <script>z</script> a<sup>b"),
+        "# T\n\n\\<b\\>x\\</b\\> \\<sup onclick=\"a()\"\\>y\\</sup\\> \\<script\\>z\\</script\\> a\\<sup\\>b\n"
+    );
+}
+
+#[test]
+fn tags_in_code_spans_and_escaped_entities_stay_literal() {
+    assert_eq!(
+        markdown("# T\n\n`a<br>b` and &lt;br&gt; and &lt;sup&gt;x&lt;/sup&gt;"),
+        "# T\n\n`a<br>b` and \\<br\\> and \\<sup\\>x\\</sup\\>\n"
+    );
+}
