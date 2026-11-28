@@ -10,7 +10,9 @@ Usage, from tools/benchmark-harness (Python 3.10 or 3.11, as upstream's pyprojec
 
     git clone https://github.com/opendatalab/OmniDocBench <checkout>
     git -C <checkout> checkout baf13e5a009cb3bc7400ab7891b6a05d7fd330b7
-    uv run --no-project --python 3.11 --with <checkout> python scripts/omnidocbench_goldens.py <checkout>
+    uv run --no-project --python 3.11 --with <checkout> --with 'pyarrow<15' python scripts/omnidocbench_goldens.py <checkout>
+
+Upstream pins numpy 1.24.4 but not pyarrow, and pyarrow >= 15 needs NumPy 2, so the constraint is required.
 """
 
 from __future__ import annotations
