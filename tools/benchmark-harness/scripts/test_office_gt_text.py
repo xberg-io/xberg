@@ -3,6 +3,7 @@ import io
 import json
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -520,6 +521,15 @@ class DispatchTests(unittest.TestCase):
                 "doc": "olefile_piece_table",
             },
         )
+
+    def test_should_convert_text_formats_through_office_gt(self):
+        import office_gt as gt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data.csv"
+            path.write_bytes(b"a,b\n1,2\n")
+
+            self.assertEqual(gt.convert(path), ("| a | b |\n| --- | --- |\n| 1 | 2 |\n", "a b\n1 2\n", "csv_module"))
 
 
 if __name__ == "__main__":
