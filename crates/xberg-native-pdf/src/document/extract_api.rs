@@ -180,6 +180,15 @@ fn paired_preserved_share(budget: usize, page_index: usize, paired_pages: usize)
 thread_local! {
     static PAGE_SPAN_INTERPRETATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PAIRED_FINISHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AFTER_PAGE_PASS_INTERPRETATION: std::cell::Cell<Option<fn(&PdfDocument)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `hook` on the document once the next cache-backed read on this thread has interpreted its
+/// page and before it stores anything, as another thread acting during that read would.
+#[cfg(test)]
+pub(super) fn after_next_page_pass_interpretation(hook: fn(&PdfDocument)) {
+    AFTER_PAGE_PASS_INTERPRETATION.with(|cell| cell.set(Some(hook)));
 }
 
 /// Content interpretations for spans run on this thread so far.
@@ -467,12 +476,13 @@ impl PdfDocument {
             script_geometry,
         };
         let capture_cmsy = cmsy.is_some();
-        let (passes_running, lookup, stats) = {
+        let (passes_running, lookup, stats, generation) = {
             let cache = self.raw_page_spans_cache.lock_or_recover();
             (
                 cache.is_some(),
                 cache.as_ref().map(|cache| cache.lookup(&key, capture_cmsy)),
                 cache.as_ref().map(|cache| std::sync::Arc::clone(cache.stats())),
+                cache.as_ref().map(super::page_pass_cache::PagePassCaches::generation),
             )
         };
         let note = |event: PagePassEvent| {
@@ -546,6 +556,10 @@ impl PdfDocument {
                 })
             });
         let mut page = page?;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_PAGE_PASS_INTERPRETATION.with(std::cell::Cell::take) {
+            hook(self);
+        }
         page.warnings = Arc::new(warnings);
         page.recovered = recovered;
         self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
@@ -556,7 +570,7 @@ impl PdfDocument {
         let preserved = page.preserved.take();
         let page = Arc::new(page);
         // The flattened entry is admitted first: the later passes read it more often. ~keep
-        let admitted = self.retain_interpretation(key, &page);
+        let admitted = self.retain_interpretation(key, &page, generation);
         tracing::trace!(
             target: LOG_TARGET,
             page_index,
@@ -570,7 +584,7 @@ impl PdfDocument {
             "page pass read"
         );
         if script_geometry == ScriptGeometry::Flatten {
-            self.record_artifact_digest(page_index, &key, &page);
+            self.record_artifact_digest(page_index, &key, &page, generation);
         }
         if let Some(preserved) = preserved {
             // The preserved read shares the content run, so it has the same document effects;
@@ -608,7 +622,9 @@ impl PdfDocument {
                     .raw_page_spans_cache
                     .lock_or_recover()
                     .as_mut()
-                    .is_some_and(|cache| cache.insert(preserved_key, std::sync::Arc::new(preserved), bytes)),
+                    .is_some_and(|cache| {
+                        cache.insert_main(generation, preserved_key, std::sync::Arc::new(preserved), bytes)
+                    }),
                 None => false,
             };
             tracing::trace!(
@@ -666,11 +682,12 @@ impl PdfDocument {
 
     /// Share `page` with the page-pass cache when the passes run and its budget
     /// admits it, returning the estimated bytes it was stored with, or `None` when it was not
-    /// stored. The first admission check runs without walking the spans.
-    fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage) -> Option<usize> {
+    /// stored. Nothing is stored for a read that started under another cache `generation`. The
+    /// first admission check runs without walking the spans.
+    fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage, generation: Option<u64>) -> Option<usize> {
         let Some(bytes) = self.admitted_bytes(&key, page, usize::MAX) else {
             self.note_page_pass(PagePassEvent::BudgetMiss);
-            self.retain_recent(key, page);
+            self.retain_recent(key, page, generation);
             return None;
         };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that
@@ -688,7 +705,7 @@ impl PdfDocument {
             .raw_page_spans_cache
             .lock_or_recover()
             .as_mut()
-            .is_some_and(|cache| cache.insert(key, Arc::new(copy), bytes));
+            .is_some_and(|cache| cache.insert_main(generation, key, Arc::new(copy), bytes));
         stored.then_some(bytes)
     }
 

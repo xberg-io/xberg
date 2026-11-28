@@ -7,6 +7,7 @@ use super::page_pass_stats::{PagePassEvent, PagePassStats, PagePassStatsSnapshot
 use crate::cache::{AdmissionBudgetCache, MutexExt as _, RecentBudgetCache};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Everything kept for the page passes of one extraction. Dropped as a whole by
 /// `release_page_caches`; [`Self::clear`] empties every part when what a page decodes to changes.
@@ -20,6 +21,17 @@ pub(super) struct PagePassCaches {
     digest_bytes: usize,
     digests_enabled: bool,
     stats: Arc<PagePassStats>,
+    /// Replaced by every clear. A read stores what it interpreted only under the generation it
+    /// started in: one that started before a clear read under the settings the clear retired.
+    generation: u64,
+}
+
+/// Source of [`PagePassCaches`] generations: each set of caches and each clear of one takes a value
+/// no other has had, so a read never matches caches it did not start under.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Where a read of a page was found.
@@ -50,6 +62,7 @@ impl PagePassCaches {
             digest_bytes: 0,
             digests_enabled: true,
             stats: Arc::new(PagePassStats::default()),
+            generation: next_generation(),
         }
     }
 
@@ -78,6 +91,30 @@ impl PagePassCaches {
         self.recent.clear();
         self.digests.clear();
         self.digest_bytes = 0;
+        self.generation = next_generation();
+    }
+
+    /// The generation a read that starts now interprets under.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether a read that started under `generation` may still store what it interpreted: it
+    /// started under these caches and no clear ran since.
+    fn is_current(&self, generation: Option<u64>) -> bool {
+        generation == Some(self.generation)
+    }
+
+    /// Store `page` in the main cache as [`AdmissionBudgetCache::insert`] does, unless the read
+    /// that interpreted it started under another generation.
+    pub(super) fn insert_main(
+        &mut self,
+        generation: Option<u64>,
+        key: RawSpanKey,
+        page: Arc<InterpretedPage>,
+        bytes: usize,
+    ) -> bool {
+        self.is_current(generation) && self.main.insert(key, page, bytes)
     }
 
     /// Whether a flattened interpretation of `page_index` read under `key` should leave a digest:
@@ -89,8 +126,17 @@ impl PagePassCaches {
             && self.main.get(key).is_none()
     }
 
-    pub(super) fn insert_digest(&mut self, page_index: usize, digest: Arc<PageArtifactDigest>, bytes: usize) {
-        if self.digest_bytes + bytes <= PAGE_ARTIFACT_DIGEST_MAX_BYTES && !self.digests.contains_key(&page_index) {
+    pub(super) fn insert_digest(
+        &mut self,
+        generation: Option<u64>,
+        page_index: usize,
+        digest: Arc<PageArtifactDigest>,
+        bytes: usize,
+    ) {
+        if self.is_current(generation)
+            && self.digest_bytes + bytes <= PAGE_ARTIFACT_DIGEST_MAX_BYTES
+            && !self.digests.contains_key(&page_index)
+        {
             self.digest_bytes += bytes;
             self.digests.insert(page_index, digest);
         }
@@ -185,8 +231,9 @@ impl InterpretedPage {
 
 impl PdfDocument {
     /// Keep `page`, which the main cache refused, among the recent entries when it fits their
-    /// byte limit. The first size check runs without walking the spans.
-    pub(super) fn retain_recent(&self, key: RawSpanKey, page: &InterpretedPage) {
+    /// byte limit and the read that interpreted it started under `generation`. The first size
+    /// check runs without walking the spans.
+    pub(super) fn retain_recent(&self, key: RawSpanKey, page: &InterpretedPage, generation: Option<u64>) {
         let max_bytes = self
             .raw_page_spans_cache
             .lock_or_recover()
@@ -200,7 +247,9 @@ impl PdfDocument {
             return;
         }
         let copy = Arc::new(page.cache_copy());
-        if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+        if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut()
+            && caches.is_current(generation)
+        {
             caches.recent.insert(key, copy, bytes);
         }
     }

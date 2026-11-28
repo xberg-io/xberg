@@ -723,15 +723,17 @@ impl PdfDocument {
             // cache path (it is resolved independently), so clearing
             // is always safe. ~keep
             self.object_cache.lock_or_recover().clear();
-            // Every per-page result read before authentication came from
-            // undecrypted streams or an empty encrypted-page read. ~keep
-            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
-                cache.clear();
-            }
             if let Some(cache) = self.painted_regions_cache.lock_or_recover().as_mut() {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            // Every per-page result read before authentication came from
+            // undecrypted streams or an empty encrypted-page read. Cleared after
+            // the page contents, so a read that starts under the new generation
+            // never decodes a content stream cached before authentication. ~keep
+            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+                cache.clear();
+            }
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.search_index.lock_or_recover().clear();

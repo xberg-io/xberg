@@ -696,3 +696,55 @@ fn a_digest_replay_after_interleaved_reads_leaves_a_fresh_reads_effects() {
         assert_eq!(replayed, read);
     }
 }
+
+/// What one flattened read of page 0 of `report_pdf` leaves in `caches`: whether the main or recent
+/// cache holds its flattened entry, whether either holds its preserved entry, and whether it left a
+/// digest. With `clear`, the white-text setting changes while the read interprets the page.
+fn stored_by_one_read(
+    caches: super::super::page_pass_cache::PagePassCaches,
+    paired: bool,
+    clear: bool,
+) -> (bool, bool, bool) {
+    use super::super::extract_api::{RawSpanKey, ScriptGeometry, after_next_page_pass_interpretation};
+    use super::super::page_pass_cache::PageLookup;
+    let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
+    doc.begin_page_passes();
+    if paired {
+        doc.expect_preserved_script_geometry();
+    }
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    if clear {
+        after_next_page_pass_interpretation(|doc| doc.set_keep_white_text(!doc.keeps_white_text()));
+    }
+    drop(doc.extract_spans_raw(0).unwrap());
+    let guard = doc.raw_page_spans_cache.lock().unwrap();
+    let caches = guard.as_ref().unwrap();
+    let held = |script_geometry| {
+        let key = RawSpanKey {
+            page_index: 0,
+            script_geometry,
+        };
+        !matches!(caches.lookup(&key, false), PageLookup::Absent)
+    };
+    (
+        held(ScriptGeometry::Flatten),
+        held(ScriptGeometry::Preserve),
+        caches.digest(0).is_some(),
+    )
+}
+
+/// A read that started before a clear stores nothing in the main cache (its flattened or paired
+/// preserved entry), the recent pages or the digests: it read under the setting the clear retired.
+#[test]
+fn a_read_interpreting_across_a_clear_stores_nothing() {
+    use super::super::page_pass_cache::PagePassCaches;
+    let main = || PagePassCaches::new(8 * 1024 * 1024, 0).without_recent();
+    let recent = || PagePassCaches::new(0, RECENT_TEST_BYTES).without_digests();
+    let digests = || PagePassCaches::new(0, 0).without_recent();
+    assert_eq!(stored_by_one_read(main(), true, false), (true, true, false));
+    assert_eq!(stored_by_one_read(recent(), false, false), (true, false, false));
+    assert_eq!(stored_by_one_read(digests(), false, false), (false, false, true));
+    assert_eq!(stored_by_one_read(main(), true, true), (false, false, false));
+    assert_eq!(stored_by_one_read(recent(), false, true), (false, false, false));
+    assert_eq!(stored_by_one_read(digests(), false, true), (false, false, false));
+}

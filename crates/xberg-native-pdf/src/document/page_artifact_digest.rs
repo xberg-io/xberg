@@ -60,8 +60,15 @@ pub(super) struct PageArtifactDigest {
 impl PdfDocument {
     /// Keep the sweep inputs of `page`, a fresh flattened interpretation, when the passes run, no
     /// digest of the page exists yet and the page-pass cache does not hold the page (its later
-    /// reads are hits then). A page whose digest cannot be built or kept is read by the sweep.
-    pub(super) fn record_artifact_digest(&self, page_index: usize, key: &RawSpanKey, page: &InterpretedPage) {
+    /// reads are hits then), and the read started under the caches' `generation`. A page whose
+    /// digest cannot be built or kept is read by the sweep.
+    pub(super) fn record_artifact_digest(
+        &self,
+        page_index: usize,
+        key: &RawSpanKey,
+        page: &InterpretedPage,
+        generation: Option<u64>,
+    ) {
         let signatures_unset = self.running_artifact_signatures.lock_or_recover().is_none();
         let sweep_pending = signatures_unset && self.page_count().is_ok_and(|pages| pages >= 2);
         let wanted = sweep_pending
@@ -79,7 +86,7 @@ impl PdfDocument {
         let bytes =
             size_of::<PageArtifactDigest>() + digest.inputs.estimated_bytes() + digest.effects.estimated_bytes();
         if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
-            caches.insert_digest(page_index, Arc::new(digest), bytes);
+            caches.insert_digest(generation, page_index, Arc::new(digest), bytes);
         }
     }
 
