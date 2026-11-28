@@ -251,7 +251,7 @@ impl CachedFormSpans {
 
     pub(crate) fn replay_pen_continuations(
         &self,
-        destination: &mut HashSet<crate::extractors::text::SpanKey>,
+        destination: &mut ahash::AHashSet<crate::extractors::text::SpanKey>,
         sequence_start: usize,
     ) {
         destination.extend(

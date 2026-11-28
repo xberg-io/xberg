@@ -2562,7 +2562,7 @@ pub struct TextExtractor<'doc> {
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
-    pen_continuations: HashSet<SpanKey>,
+    pen_continuations: AHashSet<SpanKey>,
     /// The page-level spans drawn in render mode 3, the invisible text an OCR layer is drawn in. The
     /// merge breaks words between such spans (see `merge_adjacent_spans`). Form XObject text is not
     /// noted, so a cached form replays the same merge as its first walk. Reset with

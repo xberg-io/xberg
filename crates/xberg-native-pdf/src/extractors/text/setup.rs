@@ -69,7 +69,7 @@ impl<'doc> TextExtractor<'doc> {
             tj_span_buffer: None,
             span_sequence_counter: 0,
             pen_seam: None,
-            pen_continuations: HashSet::new(),
+            pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
             marked_content_stack: Vec::new(),
             saw_reversed_chars: false,
