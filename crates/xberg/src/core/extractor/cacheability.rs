@@ -47,6 +47,10 @@ enum ModelObservation {
     /// The candidate directories and the `+`-joined list the Han retry reads with.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     HanRetry(Vec<String>, String),
+    /// The orientation model of a directory as the outer key saw it; the engine's own reading is
+    /// observed under [`Self::Osd`].
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    OsdIdentity(PathBuf),
     /// The canonical directory and the `+`-joined languages of the primary model files.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     PrimaryPacks(PathBuf, String),
@@ -429,9 +433,30 @@ fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimaryS
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
     osd_revision_with(directory, crate::cache::blake3_hash_file)
+}
+
+/// What the outer key sees of the orientation model in `directory`: its content digest through
+/// the per-file memo ([`content_sha256`](crate::ocr::tessdata_download::content_sha256)), so on
+/// Unix a file already read costs a `stat`. Observed like [`osd_revision`], but under its own key,
+/// since the engine reads the file through a different digest.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn osd_identity(directory: &Path) -> crate::Result<blake3::Hash> {
+    let result = read_osd_revision(directory, |path| {
+        crate::ocr::tessdata_download::content_sha256(path)
+            .ok_or_else(|| crate::XbergError::cache(format!("Cannot identify '{}'", path.display())))
+    });
+    match &result {
+        Ok((root, revision)) => {
+            if let Some(context) = current() {
+                context.observe_model(ModelObservation::OsdIdentity(root.clone()), *revision);
+            }
+        }
+        Err(_) => invalidate_current(),
+    }
+    result.map(|(_, revision)| revision)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
