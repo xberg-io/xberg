@@ -539,17 +539,24 @@ fn test_publishing_a_model_never_exposes_a_partial_file() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("eng.traineddata");
     let bytes = vec![7_u8; 1 << 20];
+    let finished = std::sync::atomic::AtomicBool::new(false);
 
     let seen_partial = std::thread::scope(|scope| {
         let reader = scope.spawn(|| {
             loop {
+                // ~keep Read before the stat: a publish that failed leaves no file, and the scope
+                // would otherwise wait on this loop forever instead of reporting the failure.
+                let publish_returned = finished.load(std::sync::atomic::Ordering::Acquire);
                 match std::fs::metadata(&target) {
                     Ok(metadata) => break metadata.len() != bytes.len() as u64,
+                    Err(_) if publish_returned => break false,
                     Err(_) => std::thread::yield_now(),
                 }
             }
         });
-        assert!(crate::ocr::tessdata_download::publish(&bytes, &target).unwrap());
+        let published = crate::ocr::tessdata_download::publish(&bytes, &target);
+        finished.store(true, std::sync::atomic::Ordering::Release);
+        assert!(published.unwrap());
         reader.join().unwrap()
     });
 
