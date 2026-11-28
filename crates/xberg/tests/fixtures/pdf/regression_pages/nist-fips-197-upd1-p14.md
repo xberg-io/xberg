@@ -1,4 +1,4 @@
-is represented by the byte sequence a~0~ a~1~ a~2~ ... a~13~ a~14~ a~15~, (3.4) where $a_{0} ={r_{0} r_{1}$ ... r~7~}; a~1~ ={r~8~ r~9~ ... r~15~}; (3.5) . . $a_{15} ={r_{120} r_{121}$ ... r~127~}.
+is represented by the byte sequence a~0~ a~1~ a~2~ ... a~13~ a~14~ a~15~, (3.4) where $a_{0} =\\{r_{0} r_{1}$ ... r~7~}; a~1~ ={r~8~ r~9~ ... r~15~}; (3.5) . . $a_{15} =\\{r_{120} r_{121}$ ... r~127~}.
 
 As described in Section 3.2, the bits within any individual byte are indexed in decreasing order from left to right. This ordering is more natural for the fnite feld arithmetic on bytes that is described in Section 4. The two types of bit indices for byte sequences are illustrated in Table 2.
 

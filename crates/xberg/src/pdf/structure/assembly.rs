@@ -1544,6 +1544,26 @@ fn copy_mapped(out: &mut String, text: &str, from: usize, to: usize, start_map: 
     }
 }
 
+/// [`copy_mapped`] into TeX source: a literal brace of the text is written `\{` or `\}`, since
+/// bare it would open or close a group.
+fn copy_math_mapped(
+    out: &mut String,
+    text: &str,
+    from: usize,
+    to: usize,
+    start_map: &mut [usize],
+    end_map: &mut [usize],
+) {
+    for (offset, ch) in text[from..to].char_indices() {
+        start_map[from + offset] = out.len();
+        end_map[from + offset] = out.len();
+        if matches!(ch, '{' | '}') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+}
+
 /// Append `text[start..end]` as TeX source: each script annotation inside it becomes
 /// `^{..}` or `_{..}`. `scripts` must satisfy [`math_span_holds_its_scripts`].
 fn append_math_source(
@@ -1560,7 +1580,7 @@ fn append_math_source(
     let mut cursor = start;
     for script in ordered {
         let (script_start, script_end) = (script.start as usize, script.end as usize);
-        copy_mapped(out, text, cursor, script_start, start_map, end_map);
+        copy_math_mapped(out, text, cursor, script_start, start_map, end_map);
         start_map[script_start] = out.len();
         end_map[script_start] = out.len();
         out.push_str(if script.kind == AnnotationKind::Superscript {
@@ -1568,11 +1588,11 @@ fn append_math_source(
         } else {
             "_{"
         });
-        copy_mapped(out, text, script_start, script_end, start_map, end_map);
+        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
         out.push('}');
         cursor = script_end;
     }
-    copy_mapped(out, text, cursor, end, start_map, end_map);
+    copy_math_mapped(out, text, cursor, end, start_map, end_map);
 }
 
 /// The whole of `text` as TeX source with its script annotations written as `^{..}` and
@@ -4821,6 +4841,23 @@ mod tests {
             None,
         );
         assert_eq!(builder.build().elements[0].text, "so $x_{1} = 0$ here");
+    }
+
+    /// A literal brace of the source is a character, not a TeX group: unescaped, it leaves the
+    /// run's TeX unbalanced (gutenberg-38769 p458 once read `$p = f{ y^{2}$ + ab}`).
+    #[test]
+    fn inline_math_escapes_literal_braces_of_the_source() {
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.set_inline_math(true);
+        let text = "so p = f{ y2 + ab} here";
+        push_text_with_inline_math(
+            &mut builder,
+            text,
+            vec![script_note(text, "2", AnnotationKind::Superscript)],
+            None,
+            None,
+        );
+        assert_eq!(builder.build().elements[0].text, "so $p = f\\{ y^{2}$ + ab} here");
     }
 
     /// A run whose script has no base inside it cannot be written as TeX, so the paragraph keeps
