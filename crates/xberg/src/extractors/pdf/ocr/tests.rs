@@ -4781,6 +4781,43 @@ pub(super) mod tests {
         assert_eq!(route_recognition_sessions(None, Some(&probe)), None);
     }
 
+    /// Batch sizing runs before any stage dispatch re-seeds the registry, so after the public
+    /// `clear_ocr_backends()` a Tesseract-only pipeline must still read as bounded rather than
+    /// keep the full thread-budget batch.
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[test]
+    #[serial_test::serial]
+    fn pipeline_route_bound_survives_cleared_registry() {
+        crate::plugins::clear_ocr_backends().expect("clearing the global OCR registry must succeed");
+        let pipeline = crate::core::config::OcrPipelineConfig {
+            stages: vec![crate::core::config::OcrPipelineStage {
+                backend: "tesseract".to_string(),
+                priority: 100,
+                language: None,
+                tesseract_config: None,
+                paddle_ocr_config: None,
+                paddle_ocr_settings: None,
+                vlm_config: None,
+                backend_options: None,
+            }],
+            quality_thresholds: Default::default(),
+        };
+
+        let bound = route_recognition_sessions(Some(&pipeline), None);
+        crate::plugins::ensure_ocr_backends_initialized();
+
+        assert_eq!(
+            bound,
+            Some(crate::core::config::concurrency::recognition_concurrency()),
+            "a cleared registry must be re-seeded before the pipeline's stages are resolved"
+        );
+    }
+
     /// A batch renders all of its pages before any is read and keeps every raster until the
     /// batch's last read finishes, so the reads in flight at once are the rasters the route holds
     /// at once. With recognition admitting two pages, an eight-page batch rendered six pages only
