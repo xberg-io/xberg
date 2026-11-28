@@ -394,6 +394,10 @@ fn hash_tessdata_selection(
     let directory = canonical_tessdata_dir(&directory);
     hash.update(&[1]);
     frame(hash, directory.as_os_str().as_encoded_bytes());
+    // ~keep The engine expands a wildcard before it reads, so its list never matches this one.
+    if !wildcard {
+        super::cacheability::bind_primary_directory(&directory, &languages);
+    }
     if wildcard {
         let installed = installed_packs(&directory);
         hash_observed_packs(
