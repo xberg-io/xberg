@@ -125,6 +125,7 @@ pub struct PdfAnnotation {
     /// coordinates into a real-world quantity. `None` when the annotation
     /// carries no `/Measure`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.5.0"))]
     pub measure: Option<MeasureData>,
 }
@@ -213,6 +214,7 @@ pub struct PageViewport {
     pub name: Option<String>,
     /// Measurement dictionary for this viewport, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
     pub measure: Option<MeasureData>,
 }
 
