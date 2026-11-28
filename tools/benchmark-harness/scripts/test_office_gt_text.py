@@ -226,5 +226,42 @@ term
         )
 
 
+class OrgTests(_RenderCase):
+    def test_should_parse_headlines_lists_tables_blocks_and_drop_drawers_and_keywords(self):
+        import office_gt_text_org as org
+
+        source = b"""#+TITLE: Notes
+#+AUTHOR: Ann
+* TODO Tasks :work:
+:PROPERTIES:
+:ID: 1
+:END:
+Some /emphasis/ and a [[http://x][link]] with =code=.
+- one
+  continued
+  - nested
+1. first
+2) second
+| a | b |
+|---+---|
+| 1 | 2 |
+#+CAPTION: Cap
+#+BEGIN_SRC python
+  x = 1
+#+END_SRC
+** Done [fn:1]
+# a comment
+[fn:1] Footnote text.
+"""
+
+        self.assert_renders(
+            org.org_blocks(io.BytesIO(source)),
+            "# Notes\n\n## Tasks\n\nSome emphasis and a link with code.\n\n- one continued\n  - nested\n1. first\n"
+            "2. second\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nCap\n\n```\nx = 1\n```\n\n### Done\n\nFootnote text.\n",
+            "Notes\nTasks\nSome emphasis and a link with code.\none continued\nnested\n1. first\n2) second\na b\n1 2\n"
+            "Cap\nx = 1\nDone\nFootnote text.\n",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
