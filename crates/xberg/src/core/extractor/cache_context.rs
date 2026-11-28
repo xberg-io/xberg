@@ -43,6 +43,18 @@ impl CacheDependency {
                 dependency.collect_stage_models(config, mime);
                 dependency
             };
+            // ~keep The models of the stages past the bound are not in the key, and the runtime
+            // runs stages by priority, not by position.
+            let mut dependency = dependency;
+            if !dependency.tessdata.is_empty()
+                && config
+                    .ocr
+                    .as_ref()
+                    .and_then(|ocr| ocr.pipeline.as_ref())
+                    .is_some_and(|pipeline| pipeline.stages.len() > MAX_MODEL_SELECTIONS)
+            {
+                dependency.uncertifiable = true;
+            }
             dependency
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
@@ -312,9 +324,7 @@ fn hash_tessdata_selection(
     selection: &ModelSelection,
     env: &crate::ocr::processor::validation::TessdataEnv,
 ) -> bool {
-    use crate::ocr::processor::validation::{
-        canonical_tessdata_dir, existing_tessdata_dir_for, hash_pack_identities, tessdata_search_dirs,
-    };
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for, tessdata_search_dirs};
 
     fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
         hash.update(&(bytes.len() as u64).to_le_bytes());
@@ -356,11 +366,8 @@ fn hash_tessdata_selection(
             frame(hash, candidate.as_bytes());
             // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
             // here but is read as given, so its identity has to follow the file.
-            identified &= hash_pack_identities(
-                hash,
-                std::path::Path::new(&candidate),
-                required.iter().map(String::as_str),
-            );
+            let required_refs: Vec<&str> = required.iter().map(String::as_str).collect();
+            identified &= hash_observed_packs(hash, &canonical_tessdata_dir(&candidate), &required_refs);
         }
         for language in &languages {
             frame(hash, language.as_bytes());
@@ -971,6 +978,63 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(selected(&disabled, "application/zip"), 0);
+    }
+
+    #[test]
+    fn a_pipeline_longer_than_the_selection_bound_makes_every_input_uncertifiable() {
+        let stages: Vec<_> = (0..=MAX_MODEL_SELECTIONS)
+            .map(|_| serde_json::json!({"backend": "tesseract"}))
+            .collect();
+        let ocr: OcrConfig = serde_json::from_value(serde_json::json!({"pipeline": {"stages": stages}})).unwrap();
+        let config = ExtractionConfig {
+            ocr: Some(ocr),
+            ..Default::default()
+        };
+        for mime in ["application/zip", "message/rfc822", "application/pdf", "image/png"] {
+            assert!(CacheDependency::for_config(&config, Some(mime)).uncertifiable, "{mime}");
+        }
+        assert!(!CacheDependency::for_config(&ExtractionConfig::default(), Some("application/zip")).uncertifiable);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_best_pack_swapped_and_restored_between_key_and_ocr_cannot_publish() {
+        use crate::core::config::TessdataModel;
+        use crate::core::extractor::cacheability;
+        use crate::ocr::processor::validation::{TessdataEnv, model_cache_dir};
+
+        let cache = tempfile::tempdir().unwrap();
+        let managed = model_cache_dir(cache.path(), TessdataModel::Best);
+        std::fs::create_dir_all(&managed).unwrap();
+        let pack = managed.join("eng.traineddata");
+        std::fs::write(&pack, b"not the pinned best pack").unwrap();
+        let selection = ModelSelection {
+            languages: vec!["eng".into()],
+            directory: None,
+            tessdata_model: TessdataModel::Best,
+            mixed_pdf_khmer: false,
+            vertical_japanese_retry: false,
+        };
+        let env = TessdataEnv {
+            tessdata_prefix: None,
+            cache_dir: Some(cache.path().into()),
+            system_paths: false,
+            model: TessdataModel::Best,
+        };
+        let key = || {
+            let mut hash = blake3::Hasher::new();
+            assert!(hash_tessdata_selection(&mut hash, &selection, &env));
+        };
+
+        cacheability::scope(async {
+            key();
+            assert!(cacheability::can_publish_outer_result());
+            std::fs::write(&pack, b"another wrong pack, read meanwhile").unwrap();
+            key();
+            std::fs::write(&pack, b"not the pinned best pack").unwrap();
+            key();
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
     }
 
     #[test]
