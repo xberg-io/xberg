@@ -66,6 +66,23 @@ struct Operation {
         all(feature = "ocr", not(target_arch = "wasm32"))
     ))]
     revisions: Mutex<HashMap<ModelObservation, blake3::Hash>>,
+    /// Per `+`-joined primary language list, the directories the key resolved it to and those
+    /// the engine read it from.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    primary_directories: Mutex<HashMap<String, PrimaryDirectories>>,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct PrimaryDirectories {
+    keyed: Vec<PathBuf>,
+    read: Vec<PathBuf>,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+enum PrimarySide {
+    Key,
+    Engine,
 }
 
 #[cfg(feature = "tokio-runtime")]
@@ -360,6 +377,61 @@ pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identi
             ModelObservation::PrimaryPacks(directory.to_path_buf(), languages.join("+")),
             identity,
         );
+    }
+}
+
+/// Record that the outer key resolved the primary packs of `languages` to `directory`.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn bind_primary_directory(directory: &Path, languages: &[&str]) {
+    record_primary_directory(directory, languages, PrimarySide::Key);
+}
+
+/// Record that the engine read the primary packs of `languages` from `directory`.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn read_primary_directory(directory: &Path, languages: &[&str]) {
+    record_primary_directory(directory, languages, PrimarySide::Engine);
+}
+
+/// Block the outer write once the engine read a language list from a directory the key never
+/// resolved it to: a directory that stopped serving the packs between the key and the read, and
+/// served them again before the publish check, would otherwise store text read from the fallback
+/// directory under its key. The pack observations cannot tell, since each directory is keyed on
+/// its own packs. Either side may come first, as the key is computed again before the write.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimarySide) {
+    let Some(context) = current() else {
+        return;
+    };
+    let Ok(mut directories) = context.0.primary_directories.lock() else {
+        context.invalidate();
+        tracing::warn!("Model observation state was poisoned; bypassing operation caches");
+        return;
+    };
+    let list = languages.join("+");
+    if !directories.contains_key(&list) && directories.len() >= MAX_MODEL_ROOTS {
+        drop(directories);
+        context.invalidate();
+        tracing::warn!("Model observation bound reached; bypassing operation caches");
+        return;
+    }
+    let entry = directories.entry(list).or_default();
+    let seen = match side {
+        PrimarySide::Key => &mut entry.keyed,
+        PrimarySide::Engine => &mut entry.read,
+    };
+    if !seen.iter().any(|seen| seen == directory) {
+        if seen.len() >= MAX_MODEL_ROOTS {
+            drop(directories);
+            context.invalidate();
+            tracing::warn!("Model observation bound reached; bypassing operation caches");
+            return;
+        }
+        seen.push(directory.to_path_buf());
+    }
+    let unkeyed_read = !entry.keyed.is_empty() && entry.read.iter().any(|read| !entry.keyed.contains(read));
+    drop(directories);
+    if unkeyed_read {
+        block_outer_result_publication();
     }
 }
 
