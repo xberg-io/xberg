@@ -23,9 +23,7 @@ $$
 (17)\frac{7x^{2}+9x-1}{(3x-2)^{4}}.
 $$
 
-$$
-{}^{(18)}(x^{3}-8)(x-2)^{.}
-$$
+(18) . (x<sup>3</sup> − 8)(x − 2)
 
 **Differential of an Inverse Function.**
 

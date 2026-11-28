@@ -812,3 +812,27 @@ fn should_take_a_problem_label_level_with_a_fraction_bar_as_the_axis() {
         ["$$(15)\\frac{3x^{2}+2x+1}{(x+2)(x^{2}+x+1)^{2}}.$$"]
     );
 }
+
+/// Gutenberg 33283 p139, exercise (18), whose numerator `x^2` stands too far off to join: the
+/// label is no script of the denominator (`{}^{(18)}(x^{3}-8)(x-2)^{.}`), so the group is kept
+/// as its source text.
+#[test]
+fn should_not_hang_a_problem_label_on_a_formula_as_a_script() {
+    const SUP: &str = "PSEHXM+CMR8";
+    let spans = vec![
+        span("(18)", MR, 11.96, 232.69, 20.81, 477.56),
+        span(".", MR, 11.96, 338.92, 3.25, 477.56),
+        span("(", MR, 11.96, 260.55, 4.55, 469.36),
+        span("x", MMI, 11.96, 265.10, 6.65, 469.36),
+        span("3", SUP, 7.97, 271.75, 4.23, 473.47),
+        span("−", "CLCCHF+CMSY10", 11.96, 279.14, 9.30, 469.36),
+        span("8)(", MR, 11.96, 291.10, 14.96, 469.36),
+        span("x", MMI, 11.96, 306.05, 6.65, 469.36),
+        span("−", "CLCCHF+CMSY10", 11.96, 315.36, 9.30, 469.36),
+        span("2)", MR, 11.96, 327.32, 10.41, 469.36),
+    ];
+    assert_eq!(
+        rewrite_math_spans(&spans).map(|rewritten| texts(&rewritten).join(" ")),
+        None
+    );
+}

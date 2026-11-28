@@ -146,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a literal brace inside an inline formula found in PDF prose is written `\{` or `\}`, so the formula's TeX stays balanced instead of opening a group (`$p = f{ y^{2}$`). (#3487)
 - **pdf:** a radical sign of a TeX extension font that no rebuilt formula takes is read as `√` in the page text instead of the letter of its font slot (`= p .`). (#3487)
 - **pdf:** an exercise whose problem label and closing full stop sit level with its fraction bar is rebuilt as `(15)\frac{...}{...}.` instead of a numerator carrying the label as a subscript and a separate denominator. (#3487)
+- **pdf:** a problem label that native math rebuild could only hang on a formula as a script with no base (`{}^{(18)}(x^{3}-8)(x-2)^{.}`) leaves the group as its source text. (#3487)
 - **ocr:** a table detected on a standalone image is placed before the first paragraph below its top edge instead of after every paragraph, so a summary under a table no longer reads before it. Tables are ordered top to bottom; images recognized rotated keep the previous order.
 - **ocr:** `use_cache: false` on the extraction request now bypasses the OCR result cache; before, repeated runs still read cached OCR results. An `ocr.backend_options` that sets only `use_cache` no longer moves OCR off the default route.
 - **layout:** multi-page 300 dpi scans no longer lose layout detection because a fixed eight-page chunk exceeded the content-size budget; chunks now close before the page that would exceed it.
