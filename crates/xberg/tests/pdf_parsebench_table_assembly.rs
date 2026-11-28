@@ -1,22 +1,22 @@
-//! Native table assembly on ParseBench pages from the bucket-fetched corpus. Each test prints a
-//! SKIP line and returns when its page is not present.
+//! Native table assembly on ParseBench pages from the license-restricted benchmark reference
+//! corpus (`.corpus-cache/`), which the public fixture fetch cannot materialise. Each test prints
+//! a SKIP line and returns when its page is not present, even under `XBERG_REQUIRE_TEST_FIXTURES`.
 
 #![cfg(feature = "pdf")]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 mod helpers;
 
-use helpers::{extract_bytes_document_blocking, get_test_file_path, require_test_fixtures};
+use helpers::{extract_bytes_document_blocking, get_test_file_path};
 use xberg::{ExtractedDocument, ExtractionConfig, OutputFormat};
 
 fn extract(relative: &str) -> Option<ExtractedDocument> {
     let path = get_test_file_path(relative);
     let pdf = match std::fs::read(&path) {
         Ok(pdf) => pdf,
-        Err(error) if require_test_fixtures() => panic!("required fixture {} unavailable: {error}", path.display()),
         Err(error) => {
             eprintln!(
-                "SKIP: fixture {} not available ({error}); run `python3 test_documents/scripts/fetch_corpus.py`",
+                "SKIP: fixture {} not available ({error}); run `scripts/benchmarks/restore-corpus-cache.sh`",
                 path.display()
             );
             return None;

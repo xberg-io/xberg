@@ -4084,7 +4084,7 @@ mod tests {
     }
 
     /// The first page's column-aware text, or `None` when the fixture is absent; a missing
-    /// fixture fails the test under `XBERG_REQUIRE_TEST_FIXTURES=1`.
+    /// public-corpus fixture fails the test under `XBERG_REQUIRE_TEST_FIXTURES=1`.
     fn extract_fixture_page(relative: &str) -> Option<String> {
         extract_fixture_page_at(relative, 0)
     }
@@ -4092,8 +4092,12 @@ mod tests {
     /// Page `page_index`'s column-aware text, or `None` when the fixture is absent.
     fn extract_fixture_page_at(relative: &str, page_index: usize) -> Option<String> {
         let Some(bytes) = crate::utils::read_test_fixture(relative) else {
+            // `.corpus-cache/` is the license-restricted benchmark reference corpus. The public
+            // bucket refuses it and the fixture fetch cannot materialise it, so requiring it
+            // would fail every CI run. ~keep
             assert!(
-                std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+                relative.starts_with(".corpus-cache/")
+                    || std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
                 "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
             );
             return None;
