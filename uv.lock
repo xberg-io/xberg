@@ -1730,6 +1730,15 @@ standard = [
 ]
 
 [[package]]
+name = "docutils"
+version = "0.23"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/39/a4/5180d9afc57e8fca05601dd652bdff19604c218814037fe90ffc7625a50a/docutils-0.23.tar.gz", hash = "sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e", size = 2303823, upload-time = "2026-05-27T17:41:06.934Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/32/91/30151a39f7570f448ed84529390628a651d7f27c87d73c9b887f8189695e/docutils-0.23-py3-none-any.whl", hash = "sha256:25d013af9bf23bc1c7b2b093dff4208166c53a94786c9e447808335ef1185fea", size = 634701, upload-time = "2026-05-27T17:40:58.442Z" },
+]
+
+[[package]]
 name = "docvortex"
 version = "0.6.26"
 source = { registry = "https://pypi.org/simple" }
@@ -3311,6 +3320,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/36/c1/d67e77aa07100e3b2d4c0d9ef6922646d9c4bab25cc04f91023aefc72418/maturin-1.16.0-py3-none-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:5b0573a146803f24566f5b301a4572a8e49bcab4917175407c730da13b46e134", size = 11100193, upload-time = "2026-10-29T14:09:29.659Z" },
     { url = "https://files.pythonhosted.org/packages/76/44/ccef52f02ab0e1f7258bc8fe0140b4991c6287458ef883af1027f946a253/maturin-1.16.0-py3-none-manylinux_2_31_riscv64.musllinux_1_1_riscv64.whl", hash = "sha256:c16d3589cbddda9420237fdb1394b1a9b36483c0bce83b23de6118c908a8e940", size = 10663849, upload-time = "2026-10-29T14:09:32.183Z" },
     { url = "https://files.pythonhosted.org/packages/63/b8/c25ce706c4797ee1663bcf1f386ffe91d8a3b3589700a135a204b49bc4b0/maturin-1.16.0-py3-none-win_amd64.whl", hash = "sha256:9d43a2adf51a2794e907a8f7dbad06eb114d5edb0909c73c1fa9040f15e584e9", size = 10575645, upload-time = "2026-10-29T14:09:37.864Z" },
+]
+
+[[package]]
+name = "mdit-py-plugins"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "markdown-it-py" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ad/a4/77a4e1be19fd9b08993c76d5e54979ac836b327754f1f5fecfed1b56cc67/mdit_py_plugins-0.7.0.tar.gz", hash = "sha256:26d2179227aaf4d1dc7acffe7a738cbd15cade6b5a61cff0a2cbf9fed93efede", size = 51268, upload-time = "2026-11-10T16:29:31.081Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4d/d3/d07e61326f150944ead0da9d0b39fb20d7fa367bbc951b10fca6bb1c7382/mdit_py_plugins-0.7.0-py3-none-any.whl", hash = "sha256:7f8e30403f3dd8bfe3afcdcbc6e61066d3f2e714167507b9c26eb385ec399353", size = 72937, upload-time = "2026-11-10T16:29:29.847Z" },
 ]
 
 [[package]]
@@ -8512,10 +8533,16 @@ bench-docling = [
     { name = "transformers" },
 ]
 bench-gt = [
+    { name = "docutils" },
+    { name = "markdown-it-py" },
+    { name = "mdit-py-plugins" },
     { name = "odfpy" },
+    { name = "olefile" },
     { name = "openpyxl" },
+    { name = "pylatexenc" },
     { name = "python-docx" },
     { name = "python-pptx" },
+    { name = "xlrd" },
 ]
 bench-markitdown = [
     { name = "markitdown", extra = ["all"], marker = "extra == 'group-9-xberg-dev-bench-markitdown' or extra == 'group-9-xberg-dev-bench-docling' and (extra == 'group-9-xberg-dev-bench-mineru' or extra == 'group-9-xberg-dev-bench-paddleocr-python' or extra == 'group-9-xberg-dev-bench-pymupdf4llm' or extra == 'group-9-xberg-dev-bench-rapidocr' or extra == 'group-9-xberg-dev-bench-unstructured') or extra == 'group-9-xberg-dev-bench-mineru' and (extra == 'group-9-xberg-dev-bench-paddleocr-python' or extra == 'group-9-xberg-dev-bench-pymupdf4llm' or extra == 'group-9-xberg-dev-bench-rapidocr' or extra == 'group-9-xberg-dev-bench-unstructured') or extra == 'group-9-xberg-dev-bench-paddleocr-python' and (extra == 'group-9-xberg-dev-bench-pymupdf4llm' or extra == 'group-9-xberg-dev-bench-rapidocr' or extra == 'group-9-xberg-dev-bench-unstructured') or extra == 'group-9-xberg-dev-bench-pymupdf4llm' and (extra == 'group-9-xberg-dev-bench-rapidocr' or extra == 'group-9-xberg-dev-bench-unstructured') or extra == 'group-9-xberg-dev-bench-rapidocr' and extra == 'group-9-xberg-dev-bench-unstructured'" },
@@ -8578,10 +8605,16 @@ bench-docling = [
     { name = "transformers", specifier = ">=5.10.0" },
 ]
 bench-gt = [
+    { name = "docutils", specifier = "==0.23" },
+    { name = "markdown-it-py", specifier = "==4.3.0" },
+    { name = "mdit-py-plugins", specifier = "==0.7.0" },
     { name = "odfpy", specifier = "==1.4.1" },
+    { name = "olefile", specifier = "==0.47" },
     { name = "openpyxl", specifier = "==3.1.5" },
+    { name = "pylatexenc", specifier = "==2.11" },
     { name = "python-docx", specifier = "==1.2.0" },
     { name = "python-pptx", specifier = "==1.0.2" },
+    { name = "xlrd", specifier = "==2.0.2" },
 ]
 bench-markitdown = [{ name = "markitdown", extras = ["all"], specifier = "==0.1.9" }]
 bench-mineru = [
