@@ -325,7 +325,8 @@ fn span_mask(len: usize, members: &[usize]) -> Vec<bool> {
 /// The regions a split of one region yields, in reading order: `read_as_is` is a finished group,
 /// `header` a header band to partition, then `parts`.
 struct RegionSplit {
-    is_column_cut: bool,
+    /// Whether the parts of the split are still inside the header band the region belongs to.
+    parts_in_header: bool,
     read_as_is: Vec<usize>,
     header: Vec<usize>,
     parts: Vec<Vec<usize>>,
@@ -336,6 +337,8 @@ struct ColumnCut {
     header: Vec<usize>,
     /// `header` is already in reading order, row by row; it is read as it stands, not cut again.
     header_in_rows: bool,
+    /// `header` is the running head found by `leading_crossing_row_spans`, not a header band.
+    header_is_leading_row: bool,
     left: Vec<usize>,
     right: Vec<usize>,
 }
@@ -1385,7 +1388,7 @@ impl XYCutStrategy {
                     (Vec::new(), cut.header)
                 };
                 Some(RegionSplit {
-                    is_column_cut: true,
+                    parts_in_header: in_header && cut.header_is_leading_row,
                     read_as_is,
                     header,
                     parts: vec![cut.left, cut.right],
@@ -1393,7 +1396,7 @@ impl XYCutStrategy {
             } else {
                 self.find_vertical_split_indexed(all_spans, indices)
                     .map(|(top, bottom)| RegionSplit {
-                        is_column_cut: false,
+                        parts_in_header: in_header,
                         read_as_is: Vec::new(),
                         header: Vec::new(),
                         parts: vec![top, bottom],
@@ -1403,7 +1406,7 @@ impl XYCutStrategy {
 
         for horizontal in [self.prefer_horizontal, !self.prefer_horizontal] {
             if let Some(RegionSplit {
-                is_column_cut,
+                parts_in_header,
                 read_as_is,
                 header,
                 parts,
@@ -1414,7 +1417,6 @@ impl XYCutStrategy {
                     result.push(read_as_is);
                 }
                 result.extend(self.partition_indexed_in(all_spans, &header, depth + 1, true));
-                let parts_in_header = in_header && !is_column_cut;
                 for part in parts.iter().filter(|part| !part.is_empty()) {
                     result.extend(self.partition_indexed_in(all_spans, part, depth + 1, parts_in_header));
                 }
@@ -2648,6 +2650,7 @@ impl XYCutStrategy {
         let straddling = self.straddling_line_count(all_spans, indices, split_x);
         let mut header = Vec::new();
         let mut header_in_rows = false;
+        let mut header_is_leading_row = false;
         if straddling >= MIN_PEELED_FULL_WIDTH_LINES {
             (header, header_in_rows) = self.header_band_spans(all_spans, indices, split_x);
             let in_header = span_mask(all_spans.len(), &header);
@@ -2662,6 +2665,7 @@ impl XYCutStrategy {
             let (_, right_side) = self.partition_lines_at(all_spans, indices, lines, split_x);
             if leading.iter().any(|i| right_side.contains(i)) {
                 header = leading;
+                header_is_leading_row = true;
             }
         }
 
@@ -2685,7 +2689,7 @@ impl XYCutStrategy {
 
         // Real column splits produce balanced partitions. A 95/5 split is
         // almost always from edge dips or stray content, not a column. ~keep
-        let min_side = (indices.len() / 10).max(2);
+        let min_side = ((left.len() + right.len()) / 10).max(2);
         if left.len() < min_side || right.len() < min_side {
             return None;
         }
@@ -2771,6 +2775,7 @@ impl XYCutStrategy {
         Some(ColumnCut {
             header,
             header_in_rows,
+            header_is_leading_row,
             left,
             right,
         })
@@ -7187,11 +7192,11 @@ mod tests {
                 "Federal Register",
                 "/ Vol. 91, No. 81 / Tuesday, April 28, 2026 / Notices ",
                 "22837 ",
-                "CMIT No. ",
-                "Measure steward ",
-                "Measure name ",
                 "TABLE 5—PROPOSED VOLUNTARY MEASURES",
                 " IN THE",
+                "2028 HCBS QUALITY MEASURE SET—Continued ",
+                "CMIT No. ",
+                "Measure steward ",
             ]
         );
     }
