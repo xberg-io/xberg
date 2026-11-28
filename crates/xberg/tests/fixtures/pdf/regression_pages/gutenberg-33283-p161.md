@@ -9,10 +9,10 @@ $$
 1
 
 $$
-\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
+\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log^{2}}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
 $$
 
-2 x
+x
 
 ϵ
 

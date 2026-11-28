@@ -722,7 +722,11 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         while changed {
             changed = false;
             for &piece in &remaining {
-                if members.contains(&piece.span) || covers_axis(piece) || !hangs_off(piece, &unit, base, size) {
+                if members.contains(&piece.span)
+                    || covers_axis(piece)
+                    || !hangs_off(piece, &unit, base, size)
+                    || scripts_another_row(piece, &remaining, &members, size)
+                {
                     continue;
                 }
                 members.insert(piece.span);
@@ -738,6 +742,27 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
 
 fn contains(group: &[&Piece<'_>], piece: &Piece<'_>) -> bool {
     group.iter().any(|member| std::ptr::eq(*member, piece))
+}
+
+/// Whether script-size `piece`, off this unit's axis, is a script of a full-size glyph of
+/// another row instead: on that glyph's baseline and right after it, as the exponent of the
+/// line below is when exercises are set one per line (`(a-5b)^2` under `(a+3b)^2`).
+fn scripts_another_row(
+    piece: &Piece<'_>,
+    remaining: &[&Piece<'_>],
+    members: &std::collections::HashSet<usize>,
+    size: f32,
+) -> bool {
+    piece.size <= size * SCRIPT_SIZE_RATIO
+        && remaining.iter().any(|other| {
+            !members.contains(&other.span)
+                && !other.is_blank()
+                && other.size >= size * SCRIPT_SIZE_RATIO
+                && piece.base > other.base + size * STRUCTURE_OFFSET_EM
+                && piece.base - other.base <= other.size * SAME_ROW_EM
+                && piece.x0 >= other.x0
+                && piece.x0 - other.x1 <= size * SCRIPT_REACH_EM
+        })
 }
 
 /// Whether `piece` attaches to a formula whose axis is at `base`.

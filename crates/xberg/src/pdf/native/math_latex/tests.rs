@@ -836,3 +836,36 @@ fn should_not_hang_a_problem_label_on_a_formula_as_a_script() {
         None
     );
 }
+
+/// Gutenberg 36670 p106, exercises 12 and 13 set one per line: the exponent of `(a-5b)` sits
+/// within a limit's reach under the `)` of the line above, but it scripts the `)` of its own
+/// line, so neither line takes it as a subscript (`(a+3b)_{2}^{2}`, `(a-5b)-9c^{2}`).
+#[test]
+fn should_leave_the_exponent_of_the_line_below_to_that_line() {
+    const BX: &str = "XULGOR+CMBX12";
+    const R12: &str = "FQBHCU+CMR12";
+    const SY: &str = "LKAHCF+CMSY10";
+    const SUP: &str = "GFCZPI+CMR8";
+    let line = |label: &str, inner: &str, tail: &str, base: f32| {
+        vec![
+            span(label, BX, 11.96, 184.16, 17.19, base),
+            span(" (", R12, 11.96, 201.34, 12.36, base),
+            span("a", MMI, 11.96, 213.70, 6.14, base),
+            span(inner, R12, 11.96, 219.85, 20.27, base),
+            span("b", MMI, 11.96, 240.12, 4.98, base),
+            span(")", R12, 11.96, 245.09, 4.55, base),
+            span("2", SUP, 7.97, 249.65, 4.23, base + 4.11),
+            span("−", SY, 11.96, 257.04, 9.30, base),
+            span(tail, R12, 11.96, 266.33, 14.36, base),
+            span("c", MMI, 11.96, 280.69, 5.04, base),
+            span("2", SUP, 7.97, 285.73, 4.23, base + 4.11),
+            span(".", R12, 11.96, 290.47, 3.25, base),
+        ]
+    };
+    let mut spans = line("12.", " + 3", " 16", 202.06);
+    spans.extend(line("13.", " − 5", " 9", 180.94));
+    let rewritten = rewrite_math_spans(&spans).expect("both exercises are rewritten");
+    let mut formulas = texts(&rewritten);
+    formulas.sort_unstable();
+    assert_eq!(formulas, ["$$12.(a+3b)^{2}-16c^{2}.$$", "$$13.(a-5b)^{2}-9c^{2}.$$"]);
+}

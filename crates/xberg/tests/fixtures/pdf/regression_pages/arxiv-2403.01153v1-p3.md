@@ -7,22 +7,22 @@ $$
 (2) Where ∥H(f, t)∥ and $e^{i\theta}$ symbolize the amplitude and phase of the transmitted signal, respectively. Thus, the received CSI can be rewritten as:
 
 $$
-\parallel H(f,t)\parallel\cdot e^{j\theta}=\parallel H_{s}(f,t)\parallel\cdot e^{j\theta s}+\parallel H_{m}(f,t)\parallel\cdot e_{j\theta n}^{j\theta m}
+\parallel H(f,t)\parallel\cdot e^{j\theta}=\parallel H_{s}(f,t)\parallel\cdot e^{j\theta s}+\parallel H_{m}(f,t)\parallel\cdot e^{j\theta m}
 $$
 
 (3)
 
-$$+\parallel H_{n}(f,t)\parallel\cdot e$$
+$$+\parallel H_{n}(f,t)\parallel\cdot e^{j\theta n}$$
 
 However, the phase information in CSI is often affected by factors like carrier frequency offset and sampling frequency offset, leading to significant errors in CSI phase information. Also, the amplitude information in CSI changes with device restarts. Hence, the actual measured CSI is:
 
 $$
-\parallel H_{R}(f,t)\parallel\cdot e^{j\theta_{R}}=\alpha(\parallel H_{s}(f,t)\parallel\cdot e_{j\theta e}^{j\theta s}
+\parallel H_{R}(f,t)\parallel\cdot e^{j\theta_{R}}=\alpha(\parallel H_{s}(f,t)\parallel\cdot e^{j\theta s}
 $$
 
 (4)
 
-$$+\parallel H_{m}(f,t)\parallel\cdot e^{j\theta m}+\parallel H_{n}(f,t)\parallel\cdot e^{j\theta n})e$$
+$$+\parallel H_{m}(f,t)\parallel\cdot e^{j\theta m}+\parallel H_{n}(f,t)\parallel\cdot e^{j\theta n})e^{j\theta e}$$
 
 Where $\parallel H_{R}(f,t)\parallel$ is the actual received amplitude, $\theta_{R}$ is the actual received phase, α is the amplitude offset, and $\theta_{e}$ is the intrinsic phase difference between receiving antennas. Therefore, the received CSI requires calibration.
 

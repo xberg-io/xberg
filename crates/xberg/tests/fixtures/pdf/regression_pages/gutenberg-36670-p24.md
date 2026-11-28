@@ -2,9 +2,9 @@ FIRST STEPS IN ALGEBRA.
 
 16
 
-If $a=5,b=2,c=0,x=1,y_{c^{2}y^{2}.}$ = 3, find the value of
+If a = 5, b = 2, c = 0, x = 1, y = 3, find the value of
 
-$$13.4acy^{2}.16.2a^{2}b^{2}$$
+$$13.4acy^{2}.16.2a^{2}b^{2}c^{2}y^{2}.$$
 
 **19.** 3abcxy.
 
@@ -32,8 +32,6 @@ If a stands for 10, b for 4, and c for 3, find the value of the expression 5$ab-
 | = 200 − 90 − 80 |  |
 | = 30 . |  |
 
-${}&#95;{∴5ab-10c^{2}}5\times4=80.$
-
-$$-5b^{2}$$
+$5b^{2}$
 
 42. In finding the value of a compound expression the operations indicated for each term must be performed before the operation indicated by the sign prefixed to the term. When there is no sign expressed between single symbols or between simple and compound expressions, it must be remembered that the sign understood is the sign of multiplication. Thus 2(a − b) has the same meaning as 2 × (a − b).
