@@ -994,19 +994,20 @@ async fn detect_image_layout(
     security_limits: crate::extractors::security::SecurityLimits,
 ) -> Result<(image::RgbImage, crate::layout::DetectionResult)> {
     let layout_content = content.to_vec();
-    let span = tracing::Span::current();
-    tokio::task::spawn_blocking(move || -> Result<_> {
-        let _entered = span.enter();
-        let rgb =
-            crate::extraction::image::decode_image_to_rgb8_with_security_limits(&layout_content, &security_limits)?;
-        drop(layout_content);
-        let mut engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
-            .map_err(|error| crate::XbergError::Other(format!("Layout engine init failed: {error}")))?;
-        let detection = engine.detect_with_security_limits(&rgb, &security_limits);
-        crate::layout::return_engine(engine);
-        let detection =
-            detection.map_err(|error| crate::XbergError::Other(format!("Layout detection failed: {error}")))?;
-        Ok((rgb, detection))
+    let context = crate::core::worker_context::WorkerContext::capture();
+    tokio::task::spawn_blocking(move || {
+        context.run(|| -> Result<_> {
+            let rgb =
+                crate::extraction::image::decode_image_to_rgb8_with_security_limits(&layout_content, &security_limits)?;
+            drop(layout_content);
+            let mut engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
+                .map_err(|error| crate::XbergError::Other(format!("Layout engine init failed: {error}")))?;
+            let detection = engine.detect_with_security_limits(&rgb, &security_limits);
+            crate::layout::return_engine(engine);
+            let detection =
+                detection.map_err(|error| crate::XbergError::Other(format!("Layout detection failed: {error}")))?;
+            Ok((rgb, detection))
+        })
     })
     .await
     .map_err(|error| crate::XbergError::Other(format!("Image layout worker failed: {error}")))?
@@ -2271,16 +2272,17 @@ async fn build_rtl_recovery_crops(
 ) -> crate::Result<Vec<(usize, String, Vec<u8>)>> {
     #[cfg(feature = "tokio-runtime")]
     {
-        let span = tracing::Span::current();
+        let context = crate::core::worker_context::WorkerContext::capture();
         tokio::task::spawn_blocking(move || {
-            let _entered = span.enter();
-            build_rtl_recovery_crops_blocking(
-                image_bytes.as_slice(),
-                suspects,
-                processed_width,
-                processed_height,
-                &security_limits,
-            )
+            context.run(|| {
+                build_rtl_recovery_crops_blocking(
+                    image_bytes.as_slice(),
+                    suspects,
+                    processed_width,
+                    processed_height,
+                    &security_limits,
+                )
+            })
         })
         .await
         .map_err(|error| crate::XbergError::Other(format!("OCR recovery crop worker failed: {error}")))?
@@ -3017,16 +3019,17 @@ async fn recognize_cached_image_tables(
     if !has_table_region {
         return (crate::ocr::layout_assembly::RecognizedTablesOutcome::default(), None);
     }
-    let span = tracing::Span::current();
+    let context = crate::core::worker_context::WorkerContext::capture();
     let recognized = tokio::task::spawn_blocking(move || {
-        let _entered = span.enter();
-        let mut model = crate::layout::take_or_create_tatr(acceleration.as_ref(), thread_budget)?;
-        Some(crate::ocr::layout_assembly::recognize_page_tables_with_fallback(
-            &page_image,
-            &detection,
-            &elements,
-            &mut model,
-        ))
+        context.run(|| {
+            let mut model = crate::layout::take_or_create_tatr(acceleration.as_ref(), thread_budget)?;
+            Some(crate::ocr::layout_assembly::recognize_page_tables_with_fallback(
+                &page_image,
+                &detection,
+                &elements,
+                &mut model,
+            ))
+        })
     })
     .await;
     match recognized {

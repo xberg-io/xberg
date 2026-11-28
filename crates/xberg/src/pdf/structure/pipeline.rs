@@ -5012,7 +5012,7 @@ fn build_document_structure_with_native(
         ));
     }
 
-    let worker_context = crate::pdf::worker_context::WorkerContext::capture();
+    let worker_context = crate::core::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
         worker_context.run(|| {
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);

@@ -1,15 +1,18 @@
-//! The calling thread's tracing context, carried into rayon page workers.
+//! The calling thread's tracing context, carried into rayon and blocking-pool workers.
 
 /// A thread-local subscriber and the current span, captured on the calling thread.
 ///
-/// A rayon worker inherits neither: events and spans it emits would go to the global default
+/// A rayon or blocking-pool worker inherits neither: events and spans it emits would go to the global default
 /// subscriber, and its spans would have no parent. [`Self::run`] installs both around one unit
 /// of work.
+// Image-only builds use it only for layout and OCR workers that need extra features. ~keep
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) struct WorkerContext {
     dispatch: tracing::Dispatch,
     span: tracing::Span,
 }
 
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 impl WorkerContext {
     pub(crate) fn capture() -> Self {
         Self {
@@ -27,7 +30,7 @@ impl WorkerContext {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "pdf", not(target_arch = "wasm32")))]
 mod tests {
     use super::WorkerContext;
     use rayon::prelude::*;

@@ -1414,7 +1414,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
         // Each page runs under the caller's subscriber and span, which rayon workers do not
         // inherit; the page span below is then a child of the caller's stage span. ~keep
-        let context = crate::pdf::worker_context::WorkerContext::capture();
+        let context = crate::core::worker_context::WorkerContext::capture();
         let pages: Vec<Result<T>> = (0..count)
             .into_par_iter()
             .map(|page| {

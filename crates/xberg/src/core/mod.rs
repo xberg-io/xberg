@@ -54,6 +54,8 @@ pub mod server_config;
 /// binding surface (see `alef.toml` `[crates.exclude]`).
 #[cfg(feature = "pdf")]
 pub mod split;
+#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) mod worker_context;
 
 #[cfg(feature = "pdf")]
 pub use config::HierarchyConfig;
