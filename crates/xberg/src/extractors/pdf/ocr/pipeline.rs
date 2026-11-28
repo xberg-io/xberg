@@ -8361,12 +8361,17 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
     }
 }
 
-/// Whether `ocr` should be told the output format for `backend`: the VLM backend parses its
-/// Markdown response into structure only for Markdown output, and a caller-set
-/// `output_format` is kept. One rule for every route that hands the backend its config. ~keep
+/// Whether `ocr` should be told the output format for `backend`: the VLM backend and the candle
+/// backends that answer in Markdown parse it into structure only for Markdown output (#3474,
+/// #3493), and a caller-set `output_format` is kept. One rule for every route that hands the
+/// backend its config. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {
-    ocr.output_format.is_none() && crate::plugins::registry::canonical_ocr_backend_name(backend) == "vlm"
+    ocr.output_format.is_none()
+        && matches!(
+            crate::plugins::registry::canonical_ocr_backend_name(backend).as_str(),
+            "vlm" | "candle-glm-ocr" | "candle-paddleocr-vl" | "candle-deepseek-ocr"
+        )
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -10311,5 +10316,27 @@ mod geometry_evidence_tests {
     fn only_the_concurrent_route_runs_the_geometry_and_language_passes() {
         assert!(GeometryEvidence::concurrent().runs());
         assert!(!GeometryEvidence::sequential().runs());
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod markdown_backend_output_format_tests {
+    use super::wants_vlm_output_format;
+    use crate::core::config::{OcrConfig, OutputFormat};
+
+    #[test]
+    fn markdown_answering_backends_are_told_the_output_format_unless_the_caller_set_one() {
+        let unset = OcrConfig::default();
+        for backend in ["vlm", "candle-glm-ocr", "Candle-PaddleOCR-VL", "candle-deepseek-ocr"] {
+            assert!(wants_vlm_output_format(&unset, backend), "{backend}");
+        }
+        for backend in ["tesseract", "paddle-ocr", "candle-trocr"] {
+            assert!(!wants_vlm_output_format(&unset, backend), "{backend}");
+        }
+        let set = OcrConfig {
+            output_format: Some(OutputFormat::Plain),
+            ..Default::default()
+        };
+        assert!(!wants_vlm_output_format(&set, "candle-glm-ocr"));
     }
 }
