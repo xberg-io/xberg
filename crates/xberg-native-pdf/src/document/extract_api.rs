@@ -34,8 +34,8 @@ const PAGE_PASS_CACHE_BYTES_PER_SOURCE_BYTE: usize = 32;
 /// itself, whose content and resources never change.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct RawSpanKey {
-    page_index: usize,
-    script_geometry: ScriptGeometry,
+    pub(super) page_index: usize,
+    pub(super) script_geometry: ScriptGeometry,
 }
 
 /// What one content interpretation produced, including its effects on the
@@ -98,6 +98,7 @@ impl InterpretedPage {
                 .as_ref()
                 .map_or(0, |set| set.capacity() * size_of::<u32>())
             + self.warnings.capacity() * size_of::<crate::extractors::warnings::Warning>()
+            + self.script_baselines.capacity() * size_of::<(f32, f32, f32, f32)>()
             + self
                 .warnings
                 .iter()
@@ -338,8 +339,10 @@ impl PdfDocument {
     /// [`Self::release_page_caches`], so the per-page passes of one extraction
     /// interpret a page once per script geometry instead of once per read.
     ///
-    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`;
-    /// pages past that are interpreted on every read, as without it.
+    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`, the recent-pages
+    /// cache for pages past it holds at most the same again, and the page digests at most
+    /// 1 MiB; a page past the main budget is interpreted on every read the recent cache and
+    /// the digests do not serve.
     #[doc(hidden)]
     pub fn begin_page_passes(&self) {
         let budget = PAGE_PASS_CACHE_MAX_BYTES.min(
@@ -348,7 +351,8 @@ impl PdfDocument {
                 .saturating_mul(PAGE_PASS_CACHE_BYTES_PER_SOURCE_BYTE),
         );
         tracing::debug!(target: LOG_TARGET, budget_bytes = budget, "page pass cache started");
-        *self.raw_page_spans_cache.lock_or_recover() = Some(super::page_pass_cache::PagePassCaches::new(budget));
+        *self.raw_page_spans_cache.lock_or_recover() =
+            Some(super::page_pass_cache::PagePassCaches::new(budget, budget));
         *self.painted_regions_cache.lock_or_recover() = Some(super::BoundedEntryCache::new(
             super::painted::PAINTED_REGIONS_CACHE_PAGES,
         ));
@@ -463,24 +467,30 @@ impl PdfDocument {
             script_geometry,
         };
         let capture_cmsy = cmsy.is_some();
-        let (passes_running, lookup) = {
+        let (passes_running, lookup, stats) = {
             let cache = self.raw_page_spans_cache.lock_or_recover();
             (
                 cache.is_some(),
                 cache.as_ref().map(|cache| cache.lookup(&key, capture_cmsy)),
+                cache.as_ref().map(|cache| std::sync::Arc::clone(cache.stats())),
             )
+        };
+        let note = |event: PagePassEvent| {
+            if let Some(stats) = &stats {
+                stats.note(event);
+            }
         };
         let served = match lookup {
             Some(PageLookup::Main(page)) => Some((page, PagePassEvent::Hit, "hit")),
             Some(PageLookup::Recent(page)) => Some((page, PagePassEvent::RecentHit, "recent_hit")),
             Some(PageLookup::Variant) => {
-                self.note_page_pass(PagePassEvent::VariantMiss);
+                note(PagePassEvent::VariantMiss);
                 None
             }
             Some(PageLookup::Absent) | None => None,
         };
         if let Some((page, event, outcome)) = served {
-            self.note_page_pass(event);
+            note(event);
             tracing::trace!(
                 target: LOG_TARGET,
                 page_index,

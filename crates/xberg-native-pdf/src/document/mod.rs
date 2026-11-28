@@ -1011,7 +1011,8 @@ pub struct PdfDocument {
     /// first. The key holds every input the interpretation depends on besides the
     /// page's immutable content and resources. `None` outside
     /// `begin_page_passes`/`release_page_caches`; emptied when authentication
-    /// changes what a page decodes to.
+    /// changes what a page decodes to. Holds the budgeted entries, at most as many bytes of
+    /// recent refused pages, and at most 1 MiB of page digests.
     raw_page_spans_cache: Mutex<Option<page_pass_cache::PagePassCaches>>,
     /// The document's page count while a flattened-geometry read in the page passes also finishes
     /// and caches the page's preserved-geometry spans, else 0. Set by

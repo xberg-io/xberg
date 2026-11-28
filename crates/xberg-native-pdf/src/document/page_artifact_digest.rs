@@ -62,11 +62,14 @@ impl PdfDocument {
     /// digest of the page exists yet and the page-pass cache does not hold the page (its later
     /// reads are hits then). A page whose digest cannot be built or kept is read by the sweep.
     pub(super) fn record_artifact_digest(&self, page_index: usize, key: &RawSpanKey, page: &InterpretedPage) {
-        let wanted = self
-            .raw_page_spans_cache
-            .lock_or_recover()
-            .as_ref()
-            .is_some_and(|caches| caches.wants_digest(page_index, key));
+        let sweep_pending = self.running_artifact_signatures.lock_or_recover().is_none()
+            && self.page_count().is_ok_and(|pages| pages >= 2);
+        let wanted = sweep_pending
+            && self
+                .raw_page_spans_cache
+                .lock_or_recover()
+                .as_ref()
+                .is_some_and(|caches| caches.wants_digest(page_index, key));
         if !wanted {
             return;
         }

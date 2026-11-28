@@ -1,7 +1,7 @@
 //! The caches that live between `begin_page_passes` and `release_page_caches`.
 
 use super::PdfDocument;
-use super::extract_api::{InterpretedPage, PAGE_PASS_CACHE_MAX_BYTES, RawSpanKey};
+use super::extract_api::{InterpretedPage, RawSpanKey};
 use super::page_artifact_digest::{PAGE_ARTIFACT_DIGEST_MAX_BYTES, PageArtifactDigest};
 use super::page_pass_stats::{PagePassEvent, PagePassStats, PagePassStatsSnapshot};
 use crate::cache::{AdmissionBudgetCache, MutexExt as _, RecentBudgetCache};
@@ -37,16 +37,15 @@ const RECENT_ENTRIES_PER_THREAD: usize = 2;
 const RECENT_ENTRIES_SPARE: usize = 2;
 
 impl PagePassCaches {
-    /// Caches with a main budget of `main_budget_bytes` and a recent cache sized to the machine's
-    /// parallelism and capped at the main budget's own ceiling.
-    pub(super) fn new(main_budget_bytes: usize) -> Self {
+    /// Caches with a main budget of `main_budget_bytes`, and a recent cache of at most
+    /// `recent_bytes` whose entry count follows the machine's parallelism. `begin_page_passes`
+    /// gives both the same budget, so the page-pass cache never exceeds twice that budget plus
+    /// the 1 MiB of digests.
+    pub(super) fn new(main_budget_bytes: usize, recent_bytes: usize) -> Self {
         let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Self {
             main: AdmissionBudgetCache::new(main_budget_bytes),
-            recent: RecentBudgetCache::new(
-                RECENT_ENTRIES_PER_THREAD * threads + RECENT_ENTRIES_SPARE,
-                PAGE_PASS_CACHE_MAX_BYTES,
-            ),
+            recent: RecentBudgetCache::new(RECENT_ENTRIES_PER_THREAD * threads + RECENT_ENTRIES_SPARE, recent_bytes),
             digests: HashMap::new(),
             digest_bytes: 0,
             digests_enabled: true,
@@ -137,7 +136,8 @@ impl std::ops::DerefMut for PagePassCaches {
 }
 
 impl PdfDocument {
-    /// Count `event` while the page passes run; a read outside them is not counted.
+    /// Count `event` while the page passes run; a read outside them is not counted. Reads that
+    /// already hold the stats count them directly.
     pub(super) fn note_page_pass(&self, event: PagePassEvent) {
         let stats = self
             .raw_page_spans_cache
@@ -196,5 +196,14 @@ impl PdfDocument {
         if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
             caches.recent.insert(key, copy, bytes);
         }
+    }
+}
+
+#[cfg(test)]
+impl PagePassCaches {
+    /// Store `page` among the recent entries as an interpretation the main cache refused.
+    pub(super) fn insert_recent(&mut self, key: RawSpanKey, page: InterpretedPage) {
+        let bytes = page.estimated_bytes();
+        self.recent.insert(key, Arc::new(page), bytes);
     }
 }

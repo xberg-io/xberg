@@ -37,7 +37,7 @@ pub(super) fn option_set_pdf() -> Vec<u8> {
 
 /// Page-pass caches that keep nothing: no main budget and no recent entries.
 pub(super) fn no_retention_caches() -> super::super::page_pass_cache::PagePassCaches {
-    super::super::page_pass_cache::PagePassCaches::new(0).without_recent()
+    super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent()
 }
 
 pub(super) fn many_pages_pdf(count: usize) -> Vec<u8> {
@@ -140,7 +140,7 @@ fn cached_reads_equal_uncached_reads_across_a_shared_form_in_either_order() {
 }
 
 /// The CMSY source-glyph fixture of the structure pass's inline-math evidence.
-fn cmsy_witness_pdf() -> Vec<u8> {
+pub(super) fn cmsy_witness_pdf() -> Vec<u8> {
     let content = "BT /F1 12 Tf 40 700 Td (V) Tj 0 -30 Td [(V)] TJ ET";
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
     build_catalog_test_pdf(
@@ -331,8 +331,10 @@ fn paired_preserved_entries_leave_the_flattened_entries_their_room() {
 
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(flattened_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(
+        flattened_bytes,
+        flattened_bytes,
+    ));
     doc.expect_preserved_script_geometry();
     for page in 0..PAGES {
         drop(doc.extract_spans_raw(page).unwrap());
@@ -358,8 +360,10 @@ fn a_flattened_read_skips_the_preserved_finish_the_budget_would_refuse() {
 
     let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(two_pages_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(
+        two_pages_bytes,
+        two_pages_bytes,
+    ));
     doc.expect_preserved_script_geometry();
     drop(doc.extract_spans_raw(0).unwrap());
     let before = super::super::extract_api::paired_finishes();

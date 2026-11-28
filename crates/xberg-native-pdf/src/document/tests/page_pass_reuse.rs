@@ -75,6 +75,9 @@ fn releasing_the_page_passes_logs_one_summary() {
     assert_eq!(fields.get("hits").map(String::as_str), Some("1"));
 }
 
+/// Recent-cache bytes for tests whose main budget is 0.
+const RECENT_TEST_BYTES: usize = 8 * 1024 * 1024;
+
 /// Every effect a page's reads leave on the document, rendered with `Debug`.
 fn read_twice_and_snapshot(doc: &PdfDocument, page: usize) -> String {
     let start = doc.recovery_counts().snapshot();
@@ -100,7 +103,8 @@ fn a_refused_page_read_twice_in_a_row_is_interpreted_once_with_equal_effects() {
         for page in pages {
             let reuse = PdfDocument::from_bytes(pdf.clone()).unwrap();
             reuse.begin_page_passes();
-            *reuse.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
+            *reuse.raw_page_spans_cache.lock().unwrap() =
+                Some(super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES));
             let before = page_span_interpretations();
             let reused = read_twice_and_snapshot(&reuse, page);
             assert_eq!(page_span_interpretations() - before, 1, "page {page}");
@@ -128,7 +132,7 @@ fn the_recent_cache_drops_the_oldest_page_first() {
     let doc = PdfDocument::from_bytes(many_pages_pdf(4)).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0).with_recent_capacity(2, 8 * 1024 * 1024));
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(2, 8 * 1024 * 1024));
     for page in 0..3 {
         drop(doc.extract_spans_raw(page).unwrap());
     }
@@ -168,7 +172,7 @@ fn the_recent_cache_respects_its_byte_limit() {
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0).with_recent_capacity(8, one_page + one_page / 2));
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(8, one_page + one_page / 2));
     drop(doc.extract_spans_raw(0).unwrap());
     drop(doc.extract_spans_raw(1).unwrap());
     drop(doc.extract_spans_raw(1).unwrap());
@@ -184,7 +188,7 @@ fn the_recent_cache_respects_its_byte_limit() {
     let too_small = PdfDocument::from_bytes(many_pages_pdf(1)).unwrap();
     too_small.begin_page_passes();
     *too_small.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0).with_recent_capacity(8, one_page / 2));
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).with_recent_capacity(8, one_page / 2));
     drop(too_small.extract_spans_raw(0).unwrap());
     drop(too_small.extract_spans_raw(0).unwrap());
     assert_eq!(
@@ -199,7 +203,8 @@ fn the_recent_cache_respects_its_byte_limit() {
 fn releasing_the_page_passes_drops_the_recent_pages() {
     let doc = PdfDocument::from_bytes(many_pages_pdf(1)).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES));
     let before = page_span_interpretations();
     drop(doc.extract_spans_raw(0).unwrap());
     drop(doc.extract_spans_raw(0).unwrap());
@@ -333,13 +338,13 @@ fn sweep_after_text_pass(
 #[test]
 fn the_running_artifact_sweep_replays_digests_instead_of_interpreting_refused_pages() {
     let fixtures = [
-        (report_pdf(), REPORT_PAGES),
-        (warning_report_pdf(4), 4),
-        (option_set_pdf(), 5),
+        (report_pdf(), REPORT_PAGES, false),
+        (warning_report_pdf(4), 4, true),
+        (option_set_pdf(), 5, false),
     ];
-    for (pdf, pages) in fixtures {
-        let digests = super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
-        let reads = super::super::page_pass_cache::PagePassCaches::new(0)
+    for (pdf, pages, has_diagnostics) in fixtures {
+        let digests = super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
+        let reads = super::super::page_pass_cache::PagePassCaches::new(0, 0)
             .without_recent()
             .without_digests();
         let (doc, saved, with_digests) = sweep_after_text_pass(&pdf, pages, 0..pages, digests);
@@ -348,13 +353,23 @@ fn the_running_artifact_sweep_replays_digests_instead_of_interpreting_refused_pa
         assert_eq!(saved, 0, "with digests it reads none");
         assert_eq!(doc.page_pass_stats().digest_replays, pages as u64);
         assert_eq!(with_digests, with_reads);
+        if has_diagnostics {
+            assert!(
+                with_digests.contains("Type3Font"),
+                "the fixture must warn: {with_digests}"
+            );
+            assert!(
+                doc.recovery_counts().snapshot().missing_font_decodes > 0,
+                "the fixture must charge recoveries"
+            );
+        }
     }
 }
 
 /// The equivalence test above compares a non-empty result: the footer's page numbers are found.
 #[test]
 fn the_sweep_finds_the_page_number_footer_with_digests() {
-    let digests = super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
+    let digests = super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
     let (_, _, snapshot) = sweep_after_text_pass(&report_pdf(), REPORT_PAGES, 0..REPORT_PAGES, digests);
     assert!(snapshot.contains("\"Page #\""), "{snapshot}");
 }
@@ -363,7 +378,7 @@ fn the_sweep_finds_the_page_number_footer_with_digests() {
 #[test]
 fn a_page_without_a_digest_is_read_by_the_sweep() {
     let pdf = report_pdf();
-    let caches = || super::super::page_pass_cache::PagePassCaches::new(0).without_recent();
+    let caches = || super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent();
     let skipped = (0..REPORT_PAGES).filter(|&page| page != 2);
     let (doc, interpretations, with_digests) = sweep_after_text_pass(&pdf, REPORT_PAGES, skipped, caches());
     assert_eq!(interpretations, 1);
@@ -392,7 +407,7 @@ fn digests_do_not_outlive_the_page_passes() {
     let doc = PdfDocument::from_bytes(report_pdf()).unwrap();
     doc.begin_page_passes();
     *doc.raw_page_spans_cache.lock().unwrap() =
-        Some(super::super::page_pass_cache::PagePassCaches::new(0).without_recent());
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent());
     for page in 0..REPORT_PAGES {
         drop(doc.extract_spans_raw(page).unwrap());
     }
@@ -400,4 +415,121 @@ fn digests_do_not_outlive_the_page_passes() {
     let before = page_span_interpretations();
     drop(doc.ensure_running_artifact_signatures().unwrap());
     assert_eq!(page_span_interpretations() - before, REPORT_PAGES);
+}
+
+/// Run a multi-pass read sequence over `pages` pages: the text pass twice per page, a second pass
+/// in reverse with interleaved page text and column-aware spans, then the sweep. Returns the
+/// interpretations the sequence ran and everything it read and left on the document.
+fn run_passes(pdf: &[u8], pages: usize, caches: super::super::page_pass_cache::PagePassCaches) -> (usize, String) {
+    let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(caches);
+    let start = doc.recovery_counts().snapshot();
+    let before = page_span_interpretations();
+    let mut reads = Vec::new();
+    for page in 0..pages {
+        reads.push(format!("{:?}", doc.extract_spans_raw(page).unwrap()));
+        reads.push(format!("{:?}", doc.extract_spans_raw(page).unwrap()));
+        reads.push(format!(
+            "{:?}",
+            doc.extract_page_text_with_options(page, ReadingOrder::TopToBottom)
+                .unwrap()
+        ));
+    }
+    for page in (0..pages).rev() {
+        reads.push(format!(
+            "{:?}",
+            doc.extract_spans_with_reading_order(page, ReadingOrder::ColumnAware)
+                .unwrap()
+        ));
+        reads.push(format!("{:?}", doc.extract_spans_raw(page).unwrap()));
+    }
+    let snapshot = sweep_snapshot(&doc, pages, &start);
+    (page_span_interpretations() - before, format!("{reads:?}\n{snapshot}"))
+}
+
+/// With the recent cache and the digests on, a read sequence over pages the budget refuses leaves
+/// every read and every document effect equal to one with neither, in fewer interpretations.
+#[test]
+fn recent_pages_and_digests_leave_a_multi_pass_run_unchanged() {
+    for (pdf, pages) in [
+        (report_pdf(), REPORT_PAGES),
+        (warning_report_pdf(4), 4),
+        (option_set_pdf(), 5),
+    ] {
+        let reuse = super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES);
+        let plain = super::super::page_pass_cache::PagePassCaches::new(0, 0)
+            .without_recent()
+            .without_digests();
+        let (reuse_runs, reused) = run_passes(&pdf, pages, reuse);
+        let (plain_runs, plain_output) = run_passes(&pdf, pages, plain);
+        assert_eq!(reused, plain_output);
+        assert!(
+            reuse_runs < plain_runs,
+            "{reuse_runs} interpretations against {plain_runs}"
+        );
+    }
+}
+
+fn recent_test_page(
+    mc_actualtext: Option<HashSet<u32>>,
+    cmsy: Option<Vec<crate::layout::TextSpan>>,
+) -> super::super::extract_api::InterpretedPage {
+    super::super::extract_api::InterpretedPage {
+        spans: std::sync::Arc::default(),
+        mc_actualtext: mc_actualtext.map(std::sync::Arc::new),
+        cmsy: cmsy.map(std::sync::Arc::new),
+        warnings: std::sync::Arc::default(),
+        recovered: Default::default(),
+        script_baselines: Vec::new(),
+        preserved: None,
+    }
+}
+
+/// A recent entry captured without witnesses cannot answer a capturing read, one with witnesses
+/// can, and a page skipped before the extractor ran answers either.
+#[test]
+fn a_recent_entry_serves_a_witness_request_only_when_it_has_witnesses() {
+    use super::super::extract_api::{RawSpanKey, ScriptGeometry};
+    use super::super::page_pass_cache::{PageLookup, PagePassCaches};
+    let key = RawSpanKey {
+        page_index: 0,
+        script_geometry: ScriptGeometry::Preserve,
+    };
+    let lookup = |page| {
+        let mut caches = PagePassCaches::new(0, RECENT_TEST_BYTES);
+        caches.insert_recent(key, page);
+        (caches.lookup(&key, true), caches.lookup(&key, false))
+    };
+    let (capturing, plain) = lookup(recent_test_page(Some(HashSet::new()), None));
+    assert!(matches!(capturing, PageLookup::Variant));
+    assert!(matches!(plain, PageLookup::Recent(_)));
+    let (capturing, plain) = lookup(recent_test_page(Some(HashSet::new()), Some(Vec::new())));
+    assert!(matches!(capturing, PageLookup::Recent(_)));
+    assert!(matches!(plain, PageLookup::Recent(_)));
+    let (capturing, _) = lookup(recent_test_page(None, None));
+    assert!(matches!(capturing, PageLookup::Recent(_)));
+}
+
+/// A witness-capturing preserved read of a refused page is a recent hit that returns the same
+/// witnesses as the interpretation.
+#[test]
+fn a_recent_preserved_entry_returns_the_witnesses_it_captured() {
+    let doc = PdfDocument::from_bytes(super::raw_span_cache::cmsy_witness_pdf()).unwrap();
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(0, RECENT_TEST_BYTES));
+    let read = |doc: &PdfDocument| {
+        let mut witnesses = Vec::new();
+        let page = doc
+            .extract_page_text_with_cmsy_capture(0, ReadingOrder::TopToBottom, Some(&mut witnesses))
+            .unwrap();
+        assert_eq!(witnesses.len(), 2, "the fixture must yield witnesses");
+        format!("{page:?} {witnesses:?}")
+    };
+    let first = read(&doc);
+    let second = read(&doc);
+    let stats = doc.page_pass_stats();
+    assert_eq!((stats.interpretations, stats.recent_hits), (1, 1));
+    assert_eq!(first, second);
 }
