@@ -84,7 +84,7 @@ const PP_OCR_V6: ModelGeneration = ModelGeneration {
 const MODEL_GENERATIONS: &[ModelGeneration] = &[PP_OCR_V5, PP_OCR_V6];
 
 /// Text-line orientation classifier. Shared across generations — there is no v6-specific
-/// artifact, and the production `SharedModelPaths::cls_model` points every generation here.
+/// artifact, and the production classifier (`ModelManager::ensure_v2_cls_model`) is this file for every generation.
 const TEXTLINE_ORIENTATION_MODEL: &str = "v2/classifiers/PP-LCNet_x1_0_textline_ori.onnx";
 
 /// A source page, relative to this crate's manifest directory.

@@ -376,13 +376,13 @@ struct SharedEngineModels {
     cls_model: Option<PathBuf>,
 }
 
-/// The pool key of the shared models a read resolves.
-///
-/// The classifier mode leads the key, so a tier name that ends in `/cls` cannot collide with the
-/// key of a classified read of the tier before it.
+/// The pool key of the shared models a read resolves: the classifier mode, then the model
+/// version and tier each prefixed by its length. No two distinct (mode, version, tier) triples
+/// share a key, whatever characters the version or tier hold.
 fn shared_models_key(config: &PaddleOcrConfig, angle_classifier: bool) -> String {
     let mode = if angle_classifier { "cls" } else { "plain" };
-    format!("{mode}:{}/{}", config.model_version, config.model_tier)
+    let (version, tier) = (&config.model_version, &config.model_tier);
+    format!("{mode}:{}:{version}:{}:{tier}", version.len(), tier.len())
 }
 
 /// Resolves the shared models of one read, asking for the classifier only when it runs.
@@ -453,10 +453,19 @@ fn snapshot_verified_model(path: &Path) -> Result<VerifiedSnapshot> {
         .map_err(|message| crate::XbergError::Ocr { message, source: None })
 }
 
+/// The engine already built under `key`, if any.
+fn built_engine(pool: &InitPool<Arc<PaddleOcrEngine>>, key: &str) -> Option<Arc<PaddleOcrEngine>> {
+    let pool = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pool.get(key)?.get().cloned()
+}
+
 /// The engine a read uses: its pool key and the models it loads, both decided by the read's
 /// `use_angle_cls`, so the classifier is loaded exactly for the engines whose key says so.
 struct EnginePlan {
     pool_key: String,
+    /// The pool key of the classifier-carrying sibling of this engine. Such an engine can serve a
+    /// read without angle classification, which never consults its classifier.
+    classified_key: String,
     angle_classifier: bool,
 }
 
@@ -464,6 +473,7 @@ impl EnginePlan {
     fn new(config: &PaddleOcrConfig, engine_key: String) -> Self {
         let angle_classifier = config.use_angle_cls;
         Self {
+            classified_key: classifier_pool_key(engine_key.clone(), true),
             pool_key: classifier_pool_key(engine_key, angle_classifier),
             angle_classifier,
         }
@@ -908,8 +918,8 @@ impl PaddleOcrBackend {
     /// Get or initialize the shared model paths for the given config's version and tier: the
     /// detector, and the angle classifier only when the read runs it.
     ///
-    /// Keyed by `"{model_version}/{model_tier}"` (plus `/cls` for reads with angle classification)
-    /// so a per-request override (`OcrConfig.paddle_ocr_config`) resolves a detection model
+    /// Keyed by [`shared_models_key`] (version, tier and whether the read runs the classifier) so a
+    /// per-request override (`OcrConfig.paddle_ocr_config`) resolves a detection model
     /// matching its recognition model rather than the backend default (issue #1279).
     fn get_or_init_shared_paths(
         model_manager: &ModelManager,
@@ -986,6 +996,15 @@ impl PaddleOcrBackend {
             config,
             engine_pool_key(version, tier, &resolved.model_key, accel, backend, &options),
         );
+
+        // A read without angle classification is served by the classified engine of its family, version,
+        // tier and accelerator when one exists, rather than building a second set of detector and
+        // recognition sessions.
+        if !plan.angle_classifier
+            && let Some(engine) = built_engine(engine_pool, &plan.classified_key)
+        {
+            return Ok(engine);
+        }
 
         let init_cell = init_cell_for_key(engine_pool, &plan.pool_key).map_err(|error| crate::XbergError::Plugin {
             message: format!("Failed to acquire engine pool lock: {error}"),
@@ -1067,40 +1086,25 @@ impl PaddleOcrBackend {
         );
 
         let mut ocr_engine = PaddleOcrEngine::new();
-        let det_model_path = Self::find_onnx_model(models.det_model)?;
-        let cls_model_path = models.cls_model.map(Self::find_onnx_model).transpose()?;
-        let rec_model_path = Self::find_onnx_model(&resolved.model_dir)?;
-        let loading: Vec<VerifiedSnapshot> = [
-            Some(det_model_path.as_path()),
-            cls_model_path.as_deref(),
-            Some(rec_model_path.as_path()),
-            Some(resolved.dict_file.as_path()),
-        ]
-        .into_iter()
-        .flatten()
-        .map(snapshot_verified_model)
-        .collect::<Result<_>>()?;
-        let det_model_path = det_model_path.to_str().ok_or_else(|| crate::XbergError::Ocr {
-            message: "Invalid detection model path".to_string(),
-            source: None,
-        })?;
-        let cls_model_path = cls_model_path
-            .as_deref()
-            .map(|path| {
-                path.to_str().ok_or_else(|| crate::XbergError::Ocr {
-                    message: "Invalid classification model path".to_string(),
-                    source: None,
-                })
-            })
+        // Each model is loaded, and checked afterwards, by the path its snapshot resolved to, so a
+        // symlink swapped in the Hub snapshot between the two cannot change which file is read.
+        let det = snapshot_verified_model(&Self::find_onnx_model(models.det_model)?)?;
+        let cls = models
+            .cls_model
+            .map(|path| snapshot_verified_model(&Self::find_onnx_model(path)?))
             .transpose()?;
-        let rec_model_path = rec_model_path.to_str().ok_or_else(|| crate::XbergError::Ocr {
-            message: "Invalid recognition model path".to_string(),
-            source: None,
-        })?;
-        let dict_path = resolved.dict_file.to_str().ok_or_else(|| crate::XbergError::Ocr {
-            message: "Invalid dictionary file path".to_string(),
-            source: None,
-        })?;
+        let rec = snapshot_verified_model(&Self::find_onnx_model(&resolved.model_dir)?)?;
+        let dict = snapshot_verified_model(&resolved.dict_file)?;
+        fn utf8<'a>(snapshot: &'a VerifiedSnapshot, what: &str) -> Result<&'a str> {
+            snapshot.path().to_str().ok_or_else(|| crate::XbergError::Ocr {
+                message: format!("Invalid {what} path"),
+                source: None,
+            })
+        }
+        let det_model_path = utf8(&det, "detection model")?;
+        let cls_model_path = cls.as_ref().map(|cls| utf8(cls, "classification model")).transpose()?;
+        let rec_model_path = utf8(&rec, "recognition model")?;
+        let dict_path = utf8(&dict, "dictionary file")?;
 
         match backend {
             #[cfg(feature = "paddle-ocr-ort")]
@@ -1150,6 +1154,7 @@ impl PaddleOcrBackend {
             }
         }
 
+        let loading = [Some(det), cls, Some(rec), Some(dict)].into_iter().flatten().collect();
         Ok((Arc::new(ocr_engine), loading))
     }
 
@@ -2270,7 +2275,7 @@ impl OcrBackend for PaddleOcrBackend {
         let family = set.family;
         match set
             .manager
-            .check_models_cached(&set.version, family, &set.tier, set.include_doc_ori)
+            .check_models_cached(&set.version, family, &set.tier, set.include_doc_ori, set.include_cls)
         {
             Ok(artifacts) => {
                 let missing: Vec<&str> = artifacts
@@ -2313,6 +2318,8 @@ pub(crate) struct RequiredModelSet {
     pub(crate) family: &'static str,
     pub(crate) tier: String,
     pub(crate) include_doc_ori: bool,
+    /// Whether the read runs the angle classifier, so its model is part of the set.
+    pub(crate) include_cls: bool,
 }
 
 impl RequiredModelSet {
@@ -2330,6 +2337,7 @@ impl RequiredModelSet {
             family: language_to_script_family(paddle_lang),
             tier: effective.model_tier,
             include_doc_ori: config.auto_rotate == Some(true),
+            include_cls: effective.use_angle_cls,
         })
     }
 
@@ -2337,12 +2345,13 @@ impl RequiredModelSet {
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     pub(crate) fn key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             self.manager.cache_dir().display(),
             self.version,
             self.family,
             self.tier,
-            self.include_doc_ori
+            self.include_doc_ori,
+            self.include_cls
         )
     }
 
@@ -2351,7 +2360,13 @@ impl RequiredModelSet {
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     pub(crate) fn files(&self) -> Option<Vec<std::path::PathBuf>> {
         self.manager
-            .cached_model_files(&self.version, self.family, &self.tier, self.include_doc_ori)
+            .cached_model_files(
+                &self.version,
+                self.family,
+                &self.tier,
+                self.include_doc_ori,
+                self.include_cls,
+            )
             .ok()
             .flatten()
     }
@@ -2360,7 +2375,13 @@ impl RequiredModelSet {
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     pub(crate) fn verified(&self) -> bool {
         self.manager
-            .check_models_cached(&self.version, self.family, &self.tier, self.include_doc_ori)
+            .check_models_cached(
+                &self.version,
+                self.family,
+                &self.tier,
+                self.include_doc_ori,
+                self.include_cls,
+            )
             .is_ok_and(|artifacts| artifacts.iter().all(|(_, cached)| *cached))
     }
 }
@@ -2873,13 +2894,27 @@ mod tests {
     fn a_model_changed_after_verification_fails_engine_initialization() {
         let dir = tempfile::tempdir().unwrap();
         let (det, rec) = verified_models(dir.path());
-        confirm_models_unchanged(&loading(&det, &rec)).expect("unchanged models pass");
+        let snapshots = loading(&det, &rec);
+        confirm_models_unchanged(&snapshots).expect("unchanged models pass");
 
         std::fs::write(&rec, b"tampered rec weights").unwrap();
 
-        let error = confirm_models_unchanged(&loading(&det, &rec)).unwrap_err().to_string();
+        let error = confirm_models_unchanged(&snapshots).unwrap_err().to_string();
         assert!(error.contains("changed while it was loaded"), "{error}");
         assert!(error.contains("rec.onnx"), "{error}");
+    }
+
+    #[test]
+    fn a_model_replaced_before_the_engine_loads_it_is_refused_before_the_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, rec) = verified_models(dir.path());
+
+        std::fs::write(&rec, b"tampered rec weights").unwrap();
+
+        let error = VerifiedSnapshot::take_verified(&rec, &sha256_hex(b"rec weights"), "rec")
+            .err()
+            .expect("a replaced file is not trusted from its earlier record");
+        assert!(error.contains("Checksum mismatch"), "{error}");
     }
 
     fn pool_holding(key: &str) -> InitPool<SharedEngineModels> {
@@ -2898,11 +2933,12 @@ mod tests {
     fn a_changed_shared_model_is_forgotten_so_the_next_start_resolves_it_again() {
         let dir = tempfile::tempdir().unwrap();
         let (det, rec) = verified_models(dir.path());
-        let pool = pool_holding("v6/small");
-        let other = init_cell_for_key(&pool, "v6/medium").unwrap();
+        let key = shared_models_key(&PaddleOcrConfig::default(), false);
+        let pool = pool_holding(&key);
+        let other = init_cell_for_key(&pool, "another key").unwrap();
+        let snapshots = loading(&det, &rec);
 
-        forget_shared_on_failure(confirm_models_unchanged(&loading(&det, &rec)), &pool, "v6/small")
-            .expect("unchanged models pass");
+        forget_shared_on_failure(confirm_models_unchanged(&snapshots), &pool, &key).expect("unchanged models pass");
         assert_eq!(
             pool.lock().unwrap().len(),
             2,
@@ -2910,13 +2946,12 @@ mod tests {
         );
 
         std::fs::write(&det, b"tampered det weights").unwrap();
-        let error =
-            forget_shared_on_failure(confirm_models_unchanged(&loading(&det, &rec)), &pool, "v6/small").unwrap_err();
+        let error = forget_shared_on_failure(confirm_models_unchanged(&snapshots), &pool, &key).unwrap_err();
 
         assert!(error.to_string().contains("changed while it was loaded"), "{error}");
         let pool = pool.lock().unwrap();
-        assert!(!pool.contains_key("v6/small"), "the cached paths are evicted");
-        assert!(pool.get("v6/medium").is_some_and(|cell| Arc::ptr_eq(cell, &other)));
+        assert!(!pool.contains_key(&key), "the cached paths are evicted");
+        assert!(pool.get("another key").is_some_and(|cell| Arc::ptr_eq(cell, &other)));
     }
 
     #[test]
@@ -2941,6 +2976,41 @@ mod tests {
     }
 
     #[test]
+    fn a_read_without_angle_classification_reuses_the_built_classified_engine() {
+        let defaults = crate::ort_options::OrtSessionOptions::default();
+        let plan = |use_angle_cls| {
+            let config = PaddleOcrConfig {
+                use_angle_cls,
+                ..PaddleOcrConfig::default()
+            };
+            EnginePlan::new(
+                &config,
+                engine_pool_key("v6", "small", "latin", None, PaddleInferenceBackend::Ort, &defaults),
+            )
+        };
+        let (plain, classified) = (plan(false), plan(true));
+        let pool: InitPool<Arc<PaddleOcrEngine>> = Mutex::new(AHashMap::new());
+        assert!(
+            built_engine(&pool, &plain.classified_key).is_none(),
+            "nothing built yet"
+        );
+
+        let engine = Arc::new(PaddleOcrEngine::new());
+        init_cell_for_key(&pool, &classified.pool_key)
+            .unwrap()
+            .set(Arc::clone(&engine))
+            .ok()
+            .expect("fresh cell");
+
+        assert_eq!(plain.classified_key, classified.pool_key);
+        let reused = built_engine(&pool, &plain.classified_key).expect("the classified engine is reused");
+        assert!(Arc::ptr_eq(&reused, &engine));
+        // A cell still being built is not an engine to reuse.
+        init_cell_for_key(&pool, "unbuilt/cls").unwrap();
+        assert!(built_engine(&pool, "unbuilt/cls").is_none());
+    }
+
+    #[test]
     fn an_engine_start_resolves_the_classifier_only_for_reads_that_run_it() {
         let det = || Ok(PathBuf::from("det/model.onnx"));
         let unexpected_cls =
@@ -2958,8 +3028,8 @@ mod tests {
             model_tier: "small".to_string(),
             ..PaddleOcrConfig::default()
         };
-        assert_eq!(shared_models_key(&config, false), "plain:pp-ocrv6/small");
-        assert_eq!(shared_models_key(&config, true), "cls:pp-ocrv6/small");
+        assert_eq!(shared_models_key(&config, false), "plain:8:pp-ocrv6:5:small");
+        assert_eq!(shared_models_key(&config, true), "cls:8:pp-ocrv6:5:small");
 
         let fallback_tier = PaddleOcrConfig {
             model_tier: "small/cls".to_string(),

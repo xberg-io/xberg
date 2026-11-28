@@ -602,11 +602,14 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<(String, bool)>, XbergError> {
-        Ok(Self::required_artifacts(version, family, tier, include_doc_ori)?
-            .into_iter()
-            .map(|(label, remote, sha)| (label, self.cached_artifact_ok(&remote, sha)))
-            .collect())
+        Ok(
+            Self::required_artifacts(version, family, tier, include_doc_ori, include_cls)?
+                .into_iter()
+                .map(|(label, remote, sha)| (label, self.cached_artifact_ok(&remote, sha)))
+                .collect(),
+        )
     }
 
     /// Where every artifact [`Self::check_models_cached`] lists lives in the local cache: the
@@ -618,11 +621,14 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<PathBuf>, XbergError> {
-        Ok(Self::required_artifacts(version, family, tier, include_doc_ori)?
-            .iter()
-            .map(|(_, remote, _)| self.manifest_cache_path(remote))
-            .collect())
+        Ok(
+            Self::required_artifacts(version, family, tier, include_doc_ori, include_cls)?
+                .iter()
+                .map(|(_, remote, _)| self.manifest_cache_path(remote))
+                .collect(),
+        )
     }
 
     /// The local paths of every artifact [`Self::check_models_cached`] lists, or `None` when any
@@ -634,8 +640,9 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Option<Vec<PathBuf>>, XbergError> {
-        let paths = self.model_file_paths(version, family, tier, include_doc_ori)?;
+        let paths = self.model_file_paths(version, family, tier, include_doc_ori, include_cls)?;
         Ok(paths.iter().all(|path| path.is_file()).then_some(paths))
     }
 
@@ -647,6 +654,7 @@ impl ModelManager {
         family: &str,
         tier: &str,
         include_doc_ori: bool,
+        include_cls: bool,
     ) -> Result<Vec<(String, String, &'static str)>, XbergError> {
         let mut artifacts: Vec<(String, String, &'static str)> = Vec::new();
 
@@ -677,11 +685,13 @@ impl ModelManager {
                 det.sha256_checksum,
             ));
         }
-        artifacts.push((
-            "cls (PP-LCNet textline_ori)".to_string(),
-            V2_CLS_MODEL.remote_filename.to_string(),
-            V2_CLS_MODEL.sha256_checksum,
-        ));
+        if include_cls {
+            artifacts.push((
+                "cls (PP-LCNet textline_ori)".to_string(),
+                V2_CLS_MODEL.remote_filename.to_string(),
+                V2_CLS_MODEL.sha256_checksum,
+            ));
+        }
 
         if version == "pp-ocrv6" && V6_UNIFIED_FAMILIES.contains(&family) {
             let tier = effective_v6_tier(tier);
@@ -1151,6 +1161,19 @@ mod tests {
     }
 
     #[test]
+    fn the_classifier_is_required_only_for_reads_that_load_it() {
+        let labels = |include_cls| -> Vec<String> {
+            ModelManager::required_artifacts("pp-ocrv6", "english", "small", false, include_cls)
+                .unwrap()
+                .into_iter()
+                .map(|(label, _, _)| label)
+                .collect()
+        };
+        assert!(labels(true).iter().any(|label| label.starts_with("cls")));
+        assert!(!labels(false).iter().any(|label| label.starts_with("cls")));
+    }
+
+    #[test]
     fn a_catalog_artifact_path_resolves_to_its_pinned_checksum() {
         let det = ModelManager::new(PathBuf::from("/cache")).manifest_cache_path("v6/det/small/model.onnx");
         assert_eq!(
@@ -1517,7 +1540,7 @@ mod check_cached_tests {
         let temp = TempDir::new().unwrap();
         let manager = ModelManager::new(temp.path().to_path_buf());
         let artifacts = manager
-            .check_models_cached("pp-ocrv6", "english", "server", false)
+            .check_models_cached("pp-ocrv6", "english", "server", false, true)
             .unwrap();
         assert!(artifacts.len() >= 4, "det + cls + rec + dict, got {artifacts:?}");
         assert!(artifacts.iter().all(|(_, cached)| !cached));
@@ -1559,7 +1582,7 @@ mod check_cached_tests {
         let temp = TempDir::new().unwrap();
         let manager = ModelManager::new(temp.path().to_path_buf());
         let artifacts = manager
-            .check_models_cached("pp-ocrv5", "eslav", "server", false)
+            .check_models_cached("pp-ocrv5", "eslav", "server", false, true)
             .unwrap();
         assert!(artifacts.iter().any(|(label, _)| label.contains("eslav")));
     }
@@ -1570,12 +1593,12 @@ mod check_cached_tests {
         let manager = ModelManager::new(temp.path().to_path_buf());
         assert!(
             manager
-                .check_models_cached("pp-ocrv5", "english", "huge", false)
+                .check_models_cached("pp-ocrv5", "english", "huge", false, true)
                 .is_err()
         );
         assert!(
             manager
-                .check_models_cached("pp-ocrv5", "klingon", "server", false)
+                .check_models_cached("pp-ocrv5", "klingon", "server", false, true)
                 .is_err()
         );
     }

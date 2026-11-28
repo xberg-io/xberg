@@ -1392,14 +1392,21 @@ fn verified_earlier(path: &Path, metadata: &std::fs::Metadata, expected: &str) -
     VERIFIED_FILES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(path)
+        .get(&memo_key(path))
         .is_some_and(|seen| seen.reusable && seen.stamp == stamp && seen.sha256 == expected)
+}
+
+/// The memo's key for `path`: the file it resolves to, so a Hub snapshot symlink and the blob it
+/// points at share one record.
+#[cfg(model_download)]
+fn memo_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(model_download)]
 fn remember_verified(path: &Path, verified: Verified) {
     let mut files = VERIFIED_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    insert_verified(&mut files, path, verified);
+    insert_verified(&mut files, &memo_key(path), verified);
 }
 
 #[cfg(model_download)]
@@ -1428,30 +1435,32 @@ pub(crate) struct VerifiedSnapshot {
 #[cfg(model_download)]
 #[cfg_attr(not(paddle_ocr), allow(dead_code))]
 impl VerifiedSnapshot {
-    /// The stamp [`verify_sha256`] recorded for `path` under the digest `expected`; a file with no
-    /// record, or one made under another digest, is hashed against `expected` first. A file that cannot be hashed to `expected` is an error, and one that
-    /// changed while it was hashed (or that has no checksum to hash against) keeps no record, so
-    /// its snapshot fails [`Self::unchanged_since_verified`].
+    /// Snapshots the file `path` resolves to, which the caller must then load and check by
+    /// [`Self::path`]. The stamp is the one [`verify_sha256`] recorded for it under the digest
+    /// `expected`, used only while the file still has it; a file with no such record (none, another
+    /// digest, or a file replaced since) is hashed against `expected` first, so one that does not
+    /// hold it is an error before any load. A file that changed while it was hashed, or that has no
+    /// checksum to hash against, keeps no record and its snapshot fails
+    /// [`Self::unchanged_since_verified`].
     pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
-        let recorded = || {
+        let path = std::fs::canonicalize(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?;
+        let usable = || {
+            let current = current_stamp(&path)?;
             VERIFIED_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(path)
-                .filter(|verified| verified.sha256 == expected)
+                .get(&path)
+                .filter(|verified| verified.sha256 == expected && verified.stamp == current)
                 .map(|verified| verified.stamp.clone())
         };
-        let stamp = match recorded() {
+        let stamp = match usable() {
             Some(stamp) => Some(stamp),
             None => {
-                verify_sha256(path, expected, label)?;
-                recorded()
+                verify_sha256(&path, expected, label)?;
+                usable()
             }
         };
-        Ok(Self {
-            path: path.to_path_buf(),
-            stamp,
-        })
+        Ok(Self { path, stamp })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -1789,7 +1798,7 @@ mod verified_memo_tests {
     fn a_full_memo_is_cleared_for_a_new_file_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         let stamp = VerifiedStamp::of(&std::fs::metadata(&path).unwrap()).unwrap();
         let verified = |stamp| Verified {
             stamp,
@@ -1815,7 +1824,7 @@ mod verified_memo_tests {
     fn a_verified_file_left_alone_passes_the_load_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
 
         assert!(snapshot(&path, b"weights").unchanged_since_verified());
@@ -1832,27 +1841,29 @@ mod verified_memo_tests {
     }
 
     #[test]
-    fn a_file_changed_between_verification_and_load_fails_the_load_check() {
+    fn a_file_changed_between_verification_and_load_is_refused_before_the_load() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
 
-        write_aged(&path, b"other weights", HOUR);
-        let snapshot = snapshot(&path, b"weights");
+        write_unsettled(&path, b"other weights", HOUR);
 
-        assert!(!snapshot.unchanged_since_verified());
+        let error = VerifiedSnapshot::take_verified(&path, &sha256(b"weights"), "model")
+            .err()
+            .expect("the replaced file is hashed, not trusted from the old record");
+        assert!(error.contains("Checksum mismatch"), "{error}");
     }
 
     #[test]
     fn a_file_changed_during_the_load_fails_the_load_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
         let snapshot = snapshot(&path, b"weights");
 
-        write_aged(&path, b"other weights", HOUR);
+        write_unsettled(&path, b"other weights", HOUR);
 
         assert!(!snapshot.unchanged_since_verified());
     }
@@ -1862,7 +1873,7 @@ mod verified_memo_tests {
     fn a_file_renamed_over_the_path_during_the_load_fails_the_load_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"verified weights", HOUR);
+        write_unsettled(&path, b"verified weights", HOUR);
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
         verify_sha256(&path, &sha256(b"verified weights"), "model").unwrap();
         let snapshot = snapshot(&path, b"verified weights");
@@ -1884,14 +1895,14 @@ mod verified_memo_tests {
     fn an_unrecorded_file_is_hashed_before_its_load_and_then_checked() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         let before = hashed();
 
         let snapshot = snapshot(&path, b"weights");
 
         assert_eq!(hashed() - before, 1, "no record, so the file was hashed");
         assert!(snapshot.unchanged_since_verified());
-        write_aged(&path, b"other weights", HOUR);
+        write_unsettled(&path, b"other weights", HOUR);
         assert!(!snapshot.unchanged_since_verified());
     }
 
@@ -1899,7 +1910,7 @@ mod verified_memo_tests {
     fn an_unrecorded_file_of_the_wrong_checksum_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"tampered weights", HOUR);
+        write_unsettled(&path, b"tampered weights", HOUR);
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"weights"), "model")
             .err()
@@ -1912,7 +1923,7 @@ mod verified_memo_tests {
     fn an_unrecorded_file_with_no_checksum_to_hash_against_fails_the_load_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
 
         let snapshot = VerifiedSnapshot::take_verified(&path, "", "model").unwrap();
 
@@ -1923,7 +1934,7 @@ mod verified_memo_tests {
     fn a_record_made_under_another_digest_does_not_pass_for_the_requested_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"other weights"), "model")
@@ -1974,7 +1985,7 @@ mod verified_memo_tests {
     fn a_missing_file_fails_after_it_was_verified() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.onnx");
-        write_aged(&path, b"weights", HOUR);
+        write_unsettled(&path, b"weights", HOUR);
         verify_sha256(&path, &sha256(b"weights"), "model").unwrap();
 
         std::fs::remove_file(&path).unwrap();
