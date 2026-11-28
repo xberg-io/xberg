@@ -169,10 +169,13 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
             // Tables that follow each other on one line are each a table; whatever else is on the
             // closing tag's line is text, since parsed as Markdown it would start a block
             // (`</table> # x`) or open a fence of its own. ~keep
+            let mut line_close = 0;
             let resume = loop {
                 let end = spans[&start];
                 segments.push(Segment::HtmlTable(&text[start..end]));
-                let line_close = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
+                if end >= line_close {
+                    line_close = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
+                }
                 let next = end + (text[end..line_close].len() - text[end..line_close].trim_start().len());
                 if spans.contains_key(&next) && next < line_close && TABLE_TAG.is_match(&text[next..line_close]) {
                     start = next;
@@ -239,20 +242,22 @@ fn table_spans(text: &str) -> HashMap<usize, usize> {
     let bytes = text.as_bytes();
     let mut spans = HashMap::new();
     let mut open = Vec::new();
+    let (mut no_comment_end, mut no_cdata_end) = (false, false);
     let mut at = 0;
     while let Some(found) = text[at..].find('<') {
         let start = at + found;
         let rest = &text[start..];
         if rest.starts_with("<!--") {
-            at = rest
-                .find("-->")
-                .map_or(start + "<!--".len(), |end| start + end + "-->".len());
+            // A failed search is final: no later opener has a terminator either. ~keep
+            let end = (!no_comment_end).then(|| rest.find("-->")).flatten();
+            no_comment_end |= end.is_none();
+            at = end.map_or(start + "<!--".len(), |end| start + end + "-->".len());
             continue;
         }
         if rest.starts_with("<![CDATA[") {
-            at = rest
-                .find("]]>")
-                .map_or(start + "<![CDATA[".len(), |end| start + end + "]]>".len());
+            let end = (!no_cdata_end).then(|| rest.find("]]>")).flatten();
+            no_cdata_end |= end.is_none();
+            at = end.map_or(start + "<![CDATA[".len(), |end| start + end + "]]>".len());
             continue;
         }
         let closing = bytes.get(start + 1) == Some(&b'/');
@@ -435,6 +440,25 @@ mod tests {
             let start = text.find("<table>").unwrap();
             assert_eq!(table_spans(&text).get(&start), Some(&text.len()), "{opener}");
         }
+    }
+
+    #[test]
+    fn many_unterminated_comment_openers_do_not_hide_a_later_table() {
+        for opener in ["<!--", "<![CDATA["] {
+            let text = format!("{}<table><tr><td>x</td></tr></table>", opener.repeat(50_000));
+            let start = text.find("<table>").unwrap();
+            assert_eq!(table_spans(&text).get(&start), Some(&text.len()), "{opener}");
+        }
+    }
+
+    #[test]
+    fn many_tables_on_one_line_are_each_a_segment() {
+        let text = format!("{}\n", "<table><tr><td>x</td></tr></table>".repeat(20_000));
+        let segments = split_html_tables(&text);
+        assert_eq!(
+            segments.iter().filter(|s| matches!(s, Segment::HtmlTable(_))).count(),
+            20_000
+        );
     }
 
     #[test]
