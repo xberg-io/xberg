@@ -1,11 +1,13 @@
-//! Ground-truth sidecars beside a fixture's ground truth that feed the table and furniture scores.
+//! Ground-truth sidecars beside a fixture's ground truth that feed the table, formula and furniture
+//! scores.
 //!
 //! `scripts/build_structural_sidecar.py` and `scripts/import_omnidocbench.py` write them next to
-//! `<id>.md` under the same stem: `<id>.structural.json` (typed structure; tables keep real spans
-//! when the source HTML was available), `<id>.html` (the source HTML of every table) and
+//! `<id>.md` under the same stem: `<id>.html` (the source HTML of every table, as the evaluation
+//! scores it), `<id>.structural.json` (typed structure; tables keep real spans when the source HTML
+//! was available, but no inline markup), `<id>.formulas.json` (display formulas as LaTeX) and
 //! `<id>.ignorable.json` (blocks the evaluation neither rewards nor penalises).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -14,8 +16,11 @@ use super::structural_sidecar::TableNode;
 /// The scoring sidecars found for one fixture; a field is `None` when its sidecar is absent.
 #[derive(Debug, Clone, Default)]
 pub struct ScoringSidecars {
-    /// Ground-truth tables from `.structural.json`, else from the `.html` sidecar.
-    pub tables: Option<Vec<TableNode>>,
+    /// Ground-truth table HTML, one entry per table: from the `.html` sidecar, else rendered from the
+    /// `.structural.json` tables.
+    pub tables: Option<Vec<String>>,
+    /// Ground-truth display formulas (LaTeX).
+    pub formulas: Option<Vec<String>>,
     /// Texts of the `.ignorable.json` blocks.
     pub ignorable: Option<Vec<String>>,
 }
@@ -37,33 +42,59 @@ pub fn tables_from_structural_json(json: &str) -> Result<Vec<TableNode>, serde_j
         .collect()
 }
 
+fn read_if_present(path: &Path) -> Result<Option<String>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(path)
+        .map(Some)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))
+}
+
 impl ScoringSidecars {
-    /// Load the sidecars that share `ground_truth`'s stem. A sidecar that exists but cannot be read
-    /// or parsed is an error, never a silently missing score.
-    pub fn load_beside(ground_truth: &Path) -> Result<Self, String> {
-        let read = |extension: &str| -> Result<Option<(std::path::PathBuf, String)>, String> {
-            let path = ground_truth.with_extension(extension);
-            if !path.is_file() {
-                return Ok(None);
-            }
-            std::fs::read_to_string(&path)
-                .map(|contents| Some((path.clone(), contents)))
-                .map_err(|error| format!("failed to read {}: {error}", path.display()))
+    /// Load the sidecars that share `ground_truth`'s stem; `formulas_json` (the fixture's
+    /// `ground_truth.formulas_json`, resolved) overrides the `<stem>.formulas.json` sibling. A
+    /// sidecar that exists but cannot be read or parsed is an error, never a silently missing score.
+    pub fn load_beside(ground_truth: &Path, formulas_json: Option<&Path>) -> Result<Self, String> {
+        let sibling = |extension: &str| ground_truth.with_extension(extension);
+
+        let tables = match read_if_present(&sibling("html"))? {
+            Some(html) => Some(super::html_tables::split_html_tables(&html)),
+            None => read_if_present(&sibling("structural.json"))?
+                .map(|json| {
+                    tables_from_structural_json(&json).map_err(|error| {
+                        format!(
+                            "invalid structural sidecar {}: {error}",
+                            sibling("structural.json").display()
+                        )
+                    })
+                })
+                .transpose()?
+                .map(|tables| tables.iter().map(super::html_tables::table_node_html).collect()),
         };
 
-        let tables = match read("structural.json")? {
-            Some((path, json)) => Some(
-                tables_from_structural_json(&json)
-                    .map_err(|error| format!("invalid structural sidecar {}: {error}", path.display()))?,
-            ),
-            None => read("html")?.map(|(_, html)| super::html_tables::parse_html_tables(&html)),
-        };
-        let ignorable = read("ignorable.json")?
-            .map(|(path, json)| {
-                super::ignorable::parse_ignorable_sidecar(&json)
-                    .map_err(|error| format!("invalid ignorable sidecar {}: {error}", path.display()))
+        let formulas_path: PathBuf = formulas_json.map_or_else(|| sibling("formulas.json"), Path::to_path_buf);
+        let formulas = read_if_present(&formulas_path)?
+            .map(|json| {
+                super::formula::parse_formulas_sidecar(&json)
+                    .map_err(|error| format!("invalid formulas sidecar {}: {error}", formulas_path.display()))
             })
             .transpose()?;
-        Ok(Self { tables, ignorable })
+
+        let ignorable = read_if_present(&sibling("ignorable.json"))?
+            .map(|json| {
+                super::ignorable::parse_ignorable_sidecar(&json).map_err(|error| {
+                    format!(
+                        "invalid ignorable sidecar {}: {error}",
+                        sibling("ignorable.json").display()
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            tables,
+            formulas,
+            ignorable,
+        })
     }
 }

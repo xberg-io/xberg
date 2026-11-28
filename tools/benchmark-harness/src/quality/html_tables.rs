@@ -1,283 +1,283 @@
-//! Tables in a framework's output or a ground-truth `.html` sidecar, as [`TableNode`] grids.
+//! The tables of a framework's output and of a ground-truth `.html` sidecar, as table HTML.
 //!
-//! GFM pipe tables come from [`StructuralSidecar::from_markdown`]; HTML `<table>` elements come from
-//! a small tolerant scanner with the same cell model as `scripts/build_structural_sidecar.py`'s
-//! `_TableCollector`: each `<tr>` is a row, each `<td>`/`<th>` a cell carrying its `rowspan` and
-//! `colspan`, `col` advancing by `colspan` (rows spanned from above are not skipped). Inline markup
-//! inside a cell is flattened to its text, and a table nested inside a cell contributes text to
-//! that cell rather than a table of its own.
+//! Ported from OmniDocBench's prediction parser at github.com/opendatalab/OmniDocBench commit
+//! baf13e5a009cb3bc7400ab7891b6a05d7fd330b7: `md_tex_filter` and `extract_html_table` in
+//! `src/core/preprocess/extract.py`, and the markdown-table conversion in
+//! `src/core/preprocess/table_utils.py` (`convert_markdown_to_html`, `markdown_to_html`,
+//! `replace_table_with_placeholder`, `merge_tables`, `convert_table`). The conversion is upstream's,
+//! quirks included: each pipe row becomes a one-row table before consecutive ones are merged, and a
+//! converted line holding `:` or `---` is dropped, which removes the separator row and any cell
+//! containing a colon.
+//!
+//! Not ported: LaTeX `tabular` tables, which upstream converts with an external tool, and the
+//! formula-delimiter handling inside image descriptions.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::structural_sidecar::{Cell, StructuralNode, StructuralSidecar, TableNode};
+use super::structural_sidecar::TableNode;
 
-static SPAN_ATTRIBUTE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(rowspan|colspan)\s*=\s*["']?\s*(\d+)"#).expect("invalid span attribute regex")
+static FENCE_RES: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+    [
+        r"(?m)^```markdown\n?",
+        r"(?m)^```html\n?",
+        r"(?m)^```latex\n?",
+        r"(?m)```\n?$",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("invalid fence regex"))
 });
+static UNDERSCORE_RUN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"_{4,}").expect("invalid regex"));
+static SPACE_RUN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" {4,}").expect("invalid regex"));
+static IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[.*?\]\(.*?\)").expect("invalid image regex"));
+static HTML_TABLE_BEGIN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<table(?:[^>]*)>").expect("invalid table regex"));
+static MD_TABLE_ROW_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)\|\s*.*?\s*\|\n").expect("invalid markdown row regex"));
+static HTML_TABLE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)(<table.*?</table>)").expect("invalid table regex"));
+static COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<!--[\s\S]*?-->").expect("invalid regex"));
+static TABLE_BLOCK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<table>[\s\S]*?</table>").expect("invalid regex"));
+static TABLE_SECTION_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"</?t(able|head|body)>").expect("invalid regex"));
 
-/// Every table in `text`: GFM pipe tables, then HTML tables.
-pub fn tables_in_output(text: &str) -> Vec<TableNode> {
-    let mut tables: Vec<TableNode> = StructuralSidecar::from_markdown(text)
-        .nodes
+const TABLE_END: &str = "</table>";
+/// `len(begin_pattern)` in upstream's `extract_html_table`: the length of the regex source text,
+/// which upstream uses as a character offset when it retries after an unclosed table.
+const BEGIN_PATTERN_SOURCE_CHARS: usize = 16;
+
+/// Byte offset `chars` characters after `from`, clamped to the end.
+fn advance_chars(text: &str, from: usize, chars: usize) -> usize {
+    text[from..]
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(offset, _)| from + offset)
+}
+
+/// Upstream's `extract_html_table`: outermost `<table>` elements, as byte ranges of `text`.
+pub fn extract_html_tables(text: &str) -> Vec<(usize, usize)> {
+    let mut positions = Vec::new();
+    let mut current = 0;
+    let mut stack: Vec<usize> = Vec::new();
+    while current < text.len() {
+        let begin = HTML_TABLE_BEGIN_RE.find(&text[current..]).map(|found| found.start());
+        let end = text[current..].find(TABLE_END);
+        match (begin, end) {
+            (None, None) => break,
+            (Some(begin), _) if end.is_none_or(|end| begin < end) => {
+                stack.push(current + begin);
+                current = advance_chars(text, current + begin, TABLE_END.len());
+            }
+            (_, Some(end)) => {
+                if let Some(start) = stack.pop()
+                    && stack.is_empty()
+                {
+                    positions.push((start, current + end + TABLE_END.len()));
+                }
+                current += end + TABLE_END.len();
+            }
+            (Some(_), None) => unreachable!("a begin without an end is taken by the previous arm"),
+        }
+    }
+    if let Some(&first) = stack.first() {
+        let retry = advance_chars(text, first, BEGIN_PATTERN_SOURCE_CHARS);
+        positions.extend(
+            extract_html_tables(&text[retry..])
+                .into_iter()
+                .map(|(start, end)| (start + retry, end + retry)),
+        );
+    }
+    positions
+}
+
+/// The HTML of every outermost table in a ground-truth `.html` sidecar.
+pub fn split_html_tables(html: &str) -> Vec<String> {
+    extract_html_tables(html)
         .into_iter()
-        .filter_map(|node| match node {
-            StructuralNode::Table(table) => Some(table),
-            _ => None,
-        })
+        .map(|(start, end)| html[start..end].to_string())
+        .collect()
+}
+
+/// Replace `range` of `text` with as many spaces as it has characters.
+fn blank(text: &mut String, (start, end): (usize, usize)) {
+    let spaces = " ".repeat(text[start..end].chars().count());
+    text.replace_range(start..end, &spaces);
+}
+
+/// `markdown_to_html`: a header row of `th`, then body rows from the third line on.
+fn markdown_to_html(markdown_table: &str) -> String {
+    let rows: Vec<&str> = markdown_table.trim().split('\n').map(str::trim).collect();
+    let cells = |row: &str| -> Vec<String> {
+        let parts: Vec<&str> = row.split('|').collect();
+        if parts.len() < 2 {
+            return Vec::new();
+        }
+        parts[1..parts.len() - 1]
+            .iter()
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    };
+    let mut html = String::from("<table>\n  <thead>\n    <tr>\n");
+    for cell in cells(rows[0]) {
+        html.push_str(&format!("      <th>{cell}</th>\n"));
+    }
+    html.push_str("    </tr>\n  </thead>\n  <tbody>\n");
+    for row in rows.iter().skip(2) {
+        html.push_str("    <tr>\n");
+        for cell in cells(row) {
+            html.push_str(&format!("      <td>{cell}</td>\n"));
+        }
+        html.push_str("    </tr>\n");
+    }
+    html.push_str("  </tbody>\n</table>\n");
+    html
+}
+
+/// `find_md_table_mode`: its patterns match any line holding `:` or `---`.
+fn is_markdown_table_mode_line(line: &str) -> bool {
+    line.contains(':') || line.contains("---")
+}
+
+/// `merge_tables`: one table of every block's rows, blocks of no more than two lines dropped.
+fn merge_tables(input: &str) -> String {
+    let input = COMMENT_RE.replace_all(input, "");
+    let mut output_lines: Vec<String> = Vec::new();
+    for block in TABLE_BLOCK_RE.find_iter(&input) {
+        let rows: Vec<String> = block
+            .as_str()
+            .split('\n')
+            .map(|line| {
+                if line.contains("<th>") {
+                    line.replace("<th>", "<td>").replace("</th>", "</td>")
+                } else {
+                    line.to_string()
+                }
+            })
+            .filter(|line| !TABLE_SECTION_TAG_RE.is_match(line))
+            .collect();
+        if rows.len() > 2 {
+            output_lines.extend(rows);
+        }
+    }
+    format!("\n\n<table>\n{}\n</table>\n\n", output_lines.join("\n"))
+}
+
+/// `replace_table_with_placeholder`, line for line, including its one-line lag.
+fn replace_table_with_placeholder(input: &str) -> String {
+    let mut output_lines: Vec<String> = Vec::new();
+    let mut in_table_block = false;
+    let mut temp_block = String::new();
+    let mut last_line = "";
+    for line in input.split('\n') {
+        if line.contains("<table>") {
+            in_table_block = true;
+            temp_block.push_str(last_line);
+        } else if in_table_block {
+            if !is_markdown_table_mode_line(last_line) && !last_line.contains("</thead>") {
+                temp_block.push('\n');
+                temp_block.push_str(last_line);
+            }
+            if last_line.contains("</table>") && !line.contains("<table>") {
+                in_table_block = false;
+                output_lines.push(merge_tables(&temp_block));
+                temp_block.clear();
+            }
+        } else {
+            output_lines.push(last_line.to_string());
+        }
+        last_line = line;
+    }
+    if !last_line.is_empty() {
+        if in_table_block || last_line.contains("</table>") {
+            temp_block.push('\n');
+            temp_block.push_str(last_line);
+            output_lines.push(merge_tables(&temp_block));
+        } else {
+            output_lines.push(last_line.to_string());
+        }
+    }
+    output_lines.join("\n")
+}
+
+/// `convert_markdown_to_html` followed by `convert_table`.
+fn convert_markdown_to_html(content: &str) -> String {
+    let mut content = format!("{}\n", content.replace('\r', ""));
+    let rows: Vec<String> = MD_TABLE_ROW_RE
+        .find_iter(&content)
+        .map(|found| found.as_str().to_string())
         .collect();
-    if text.to_ascii_lowercase().contains("<table") {
-        tables.extend(parse_html_tables(text));
+    for row in rows {
+        content = content.replacen(&row, &markdown_to_html(&row), 1);
+    }
+    replace_table_with_placeholder(&content)
+        .replace("<table>", "<table border=\"1\" >")
+        .replace("<td>", "<td colspan=\"1\" rowspan=\"1\">")
+}
+
+/// Every table in a framework's `output`, as upstream's `md_tex_filter` finds them: HTML tables
+/// first, then pipe tables converted to HTML once there are at least two pipe rows.
+pub fn tables_in_output(output: &str) -> Vec<String> {
+    let mut content = output.to_string();
+    let images: Vec<(usize, usize)> = IMAGE_RE.find_iter(&content).map(|m| (m.start(), m.end())).collect();
+    for range in images.into_iter().rev() {
+        blank(&mut content, range);
+    }
+    for fence in FENCE_RES.iter() {
+        content = fence.replace_all(&content, "").into_owned();
+    }
+    content = UNDERSCORE_RUN_RE.replace_all(&content, "____").into_owned();
+    content = SPACE_RUN_RE.replace_all(&content, "    ").into_owned();
+    for wrapper in ["<html>", "</html>", "<body>", "</body>"] {
+        content = content.replace(wrapper, "");
+    }
+
+    let html_ranges = extract_html_tables(&content);
+    let mut tables: Vec<String> = html_ranges
+        .iter()
+        .map(|&(start, end)| content[start..end].to_string())
+        .collect();
+    for &range in html_ranges.iter().rev() {
+        blank(&mut content, range);
+    }
+
+    if MD_TABLE_ROW_RE.find_iter(&format!("{content}\n")).count() >= 2 {
+        let converted = convert_markdown_to_html(&content);
+        tables.extend(
+            HTML_TABLE_RE
+                .find_iter(&converted)
+                .map(|found| found.as_str().trim().to_string()),
+        );
     }
     tables
 }
 
-#[derive(Default)]
-struct TableBuilder {
-    cells: Vec<Cell>,
-    rows: usize,
-    row_open: bool,
-    col: usize,
-    n_cols: usize,
-    header_rows: usize,
-    in_head: bool,
-    cell: Option<Cell>,
+fn escape_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-impl TableBuilder {
-    fn start_row(&mut self) {
-        self.end_row();
-        self.rows += 1;
-        self.row_open = true;
-        self.col = 0;
+/// A `.structural.json` table rendered as HTML, for fixtures without an `.html` sidecar.
+pub fn table_node_html(table: &TableNode) -> String {
+    let mut html = String::from("<table>");
+    let n_rows = table
+        .n_rows
+        .max(table.cells.iter().map(|cell| cell.row + 1).max().unwrap_or(0));
+    for row in 0..n_rows {
+        let mut cells: Vec<_> = table.cells.iter().filter(|cell| cell.row == row).collect();
+        cells.sort_by_key(|cell| cell.col);
+        html.push_str("<tr>");
+        for cell in cells {
+            html.push_str(&format!(
+                "<td colspan=\"{}\" rowspan=\"{}\">{}</td>",
+                cell.colspan,
+                cell.rowspan,
+                escape_text(&cell.text)
+            ));
+        }
+        html.push_str("</tr>");
     }
-
-    fn end_row(&mut self) {
-        self.end_cell();
-        self.row_open = false;
-    }
-
-    fn start_cell(&mut self, tag_body: &str, is_th: bool) {
-        self.end_cell();
-        if !self.row_open {
-            self.start_row();
-        }
-        let span = |name: &str| {
-            SPAN_ATTRIBUTE_RE
-                .captures_iter(tag_body)
-                .find(|captures| captures[1].eq_ignore_ascii_case(name))
-                .and_then(|captures| captures[2].parse::<usize>().ok())
-                .filter(|&value| value > 0)
-                .unwrap_or(1)
-        };
-        let (rowspan, colspan) = (span("rowspan"), span("colspan"));
-        let row = self.rows - 1;
-        let is_header = is_th || self.in_head;
-        if is_header {
-            self.header_rows = self.header_rows.max(row + 1);
-        }
-        self.cell = Some(Cell {
-            row,
-            col: self.col,
-            rowspan,
-            colspan,
-            is_header,
-            text: String::new(),
-        });
-        self.col += colspan;
-        self.n_cols = self.n_cols.max(self.col);
-    }
-
-    fn end_cell(&mut self) {
-        if let Some(mut cell) = self.cell.take() {
-            cell.text = cell.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            self.cells.push(cell);
-        }
-    }
-
-    fn push_text(&mut self, text: &str) {
-        if let Some(cell) = self.cell.as_mut() {
-            cell.text.push_str(text);
-        }
-    }
-
-    fn finish(mut self) -> TableNode {
-        self.end_row();
-        let n_rows = self.rows;
-        TableNode {
-            n_rows,
-            n_cols: self.n_cols,
-            header_rows: if self.header_rows > 0 {
-                self.header_rows
-            } else {
-                usize::from(n_rows > 0)
-            },
-            cells: self.cells,
-            spans_recoverable: true,
-        }
-    }
-}
-
-/// One lexical piece of HTML: a tag (lowercased name, closing flag, raw body) or text.
-enum Piece<'a> {
-    Tag { name: String, closing: bool, body: &'a str },
-    Text(&'a str),
-}
-
-/// Split `html` into tags and text. Comments, doctypes and processing instructions are dropped; a
-/// `<` that does not open a tag is text.
-fn pieces(html: &str) -> Vec<Piece<'_>> {
-    let mut pieces = Vec::new();
-    let mut rest = html;
-    while let Some(open) = rest.find('<') {
-        if open > 0 {
-            pieces.push(Piece::Text(&rest[..open]));
-        }
-        let after = &rest[open + 1..];
-        if let Some(comment) = after.strip_prefix("!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
-            continue;
-        }
-        let closing = after.starts_with('/');
-        let name_start = usize::from(closing);
-        let opens_tag = after[name_start..].starts_with(|c: char| c.is_ascii_alphabetic())
-            || after.starts_with('!')
-            || after.starts_with('?');
-        let Some(close) = after.find('>').filter(|_| opens_tag) else {
-            pieces.push(Piece::Text("<"));
-            rest = after;
-            continue;
-        };
-        let body = &after[..close];
-        let name: String = body[name_start..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if !name.is_empty() {
-            pieces.push(Piece::Tag { name, closing, body });
-        }
-        rest = &after[close + 1..];
-    }
-    if !rest.is_empty() {
-        pieces.push(Piece::Text(rest));
-    }
-    pieces
-}
-
-/// Decode the character references tables commonly carry; unknown named references are kept.
-fn decode_entities(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let after = &rest[amp + 1..];
-        let decoded = after.find(';').filter(|&end| end <= 10).and_then(|end| {
-            let reference = &after[..end];
-            let character = match reference {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "nbsp" => Some('\u{a0}'),
-                _ => reference
-                    .strip_prefix("#x")
-                    .or_else(|| reference.strip_prefix("#X"))
-                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                    .or_else(|| reference.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                    .and_then(char::from_u32),
-            };
-            character.map(|character| (character, end))
-        });
-        match decoded {
-            Some((character, end)) => {
-                out.push(character);
-                rest = &after[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Collects outermost tables from a stream of [`Piece`]s.
-#[derive(Default)]
-struct TableCollector {
-    tables: Vec<TableNode>,
-    builder: Option<TableBuilder>,
-    depth: usize,
-}
-
-impl TableCollector {
-    fn text(&mut self, text: &str) {
-        if let Some(builder) = self.builder.as_mut() {
-            builder.push_text(&decode_entities(text));
-        }
-    }
-
-    fn table_tag(&mut self, closing: bool) {
-        if !closing {
-            self.depth += 1;
-            if self.depth == 1 {
-                self.builder = Some(TableBuilder::default());
-            }
-            return;
-        }
-        if self.depth == 1
-            && let Some(finished) = self.builder.take()
-        {
-            self.tables.push(finished.finish());
-        }
-        self.depth = self.depth.saturating_sub(1);
-    }
-
-    fn tag(&mut self, name: &str, closing: bool, body: &str) {
-        if name == "table" {
-            self.table_tag(closing);
-            return;
-        }
-        let Some(builder) = self.builder.as_mut() else {
-            return;
-        };
-        if self.depth > 1 {
-            builder.push_text(" ");
-            return;
-        }
-        match (name, closing) {
-            ("tr", false) => builder.start_row(),
-            ("tr", true) => builder.end_row(),
-            ("td" | "th", false) => builder.start_cell(body, name == "th"),
-            ("td" | "th", true) => builder.end_cell(),
-            ("thead", closing) => builder.in_head = !closing,
-            ("br", _) => builder.push_text(" "),
-            _ => {}
-        }
-    }
-
-    fn finish(mut self) -> Vec<TableNode> {
-        if let Some(unclosed) = self.builder.take() {
-            self.tables.push(unclosed.finish());
-        }
-        self.tables
-    }
-}
-
-/// Every outermost `<table>` in `html`, in document order.
-pub fn parse_html_tables(html: &str) -> Vec<TableNode> {
-    let mut collector = TableCollector::default();
-    for piece in pieces(html) {
-        match piece {
-            Piece::Text(text) => collector.text(text),
-            Piece::Tag { name, closing, body } => collector.tag(&name, closing, body),
-        }
-    }
-    collector.finish()
+    html.push_str("</table>");
+    html
 }
 
 #[cfg(test)]

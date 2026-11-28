@@ -1,78 +1,76 @@
 use super::*;
 
-fn texts(table: &TableNode) -> Vec<(usize, usize, usize, usize, &str)> {
-    table
-        .cells
-        .iter()
-        .map(|cell| (cell.row, cell.col, cell.rowspan, cell.colspan, cell.text.as_str()))
-        .collect()
+/// Upstream's own output for this input (`md_tex_filter` at the pinned revision): the separator
+/// row and the `12:30` cell are dropped because their converted lines contain `---` or `:`.
+const COLON_TABLE: &str = "<table border=\"1\" >\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">Name</td>\n      \
+<td colspan=\"1\" rowspan=\"1\">Time</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">run</td>\n    \
+</tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">walk</td>\n      <td colspan=\"1\" rowspan=\"1\">5</td>\n    \
+</tr>\n</table>";
+
+#[test]
+fn converts_pipe_tables_as_upstream_does() {
+    let output = "Intro text\n\n| Name | Time |\n|---|---|\n| run | 12:30 |\n| walk | 5 |\n\nAfter.";
+    assert_eq!(tables_in_output(output), vec![COLON_TABLE.to_string()]);
 }
 
 #[test]
-fn parses_rows_cells_and_spans() {
-    let html = r#"<table border="1"><thead><tr><th colspan="2">Head &amp; Tail</th></tr></thead>
-        <tbody><tr><td rowspan=2>k</td><td>v<sup>1</sup></td></tr><tr><td>v2</td></tr></tbody></table>"#;
-    let tables = parse_html_tables(html);
-    assert_eq!(tables.len(), 1);
-    let table = &tables[0];
-    assert_eq!(table.n_rows, 3);
-    assert_eq!(table.n_cols, 2);
-    assert_eq!(table.header_rows, 1);
-    assert!(table.spans_recoverable);
-    assert_eq!(
-        texts(table),
-        vec![
-            (0, 0, 1, 2, "Head & Tail"),
-            (1, 0, 2, 1, "k"),
-            (1, 1, 1, 1, "v1"),
-            (2, 0, 1, 1, "v2"),
-        ]
-    );
-    assert!(table.cells[0].is_header);
-    assert!(!table.cells[1].is_header);
-}
-
-#[test]
-fn closes_cells_and_rows_left_open() {
-    let tables = parse_html_tables("<TABLE><TR><TD>a<TD>b<TR><TD>c</TABLE>");
-    assert_eq!(tables.len(), 1);
-    assert_eq!(
-        texts(&tables[0]),
-        vec![(0, 0, 1, 1, "a"), (0, 1, 1, 1, "b"), (1, 0, 1, 1, "c")]
-    );
-}
-
-#[test]
-fn keeps_separate_tables_and_flattens_nested_ones() {
-    let html = "<table><tr><td>x<table><tr><td>inner</td></tr></table></td></tr></table>\
-        text with a < sign<!-- <table><tr><td>comment</td></tr></table> -->\
-        <table><tr><td>&#x41;&#66;&nbsp;c</td></tr></table>";
-    let tables = parse_html_tables(html);
-    assert_eq!(tables.len(), 2);
-    assert_eq!(texts(&tables[0]), vec![(0, 0, 1, 1, "x inner")]);
-    assert_eq!(tables[1].cells[0].text, "AB c");
-}
-
-#[test]
-fn finds_gfm_and_html_tables_in_output() {
-    let output = "# Report\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSome prose.\n\n\
-        <table><tr><td>x</td><td>y</td></tr></table>\n";
-    let tables = tables_in_output(output);
-    assert_eq!(tables.len(), 2);
-    assert_eq!(
-        texts(&tables[0]),
-        vec![
-            (0, 0, 1, 1, "a"),
-            (0, 1, 1, 1, "b"),
-            (1, 0, 1, 1, "1"),
-            (1, 1, 1, 1, "2")
-        ]
-    );
-    assert!(!tables[0].spans_recoverable);
-    assert_eq!(texts(&tables[1]), vec![(0, 0, 1, 1, "x"), (0, 1, 1, 1, "y")]);
-}
-
-#[test]
-fn output_without_tables_has_none() {
+fn a_single_pipe_row_is_not_a_table() {
+    assert!(tables_in_output("| only | row |\n\nprose").is_empty());
     assert!(tables_in_output("Just a paragraph with a | pipe.").is_empty());
+}
+
+#[test]
+fn html_tables_come_first_and_verbatim() {
+    let html = "<table><tr><td>x</td></tr></table>";
+    let tables = tables_in_output(&format!("{html}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"));
+    assert_eq!(tables.len(), 2);
+    assert_eq!(tables[0], html);
+    assert!(tables[1].starts_with("<table border=\"1\" >"));
+}
+
+#[test]
+fn extracts_outermost_tables_only() {
+    let text = "a <table><tr><td><table><tr><td>in</td></tr></table></td></tr></table> b <table x>2</table>";
+    let tables = split_html_tables(text);
+    assert_eq!(
+        tables,
+        vec![
+            "<table><tr><td><table><tr><td>in</td></tr></table></td></tr></table>".to_string(),
+            "<table x>2</table>".to_string(),
+        ]
+    );
+    assert!(split_html_tables("<table><tr><td>unclosed").is_empty());
+}
+
+#[test]
+fn renders_structural_tables_with_spans() {
+    let table = TableNode {
+        n_rows: 2,
+        n_cols: 2,
+        header_rows: 1,
+        cells: vec![
+            crate::quality::structural_sidecar::Cell {
+                row: 0,
+                col: 0,
+                rowspan: 1,
+                colspan: 2,
+                is_header: true,
+                text: "A & B".to_string(),
+            },
+            crate::quality::structural_sidecar::Cell {
+                row: 1,
+                col: 0,
+                rowspan: 1,
+                colspan: 1,
+                is_header: false,
+                text: "1".to_string(),
+            },
+        ],
+        spans_recoverable: true,
+    };
+    assert_eq!(
+        table_node_html(&table),
+        "<table><tr><td colspan=\"2\" rowspan=\"1\">A &amp; B</td></tr>\
+         <tr><td colspan=\"1\" rowspan=\"1\">1</td></tr></table>"
+    );
 }

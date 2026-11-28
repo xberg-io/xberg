@@ -353,6 +353,9 @@ fn build_results(
                     f1_score_text_excluding_ignorable: None,
                     table_teds: None,
                     table_teds_structure: None,
+                    table_count: None,
+                    formula_edit_distance_hungarian: None,
+                    formula_count: None,
                 }),
                 iterations: (0..ITERATIONS)
                     .map(|index| IterationResult {

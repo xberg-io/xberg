@@ -269,6 +269,10 @@ pub struct PerFixtureRow {
     /// Structure-only table TEDS (TEDS-S); `None` whenever `table_teds` is (v2.14.0+).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_teds_structure: Option<f64>,
+    /// Display-formula edit distance (Hungarian matching, no CDM); `None` for plaintext output or
+    /// without ground-truth formulas (v2.14.0+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_edit_distance_hungarian: Option<f64>,
     /// Whether extraction was correct (optional)
     pub correct: Option<bool>,
     /// Whether extraction succeeded
@@ -779,6 +783,23 @@ pub struct QualityPercentiles {
     /// Number of results whose `quality.table_teds` is present (v2.14.0+).
     #[serde(default)]
     pub table_teds_sample_count: usize,
+    /// Mean TEDS over every ground-truth table of the results (each result's `table_teds` weighted
+    /// by its `table_count`): OmniDocBench's reported table TEDS. `None` without tables (v2.14.0+).
+    #[serde(default)]
+    pub table_teds_per_table_mean: Option<f64>,
+    /// The same per-table mean of TEDS-S (v2.14.0+).
+    #[serde(default)]
+    pub table_teds_structure_per_table_mean: Option<f64>,
+    /// Ground-truth tables behind the per-table means (v2.14.0+).
+    #[serde(default)]
+    pub table_count: usize,
+    /// Mean of the per-page `quality.formula_edit_distance_hungarian` (OmniDocBench's
+    /// `ALL_page_avg` form); `None` without ground-truth formulas (v2.14.0+).
+    #[serde(default)]
+    pub formula_edit_distance_hungarian_page_mean: Option<f64>,
+    /// Number of results whose `quality.formula_edit_distance_hungarian` is present (v2.14.0+).
+    #[serde(default)]
+    pub formula_edit_distance_hungarian_sample_count: usize,
 }
 
 /// Per-document and family-clustered quality means (v2.13.0+), over successful results plus

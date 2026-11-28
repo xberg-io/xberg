@@ -59,13 +59,17 @@ use unicode_normalization::UnicodeNormalization;
 // The structural-sidecar file lives at `src/structural_sidecar.rs`; it is attached ~keep
 // here (rather than in `lib.rs`) via `#[path]` so the crate root stays untouched. The path is
 // relative to this file's directory (`src/quality/`), hence `../`. ~keep
+pub mod assignment;
+pub mod formula;
 pub mod geometry;
 pub mod html_tables;
+pub mod html_tree;
 pub mod ignorable;
 pub mod latex_text;
 pub mod sidecars;
 #[path = "../structural_sidecar.rs"]
 pub mod structural_sidecar;
+pub mod table_normalize;
 pub mod teds;
 
 /// Regex to strip markdown image syntax `![alt](url)` → `alt`
@@ -142,9 +146,11 @@ pub fn compute_quality_with_structure(
 ///
 /// - `f1_score_text_excluding_ignorable`: text F1 after removing the extraction's spans that match
 ///   an `.ignorable.json` block (see [`ignorable`]). Any output format.
-/// - `table_teds` / `table_teds_structure`: TEDS and TEDS-S of the output's GFM and HTML tables
-///   against the sidecar's ground-truth tables (see [`teds::score_tables`]). Markdown output only,
-///   like SF1, and `None` when the ground truth has no table.
+/// - `table_teds` / `table_teds_structure` / `table_count`: OmniDocBench's TEDS and TEDS-S of the
+///   output's tables against the ground-truth tables, averaged over those (see
+///   [`teds::score_tables`]). Markdown output only, like SF1; `None` without a ground-truth table.
+/// - `formula_edit_distance_hungarian` / `formula_count`: display-formula edit distance (see
+///   [`formula::score_formulas`]). Markdown output only; `None` without a ground-truth formula.
 ///
 /// Report-only: `quality_score` is unchanged.
 pub fn apply_sidecar_scores(
@@ -163,12 +169,21 @@ pub fn apply_sidecar_scores(
         let kept = ignorable::remove_ignorable_spans(extracted, ignorable_blocks);
         metrics.f1_score_text_excluding_ignorable = Some(compute_f1(&tokenize(&kept), &tokenize(ground_truth)));
     }
-    if output_format != OutputFormat::Plaintext
-        && let Some(ground_truth_tables) = &sidecars.tables
+    if output_format == OutputFormat::Plaintext {
+        return;
+    }
+    if let Some(ground_truth_tables) = &sidecars.tables
         && let Some(scores) = teds::score_tables(&html_tables::tables_in_output(extracted), ground_truth_tables)
     {
         metrics.table_teds = Some(scores.teds);
         metrics.table_teds_structure = Some(scores.teds_structure);
+        metrics.table_count = Some(scores.table_count);
+    }
+    if let Some(ground_truth_formulas) = &sidecars.formulas
+        && let Some(score) = formula::score_formulas(&formula::formulas_in_output(extracted), ground_truth_formulas)
+    {
+        metrics.formula_edit_distance_hungarian = Some(score.edit_distance);
+        metrics.formula_count = Some(score.formula_count);
     }
 }
 
@@ -235,6 +250,9 @@ pub fn compute_quality(extracted: &str, ground_truth: &str) -> QualityMetrics {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     }
 }
 

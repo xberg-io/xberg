@@ -632,22 +632,20 @@ fn should_score_markdown_without_front_matter_exactly_as_before() {
 
 fn sidecars_with(tables: Option<&str>, ignorable: Option<&[&str]>) -> sidecars::ScoringSidecars {
     sidecars::ScoringSidecars {
-        tables: tables.map(html_tables::parse_html_tables),
+        tables: tables.map(html_tables::split_html_tables),
+        formulas: None,
         ignorable: ignorable.map(|texts| texts.iter().map(|text| text.to_string()).collect()),
     }
 }
 
 #[test]
 fn sidecar_scores_stay_none_without_sidecars() {
-    let mut metrics = compute_quality_with_structure(
-        "| a |\n|---|\n| 1 |",
-        "a 1",
-        Some("| a |\n|---|\n| 1 |"),
-        OutputFormat::Markdown,
-    );
+    let output = "| a |\n|---|\n| 1 |\n\n$$x^2$$";
+    let mut metrics =
+        compute_quality_with_structure(output, "a 1", Some("| a |\n|---|\n| 1 |"), OutputFormat::Markdown);
     apply_sidecar_scores(
         &mut metrics,
-        "| a |\n|---|\n| 1 |",
+        output,
         "a 1",
         &sidecars::ScoringSidecars::default(),
         OutputFormat::Markdown,
@@ -655,6 +653,9 @@ fn sidecar_scores_stay_none_without_sidecars() {
     assert_eq!(metrics.f1_score_text_excluding_ignorable, None);
     assert_eq!(metrics.table_teds, None);
     assert_eq!(metrics.table_teds_structure, None);
+    assert_eq!(metrics.table_count, None);
+    assert_eq!(metrics.formula_edit_distance_hungarian, None);
+    assert_eq!(metrics.formula_count, None);
 }
 
 #[test]
@@ -679,17 +680,17 @@ fn ignorable_spans_are_neither_rewarded_nor_penalised() {
 #[test]
 fn table_teds_scores_markdown_output_against_sidecar_tables() {
     let gt_html = r#"<table><tr><td colspan="2">Head</td></tr><tr><td>a</td><td>b</td></tr></table>"#;
-    let extracted = "<table><tr><td colspan=\"2\">Head</td></tr><tr><td>a</td><td>b</td></tr></table>";
-    let mut metrics = compute_quality_with_structure(extracted, "Head a b", None, OutputFormat::Markdown);
+    let mut metrics = compute_quality_with_structure(gt_html, "Head a b", None, OutputFormat::Markdown);
     apply_sidecar_scores(
         &mut metrics,
-        extracted,
+        gt_html,
         "Head a b",
         &sidecars_with(Some(gt_html), None),
         OutputFormat::Markdown,
     );
     assert_eq!(metrics.table_teds, Some(1.0));
     assert_eq!(metrics.table_teds_structure, Some(1.0));
+    assert_eq!(metrics.table_count, Some(1));
     assert_eq!(metrics.f1_score_text_excluding_ignorable, None);
 
     let gfm = "| Head | |\n|---|---|\n| a | b |";
@@ -709,41 +710,42 @@ fn table_teds_scores_markdown_output_against_sidecar_tables() {
 }
 
 #[test]
-fn table_teds_is_none_for_plaintext_and_for_ground_truth_without_tables() {
-    let gt_html = "<table><tr><td>a</td></tr></table>";
+fn table_and_formula_scores_are_none_for_plaintext_and_without_ground_truth_items() {
     let mut plaintext = compute_quality("a", "a");
+    let mut with_formulas = sidecars_with(Some("<table><tr><td>a</td></tr></table>"), None);
+    with_formulas.formulas = Some(vec!["x^2".to_string()]);
     apply_sidecar_scores(
         &mut plaintext,
+        "a $$x^2$$",
         "a",
-        "a",
-        &sidecars_with(Some(gt_html), None),
+        &with_formulas,
         OutputFormat::Plaintext,
     );
     assert_eq!(plaintext.table_teds, None);
+    assert_eq!(plaintext.formula_edit_distance_hungarian, None);
 
-    let mut no_tables = compute_quality_with_structure("text", "text", None, OutputFormat::Markdown);
-    apply_sidecar_scores(
-        &mut no_tables,
-        "text",
-        "text",
-        &sidecars_with(Some("<p>no table</p>"), None),
-        OutputFormat::Markdown,
-    );
-    assert_eq!(no_tables.table_teds, None);
+    let mut empty = compute_quality_with_structure("text", "text", None, OutputFormat::Markdown);
+    let mut no_items = sidecars_with(Some("<p>no table</p>"), None);
+    no_items.formulas = Some(Vec::new());
+    apply_sidecar_scores(&mut empty, "text", "text", &no_items, OutputFormat::Markdown);
+    assert_eq!(empty.table_teds, None);
+    assert_eq!(empty.formula_edit_distance_hungarian, None);
 }
 
 #[test]
-fn table_teds_is_zero_when_the_output_drops_the_table() {
+fn dropped_tables_and_formulas_score_their_worst() {
+    let mut sidecars = sidecars_with(Some("<table><tr><td>a</td></tr></table>"), None);
+    sidecars.formulas = Some(vec!["E = mc^{2}".to_string()]);
     let mut metrics = compute_quality_with_structure("a", "a", None, OutputFormat::Markdown);
-    apply_sidecar_scores(
-        &mut metrics,
-        "a",
-        "a",
-        &sidecars_with(Some("<table><tr><td>a</td></tr></table>"), None),
-        OutputFormat::Markdown,
-    );
+    apply_sidecar_scores(&mut metrics, "a", "a", &sidecars, OutputFormat::Markdown);
     assert_eq!(metrics.table_teds, Some(0.0));
     assert_eq!(metrics.table_teds_structure, Some(0.0));
+    assert_eq!(metrics.formula_edit_distance_hungarian, Some(1.0));
+    assert_eq!(metrics.formula_count, Some(1));
+
+    let mut matched = compute_quality_with_structure("a", "a", None, OutputFormat::Markdown);
+    apply_sidecar_scores(&mut matched, "a\n\n$$E=mc^2$$", "a", &sidecars, OutputFormat::Markdown);
+    assert_eq!(matched.formula_edit_distance_hungarian, Some(0.0));
 }
 
 #[test]
@@ -751,41 +753,55 @@ fn loads_only_the_sidecars_beside_the_ground_truth() {
     let dir = tempfile::tempdir().unwrap();
     let bare = dir.path().join("bare.md");
     std::fs::write(&bare, "text").unwrap();
-    let loaded = sidecars::ScoringSidecars::load_beside(&bare).unwrap();
+    let loaded = sidecars::ScoringSidecars::load_beside(&bare, None).unwrap();
     assert!(loaded.tables.is_none());
+    assert!(loaded.formulas.is_none());
     assert!(loaded.ignorable.is_none());
 
+    let structural = r#"{"nodes": [
+        {"kind": "paragraph", "text": "p"},
+        {"kind": "table", "n_rows": 1, "n_cols": 2, "header_rows": 1, "spans_recoverable": true,
+         "cells": [{"row": 0, "col": 0, "rowspan": 1, "colspan": 2, "is_header": true, "text": "a"}]}
+    ], "reading_order": [0, 1]}"#;
     let full = dir.path().join("full.md");
     std::fs::write(&full, "| a |\n|---|\n| 1 |").unwrap();
+    std::fs::write(dir.path().join("full.structural.json"), structural).unwrap();
     std::fs::write(
-        dir.path().join("full.structural.json"),
-        r#"{"nodes": [
-            {"kind": "paragraph", "text": "p"},
-            {"kind": "table", "n_rows": 1, "n_cols": 2, "header_rows": 1, "spans_recoverable": true,
-             "cells": [{"row": 0, "col": 0, "rowspan": 1, "colspan": 2, "is_header": true, "text": "a"}]}
-        ], "reading_order": [0, 1]}"#,
+        dir.path().join("full.html"),
+        "<table><tr><td><b>x</b></td></tr></table>\n<table><tr><td>y</td></tr></table>\n",
     )
     .unwrap();
-    std::fs::write(dir.path().join("full.html"), "<table><tr><td>ignored</td></tr></table>").unwrap();
+    std::fs::write(dir.path().join("full.formulas.json"), r#"{"formulas": ["x^2"]}"#).unwrap();
     std::fs::write(
         dir.path().join("full.ignorable.json"),
         r#"{"blocks": [{"text": "Header"}]}"#,
     )
     .unwrap();
-    let loaded = sidecars::ScoringSidecars::load_beside(&full).unwrap();
-    let tables = loaded.tables.expect("structural sidecar tables");
-    assert_eq!(tables.len(), 1);
+    let loaded = sidecars::ScoringSidecars::load_beside(&full, None).unwrap();
     assert_eq!(
-        tables[0].cells[0].colspan, 2,
-        "the structural sidecar wins over the .html sidecar"
+        loaded.tables,
+        Some(vec![
+            "<table><tr><td><b>x</b></td></tr></table>".to_string(),
+            "<table><tr><td>y</td></tr></table>".to_string(),
+        ]),
+        "the .html sidecar keeps inline markup and wins over the structural sidecar"
     );
+    assert_eq!(loaded.formulas, Some(vec!["x^2".to_string()]));
     assert_eq!(loaded.ignorable, Some(vec!["Header".to_string()]));
 
-    let html_only = dir.path().join("html_only.md");
-    std::fs::write(&html_only, "").unwrap();
-    std::fs::write(dir.path().join("html_only.html"), "<table><tr><td>x</td></tr></table>").unwrap();
-    let loaded = sidecars::ScoringSidecars::load_beside(&html_only).unwrap();
-    assert_eq!(loaded.tables.map(|tables| tables.len()), Some(1));
+    let structural_only = dir.path().join("structural_only.md");
+    std::fs::write(&structural_only, "").unwrap();
+    std::fs::write(dir.path().join("structural_only.structural.json"), structural).unwrap();
+    let explicit_formulas = dir.path().join("elsewhere.json");
+    std::fs::write(&explicit_formulas, r#"{"formulas": ["y"]}"#).unwrap();
+    let loaded = sidecars::ScoringSidecars::load_beside(&structural_only, Some(&explicit_formulas)).unwrap();
+    assert_eq!(
+        loaded.tables,
+        Some(vec![
+            "<table><tr><td colspan=\"2\" rowspan=\"1\">a</td></tr></table>".to_string()
+        ])
+    );
+    assert_eq!(loaded.formulas, Some(vec!["y".to_string()]));
 }
 
 #[test]
@@ -794,6 +810,10 @@ fn malformed_sidecar_is_an_error() {
     let ground_truth = dir.path().join("doc.md");
     std::fs::write(&ground_truth, "").unwrap();
     std::fs::write(dir.path().join("doc.ignorable.json"), "{not json").unwrap();
-    let error = sidecars::ScoringSidecars::load_beside(&ground_truth).unwrap_err();
+    let error = sidecars::ScoringSidecars::load_beside(&ground_truth, None).unwrap_err();
     assert!(error.contains("invalid ignorable sidecar"), "{error}");
+    std::fs::write(dir.path().join("doc.formulas.json"), "[]").unwrap();
+    std::fs::remove_file(dir.path().join("doc.ignorable.json")).unwrap();
+    let error = sidecars::ScoringSidecars::load_beside(&ground_truth, None).unwrap_err();
+    assert!(error.contains("invalid formulas sidecar"), "{error}");
 }

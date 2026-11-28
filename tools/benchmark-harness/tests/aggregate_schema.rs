@@ -80,6 +80,9 @@ fn test_schema_version_2_12_0() {
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
     )];
 
@@ -108,6 +111,9 @@ fn test_per_fixture_results_populated() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -128,6 +134,9 @@ fn test_per_fixture_results_populated() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
     ];
@@ -171,6 +180,9 @@ fn test_plaintext_has_no_layout_percentiles() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -191,6 +203,9 @@ fn test_plaintext_has_no_layout_percentiles() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
     ];
@@ -238,6 +253,9 @@ fn test_output_format_in_aggregation_key() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -258,6 +276,9 @@ fn test_output_format_in_aggregation_key() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
     ];
@@ -292,6 +313,9 @@ fn test_plaintext_frameworks_excluded_from_sf1_ranking() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -312,6 +336,9 @@ fn test_plaintext_frameworks_excluded_from_sf1_ranking() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
     ];
@@ -351,6 +378,9 @@ fn test_quality_percentiles_all_three() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -371,6 +401,9 @@ fn test_quality_percentiles_all_three() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
         make_benchmark_result(
@@ -391,6 +424,9 @@ fn test_quality_percentiles_all_three() {
                 f1_score_text_excluding_ignorable: None,
                 table_teds: None,
                 table_teds_structure: None,
+                table_count: None,
+                formula_edit_distance_hungarian: None,
+                formula_count: None,
             }),
         ),
     ];
@@ -443,6 +479,9 @@ fn xberg_pdf_baseline_and_layout_keep_exact_tf1_sf1_by_format_and_in_rankings() 
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
     );
     let layout = make_benchmark_result(
@@ -463,6 +502,9 @@ fn xberg_pdf_baseline_and_layout_keep_exact_tf1_sf1_by_format_and_in_rankings() 
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
     );
 
@@ -604,6 +646,9 @@ fn test_pages_per_sec_and_cpu_seconds_populate_in_public_schema() {
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
     );
     result.pdf_metadata = Some(PdfMetadata {
@@ -694,6 +739,9 @@ fn test_pareto_frontier_reaches_public_schema() {
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
     );
     result.pdf_metadata = Some(PdfMetadata {
@@ -727,6 +775,9 @@ fn quality(tf1: f64, sf1: Option<f64>, reading_order: Option<f64>) -> QualityMet
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     }
 }
 

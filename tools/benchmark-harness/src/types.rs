@@ -600,16 +600,32 @@ pub struct QualityMetrics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub f1_score_text_excluding_ignorable: Option<f64>,
 
-    /// Table TEDS (0.0-1.0): tree-edit-distance similarity of the output's tables to the
-    /// ground-truth tables, one-to-one matched, an unmatched table counting 0. REPORT-ONLY.
-    /// `None` for plaintext output, or when the fixture has no table sidecar or no table.
+    /// Table TEDS (0.0-1.0) as OmniDocBench computes it: the mean over the ground-truth tables of
+    /// each one's TEDS against the predicted table it is matched to, an unmatched ground-truth table
+    /// scoring 0 and unmatched predicted tables dropped. REPORT-ONLY. `None` for plaintext output,
+    /// or when the fixture has no table sidecar or no table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_teds: Option<f64>,
 
-    /// Structure-only table TEDS (TEDS-S, cell text ignored) on the same table pairs as
+    /// Structure-only table TEDS (TEDS-S, cell content ignored) on the same table pairs as
     /// `table_teds`. REPORT-ONLY. `None` whenever `table_teds` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_teds_structure: Option<f64>,
+
+    /// Ground-truth tables `table_teds` averages over, so aggregates can weight per table as
+    /// OmniDocBench does. `None` whenever `table_teds` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_count: Option<usize>,
+
+    /// Display-formula normalized edit distance (0.0 best, 1.0 worst): OmniDocBench's per-page
+    /// formula `Edit_dist` with its Hungarian matching candidate only, and without CDM. REPORT-ONLY.
+    /// `None` for plaintext output, or when the fixture has no ground-truth formula.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_edit_distance_hungarian: Option<f64>,
+
+    /// Ground-truth formulas `formula_edit_distance_hungarian` covers. `None` whenever it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_count: Option<usize>,
 }
 
 /// Framework capability metadata

@@ -178,6 +178,10 @@ pub struct FrameworkExtensionStats {
     /// Mean structure-only table TEDS (TEDS-S) over the same extractions as `avg_table_teds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avg_table_teds_structure: Option<f64>,
+    /// Mean display-formula edit distance (Hungarian matching, no CDM) over the successful
+    /// extractions scored against ground-truth formulas. `None` when none was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_formula_edit_distance_hungarian: Option<f64>,
 }
 
 /// Analysis of results grouped by file extension
@@ -375,6 +379,7 @@ struct QualityAverages {
     avg_f1_text_excluding_ignorable: Option<f64>,
     avg_table_teds: Option<f64>,
     avg_table_teds_structure: Option<f64>,
+    avg_formula_edit_distance_hungarian: Option<f64>,
 }
 
 fn calculate_quality_averages(successful_results: &[&BenchmarkResult]) -> QualityAverages {
@@ -415,6 +420,7 @@ fn calculate_quality_averages(successful_results: &[&BenchmarkResult]) -> Qualit
         avg_f1_text_excluding_ignorable: optional_mean(|q| q.f1_score_text_excluding_ignorable),
         avg_table_teds: optional_mean(|q| q.table_teds),
         avg_table_teds_structure: optional_mean(|q| q.table_teds_structure),
+        avg_formula_edit_distance_hungarian: optional_mean(|q| q.formula_edit_distance_hungarian),
     }
 }
 
@@ -477,6 +483,7 @@ fn calculate_framework_stats(results: &[&BenchmarkResult]) -> FrameworkExtension
         avg_f1_text_excluding_ignorable: quality.avg_f1_text_excluding_ignorable,
         avg_table_teds: quality.avg_table_teds,
         avg_table_teds_structure: quality.avg_table_teds_structure,
+        avg_formula_edit_distance_hungarian: quality.avg_formula_edit_distance_hungarian,
     }
 }
 

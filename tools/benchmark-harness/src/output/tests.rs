@@ -92,6 +92,9 @@ fn test_write_json() {
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         }),
         iterations: vec![],
         statistics: None,
@@ -146,6 +149,9 @@ fn write_json_rejects_every_invalid_numeric_quality_contract_value() {
             f1_score_text_excluding_ignorable: None,
             table_teds: None,
             table_teds_structure: None,
+            table_count: None,
+            formula_edit_distance_hungarian: None,
+            formula_count: None,
         };
         match field {
             "f1_score_text" => quality.f1_score_text = value,
@@ -185,6 +191,9 @@ fn write_json_preserves_historical_plaintext_sf1_without_schema_context() {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
 
     write_json(&[result], &output_path).expect("generic writer remains backward-compatible");
@@ -485,6 +494,9 @@ fn test_framework_stats_preserves_mean_tf1_and_sf1() {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
 
     let mut result2 = create_benchmark_result("framework1", true, 150, Some(120), 1_000_000.0, 10_000_000);
@@ -500,6 +512,9 @@ fn test_framework_stats_preserves_mean_tf1_and_sf1() {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
 
     let results = vec![&result1, &result2];
@@ -526,6 +541,9 @@ fn test_framework_stats_layout_none_when_no_result_reports_it() {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
 
     let results = vec![&result];
@@ -550,6 +568,9 @@ fn test_framework_stats_quality_excludes_failed_results() {
         f1_score_text_excluding_ignorable: None,
         table_teds: None,
         table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
 
     // Failed result: create_benchmark_result forces quality to None for failures anyway,

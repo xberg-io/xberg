@@ -159,8 +159,8 @@ pub(super) fn load_quality_ground_truth(
     Ok((ground_truth_map, markdown_gt_map))
 }
 
-/// Scoring sidecars (`.structural.json`/`.html` tables, `.ignorable.json`) per document, found beside
-/// each fixture's markdown ground truth, else its text ground truth. Fixtures without any sidecar
+/// Scoring sidecars (`.html`/`.structural.json` tables, formulas, `.ignorable.json`) per document,
+/// found beside each fixture's markdown ground truth, else its text ground truth. Fixtures without any sidecar
 /// map to an empty [`ScoringSidecars`], whose scores stay `None`.
 pub(super) fn load_scoring_sidecars(fixtures: &FixtureManager) -> Result<HashMap<PathBuf, ScoringSidecars>> {
     let mut sidecars = HashMap::new();
@@ -172,7 +172,12 @@ pub(super) fn load_scoring_sidecars(fixtures: &FixtureManager) -> Result<HashMap
         else {
             continue;
         };
-        let loaded = ScoringSidecars::load_beside(&ground_truth).map_err(|error| {
+        let formulas_json = fixture
+            .ground_truth
+            .as_ref()
+            .and_then(|gt| gt.formulas_json.as_ref())
+            .map(|path| fixture_dir.join(path));
+        let loaded = ScoringSidecars::load_beside(&ground_truth, formulas_json.as_deref()).map_err(|error| {
             Error::Benchmark(format!(
                 "failed to load scoring sidecars for {}: {error}",
                 fixture.document.display()
