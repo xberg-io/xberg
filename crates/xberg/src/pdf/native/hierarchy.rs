@@ -1412,14 +1412,19 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     {
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
-        // Worker threads do not inherit the caller's span, so each page names its stage explicitly. ~keep
+        // Worker threads inherit neither the caller's span nor a thread-local subscriber, so each
+        // page enters the stage itself; the page span is then a child of it even when disabled. ~keep
         let stage = tracing::Span::current();
+        let dispatch = tracing::dispatcher::get_default(|current| current.clone());
         let pages: Vec<Result<T>> = (0..count)
             .into_par_iter()
             .map(|page| {
-                let _memo = memo.enter();
-                let _span = tracing::trace_span!(parent: &stage, "xberg::pdf::page_read", page_index = page).entered();
-                read(page)
+                tracing::dispatcher::with_default(&dispatch, || {
+                    let _memo = memo.enter();
+                    let _stage = stage.enter();
+                    let _span = tracing::trace_span!("xberg::pdf::page_read", page_index = page).entered();
+                    read(page)
+                })
             })
             .collect();
         pages.into_iter().collect()

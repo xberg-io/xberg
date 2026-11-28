@@ -5010,14 +5010,23 @@ fn build_document_structure_with_native(
         ));
     }
 
+    // Rayon workers inherit neither the caller's span nor a thread-local subscriber. ~keep
     let parent_span = tracing::Span::current();
+    let dispatch = tracing::dispatcher::get_default(|current| current.clone());
     let process_page = |mut input: PageInput| {
-        let _entered = parent_span.enter();
-        input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
-        let mut accepted_folio = None;
-        let paragraphs =
-            process_single_page_with_folio(input, &heading_map, doc_body_font_size, &witnesses, &mut accepted_folio);
-        (paragraphs, accepted_folio)
+        tracing::dispatcher::with_default(&dispatch, || {
+            let _entered = parent_span.enter();
+            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let mut accepted_folio = None;
+            let paragraphs = process_single_page_with_folio(
+                input,
+                &heading_map,
+                doc_body_font_size,
+                &witnesses,
+                &mut accepted_folio,
+            );
+            (paragraphs, accepted_folio)
+        })
     };
     #[cfg(not(target_arch = "wasm32"))]
     let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =
