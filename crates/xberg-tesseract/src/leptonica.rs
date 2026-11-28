@@ -161,6 +161,7 @@ ffi_extern! {
     ///
     /// `val` is the raw pixel value (for 8 bpp images, the grayscale intensity
     /// 0-255). Returns 0 on success, non-zero on error (e.g. `x`/`y` out of bounds).
+    #[cfg(test)]
     fn pixSetPixel(pix: *mut c_void, x: i32, y: i32, val: u32) -> i32;
 
     /// Creates a Leptonica BOX with the given coordinates.
@@ -323,57 +324,6 @@ impl Pix {
                 // No aliases have been published, and word is packed in Leptonica RGBA order. ~keep
                 unsafe {
                     *data_ptr.add(row * wpl + col) = word;
-                }
-            }
-        }
-
-        // SAFETY: pix_ptr holds a live, unpublished Pix, and the setter updates its DPI fields. ~keep
-        unsafe { pixSetResolution(pix_ptr, 300, 300) };
-
-        Ok(Pix { ptr: pix_ptr })
-    }
-
-    /// Creates an 8 bpp grayscale Leptonica Pix from a byte-per-pixel buffer.
-    ///
-    /// `data` must contain exactly `width * height` bytes, one grayscale sample
-    /// (0-255) per pixel in left-to-right, top-to-bottom order. Writes go through
-    /// `pixSetPixel` one pixel at a time (like [`Pix::grayscale_bytes`]'s reads),
-    /// rather than packing Leptonica's 8 bpp word layout directly, to avoid
-    /// depending on undocumented byte-packing order. The DPI is set to 300 x 300;
-    /// call [`Pix::set_resolution`] afterwards to match the source image.
-    ///
-    /// # Errors
-    ///
-    /// Returns `TesseractError::InvalidImageData` if `data.len()` does not equal
-    /// `width * height`, if either dimension is zero, if Leptonica's `pixCreate`
-    /// returns null, or if any `pixSetPixel` call fails.
-    pub fn from_grayscale_bytes(data: &[u8], width: u32, height: u32) -> Result<Pix> {
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .ok_or(TesseractError::InvalidImageData)?;
-
-        if data.len() != expected || width == 0 || height == 0 {
-            return Err(TesseractError::InvalidImageData);
-        }
-
-        // SAFETY: only scalar arguments cross FFI. Leptonica rejects nonpositive signed
-        // dimensions, including u32 values that cast to negative, and allocates an 8 bpp Pix. ~keep
-        let pix_ptr = unsafe { pixCreate(width as i32, height as i32, 8) };
-        if pix_ptr.is_null() {
-            return Err(TesseractError::NullPointerError);
-        }
-
-        for row in 0..(height as i32) {
-            for col in 0..(width as i32) {
-                let value = data[(row as usize) * (width as usize) + col as usize] as u32;
-                // SAFETY: row and column are in bounds for this new 8 bpp Pix; the u8 sample
-                // fits its depth. Leptonica handles packed storage and row stride. ~keep
-                let status = unsafe { pixSetPixel(pix_ptr, col, row, value) };
-                if status != 0 {
-                    let mut ptr = pix_ptr;
-                    // SAFETY: the writable slot holds the sole reference to the unfinished Pix. ~keep
-                    unsafe { pixDestroy(&mut ptr) };
-                    return Err(TesseractError::InvalidImageData);
                 }
             }
         }
