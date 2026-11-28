@@ -169,5 +169,62 @@ make install</programlisting>
         )
 
 
+@unittest.skipUnless(_has("docutils"), "docutils is not installed (uv group bench-gt)")
+class RstTests(_RenderCase):
+    def test_should_walk_the_doctree_with_title_docinfo_lists_tables_math_and_footnotes(self):
+        import office_gt_text_rst as rst
+
+        source = b"""=====
+Title
+=====
+
+:Author: Ann
+
+Intro with ``code`` and :math:`x^2`\\ [#]_.
+
+Section
+=======
+
+3. three
+4. four
+
+   * nested
+
+term
+   Definition.
+
+.. note:: Careful.
+
+.. code-block:: python
+
+   print(1)
+
++---+---+
+| a | b |
++===+===+
+| 1 | 2 |
++---+---+
+
+.. math::
+
+   E = mc^2
+
+.. [#] The note.
+
+.. toctree::
+
+   other
+"""
+
+        self.assert_renders(
+            rst.rst_blocks(io.BytesIO(source)),
+            "# Title\n\nAuthor: Ann\n\nIntro with code and $x^2$.\n\n## Section\n\n3. three\n4. four\n   - nested\n"
+            "- term\n\n  Definition.\n\nNote\n\nCareful.\n\n```\nprint(1)\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"
+            "$$E = mc^2$$\n\n1 The note.\n",
+            "Title\nAuthor: Ann\nIntro with code and x^2 .\nSection\n3. three\n4. four\nnested\nterm\nDefinition.\n"
+            "Note\nCareful.\nprint(1)\na b\n1 2\nE = mc^2\n1 The note.\n",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
