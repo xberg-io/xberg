@@ -14,7 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import office_gt as gt
 import office_gt_blocks as blocks_mod
+import office_gt_docx as docx_mod
 import office_gt_markup as markup
+import office_gt_odf as odf_mod
 import office_gt_ooxml as ooxml
 
 
@@ -165,7 +167,7 @@ class DocxTests(unittest.TestCase):
         document.save(buffer)
         buffer.seek(0)
 
-        blocks = ooxml.docx_blocks(buffer)
+        blocks = docx_mod.docx_blocks(buffer)
 
         self.assertEqual(
             blocks_mod.render_markdown(blocks),
@@ -229,6 +231,7 @@ class XlsxTests(unittest.TestCase):
         budget["B2"], budget["C2"], budget["D2"] = "Item", "Cost", "Share"
         budget["B3"], budget["C3"], budget["D3"] = "Rent", 1200.0, 0.25
         budget["D3"].number_format = "0%"
+        budget["C4"].number_format = "yyyy-mm-dd"
         budget["B4"], budget["C4"] = "Day", dt.datetime(2026, 1, 5)  # noqa: DTZ001
         scratch = workbook.create_sheet("Scratch")
         scratch["A1"] = "hidden value"
@@ -283,7 +286,7 @@ class OdtTests(unittest.TestCase):
         document.save(buffer)
         buffer.seek(0)
 
-        blocks = markup.odf_blocks(buffer)
+        blocks = odf_mod.odf_blocks(buffer)
 
         self.assertEqual(
             blocks_mod.render_markdown(blocks),

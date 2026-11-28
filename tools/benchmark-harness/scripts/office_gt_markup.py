@@ -1,4 +1,4 @@
-"""odt/ods/odp, html and epub readers for office_gt: odfpy and stdlib html.parser walks into blocks."""
+"""html and epub readers for office_gt: stdlib html.parser and zipfile walks into blocks."""
 
 from __future__ import annotations
 
@@ -9,291 +9,15 @@ import zipfile
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from office_gt_blocks import SECTION_HEADING_LEVEL, Block, Inline, collapse, render_text, trim_grid
+from office_gt_blocks import Block, alpha, collapse, inline_math, paragraph_blocks, roman
+from office_gt_math import mathml_is_block, mathml_to_latex
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-# ---------------------------------------------------------------------------------------------
-# ODF (odfpy)
-# ---------------------------------------------------------------------------------------------
-
-_ODF_UNITS_MM = {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6, "px": 25.4 / 96, "": 1.0}
-_ODF_SKIPPED_CLASSES = {"page-number", "footer", "date-time", "header"}
-
-
-def _odf_length(value: str | None) -> float:
-    match = re.match(r"\s*(-?\d+(?:\.\d+)?)\s*([a-z]*)", value or "")
-    return float(match.group(1)) * _ODF_UNITS_MM.get(match.group(2), 1.0) if match else 0.0
-
-
-class _OdfReader:
-    """Walks an odfpy document into blocks."""
-
-    def __init__(self, document: Any) -> None:
-        from odf import namespaces as ns
-        from odf.element import Node
-
-        self.ns = ns
-        self.element_node = Node.ELEMENT_NODE
-        self.text_node = Node.TEXT_NODE
-        self.list_styles: dict[str, dict[int, bool]] = {}
-        self.hidden_table_styles: set[str] = set()
-        for container in (document.styles, document.automaticstyles):
-            for style in self._elements(container):
-                name = self._attr(style, ns.STYLENS, "name") or ""
-                if style.qname == (ns.TEXTNS, "list-style"):
-                    self.list_styles[name] = self._list_levels(style)
-                elif style.qname == (ns.STYLENS, "style") and self._hides_table(style):
-                    self.hidden_table_styles.add(name)
-        self.skipped = {
-            (ns.TEXTNS, "tracked-changes"),
-            (ns.TEXTNS, "note"),
-            (ns.TEXTNS, "sequence-decls"),
-            (ns.TEXTNS, "variable-decls"),
-            (ns.TEXTNS, "user-field-decls"),
-            (ns.TEXTNS, "soft-page-break"),
-            (ns.OFFICENS, "annotation"),
-            (ns.OFFICENS, "annotation-end"),
-            (ns.OFFICENS, "forms"),
-            (ns.OFFICENS, "event-listeners"),
-            (ns.TABLENS, "named-expressions"),
-            (ns.TABLENS, "table-columns"),
-            (ns.TABLENS, "table-column"),
-            (ns.TABLENS, "table-header-columns"),
-            (ns.PRESENTATIONNS, "notes"),
-            (ns.SVGNS, "title"),
-            (ns.SVGNS, "desc"),
-            (ns.DRAWNS, "object"),
-            (ns.DRAWNS, "object-ole"),
-        }
-
-    def _list_levels(self, style: Any) -> dict[int, bool]:
-        """Level number to whether that level of a list style is numbered."""
-        levels = {}
-        for level in self._elements(style):
-            if level.qname[1].startswith("list-level-style-"):
-                number = self._attr(level, self.ns.TEXTNS, "level") or "1"
-                levels[int(number) if number.isdigit() else 1] = level.qname[1] == "list-level-style-number"
-        return levels
-
-    def _hides_table(self, style: Any) -> bool:
-        return any(
-            props.qname == (self.ns.STYLENS, "table-properties")
-            and self._attr(props, self.ns.TABLENS, "display") == "false"
-            for props in self._elements(style)
-        )
-
-    def _elements(self, node: Any):
-        return [child for child in node.childNodes if child.nodeType == self.element_node]
-
-    @staticmethod
-    def _attr(node: Any, namespace: str, name: str) -> str | None:
-        return node.attributes.get((namespace, name))
-
-    def _is_skipped(self, node: Any) -> bool:
-        local = node.qname[1]
-        return node.qname in self.skipped or local.endswith(("-source", "-template", "-decls"))
-
-    def _inline(self, node: Any, state: Inline) -> None:
-        ns = self.ns
-        for child in node.childNodes:
-            if child.nodeType == self.text_node:
-                state.text.append(child.data)
-                continue
-            if child.nodeType != self.element_node or self._is_skipped(child):
-                continue
-            qname = child.qname
-            if qname == (ns.TEXTNS, "s"):
-                count = self._attr(child, ns.TEXTNS, "c")
-                state.text.append(" " * (int(count) if count and count.isdigit() else 1))
-            elif qname in {(ns.TEXTNS, "tab"), (ns.TEXTNS, "line-break")}:
-                state.text.append(" ")
-            elif qname[0] == ns.DRAWNS:
-                state.drawings.append(child)
-            elif qname in {(ns.TEXTNS, "p"), (ns.TEXTNS, "h")}:
-                self._inline(child, state)
-                state.text.append(" ")
-            else:
-                self._inline(child, state)
-
-    def _plain(self, node: Any) -> str:
-        state = Inline()
-        self._inline(node, state)
-        parts = ["".join(state.text)]
-        for drawing in state.drawings:
-            parts.append(render_text(self._drawing_blocks(drawing)))
-        return collapse(" ".join(parts))
-
-    def _drawing_blocks(self, drawing: Any) -> list[Block]:
-        out: list[Block] = []
-        self.block(drawing, out)
-        return out
-
-    def _paragraph(self, node: Any, out: list[Block], heading: bool) -> None:
-        state = Inline()
-        self._inline(node, state)
-        text = collapse("".join(state.text))
-        if text and heading:
-            level = self._attr(node, self.ns.TEXTNS, "outline-level")
-            out.append(("heading", min(max(int(level) if level and level.isdigit() else 1, 1), 6), text))
-        elif text:
-            out.append(("para", text))
-        self._drawings(state, out)
-
-    def _drawings(self, state: Inline, out: list[Block]) -> None:
-        for drawing in state.drawings:
-            self.block(drawing, out)
-
-    def _ordered(self, style: str | None, level: int) -> bool:
-        levels = self.list_styles.get(style or "", {})
-        defined = [lvl for lvl in levels if lvl <= level]
-        return levels[max(defined)] if defined else False
-
-    def _list(self, node: Any, depth: int, style: str | None, out: list[Block]) -> None:
-        ns = self.ns
-        style = self._attr(node, ns.TEXTNS, "style-name") or style
-        ordered = self._ordered(style, depth + 1)
-        for item in self._elements(node):
-            if item.qname not in {(ns.TEXTNS, "list-item"), (ns.TEXTNS, "list-header")}:
-                continue
-            pending: list[str] = []
-
-            def flush(pending: list[str] = pending) -> None:
-                text = collapse(" ".join(pending))
-                if text:
-                    out.append(("item", depth, ordered, text))
-                pending.clear()
-
-            for child in self._elements(item):
-                if child.qname == (ns.TEXTNS, "p"):
-                    state = Inline()
-                    self._inline(child, state)
-                    pending.append("".join(state.text))
-                    if state.drawings:
-                        flush()
-                        self._drawings(state, out)
-                elif child.qname == (ns.TEXTNS, "list"):
-                    flush()
-                    self._list(child, depth + 1, style, out)
-                else:
-                    flush()
-                    self.block(child, out)
-            flush()
-
-    def _rows(self, table: Any):
-        for child in self._elements(table):
-            local = child.qname[1]
-            if local == "table-row":
-                yield child
-            elif local in {"table-header-rows", "table-rows", "table-row-group"}:
-                yield from self._rows(child)
-
-    def _table_rows(self, table: Any) -> list[list[str]]:
-        ns = self.ns
-        rows: list[list[str]] = []
-        pending_empty = 0
-        for row in self._rows(table):
-            cells: list[str] = []
-            for cell in self._elements(row):
-                if cell.qname[1] not in {"table-cell", "covered-table-cell"}:
-                    continue
-                repeat = self._attr(cell, ns.TABLENS, "number-columns-repeated")
-                count = min(int(repeat), 1024) if repeat and repeat.isdigit() else 1
-                text = "" if cell.qname[1] == "covered-table-cell" else self._plain(cell)
-                cells += [text] * count
-            while cells and not cells[-1]:
-                cells.pop()
-            repeat = self._attr(row, ns.TABLENS, "number-rows-repeated")
-            count = int(repeat) if repeat and repeat.isdigit() else 1
-            if not cells:
-                pending_empty += count
-                continue
-            rows += [[] for _ in range(min(pending_empty, 10_000))]
-            pending_empty = 0
-            rows += [list(cells) for _ in range(min(count, 10_000))]
-        return rows
-
-    def block(self, node: Any, out: list[Block]) -> None:
-        """Append the blocks of one element (paragraph, heading, list, table, frame or container)."""
-        ns = self.ns
-        if node.nodeType != self.element_node or self._is_skipped(node):
-            return
-        qname = node.qname
-        if qname == (ns.TEXTNS, "h"):
-            self._paragraph(node, out, heading=True)
-        elif qname == (ns.TEXTNS, "p"):
-            self._paragraph(node, out, heading=False)
-        elif qname == (ns.TEXTNS, "list"):
-            self._list(node, 0, None, out)
-        elif qname == (ns.TABLENS, "table"):
-            rows = self._table_rows(node)
-            if rows:
-                out.append(("table", rows))
-        elif qname == (ns.DRAWNS, "image"):
-            out.append(("image",))
-        else:
-            for child in node.childNodes:
-                self.block(child, out)
-
-    def spreadsheet(self, node: Any, out: list[Block]) -> None:
-        """Each visible sheet as a heading plus a table trimmed to its used range."""
-        ns = self.ns
-        for table in self._elements(node):
-            if table.qname != (ns.TABLENS, "table"):
-                continue
-            if (self._attr(table, ns.TABLENS, "style-name") or "") in self.hidden_table_styles:
-                continue
-            out.append(("heading", SECTION_HEADING_LEVEL, self._attr(table, ns.TABLENS, "name") or ""))
-            grid = trim_grid(self._table_rows(table))
-            if grid:
-                out.append(("table", grid))
-
-    def presentation(self, node: Any, out: list[Block]) -> None:
-        """Each page: title frames as headings, then frames top-to-bottom, left-to-right; notes skipped."""
-        ns = self.ns
-        for page in self._elements(node):
-            if page.qname != (ns.DRAWNS, "page"):
-                continue
-            shapes = [
-                s
-                for s in self._elements(page)
-                if not self._is_skipped(s) and self._attr(s, ns.PRESENTATIONNS, "class") not in _ODF_SKIPPED_CLASSES
-            ]
-            titles = [s for s in shapes if self._attr(s, ns.PRESENTATIONNS, "class") == "title"]
-            for title in titles:
-                text = self._plain(title)
-                if text:
-                    out.append(("heading", SECTION_HEADING_LEVEL, text))
-            others = [s for s in shapes if s not in titles]
-            others.sort(
-                key=lambda s: (_odf_length(self._attr(s, ns.SVGNS, "y")), _odf_length(self._attr(s, ns.SVGNS, "x")))
-            )
-            for shape in others:
-                self.block(shape, out)
-
-
-def odf_blocks(source: str | Path | IO[bytes]) -> list[Block]:
-    """Body blocks of an .odt/.ods/.odp; master-page headers/footers, notes and annotations are excluded."""
-    from odf import namespaces as ns
-    from odf.opendocument import load
-
-    document = load(source)
-    reader = _OdfReader(document)
-    out: list[Block] = []
-    for child in reader._elements(document.body):
-        if child.qname == (ns.OFFICENS, "spreadsheet"):
-            reader.spreadsheet(child, out)
-        elif child.qname in {(ns.OFFICENS, "presentation"), (ns.OFFICENS, "drawing")}:
-            reader.presentation(child, out)
-        else:
-            reader.block(child, out)
-    return out
-
 
 # ---------------------------------------------------------------------------------------------
 # HTML (stdlib html.parser)
@@ -429,6 +153,10 @@ def _hidden(node: _Node) -> bool:
     return node.tag in _SKIPPED_TAGS or "hidden" in node.attrs or "display:none" in style
 
 
+def _math(node: _Node) -> str:
+    return inline_math(*mathml_to_latex(node))
+
+
 def _html_text(node: _Node, out: list[str], skip_lists: bool = False) -> None:
     for child in node.children:
         if isinstance(child, str):
@@ -437,6 +165,8 @@ def _html_text(node: _Node, out: list[str], skip_lists: bool = False) -> None:
             continue
         elif child.tag == "br":
             out.append(" ")
+        elif child.tag.rsplit(":", 1)[-1] == "math":
+            out.append(f" {_math(child)} ")
         else:
             spaced = child.tag in _BLOCKS or child.tag in _HEADINGS or child.tag in _LISTS
             if spaced:
@@ -464,46 +194,72 @@ def _raw_text(node: _Node) -> str:
     return "".join(parts)
 
 
-def _nested_lists(node: _Node):
-    """The outermost visible lists below `node`."""
+def _ordinal(value: int, kind: str) -> str:
+    """An `<ol type>` number: 1, a, A, i or I."""
+    if kind in {"a", "A"}:
+        text = alpha(value)
+        return text.upper() if kind == "A" else text
+    if kind in {"i", "I"}:
+        text = roman(value)
+        return text.upper() if kind == "I" else text
+    return str(value)
+
+
+def _main_region(node: _Node) -> _Node | None:
+    """The page's `<main>` (or `role="main"`) element: the article without site navigation around it."""
     for child in node.children:
-        if isinstance(child, _Node) and not _hidden(child):
-            if child.tag in _LISTS:
-                yield child
-            else:
-                yield from _nested_lists(child)
+        if isinstance(child, str) or _hidden(child):
+            continue
+        if child.tag == "main" or child.attrs.get("role") == "main":
+            return child
+        found = _main_region(child)
+        if found is not None:
+            return found
+    return None
 
 
 class _HtmlWalker:
     """Turns a DOM into blocks: inline runs become paragraphs, block elements break them."""
 
-    def __init__(self) -> None:
+    def __init__(self, list_depth: int = 0) -> None:
         self.blocks: list[Block] = []
         self.inline: list[str] = []
         self.images = 0
+        self.list_depth = list_depth
 
     def flush(self) -> None:
         """Emit buffered inline text as a paragraph, then any images seen inside it."""
         text = collapse("".join(self.inline))
         self.inline = []
-        if text:
-            self.blocks.append(("para", text))
+        self.blocks += paragraph_blocks(text)
         self.blocks += [("image",)] * self.images
         self.images = 0
 
     def _list(self, node: _Node, depth: int) -> None:
+        """List items with their HTML numbers (`start`, `type`, `value`); blocks inside an item nest under it."""
         ordered = node.tag == "ol"
+        kind = node.attrs.get("type", "1")
+        start = node.attrs.get("start", "1").strip()
+        counter = (int(start) if start.lstrip("-").isdigit() else 1) - 1
         for child in node.children:
             if isinstance(child, str) or _hidden(child):
                 continue
             if child.tag in _LISTS:
                 self._list(child, depth + 1)
                 continue
-            text = _node_text(child, skip_lists=True)
-            if text:
-                self.blocks.append(("item", depth, ordered, text))
-            for nested in _nested_lists(child):
-                self._list(nested, depth + 1)
+            value = child.attrs.get("value", "").strip()
+            counter = int(value) if value.lstrip("-").isdigit() else counter + 1
+            inner = _HtmlWalker(list_depth=depth + 1)
+            inner.walk(child)
+            inner.flush()
+            content = inner.blocks
+            text = content[0][1] if content and content[0][0] == "para" else ""
+            content = content[1:] if text else content
+            if text and ordered:
+                self.blocks.append(("item", depth, True, text, f"{_ordinal(counter, kind)}.", counter))
+            elif text:
+                self.blocks.append(("item", depth, False, text))
+            self.blocks += [block if block[0] in {"item", "sub"} else ("sub", depth, block) for block in content]
 
     @staticmethod
     def _rows(table: _Node) -> Iterator[_Node]:
@@ -560,7 +316,12 @@ class _HtmlWalker:
                     self.blocks.append(("heading", _HEADINGS[tag], text))
             elif tag in _LISTS:
                 self.flush()
-                self._list(child, 0)
+                self._list(child, self.list_depth)
+            elif tag.rsplit(":", 1)[-1] == "math" and mathml_is_block(child):
+                self.flush()
+                self.blocks.append(("math", *mathml_to_latex(child)))
+            elif tag.rsplit(":", 1)[-1] == "math":
+                self.inline.append(f" {_math(child)} ")
             elif tag == "table":
                 self.flush()
                 self._table(child)
@@ -587,7 +348,7 @@ def html_blocks(html: str) -> list[Block]:
     builder.feed(html)
     builder.close()
     walker = _HtmlWalker()
-    walker.walk(builder.root)
+    walker.walk(_main_region(builder.root) or builder.root)
     walker.flush()
     return walker.blocks
 
@@ -640,6 +401,8 @@ def epub_blocks(source: str | Path | IO[bytes]) -> list[Block]:
         }
         names = set(archive.namelist())
         for itemref in package.iter(f"{_OPF_NS}itemref"):
+            if itemref.get("linear", "yes") == "no":
+                continue
             href, media = manifest.get(itemref.get("idref"), ("", ""))
             if media not in _HTML_MEDIA:
                 continue

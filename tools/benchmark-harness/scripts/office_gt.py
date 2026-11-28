@@ -38,8 +38,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from office_gt_blocks import render_markdown, render_text
-from office_gt_markup import epub_blocks, html_file_blocks, odf_blocks
-from office_gt_ooxml import docx_blocks, pptx_blocks, xlsx_blocks
+from office_gt_docx import docx_blocks
+from office_gt_markup import epub_blocks, html_file_blocks
+from office_gt_odf import odf_blocks
+from office_gt_ooxml import pptx_blocks, xlsx_blocks
 
 READER_SOURCES = {
     "docx": "python-docx",

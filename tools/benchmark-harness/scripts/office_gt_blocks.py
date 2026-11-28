@@ -253,6 +253,7 @@ class Inline:
 
     text: list[str] = field(default_factory=list)
     images: int = 0
+    images_before: int = 0
     boxes: list[Any] = field(default_factory=list)
     drawings: list[Any] = field(default_factory=list)
 

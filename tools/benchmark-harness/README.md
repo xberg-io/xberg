@@ -217,9 +217,27 @@ merges `file_type: "wp"` (3 fixtures) and `file_type: "wpd"` (4 fixtures).
 A benchmarked framework must not grade itself, so ground truth for a format it competes in comes from a reader
 that is not one: `scripts/office_gt.py` walks docx (`python-docx`), pptx (`python-pptx`), xlsx (`openpyxl`),
 odt/ods/odp (`odfpy`), epub (`epub_spine`: the OPF spine, each document walked as HTML) and html
-(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. It keeps body
-content and drops page headers and footers, notes, comments, hidden text and deleted revisions. Its readers
-live in the `bench-gt` dependency group.
+(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. Its readers
+live in the `bench-gt` dependency group (`mise run benchmark:validate:office-gt` runs their tests).
+
+What the ground truth keeps is what a reader of the document sees:
+
+- Body content, then footnotes and endnotes (docx, odt). Page headers and footers, speaker notes,
+  comments, hidden text (direct or by style), deleted revisions and image alt text are dropped.
+- List items and numbered headings carry the number the application displays (Word `w:numbering`
+  with start overrides and continuation, ODF list and outline styles, PowerPoint `a:buAutoNum`,
+  HTML `ol start/type` and `li value`); markdown writes the numeric value, plaintext the label.
+- Equations become LaTeX (`$...$` inline, `$$...$$` when a paragraph holds only math), converted
+  from Office Math (OMML) and MathML by `scripts/office_gt_math.py`; plaintext keeps the visible
+  symbols.
+- Spreadsheet cells show cached values rendered with their number format (`scripts/office_gt_numfmt.py`,
+  en-US for locale-dependent built-ins); hidden sheets are dropped.
+- Charts contribute their title, axis titles, category labels and series names; SmartArt its node
+  text as a nested list.
+- HTML pages with a `<main>` (or `role="main"`) region keep only that region, which matches the
+  existing HTML ground truth (the article, without site navigation); pages without one keep the body.
+- EPUB keeps every `linear` spine item in spine order, including a navigation document the spine
+  lists as linear content.
 
 ```bash
 uv run --frozen --only-group bench-gt python tools/benchmark-harness/scripts/office_gt.py \
