@@ -4,6 +4,7 @@
 //! `document.rs` 1.2 MiB and tripped the 500 KiB file-safety limit. A child module's
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
+use super::page_pass_stats::PagePassEvent;
 use super::*;
 
 const MAX_PAGE_CONTENT_BYTES: usize = 256 * 1024 * 1024;
@@ -346,7 +347,7 @@ impl PdfDocument {
                 .saturating_mul(PAGE_PASS_CACHE_BYTES_PER_SOURCE_BYTE),
         );
         tracing::debug!(target: LOG_TARGET, budget_bytes = budget, "page pass cache started");
-        *self.raw_page_spans_cache.lock_or_recover() = Some(crate::cache::AdmissionBudgetCache::new(budget));
+        *self.raw_page_spans_cache.lock_or_recover() = Some(super::page_pass_cache::PagePassCaches::new(budget));
         *self.painted_regions_cache.lock_or_recover() = Some(super::BoundedEntryCache::new(
             super::painted::PAINTED_REGIONS_CACHE_PAGES,
         ));
@@ -369,14 +370,15 @@ impl PdfDocument {
     #[doc(hidden)]
     pub fn release_page_caches(&self) {
         let released = self.raw_page_spans_cache.lock_or_recover().take();
-        if let Some(cache) = released {
+        if let Some(caches) = released {
             tracing::debug!(
                 target: LOG_TARGET,
-                entries = cache.len(),
-                used_bytes = cache.used_bytes(),
-                budget_bytes = cache.budget_bytes(),
+                entries = caches.len(),
+                used_bytes = caches.used_bytes(),
+                budget_bytes = caches.budget_bytes(),
                 "page pass cache released"
             );
+            caches.stats().log_summary(self.page_count().ok());
         }
         self.paired_geometry_pages.store(0, Ordering::Relaxed);
         self.script_baselines.lock_or_recover().clear();
@@ -467,20 +469,25 @@ impl PdfDocument {
                 cache.as_ref().and_then(|cache| cache.get(&key).cloned()),
             )
         };
-        if let Some(page) = cached.filter(|page| page.serves(capture_cmsy)) {
-            tracing::trace!(
-                target: LOG_TARGET,
-                page_index,
-                geometry = ?script_geometry,
-                outcome = "hit",
-                spans = page.spans.len(),
-                "page pass read"
-            );
-            self.replay_read_effects(page_index, Some(script_geometry), &page);
-            if let (Some(output), Some(witnesses)) = (cmsy, &page.cmsy) {
-                output.clone_from(witnesses);
+        match cached {
+            Some(page) if page.serves(capture_cmsy) => {
+                self.note_page_pass(PagePassEvent::Hit);
+                tracing::trace!(
+                    target: LOG_TARGET,
+                    page_index,
+                    geometry = ?script_geometry,
+                    outcome = "hit",
+                    spans = page.spans.len(),
+                    "page pass read"
+                );
+                self.replay_read_effects(page_index, Some(script_geometry), &page);
+                if let (Some(output), Some(witnesses)) = (cmsy, &page.cmsy) {
+                    output.clone_from(witnesses);
+                }
+                return Ok(page);
             }
-            return Ok(page);
+            Some(_) => self.note_page_pass(PagePassEvent::VariantMiss),
+            None => {}
         }
         // A flattened read while preserved reads are expected finishes the preserved spans from
         // the same content run and caches them, unless that page is already cached. ~keep
@@ -637,7 +644,10 @@ impl PdfDocument {
     /// admits it, returning the estimated bytes it was stored with, or `None` when it was not
     /// stored. The first admission check runs without walking the spans.
     fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage) -> Option<usize> {
-        let bytes = self.admitted_bytes(&key, page, usize::MAX)?;
+        let Some(bytes) = self.admitted_bytes(&key, page, usize::MAX) else {
+            self.note_page_pass(PagePassEvent::BudgetMiss);
+            return None;
+        };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that
         // read, and the cache holds an exact-capacity copy instead, as many bytes fewer as the slack.
         let copy = InterpretedPage {
@@ -719,6 +729,7 @@ impl PdfDocument {
         script_geometry: ScriptGeometry,
         skip_nonpainting_text: bool,
     ) -> Result<Vec<crate::layout::TextSpan>> {
+        self.note_page_pass(PagePassEvent::UncachedRead);
         let page = self.interpret_page_spans(
             page_index,
             config,
@@ -803,6 +814,7 @@ impl PdfDocument {
     ) -> Result<InterpretedPage> {
         #[cfg(test)]
         PAGE_SPAN_INTERPRETATIONS.with(|count| count.set(count.get() + 1));
+        self.note_page_pass(PagePassEvent::Interpretation);
         let span = tracing::trace_span!(
             target: LOG_TARGET,
             "xberg_native_pdf::interpret_page",

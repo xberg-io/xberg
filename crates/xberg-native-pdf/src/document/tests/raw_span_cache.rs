@@ -326,7 +326,8 @@ fn paired_preserved_entries_leave_the_flattened_entries_their_room() {
 
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(flattened_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(flattened_bytes));
     doc.expect_preserved_script_geometry();
     for page in 0..PAGES {
         drop(doc.extract_spans_raw(page).unwrap());
@@ -352,7 +353,8 @@ fn a_flattened_read_skips_the_preserved_finish_the_budget_would_refuse() {
 
     let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(two_pages_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() =
+        Some(super::super::page_pass_cache::PagePassCaches::new(two_pages_bytes));
     doc.expect_preserved_script_geometry();
     drop(doc.extract_spans_raw(0).unwrap());
     let before = super::super::extract_api::paired_finishes();
@@ -715,7 +717,7 @@ fn pages_past_the_budget_are_interpreted_each_read_and_stay_equal() {
     let pdf = many_pages_pdf(3);
     let doc = PdfDocument::from_bytes(pdf.clone()).expect("open document");
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(0));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
     let before = page_span_interpretations();
     let first = format!("{:?}", doc.extract_spans_raw(2).unwrap());
     let second = format!("{:?}", doc.extract_spans_raw(2).unwrap());
@@ -970,4 +972,76 @@ fn ordering_a_raw_read_drops_exactly_the_off_page_spans() {
         kept.sort();
         assert_eq!(ordered, kept, "{media_box}");
     }
+}
+
+/// Reads outside the page passes are not counted, and the counters start at zero for each run.
+#[test]
+fn page_pass_stats_count_only_while_the_passes_run() {
+    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
+    drop(doc.extract_spans_raw(0).unwrap());
+    assert_eq!(doc.page_pass_stats(), Default::default());
+    doc.begin_page_passes();
+    assert_eq!(doc.page_pass_stats(), Default::default());
+    doc.release_page_caches();
+    assert_eq!(doc.page_pass_stats(), Default::default());
+}
+
+#[test]
+fn page_pass_stats_tell_a_hit_from_an_interpretation() {
+    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
+    doc.begin_page_passes();
+    drop(doc.extract_spans_raw(0).unwrap());
+    drop(doc.extract_spans_raw(0).unwrap());
+    drop(doc.extract_spans_raw(1).unwrap());
+    let stats = doc.page_pass_stats();
+    assert_eq!(stats.interpretations, 2);
+    assert_eq!(stats.hits, 1);
+    assert_eq!(stats.budget_misses, 0);
+    assert_eq!(stats.uncached_reads, 0);
+}
+
+#[test]
+fn page_pass_stats_count_budget_misses_and_uncached_reads() {
+    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
+    doc.begin_page_passes();
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
+    drop(doc.extract_spans_raw(1).unwrap());
+    drop(doc.extract_spans_raw(1).unwrap());
+    let stats = doc.page_pass_stats();
+    assert_eq!((stats.interpretations, stats.hits, stats.budget_misses), (2, 0, 2));
+    drop(
+        doc.extract_spans_filtered_with_reading_order(
+            1,
+            ReadingOrder::ColumnAware,
+            HashSet::from(["Hidden".to_string()]),
+            HashSet::new(),
+        )
+        .unwrap(),
+    );
+    let stats = doc.page_pass_stats();
+    assert_eq!((stats.interpretations, stats.uncached_reads), (3, 1));
+}
+
+/// Releasing the passes reports the counters in one debug event.
+#[test]
+fn releasing_the_page_passes_logs_one_summary() {
+    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
+    doc.begin_page_passes();
+    drop(doc.extract_spans_raw(0).unwrap());
+    drop(doc.extract_spans_raw(0).unwrap());
+    let ((), events) = super::common::capture_events(|| doc.release_page_caches());
+    let summaries: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event
+                .fields
+                .get("message")
+                .is_some_and(|m| m.contains("page passes finished"))
+        })
+        .collect();
+    assert_eq!(summaries.len(), 1, "{events:?}");
+    let fields = &summaries[0].fields;
+    assert_eq!(fields.get("pages").map(String::as_str), Some("2"));
+    assert_eq!(fields.get("interpretations").map(String::as_str), Some("1"));
+    assert_eq!(fields.get("hits").map(String::as_str), Some("1"));
 }

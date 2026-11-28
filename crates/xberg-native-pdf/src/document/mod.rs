@@ -1012,11 +1012,7 @@ pub struct PdfDocument {
     /// page's immutable content and resources. `None` outside
     /// `begin_page_passes`/`release_page_caches`; emptied when authentication
     /// changes what a page decodes to.
-    raw_page_spans_cache: Mutex<
-        Option<
-            crate::cache::AdmissionBudgetCache<extract_api::RawSpanKey, std::sync::Arc<extract_api::InterpretedPage>>,
-        >,
-    >,
+    raw_page_spans_cache: Mutex<Option<page_pass_cache::PagePassCaches>>,
     /// The document's page count while a flattened-geometry read in the page passes also finishes
     /// and caches the page's preserved-geometry spans, else 0. Set by
     /// `expect_preserved_script_geometry`, cleared by `release_page_caches`.
@@ -2051,6 +2047,8 @@ mod images;
 mod key_value_rows;
 mod objects;
 mod open;
+mod page_pass_cache;
+mod page_pass_stats;
 mod pages;
 mod pagination_separators;
 pub(crate) mod painted;
