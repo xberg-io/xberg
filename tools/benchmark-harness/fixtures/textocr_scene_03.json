@@ -4,6 +4,7 @@
   "file_size": 255423,
   "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "TextOCR scene-text image",
     "category": "image-ocr-realgt",
     "dataset": "textocr",

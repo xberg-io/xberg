@@ -587,6 +587,27 @@ of every format and resolves to fixture paths such as `docx/report.json`, since 
 formats. The thematic groups stay PDF-only because only the generated PDF fixtures carry
 `metadata.cohorts` tags.
 
+#### Holdout fixtures
+
+A hand-written fixture (one without `metadata.size_tier`) is `metadata.role: "eval"` exactly when
+it is eligible and its holdout key hashes into the held-out fifth:
+
+- Eligible: a `ground_truth.text_file` whose `ground_truth.source` is set and is not `pandoc`
+  (pandoc output is not independent of the formats it converts), not `metadata.opt_in`, and its
+  stem is not named by a group's exact `docs` list (`hotspot`, `pdf-regressions`, the frozen
+  `promotion` set), which are tuned against.
+- Holdout key: `family:<metadata.family>` when the fixture has a family, so every rendering of one
+  content shares a role; otherwise the fixture path relative to `fixtures/` without `.json`, with
+  `/` separators (e.g. `docx/report`).
+- Held out: the first 8 bytes of SHA-256(`holdout-v1:` + key), read big-endian, are below
+  `u64::MAX / 5`.
+
+Every other hand-written fixture carries no role. `groups::tests::hand_written_fixtures_follow_the_hashed_holdout_rule`
+fails on any fixture that breaks the rule, so a new fixture with independent ground truth must take
+the role the rule gives it. The generated PDF fixtures (`metadata.size_tier` set) take their role from
+`scripts/build_corpus.py` instead. Role does not change cohort membership: a held-out fixture named
+by a cohort manifest still runs in that cohort; `smoke` and `promotion` exclude it.
+
 ### `validate-gt` -- Ground truth validation
 
 Checks ground truth file integrity and optionally fixes HTML artifacts in markdown files.

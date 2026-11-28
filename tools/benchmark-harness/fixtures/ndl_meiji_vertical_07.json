@@ -4,6 +4,7 @@
   "file_size": 1631801,
   "expected_frameworks": ["xberg", "docling", "liteparse", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "NDL Meiji-era vertical Japanese page",
     "category": "image-ocr-realgt",
     "dataset": "ndl-pdm-ocr",

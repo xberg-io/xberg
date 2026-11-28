@@ -4,6 +4,7 @@
   "file_size": 289059,
   "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "DocLayNet document page",
     "category": "image-ocr-realgt",
     "dataset": "doclaynet",

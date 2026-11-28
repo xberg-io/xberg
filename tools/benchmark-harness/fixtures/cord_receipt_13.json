@@ -4,6 +4,7 @@
   "file_size": 94865,
   "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "CORD receipt image",
     "category": "image-ocr-realgt",
     "dataset": "cord",

@@ -373,7 +373,7 @@ mod tests {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
         assert_maintained_group_size(&fixtures, "smoke", 10);
         assert_maintained_group_size(&fixtures, "promotion", 26);
-        assert_maintained_group_size(&fixtures, "holdout", 1);
+        assert_maintained_group_size(&fixtures, "holdout", 98);
 
         let smoke: BTreeSet<String> = resolve_maintained_group(&fixtures, "smoke").into_iter().collect();
         let promotion: BTreeSet<String> = resolve_maintained_group(&fixtures, "promotion").into_iter().collect();
@@ -391,6 +391,82 @@ mod tests {
             promotion.difference(&smoke).cloned().collect::<BTreeSet<_>>(),
             expected,
             "promotion-minus-smoke must remain the frozen validation set"
+        );
+    }
+
+    /// One in `HOLDOUT_BUCKETS` eligible holdout keys is `role=eval` (README "Holdout fixtures").
+    const HOLDOUT_BUCKETS: u64 = 5;
+    const HOLDOUT_SALT: &str = "holdout-v1:";
+
+    fn holdout_key_is_eval(key: &str) -> bool {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(format!("{HOLDOUT_SALT}{key}").as_bytes());
+        let prefix = u64::from_be_bytes(digest[..8].try_into().unwrap());
+        prefix < u64::MAX / HOLDOUT_BUCKETS
+    }
+
+    fn collect_descriptors(dir: &Path, descriptors: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_descriptors(&path, descriptors);
+            } else if path.extension().is_some_and(|extension| extension == "json") {
+                descriptors.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn hand_written_fixtures_follow_the_hashed_holdout_rule() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let gate_docs: BTreeSet<&str> = GROUPS.iter().flat_map(|group| group.docs.iter().copied()).collect();
+        let mut descriptors = Vec::new();
+        collect_descriptors(&root, &mut descriptors);
+
+        let (mut eligible, mut held_out, mut mismatches) = (0, 0, Vec::new());
+        for path in descriptors {
+            let descriptor: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if descriptor.get("file_type").is_none() {
+                continue;
+            }
+            let empty = serde_json::Map::new();
+            let metadata = descriptor["metadata"].as_object().unwrap_or(&empty);
+            // build_corpus.py writes size_tier and assigns those fixtures' roles itself.
+            if metadata.contains_key("size_tier") {
+                continue;
+            }
+            let relative: Vec<String> = path
+                .strip_prefix(&root)
+                .unwrap()
+                .with_extension("")
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let source = descriptor["ground_truth"]["source"].as_str();
+            let is_eligible = descriptor["ground_truth"]["text_file"].is_string()
+                && source.is_some_and(|source| source != "pandoc")
+                && metadata.get("opt_in").and_then(serde_json::Value::as_bool) != Some(true)
+                && !gate_docs.contains(relative.last().unwrap().as_str());
+            let key = match metadata.get("family").and_then(serde_json::Value::as_str) {
+                Some(family) => format!("family:{family}"),
+                None => relative.join("/"),
+            };
+            let expected_eval = is_eligible && holdout_key_is_eval(&key);
+            let actual_eval = metadata.get("role").and_then(serde_json::Value::as_str) == Some("eval");
+            eligible += usize::from(is_eligible);
+            held_out += usize::from(actual_eval);
+            if expected_eval != actual_eval {
+                mismatches.push(format!("{} (expected eval: {expected_eval})", relative.join("/")));
+            }
+        }
+
+        assert!(
+            eligible > 0 && held_out > 0,
+            "holdout rule examined {eligible} eligible fixtures"
+        );
+        assert!(
+            mismatches.is_empty(),
+            "fixtures violating the holdout rule: {mismatches:#?}"
         );
     }
 
