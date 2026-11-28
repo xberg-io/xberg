@@ -232,7 +232,7 @@ fn resolve_tessdata_path_with(
         .ok_or_else(|| OcrError::TesseractInitializationFailed("Tessdata path is not valid UTF-8".to_string()))?;
 
     // ~keep A wrong pack that cannot be moved aside is served as given, with the warning
-    // set_aside_unverified gave, rather than failing every request on a read-only cache.
+    // set_aside_locked gave, rather than failing every request on a read-only cache.
     let held_to_pins: Vec<String> = languages
         .iter()
         .filter(|lang| !used_as_given.contains(*lang))
@@ -502,16 +502,14 @@ fn adopt_shared_packs(directory: &Path, model: TessdataModel, sources: &[PathBuf
     for lang in pins.shared_languages() {
         let file_name = format!("{lang}.traineddata");
         let target = directory.join(&file_name);
+        // ~keep Held until the pack is adopted, so no other process moves it aside meanwhile.
+        let mut _pack_lock = None;
         if target.is_file() {
             // ~keep The managed best directory vouches for its packs, so a shared one that is not
             // the pinned file is moved aside and adopted again; a fast directory keeps what it has.
-            let moved = repair
-                && matches!(
-                    pins.set_aside_unverified(lang, model, directory),
-                    Ok(crate::ocr::tessdata_download::SetAside::Moved)
-                );
-            if !moved {
-                continue;
+            match repair.then(|| pins.set_aside_locked(lang, model, directory)) {
+                Some(Ok((crate::ocr::tessdata_download::SetAside::Moved, lock))) => _pack_lock = lock,
+                _ => continue,
             }
             // ~keep A failure recorded before the wrong pack was moved aside says nothing now.
             if let Ok(mut failed) = FAILED.lock() {
@@ -866,10 +864,12 @@ fn materialize_missing_languages(
         if pack_serves(&traineddata_path, lang, verified_best, provision.pins) {
             continue;
         }
+        // ~keep Held until the pack is published, so no other process moves it aside meanwhile.
+        let mut _pack_lock = None;
         if verified_best {
-            let set_aside = provision
+            let (set_aside, lock) = provision
                 .pins
-                .set_aside_unverified(lang, model, tessdata_path)
+                .set_aside_locked(lang, model, tessdata_path)
                 .map_err(|e| {
                     OcrError::TesseractInitializationFailed(format!(
                         "'{}' is not the pinned {} language pack and could not be moved aside: {e}. Remove or replace it (check the file and directory owner), or \
@@ -882,6 +882,7 @@ fn materialize_missing_languages(
                 used_as_given.push(lang.clone());
                 continue;
             }
+            _pack_lock = lock;
         }
         if provision.pins.adopt(lang, model, tessdata_path, sources) {
             continue;

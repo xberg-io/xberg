@@ -286,6 +286,31 @@ impl<'a> PinTables<'a> {
         Ok(SetAside::Moved)
     }
 
+    /// [`Self::set_aside_unverified`] under the cross-process lock of `lang` in `output_dir`
+    /// ([`lock_pack`]), returned so the caller holds it until it has published the pinned pack:
+    /// another process then decides on what is there after the publication, instead of moving
+    /// the pack just published aside and leaving the path missing until it puts it back.
+    ///
+    /// Nothing to move (no file, no pin, the pinned pack) takes no lock. A lock that cannot be
+    /// taken is an error and moves nothing; a directory that cannot be written needs none, since
+    /// no process without write access can move anything there.
+    pub(crate) fn set_aside_locked(
+        &self,
+        lang: &str,
+        model: TessdataModel,
+        output_dir: &Path,
+    ) -> std::io::Result<(SetAside, Option<PackLock>)> {
+        let path = output_dir.join(format!("{lang}.traineddata"));
+        if self.pin(lang, model).is_none()
+            || std::fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+            || self.classify(lang, &path).is(model)
+        {
+            return Ok((SetAside::Untouched, None));
+        }
+        let lock = lock_pack(output_dir, lang)?;
+        Ok((self.set_aside_unverified(lang, model, output_dir)?, lock))
+    }
+
     /// Copy the pinned `model` pack for `lang` into `output_dir` from the first of `sources`
     /// that holds exactly those bytes. Never downloads. Returns whether `output_dir` now holds
     /// the pack.
@@ -312,6 +337,40 @@ pub(crate) enum SetAside {
     /// The file is not the pinned pack, but the directory cannot be written, so it stays and is
     /// used as given.
     Blocked,
+}
+
+/// An exclusive advisory lock on one language's pack in a tessdata directory, shared by every
+/// xberg process; released when dropped (or when the process exits).
+#[derive(Debug)]
+pub(crate) struct PackLock {
+    _file: std::fs::File,
+}
+
+/// Take the lock of `lang` in `output_dir` (the file `<lang>.traineddata.lock`, created and then
+/// kept, since removing it would let two processes lock different files of one name), waiting
+/// for the process that holds it. `None` when the lock file cannot be created because the
+/// directory cannot be written.
+pub(crate) fn lock_pack(output_dir: &Path, lang: &str) -> std::io::Result<Option<PackLock>> {
+    let path = output_dir.join(format!("{lang}.traineddata.lock"));
+    let file = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) && !directory_is_writable(output_dir) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    file.lock()?;
+    Ok(Some(PackLock { _file: file }))
 }
 
 /// Whether a file can be created in `directory`, probed by creating and removing one.
@@ -1602,6 +1661,117 @@ mod tests {
             1,
             "no reserved name is left"
         );
+    }
+
+    #[test]
+    fn a_set_aside_keeps_other_movers_out_until_its_caller_drops_the_lock() {
+        use super::{PinTables, SetAside, TessdataModel};
+        use std::sync::mpsc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        std::fs::write(directory.path().join("eng.traineddata"), b"fast").unwrap();
+
+        let (outcome, lock) = pins
+            .set_aside_locked("eng", TessdataModel::Best, directory.path())
+            .unwrap();
+        assert_eq!(outcome, SetAside::Moved);
+        assert!(
+            lock.is_some(),
+            "the mover holds the lock until it has published the pack"
+        );
+
+        // ~keep Its own open file description, as another process has: an advisory lock does not
+        // exclude a second lock through the same one.
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let other = {
+            let directory = directory.path().to_path_buf();
+            std::thread::spawn(move || {
+                let lock = super::lock_pack(&directory, "eng").unwrap();
+                locked_tx.send(()).unwrap();
+                drop(lock);
+            })
+        };
+        assert!(
+            locked_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "another mover waits while the path is missing"
+        );
+        drop(lock);
+        locked_rx.recv_timeout(TIMEOUT).unwrap();
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn a_mover_that_waited_for_the_lock_keeps_the_pack_published_meanwhile() {
+        use super::{PinTables, SetAside, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        let pack = directory.path().join("eng.traineddata");
+        std::fs::write(&pack, b"fast").unwrap();
+
+        let publisher = super::lock_pack(directory.path(), "eng").unwrap();
+        let outcome = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                pins.set_aside_locked("eng", TessdataModel::Best, directory.path())
+                    .map(|(outcome, _lock)| outcome)
+            });
+            // ~keep Let the waiter classify the wrong file and block on the lock.
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::remove_file(&pack).unwrap();
+            std::fs::write(&pack, b"best!").unwrap();
+            drop(publisher);
+            waiter.join().unwrap()
+        });
+
+        assert_eq!(outcome.unwrap(), SetAside::Untouched);
+        assert_eq!(
+            std::fs::read(&pack).unwrap(),
+            b"best!",
+            "the published pack is not moved"
+        );
+    }
+
+    #[test]
+    fn a_pack_lock_that_cannot_be_taken_fails_closed_and_moves_nothing() {
+        use super::{PinTables, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        let pack = directory.path().join("eng.traineddata");
+        std::fs::write(&pack, b"fast").unwrap();
+        // ~keep A directory where the lock file goes cannot be opened as one.
+        std::fs::create_dir(directory.path().join("eng.traineddata.lock")).unwrap();
+
+        assert!(
+            pins.set_aside_locked("eng", TessdataModel::Best, directory.path())
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&pack).unwrap(), b"fast", "nothing is moved unlocked");
+    }
+
+    #[test]
+    fn a_pinned_pack_takes_no_lock_and_leaves_no_lock_file() {
+        use super::{PinTables, SetAside, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        std::fs::write(directory.path().join("eng.traineddata"), b"best!").unwrap();
+
+        let (outcome, lock) = pins
+            .set_aside_locked("eng", TessdataModel::Best, directory.path())
+            .unwrap();
+        assert_eq!(outcome, SetAside::Untouched);
+        assert!(lock.is_none());
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]
