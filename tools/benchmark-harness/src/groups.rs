@@ -20,6 +20,9 @@ pub struct BenchmarkGroup {
     pub excluded_roles: &'static [&'static str],
     /// Match any fixture containing one of these `metadata.cohorts` values.
     pub cohorts: &'static [&'static str],
+    /// Select from every fixture format instead of only the PDF corpus. Such a group resolves to
+    /// fixture paths relative to the fixtures root, since stems repeat across formats.
+    pub all_formats: bool,
 }
 
 const PROMOTION_VALIDATION_DOCS: &[&str] = &[
@@ -72,6 +75,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &[],
         cohorts: &[],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "pdf-regressions",
@@ -81,6 +85,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &[],
         cohorts: &[],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "smoke",
@@ -90,6 +95,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &["eval"],
         cohorts: &[],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "promotion",
@@ -99,15 +105,17 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &["eval"],
         cohorts: &[],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "holdout",
-        description: "Final-only held-out evaluation fixtures (metadata.role=eval)",
+        description: "Final-only held-out evaluation fixtures of every format (metadata.role=eval)",
         docs: &[],
         size_tiers: &[],
         roles: &["eval"],
         excluded_roles: &[],
         cohorts: &[],
+        all_formats: true,
     },
     BenchmarkGroup {
         name: "tables",
@@ -117,6 +125,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &[],
         cohorts: &["tables"],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "structure",
@@ -126,6 +135,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &[],
         cohorts: &["nested-heading"],
+        all_formats: false,
     },
     BenchmarkGroup {
         name: "lists",
@@ -135,6 +145,7 @@ pub const GROUPS: &[BenchmarkGroup] = &[
         roles: &[],
         excluded_roles: &[],
         cohorts: &["nested-list"],
+        all_formats: false,
     },
 ];
 
@@ -177,10 +188,12 @@ fn metadata_array_matches(
             })
 }
 
-/// Resolve a group to exact fixture stems using current corpus metadata.
+/// Resolve a group to exact document selectors using current corpus metadata: fixture stems for
+/// a PDF group, fixture paths relative to `fixtures_dir` for an
+/// [`all_formats`](BenchmarkGroup::all_formats) one.
 pub fn resolve_group_docs(fixtures_dir: &Path, group: &BenchmarkGroup) -> Result<Vec<String>> {
     let pdf_dir = fixtures_dir.join("pdf");
-    let corpus_root = if pdf_dir.is_dir() {
+    let corpus_root = if !group.all_formats && pdf_dir.is_dir() {
         pdf_dir.as_path()
     } else {
         fixtures_dir
@@ -188,7 +201,7 @@ pub fn resolve_group_docs(fixtures_dir: &Path, group: &BenchmarkGroup) -> Result
     let docs = build_corpus(
         corpus_root,
         &CorpusFilter {
-            file_types: Some(vec!["pdf".to_string()]),
+            file_types: (!group.all_formats).then(|| vec!["pdf".to_string()]),
             require_ground_truth: true,
             ..Default::default()
         },
@@ -196,7 +209,14 @@ pub fn resolve_group_docs(fixtures_dir: &Path, group: &BenchmarkGroup) -> Result
     let matches: Vec<String> = docs
         .into_iter()
         .filter(|doc| group.matches(doc))
-        .map(|doc| doc.name)
+        .map(|doc| {
+            if group.all_formats {
+                let relative = doc.fixture_path.strip_prefix(corpus_root).unwrap_or(&doc.fixture_path);
+                relative.to_string_lossy().into_owned()
+            } else {
+                doc.name
+            }
+        })
         .collect();
     if matches.is_empty() {
         return Err(crate::Error::Config(format!(
@@ -317,6 +337,28 @@ mod tests {
 
         let docs = resolve_group_docs(fixtures.path(), find_group("smoke").unwrap()).unwrap();
         assert_eq!(docs, ["pdf_doc"]);
+    }
+
+    #[test]
+    fn all_format_group_resolves_relative_fixture_paths_across_formats() {
+        let fixtures = tempfile::tempdir().unwrap();
+        fs::create_dir(fixtures.path().join("pdf")).unwrap();
+        fs::create_dir(fixtures.path().join("txt")).unwrap();
+        let eval = serde_json::json!({"role": "eval"});
+        write_fixture(&fixtures.path().join("pdf"), "shared", "pdf", eval.clone());
+        write_fixture(&fixtures.path().join("txt"), "shared", "txt", eval);
+        write_fixture(fixtures.path(), "tuned", "txt", serde_json::json!({"role": "tune"}));
+
+        let docs: BTreeSet<String> = resolve_group_docs(fixtures.path(), find_group("holdout").unwrap())
+            .unwrap()
+            .into_iter()
+            .collect();
+
+        let expected = BTreeSet::from([
+            Path::new("pdf").join("shared.json").to_string_lossy().into_owned(),
+            Path::new("txt").join("shared.json").to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(docs, expected);
     }
 
     #[test]

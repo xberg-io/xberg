@@ -572,13 +572,20 @@ benchmark-harness pipeline-benchmark \
 | ----------------- | -------------------------------------------------------------------------------------------- | ------------------- |
 | `--paths`         | Comma-separated pipeline names                                                               | all 6 default paths |
 | `--doc`           | Filter by document name substrings                                                           | none                |
-| `--group`         | Named benchmark group (`tables`, `structure`, `multicolumn`, `text-quality`, `ocr-fallback`) | none                |
+| `--group`         | Named benchmark group (see below)                                                            | none                |
 | `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`                                                            | `sf1`               |
 | `--bottom-n`      | Show only the N worst-performing documents                                                   | none                |
 | `--triage-blocks` | Print per-block-type F1 breakdown                                                            | `false`             |
 | `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`                                                  | `false`             |
 | `--json-output`   | Write JSON results to file                                                                   | none                |
 | `--profile-dir`   | Generate per-pipeline flamegraph SVGs                                                        | none                |
+
+Groups (`src/groups.rs`): `hotspot` and `pdf-regressions` are exact PDF lists, `smoke` and
+`promotion` are the fast PDF gates (both exclude `metadata.role=eval`), and `tables`, `structure`
+and `lists` select PDFs by `metadata.cohorts` tag. `holdout` selects `metadata.role=eval` fixtures
+of every format and resolves to fixture paths such as `docx/report.json`, since stems repeat across
+formats. The thematic groups stay PDF-only because only the generated PDF fixtures carry
+`metadata.cohorts` tags.
 
 ### `validate-gt` -- Ground truth validation
 
