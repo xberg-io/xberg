@@ -1,14 +1,14 @@
 {
-	"document": "../../../test_documents/data_formats/test_01.ods",
-	"file_type": "ods",
-	"file_size": 183558,
-	"expected_frameworks": ["xberg", "tika"],
-	"metadata": {
-		"description": "Complex spreadsheet with embedded objects",
-		"category": "spreadsheet"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/ods/ods_complex.txt",
-		"source": "odfpy"
-	}
+  "document": "../../../test_documents/data_formats/test_01.ods",
+  "file_type": "ods",
+  "file_size": 183558,
+  "expected_frameworks": ["xberg", "liteparse", "tika"],
+  "metadata": {
+    "description": "Complex spreadsheet with embedded objects",
+    "category": "spreadsheet"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/ods/ods_complex.txt",
+    "source": "odfpy"
+  }
 }

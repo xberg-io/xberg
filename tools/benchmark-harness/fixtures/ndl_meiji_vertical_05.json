@@ -2,17 +2,13 @@
   "document": "../../../test_documents/images/ndl_meiji_vertical_05.jpg",
   "file_type": "jpg",
   "file_size": 772413,
-  "expected_frameworks": [
-    "xberg"
-  ],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "tika", "unstructured"],
   "metadata": {
     "description": "NDL Meiji-era vertical Japanese page",
     "category": "image-ocr-realgt",
     "dataset": "ndl-pdm-ocr",
     "requires_ocr": true,
-    "languages": [
-      "ja"
-    ],
+    "languages": ["ja"],
     "ocr_language": "jpn_vert",
     "text_orientation": "vertical"
   },
