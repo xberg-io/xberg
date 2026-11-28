@@ -20,7 +20,7 @@ const ACTUAL_TEXT: &str =
 const LAYERED: &str = "BT /F1 12 Tf 72 700 Td (Visible words) Tj ET\n\
      /OC /L1 BDC BT /F1 12 Tf 72 680 Td (Layered words) Tj ET EMC\n";
 
-fn option_set_pdf() -> Vec<u8> {
+pub(super) fn option_set_pdf() -> Vec<u8> {
     build_pages_pdf(
         &[
             (FULL_PAGE, PROSE),
@@ -35,7 +35,12 @@ fn option_set_pdf() -> Vec<u8> {
     )
 }
 
-fn many_pages_pdf(count: usize) -> Vec<u8> {
+/// Page-pass caches that keep nothing: no main budget and no recent entries.
+pub(super) fn no_retention_caches() -> super::super::page_pass_cache::PagePassCaches {
+    super::super::page_pass_cache::PagePassCaches::new(0).without_recent()
+}
+
+pub(super) fn many_pages_pdf(count: usize) -> Vec<u8> {
     let streams: Vec<String> = (0..count)
         .map(|page| format!("BT /F1 12 Tf 72 700 Td (Page {page} body) Tj 0 -14 Td (second line {page}) Tj ET\n"))
         .collect();
@@ -717,7 +722,7 @@ fn pages_past_the_budget_are_interpreted_each_read_and_stay_equal() {
     let pdf = many_pages_pdf(3);
     let doc = PdfDocument::from_bytes(pdf.clone()).expect("open document");
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(no_retention_caches());
     let before = page_span_interpretations();
     let first = format!("{:?}", doc.extract_spans_raw(2).unwrap());
     let second = format!("{:?}", doc.extract_spans_raw(2).unwrap());
@@ -731,7 +736,7 @@ fn pages_past_the_budget_are_interpreted_each_read_and_stay_equal() {
 
 /// A page drawn with a Type 3 font (a structured warning at font load) and with
 /// a font name its resources lack (a missing-font recovery per decode).
-fn warning_pdf() -> Vec<u8> {
+pub(super) fn warning_pdf() -> Vec<u8> {
     let content = "BT /F3 12 Tf 72 700 Td (A) Tj ET\nBT /F9 12 Tf 72 680 Td (Hello) Tj ET\n";
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
     build_catalog_test_pdf(
@@ -972,76 +977,4 @@ fn ordering_a_raw_read_drops_exactly_the_off_page_spans() {
         kept.sort();
         assert_eq!(ordered, kept, "{media_box}");
     }
-}
-
-/// Reads outside the page passes are not counted, and the counters start at zero for each run.
-#[test]
-fn page_pass_stats_count_only_while_the_passes_run() {
-    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
-    drop(doc.extract_spans_raw(0).unwrap());
-    assert_eq!(doc.page_pass_stats(), Default::default());
-    doc.begin_page_passes();
-    assert_eq!(doc.page_pass_stats(), Default::default());
-    doc.release_page_caches();
-    assert_eq!(doc.page_pass_stats(), Default::default());
-}
-
-#[test]
-fn page_pass_stats_tell_a_hit_from_an_interpretation() {
-    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
-    doc.begin_page_passes();
-    drop(doc.extract_spans_raw(0).unwrap());
-    drop(doc.extract_spans_raw(0).unwrap());
-    drop(doc.extract_spans_raw(1).unwrap());
-    let stats = doc.page_pass_stats();
-    assert_eq!(stats.interpretations, 2);
-    assert_eq!(stats.hits, 1);
-    assert_eq!(stats.budget_misses, 0);
-    assert_eq!(stats.uncached_reads, 0);
-}
-
-#[test]
-fn page_pass_stats_count_budget_misses_and_uncached_reads() {
-    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
-    doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(0));
-    drop(doc.extract_spans_raw(1).unwrap());
-    drop(doc.extract_spans_raw(1).unwrap());
-    let stats = doc.page_pass_stats();
-    assert_eq!((stats.interpretations, stats.hits, stats.budget_misses), (2, 0, 2));
-    drop(
-        doc.extract_spans_filtered_with_reading_order(
-            1,
-            ReadingOrder::ColumnAware,
-            HashSet::from(["Hidden".to_string()]),
-            HashSet::new(),
-        )
-        .unwrap(),
-    );
-    let stats = doc.page_pass_stats();
-    assert_eq!((stats.interpretations, stats.uncached_reads), (3, 1));
-}
-
-/// Releasing the passes reports the counters in one debug event.
-#[test]
-fn releasing_the_page_passes_logs_one_summary() {
-    let doc = PdfDocument::from_bytes(many_pages_pdf(2)).expect("open document");
-    doc.begin_page_passes();
-    drop(doc.extract_spans_raw(0).unwrap());
-    drop(doc.extract_spans_raw(0).unwrap());
-    let ((), events) = super::common::capture_events(|| doc.release_page_caches());
-    let summaries: Vec<_> = events
-        .iter()
-        .filter(|event| {
-            event
-                .fields
-                .get("message")
-                .is_some_and(|m| m.contains("page passes finished"))
-        })
-        .collect();
-    assert_eq!(summaries.len(), 1, "{events:?}");
-    let fields = &summaries[0].fields;
-    assert_eq!(fields.get("pages").map(String::as_str), Some("2"));
-    assert_eq!(fields.get("interpretations").map(String::as_str), Some("1"));
-    assert_eq!(fields.get("hits").map(String::as_str), Some("1"));
 }

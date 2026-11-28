@@ -4,6 +4,7 @@
 //! `document.rs` 1.2 MiB and tripped the 500 KiB file-safety limit. A child module's
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
+use super::page_pass_cache::PageLookup;
 use super::page_pass_stats::PagePassEvent;
 use super::*;
 
@@ -17,7 +18,7 @@ enum ScriptGeometry {
 }
 
 /// Most estimated bytes the page-pass cache holds, however large the document.
-const PAGE_PASS_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const PAGE_PASS_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Estimated cache bytes allowed per byte of the source file.
 ///
@@ -41,25 +42,25 @@ pub(super) struct RawSpanKey {
 /// document, so a cached copy can reproduce them exactly. The page-pass cache,
 /// the paired preserved entry and a [`RawPageSpans`] share the parts they only read.
 pub(super) struct InterpretedPage {
-    spans: Arc<Vec<crate::layout::TextSpan>>,
+    pub(super) spans: Arc<Vec<crate::layout::TextSpan>>,
     /// MCIDs whose in-stream `/ActualText` applied, or `None` when the page was
     /// skipped before the extractor ran and the per-page entry was left alone.
-    mc_actualtext: Option<Arc<HashSet<u32>>>,
+    pub(super) mc_actualtext: Option<Arc<HashSet<u32>>>,
     /// CMSY glyph witnesses, present when the extractor ran with capture on:
     /// on request, and for every preserved-geometry read while the page passes
     /// run. Capture only reads the span after it is built and touches no
     /// document state an uncaptured read would not, so the spans and the
     /// document effects are the same either way.
-    cmsy: Option<Arc<Vec<crate::layout::TextSpan>>>,
+    pub(super) cmsy: Option<Arc<Vec<crate::layout::TextSpan>>>,
     /// Structured warnings the interpretation pushed into the document's sink.
-    warnings: Arc<Vec<crate::extractors::warnings::Warning>>,
+    pub(super) warnings: Arc<Vec<crate::extractors::warnings::Warning>>,
     /// Recoveries the interpretation charged to the document.
-    recovered: crate::extractors::recovery_tally::RecoverySnapshot,
+    pub(super) recovered: crate::extractors::recovery_tally::RecoverySnapshot,
     /// `(origin x, font size, snapped baseline, raw baseline)` of each script span the read snapped onto its base.
-    script_baselines: Vec<(f32, f32, f32, f32)>,
+    pub(super) script_baselines: Vec<(f32, f32, f32, f32)>,
     /// The preserved-geometry spans of a flattened read that finished both geometries from one
     /// content run; never kept in the cache.
-    preserved: Option<Vec<crate::layout::TextSpan>>,
+    pub(super) preserved: Option<Vec<crate::layout::TextSpan>>,
 }
 
 impl InterpretedPage {
@@ -76,18 +77,18 @@ impl InterpretedPage {
     }
 
     /// Whether this result answers a request with or without CMSY capture.
-    fn serves(&self, capture_cmsy: bool) -> bool {
+    pub(super) fn serves(&self, capture_cmsy: bool) -> bool {
         !capture_cmsy || self.mc_actualtext.is_none() || self.cmsy.is_some()
     }
 
     /// A lower bound of [`Self::estimated_bytes`] read without walking the spans.
-    fn minimum_bytes(&self) -> usize {
+    pub(super) fn minimum_bytes(&self) -> usize {
         size_of::<Self>() + self.shared_block_bytes() + self.spans.len() * size_of::<crate::layout::TextSpan>()
     }
 
     /// Every shared part is charged in full to each entry that holds it, so an entry
     /// sharing parts with another is overcounted, never undercounted.
-    fn estimated_bytes(&self) -> usize {
+    pub(super) fn estimated_bytes(&self) -> usize {
         size_of::<Self>()
             + self.shared_block_bytes()
             + estimated_span_bytes(&self.spans)
@@ -462,32 +463,37 @@ impl PdfDocument {
             script_geometry,
         };
         let capture_cmsy = cmsy.is_some();
-        let (passes_running, cached) = {
+        let (passes_running, lookup) = {
             let cache = self.raw_page_spans_cache.lock_or_recover();
             (
                 cache.is_some(),
-                cache.as_ref().and_then(|cache| cache.get(&key).cloned()),
+                cache.as_ref().map(|cache| cache.lookup(&key, capture_cmsy)),
             )
         };
-        match cached {
-            Some(page) if page.serves(capture_cmsy) => {
-                self.note_page_pass(PagePassEvent::Hit);
-                tracing::trace!(
-                    target: LOG_TARGET,
-                    page_index,
-                    geometry = ?script_geometry,
-                    outcome = "hit",
-                    spans = page.spans.len(),
-                    "page pass read"
-                );
-                self.replay_read_effects(page_index, Some(script_geometry), &page);
-                if let (Some(output), Some(witnesses)) = (cmsy, &page.cmsy) {
-                    output.clone_from(witnesses);
-                }
-                return Ok(page);
+        let served = match lookup {
+            Some(PageLookup::Main(page)) => Some((page, PagePassEvent::Hit, "hit")),
+            Some(PageLookup::Recent(page)) => Some((page, PagePassEvent::RecentHit, "recent_hit")),
+            Some(PageLookup::Variant) => {
+                self.note_page_pass(PagePassEvent::VariantMiss);
+                None
             }
-            Some(_) => self.note_page_pass(PagePassEvent::VariantMiss),
-            None => {}
+            Some(PageLookup::Absent) | None => None,
+        };
+        if let Some((page, event, outcome)) = served {
+            self.note_page_pass(event);
+            tracing::trace!(
+                target: LOG_TARGET,
+                page_index,
+                geometry = ?script_geometry,
+                outcome,
+                spans = page.spans.len(),
+                "page pass read"
+            );
+            self.replay_read_effects(page_index, Some(script_geometry), &page);
+            if let (Some(output), Some(witnesses)) = (cmsy, &page.cmsy) {
+                output.clone_from(witnesses);
+            }
+            return Ok(page);
         }
         // A flattened read while preserved reads are expected finishes the preserved spans from
         // the same content run and caches them, unless that page is already cached. ~keep
@@ -646,6 +652,7 @@ impl PdfDocument {
     fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage) -> Option<usize> {
         let Some(bytes) = self.admitted_bytes(&key, page, usize::MAX) else {
             self.note_page_pass(PagePassEvent::BudgetMiss);
+            self.retain_recent(key, page);
             return None;
         };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that

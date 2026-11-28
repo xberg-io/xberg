@@ -1,28 +1,82 @@
 //! The caches that live between `begin_page_passes` and `release_page_caches`.
 
 use super::PdfDocument;
-use super::extract_api::{InterpretedPage, RawSpanKey};
+use super::extract_api::{InterpretedPage, PAGE_PASS_CACHE_MAX_BYTES, RawSpanKey};
 use super::page_pass_stats::{PagePassEvent, PagePassStats, PagePassStatsSnapshot};
-use crate::cache::{AdmissionBudgetCache, MutexExt as _};
+use crate::cache::{AdmissionBudgetCache, MutexExt as _, RecentBudgetCache};
 use std::sync::Arc;
 
 /// Everything kept for the page passes of one extraction. Dropped as a whole by
 /// `release_page_caches`; [`Self::clear`] empties every part when what a page decodes to changes.
 pub(super) struct PagePassCaches {
     main: AdmissionBudgetCache<RawSpanKey, Arc<InterpretedPage>>,
+    /// The latest interpretations `main` refused, so the reads that follow a page's first one
+    /// find it while the passes move on to the next pages.
+    recent: RecentBudgetCache<RawSpanKey, Arc<InterpretedPage>>,
     stats: Arc<PagePassStats>,
 }
 
+/// Where a read of a page was found.
+pub(super) enum PageLookup {
+    Main(Arc<InterpretedPage>),
+    Recent(Arc<InterpretedPage>),
+    /// An entry exists but does not serve the read.
+    Variant,
+    Absent,
+}
+
+/// Entries the recent cache holds per worker thread, plus a few for the threads' in-flight pages
+/// and the page just before them. A worker reads one page's several passes before the next.
+const RECENT_ENTRIES_PER_THREAD: usize = 2;
+const RECENT_ENTRIES_SPARE: usize = 2;
+
 impl PagePassCaches {
+    /// Caches with a main budget of `main_budget_bytes` and a recent cache sized to the machine's
+    /// parallelism and capped at the main budget's own ceiling.
     pub(super) fn new(main_budget_bytes: usize) -> Self {
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Self {
             main: AdmissionBudgetCache::new(main_budget_bytes),
+            recent: RecentBudgetCache::new(
+                RECENT_ENTRIES_PER_THREAD * threads + RECENT_ENTRIES_SPARE,
+                PAGE_PASS_CACHE_MAX_BYTES,
+            ),
             stats: Arc::new(PagePassStats::default()),
         }
     }
 
+    /// Replace the recent cache with one of `entries` entries and `bytes` bytes.
+    #[cfg(test)]
+    pub(super) fn with_recent_capacity(mut self, entries: usize, bytes: usize) -> Self {
+        self.recent = RecentBudgetCache::new(entries, bytes);
+        self
+    }
+
+    /// Hold no recent entries, so every read the main budget refuses interprets the page again.
+    #[cfg(test)]
+    pub(super) fn without_recent(self) -> Self {
+        self.with_recent_capacity(0, 0)
+    }
+
     pub(super) fn clear(&mut self) {
         self.main.clear();
+        self.recent.clear();
+    }
+
+    /// The entry a read with or without CMSY capture is served from: the main cache first, then
+    /// the recent one.
+    pub(super) fn lookup(&self, key: &RawSpanKey, capture_cmsy: bool) -> PageLookup {
+        let main = self.main.get(key);
+        let recent = self.recent.get(key);
+        if let Some(page) = main.filter(|page| page.serves(capture_cmsy)) {
+            PageLookup::Main(Arc::clone(page))
+        } else if let Some(page) = recent.filter(|page| page.serves(capture_cmsy)) {
+            PageLookup::Recent(Arc::clone(page))
+        } else if main.is_some() || recent.is_some() {
+            PageLookup::Variant
+        } else {
+            PageLookup::Absent
+        }
     }
 
     pub(super) fn stats(&self) -> &Arc<PagePassStats> {
@@ -65,5 +119,44 @@ impl PdfDocument {
             .as_ref()
             .map(|caches| caches.stats().snapshot())
             .unwrap_or_default()
+    }
+}
+
+impl InterpretedPage {
+    /// This interpretation's spans and effects without the geometry pairing, for a cache entry:
+    /// exact-capacity copies of the spans and witnesses, as the main cache stores.
+    fn cache_copy(&self) -> Self {
+        Self {
+            spans: Arc::new(Vec::clone(&self.spans)),
+            mc_actualtext: self.mc_actualtext.clone(),
+            cmsy: self.cmsy.as_deref().map(|witnesses| Arc::new(witnesses.clone())),
+            warnings: Arc::clone(&self.warnings),
+            recovered: self.recovered,
+            script_baselines: self.script_baselines.clone(),
+            preserved: None,
+        }
+    }
+}
+
+impl PdfDocument {
+    /// Keep `page`, which the main cache refused, among the recent entries when it fits their
+    /// byte limit. The first size check runs without walking the spans.
+    pub(super) fn retain_recent(&self, key: RawSpanKey, page: &InterpretedPage) {
+        let max_bytes = self
+            .raw_page_spans_cache
+            .lock_or_recover()
+            .as_ref()
+            .map_or(0, |caches| caches.recent.max_entry_bytes());
+        if page.minimum_bytes() > max_bytes {
+            return;
+        }
+        let bytes = page.estimated_bytes();
+        if bytes > max_bytes {
+            return;
+        }
+        let copy = Arc::new(page.cache_copy());
+        if let Some(caches) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+            caches.recent.insert(key, copy, bytes);
+        }
     }
 }
