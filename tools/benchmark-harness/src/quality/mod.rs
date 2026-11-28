@@ -62,6 +62,7 @@ use unicode_normalization::UnicodeNormalization;
 pub mod geometry;
 pub mod html_tables;
 pub mod ignorable;
+pub mod latex_text;
 pub mod sidecars;
 #[path = "../structural_sidecar.rs"]
 pub mod structural_sidecar;

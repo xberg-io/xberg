@@ -5,8 +5,9 @@
 //! baf13e5a009cb3bc7400ab7891b6a05d7fd330b7 (`src/core/matching/match_quick.py`): every ground-truth
 //! block of an ignored category is compared with every predicted block, and a predicted block whose
 //! normalized edit distance to one of them is below 0.25 is set aside instead of being scored.
-//! Texts are compared after upstream's `clean_string`, which keeps only word characters, so
-//! whitespace, punctuation and markdown syntax do not count.
+//! Texts are compared after upstream's `normalized_text` ([`super::latex_text::normalized_text`]):
+//! inline LaTeX becomes text, then only word characters remain, so whitespace, punctuation and
+//! markdown syntax do not count.
 //!
 //! The ignorable blocks come from the `<id>.ignorable.json` sidecar written by
 //! `scripts/import_omnidocbench.py`. A predicted block is a blank-line separated paragraph; when a
@@ -41,9 +42,9 @@ pub fn parse_ignorable_sidecar(json: &str) -> Result<Vec<String>, serde_json::Er
         .collect())
 }
 
-/// Upstream's `clean_string`: keep only word characters.
+/// Upstream's `normalized_text`: inline LaTeX converted, then only word characters kept.
 fn match_key(text: &str) -> Vec<char> {
-    text.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect()
+    super::latex_text::normalized_text(text).chars().collect()
 }
 
 fn matches_any(span: &[char], ignorable: &[Vec<char>]) -> bool {
