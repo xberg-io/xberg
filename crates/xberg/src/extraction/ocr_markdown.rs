@@ -23,19 +23,33 @@ use crate::types::internal::{
     ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,
 };
 
+mod markers;
+use markers::resolve_markers;
+
 /// `<table ...>` and `</table>` tags, to pair a table's own tags across nested tables.
 static TABLE_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?)table(?:[\s>/]|$)").expect("table tag regex is valid"));
 
 /// Stand-ins for the inline tags that become structure where the parsers would otherwise drop or
 /// escape them: table cells are plain strings, and the HTML table parser flattens inline tags.
-/// Private-use code points, removed from the response first, so only a lifted tag can make one. ~keep
+/// Private-use code points, removed from the raw response, from the text the Markdown parser decodes
+/// (`&#xE000;`) and from numeric character references in an HTML table, so only a lifted tag can
+/// make one. ~keep
 const SUP_OPEN: char = '\u{E000}';
 const SUP_CLOSE: char = '\u{E001}';
 const SUB_OPEN: char = '\u{E002}';
 const SUB_CLOSE: char = '\u{E003}';
 const LINE_BREAK: char = '\u{E004}';
 const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK];
+
+/// A numeric character reference to a marker (`&#xE000;`, `&#57344`), which the HTML parser would
+/// decode into one. Without its `;` a reference ends at the first character that cannot continue it,
+/// which the replacement keeps.
+#[cfg(feature = "html")]
+static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)&#x0*e00[0-4](?:;|([^0-9a-f;]|$))|&#0*5734[4-8](?:;|([^0-9;]|$))")
+        .expect("marker reference regex is valid")
+});
 
 /// The inline tags lifted from an HTML table: `<br>`, `<br/>`, and `<sup>`/`<sub>` without attributes.
 #[cfg(feature = "html")]
@@ -112,7 +126,8 @@ fn demote_raw_html(document: &mut InternalDocument) {
     }
 }
 
-/// The text after a table's closing tag as one paragraph, which the renderers escape.
+/// The text after a table's closing tag as one paragraph, which the renderers escape. Its inline tags,
+/// `<br>` included, are not lifted: the line is model text outside any Markdown block.
 fn text_paragraph(text: &str) -> InternalDocument {
     let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
     if !text.trim().is_empty() {
@@ -127,6 +142,14 @@ fn parse_markdown(markdown: &str, lifted: &mut bool) -> Option<InternalDocument>
         return Some(InternalDocument::new("markdown"));
     }
     let mut events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
+    // The parser decodes `&#xE000;` into a marker; only a lifted tag may make one. ~keep
+    for event in &mut events {
+        if let Event::Text(text) | Event::Code(text) = event
+            && text.contains(MARKERS)
+        {
+            *text = CowStr::from(text.replace(MARKERS, ""));
+        }
+    }
     *lifted |= lift_inline_html(&mut events);
     let mut document = MarkdownExtractor::build_internal_document(&events, &None);
     demote_raw_html(&mut document);
@@ -188,9 +211,10 @@ fn marker_text(marker: char) -> CowStr<'static> {
 
 /// Lift the inline tags that are structure out of the raw inline HTML the Markdown parser reports.
 /// A `<sup>`/`<sub>` pair must open and close inside the same block and inline span, so a stray tag
-/// stays escaped text, and so does every tag of a crossed group (`<sup>a<sub>b</sup>c</sub>`); tags in code spans and entity-escaped tags are text events and
-/// never reach here. Outside a table cell a pair becomes the parser's own script tags; inside one,
-/// and for every `<br>` (a heading takes a space instead), a marker [`resolve_markers`] turns into
+/// stays escaped text, and so does every tag of a crossed group (`<sup>a<sub>b</sup>c</sub>`); tags in
+/// code spans and entity-escaped tags are text events and never reach here. Outside a table cell a
+/// pair becomes the parser's own script tags; inside one, and for every `<br>` (a heading takes a
+/// space instead), a marker [`resolve_markers`] turns into
 /// annotations and line breaks. Returns whether anything was lifted.
 fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
     // A tag must close inside the inline span it opened in. ~keep
@@ -267,184 +291,6 @@ fn drop_crossed_group(open: &mut Vec<OpenTag>, pairs: &mut Vec<(usize, usize, Sc
     }
 }
 
-/// The byte offsets of the script markers in `text` that pair up. A close that matches an open
-/// marker below the innermost one crosses it, and every marker of that group stays unpaired, as
-/// [`lift_inline_html`] keeps it.
-fn paired_markers(text: &str) -> std::collections::HashSet<usize> {
-    let mut open: Vec<(Script, usize)> = Vec::new();
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for (at, ch) in text.char_indices() {
-        let script = match ch {
-            SUP_OPEN | SUB_OPEN => {
-                open.push((if ch == SUP_OPEN { Script::Super } else { Script::Sub }, at));
-                continue;
-            }
-            SUP_CLOSE => Script::Super,
-            SUB_CLOSE => Script::Sub,
-            _ => continue,
-        };
-        match open.last().copied() {
-            Some((open_script, from)) if open_script == script => {
-                open.pop();
-                pairs.push((from, at));
-            }
-            _ => {
-                if let Some(index) = open.iter().rposition(|(open_script, _)| *open_script == script) {
-                    let from = open[index].1;
-                    open.truncate(index);
-                    pairs.retain(|(start, _)| *start < from);
-                }
-            }
-        }
-    }
-    pairs.into_iter().flat_map(|(from, to)| [from, to]).collect()
-}
-
-/// Text with its markers resolved: line breaks as `\n`, balanced script markers as annotations, an
-/// unbalanced one as the literal tag it stood for (the renderers escape it), trimmed, and the
-/// element's own annotations moved to the new offsets.
-fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<TextAnnotation>) {
-    // Pair the script markers first, so an unpaired one can be written back as its tag. ~keep
-    let paired = paired_markers(text);
-    let mut resolved = String::with_capacity(text.len());
-    // `offsets[i]` is where byte `i` of `text` lands. ~keep
-    let mut offsets = Vec::with_capacity(text.len() + 1);
-    let mut starts: Vec<(Script, u32)> = Vec::new();
-    let mut scripts = Vec::new();
-    for (at, ch) in text.char_indices() {
-        offsets.extend(std::iter::repeat_n(resolved.len() as u32, ch.len_utf8()));
-        let position = resolved.len() as u32;
-        let tag = match ch {
-            SUP_OPEN => "<sup>",
-            SUP_CLOSE => "</sup>",
-            SUB_OPEN => "<sub>",
-            SUB_CLOSE => "</sub>",
-            LINE_BREAK => {
-                resolved.push('\n');
-                continue;
-            }
-            _ => {
-                resolved.push(ch);
-                continue;
-            }
-        };
-        if !paired.contains(&at) {
-            resolved.push_str(tag);
-            continue;
-        }
-        match ch {
-            SUP_OPEN => starts.push((Script::Super, position)),
-            SUB_OPEN => starts.push((Script::Sub, position)),
-            _ => {
-                let script = if ch == SUP_CLOSE { Script::Super } else { Script::Sub };
-                if let Some(index) = starts.iter().rposition(|(open_script, _)| *open_script == script) {
-                    let (_, start) = starts.remove(index);
-                    let kind = match script {
-                        Script::Super => AnnotationKind::Superscript,
-                        Script::Sub => AnnotationKind::Subscript,
-                    };
-                    scripts.push(TextAnnotation {
-                        start,
-                        end: position,
-                        kind,
-                    });
-                }
-            }
-        }
-    }
-    offsets.push(resolved.len() as u32);
-    let moved = annotations.iter().map(|annotation| TextAnnotation {
-        start: offsets[(annotation.start as usize).min(text.len())],
-        end: offsets[(annotation.end as usize).min(text.len())],
-        kind: annotation.kind.clone(),
-    });
-    let all: Vec<TextAnnotation> = moved.chain(scripts.into_iter().filter(|a| a.start < a.end)).collect();
-    let trimmed = resolved.trim();
-    let all = crate::extractors::annotation_utils::adjust_annotations_for_trim(all, &resolved, trimmed);
-    (trimmed.to_string(), all)
-}
-
-/// Resolve the markers in the cells of the source grid the HTML table parse retained (header roles and
-/// merged cells), so the grid still matches the table's resolved cells and the renderers keep it.
-fn resolve_retained_grid(attributes: &mut ahash::AHashMap<String, String>) {
-    let key = crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE;
-    let Some(mut grid) = crate::types::document_structure::decode_retained_grid(Some(attributes)) else {
-        return;
-    };
-    for cell in grid.cells.iter_mut().filter(|cell| cell.content.contains(MARKERS)) {
-        cell.content = resolve_text(&cell.content, &[]).0;
-    }
-    if let Ok(encoded) = serde_json::to_string(&grid) {
-        attributes.insert(key.into(), encoded);
-    }
-}
-
-/// Resolve the markers [`lift_inline_html`] and the HTML table parse left in element texts and
-/// table cells. An element or table that holds a line break is marked so the renderers keep it,
-/// and a cell's scripts go to the private attribute the renderers read cell annotations from.
-/// Returns whether any marker was found.
-fn resolve_markers(document: &mut InternalDocument) -> bool {
-    let mut found = false;
-    for element in &mut document.elements {
-        if !element.text.contains(MARKERS) {
-            continue;
-        }
-        found = true;
-        let (mut text, annotations) = resolve_text(&element.text, &element.annotations);
-        if text.contains('\n') {
-            if matches!(element.kind, ElementKind::Paragraph | ElementKind::ListItem { .. }) {
-                element
-                    .attributes
-                    .get_or_insert_with(Default::default)
-                    .insert(HARD_LINE_BREAKS_ATTRIBUTE.into(), String::new());
-            } else {
-                text = text.replace('\n', " ");
-            }
-        }
-        element.text = text;
-        element.annotations = annotations;
-    }
-    for (table_index, table) in document.tables.iter_mut().enumerate() {
-        if !table.cells.iter().flatten().any(|cell| cell.contains(MARKERS)) {
-            continue;
-        }
-        found = true;
-        let mut records = Vec::new();
-        for (row, cells) in table.cells.iter_mut().enumerate() {
-            for (col, cell) in cells.iter_mut().enumerate().filter(|(_, cell)| cell.contains(MARKERS)) {
-                let (text, annotations) = resolve_text(cell, &[]);
-                *cell = text;
-                records.extend(
-                    annotations
-                        .into_iter()
-                        .map(|annotation| CellScriptAnnotation { row, col, annotation }),
-                );
-            }
-        }
-        table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
-        let line_breaks = table.cells.iter().flatten().any(|cell| cell.contains('\n'));
-        let Some(element) = document.elements.iter_mut().find(|element| {
-            element.kind
-                == ElementKind::Table {
-                    table_index: table_index as u32,
-                }
-        }) else {
-            continue;
-        };
-        let attributes = element.attributes.get_or_insert_with(Default::default);
-        resolve_retained_grid(attributes);
-        if line_breaks {
-            attributes.insert(HARD_LINE_BREAKS_ATTRIBUTE.into(), String::new());
-        }
-        if !records.is_empty()
-            && let Ok(encoded) = serde_json::to_string(&records)
-        {
-            attributes.insert(TABLE_CELL_SCRIPTS_ATTRIBUTE.into(), encoded);
-        }
-    }
-    found
-}
-
 #[cfg(feature = "html")]
 fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Result<Option<InternalDocument>> {
     use crate::extractors::{HtmlExtractor, SyncExtractor};
@@ -453,7 +299,8 @@ fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Resul
         security_limits: limits.cloned(),
         ..Default::default()
     };
-    let html = LIFTED_HTML_TAG.replace_all(html, |caps: &regex::Captures<'_>| {
+    let html = MARKER_REFERENCE.replace_all(html, "${1}${2}");
+    let html = LIFTED_HTML_TAG.replace_all(&html, |caps: &regex::Captures<'_>| {
         let closing = caps.get(1).is_some_and(|slash| !slash.as_str().is_empty());
         match caps.get(2).map(|name| name.as_str().to_ascii_lowercase()).as_deref() {
             Some("sup") if closing => SUP_CLOSE,

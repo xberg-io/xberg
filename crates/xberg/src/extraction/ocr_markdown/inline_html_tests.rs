@@ -158,3 +158,38 @@ fn crossed_script_tags_in_an_html_table_cell_stay_text() {
     .expect("structure");
     assert_eq!(document.tables[0].cells, [["A"], ["x<sup>a<sub>b</sup>c</sub>"]]);
 }
+
+#[test]
+fn a_table_markdown_carries_the_cell_scripts_and_breaks_while_the_cells_stay_plain() {
+    let document = markdown_ocr_document("| A | B |\n|---|---|\n| 10<sup>-3</sup> | x<br>H<sub>2</sub>O |", None)
+        .unwrap()
+        .expect("structure");
+    let table = &document.tables[0];
+    assert_eq!(table.cells, [["A", "B"], ["10-3", "x\nH2O"]]);
+    assert_eq!(
+        table.markdown,
+        "| A | B |\n| --- | --- |\n| 10<sup>-3</sup> | x<br>H<sub>2</sub>O |\n"
+    );
+}
+
+#[test]
+fn numeric_character_references_to_the_markers_do_not_forge_scripts() {
+    let document = markdown_ocr_document("# T\n\n&#xE000;x&#xE001; and &#57346;y&#57347; z&#xe004;w", None)
+        .unwrap()
+        .expect("structure");
+    assert_eq!(document.elements[1].text, "x and y zw");
+    assert!(document.elements[1].annotations.is_empty());
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn numeric_character_references_to_the_markers_do_not_forge_scripts_in_an_html_table() {
+    let document = markdown_ocr_document(
+        "<table><tr><th>A</th></tr><tr><td>&#xE000;x&#XE001; &#057346;y&#57347 z&#xE0041;</td></tr></table>",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A"], ["x y z\u{E0041}"]]);
+    assert!(!crate::rendering::render_html(&document).contains("<sup>"));
+}
