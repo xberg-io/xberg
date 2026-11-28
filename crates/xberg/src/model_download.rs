@@ -1421,8 +1421,8 @@ fn insert_verified(files: &mut std::collections::HashMap<PathBuf, Verified>, pat
 /// it, so the caller can confirm once the load is done that the loader read verified bytes.
 ///
 /// The stamp recorded at verification exposes a change at any point since: on Unix through the
-/// device, inode and change time, elsewhere through size and modification time only, which a
-/// same-size rewrite restoring the modification time keeps. A file with no record (never
+/// device, inode and change time, elsewhere through size and modification time, which a same-size
+/// rewrite restoring the modification time keeps, so the check also hashes the file again there. A file with no record (never
 /// verified, or forgotten when the memo was cleared) is hashed again by
 /// [`VerifiedSnapshot::take_verified`] and fails the load if that leaves no record.
 #[cfg(model_download)]
@@ -1430,6 +1430,9 @@ fn insert_verified(files: &mut std::collections::HashMap<PathBuf, Verified>, pat
 pub(crate) struct VerifiedSnapshot {
     path: PathBuf,
     stamp: Option<VerifiedStamp>,
+    /// The digest the file was verified against, hashed again after the load where the stamp is
+    /// only size and modification time.
+    sha256: String,
 }
 
 #[cfg(model_download)]
@@ -1465,7 +1468,11 @@ impl VerifiedSnapshot {
                 recorded(false)
             }
         };
-        Ok(Self { path, stamp })
+        Ok(Self {
+            path,
+            stamp,
+            sha256: expected.to_string(),
+        })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -1473,8 +1480,12 @@ impl VerifiedSnapshot {
     }
 
     /// Whether the file still has the stamp taken; `false` when it could not be read either time.
+    /// Off Unix the stamp cannot expose a same-size rewrite that restores the modification time,
+    /// so the file is also hashed again there.
     pub(crate) fn unchanged_since_verified(&self) -> bool {
-        self.stamp.is_some() && current_stamp(&self.path) == self.stamp
+        self.stamp.is_some()
+            && current_stamp(&self.path) == self.stamp
+            && (cfg!(unix) || verify_sha256(&self.path, &self.sha256, "model").is_ok())
     }
 }
 
