@@ -596,21 +596,30 @@ fn heif_output() {
             .iter()
             .filter(|w| w.source.as_ref() == "image_encoder" && w.message.contains("encoder for heif is unavailable"))
             .count();
-        assert!(
-            unavailable > 0,
-            "a decode-only libheif must report the unavailable HEIF encoder; warnings: {:?}",
+        assert_eq!(
+            unavailable,
+            images.len(),
+            "a decode-only libheif must report the unavailable HEIF encoder once per image; warnings: {:?}",
             result.processing_warnings
         );
-        for img in images {
-            assert_ne!(
-                img.format.as_ref(),
-                "heif",
-                "image at index {} cannot be HEIF without an encoder",
+        let native = extract_uri_document_blocking(&path, None, &config_with_output_format(ImageOutputFormat::Native))
+            .expect("native extraction must succeed");
+        let native_images = native.images.as_ref().expect("native extraction returns images");
+        assert_eq!(
+            images.len(),
+            native_images.len(),
+            "a refused re-encode keeps every image"
+        );
+        for (img, source) in images.iter().zip(native_images) {
+            assert_eq!(
+                (img.image_index, img.format.as_ref()),
+                (source.image_index, source.format.as_ref()),
+                "image at index {} keeps its source format without an encoder",
                 img.image_index
             );
             assert!(
-                !img.data.is_empty(),
-                "image at index {} keeps its source bytes",
+                img.data == source.data,
+                "image at index {} keeps its source bytes without an encoder",
                 img.image_index
             );
         }
