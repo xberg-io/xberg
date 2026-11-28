@@ -19,8 +19,8 @@ run = [
 ]
 
 ["benchmark:validate:layout-annotations"]
-description = "Validate independent layout ground-truth preservation and identity checks"
-run = "uv run --frozen --only-dev python -m pytest -q tools/benchmark-harness/tests/test_import_omnidocbench.py"
+description = "Validate OmniDocBench layout ground-truth preservation, conversion and subset selection"
+run = "uv run --frozen --only-dev python -m pytest -q tools/benchmark-harness/tests/test_import_omnidocbench.py tools/benchmark-harness/tests/test_omnidocbench_subset.py"
 
 ["benchmark:validate:parsebench"]
 description = "Validate ParseBench invocation, integrity, coverage and scoring contracts"
