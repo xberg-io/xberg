@@ -92,7 +92,14 @@ impl OcrBackend for VlmOcrBackend {
         let (text, usage) = vlm_ocr(image_bytes, mime, lang_str, vlm_config, config.vlm_prompt.as_deref()).await?;
 
         let structure = matches!(config.output_format, Some(crate::core::config::OutputFormat::Markdown));
-        Ok(build_vlm_result(text, usage, image_bytes, languages, structure))
+        Ok(build_vlm_result(
+            text,
+            usage,
+            image_bytes,
+            languages,
+            structure,
+            config.security_limits.as_ref(),
+        ))
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -221,8 +228,9 @@ pub(crate) async fn vlm_ocr(
 
 /// Turn one VLM response into the OCR result.
 ///
-/// With `structure` set (Markdown output) a response that carries Markdown or HTML blocks is
-/// parsed into the page document, tables included, so it renders as the structure it is. The
+/// With `structure` set (Markdown output) a response that carries Markdown blocks or HTML tables is
+/// parsed into the page document, tables included, so it renders as the structure it is; `limits`
+/// are the caller's security limits for that parse. The
 /// tables then travel in that document and not in `tables`, which would print each of them a
 /// second time. Any other response keeps its text and its parsed GFM tables as they were.
 pub(crate) fn build_vlm_result(
@@ -231,11 +239,19 @@ pub(crate) fn build_vlm_result(
     image_bytes: &[u8],
     languages: Vec<String>,
     structure: bool,
+    limits: Option<&crate::extractors::security::SecurityLimits>,
 ) -> crate::ExtractedDocument {
     let formulas = extract_formulas(&text);
-    let ocr_internal_document = structure
-        .then(|| super::vlm_markdown::markdown_ocr_document(&text))
+    let mut ocr_internal_document = structure
+        .then(|| super::vlm_markdown::markdown_ocr_document(&text, limits))
         .flatten();
+    // A response is one page, so every table it parsed sits on page 1. ~keep
+    for table in ocr_internal_document
+        .iter_mut()
+        .flat_map(|document| document.tables.iter_mut())
+    {
+        table.page_number = 1;
+    }
     let tables = if ocr_internal_document.is_some() {
         Vec::new()
     } else {

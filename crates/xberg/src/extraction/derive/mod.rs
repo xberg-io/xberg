@@ -65,16 +65,37 @@ pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-do
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
 /// being rebuilt from the transcript. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
 pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
     result.document.is_some()
-        || result.ocr_internal_document.as_ref().is_some_and(|document| {
-            document
-                .metadata
-                .additional
-                .get(ADOPTED_OCR_DOCUMENT_KEY)
-                .is_some_and(|value| value.as_bool() == Some(true))
-        })
+        || result
+            .ocr_internal_document
+            .as_ref()
+            .is_some_and(is_adopted_ocr_document)
+}
+
+#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
+    document
+        .metadata
+        .additional
+        .get(ADOPTED_OCR_DOCUMENT_KEY)
+        .is_some_and(|value| value.as_bool() == Some(true))
+}
+
+/// Copy the tables of a marked OCR document into the public `tables` of a result that holds them
+/// only there, so a result stored whole on an embedded image (`ExtractedImage::ocr_result`) still
+/// lists them. A result that already lists tables is left alone. ~keep
+#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
+    if result.tables.is_empty()
+        && let Some(document) = result
+            .ocr_internal_document
+            .as_ref()
+            .filter(|d| is_adopted_ocr_document(d))
+    {
+        result.tables = document.tables.clone();
+    }
 }
 
 /// Cap on how many unresolvable keys a single warning names before it summarises

@@ -8625,7 +8625,7 @@ async fn run_ocr_pipeline_stages(
         stage_ocr.backend_options = stage.backend_options.clone();
         // The VLM backend parses its Markdown response into structure only for Markdown output;
         // the other backends read their output format from their own settings. ~keep
-        if stage.backend == "vlm" {
+        if crate::plugins::registry::canonical_ocr_backend_name(&stage.backend) == "vlm" {
             stage_ocr.output_format = Some(config.output_format.clone());
         }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]

@@ -3140,8 +3140,13 @@ fn apply_numeric_repair_to_standalone_image_ocr(
                 element.text = repaired;
             }
         }
+        // A backend's own structure (parsed VLM Markdown) keeps its tables here, not in `tables`. ~keep
+        internal_doc.tables.iter_mut().for_each(repair_table);
     }
-    for table in tables {
+    tables.iter_mut().for_each(repair_table);
+
+    fn repair_table(table: &mut crate::types::Table) {
+        use crate::extractors::pdf::ocr::repair_ocr_numeric_tokens;
         for row in &mut table.cells {
             for cell in row {
                 if let std::borrow::Cow::Owned(repaired) = repair_ocr_numeric_tokens(cell) {

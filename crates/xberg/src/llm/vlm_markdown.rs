@@ -3,14 +3,17 @@
 //! Modern OCR VLMs answer in Markdown, with HTML `<table>` for merged cells. Handing that text to
 //! the renderers as plain paragraphs escapes it (`\#`, `\<table\>`) and joins its lines, so the
 //! page is parsed here with the Markdown and HTML extractors into the elements the renderers
-//! understand: headings, list items, tables and paragraphs.
+//! understand: headings, list items, tables and paragraphs. Only `<table>` blocks are structure;
+//! any other block-level HTML stays escaped text, since a model's output is not trusted markup.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use pulldown_cmark::Event;
 use regex::Regex;
 
 use crate::extractors::MarkdownExtractor;
+use crate::extractors::security::SecurityLimits;
 use crate::types::internal::{ElementKind, InternalDocument, Relationship, RelationshipTarget};
 
 /// `<table ...>` and `</table>` tags, to pair a table's own tags across nested tables.
@@ -25,17 +28,18 @@ enum Segment<'a> {
     HtmlTable(&'a str),
 }
 
-/// Parse the Markdown a VLM returned into an OCR page document.
+/// Parse the Markdown a VLM returned into an OCR page document. `limits` are the caller's
+/// security limits, applied to the HTML table parse.
 ///
-/// Returns `None` when the text carries no block structure beyond plain paragraphs, so a plain
-/// prose page keeps the unstructured route it always took, and when anything fails to parse.
-pub(super) fn markdown_ocr_document(text: &str) -> Option<InternalDocument> {
+/// Returns `None` when the text carries no structure beyond plain paragraphs, so a plain prose
+/// page keeps the unstructured route it always took, and when a segment fails to parse.
+pub(super) fn markdown_ocr_document(text: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut document = InternalDocument::new("markdown");
     for segment in split_html_tables(&text) {
         let part = match segment {
             Segment::Markdown(markdown) => parse_markdown(markdown),
-            Segment::HtmlTable(html) => parse_html_table(html).or_else(|| parse_markdown(html)),
+            Segment::HtmlTable(html) => parse_html_table(html, limits).or_else(|| parse_markdown(html)),
         }?;
         append(&mut document, part);
     }
@@ -52,26 +56,41 @@ pub(super) fn markdown_ocr_document(text: &str) -> Option<InternalDocument> {
     })
 }
 
+/// Raw HTML blocks become paragraphs, which the renderers escape, so model output is never
+/// written into the page as markup.
+fn demote_raw_html(document: &mut InternalDocument) {
+    for element in &mut document.elements {
+        if element.kind == ElementKind::RawBlock {
+            element.kind = ElementKind::Paragraph;
+            if let Some(attributes) = element.attributes.as_mut() {
+                attributes.remove("format");
+            }
+        }
+    }
+}
+
 fn parse_markdown(markdown: &str) -> Option<InternalDocument> {
     if markdown.trim().is_empty() {
         return Some(InternalDocument::new("markdown"));
     }
     let events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
-    let document = MarkdownExtractor::build_internal_document(&events, &None);
+    let mut document = MarkdownExtractor::build_internal_document(&events, &None);
+    demote_raw_html(&mut document);
     document.images.is_empty().then_some(document)
 }
 
 #[cfg(feature = "html")]
-fn parse_html_table(html: &str) -> Option<InternalDocument> {
+fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
     use crate::extractors::{HtmlExtractor, SyncExtractor};
 
-    let document = HtmlExtractor::new()
-        .extract_sync(
-            html.as_bytes(),
-            "text/html",
-            &crate::core::config::ExtractionConfig::default(),
-        )
+    let config = crate::core::config::ExtractionConfig {
+        security_limits: limits.cloned(),
+        ..Default::default()
+    };
+    let mut document = HtmlExtractor::new()
+        .extract_sync(html.as_bytes(), "text/html", &config)
         .ok()?;
+    demote_raw_html(&mut document);
     let has_table = document
         .elements
         .iter()
@@ -80,7 +99,7 @@ fn parse_html_table(html: &str) -> Option<InternalDocument> {
 }
 
 #[cfg(not(feature = "html"))]
-fn parse_html_table(_html: &str) -> Option<InternalDocument> {
+fn parse_html_table(_html: &str, _limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
     None
 }
 
@@ -88,6 +107,7 @@ fn parse_html_table(_html: &str) -> Option<InternalDocument> {
 /// start of a line outside a fenced code block, and runs to its own closing tag.
 fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
     let mut segments = Vec::new();
+    let spans = table_spans(text);
     let mut markdown_start = 0;
     let mut offset = 0;
     let mut fence: Option<(char, usize)> = None;
@@ -111,7 +131,7 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
         }
         if fence.is_none()
             && let Some(start) = table_start(line).map(|at| offset + at)
-            && let Some(end) = table_end(text, start)
+            && let Some(&end) = spans.get(&start)
         {
             if markdown_start < start {
                 segments.push(Segment::Markdown(&text[markdown_start..start]));
@@ -129,7 +149,6 @@ fn split_html_tables(text: &str) -> Vec<Segment<'_>> {
     segments
 }
 
-/// The marker and run length of a code fence line (three or more backticks or tildes).
 /// The columns of a line's leading whitespace, a tab advancing to the next multiple of four.
 fn indent_columns(line: &str) -> usize {
     line.chars()
@@ -143,6 +162,7 @@ fn indent_columns(line: &str) -> usize {
         })
 }
 
+/// The marker and run length of a code fence line (three or more backticks or tildes).
 fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
     let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = trimmed.chars().take_while(|c| *c == marker).count();
@@ -160,25 +180,30 @@ fn table_start(line: &str) -> Option<usize> {
     opens.map(|_| indent)
 }
 
-/// The end of the table that opens at `start`: just past its matching `</table>`.
-fn table_end(text: &str, start: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for tag in TABLE_TAG.captures_iter(&text[start..]) {
-        let whole = tag.get(0)?;
-        if tag.get(1)?.as_str().is_empty() {
-            depth += 1;
-        } else {
-            depth = depth.checked_sub(1)?;
-            if depth == 0 {
-                let close = start + whole.end();
-                if whole.as_str().ends_with('>') {
-                    return Some(close);
-                }
-                return Some(text[close..].find('>').map_or(text.len(), |at| close + at + 1));
-            }
+/// Every `<table>` tag paired with its closing tag in one pass: the offset of each opening tag
+/// that closes, mapped to the offset just past its matching `</table>`. A tag left open has no
+/// entry, so unclosed tags cost no rescans.
+fn table_spans(text: &str) -> HashMap<usize, usize> {
+    let mut spans = HashMap::new();
+    let mut open = Vec::new();
+    for tag in TABLE_TAG.captures_iter(text) {
+        let (Some(whole), Some(slash)) = (tag.get(0), tag.get(1)) else {
+            continue;
+        };
+        if slash.as_str().is_empty() {
+            open.push(whole.start());
+        } else if let Some(start) = open.pop() {
+            let end = if whole.as_str().ends_with('>') {
+                whole.end()
+            } else {
+                text[whole.end()..]
+                    .find('>')
+                    .map_or(text.len(), |at| whole.end() + at + 1)
+            };
+            spans.insert(start, end);
         }
     }
-    None
+    spans
 }
 
 /// Append `part` to `document`, moving its tables and relationships to their new indices.
@@ -215,16 +240,60 @@ mod tests {
 
     #[test]
     fn plain_prose_has_no_structure() {
-        assert!(markdown_ocr_document("One line.\n\nAnother paragraph, 5 EUR.").is_none());
+        assert!(markdown_ocr_document("One line.\n\nAnother paragraph, 5 EUR.", None).is_none());
     }
 
     #[test]
     fn headings_lists_and_tables_make_a_structured_document() {
-        let document = markdown_ocr_document("# Title\n\n- a\n- b\n\n| H |\n|---|\n| v |").expect("structure");
+        let document = markdown_ocr_document("# Title\n\n- a\n- b\n\n| H |\n|---|\n| v |", None).expect("structure");
         let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
-        assert!(matches!(kinds[0], ElementKind::Heading { level: 1 }));
-        assert!(kinds.iter().any(|kind| matches!(kind, ElementKind::ListItem { .. })));
+        assert_eq!(
+            kinds,
+            [
+                ElementKind::Heading { level: 1 },
+                ElementKind::ListStart { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::ListEnd,
+                ElementKind::Table { table_index: 0 },
+            ]
+        );
         assert_eq!(document.tables.len(), 1);
+    }
+
+    #[test]
+    fn crlf_line_endings_parse_like_lf() {
+        let document = markdown_ocr_document("# T\r\n\r\n- a\r\n- b\r\n", None).expect("structure");
+        let texts: Vec<_> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["T", "", "a", "b", ""]);
+    }
+
+    #[test]
+    fn a_response_of_only_raw_html_is_not_structure() {
+        assert!(markdown_ocr_document("<script>alert(1)</script>", None).is_none());
+    }
+
+    #[test]
+    fn block_html_other_than_a_table_becomes_paragraph_text() {
+        let document = markdown_ocr_document("# T\n\n<div onclick=\"x()\">hi</div>", None).expect("structure");
+        let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(kinds, [ElementKind::Heading { level: 1 }, ElementKind::Paragraph]);
+        assert_eq!(document.elements[1].text, "<div onclick=\"x()\">hi</div>");
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_uppercase_table_tag_with_attributes_is_a_table() {
+        let document = markdown_ocr_document("<TABLE border=\"1\"><TR><TD>a</TD><TD>b</TD></TR></TABLE>", None)
+            .expect("structure");
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(document.tables[0].cells, [["a", "b"]]);
+    }
+
+    #[test]
+    fn many_unclosed_table_tags_stay_markdown_in_one_pass() {
+        let text = "<table>\n".repeat(50_000);
+        assert!(matches!(split_html_tables(&text).as_slice(), [Segment::Markdown(_)]));
     }
 
     #[test]
@@ -242,7 +311,7 @@ mod tests {
 
     #[test]
     fn links_in_a_parsed_page_keep_their_uris() {
-        let document = markdown_ocr_document("# T\n\nSee [site](https://example.com/a).").expect("structure");
+        let document = markdown_ocr_document("# T\n\nSee [site](https://example.com/a).", None).expect("structure");
         assert!(
             document.uris.iter().any(|uri| uri.url == "https://example.com/a"),
             "{:?}",

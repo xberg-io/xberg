@@ -40,6 +40,7 @@ impl OcrBackend for CannedVlmBackend {
             image,
             vec!["eng".to_string()],
             structure,
+            None,
         ))
     }
 }
@@ -58,12 +59,16 @@ impl Drop for BackendRegistration {
 
 /// Run `response` through the standalone-image OCR route and render it.
 async fn extract(response: &'static str, format: &OutputFormat) -> InternalDocument {
+    extract_with_stage(response, format, "vlm").await
+}
+
+async fn extract_with_stage(response: &'static str, format: &OutputFormat, stage: &str) -> InternalDocument {
     let _ = crate::plugins::unregister_ocr_backend("vlm");
     crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend { response })).unwrap();
     let _registration = BackendRegistration;
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
-            backend: "vlm".into(),
+            backend: stage.into(),
             priority: 100,
             language: None,
             tesseract_config: None,
@@ -220,5 +225,39 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
     assert_eq!(
         crate::rendering::render_markdown(&document).matches("| Item |").count(),
         1
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn vlm_stage_name_is_matched_case_insensitively() {
+    let document = extract_with_stage(LIST_PAGE, &OutputFormat::Markdown, "VLM").await;
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "- [x] Ordinary unsecured claim: 14 820,45 EUR\n- [ ] Preferred claim: ____________ EUR\n- [x] Accrued interest: 1 104,80 EUR\n"
+    );
+}
+
+#[cfg(feature = "html")]
+#[tokio::test]
+#[serial_test::serial]
+async fn vlm_html_table_is_on_page_one() {
+    let document = extract(HTML_TABLE_PAGE, &OutputFormat::Markdown).await;
+    let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
+    assert_eq!(result.tables[0].page_number, 1);
+    assert_eq!(result.pages.as_ref().expect("page")[0].tables[0].page_number, 1);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn vlm_block_html_is_escaped_text_not_markup() {
+    assert_eq!(
+        render(
+            "# T\n\n<div onclick=\"x()\">hi</div>\n\n<img src=x onerror=alert(1)>",
+            OutputFormat::Markdown,
+            true
+        )
+        .await,
+        "# T\n\n\\<div onclick=\"x()\"\\>hi\\</div\\>\n\n\\<img src=x onerror=alert(1)\\>\n"
     );
 }

@@ -2635,6 +2635,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         }
         match backend.process_image(&img.data, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
+                crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
                 img.ocr_result = Some(Box::new(ocr_result));
             }
