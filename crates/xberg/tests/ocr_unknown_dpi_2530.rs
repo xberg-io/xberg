@@ -10,17 +10,17 @@ const RAW_PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/raw-records
 const TIFF: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.tiff");
 
 fn assert_recovered_records(bytes: &[u8], mime: &str, ocr: OcrConfig, target_dpi: i32, psm: Option<&str>) {
-    assert_recovered_records_within(bytes, mime, ocr, target_dpi, psm, None);
+    let output = assert_recovered_records_within(bytes, mime, ocr, psm, None);
+    assert_bounded_downscale(&output, target_dpi);
 }
 
 fn assert_recovered_records_within(
     bytes: &[u8],
     mime: &str,
     ocr: OcrConfig,
-    target_dpi: i32,
     psm: Option<&str>,
     security_limits: Option<xberg::SecurityLimits>,
-) {
+) -> xberg::ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(ocr),
@@ -45,7 +45,11 @@ fn assert_recovered_records_within(
     if let Some(psm) = psm {
         assert_eq!(output.metadata.additional["psm"], psm);
     }
-    let dpi = output.metadata.image_preprocessing.unwrap();
+    output
+}
+
+fn assert_bounded_downscale(output: &xberg::ExtractedDocument, target_dpi: i32) {
+    let dpi = output.metadata.image_preprocessing.as_ref().unwrap();
     let dimensions = dpi.new_dimensions.expect("bounded Lanczos downscale");
     assert_eq!(
         (dpi.original_dimensions.width, dpi.original_dimensions.height),
@@ -58,15 +62,27 @@ fn assert_recovered_records_within(
 }
 
 #[test]
+fn unknown_dpi_png_and_tiff_keep_every_ordered_record_at_the_default_limit() {
+    for (bytes, mime) in [(PNG, "image/png"), (TIFF, "image/tiff")] {
+        assert_recovered_records_within(bytes, mime, OcrConfig::default(), None, None);
+    }
+}
+
+#[test]
 fn oversized_unknown_dpi_png_and_tiff_keep_every_ordered_record() {
-    // Since 3314f02886 halved the glyph estimator workspace, the preprocessed 4000x3000 frame
-    // fits the default 100 MiB whole; this limit keeps the source oversized. ~keep
+    // The default 100 MiB reads these 4000x3000 sources whole since 3314f02886 halved the glyph
+    // estimator workspace (50,402,144 B beside 36,966,964 B retained, which still fits 84 MiB).
+    // What forces the downscale at 84 MiB (88,080,384 B) is the native phase peak of the
+    // full-size frame under the default preprocessing: 96,971,656 B for the PNG and 96,812,672 B
+    // for the TIFF, so the limit sits about 8.5 MiB below it and keeps the source oversized for
+    // any limit under 92.3 MiB. ~keep
     let limits = xberg::SecurityLimits {
         max_content_size: 84 * 1024 * 1024,
         ..Default::default()
     };
     for (bytes, mime) in [(PNG, "image/png"), (TIFF, "image/tiff")] {
-        assert_recovered_records_within(bytes, mime, OcrConfig::default(), 300, None, Some(limits.clone()));
+        let output = assert_recovered_records_within(bytes, mime, OcrConfig::default(), None, Some(limits.clone()));
+        assert_bounded_downscale(&output, 300);
     }
 }
 
