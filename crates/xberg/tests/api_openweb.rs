@@ -297,7 +297,6 @@ async fn test_openweb_docling_response_structure() {
 mod slow_fixture_extractor {
     use async_trait::async_trait;
     use std::sync::Arc;
-    use std::time::Duration;
     use xberg::plugins::{DocumentExtractor, Plugin};
     use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, Result};
 
@@ -311,11 +310,9 @@ mod slow_fixture_extractor {
     pub(crate) const SLOW_FIXTURE_MIME: &str = "text/prs.fallenstein.rst";
     const SLOW_FIXTURE_NAME: &str = "router-test-slow-fixture-1273";
 
-    /// Sleeps for a fixed duration before returning, so a test can force a
-    /// deterministic timeout instead of racing a near-zero duration.
-    struct SlowFixtureExtractor {
-        sleep: Duration,
-    }
+    /// Never finishes, so only the router's enforced timeout can end a request: the
+    /// response depends on which limit fired, not on how fast the machine is.
+    struct SlowFixtureExtractor;
 
     impl Plugin for SlowFixtureExtractor {
         fn name(&self) -> &str {
@@ -335,7 +332,7 @@ mod slow_fixture_extractor {
     #[async_trait]
     impl DocumentExtractor for SlowFixtureExtractor {
         async fn extract(&self, _input: ExtractInput, _config: &ExtractionConfig) -> Result<ExtractedDocument> {
-            tokio::time::sleep(self.sleep).await;
+            std::future::pending::<()>().await;
             // `ExtractedDocument` has crate-private fields, so it cannot be built with
             // struct-literal `..Default::default()` from outside `xberg`. Start from
             // `Default::default()` and mutate the public fields instead. ~keep
@@ -360,8 +357,8 @@ mod slow_fixture_extractor {
     pub(crate) struct FixtureGuard;
 
     impl FixtureGuard {
-        pub(crate) fn register(sleep: Duration) -> Self {
-            xberg::plugins::register_document_extractor(Arc::new(SlowFixtureExtractor { sleep }))
+        pub(crate) fn register() -> Self {
+            xberg::plugins::register_document_extractor(Arc::new(SlowFixtureExtractor))
                 .expect("slow fixture extractor registration must succeed");
             Self
         }
@@ -381,16 +378,21 @@ mod slow_fixture_extractor {
 /// caller-supplied `extraction_timeout_secs` all the way through to the
 /// timeout actually enforced around extraction on the `/process` route — not
 /// a hardcoded default — by configuring a timeout (1s) far below both the
-/// pre-fix (60s) and post-fix (600s) hard defaults and asserting the request
-/// ends in a `TimeoutError` instead of the mock extractor's output after its
-/// 3s delay. Under either default the extractor finishes first and the route
-/// answers 200, so the outcome needs no elapsed-time bound.
+/// pre-fix (60s) and post-fix (600s) hard defaults. The mock extractor never
+/// finishes, so the request can only end by a timeout, and the error message
+/// names the limit that fired: it must be the configured 1000 ms. A router that
+/// enforced any other value, default or not, reports a different limit or
+/// runs into the test's failsafe.
 #[serial_test::serial]
 #[tokio::test]
 async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_default() {
     use slow_fixture_extractor::{FixtureGuard, SLOW_FIXTURE_MIME};
 
-    let _guard = FixtureGuard::register(std::time::Duration::from_secs(3));
+    // Far above the configured 1s and below the 60s and 600s defaults, so a router stuck on a
+    // default fails here instead of hanging the suite.
+    const FAILSAFE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let _guard = FixtureGuard::register();
 
     let config = ExtractionConfig {
         extraction_timeout_secs: Some(1),
@@ -398,23 +400,24 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
     };
     let app = create_router(config);
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri("/process")
-                .header("content-type", SLOW_FIXTURE_MIME)
-                .header("X-Filename", "slow.bin")
-                .body(Body::from(vec![0u8; 16]))
-                .expect("Failed to create HTTP request body"),
-        )
+    let request = app.oneshot(
+        Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", SLOW_FIXTURE_MIME)
+            .header("X-Filename", "slow.bin")
+            .body(Body::from(vec![0u8; 16]))
+            .expect("Failed to create HTTP request body"),
+    );
+    let response = tokio::time::timeout(FAILSAFE, request)
         .await
+        .expect("no timeout fired within the failsafe: the configured 1s limit was not enforced")
         .expect("Failed to send HTTP request");
 
     assert_eq!(
         response.status(),
         StatusCode::INTERNAL_SERVER_ERROR,
-        "a 1s configured extraction_timeout_secs must trip before the 3s mock extractor finishes"
+        "a 1s configured extraction_timeout_secs must end the never-finishing extraction"
     );
 
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -422,6 +425,11 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
         .expect("Failed to read HTTP response body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
     assert_eq!(json["error_type"], "TimeoutError");
+    let message = json["message"].as_str().expect("the error carries a message");
+    assert!(
+        message.contains("(limit: 1000ms)"),
+        "the limit that fired must be the configured 1s: {message}"
+    );
 }
 
 /// Test that the external engine response structure matches what OpenWebUI expects.
