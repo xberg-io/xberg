@@ -110,15 +110,22 @@ fn assert_no_markup(name: &str, fragment: &str) {
 
 #[test]
 fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_arxiv_02305_equation_3() {
+    // The native math pass writes equations 3 and 4 as TeX: the index `⟨xy⟩,f` of H and its
+    // exponent each whole, with the text-font `des` of equation 4 inside the exponent.
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub> = t c s",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2}}=tc_{x,f}^{\\dagger}s_{xy,f}^{1}c_{y,f}",
     );
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub><sup>,des</sup> = −2t",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2},\\mathrm{des}}=-2tn_{x,f}",
     );
-    assert_no_markup("arxiv-2305.08917v2-p2", "<sub>2 ⟨xy⟩,f</sub>");
+    assert_markup(
+        "arxiv-2305.08917v2-p2",
+        "H_{\\langle xy\\rangle,f}^{U(1),\\mathrm{des}}=-tn_{x,f}",
+    );
+    assert_no_markup("arxiv-2305.08917v2-p2", "des$H");
+    assert_no_markup("arxiv-2305.08917v2-p2", "^{(g),}");
 }
 
 #[test]

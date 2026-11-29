@@ -1250,3 +1250,57 @@ fn should_keep_a_units_own_subscript_that_also_reaches_the_other_row() {
     let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
     assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
 }
+
+/// PLOS Comp. Biol. 1010783 p4, `x(t) ∈ R_+^{n_x}`: the text font draws the `+` of `R` as `þ`,
+/// lowered under the exponent `n_x`. A formula without it would print `R^{n_x}` and leave the `þ`
+/// to land elsewhere, so the group stays as its source spans, and `R` keeps its script without a
+/// space between them.
+#[test]
+fn should_not_publish_a_formula_that_drops_a_text_font_script_from_its_extent() {
+    const MINION: &str = "CRORKF+MinionPro-Regular";
+    let spans = vec![
+        span("∈", "CMSY10", 9.0, 275.13, 6.56, 260.0),
+        span("R", "MSBM10", 9.0, 284.49, 7.22, 260.0),
+        span("n", "CMMI7", 6.0, 291.69, 3.19, 264.9),
+        span("þ", MINION, 6.0, 291.69, 4.62, 258.1),
+        span("x", "CMMI5", 5.0, 294.92, 2.36, 263.7),
+        span("is the vector", MINION, 9.0, 300.47, 48.0, 260.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    let joined = texts(&rewritten).join("|");
+    assert!(!joined.contains('$'), "{joined}");
+    assert!(texts(&rewritten).contains(&"R"), "{joined}");
+    assert!(texts(&rewritten).contains(&"þ"), "{joined}");
+}
+
+/// arXiv 2305.08917 p2, `H^{(g),des}_{⟨xy⟩,f}`: `des` is set in a text font after the math script
+/// `(g),`, so the exponent holds it as upright text rather than printing it before the formula.
+#[test]
+fn should_take_a_text_font_word_that_continues_a_script_into_the_exponent() {
+    const R7: &str = "CMR7";
+    let spans = vec![
+        span("H", "CMMI10", 9.96, 100.0, 8.3, 300.0),
+        span("(g),", R7, 6.97, 108.6, 10.0, 303.6),
+        span("des", R7, 6.97, 118.7, 11.0, 303.6),
+        span("=", "CMR10", 9.96, 133.0, 7.75, 300.0),
+        span("t", "CMMI10", 9.96, 143.5, 3.6, 300.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("a formula");
+    let joined = texts(&rewritten).join("|");
+    assert!(joined.contains("H^{(g),\\mathrm{des}}=t"), "{joined}");
+    assert!(!joined.contains("des|"), "{joined}");
+}
+
+/// Gutenberg 38769 p74, `the m^{th} degree`: a lone math letter in prose keeps its text-font
+/// superscript as the source spans' markup; taking it would rewrite the line around it.
+#[test]
+fn should_leave_a_text_font_script_of_a_lone_math_letter_in_prose() {
+    let spans = vec![
+        span("the", MR, 11.96, 60.0, 16.0, 500.0),
+        span("m", MMI, 11.96, 80.0, 10.5, 500.0),
+        span("th", "CMR8", 7.97, 90.6, 7.5, 504.3),
+        span("degree in", MR, 11.96, 101.0, 48.0, 500.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    assert!(!texts(&rewritten).join("|").contains('$'), "{:?}", texts(&rewritten));
+}
