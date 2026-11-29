@@ -5513,6 +5513,53 @@ fn different_baseline_font_size_transition_remains_a_boundary() {
     assert_eq!(paragraph_text(&paragraphs[1]), "body");
 }
 
+/// A wrapped paragraph whose second line holds the start of FIPS 197 page 38's small-caps
+/// `SUBWORD()`: `SU` at the body size, then ` BWO R D` at the small-caps size where `SU` ends
+/// (page 38's runs and sizes).
+fn wrapped_paragraph_with_runs(second_run_x: f32) -> Vec<SegmentData> {
+    let sized = |text: &str, x: f32, baseline_y: f32, width: f32, font_size: f32| {
+        let mut segment = inline_seg(text, x, baseline_y, false);
+        segment.width = width;
+        segment.font_size = font_size;
+        segment.height = font_size;
+        segment.y = baseline_y - font_size;
+        segment
+    };
+    vec![
+        sized("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
+        sized("SU", 242.41, 133.31, 11.36, 9.96),
+        sized(" BWO R D", second_run_x, 133.31, 29.89, 7.97),
+    ]
+}
+
+#[test]
+fn touching_smaller_run_continues_its_word_in_a_wrapped_paragraph() {
+    let paragraphs = blocks_to_paragraphs(wrapped_paragraph_with_runs(253.77), &[], &[]);
+
+    assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
+    assert_eq!(paragraphs[0].lines.len(), 2);
+}
+
+/// fr-2025-04604-nofa page 5: a table title's small-caps `BY` starts where `ACRE), ` ends, after a
+/// wrapped list item. The space `ACRE), ` ends with has already ended its word.
+#[test]
+fn smaller_run_after_a_run_ending_a_word_in_a_wrapped_paragraph_remains_a_boundary() {
+    let mut segments = wrapped_paragraph_with_runs(253.77);
+    segments[1].text = "ACRE), ".to_string();
+    segments[2].text = "BY".to_string();
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
+}
+
+#[test]
+fn spaced_smaller_run_in_a_wrapped_paragraph_remains_a_boundary() {
+    let paragraphs = blocks_to_paragraphs(wrapped_paragraph_with_runs(259.0), &[], &[]);
+
+    assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
+}
+
 /// Geometry taken from GH#1617's reproducer, where the base symbol is a span of its own.
 #[test]
 fn should_keep_a_subscript_with_a_base_symbol_that_is_its_own_span() {

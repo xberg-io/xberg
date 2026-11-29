@@ -2595,6 +2595,7 @@ fn blocks_to_paragraphs(
                     line,
                     INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR,
                 )
+                && !continues_word_on_baseline(prev, line)
                 && !current_lines
                     .iter()
                     .rev()
@@ -2894,6 +2895,32 @@ fn is_inline_style_transition(
     next_start >= previous_start
         && advance_gap >= -(font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR)
         && advance_gap <= font_size * max_forward_gap_font_factor
+}
+
+/// Whether `next` starts where `previous`, a bare word fragment, ends on its baseline, continuing
+/// the word in another size: FIPS 197 draws the small caps of `SUBWORD()` as `SU`, ` BWO R D` and
+/// `()`. A size change there is not a paragraph boundary, however many lines the paragraph spans.
+/// A previous run holding a space has already ended a word, as a title's `ACRE), ` before its
+/// small-caps `BY` has.
+fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> bool {
+    if previous.is_monospace
+        || next.is_monospace
+        || previous.assigned_role != next.assigned_role
+        || !previous.has_same_rotation(next)
+        || previous.text.is_empty()
+        || previous.text.contains(char::is_whitespace)
+    {
+        return false;
+    }
+    let font_size = previous.font_size.max(next.font_size);
+    let (previous_start, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    let advance_gap = next_start - previous_end;
+    font_size.is_finite()
+        && font_size > 0.0
+        && (next.upright_baseline() - previous.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+        && next_start >= previous_start
+        && advance_gap.abs() <= font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
 }
 
 /// Whether two runs on nearly the same baseline differ the way a sub/superscript differs from its
