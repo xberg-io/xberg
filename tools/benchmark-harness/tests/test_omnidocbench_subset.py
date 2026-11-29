@@ -344,6 +344,63 @@ def test_select_reimports_the_frozen_lock_byte_identically(tmp_path: Path) -> No
     assert {path: path.read_bytes() for path in outputs} == before
 
 
+def descriptor_assets(path: Path, fixture: dict) -> list[tuple[Path, str | None]]:
+    """The ground-truth files a descriptor names, resolved, with the sha256 it pinned for each."""
+    named = [(fixture["ground_truth"]["markdown_file"], None), (fixture["ground_truth"]["text_file"], None)]
+    named += [
+        (fixture["metadata"][key]["file"], fixture["metadata"][key]["sha256"])
+        for key in ("structural_ground_truth", "ignorable_ground_truth", "table_html_ground_truth")
+    ]
+    return [((path.parent / relative).resolve(), sha256) for relative, sha256 in named]
+
+
+@needs_pdftotext
+def test_select_restores_the_private_cache_its_committed_descriptors_name(tmp_path: Path) -> None:
+    dataset, repository, upstream = write_dataset(tmp_path)
+    assert run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream).returncode == 0
+    harness = repository / "tools" / "benchmark-harness"
+    descriptors = sorted((harness / "fixtures-reference").rglob("*.json"))
+    frozen = {path: path.read_bytes() for path in descriptors}
+    cache = repository / "test_documents" / ".reference-ocr-cache" / "omnidocbench"
+    shutil.rmtree(cache)
+    cohorts = {path for path in (harness / "cohorts").rglob("*") if path.is_file()}
+    lock_path = harness / "cohorts" / "omnidocbench-v1.selection.json"
+
+    result = run_cli(dataset, repository, "--select", lock_path, "--upstream", upstream)
+
+    assert result.returncode == 0, result.stderr
+    assert {path: path.read_bytes() for path in descriptors} == frozen
+    assert {path for path in (harness / "cohorts").rglob("*") if path.is_file()} == cohorts
+    pinned = load_json(cache / "corpus.lock.fragment.json")["objects"]
+    for path in descriptors:
+        for asset, sha256 in descriptor_assets(path, load_json(path)):
+            assert asset.is_file(), asset
+            assert asset.relative_to(cache.parent).as_posix() in pinned
+            if sha256 is not None:
+                assert hashlib.sha256(asset.read_bytes()).hexdigest() == sha256
+
+
+@needs_pdftotext
+def test_select_rejects_a_cache_asset_that_differs_from_its_descriptor(tmp_path: Path) -> None:
+    dataset, repository, upstream = write_dataset(tmp_path)
+    assert run_cli(dataset, repository, "--stratify", *TARGETS, "--upstream", upstream).returncode == 0
+    harness = repository / "tools" / "benchmark-harness"
+    shutil.rmtree(repository / "test_documents" / ".reference-ocr-cache" / "omnidocbench")
+    fixture_path = min((harness / "fixtures-reference").rglob("*.json"))
+    recorded = load_json(fixture_path)["metadata"]["structural_ground_truth"]["file"]
+    structural = (fixture_path.parent / recorded).resolve()
+    structural.parent.mkdir(parents=True)
+    structural.write_text('{"nodes": []}\n')
+    lock_path = harness / "cohorts" / "omnidocbench-v1.selection.json"
+
+    result = run_cli(dataset, repository, "--select", lock_path, "--upstream", upstream)
+
+    assert result.returncode != 0, result.stderr
+    assert "ground truth identity mismatch" in result.stderr
+    assert ".structural.json" in result.stderr
+    assert structural.read_text() == '{"nodes": []}\n'
+
+
 @needs_pdftotext
 def test_select_rejects_a_page_whose_text_layer_class_changed(tmp_path: Path) -> None:
     dataset, repository, upstream = write_dataset(tmp_path)
