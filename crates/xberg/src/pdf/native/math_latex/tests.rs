@@ -869,3 +869,95 @@ fn should_leave_the_exponent_of_the_line_below_to_that_line() {
     formulas.sort_unstable();
     assert_eq!(formulas, ["$$12.(a+3b)^{2}-16c^{2}.$$", "$$13.(a-5b)^{2}-9c^{2}.$$"]);
 }
+
+/// arXiv 2405.00569 p9, `\alpha + 2^2\beta = \frac{a}{16} + \frac{13b}{80} + \frac{29c}{80}`: the `c` of
+/// the last numerator is taken by the line above, so the rebuilt formula would read
+/// `\frac{29}{80}` and drop it; a glyph left on one of a formula's rows inside its extent refuses
+/// the formula.
+#[test]
+fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
+    const R7: &str = "AHUVMQ+CMR7";
+    const MI7: &str = "VAYNGT+CMMI7";
+    const R10: &str = "YBENFD+CMR10";
+    const MI10: &str = "VMGGEI+CMMI10";
+    let spans = vec![
+        span("1 + 2", R10, 9.96, 250.61, 22.13, 394.38),
+        span("α", MI10, 9.96, 272.74, 6.37, 394.38),
+        span("+ 2", R10, 9.96, 281.37, 14.94, 394.38),
+        span("β", MI10, 9.96, 296.31, 5.63, 394.38),
+        span("=", R10, 9.96, 305.24, 7.75, 394.38),
+        span("a", MI10, 9.96, 315.76, 5.27, 394.38),
+        span("+", R10, 9.96, 323.24, 7.75, 394.38),
+        span("b", MI10, 9.96, 333.20, 4.28, 394.38),
+        span("+", R10, 9.96, 339.69, 7.75, 394.38),
+        span("c,", MI10, 9.96, 349.65, 7.08, 394.38),
+        span("b", MI7, 6.97, 329.73, 3.50, 383.96),
+        span("c", MI7, 6.97, 355.75, 3.56, 383.96),
+        span("α", MI10, 9.96, 250.61, 6.37, 380.04),
+        span("+ 2", R10, 9.96, 259.23, 14.94, 380.04),
+        span("2", R7, 6.97, 274.17, 3.97, 383.65),
+        span("β", MI10, 9.96, 278.64, 5.63, 380.04),
+        span("=", R10, 9.96, 287.57, 7.75, 380.04),
+        span("a", MI7, 6.97, 301.09, 4.32, 383.96),
+        span("+", R10, 9.96, 310.63, 7.75, 380.04),
+        span("13", R7, 6.97, 321.79, 7.94, 383.96),
+        span("+", R10, 9.96, 336.65, 7.75, 380.04),
+        span("29", R7, 6.97, 347.81, 7.94, 383.96),
+        span(".", MI10, 9.96, 360.51, 2.77, 380.04),
+        span("16", R7, 6.97, 299.28, 7.94, 376.60),
+        span("80", R7, 6.97, 323.54, 7.94, 376.60),
+        span("80", R7, 6.97, 349.59, 7.94, 376.60),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    let joined = texts(&rewritten).join(" ");
+    assert!(!joined.contains("\\frac{29}{80}"), "{joined}");
+    assert!(texts(&rewritten).contains(&"c"), "{joined}");
+}
+
+/// Gutenberg 38769 p281, `x = \xi` *if* `\phi'(\xi) = 0, \phi'(x) > 0`: the prose word between
+/// the two formulas is no part of either, so one formula spanning both, with `if` left after it,
+/// is not published.
+#[test]
+fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
+    const MI: &str = "UNNLJI+CMMI12";
+    const R12: &str = "GPFYFA+CMR12";
+    const TI: &str = "IRKERU+CMTI12";
+    const SY8: &str = "EUUOAW+CMSY8";
+    let spans = vec![
+        span("there will certainly be a maximum at", TI, 11.96, 49.84, 187.89, 159.71),
+        span("x", MI, 11.96, 241.94, 6.65, 159.71),
+        span("=", R12, 11.96, 251.98, 9.11, 159.71),
+        span("ξ", MI, 11.96, 264.46, 5.11, 159.71),
+        span("if", TI, 11.96, 274.37, 7.17, 159.71),
+        span("ϕ", MI, 11.96, 285.76, 6.93, 159.71),
+        span("′", SY8, 7.97, 292.68, 2.30, 164.05),
+        span("(", R12, 11.96, 295.48, 4.55, 159.71),
+        span("ξ", MI, 11.96, 300.03, 5.11, 159.71),
+        span(") = 0", R12, 11.96, 305.72, 26.27, 159.71),
+        span(",", TI, 11.96, 331.99, 3.59, 159.71),
+        span("ϕ", MI, 11.96, 339.80, 6.93, 159.71),
+        span("′", SY8, 7.97, 346.73, 2.30, 164.05),
+        span("(", R12, 11.96, 349.53, 4.55, 159.71),
+        span("x", MI, 11.96, 354.08, 6.65, 159.71),
+        span(")", R12, 11.96, 360.73, 4.55, 159.71),
+        span(">", MI, 11.96, 368.66, 9.11, 159.71),
+        span("0", R12, 11.96, 381.15, 5.85, 159.71),
+        span("for all values of", TI, 11.96, 9.00, 83.19, 145.26),
+        span("x", MI, 11.96, 97.45, 6.65, 145.26),
+        span("less than but near to", TI, 11.96, 109.37, 109.07, 145.26),
+        span("ξ", MI, 11.96, 223.70, 5.11, 145.26),
+        span(", and", TI, 11.96, 229.39, 27.65, 145.26),
+        span("ϕ", MI, 11.96, 262.30, 6.93, 145.26),
+        span("′", SY8, 7.97, 269.23, 2.30, 149.60),
+        span("(", R12, 11.96, 272.03, 4.55, 145.26),
+        span("x", MI, 11.96, 276.58, 6.65, 145.26),
+        span(")", R12, 11.96, 283.23, 4.55, 145.26),
+        span("<", MI, 11.96, 293.10, 9.11, 145.26),
+        span("0", R12, 11.96, 307.52, 5.85, 145.26),
+        span("for all values", TI, 11.96, 318.64, 68.35, 145.26),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    for text in texts(&rewritten) {
+        assert!(!(text.contains("\\xi") && text.contains(">0")), "{text}");
+    }
+}

@@ -28,7 +28,7 @@ use glyphs::{
     math_font,
 };
 use layout::group_tex;
-use reliability::tex_is_reliable;
+use reliability::{holds_every_glyph_inside, tex_is_reliable};
 use xberg_native_pdf::layout::TextSpan;
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
@@ -584,8 +584,8 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
                 .map(|piece| piece.span)
                 .collect();
             match build_formula(unit, &prose) {
-                Built::Formula(formula) => formulas.push(*formula),
-                Built::Refused => refused.extend(math_spans),
+                Built::Formula(formula) if holds_every_glyph_inside(&formula, pieces) => formulas.push(*formula),
+                Built::Formula(_) | Built::Refused => refused.extend(math_spans),
                 Built::NotMath => {}
             }
         }
