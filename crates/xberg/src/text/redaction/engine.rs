@@ -1044,13 +1044,16 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite a table's cells, column labels and Markdown. A cell or the Markdown can hold inline
     /// markup (`Jane <sup>Doe</sup>`) that splits a term in its source text, so each is matched as
     /// it reads; one whose source matches cannot cover that reading is rewritten from it instead:
-    /// a cell as its redacted visible text, the Markdown from the redacted cells. ~keep
+    /// a cell as its redacted visible text, the Markdown from the redacted cells, where a rewritten
+    /// cell is written as literal text so its visible text cannot turn into markup again. ~keep
     fn redact_table(&mut self, table: &mut crate::types::tables::Table) {
-        for row in table.cells.iter_mut() {
-            for cell in row.iter_mut() {
+        let mut rewritten = ahash::AHashSet::new();
+        for (row_index, row) in table.cells.iter_mut().enumerate() {
+            for (col_index, cell) in row.iter_mut().enumerate() {
                 if !self.redact_covered_markdown(cell) {
                     let visible = crate::rendering::VisibleMarkdown::parse(cell, self.limits).map(|view| view.text);
                     *cell = self.redact(visible.as_deref().unwrap_or(cell.as_str()));
+                    rewritten.insert((row_index, col_index));
                 }
             }
         }
@@ -1060,7 +1063,24 @@ impl<'a> RedactionPass<'a> {
             }
         }
         if !self.redact_covered_markdown(&mut table.markdown) {
-            table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
+            let cells: Vec<Vec<String>> = table
+                .cells
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| {
+                    row.iter()
+                        .enumerate()
+                        .map(|(col_index, cell)| {
+                            if rewritten.contains(&(row_index, col_index)) {
+                                escaped_plain_markdown(cell)
+                            } else {
+                                cell.clone()
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            table.markdown = crate::rendering::common::render_table_markdown(&cells);
         }
     }
 
@@ -2329,6 +2349,32 @@ mod tests {
                 "| Name |\n| --- |\n| [REDACTED] |\n| H<sub>2</sub>O |\n"
             );
         }
+    }
+
+    #[test]
+    fn should_write_a_rewritten_table_cell_as_literal_markdown_gh3541() {
+        let cell = "`Jane *Doe*` Zarnak <sup>Quorlim</sup>";
+        let mut doc = ExtractedDocument {
+            content: "Zarnak Quorlim".to_string(),
+            tables: vec![crate::types::tables::Table {
+                cells: vec![vec![cell.into()]],
+                markdown: format!("| {cell} |\n"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let entities = vec![
+            entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14),
+            entity(EntityCategory::Person, "Jane Doe", 0, 8),
+        ];
+
+        redact_with_entities(&mut doc, &RedactionConfig::default(), &entities).expect("redaction must succeed");
+
+        assert_eq!(doc.tables[0].cells[0], ["Jane *Doe* [REDACTED]"]);
+        assert_eq!(
+            doc.tables[0].markdown,
+            crate::rendering::common::render_table_markdown(&[vec!["Jane \\*Doe\\* \\[REDACTED\\]".to_string()]])
+        );
     }
 
     #[test]

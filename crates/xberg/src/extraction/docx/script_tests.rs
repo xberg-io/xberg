@@ -280,6 +280,7 @@ async fn should_render_issue_3541_annotated_table_markdown_with_the_configured_e
             .lines()
             .find(|line| line.contains("H<sub>"))
             .map(str::to_owned);
+        assert!(content_row.is_some(), "escape {escape_markdown}: {}", result.content);
         assert_eq!(table_row, content_row, "escape {escape_markdown}");
         rows.push(content_row);
     }
