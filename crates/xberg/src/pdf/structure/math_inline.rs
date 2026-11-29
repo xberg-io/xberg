@@ -234,6 +234,9 @@ struct SideBySideTerms {
     /// Whether the open or last bracketed group opened a term and applies to no operand before
     /// it, so it can be a whole operand (`( b )`, not `f( x )`, `f ( x )` or `(x)+f(x)`).
     group_whole: bool,
+    /// Whether a whole group closed outside every group with at most binary operators after it,
+    /// so a group opened next is part of the same whole operand (`(a)(b)`, `(a) (b)`, `(b)+(c)`).
+    after_whole_group: bool,
     /// Whether the open or last bracketed group holds only numbers and arithmetic, as an equation
     /// label or a numeric value does.
     group_numeric: bool,
@@ -296,6 +299,7 @@ impl SideBySideTerms {
         self.group_counted = false;
         self.previous_operand = false;
         self.factor_group = false;
+        self.after_whole_group = false;
         // ~keep A group right after the relation opens its right side (`=( b )`).
         self.track_brackets(relation.trim_start_matches(is_math_relation));
         self.close_group();
@@ -324,11 +328,12 @@ impl SideBySideTerms {
             }
             previous = Some(ch);
             closed_elsewhere = false;
+            let after_whole_group = std::mem::take(&mut self.after_whole_group);
             match ch {
                 '(' | '[' | '{' => {
                     if self.depth == 0 {
                         self.group_numeric = true;
-                        self.group_whole = index == 0 && !self.previous_operand;
+                        self.group_whole = (index == 0 && !self.previous_operand) || after_whole_group;
                     }
                     self.depth += 1;
                     open_here += 1;
@@ -342,6 +347,7 @@ impl SideBySideTerms {
                     } else {
                         closed_elsewhere = true;
                     }
+                    self.after_whole_group = self.depth == 1 && self.group_whole;
                     self.depth = self.depth.saturating_sub(1);
                     if self.big_operator.is_some_and(|depth| self.depth < depth) {
                         self.big_operator = None;
@@ -357,6 +363,10 @@ impl SideBySideTerms {
                     } else {
                         joins = true;
                     }
+                }
+                _ if self.depth == 0 && is_binary_operator(ch) => {
+                    self.after_whole_group = after_whole_group;
+                    joins = true;
                 }
                 _ if self.depth > 0 => {
                     self.group_numeric &= ch.is_ascii_digit() || matches!(ch, '.' | '^') || is_binary_operator(ch)
@@ -784,6 +794,10 @@ mod tests {
             "a =( b ) c = d",
             "a = ( b +c) d = e",
             "a = ( b )+c d = e",
+            "x = (a+b)(c+d) y = z",
+            "x = (a)(b) c = d",
+            "x = (a+b) (c+d) y = z",
+            "a = (b)+(c) d = e",
         ]
         .into_iter()
         .filter(|text| relations_side_by_side(text))
