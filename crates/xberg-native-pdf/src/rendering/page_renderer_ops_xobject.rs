@@ -208,10 +208,10 @@ impl PageRenderer {
             // into the sidecar instead (#3530). ~keep
             let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
             let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
-            let own_colour_snap = if gs_clone.fill_spot_inks.is_empty() {
-                self.own_colour_sidecar_snapshot(pixmap)
-            } else {
+            let own_colour_snap = if self.shading_paints_spot_colours(name, resources, doc) {
                 None
+            } else {
+                self.own_colour_sidecar_snapshot(pixmap)
             };
             // §8.7.4 + §11.7.3: rasterise the shading
             // geometry (intersected with the active clip)

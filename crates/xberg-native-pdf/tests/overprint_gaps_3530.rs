@@ -33,7 +33,9 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             /OPh << /Type /ExtGState /OP true /op true /OPM 1 /ca 0.5 >> \
             /Half << /Type /ExtGState /ca 0.5 >> >> \
         /XObject << /Im1 6 0 R /Im2 7 0 R >> \
-        /Shading << /Sh1 10 0 R >> \
+        /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
+            /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
+                /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
         /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>"
     );
     let identity = "{}";
@@ -160,6 +162,16 @@ fn count_pixels_with(content: &str, output_intent: bool, keep: impl Fn(&[u8]) ->
     options.format = ImageFormat::RawRgba8;
     let image = render_page(&doc, 0, &options).expect("render");
     image.data.as_chunks::<4>().0.iter().filter(|px| keep(&px[..3])).count()
+}
+
+/// Pixels of a render on a transparent page, by straight (unpremultiplied) RGBA.
+fn count_transparent_page_pixels(content: &str, keep: impl Fn(&[u8]) -> bool) -> usize {
+    let doc = PdfDocument::from_bytes(page(content, false)).expect("parse");
+    let mut options = RenderOptions::with_dpi(72);
+    options.format = ImageFormat::RawRgba8;
+    options.background = None;
+    let image = render_page(&doc, 0, &options).expect("render");
+    image.data.as_chunks::<4>().0.iter().filter(|px| keep(&px[..])).count()
 }
 
 fn count_pixels(content: &str, keep: impl Fn(&[u8]) -> bool) -> usize {
@@ -359,4 +371,22 @@ fn a_partial_process_devicen_keeps_the_process_plates_it_does_not_name() {
         CMYK,
     );
     assert_eq!(plates, [128, 128, 0, 255], "C, M, Y, K plates");
+}
+
+#[test]
+fn spot_only_overprinted_text_on_a_transparent_page_keeps_its_alternate_colour() {
+    let opaque_red = |rgba: &[u8]| rgba[3] > 200 && red(&rgba[..3]);
+    let color = "/CsSpot cs 1 scn";
+    let plain = count_transparent_page_pixels(&format!("{color} {TEXT}"), opaque_red);
+    let overprinted = count_transparent_page_pixels(&format!("/OP1 gs {color} {TEXT}"), opaque_red);
+    assert!(plain > 200, "the control text must render: {plain} red pixels");
+    assert!(overprinted * 10 >= plain * 9, "{overprinted} of {plain} red pixels");
+}
+
+#[test]
+fn an_overprinted_spot_shading_without_a_c0_endpoint_keeps_the_process_plates() {
+    // A stitching function has no top-level /C0, so its inks cannot be read from the function;
+    // the shading is still in a Separation space and must keep the Cyan plate (Table 149). ~keep
+    let plates = centre_plates("1 0 0 0 k 0 0 100 100 re f /OPh gs /ShSpot sh", CMYK);
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
 }

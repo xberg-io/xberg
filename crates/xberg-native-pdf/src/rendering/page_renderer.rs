@@ -2131,34 +2131,27 @@ impl PageRenderer {
     /// as the base of an Indexed space, so that they paint spot colorants (§8.6.6).
     pub(super) fn xobject_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
-            let res_dict = resources.as_dict()?;
-            let xobjects = doc.resolve_object(res_dict.get("XObject")?).ok()?;
+            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
             let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
-            let space = doc.resolve_object(xobj.as_dict()?.get("ColorSpace")?).ok()?;
-            let named = |space: Object| -> Object {
-                let Some(space_name) = space.as_name() else {
-                    return space;
-                };
-                res_dict
-                    .get("ColorSpace")
-                    .and_then(|spaces| doc.resolve_object(spaces).ok())
-                    .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
-                    .and_then(|entry| doc.resolve_object(&entry).ok())
-                    .unwrap_or(space)
-            };
-            let space = named(space);
-            let array = space.as_array()?;
-            let family = array.first()?.as_name()?;
-            let base = if family == "Indexed" {
-                named(doc.resolve_object(array.get(1)?).ok()?)
-            } else {
-                space.clone()
-            };
-            let base_family = base
-                .as_array()
-                .and_then(|array| array.first())
-                .and_then(Object::as_name);
-            Some(matches!(base_family, Some("Separation" | "DeviceN")))
+            Some(space_paints_spot_colours(
+                xobj.as_dict()?.get("ColorSpace")?,
+                resources,
+                doc,
+            ))
+        };
+        lookup().unwrap_or(false)
+    }
+
+    /// [`Self::xobject_paints_spot_colours`] for the named shading's `/ColorSpace` (§8.7.4.5.1).
+    pub(super) fn shading_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
+        let lookup = || -> Option<bool> {
+            let shadings = doc.resolve_object(resources.as_dict()?.get("Shading")?).ok()?;
+            let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
+            Some(space_paints_spot_colours(
+                shading.as_dict()?.get("ColorSpace")?,
+                resources,
+                doc,
+            ))
         };
         lookup().unwrap_or(false)
     }
@@ -5140,7 +5133,7 @@ impl PageRenderer {
             // Effective alpha for this pixel — §11.3.3's α'. ~keep
             let c_alpha = ((cov as f32 / 255.0) * alpha_g).clamp(0.0, 1.0);
             if let Some(ink) = spot_ink {
-                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 3], ink, c_alpha);
+                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
                 continue;
             }
 
@@ -5330,25 +5323,20 @@ impl PageRenderer {
         gs: &GraphicsState,
         doc: &PdfDocument,
     ) {
-        if self.cmyk_sidecar.is_none() {
+        // The sidecar is taken out so the plane is written in place while `rgb_to_process` borrows
+        // `self`; nothing is buffered per pixel beyond the snapshot the reservation counts. ~keep
+        let Some(mut sidecar) = self.cmyk_sidecar.take() else {
             return;
-        }
-        let post = pixmap.data();
+        };
         let mut converted: HashMap<[u8; 3], [u8; 4]> = HashMap::new();
-        let mut writes: Vec<(usize, [u8; 4])> = Vec::new();
-        for (index, (after, before)) in post
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(snapshot.as_chunks::<4>().0)
-            .enumerate()
-        {
+        let painted = pixmap.data().as_chunks::<4>().0.iter().zip(snapshot.as_chunks::<4>().0);
+        for ((after, before), pixel) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0) {
             if after == before || after[3] == 0 {
                 continue;
             }
             let alpha = f32::from(after[3]);
             let rgb = [0, 1, 2].map(|channel| (f32::from(after[channel]) * 255.0 / alpha).round().min(255.0) as u8);
-            let process = match converted.get(&rgb) {
+            *pixel = match converted.get(&rgb) {
                 Some(&process) => process,
                 None => {
                     let (c, m, y, k) = self.rgb_to_process(
@@ -5361,20 +5349,14 @@ impl PageRenderer {
                         doc,
                     );
                     let process = [c, m, y, k].map(|ink| (ink.clamp(0.0, 1.0) * 255.0).round() as u8);
-                    converted.insert(rgb, process);
+                    if converted.len() < OWN_COLOUR_CACHE_ENTRIES {
+                        converted.insert(rgb, process);
+                    }
                     process
                 }
             };
-            writes.push((index, process));
         }
-        if let Some(sidecar) = self.cmyk_sidecar.as_mut() {
-            let plane = sidecar.cmyk_mut().as_chunks_mut::<4>().0;
-            for (index, process) in writes {
-                if let Some(pixel) = plane.get_mut(index) {
-                    *pixel = process;
-                }
-            }
-        }
+        self.cmyk_sidecar = Some(sidecar);
     }
 
     /// Mirror an RGB-source paint into the CMYK sidecar via §11.3.4 +
@@ -5988,7 +5970,7 @@ impl PageRenderer {
                 alpha_g
             };
             if let Some(ink) = spot_ink {
-                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 3], ink, c_alpha);
+                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
                 continue;
             }
 
@@ -8850,14 +8832,53 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
     }
 }
 
-/// Lays a spot ink of alternate colour `ink` over the `backdrop` RGB at coverage `alpha`, as
-/// subtractive inks combine: the backdrop multiplied by the ink, composed per §11.3.3.
+/// Whether `space`, a colour space entry of `resources`' content, is Separation or DeviceN, directly,
+/// through a `/ColorSpace` resource name or as the base of an Indexed space (§8.6.6).
+fn space_paints_spot_colours(space: &Object, resources: &Object, doc: &PdfDocument) -> bool {
+    let named = |space: &Object| -> Object {
+        let space = doc.resolve_object(space).unwrap_or_else(|_| space.clone());
+        let Some(space_name) = space.as_name() else {
+            return space;
+        };
+        resources
+            .as_dict()
+            .and_then(|dict| dict.get("ColorSpace"))
+            .and_then(|spaces| doc.resolve_object(spaces).ok())
+            .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
+            .and_then(|entry| doc.resolve_object(&entry).ok())
+            .unwrap_or(space)
+    };
+    let family = |space: &Object| {
+        space
+            .as_array()
+            .and_then(|array| array.first())
+            .and_then(Object::as_name)
+            .map(str::to_string)
+    };
+    let space = named(space);
+    let base = match (
+        family(&space).as_deref(),
+        space.as_array().and_then(|array| array.get(1)),
+    ) {
+        (Some("Indexed"), Some(base)) => named(base),
+        _ => space,
+    };
+    matches!(family(&base).as_deref(), Some("Separation" | "DeviceN"))
+}
+
+/// Distinct colours [`PageRenderer::mirror_own_colour_paint_into_sidecar`] keeps converted, so a
+/// photograph's colour cache stays a fixed size; further colours are converted each time.
+const OWN_COLOUR_CACHE_ENTRIES: usize = 4096;
+
+/// Lays a spot ink of alternate colour `ink` over the premultiplied `backdrop` RGBA at coverage
+/// `alpha`, as subtractive inks combine: Multiply composed per §11.3.6, where the backdrop is
+/// transparent the ink itself shows. Writes premultiplied RGB; the rasteriser set the alpha.
 fn lay_spot_ink(dest: &mut [u8], backdrop: &[u8], ink: [f32; 3], alpha: f32) {
-    for ((out, &under), ink) in dest.iter_mut().zip(backdrop).zip(ink) {
-        let under = f32::from(under);
-        *out = (under * (1.0 - alpha + alpha * ink.clamp(0.0, 1.0)))
-            .round()
-            .clamp(0.0, 255.0) as u8;
+    let backdrop_alpha = f32::from(backdrop[3]) / 255.0;
+    for ((out, &under), ink) in dest.iter_mut().zip(&backdrop[..3]).zip(ink) {
+        let ink = ink.clamp(0.0, 1.0);
+        let composed = f32::from(under) * (1.0 - alpha + alpha * ink) + alpha * (1.0 - backdrop_alpha) * ink * 255.0;
+        *out = composed.round().clamp(0.0, 255.0) as u8;
     }
 }
 
