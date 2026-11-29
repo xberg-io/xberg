@@ -20,7 +20,7 @@ mod dot;
 mod html;
 #[cfg(feature = "html")]
 pub mod html_styled;
-#[cfg(any(feature = "office", feature = "pdf", feature = "redaction"))]
+#[cfg(any(feature = "office", feature = "pdf", feature = "redaction", feature = "html"))]
 mod inline_html;
 mod json;
 mod markdown;
@@ -40,6 +40,8 @@ pub(crate) use dot::render_dot;
 pub(crate) use html::{render_html, render_html_checked};
 #[cfg(feature = "html")]
 pub use html_styled::StyledHtmlRenderer;
+#[cfg(feature = "html")]
+pub(crate) use inline_html::split_script_tags;
 #[cfg(feature = "redaction")]
 pub(crate) use inline_html::standard_inline_html_ranges;
 #[cfg(feature = "redaction")]

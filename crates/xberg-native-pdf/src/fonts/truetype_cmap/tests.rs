@@ -6,6 +6,13 @@
 use super::*;
 use byteorder::{BigEndian, WriteBytesExt};
 
+/// Runs `parse` and returns its result with the format 12 code points it walked.
+fn code_points_walked<T>(parse: impl FnOnce() -> T) -> (T, usize) {
+    FORMAT12_CODE_POINTS_WALKED.set(0);
+    let result = parse();
+    (result, FORMAT12_CODE_POINTS_WALKED.get())
+}
+
 /// Build a minimal TrueType font with a cmap format 4 table.
 fn build_truetype_with_cmap_format4(mappings: &[(u16, u16)]) -> Vec<u8> {
     let mut data = Vec::new();
@@ -716,14 +723,11 @@ fn test_format12_glyph_id_overflow_wraps_like_release() {
 #[test]
 fn test_format12_unbounded_group_rejected_by_budget() {
     let data = build_truetype_with_cmap_format12(&[(0, 0xFFFF_FFFF, 0)]);
-    let started = std::time::Instant::now();
-    let err = TrueTypeCMap::from_font_data(&data)
-        .expect_err("a group wider than the iteration budget must reject, not truncate");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a budgeted group must be rejected without walking it: took {:?}",
-        started.elapsed()
-    );
+    let (err, walked) = code_points_walked(|| {
+        TrueTypeCMap::from_font_data(&data)
+            .expect_err("a group wider than the iteration budget must reject, not truncate")
+    });
+    assert_eq!(walked, 0, "a budgeted group must be rejected without walking it");
     assert!(err.contains("iteration budget"), "unexpected error: {err}");
 }
 
@@ -756,13 +760,10 @@ fn format12_should_accept_the_exact_total_budget_and_reject_one_more_code_point(
 #[test]
 fn test_format12_group_starting_beyond_unicode_skipped() {
     let data = build_truetype_with_cmap_format12(&[(0x11_0000, 0xFFFF_FFFF, 1), (65, 67, 2)]);
-    let started = std::time::Instant::now();
-    let cmap = TrueTypeCMap::from_font_data(&data).expect("parse font with a beyond-Unicode start group");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a beyond-Unicode group must be skipped without walking it: took {:?}",
-        started.elapsed()
-    );
+    let (cmap, walked) = code_points_walked(|| {
+        TrueTypeCMap::from_font_data(&data).expect("parse font with a beyond-Unicode start group")
+    });
+    assert_eq!(walked, 3, "a beyond-Unicode group must be skipped without walking it");
     assert_eq!(cmap.len(), 3, "only the in-range group contributes mappings");
     assert_eq!(cmap.get_unicode(2), Some('A'));
     assert_eq!(cmap.get_unicode(3), Some('B'));
@@ -790,13 +791,12 @@ fn test_format12_inverted_group_skipped() {
 fn test_format12_budget_exhausted_by_next_group_rejected() {
     let groups = std::iter::repeat_n((0xE000, 0x1_DFFF, 0), 17).collect::<Vec<_>>();
     let data = build_truetype_with_cmap_format12(&groups);
-    let started = std::time::Instant::now();
-    let err = TrueTypeCMap::from_font_data(&data)
-        .expect_err("a subtable past the iteration budget must reject, not truncate");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a budgeted subtable must be rejected without walking it: took {:?}",
-        started.elapsed()
+    let (err, walked) = code_points_walked(|| {
+        TrueTypeCMap::from_font_data(&data).expect_err("a subtable past the iteration budget must reject, not truncate")
+    });
+    assert_eq!(
+        walked, MAX_CMAP_EXAMINED_CODE_POINTS,
+        "sixteen groups fit the budget; the seventeenth must be rejected without walking it"
     );
     assert!(err.contains("iteration budget"), "unexpected error: {err}");
 }
@@ -805,12 +805,12 @@ fn test_format12_budget_exhausted_by_next_group_rejected() {
 #[test]
 fn test_format12_full_gid_space_group_maps_exactly() {
     let data = build_truetype_with_cmap_format12(&[(0xE000, 0x1_DFFF, 0)]);
-    let started = std::time::Instant::now();
-    let cmap = TrueTypeCMap::from_font_data(&data).expect("a group covering the full glyph ID space must parse");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a budget-sized group must parse without walking past it: took {:?}",
-        started.elapsed()
+    let (cmap, walked) = code_points_walked(|| {
+        TrueTypeCMap::from_font_data(&data).expect("a group covering the full glyph ID space must parse")
+    });
+    assert_eq!(
+        walked, 65_536,
+        "a budget-sized group must parse without walking past it"
     );
     assert_eq!(cmap.len(), 65_536, "the full gid space is mapped");
     assert_eq!(cmap.get_unicode(0), Some('\u{E000}'));
@@ -850,13 +850,14 @@ fn test_format12_aliasing_groups_parse_in_full() {
     // points (0x10000..=0x10019) aliasing gids 0..=25.
     let groups = vec![(0, 0xFFFE, 0), (0x1_0000, 0x1_0019, 0)];
     let data = build_truetype_with_cmap_format12(&groups);
-    let started = std::time::Instant::now();
-    let cmap = TrueTypeCMap::from_font_data(&data)
-        .expect("a font whose groups alias already-mapped gids must parse, not exhaust the budget");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a valid aliasing font must parse in milliseconds, not walk the budget: took {:?}",
-        started.elapsed()
+    let (cmap, walked) = code_points_walked(|| {
+        TrueTypeCMap::from_font_data(&data)
+            .expect("a font whose groups alias already-mapped gids must parse, not exhaust the budget")
+    });
+    assert_eq!(
+        walked,
+        65_535 + 26,
+        "a valid aliasing font walks each of its code points once"
     );
     // Every gid of the first group is mapped; the surrogate block
     // (U+D800..=U+DFFF, 2,048 code points) is never a character, so the
@@ -882,12 +883,11 @@ fn test_format12_aliasing_groups_parse_in_full() {
 fn test_format12_many_overlapping_groups_rejected_by_budget() {
     let groups = vec![(0, 0xFFFE, 0); 87_381];
     let data = build_truetype_with_cmap_format12(&groups);
-    let started = std::time::Instant::now();
-    let result = TrueTypeCMap::from_font_data(&data);
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "parsing ~87k overlapping groups must be bounded by the budget, not walked: took {:?}",
-        started.elapsed()
+    let (result, walked) = code_points_walked(|| TrueTypeCMap::from_font_data(&data));
+    assert_eq!(
+        walked,
+        16 * 65_535,
+        "parsing ~87k overlapping groups must be bounded by the budget, not walked"
     );
     let err = result.expect_err("overlapping groups exhausting the budget must reject, not truncate");
     assert!(err.contains("budget"), "unexpected error: {err}");
@@ -901,12 +901,11 @@ fn test_format12_many_overlapping_groups_rejected_by_budget() {
 #[test]
 fn test_format12_group_ending_beyond_unicode_maps_only_valid_range() {
     let data = build_truetype_with_cmap_format12(&[(0x10_FFFD, 0xFFFF_FFFF, 5)]);
-    let started = std::time::Instant::now();
-    let cmap = TrueTypeCMap::from_font_data(&data).expect("parse font with an over-long end group");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "a group must be charged only its clamped width, not walked past U+10FFFF: took {:?}",
-        started.elapsed()
+    let (cmap, walked) =
+        code_points_walked(|| TrueTypeCMap::from_font_data(&data).expect("parse font with an over-long end group"));
+    assert_eq!(
+        walked, 3,
+        "a group must be charged only its clamped width, not walked past U+10FFFF"
     );
     assert_eq!(cmap.len(), 3, "only the clamped valid range is mapped");
     assert_eq!(cmap.get_unicode(5), Some('\u{10_FFFD}'));

@@ -426,7 +426,7 @@ impl TesseractBackend {
         //
         // The languages are threaded through for the same reason the override is, and it is the
         // same agreement: `tessdata_search_dirs` accepts a candidate directory only when
-        // `all_languages_exist` holds for the languages it is given, so a hardcoded `eng` here
+        // `directory_serves` holds for the languages it is given, so a hardcoded `eng` here
         // rejected a `tessdata_path` holding only the caller's own language, fell through to
         // another directory, and denied a language every real job with that config loads. See
         // GH#1891. `probe_languages` is what keeps the fallback from downloading. ~keep
@@ -587,7 +587,54 @@ pub(crate) mod read_counter {
     }
 }
 
+/// Whether preparing `image_bytes` for recognition under `config` must fail, judged from the JPEG
+/// frame header without decoding. `false` whenever the outcome depends on the decoded pixels.
+///
+/// This mirrors `execution::encoded_image::prepare_with_dpi_policy` for an explicit preprocessing
+/// policy and a source DPI that neither `config` nor the image supplies. A decode at a reduced size
+/// then has no source DPI to normalize from and is refused, so every candidate after a full decode
+/// that does not fit fails. A full-size decode first sizes the DPI estimate's workspace against the
+/// limit minus two copies of the input and the decoded RGB raster (at least `width * height * 3`
+/// bytes), and a JPEG has no downscale recovery when that workspace does not fit. ~keep
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unknown_dpi_jpeg_preparation_fails(image_bytes: &[u8], config: &InternalTesseractConfig) -> bool {
+    let Some(policy) = config.preprocessing.as_ref() else {
+        return false;
+    };
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let Some(((width, height), full_decode_fits)) =
+        crate::extraction::image::jpeg_header_admission(image_bytes, &limits)
+    else {
+        return false;
+    };
+    if crate::extraction::image::resolve_known_source_dpi(config.source_dpi, image_bytes, width, height).is_some() {
+        return false;
+    }
+    if !full_decode_fits {
+        return true;
+    }
+    let available = (image_bytes.len() as u64)
+        .checked_mul(2)
+        .and_then(|encoded| encoded.checked_add(u64::from(width) * u64::from(height) * 3))
+        .and_then(|retained| (limits.max_content_size as u64).checked_sub(retained));
+    available.is_none_or(|available| {
+        crate::image::preprocessing::unknown_raster_dpi_exceeds_workspace(
+            width as usize,
+            height as usize,
+            policy.target_dpi,
+            available,
+        )
+    })
+}
+
 impl TesseractBackend {
+    /// [`unknown_dpi_jpeg_preparation_fails`] for the config [`Self::process_image_with_dpi_policy`]
+    /// hands the processor.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn unknown_dpi_jpeg_preparation_fails(&self, image_bytes: &[u8], config: &OcrConfig) -> bool {
+        unknown_dpi_jpeg_preparation_fails(image_bytes, &self.config_to_tesseract(config))
+    }
+
     pub(crate) async fn process_image_with_dpi_policy(
         &self,
         image_bytes: Arc<Vec<u8>>,
@@ -1338,11 +1385,11 @@ mod tests {
 
     /// GH#1891. A `tessdata_path` holding only the caller's own language must satisfy the probe,
     /// because it satisfies a real job: `tessdata_search_dirs` accepts a candidate directory only
-    /// when `all_languages_exist` holds for the languages it is given, so the hardcoded `eng` the
+    /// when `directory_serves` holds for the languages it is given, so the hardcoded `eng` the
     /// probe used to pass rejected the override and fell through to the rest of the chain.
     ///
     /// Asserted on the resolution step rather than through `query_available_languages`, so it needs
-    /// no Tesseract engine and no real model bytes -- `all_languages_exist` is a file-existence
+    /// no Tesseract engine and no real model bytes -- `directory_serves` is a file-existence
     /// check, which is exactly the step that was being handed the wrong languages. Nothing reads or
     /// writes the process environment, so this needs no `#[serial]`.
     #[test]
@@ -1406,7 +1453,7 @@ mod tests {
         assert_eq!(
             TesseractBackend::probe_languages(&[], None, &tessdata_env),
             eng(),
-            "and an empty request must too: `all_languages_exist` rejects every directory for an \
+            "and an empty request must too: `directory_serves` rejects every directory for an \
              empty language list, which would send resolution down the same download path"
         );
     }

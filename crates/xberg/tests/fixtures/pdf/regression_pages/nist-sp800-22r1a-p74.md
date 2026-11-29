@@ -8,13 +8,13 @@ Let *W* ˜ = *W* ˜ *m* in the jth block.
 
 *j j* (<sup>*m*</sup>, *n*) <sup>be the number of (possibly overlapping) runs of ones of length</sup>
 
-The asymptotic distribution of *W*~*j*~ is the compound Poisson distribution (the so-called Pòlya-Aeppli law, see[1]):
+The asymptotic distribution of *W*<sub>*j*</sub> is the compound Poisson distribution (the so-called Pòlya-Aeppli law, see[1]):
 
 
 
 *t*
 
-λ(<sup>*e*</sup> −1)<sup></sup> *E* exp{<sup>*tW*</sup> ˜ ~*j*~ } <sup>→</sup> exp  (5) 
+λ(<sup>*e*</sup> −1)<sup></sup> *E* exp{<sup>*tW*</sup> ˜ <sub>*j*</sub> } <sup>→</sup> exp  (5) 
 
 *t*
 
@@ -30,7 +30,7 @@ The corresponding probabilities can be expressed in terms of the confluent hyper
 
 *e*<sup>−η</sup>  *u* −1η ηe *P* ( *u*)<sup>=</sup>
 
-∑~~
+∑<sub></sub>
 
  = Φ( *U* = <sup>*u*</sup> +1,2,η)<sup>.</sup>
 
@@ -52,10 +52,10 @@ For example, *P* ( <sup>*U*</sup> = 0)<sup>=</sup> *e*<sup>−η</sup>, η *P* (
 
 ηe<sup>−η</sup> η η<sup>2</sup> 3η  *P* (<sup>*U*</sup> = 4)<sup>=</sup>  + + + 1. 16 24 2 2  More accurate, but also more complicated, expressions are given in [3]. These expressions yield the following probabilities:
 
-| π ~0~ | 0.364091 |
+| π <sub>0</sub> | 0.364091 |
 | --- | --- |
-| π ~1~ | 0.185659 |
-| π~2~ | 0.139381 |
-| π ~3~ | 0.100571 |
-| π~4~ | 0.0704323 |
-| π ~5~ | 0.139865 |
+| π <sub>1</sub> | 0.185659 |
+| π<sub>2</sub> | 0.139381 |
+| π <sub>3</sub> | 0.100571 |
+| π<sub>4</sub> | 0.0704323 |
+| π <sub>5</sub> | 0.139865 |

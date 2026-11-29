@@ -24,7 +24,7 @@ Where P and N denote the sets of positive and negative classes, respectively. Th
 
 N
 
-${}&#95;{1}X$ SubACC = I(ˆ$y_{n}=y_{n})$ (9) $N_{n=1}$ Where $y_{n}$ represents the actual set of position labels for the nth prediction, and $y_{n}$ˆ is the corresponding predicted set. The indicator function I yields a value of 1 if the predicted set $y_{n}$ˆ precisely aligns with the true set $y_{n}$ and 0 otherwise. This metric stringently evaluates the congruence between predicted and actual positional datasets, providing a comprehensive assessment of the model's performance in multi-label prediction scenarios.
+${}&#95;{1}X$ SubACC = I(ˆ y <sub>n</sub> = y<sub>n</sub>) (9) $N_{n=1}$ Where $y_{n}$ represents the actual set of position labels for the nth prediction, and $y_{n}$ˆ is the corresponding predicted set. The indicator function I yields a value of 1 if the predicted set $y_{n}$ˆ precisely aligns with the true set $y_{n}$ and 0 otherwise. This metric stringently evaluates the congruence between predicted and actual positional datasets, providing a comprehensive assessment of the model's performance in multi-label prediction scenarios.
 
 - D. Nuclear Norm-Based Transfer Pre-Training
 

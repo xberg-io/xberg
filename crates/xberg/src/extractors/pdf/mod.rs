@@ -260,13 +260,24 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 /// `TooManyPages`, masking the real error on documents the extraction path may still
 /// recover.
 #[cfg(feature = "pdf")]
-fn enforce_page_limit(content: &[u8], config: &ExtractionConfig) -> Result<()> {
+fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
+    enforce_page_limit_with(content, config, || native_page_count(content))
+}
+
+/// [`enforce_page_limit`] with the `xberg_native_pdf` count supplied by a caller that has
+/// already taken it, so the document is not opened a second time to count it again.
+#[cfg(feature = "pdf")]
+fn enforce_page_limit_with(
+    content: &[u8],
+    config: &ExtractionConfig,
+    native_count: impl FnOnce() -> Option<usize>,
+) -> Result<()> {
     let max_pages = config.security_limits.as_ref().and_then(|limits| limits.max_pages);
     let Some(max_pages) = max_pages else {
         return Ok(());
     };
 
-    let Some(page_count) = native_page_count(content).or_else(|| lopdf_page_count(content)) else {
+    let Some(page_count) = native_count().or_else(|| lopdf_page_count(content)) else {
         return Ok(());
     };
 
@@ -312,8 +323,8 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
-fn native_page_count(content: &[u8]) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
+fn native_page_count(content: &PdfSource<'_>) -> Option<usize> {
+    xberg_native_pdf::PdfDocument::from_bytes(content.to_shared())
         .ok()?
         .page_count()
         .ok()
@@ -429,6 +440,11 @@ enum PdfSource<'a> {
     /// A heap buffer, or a file mapping from [`crate::core::io::open_file_bytes`].
     #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
     Shared(bytes::Bytes),
+    /// A borrowed caller buffer together with the one shared copy every reader of it takes,
+    /// so the page count, the layout pass and the native engine do not each copy the slice.
+    /// It still derefs to the caller's slice, which later stages keep reading.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+    Copied(&'a [u8], bytes::Bytes),
 }
 
 impl std::ops::Deref for PdfSource<'_> {
@@ -436,8 +452,37 @@ impl std::ops::Deref for PdfSource<'_> {
 
     fn deref(&self) -> &[u8] {
         match self {
-            Self::Borrowed(bytes) => bytes,
+            Self::Borrowed(bytes) | Self::Copied(bytes, _) => bytes,
             Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
+#[cfg(feature = "pdf")]
+impl<'a> PdfSource<'a> {
+    /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
+    fn to_shared(&self) -> bytes::Bytes {
+        match self {
+            Self::Borrowed(bytes) => bytes::Bytes::copy_from_slice(bytes),
+            Self::Shared(bytes) | Self::Copied(_, bytes) => bytes.clone(),
+        }
+    }
+
+    /// Take the shared copy of a borrowed source now, so every later reader shares it.
+    fn into_copied(self) -> Self {
+        match self {
+            Self::Borrowed(bytes) => Self::Copied(bytes, bytes::Bytes::copy_from_slice(bytes)),
+            source => source,
+        }
+    }
+
+    /// The shared buffer the native engine takes over, and the caller's slice when the
+    /// source was borrowed.
+    fn into_parts(self) -> (bytes::Bytes, Option<&'a [u8]>) {
+        match self {
+            Self::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
+            Self::Copied(bytes, shared) => (shared, Some(bytes)),
+            Self::Shared(bytes) => (bytes, None),
         }
     }
 }
@@ -716,12 +761,86 @@ const MIN_STRUCTURED_NATIVE_TOKEN_COVERAGE: f64 = 0.70;
 /// alphanumeric character (bullet and dash glyphs) are dropped: a structured list
 /// renders them as markers, so they can never be matched against the native text.
 fn normalized_pdf_tokens(text: &str) -> impl Iterator<Item = String> + '_ {
+    pdf_token_keys(text).map(PdfToken::into_lowercase)
+}
+
+/// [`normalized_pdf_tokens`] as keys that borrow `text`, for counting tokens without a
+/// `String` per word.
+fn pdf_token_keys(text: &str) -> impl Iterator<Item = PdfToken<'_>> + '_ {
     text.split_whitespace()
-        .map(|word| {
-            word.trim_matches(|character: char| character.is_ascii_punctuation())
-                .to_lowercase()
-        })
-        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| PdfToken::new(word.trim_matches(|character: char| character.is_ascii_punctuation())))
+        .filter(|token| token.stored().chars().any(char::is_alphanumeric))
+}
+
+/// Bytes a [`PdfToken`] hash is fed at a time; any fixed size gives equal tokens equal hashes.
+const PDF_TOKEN_HASH_CHUNK: usize = 32;
+
+/// A word whose identity is its `str::to_lowercase` form, built only when lowercasing changes a
+/// non-ASCII character.
+enum PdfToken<'a> {
+    /// A word whose lowercase form is its bytes with ASCII letters lowercased: an ASCII word,
+    /// or one every character of which lowercases to itself.
+    Raw(&'a str),
+    /// The `str::to_lowercase` of any other word.
+    Lowered(String),
+}
+
+impl<'a> PdfToken<'a> {
+    fn new(word: &'a str) -> Self {
+        let lowercases_to_itself = |character: char| {
+            let mut lowered = character.to_lowercase();
+            lowered.next() == Some(character) && lowered.next().is_none()
+        };
+        if word.is_ascii() || word.chars().all(lowercases_to_itself) {
+            Self::Raw(word)
+        } else {
+            Self::Lowered(word.to_lowercase())
+        }
+    }
+
+    /// The text held; ASCII case aside, the lowercase form.
+    fn stored(&self) -> &str {
+        match self {
+            Self::Raw(word) => word,
+            Self::Lowered(word) => word,
+        }
+    }
+
+    fn lowercase_bytes(&self) -> impl Iterator<Item = u8> + '_ {
+        self.stored().bytes().map(|byte| byte.to_ascii_lowercase())
+    }
+
+    fn into_lowercase(self) -> String {
+        match self {
+            Self::Raw(word) => word.to_ascii_lowercase(),
+            Self::Lowered(word) => word,
+        }
+    }
+}
+
+impl PartialEq for PdfToken<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.stored().len() == other.stored().len() && self.lowercase_bytes().eq(other.lowercase_bytes())
+    }
+}
+
+impl Eq for PdfToken<'_> {}
+
+impl std::hash::Hash for PdfToken<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let mut chunk = [0u8; PDF_TOKEN_HASH_CHUNK];
+        let mut filled = 0;
+        for byte in self.lowercase_bytes() {
+            chunk[filled] = byte;
+            filled += 1;
+            if filled == chunk.len() {
+                state.write(&chunk);
+                filled = 0;
+            }
+        }
+        state.write(&chunk[..filled]);
+        state.write_u8(0xff);
+    }
 }
 
 /// `text` without its `$..$` and `$$..$$` math. The native text and the structured elements each
@@ -752,23 +871,24 @@ fn without_math_spans(text: &str) -> String {
 }
 
 fn structured_native_token_coverage(document: &InternalDocument, native_text: &str) -> Option<f64> {
-    let native_tokens = normalized_pdf_tokens(&without_math_spans(native_text)).collect::<Vec<_>>();
+    let native_text = without_math_spans(native_text);
+    let native_tokens = pdf_token_keys(&native_text).collect::<Vec<_>>();
     if native_tokens.len() < MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE {
         return None;
     }
     let native_token_count = native_tokens.len();
 
-    let mut represented = ahash::AHashMap::<String, usize>::new();
+    let mut represented = ahash::AHashMap::<PdfToken<'_>, usize>::new();
     for token in document
         .elements
         .iter()
-        .flat_map(|element| normalized_pdf_tokens(&element.text))
+        .flat_map(|element| pdf_token_keys(&element.text))
         .chain(
             document
                 .tables
                 .iter()
                 .flat_map(|table| table.cells.iter().flatten())
-                .flat_map(|cell| normalized_pdf_tokens(cell)),
+                .flat_map(|cell| pdf_token_keys(cell)),
         )
     {
         *represented.entry(token).or_default() += 1;
@@ -2544,8 +2664,12 @@ fn insert_image_ocr_text_anchor(doc: &mut InternalDocument, anchor: InternalElem
     doc.elements.insert(at, anchor);
 }
 
-#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut element: InternalElement) {
+/// Gives `element`, about to be spliced into `doc`, an ID no element of `doc` has.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+fn assign_unique_element_id(doc: &InternalDocument, element: &mut InternalElement) {
     // ~keep Insertion positions can be reused after shifts; allocate a fresh identity without renumbering old IDs.
     let mut identity_index = doc.elements.len() as u32;
     loop {
@@ -2560,6 +2684,11 @@ fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut el
         }
         identity_index = identity_index.wrapping_add(1);
     }
+}
+
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut element: InternalElement) {
+    assign_unique_element_id(doc, &mut element);
     // ~keep Preserve stable element IDs while moving positional relationship endpoints with their elements.
     for relationship in &mut doc.relationships {
         if relationship.source >= at as u32 {
@@ -2623,7 +2752,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         registry.read().get(&ocr_config.backend)?
     };
     let mut ocr_config_with_format = ocr_config.clone();
-    ocr_config_with_format.output_format = Some(config.output_format.clone());
+    ocr_config_with_format.inherit_output_format(&config.output_format);
     // GH#1651: this embedded-image route never carried the caller's decode limits,
     // so every decode ran under `SecurityLimits::default()`. Conditional so a limit
     // set directly on `OcrConfig` is not replaced by `None`. ~keep
@@ -2636,6 +2765,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         }
         match backend.process_image(&img.data, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
+                crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
                 img.ocr_result = Some(Box::new(ocr_result));
             }
@@ -3077,12 +3207,14 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
                 "explicit layout-page selection requires the native PDF backend".to_string(),
             ));
         }
-        enforce_page_limit(content, config)?;
-        let page_count = native_page_count(content).ok_or_else(|| {
+        let content = PdfSource::Borrowed(content).into_copied();
+        let native_count = native_page_count(&content);
+        enforce_page_limit_with(&content, config, || native_count)?;
+        let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())
         })?;
         let mut document = self
-            .extract_core_native_with_layout_pages(content.into(), mime_type, config, None, Some(pages))
+            .extract_core_native_with_layout_pages(content, mime_type, config, None, Some(pages))
             .await?;
         for warning in pages.warnings(page_count) {
             crate::core::diagnostics::push_warning_deduped(&mut document.processing_warnings, warning);
@@ -3179,7 +3311,7 @@ impl PdfExtractor {
     #[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
     async fn extract_core_pdfium(
         &self,
-        content: &[u8],
+        content: &PdfSource<'_>,
         mime_type: &str,
         config: &ExtractionConfig,
         _path: Option<&std::path::Path>,
@@ -3224,6 +3356,7 @@ impl PdfExtractor {
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let config = scoped_region_config.as_ref();
 
+        let content = content.into_copied();
         enforce_page_limit(&content, config)?;
 
         #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -3238,12 +3371,9 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
-        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(&content, config, layout_pages).await;
+        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
-        let (blocking_content, borrowed_content) = match content {
-            PdfSource::Shared(bytes) => (bytes, None),
-            PdfSource::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
-        };
+        let (blocking_content, borrowed_content) = content.into_parts();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
         let blocking_config = Box::new(config.clone());
         #[cfg(feature = "layout-detection")]
@@ -3695,7 +3825,7 @@ impl PdfExtractor {
             pdf_page_coordinate_frames,
             extraction_method,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_text_pages,
+            &ocr_text_pages,
         );
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3736,14 +3866,24 @@ impl PdfExtractor {
         );
 
         #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
-        native_finalize::inject_vlm_region_results(
+        if native_finalize::inject_vlm_region_results(
             &mut doc,
             config,
             markdown_layout_images.as_deref(),
             markdown_layout_hints.as_deref(),
             markdown_layout_detections.as_deref(),
         )
-        .await;
+        .await
+        {
+            native_finalize::reconcile_region_answer_pages(
+                &mut doc,
+                extraction_method,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                &ocr_text_pages,
+                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+                &[],
+            );
+        }
 
         native_finalize::account_document_text(&doc, config)?;
 

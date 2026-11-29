@@ -1,5 +1,4 @@
 import ast
-import hashlib
 import itertools
 import os
 import re
@@ -1379,6 +1378,106 @@ def test_python_manylinux_arm64_requires_thin_lto_in_container() -> None:
             assert "ARM64 manylinux build requires CARGO_PROFILE_RELEASE_LTO=thin" in result.stderr
 
 
+ORT_TOOLS = ".ort-tools"
+ORT_ACTION = ".github/actions/setup-onnx-runtime"
+ORT_SCRIPTS = "scripts/ci/actions/setup-onnx-runtime"
+
+
+def assert_ort_tools_checkout(steps: list[dict], job: str) -> None:
+    checkouts = [index for index, step in enumerate(steps) if step.get("uses") == "actions/checkout@v7"]
+    tools = [index for index in checkouts if (steps[index].get("with") or {}).get("path") == ORT_TOOLS]
+    assert len(tools) == 1, (job, "one workflow-revision ONNX Runtime checkout before the setup")
+    step = steps[tools[0]]
+    assert "if" not in step, job
+    assert step["with"]["ref"] == "${{ github.workflow_sha }}", job
+    assert step["with"]["persist-credentials"] is False, job
+    assert step["with"]["sparse-checkout-cone-mode"] is False, job
+    assert step["with"]["sparse-checkout"].split() == [f"{ORT_ACTION}/", f"{ORT_SCRIPTS}/"], job
+    sources = [index for index in checkouts if "path" not in (steps[index].get("with") or {})]
+    assert sources and max(sources) < tools[0], (job, "a later source checkout would clean the tools away")
+
+
+def test_publish_runs_onnx_runtime_setup_from_the_workflow_revision() -> None:
+    # A retried older tag checks out source whose action, stager and pins can predate the
+    # runtime version this workflow selects. ~keep
+    text = WORKFLOW.read_text()
+    assert f"uses: ./{ORT_ACTION}" not in text
+    sites = {}
+    for name, job in yaml.safe_load(text)["jobs"].items():
+        steps = job.get("steps", [])
+        calls = [index for index, step in enumerate(steps) if ORT_ACTION in str(step.get("uses", ""))]
+        if not calls:
+            continue
+        for index in calls:
+            assert steps[index]["uses"] == f"./{ORT_TOOLS}/{ORT_ACTION}", (name, steps[index].get("name"))
+        assert_ort_tools_checkout(steps[: calls[0]], name)
+        sites[name] = len(calls)
+    assert sites == {
+        "python-wheels": 1,
+        "node-bindings": 1,
+        "php-extension": 2,
+        "cli-binaries": 2,
+        "go-ffi-libraries": 1,
+        "c-ffi-libraries": 1,
+        "java-natives": 1,
+        "csharp-natives": 1,
+        "elixir-natives": 1,
+        "dart-server-natives": 1,
+    }, sites
+
+
+def test_onnx_runtime_action_resolves_scripts_beside_itself() -> None:
+    root = WORKFLOW.parents[2]
+    action = yaml.safe_load((root / ORT_ACTION / "action.yml").read_text())
+    runs = {step["name"]: step for step in action["runs"]["steps"] if "run" in step}
+    beside = f"/../../../{ORT_SCRIPTS}/"
+    assert runs["Prepare ONNX Runtime (Linux)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}linux.sh" ')
+    assert runs["Prepare ONNX Runtime (macOS)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}macos.sh" ')
+    assert runs["Prepare ONNX Runtime (Windows)"]["run"].startswith(f'& "$env:GITHUB_ACTION_PATH{beside}windows.ps1" ')
+    assert (
+        f'"${{ORT_CHECKSUMS_FILE:-$GITHUB_ACTION_PATH{beside}checksums.sha256}}"'
+        in runs["Digest ONNX Runtime pins"]["run"]
+    )
+    assert len(runs) == 4, sorted(runs)
+    with tempfile.TemporaryDirectory() as directory:
+        tools = Path(directory) / "tools"
+        shutil.copytree(root / ORT_ACTION, tools / ORT_ACTION)
+        shutil.copytree(root / ORT_SCRIPTS, tools / ORT_SCRIPTS)
+        workspace = Path(directory) / "workspace"
+        (workspace / "runner").mkdir(parents=True)
+        script = runs["Prepare ONNX Runtime (Linux)"]["run"]
+        for key, value in {"ort-version": "1.32.0", "dest-dir": "out", "arch-id": "riscv64"}.items():
+            script = script.replace("${{ inputs." + key + " }}", value)
+        script = re.sub(r"\$\{\{ inputs\.[a-z-]+ \}\}", "", script)
+        env = {
+            **os.environ,
+            "GITHUB_ACTION_PATH": str(tools / ORT_ACTION),
+            "GITHUB_WORKSPACE": str(workspace),
+            "GITHUB_ENV": str(workspace / "env"),
+            "RUNNER_TEMP": str(workspace / "runner"),
+        }
+        result = run(["bash", "-c", script], workspace, env)
+        assert result.returncode == 1, (result.returncode, result.stderr)
+        assert "Unsupported Linux arch-id: riscv64" in result.stderr, result.stderr
+
+
+def test_publish_docker_builds_each_dockerfile_with_its_own_onnx_runtime_pin() -> None:
+    text = DOCKER_WORKFLOW.read_text()
+    code = re.sub(r"(?m)^\s*#.*$", "", text)
+    assert "ONNXRUNTIME_VERSION" not in code and not re.search(r"(?m)^ +ORT_VERSION:", code)
+    root = WORKFLOW.parents[2]
+    action = (root / ORT_ACTION / "action.yml").read_text()
+    [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
+    dockerfiles = sorted(set(re.findall(r"dockerfile: (docker/Dockerfile[.\w-]+)", text)))
+    pinned = {
+        name: re.findall(r"(?m)^ARG ONNXRUNTIME_VERSION=(\S+)$", (root / name).read_text()) for name in dockerfiles
+    }
+    assert {name: pins for name, pins in pinned.items() if pins} == {
+        "docker/Dockerfile.core": [default],
+        "docker/Dockerfile.full": [default],
+    }, pinned
+
+
 def test_python_manylinux_verifies_onnx_runtime_before_extraction() -> None:
     with tempfile.TemporaryDirectory() as directory:
         _check_python_manylinux_onnx_runtime_verification(Path(directory))
@@ -1386,18 +1485,19 @@ def test_python_manylinux_verifies_onnx_runtime_before_extraction() -> None:
 
 def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
     repo_root = WORKFLOW.parents[2]
-    integrity_path = Path("scripts/ci/actions/setup-onnx-runtime")
+    source_path = Path("scripts/ci/actions/setup-onnx-runtime")
+    # A retried older tag lacks the stager, so publish loads it from the workflow revision. ~keep
+    release_tools_path = Path(".ort-tools") / source_path
     project = tmp_path / "staged project"
-    integrity = project / integrity_path
-    integrity.mkdir(parents=True)
-    shutil.copyfile(repo_root / integrity_path / "verify-archive.sh", integrity / "verify-archive.sh")
-    assert (repo_root / integrity_path / "nuget-fallback.sh").is_file()
-    (integrity / "nuget-fallback.sh").write_text(
-        '#!/usr/bin/env bash\nprintf "nuget %s\\n" "$*"\nprintf "runner_temp %s\\n" "${RUNNER_TEMP##*/}"\n'
-        'exit "${TEST_NUGET_STATUS:-0}"\n'
-    )
-    pinned_manifest = (repo_root / integrity_path / "checksums.sha256").read_text()
-    fixture_manifest = integrity / "checksums.sha256"
+    assert (repo_root / source_path / "stage-runtime.sh").is_file()
+    for integrity_path in (source_path, release_tools_path):
+        (project / integrity_path).mkdir(parents=True)
+        (project / integrity_path / "stage-runtime.sh").write_text(
+            '#!/usr/bin/env bash\nprintf "stage %s\\n" "$*"\nprintf "runner_temp %s\\n" "${RUNNER_TEMP##*/}"\n'
+            'exit "${TEST_STAGE_STATUS:-0}"\n'
+        )
+    action = (repo_root / ".github/actions/setup-onnx-runtime/action.yml").read_text()
+    [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
     stub = r"""
         uname() { printf '%s\n' "$TEST_ARCH"; }
         mktemp() {
@@ -1405,91 +1505,39 @@ def _check_python_manylinux_onnx_runtime_verification(tmp_path: Path) -> None:
           command mkdir "$TMPDIR/ort-download"
           printf '%s\n' "$TMPDIR/ort-download"
         }
-        mkdir() { [[ "$*" == '-p /opt/msort' ]]; }
-        curl() {
-          if [[ "$*" == '--retry-all-errors --version' ]]; then
-            return "${TEST_CURL_PROBE_STATUS:-0}"
-          fi
-          expected='--proto =https --proto-redir =https --retry 5 --retry-delay 5'
-          if [[ "${TEST_CURL_PROBE_STATUS:-0}" == 0 ]]; then
-            expected+=' --retry-all-errors'
-          fi
-          [[ "${*:1:$#-3}" == "$expected -fsSL" ]]
-          [[ "${@: -3:1}" == -o ]]
-          printf 'curl %s\n' "${@: -1}"
-          printf '%s' "$TEST_PAYLOAD" > "${@: -2:1}"
-          return "${TEST_CURL_STATUS:-0}"
-        }
-        tar() {
-          [[ "$*" == "-xzf $ort_archive -C /opt/msort --strip-components=1" ]]
-          printf 'tar %s\n' "${ort_archive##*/}"
-        }
+        curl() { echo "unexpected curl $*" >&2; return 99; }
+        tar() { echo "unexpected tar $*" >&2; return 99; }
     """
     original_entries = set(tmp_path.iterdir())
-    for filename, job_name in (("publish.yaml", "python-wheels"), ("ci-python-wheel-smoke.yaml", "python-wheel-smoke")):
+    for filename, job_name, integrity_path in (
+        ("publish.yaml", "python-wheels", release_tools_path),
+        ("ci-python-wheel-smoke.yaml", "python-wheel-smoke", source_path),
+    ):
+        integrity = project / integrity_path
         workflow = workflow_job(WORKFLOW.with_name(filename), job_name)
-        [step] = [step for step in workflow["steps"] if step.get("uses") == "xberg-io/actions/build-python-wheels@v1"]
+        steps = workflow["steps"]
+        [step] = [step for step in steps if step.get("uses") == "xberg-io/actions/build-python-wheels@v1"]
+        if integrity_path == release_tools_path:
+            assert_ort_tools_checkout(steps[: steps.index(step)], job_name)
         hook = step["with"]["cibw-before-build-linux"]
         assert hook.startswith("set -euo pipefail\n"), filename
         prefix, boundary, stage = hook.partition("\nort_version=")
         assert boundary and "curl " not in prefix and "tar " not in prefix, filename
-        assert stage.count("nuget-fallback.sh") == 1, filename
+        assert stage.count("stage-runtime.sh") == 1 and "curl " not in stage and "tar " not in stage, filename
+        assert stage.startswith(f"{default}\n"), (filename, "inline ONNX Runtime must match the action default")
         assert f'ort_integrity="{{project}}/{integrity_path}"' in stage, filename
         script = textwrap.dedent(stub) + boundary + stage.replace("{project}", str(project))
-        for uname, asset_arch in (("x86_64", "x64"), ("aarch64", "aarch64")):
-            archive = f"onnxruntime-linux-{asset_arch}-1.24.2.tgz"
-            assert len(re.findall(rf"(?m)^[a-f0-9]{{64}}\s+{re.escape(archive)}$", pinned_manifest)) == 1
-            url = f"https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/{archive}"
-            payload = f"fixture for {archive}"
-            digest = hashlib.sha256(payload.encode()).hexdigest()
-            env = {**os.environ, "TEST_ARCH": uname, "TEST_PAYLOAD": payload, "TMPDIR": str(tmp_path)}
+        for uname, rid in (("x86_64", "linux-x64"), ("aarch64", "linux-arm64")):
+            env = {**os.environ, "TEST_ARCH": uname, "TMPDIR": str(tmp_path)}
+            expected = [f"stage {default} {rid} /opt/msort {integrity}/checksums.sha256", "runner_temp ort-download"]
 
-            fixture_manifest.write_text("")
-            unpinned = run(["bash", "-euo", "pipefail", "-c", script], tmp_path, env)
-            assert unpinned.returncode == 1 and unpinned.stdout == "", (filename, uname, unpinned)
-            assert f"Expected exactly one pinned SHA-256 for {archive}" in unpinned.stderr
+            staged = run(["bash", "-euo", "pipefail", "-c", script], tmp_path, env)
+            assert staged.returncode == 0, (filename, uname, staged.stderr)
+            assert staged.stdout.splitlines() == expected, (filename, uname, staged)
             assert set(tmp_path.iterdir()) == original_entries, (filename, uname)
 
-            fixture_manifest.write_text(f"{digest}  {archive}\n")
-            for curl_probe_status in ("0", "2"):
-                verified = run(
-                    ["bash", "-euo", "pipefail", "-c", script],
-                    tmp_path,
-                    {**env, "TEST_CURL_PROBE_STATUS": curl_probe_status},
-                )
-                assert verified.returncode == 0, (filename, uname, curl_probe_status, verified.stderr)
-                assert verified.stdout.splitlines() == [f"curl {url}", f"{archive}: SHA-256 verified", f"tar {archive}"]
-                assert set(tmp_path.iterdir()) == original_entries, (filename, uname, curl_probe_status)
-
-            tampered = run(["bash", "-euo", "pipefail", "-c", script], tmp_path, {**env, "TEST_PAYLOAD": "tampered"})
-            assert tampered.returncode == 1 and tampered.stdout.splitlines() == [f"curl {url}"], (
-                filename,
-                uname,
-                tampered,
-            )
-            assert f"SHA-256 mismatch for {archive}" in tampered.stderr
-            assert set(tmp_path.iterdir()) == original_entries, (filename, uname)
-
-            rid = "linux-arm64" if asset_arch == "aarch64" else "linux-x64"
-            nuget = f"nuget 1.24.2 {rid} /opt/msort {integrity}/checksums.sha256"
-            for curl_status in ("18", "22"):
-                fell_back = run(
-                    ["bash", "-euo", "pipefail", "-c", script], tmp_path, {**env, "TEST_CURL_STATUS": curl_status}
-                )
-                assert fell_back.returncode == 0, (filename, uname, curl_status, fell_back.stderr)
-                assert fell_back.stdout.splitlines() == [f"curl {url}", nuget, "runner_temp ort-download"], (
-                    filename,
-                    uname,
-                    fell_back,
-                )
-                assert set(tmp_path.iterdir()) == original_entries, (filename, uname)
-
-            rejected = run(
-                ["bash", "-euo", "pipefail", "-c", script],
-                tmp_path,
-                {**env, "TEST_CURL_STATUS": "22", "TEST_NUGET_STATUS": "7"},
-            )
-            assert rejected.returncode == 7 and rejected.stdout.splitlines()[:2] == [f"curl {url}", nuget], rejected
+            rejected = run(["bash", "-euo", "pipefail", "-c", script], tmp_path, {**env, "TEST_STAGE_STATUS": "7"})
+            assert rejected.returncode == 7 and rejected.stdout.splitlines() == expected, (filename, uname, rejected)
             assert set(tmp_path.iterdir()) == original_entries, (filename, uname)
 
 
@@ -1795,7 +1843,8 @@ def test_macos_onnx_action_forwards_rpath_option_only_to_macos() -> None:
     )
     assert len(macos) == 1, "one actual macOS action run step must be examined"
     arguments = re.findall(r'"(\$\{\{ inputs\.[a-z-]+ \}\})"', macos[0])
-    assert macos[0].startswith("scripts/ci/actions/setup-onnx-runtime/macos.sh ")
+    script = '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/macos.sh"'
+    assert macos[0].startswith(f"'{script} ")
     expected_arguments = [
         "${{ inputs.ort-version }}",
         "${{ inputs.dest-dir }}",
@@ -1804,12 +1853,7 @@ def test_macos_onnx_action_forwards_rpath_option_only_to_macos() -> None:
         "${{ inputs.add-macos-rpath }}",
     ]
     assert arguments == expected_arguments
-    assert macos[0] == " ".join(
-        [
-            "scripts/ci/actions/setup-onnx-runtime/macos.sh",
-            *(f'"{argument}"' for argument in expected_arguments),
-        ]
-    )
+    assert macos[0] == "'" + " ".join([script, *(f'"{argument}"' for argument in expected_arguments)]) + "'"
     assert len(re.findall(r"(?m)^      run: .*inputs\.add-macos-rpath", action)) == 1
 
 
@@ -1817,7 +1861,7 @@ def test_csharp_native_build_leaves_rpath_to_generated_ffi_package() -> None:
     csharp = job_block(WORKFLOW.read_text(), "csharp-natives")
     setup = re.findall(
         r"(?m)^      - name: Setup ONNX Runtime\n"
-        r"        uses: \./\.github/actions/setup-onnx-runtime\n"
+        r"        uses: \./\.ort-tools/\.github/actions/setup-onnx-runtime\n"
         r"        with:\n((?:^          [^\n]*\n)+)",
         csharp,
     )
@@ -1825,8 +1869,8 @@ def test_csharp_native_build_leaves_rpath_to_generated_ffi_package() -> None:
     assert re.findall(r'(?m)^          add-macos-rpath: "false"$', setup[0]) == [
         '          add-macos-rpath: "false"',
     ]
-    assert re.findall(r'(?m)^          ort-version: "1\.24\.2"$', setup[0]) == [
-        '          ort-version: "1.24.2"',
+    assert re.findall(r'(?m)^          ort-version: "1\.32\.0"$', setup[0]) == [
+        '          ort-version: "1.32.0"',
     ]
 
 
@@ -1968,7 +2012,7 @@ def test_standalone_sceptre_ort_ci_checks_its_independent_feature_closure() -> N
     version = re.findall(r"(?m)^  ort-version:\n((?:^    [^\n]*\n)+)", action)
     assert len(version) == 1, "one actual runtime version input must exist"
     assert re.findall(r"(?m)^    required: ([^\n]+)$", version[0]) == ["false"]
-    assert re.findall(r'(?m)^    default: "([^"\n]+)"$', version[0]) == ["1.24.2"], (
+    assert re.findall(r'(?m)^    default: "([^"\n]+)"$', version[0]) == ["1.32.0"], (
         "standalone Sceptre ORT must use the supported shared runtime version"
     )
     assert re.findall(r"(?m)^          dest-dir: ([^\n]+)$", setup[0]) == ["crates/xberg-ffi"]
@@ -2214,7 +2258,7 @@ def test_unix_cli_loads_a_shipped_onnx_runtime_instead_of_linking_it() -> None:
     steps = block["steps"]
     names = [step.get("name") for step in steps]
     [setup] = [step for step in steps if step.get("name") == "Setup ONNX Runtime (ort-dynamic CLI)"]
-    assert setup["uses"] == "./.github/actions/setup-onnx-runtime"
+    assert setup["uses"] == "./.ort-tools/.github/actions/setup-onnx-runtime"
     assert setup["if"] == "runner.os != 'Windows'"
     assert setup["with"]["verify-linux-archive"] == "true", "the shipped runtime must be digest-verified on Linux"
     build = next(

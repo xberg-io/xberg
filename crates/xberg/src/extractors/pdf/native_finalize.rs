@@ -461,6 +461,8 @@ pub(super) async fn recognize_native_formulas(
     }
 }
 
+/// Returns whether region answers were injected, so the caller reconciles the prebuilt pages
+/// ([`reconcile_region_answer_pages`]).
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(super) async fn inject_vlm_region_results(
     doc: &mut InternalDocument,
@@ -468,7 +470,7 @@ pub(super) async fn inject_vlm_region_results(
     markdown_layout_images: Option<&[image::RgbImage]>,
     markdown_layout_hints: Option<&[Vec<crate::pdf::structure::types::LayoutHint>]>,
     markdown_layout_detections: Option<&[crate::layout::DetectionResult]>,
-) {
+) -> bool {
     if let Some(vlm_cfg) = region_vlm::region_vlm_config(config)
         && let (Some(layout_images), Some(hints), Some(detections)) = (
             markdown_layout_images,
@@ -483,8 +485,52 @@ pub(super) async fn inject_vlm_region_results(
                 count = region_results.len(),
                 "injecting VLM region results into document"
             );
-            region_vlm::inject_region_results(doc, region_results);
+            region_vlm::inject_region_results(doc, region_results, config.security_limits.as_ref());
+            return true;
         }
+    }
+    false
+}
+
+/// Brings prebuilt `pages[n].tables` back in line with `doc.tables` after region answers replaced native
+/// tables: [`attach_prebuilt_pages`] reconciled them before the answers were injected.
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+pub(super) fn reconcile_region_answer_pages(
+    doc: &mut InternalDocument,
+    extraction_method: ExtractionMethod,
+    ocr_text_pages: &[u32],
+) {
+    if let Some(pages) = doc.prebuilt_pages.as_mut() {
+        reconcile_prebuilt_page_tables(pages, &doc.tables, extraction_method, ocr_text_pages);
+    }
+}
+
+/// Reconciles the tables of the native pages with `tables`: every page of a Native extraction, and the pages of a
+/// Mixed one that OCR did not read (`ocr_text_pages`), whose tables keep their own source.
+fn reconcile_prebuilt_page_tables(
+    pages: &mut [PageContent],
+    tables: &[crate::types::Table],
+    extraction_method: ExtractionMethod,
+    ocr_text_pages: &[u32],
+) {
+    match extraction_method {
+        ExtractionMethod::Native => reconcile_native_page_tables(pages, tables),
+        ExtractionMethod::Mixed => {
+            let ocr_owned: Vec<(usize, Vec<std::sync::Arc<crate::types::Table>>)> = pages
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, page)| ocr_text_pages.contains(&page.page_number))
+                .map(|(index, page)| (index, std::mem::take(&mut page.tables)))
+                .collect();
+            let native_tables = tables
+                .iter()
+                .filter(|table| !ocr_text_pages.contains(&table.page_number));
+            reconcile_native_page_tables(pages, native_tables);
+            for (index, owned) in ocr_owned {
+                pages[index].tables = owned;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -520,7 +566,7 @@ pub(super) fn attach_prebuilt_pages(
     mut final_pages: Option<Vec<PageContent>>,
     pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: Vec<u32>,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: &[u32],
 ) {
     if let Some(ref mut pages) = final_pages {
         assign_hierarchy_to_pages(pages, doc);
@@ -531,11 +577,11 @@ pub(super) fn attach_prebuilt_pages(
     }
 
     // Native snapshots were captured before canonical filtering, ordering and IDs.
-    // Reconcile only tables here; OCR and custom extractor page ownership is separate.
-    if extraction_method == ExtractionMethod::Native
-        && let Some(ref mut pages) = final_pages
-    {
-        reconcile_native_page_tables(pages, &doc.tables);
+    // Reconcile only tables here, and only of native pages; OCR and custom extractor page ownership is separate.
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let ocr_text_pages: &[u32] = &[];
+    if let Some(ref mut pages) = final_pages {
+        reconcile_prebuilt_page_tables(pages, &doc.tables, extraction_method, ocr_text_pages);
     }
     // Last: the stages above recompute the flag from each page's text, and the OCR document
     // carries the unread pages in its own failure list.
@@ -543,7 +589,7 @@ pub(super) fn attach_prebuilt_pages(
     clear_blank_flag_of_unread_pages(&mut final_pages, &mut doc.metadata.pages, &doc.ocr_page_failures);
     doc.prebuilt_pages = final_pages;
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    attach_ocr_text_page_marks(doc, ocr_text_pages);
+    attach_ocr_text_page_marks(doc, ocr_text_pages.to_vec());
 }
 
 fn drain_render_warnings(doc: &mut InternalDocument) {
@@ -636,5 +682,78 @@ fn sync_page_structure_blank_flags(
                 info.is_blank = content_page.is_blank;
             }
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn table(page_number: u32, id: &str) -> crate::types::Table {
+        crate::types::Table {
+            cells: vec![vec![id.to_string()]],
+            page_number,
+            ..Default::default()
+        }
+    }
+
+    fn page(page_number: u32, tables: Vec<crate::types::Table>) -> PageContent {
+        PageContent {
+            page_number,
+            content: String::new(),
+            tables: tables.into_iter().map(Arc::new).collect(),
+            image_indices: Vec::new(),
+            image_preprocessing: None,
+            hierarchy: None,
+            is_blank: None,
+            layout_regions: None,
+            speaker_notes: None,
+            section_name: None,
+            sheet_name: None,
+            ocr_confidence: None,
+            native_content: None,
+            geometry: None,
+            viewports: None,
+        }
+    }
+
+    fn listed(pages: &[PageContent]) -> Vec<Vec<String>> {
+        pages
+            .iter()
+            .map(|page| page.tables.iter().map(|table| table.cells[0][0].clone()).collect())
+            .collect()
+    }
+
+    /// Page 1 is native and lists a table canonical filtering dropped; page 2 was read by OCR.
+    fn mixed_pages() -> Vec<PageContent> {
+        vec![
+            page(1, vec![table(1, "native"), table(1, "filtered")]),
+            page(2, vec![table(2, "ocr")]),
+        ]
+    }
+
+    #[test]
+    fn should_reconcile_only_the_native_pages_tables_of_a_mixed_extraction() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.tables = vec![table(1, "native"), table(2, "ocr-canonical")];
+
+        attach_prebuilt_pages(&mut doc, Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
+
+        let pages = doc.prebuilt_pages.as_deref().expect("pages");
+        assert_eq!(listed(pages), [vec!["native".to_string()], vec!["ocr".to_string()]]);
+    }
+
+    #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+    #[test]
+    fn should_list_a_region_answers_table_on_a_native_page_of_a_mixed_extraction() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.prebuilt_pages = Some(mixed_pages());
+        doc.tables = vec![table(1, "answer"), table(2, "ocr-canonical")];
+
+        reconcile_region_answer_pages(&mut doc, ExtractionMethod::Mixed, &[2]);
+
+        let pages = doc.prebuilt_pages.as_deref().expect("pages");
+        assert_eq!(listed(pages), [vec!["answer".to_string()], vec!["ocr".to_string()]]);
     }
 }

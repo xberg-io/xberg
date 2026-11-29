@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 const LIMIT_SECS: u64 = 1;
 const FAILSAFE: Duration = Duration::from_secs(4);
+const HANG_GUARD: Duration = Duration::from_secs(30);
+// Above HANG_GUARD, so a late return that completes still fails on the child's own assertion. ~keep
+const CHILD_GUARD: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const WAIT: &str = "entry-deadline-wait";
 const SKIPPED: &str = "entry-deadline-skipped";
@@ -99,9 +102,13 @@ async fn assert_entry_point_deadline(file: bool) {
     };
     let elapsed = started.elapsed();
 
+    // `observed_deadline` proves the processor left on the deadline and not on FAILSAFE. It does not
+    // bound finalization, so HANG_GUARD catches an entry point that stalls after the deadline; it is
+    // far above any loaded-machine runtime and measures no speed.
+    assert!(elapsed >= Duration::from_secs(LIMIT_SECS), "{elapsed:?}");
     assert!(
-        elapsed >= Duration::from_secs(LIMIT_SECS) && elapsed < FAILSAFE,
-        "{elapsed:?}"
+        elapsed < HANG_GUARD,
+        "entry point returned {elapsed:?} after a {LIMIT_SECS}s limit"
     );
     assert!(
         observed_deadline.load(Ordering::Relaxed),
@@ -140,17 +147,35 @@ fn run_isolated_deadline_case(name: &str, file: bool) {
         return;
     }
 
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    // A child whose entry point blocks its runtime thread never reaches HANG_GUARD, so the parent
+    // bounds the wait itself. Output goes to files so a full pipe cannot stall the child. ~keep
+    let logs = tempfile::tempdir().unwrap();
+    let (stdout_path, stderr_path) = (logs.path().join("stdout"), logs.path().join("stderr"));
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", &qualified, "--nocapture"])
         .env(CHILD, &qualified)
         .env("RUST_MIN_STACK", "16777216")
-        .output()
+        .stdout(std::fs::File::create(&stdout_path).unwrap())
+        .stderr(std::fs::File::create(&stderr_path).unwrap())
+        .spawn()
         .expect("run isolated deadline test");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll isolated deadline test") {
+            break status;
+        }
+        if started.elapsed() >= CHILD_GUARD {
+            child.kill().expect("kill hung deadline test");
+            child.wait().expect("reap hung deadline test");
+            panic!("child test {qualified} did not exit within {CHILD_GUARD:?}");
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    let stdout = std::fs::read_to_string(&stdout_path).unwrap();
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap();
     let expected = format!("test {qualified} ... ok");
     assert!(
-        output.status.success()
+        status.success()
             && stdout.lines().any(|line| line == "running 1 test")
             && stdout.lines().any(|line| line == expected),
         "expected exactly one successful child test ({qualified}): {stdout}\n{stderr}"

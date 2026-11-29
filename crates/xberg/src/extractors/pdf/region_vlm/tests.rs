@@ -166,7 +166,7 @@ fn should_splice_vlm_result_at_its_bbox_anchor_not_at_document_end() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(document.elements.len(), 4);
     assert_eq!(document.elements[0].text, "existing");
@@ -192,7 +192,7 @@ fn should_append_vlm_result_after_page_when_no_element_bbox_is_below_it() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(document.elements.len(), 3);
     assert_eq!(document.elements[2].text, "VLM CAPTION");
@@ -227,7 +227,7 @@ fn should_break_before_vlm_result_on_trailing_page_with_no_elements() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(
         page_shape(&document),
@@ -263,7 +263,7 @@ fn should_give_vlm_result_on_page_with_no_elements_breaks_on_both_sides() {
         },
     ];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(
         page_shape(&document),
@@ -317,7 +317,7 @@ fn should_place_vlm_result_on_leading_empty_page_before_next_page_list() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(
         page_shape(&document),
@@ -353,7 +353,7 @@ fn should_place_vlm_result_on_empty_page_before_next_page_list() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(
         page_shape(&document),
@@ -387,7 +387,7 @@ fn should_break_before_vlm_result_after_last_page_closing_list() {
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     assert_eq!(
         page_shape(&document),
@@ -433,7 +433,7 @@ fn should_shift_relationship_indices_when_splicing_before_referenced_elements() 
         hint: hint_with_top(600.0),
     }];
 
-    inject_region_results(&mut document, results);
+    inject_region_results(&mut document, results, None);
 
     // The new element was inserted at index 1, so indices >= 1 shift by one.
     assert_eq!(document.elements[1].text, "VLM TABLE");

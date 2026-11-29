@@ -206,10 +206,18 @@ impl IccProfile {
     /// transforms, so this is sufficient.
     pub fn content_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
+        #[cfg(test)]
+        CONTENT_HASHES.with(|count| count.set(count.get() + 1));
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.bytes.hash(&mut h);
         h.finish()
     }
+}
+
+// Profile hashes on this thread, so a test can bound how often a hot loop hashes a profile. ~keep
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CONTENT_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A compiled source-profile → sRGB transform for a given intent.

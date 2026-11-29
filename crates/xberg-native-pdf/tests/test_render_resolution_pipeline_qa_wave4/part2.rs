@@ -387,11 +387,12 @@ fn qa_adversarial_dangling_color_space_ref_no_panic() {
     assert_eq!(on.len(), 100 * 100 * 4, "renderer must produce a full pixmap");
 }
 
-/// Hard wall-clock budget on the 1000-shading run. A pipeline render of
-/// 1000 DeviceRGB shadings must complete inside the budget on the CI
-/// baseline — guards against an O(N) clone spiral in the helper.
+/// 1000 DeviceRGB axial shadings without /Extend paint the 2-unit
+/// stripes their `cm` places and leave the page right of the last one
+/// white. The "O(N) clone spiral in the helper" guard is counted in the
+/// unit test `rendering::pipeline_work_tests::shadings_resolve_at_most_their_sampled_stops`.
 #[test]
-fn qa_shading_perf_thousand_invocations_within_five_seconds() {
+fn qa_shading_thousand_invocations_paint_their_stripes() {
     let mut content = String::new();
     let mut painted = 0;
     for row in 0..32 {
@@ -418,12 +419,14 @@ fn qa_shading_perf_thousand_invocations_within_five_seconds() {
         &[],
     );
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
-    let t = Instant::now();
-    let _ = render_with_pipeline(&doc, true);
-    let dt = t.elapsed();
+    let on = render_with_pipeline(&doc, true);
     assert!(
-        dt.as_secs_f64() < 60.0,
-        "1000-shading pipeline render must complete within 60s, took {:.3}s",
-        dt.as_secs_f64()
+        count_ink_pixels(&on, 0, 0, 2, 100) > 0,
+        "the first column's shadings must paint"
+    );
+    assert_eq!(
+        count_ink_pixels(&on, 96, 0, 100, 100),
+        0,
+        "nothing paints right of the last stripe (x 93-95)"
     );
 }

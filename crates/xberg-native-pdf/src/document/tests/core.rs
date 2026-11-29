@@ -539,6 +539,42 @@ fn test_bounded_entry_cache_fifo_eviction_without_get() {
 }
 
 #[test]
+fn test_bounded_entry_cache_byte_budget_evicts_least_recently_used_first() {
+    let mut c = BoundedEntryCache::with_byte_budget(8, 10, |value: &Vec<u8>| value.len());
+    c.insert(1u32, vec![0; 4]);
+    c.insert(2, vec![0; 4]);
+    assert!(c.get(&1).is_some());
+    // 4 + 4 + 4 bytes exceed the 10-byte budget, so the least recently used key 2 goes. ~keep
+    c.insert(3, vec![0; 4]);
+    assert!(c.get(&2).is_none(), "the least recently used entry must be evicted");
+    assert!(c.get(&1).is_some());
+    assert!(c.get(&3).is_some());
+    assert_eq!(c.len(), 2);
+}
+
+#[test]
+fn test_bounded_entry_cache_byte_budget_skips_an_entry_heavier_than_the_budget() {
+    let mut c = BoundedEntryCache::with_byte_budget(8, 10, |value: &Vec<u8>| value.len());
+    c.insert(1u32, vec![0; 4]);
+    c.insert(2, vec![0; 11]);
+    assert!(c.get(&2).is_none(), "an entry over the whole budget must not be stored");
+    assert!(c.get(&1).is_some(), "an unstorable entry must not evict anything");
+}
+
+#[test]
+fn test_bounded_entry_cache_byte_budget_reinsert_recharges_the_new_weight() {
+    let mut c = BoundedEntryCache::with_byte_budget(8, 10, |value: &Vec<u8>| value.len());
+    c.insert(1u32, vec![0; 8]);
+    c.insert(1, vec![0; 2]);
+    c.insert(2, vec![0; 8]);
+    assert_eq!(c.get(&1).map(Vec::len), Some(2), "the replaced weight must be released");
+    assert!(c.get(&2).is_some());
+    c.clear();
+    c.insert(3, vec![0; 10]);
+    assert!(c.get(&3).is_some(), "clear must release every charged byte");
+}
+
+#[test]
 fn test_bounded_object_cache_oversized_rejection() {
     let mut c = BoundedObjectCache::new(100);
     let big = Object::String(vec![0u8; 200]);

@@ -642,6 +642,7 @@ async fn run_pipeline_impl(
 
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
+    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()
@@ -1081,6 +1082,7 @@ async fn run_pipeline_impl(
 pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
+    crate::rendering::table_math::follow_markdown_escaping(&mut doc);
     doc.include_watermarks = config
         .content_filter
         .as_ref()

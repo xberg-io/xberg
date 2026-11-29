@@ -10,7 +10,16 @@ const NATIVE_TEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 const SOURCE_SHA: &str = "744596302924ecc3349541572c0f51c479907866bddead64620cb94bfa8ca08c";
 const PROSE: &str = "Key = 2b 7e 15 16 28 ae d2 a6 ab f7 15 88 09 cf 4f 3c for Nk = 4, which results in";
 const ROW: &str = "w0 = 2b7e1516 w1 = 28aed2a6 w2 = abf71588 w3 = 09cf4f3c";
-const MARKDOWN_ROW: &str = "w~0~ = 2b7e1516 w~1~ = 28aed2a6 w~2~ = abf71588 w~3~ = 09cf4f3c";
+const MARKDOWN_ROW: &str =
+    "w<sub>0</sub> = 2b7e1516 w<sub>1</sub> = 28aed2a6 w<sub>2</sub> = abf71588 w<sub>3</sub> = 09cf4f3c";
+
+/// The flattened key-expansion table header after the row: every label reads as words,
+/// `(dec)`, `RotWord()`, `SubWord()` and `with Rcon` included, and its leading
+/// `w[i] = i` is inline math.
+const HEADER_ROW: &str = concat!(
+    "$w[i] = i$ (dec) temp After ROTWORD() After SUBWORD() ",
+    "Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]"
+);
 
 fn extract_source(page: u8, sha: &str) -> ExtractedDocument {
     let path = helpers::get_test_file_path(&format!("pdf/regression_pages/nist-fips-197-upd1-p{page}.pdf"));
@@ -102,8 +111,7 @@ fn source_display_assignments_are_a_separate_paragraph_with_four_scripts() {
     assert!(matches!(&nodes[index - 1].content, NodeContent::Paragraph { text } if text == PROSE));
     assert!(matches!(&nodes[index - 2].content, NodeContent::Heading { text, .. }
         if text == "This section contains the key expansion of the following key:"));
-    assert!(matches!(&nodes[index + 1].content, NodeContent::Paragraph { text }
-        if text == "w[i] = i After After After XOR temp Rcon[i/Nk] w[i−Nk] temp⊕"));
+    assert!(matches!(&nodes[index + 1].content, NodeContent::Paragraph { text } if text == HEADER_ROW));
     let bbox = node.bbox.expect("display row geometry");
     assert!(bbox.y0 < 519.062 && bbox.y1 > 519.062 && bbox.y1 < 545.435);
     assert_eq!(result.content.lines().filter(|line| *line == MARKDOWN_ROW).count(), 1);
@@ -144,8 +152,9 @@ fn adjacent_indexed_display_rows_preserve_their_separate_source_baselines() {
             digits
         );
     }
-    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text }
-        if text == "w[i] = i After After After XOR temp Rcon[i/Nk] w[i−Nk] temp⊕"));
+    // ~keep The header row reads as one paragraph in page order, like page 37's (#3524), and the
+    // small caps drawn with `TJ` letter spacing read as on page 37 (#3550).
+    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text } if text == HEADER_ROW));
     assert!(result.tables.iter().any(|table| table.cells.len() == 17
         && table.cells.iter().all(|row| row.len() == 8)
         && table.cells[0][1] == "11f915bc"

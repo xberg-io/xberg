@@ -290,7 +290,15 @@ fn has_gutter(blocks: &[(f32, f32)], body: f32) -> bool {
     blocks.windows(2).any(|pair| is_gutter(pair[0], pair[1], body))
 }
 
+// Spans this thread sorted by advance-axis start, so a test can bound the band search without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static SPANS_SORTED_BY_START: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn by_start(placed: &[Placed]) -> Vec<Placed> {
+    #[cfg(test)]
+    SPANS_SORTED_BY_START.set(SPANS_SORTED_BY_START.get() + placed.len());
     let mut sorted = placed.to_vec();
     sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
     sorted

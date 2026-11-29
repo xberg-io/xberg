@@ -685,11 +685,15 @@ fn remove_marked_word(read: &mut ExtractedDocument, words: &MarkedWords) {
     elements.remove(index);
 }
 
+// The extraction tests here and in the review tests read the global "tesseract" and "paddleocr"
+// backends, which `#[serial]` tests clear and replace with recording stand-ins, so they are
+// `#[serial]` too. ~keep
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 const SPARSE_GLYPH_TEST_STACK_BYTES: usize = 32 * 1024 * 1024;
 
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 #[test]
+#[serial_test::serial]
 fn page_quality_rejection_retries_sparse_glyphs_with_normal_raster_and_preprocessing() {
     super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_sparse_glyph_attempts(QUALITY_CASE)
@@ -698,6 +702,7 @@ fn page_quality_rejection_retries_sparse_glyphs_with_normal_raster_and_preproces
 
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 #[test]
+#[serial_test::serial]
 fn missing_marked_word_retries_sparse_glyphs_with_normal_raster_and_preprocessing() {
     super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_sparse_glyph_attempts(MISSING_WORD_CASE)
@@ -706,6 +711,7 @@ fn missing_marked_word_retries_sparse_glyphs_with_normal_raster_and_preprocessin
 
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 #[test]
+#[serial_test::serial]
 fn active_pdf_margin_uses_one_normal_density_read() {
     super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_sparse_glyph_attempts(MARGIN_CASE)
@@ -714,6 +720,7 @@ fn active_pdf_margin_uses_one_normal_density_read() {
 
 #[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
 #[test]
+#[serial_test::serial]
 fn implicit_pipeline_retries_missing_marked_words_at_normal_density() {
     super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
         assert_sparse_glyph_attempts(IMPLICIT_MISSING_WORD_CASE)
@@ -722,6 +729,7 @@ fn implicit_pipeline_retries_missing_marked_words_at_normal_density() {
 
 #[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
 #[test]
+#[serial_test::serial]
 fn implicit_pipeline_preserves_normal_render_on_rotated_or_failed_trials() {
     for case in [IMPLICIT_ROTATED_CASE, IMPLICIT_PANIC_CASE, IMPLICIT_OVERRIDE_CASE] {
         super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, move || {

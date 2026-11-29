@@ -10,6 +10,6 @@
 	"ground_truth": {
 		"text_file": "../../../test_documents/ground_truth/fb2/titles.txt",
 		"markdown_file": "../../../test_documents/ground_truth/fb2/titles.md",
-		"source": "pandoc"
+		"source": "fb2_xml"
 	}
 }

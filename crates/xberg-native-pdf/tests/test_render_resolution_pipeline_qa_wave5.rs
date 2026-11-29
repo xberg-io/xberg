@@ -704,20 +704,18 @@ fn qa_wave5_pipeline_resolve_components_shading_type4_separation() {
 }
 
 // ===========================================================================
-// PROBE 19-22: Performance pins for the wave-5 collapsed path
+// PROBE 19-22: Many-operator pins for the wave-5 collapsed path
 //
 // Wave 5 retired the off-vs-on parity perf bounds (which became
-// meaningless once the off path was deleted). What remains is a
-// wall-clock absolute budget: the only path must not regress beyond a
-// generous ceiling under cargo's parallel test runner. Numbers are
-// sized to absorb worst-case scheduling jitter — they pin "is this
-// catastrophically slow" rather than micro-optimisation drift.
+// meaningless once the off path was deleted). Rendering speed belongs to
+// the benchmarks; these probes pin that a page of many fills renders
+// every one of them.
 // =========================================================================== ~keep
 
-/// Probe 19 — 1000 DeviceRGB fill rectangles. Pin wall-clock under a
-/// generous bound that tolerates parallel-scheduling pressure.
+/// Probe 19 — 1000 DeviceRGB fill rectangles tile the bottom 40 points of
+/// the page in red and leave the rest white.
 #[test]
-fn qa_wave5_perf_thousand_device_rgb_fills_within_bound() {
+fn qa_wave5_thousand_device_rgb_fills_paint_their_band() {
     let mut content = String::from("1 0 0 rg\n");
     for i in 0..1000u32 {
         let x = (i % 50) as f32 * 2.0;
@@ -726,13 +724,18 @@ fn qa_wave5_perf_thousand_device_rgb_fills_within_bound() {
     }
     let bytes = build_pdf(&content, "");
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
-    let start = std::time::Instant::now();
-    let _ = render(&doc);
-    let elapsed = start.elapsed();
+    let pixmap = render(&doc);
+    for (x, y) in [(1u32, 99u32), (50, 80), (98, 61)] {
+        let (r, g, b, _) = pixel_at(&pixmap, x, y);
+        assert!(
+            r > 225 && g < 30 && b < 30,
+            "({x}, {y}) inside the fills must be red; got ({r}, {g}, {b})"
+        );
+    }
+    let (r, g, b, _) = pixel_at(&pixmap, 50, 20);
     assert!(
-        elapsed.as_secs_f64() < 5.0,
-        "1000 device-RGB fills must render in < 5s; took {:.2?}",
-        elapsed
+        r > 225 && g > 225 && b > 225,
+        "(50, 20) above the fills must stay white; got ({r}, {g}, {b})"
     );
 }
 

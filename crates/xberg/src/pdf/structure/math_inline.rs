@@ -164,6 +164,267 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
     false
 }
 
+/// Whether a line sets spaced relations side by side, as a row of labelled values does.
+///
+/// `w0 = 2b7e1516 w1 = 28aed2a6` holds two operands with no operator or separator
+/// between its relations, so it is several assignments, not one equation. Every term
+/// counts, including a two-letter word (`x = ab y = cd`) that the inline tokenizer reads
+/// as prose: [`relations_join_operands`] already accepts it as an operand of a standalone
+/// line. Punctuation alone or after a term (`x = a : b = c`, `x = a: b = c`) and an operator
+/// written against its operand (`a = b +c = d`, `a = b +( c ) = d`) join the relations;
+/// inside a bracketed group they join only the group's own terms.
+///
+/// A bracketed group is one operand (`α = ( 1 ) β = ( 2 )`, `a = ( 2 x ) = b`), and none
+/// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). A spaced operand right
+/// after a group that holds more than numbers and arithmetic multiplies it (`a = ( b ) c = d`,
+/// while `x = ( 1 + 2 ) y = 3` stays side by side). The left
+/// side of a compact relation is the operand before it (`x = 1 y=2`), unless it follows a
+/// membership relation and is more than a plain or indexed identifier or number. A big
+/// operator's summand after its membership range is not a second operand (`∑ x∈ S x_1≤∞`,
+/// `∑ x∈ S x_1 ≤ ∞`) unless a group around the operator closed first (`( ∑ z ) ∈ S y_1=2`).
+/// The right side of a compact relation is never counted, so `x=1 y = 2` reads as one
+/// equation while `x = 1 y=2` does not.
+pub(super) fn relations_side_by_side(text: &str) -> bool {
+    text.lines().any(|line| {
+        let mut terms = SideBySideTerms::default();
+        let mut after_relation = false;
+        let mut previous_relation = None;
+        for raw in line.split_whitespace() {
+            let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if let Some(relation) = body.find(is_math_relation) {
+                let prefix = &body[..relation];
+                let follows_membership = matches!(previous_relation, Some('\u{2208}' | '\u{2209}'));
+                if !prefix.is_empty() && (!follows_membership || is_bare_identifier(prefix)) {
+                    terms.count_left_side(prefix);
+                } else {
+                    // ~keep An uncounted prefix still opens and closes groups (`x)=`).
+                    terms.track_brackets(prefix);
+                    terms.close_group();
+                }
+                // ~keep After a big operator's range (`∑ x∈ S`) comes its summand, not the
+                // operand of an independent relation.
+                let summand = follows_membership && terms.bound_big_operator.is_some();
+                if after_relation && !summand && !terms.operator && terms.operands >= 2 {
+                    return true;
+                }
+                after_relation = true;
+                previous_relation = body[relation..].chars().next();
+                terms.bound_big_operator = terms.big_operator.take();
+                terms.start_relation(&body[relation..]);
+            } else {
+                terms.count(body);
+            }
+            terms.operator |= terms.depth == 0 && raw[body.len()..].contains([',', ';', ':']);
+        }
+        false
+    })
+}
+
+/// The terms counted since the last relation of a line, for [`relations_side_by_side`].
+#[derive(Default)]
+struct SideBySideTerms {
+    operands: usize,
+    operator: bool,
+    /// Open brackets around the current term.
+    depth: usize,
+    /// Whether the open bracketed group has already counted as an operand, or applies to the
+    /// operand before it.
+    group_counted: bool,
+    previous_operand: bool,
+    /// Whether the open or last bracketed group opened a term and applies to no operand before
+    /// it, so it can be a whole operand (`( b )`, not `f( x )`, `f ( x )` or `(x)+f(x)`).
+    group_whole: bool,
+    /// Whether a whole group closed outside every group with at most binary operators after it,
+    /// so a group opened next is part of the same whole operand (`(a)(b)`, `(a) (b)`, `(b)+(c)`).
+    after_whole_group: bool,
+    /// Whether the open or last bracketed group holds only numbers and arithmetic, as an equation
+    /// label or a numeric value does.
+    group_numeric: bool,
+    /// Whether the last term closed a group that holds more than numbers and arithmetic, so a
+    /// spaced operand right after it is a factor of the group (`a = ( b ) c = d`), not an
+    /// operand of its own.
+    factor_group: bool,
+    /// The depth of the last big operator (`∑`) since the relation, until a group around it closes.
+    big_operator: Option<usize>,
+    /// The depth of the big operator the last relation bounds, until a group around it closes.
+    bound_big_operator: Option<usize>,
+}
+
+impl SideBySideTerms {
+    /// Counts `term` as an operand or a joining operator; a term of brackets alone opens or
+    /// closes a group.
+    fn count(&mut self, term: &str) {
+        let factor = std::mem::take(&mut self.factor_group);
+        let before = self.depth;
+        let (joins, joins_group) = self.track_brackets(term);
+        // ~keep Only a group that is the whole operand; a call such as `sin(x)` is not one.
+        let closes_group = self.depth == 0 && term.ends_with([')', ']', '}']) && self.group_whole;
+        self.factor_group = closes_group && !self.group_numeric;
+        if !term.is_empty() && term.chars().all(is_bracket) {
+            if before == 0 && self.depth > 0 {
+                self.group_counted = self.previous_operand;
+            }
+            self.previous_operand |= self.depth == 0;
+            self.close_group();
+            return;
+        }
+        if !term.chars().any(|ch| ch.is_alphanumeric() || is_operand_symbol(ch))
+            || term.starts_with(is_binary_operator)
+            || term.ends_with(is_binary_operator)
+        {
+            self.operator |= joins;
+            self.previous_operand = false;
+        } else {
+            if (before == 0 && !factor) || (before > 0 && !self.group_counted) {
+                self.operands += 1;
+            }
+            self.operator |= joins_group;
+            self.group_counted |= self.depth > 0;
+            self.previous_operand = true;
+        }
+        self.close_group();
+    }
+
+    /// Counts `term` as the left side of a compact relation (`y=3`), which belongs to that
+    /// relation even right after a group.
+    fn count_left_side(&mut self, term: &str) {
+        self.factor_group = false;
+        self.count(term);
+    }
+
+    /// Starts the terms after a relation, keeping only the brackets the relation token leaves open.
+    fn start_relation(&mut self, relation: &str) {
+        self.operands = 0;
+        self.operator = false;
+        self.group_counted = false;
+        self.previous_operand = false;
+        self.factor_group = false;
+        self.after_whole_group = false;
+        // ~keep A group right after the relation opens its right side (`=( b )`).
+        self.track_brackets(relation.trim_start_matches(is_math_relation));
+        self.close_group();
+    }
+
+    /// Tracks the brackets of `text`, whether its group holds only numbers and arithmetic and the
+    /// big operators a group still holds open. Returns whether `text` holds a joining character (an operator or
+    /// punctuation) outside every group, each character judged at its own depth (`+(`, `)+`), and
+    /// whether a binary operator there is written against a group another term opens or closes
+    /// (`)+c`, `c+(`), unlike one inside a compact operand (`f(x)+1`).
+    fn track_brackets(&mut self, text: &str) -> (bool, bool) {
+        let mut joins = false;
+        let mut joins_group = false;
+        let mut previous = None;
+        // ~keep Brackets opened in `text` and still open, the level of one opened right after an
+        // operator, and whether the last character closed a group another term opened.
+        let mut open_here = 0usize;
+        let mut opened_after_operator: Option<usize> = None;
+        let mut closed_elsewhere = false;
+        for (index, ch) in text.chars().enumerate() {
+            if self.depth == 0 {
+                joins_group |= is_binary_operator(ch) && closed_elsewhere;
+                if matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator) {
+                    opened_after_operator = Some(open_here + 1);
+                }
+            }
+            previous = Some(ch);
+            closed_elsewhere = false;
+            let after_whole_group = std::mem::take(&mut self.after_whole_group);
+            match ch {
+                '(' | '[' | '{' => {
+                    if self.depth == 0 {
+                        // ~keep A group continuing a whole operand keeps that operand's numeric
+                        // status, so `(a)(2)` reads like `(a)(b)`.
+                        self.group_numeric |= !after_whole_group;
+                        self.group_whole = (index == 0 && !self.previous_operand) || after_whole_group;
+                    }
+                    self.depth += 1;
+                    open_here += 1;
+                }
+                ')' | ']' | '}' => {
+                    if open_here > 0 {
+                        open_here -= 1;
+                        if opened_after_operator.is_some_and(|level| open_here < level) {
+                            opened_after_operator = None;
+                        }
+                    } else {
+                        closed_elsewhere = true;
+                    }
+                    self.after_whole_group = self.depth == 1 && self.group_whole;
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.big_operator.is_some_and(|depth| self.depth < depth) {
+                        self.big_operator = None;
+                    }
+                    if self.bound_big_operator.is_some_and(|depth| self.depth < depth) {
+                        self.bound_big_operator = None;
+                    }
+                }
+                _ if is_big_operator(ch) => {
+                    self.big_operator = Some(self.depth);
+                    if self.depth > 0 {
+                        self.group_numeric = false;
+                    } else {
+                        joins = true;
+                    }
+                }
+                _ if self.depth == 0 && is_binary_operator(ch) => {
+                    self.after_whole_group = after_whole_group;
+                    joins = true;
+                }
+                _ if self.depth > 0 => {
+                    self.group_numeric &= ch.is_ascii_digit() || matches!(ch, '.' | '^') || is_binary_operator(ch)
+                }
+                _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
+            }
+        }
+        (joins, joins_group || opened_after_operator.is_some())
+    }
+
+    fn close_group(&mut self) {
+        if self.depth == 0 {
+            self.group_counted = false;
+        }
+    }
+}
+
+/// A plain or indexed identifier or number (`y`, `y_1`, `x'`, `12`).
+fn is_bare_identifier(term: &str) -> bool {
+    term.chars()
+        .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '\'' | '\u{2032}'))
+}
+
+/// N-ary operators whose range a membership relation can bound (`∑ x∈ S`).
+fn is_big_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2211}' | '\u{220F}' | '\u{2210}' | '\u{22C0}' | '\u{22C1}' | '\u{22C2}' | '\u{22C3}' | '\u{222B}'
+    )
+}
+
+fn is_bracket(ch: char) -> bool {
+    matches!(ch, '(' | ')' | '[' | ']' | '{' | '}')
+}
+
+/// Arithmetic and set operators that join the operands on either side of them.
+fn is_binary_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '+' | '-'
+            | '\u{2010}'
+            | '\u{2011}'
+            | '*'
+            | '/'
+            | '\u{2212}'
+            | '\u{00B1}'
+            | '\u{00D7}'
+            | '\u{00F7}'
+            | '\u{00B7}'
+            | '\u{22C5}'
+            | '\u{222A}'
+            | '\u{2229}'
+            | '\u{2216}'
+    )
+}
+
 /// Whether a bare number in the run has no relation, operator or operand beside it.
 ///
 /// A row of tick labels or table values (`0.45 0.40 0.25 S = 1`) is not an equation; a
@@ -473,13 +734,93 @@ fn is_math_punctuation(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_math_annotations, relations_join_operands};
+    use super::{inline_math_annotations, relations_join_operands, relations_side_by_side};
 
     fn spans(text: &str) -> Vec<&str> {
         inline_math_annotations(text)
             .into_iter()
             .map(|(start, end)| &text[start as usize..end as usize])
             .collect()
+    }
+
+    #[test]
+    fn should_read_relations_without_a_joining_operator_as_side_by_side() {
+        let missed: Vec<&str> = [
+            "w0 = 2b7e1516 w1 = 28aed2a6",
+            "x = ab y = cd",
+            "L = 4 L = 200",
+            "x \u{2208} S y_1=2",
+            "x = ( 1 + 2 ) y=3",
+            "x = ( 1 + 2 ) y = 3",
+            "x = ( 2^3 ) y = 4",
+            "u = sin(x) v = cos(x)",
+            "y = f(x) z = g(x)",
+            "x = 2(a+b) y = 3",
+            "y = f(x)+1 z = 2",
+            "x = (2)(3) y = 4",
+            "y = (x)+f(x) z = 2",
+            "y = f( x ) z = 2",
+            "y = f ( x ) z = 2",
+            "x \u{2208} S y_1 = 2",
+            "( \u{2211} z ) \u{2208} S y_1=2",
+            "a = ( \u{2211} x\u{2208} S x ) y=2",
+            "a = ( \u{2211} x\u{2208} S x)= 1 y=2",
+        ]
+        .into_iter()
+        .filter(|text| !relations_side_by_side(text))
+        .collect();
+        let joined: Vec<&str> = [
+            "a = b = c",
+            "x = 1, y = 2",
+            "a = b + c = d",
+            "a = b +c = d",
+            "a = b+ c = d",
+            "x = a \u{00B7} b = c",
+            "x = a\ny = b",
+            "a = ( b ) = c",
+            "a = ( b + c ) = d",
+            "a = b +c=d",
+            "\u{2211} x\u{2208}S f(x) \u{2264} \u{221E}",
+            "\u{2211} x\u{2208} S f(x)\u{2264}\u{221E}",
+            "{ x \u{2208} \u{211D} : x > 0 }",
+            "x = a : b = c",
+            "x = a: b = c",
+            "y = f ( x ) = g ( x )",
+            "a = ( 2 x ) = b",
+            "A = B \u{222A}C=D",
+            "a = ( b ) c = d",
+            "\u{2211} x\u{2208} S x_1\u{2264}\u{221E}",
+            "a = b +( c ) = d",
+            "a = ( b )+ c = d",
+            "\u{2211} x\u{2208} S x_1 \u{2264} \u{221E}",
+            "a = (b) c = d",
+            "a =( b ) c = d",
+            "a = ( b +c) d = e",
+            "a = ( b )+c d = e",
+            "x = (a+b)(c+d) y = z",
+            "x = (a)(b) c = d",
+            "x = (a+b) (c+d) y = z",
+            "a = (b)+(c) d = e",
+            "x = (a)(2) y = z",
+        ]
+        .into_iter()
+        .filter(|text| relations_side_by_side(text))
+        .collect();
+        assert_eq!(
+            (missed, joined),
+            (Vec::new(), Vec::new()),
+            "(missed side-by-side rows, chained or separated relations read as side by side)"
+        );
+    }
+
+    #[test]
+    fn should_count_the_left_side_of_a_compact_relation_as_an_operand() {
+        assert!(relations_side_by_side("x = 1 y=2"));
+    }
+
+    #[test]
+    fn should_not_read_a_standalone_bracket_as_a_joining_operator() {
+        assert!(relations_side_by_side("\u{03B1} = ( 1 ) \u{03B2} = ( 2 )"));
     }
 
     #[test]

@@ -1,15 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/docling/json/2305.03393v1-pg9.pages.meta.json",
-	"file_type": "json",
-	"file_size": 33,
-	"expected_frameworks": ["xberg", "markitdown", "tika"],
-	"metadata": {
-		"description": "Document from docling test suite",
-		"source": "docling",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/json/2305.03393v1-pg9.pages.meta.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/docling/json/2305.03393v1-pg9.pages.meta.json",
+  "file_type": "json",
+  "file_size": 33,
+  "expected_frameworks": ["xberg", "markitdown", "tika"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from docling test suite",
+    "source": "docling",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/json/2305.03393v1-pg9.pages.meta.txt",
+    "source": "vision"
+  }
 }

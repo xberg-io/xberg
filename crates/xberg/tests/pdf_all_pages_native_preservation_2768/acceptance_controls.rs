@@ -152,13 +152,14 @@ fn expected_native_surplus() -> std::collections::BTreeMap<&'static str, usize> 
     ])
 }
 
+/// The native read of SDM p815 in row order: plain text takes the structured path's span order
+/// since 0bfe9981c2, which reads Table 3-12 row by row instead of column by column. ~keep
+const NATIVE_SDM_DIGEST: &str = "f7c4efea7a76d637c7a84cdac3b13f67cd2c9a671f57b273fc7a24fd46fc6504";
+
 fn assert_sdm_word_difference(native: &str, forced: &str) {
     assert_eq!(token_surplus(forced, native), expected_forced_surplus());
     assert_eq!(token_surplus(native, forced), expected_native_surplus());
-    assert_eq!(
-        token_digest(native),
-        "491415e6e0ae19ade9640896167add05c42771bf160a9d83743a6cc1fd2ae8e9"
-    );
+    assert_eq!(token_digest(native), NATIVE_SDM_DIGEST);
     assert_eq!(
         token_digest(forced),
         "e7b627f8c2767b9db1a4e32d6838ac40f1db9e9cab33960e5b9d5b894df81fb3"
@@ -214,10 +215,7 @@ async fn explicit_tesseract_options_keep_the_original_native_table_once() {
             .split_whitespace()
             .eq(native.content.split_whitespace())
     );
-    assert_eq!(
-        token_digest(&automatic.content),
-        "491415e6e0ae19ade9640896167add05c42771bf160a9d83743a6cc1fd2ae8e9"
-    );
+    assert_eq!(token_digest(&automatic.content), NATIVE_SDM_DIGEST);
 }
 
 #[tokio::test]
@@ -232,7 +230,8 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let models = tempfile::tempdir().unwrap();
     let config = super::pinned_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
-    assert_eq!(native.content.split_whitespace().count(), 455);
+    // 459 since 34f4e26d19 orders table cell spans by line, splitting runs of the junk layer. ~keep
+    assert_eq!(native.content.split_whitespace().count(), 459);
     assert!(native.content.contains("COMMI2\"rEE"));
     let forced = read(&bytes, &forced_config(&config)).await;
     assert!(forced.content.split_whitespace().count() > 2000);

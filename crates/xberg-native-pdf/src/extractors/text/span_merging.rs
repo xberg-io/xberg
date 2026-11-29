@@ -774,13 +774,13 @@ const MAX_INK_ROW_BUCKETS: u64 = 64;
 /// Drawn glyph-run boxes bucketed by vertical position, so the merge fold can ask whether a
 /// sub/superscript sits in a gap without scanning every run on the page for every pair.
 struct InkRows {
-    rows: HashMap<i64, Vec<Rect>>,
+    rows: AHashMap<i64, Vec<Rect>>,
     oversized: Vec<Rect>,
 }
 
 impl InkRows {
     fn new(boxes: &[Rect]) -> Self {
-        let mut rows: HashMap<i64, Vec<Rect>> = HashMap::new();
+        let mut rows: AHashMap<i64, Vec<Rect>> = AHashMap::new();
         let mut oversized = Vec::new();
         for ink in boxes {
             if let Some((first, last)) = Self::bucket_range(ink.y, ink.y + ink.height) {

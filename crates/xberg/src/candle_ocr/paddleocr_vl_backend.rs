@@ -283,7 +283,7 @@ impl PaddleOcrVlBackend {
             source: None,
         })??;
 
-        Ok(super::ocr_result::build_ocr_document(
+        super::ocr_result::build_ocr_document(
             content,
             Vec::new(),
             &image_bytes,
@@ -293,7 +293,7 @@ impl PaddleOcrVlBackend {
                 backend_name: "candle-paddleocr-vl",
                 plain_text_task,
             },
-        ))
+        )
     }
 }
 

@@ -77,22 +77,39 @@ async fn test_extract_file_no_timeout_succeeds() {
     assert!(result.is_ok(), "extraction without timeout should succeed: {result:?}");
 }
 
-/// Elapsed time reported in the error must be <= limit_ms for reasonable timeouts.
+/// A 0 s limit ends the call before the 10 s partial-result grace runs out, and a `Timeout` it
+/// returns reports the configured limit and no more elapsed time than the call actually took (a
+/// lower bound, so load cannot fail it). The failsafe only turns a call that never returns into a
+/// failure instead of a hang.
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn test_extract_bytes_timeout_elapsed_is_plausible() {
+async fn test_extract_bytes_zero_timeout_reports_the_elapsed_time_it_measured() {
+    const FAILSAFE: std::time::Duration = std::time::Duration::from_secs(30);
     let config = ExtractionConfig {
         extraction_timeout_secs: Some(0),
         ..Default::default()
     };
     let content = b"timing check";
     let start = Instant::now();
-    let _ = extract_bytes_document(content, "text/plain", &config).await;
-    let wall_ms = start.elapsed().as_millis() as u64;
-    assert!(
-        wall_ms < 1000,
-        "single-file extraction with 0s timeout took too long: {wall_ms}ms"
-    );
+    let result = tokio::time::timeout(FAILSAFE, extract_bytes_document(content, "text/plain", &config))
+        .await
+        .expect("a 0s limit must end the call");
+    let wall = start.elapsed();
+    let wall_ms = wall.as_millis() as u64;
+    // ~keep Mirrors `PARTIAL_RESULT_GRACE` in core/extractor/time_limit.rs: a 0 s limit that waits
+    // out the grace is the regression this bound catches.
+    assert!(wall < std::time::Duration::from_secs(10), "a 0s limit took {wall:?}");
+    match result {
+        Err(XbergError::Timeout { elapsed_ms, limit_ms }) => {
+            assert_eq!(limit_ms, 0, "limit_ms reflects the configured 0-second timeout");
+            assert!(
+                elapsed_ms <= wall_ms,
+                "the error reports {elapsed_ms}ms, more than the {wall_ms}ms the call took"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => panic!("Expected Ok or Timeout, got: {e:?}"),
+    }
 }
 
 /// When no tokio-runtime is available, setting a timeout should return a Validation error.

@@ -1,15 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/docling/json/csv-too-few-columns.csv.json",
-	"file_type": "json",
-	"file_size": 16921,
-	"expected_frameworks": ["xberg", "markitdown", "tika"],
-	"metadata": {
-		"description": "Document from docling test suite",
-		"source": "docling",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/json/csv-too-few-columns.csv.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/docling/json/csv-too-few-columns.csv.json",
+  "file_type": "json",
+  "file_size": 16921,
+  "expected_frameworks": ["xberg", "markitdown", "tika"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from docling test suite",
+    "source": "docling",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/json/csv-too-few-columns.csv.txt",
+    "source": "vision"
+  }
 }

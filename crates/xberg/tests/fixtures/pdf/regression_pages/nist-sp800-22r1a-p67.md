@@ -6,15 +6,15 @@ $$
 
 | classes | probabilities |
 | --- | --- |
-| {ν≤10} | π ~0~ = 0.0882 |
+| {ν≤10} | π <sub>0</sub> = 0.0882 |
 | {ν=11} | = 0.2092 π1 |
-| {ν=12} | π ~2~ = 0.2483 |
-| {ν=13} | π ~3~ = 0.1933 |
-| {ν=14} | π ~4~ = 0.1208 |
+| {ν=12} | π <sub>2</sub> = 0.2483 |
+| {ν=13} | π <sub>3</sub> = 0.1933 |
+| {ν=14} | π <sub>4</sub> = 0.1208 |
 | {ν=15} | = 0.0675 π5 |
 | {ν≥16} | = 0.0727 π6 |
 
-Large values of Χ indicate that the sequence has clusters of ones; the generation of "random'" sequences by humans tends to lead to small values of ν~*n*~ (see [3, p. 55]).
+Large values of Χ indicate that the sequence has clusters of ones; the generation of "random'" sequences by humans tends to lead to small values of ν<sub>*n*</sub> (see [3, p. 55]).
 
 **References for Test**
 
@@ -30,7 +30,7 @@ This test is a specification of one of the tests coming from the DIEHARD [1] bat
 
 *r* −1 *i*− *Q i*− *M* (<sup>1</sup>− 2 )(<sup>1</sup>− 2 ) *r*(*Q* + *M* − *r* )− *MQ*
 
-*p*~*r*~ = 2 .
+*p*<sub>*r*</sub> = 2 .
 
 ∏
 

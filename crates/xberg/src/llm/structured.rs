@@ -48,7 +48,7 @@ pub async fn complete_with_json_schema(
     let sanitized_schema = sanitize_schema_for_provider(schema, &llm_config.model);
 
     let mut request = liter_llm::ChatCompletionRequest::default();
-    request.model = llm_config.model.clone();
+    request.model = super::client::request_model(llm_config);
     request.messages = vec![liter_llm::Message::User(liter_llm::UserMessage {
         content: liter_llm::UserContent::Text(prompt.to_string()),
         name: None,
@@ -269,7 +269,7 @@ fn build_structured_request(
     let sanitized_schema = sanitize_schema_for_provider(&config.schema, &config.llm.model);
 
     let mut request = liter_llm::ChatCompletionRequest::default();
-    request.model = config.llm.model.clone();
+    request.model = super::client::request_model(&config.llm);
     request.messages = vec![liter_llm::Message::User(liter_llm::UserMessage {
         content: liter_llm::UserContent::Text(prompt),
         name: None,

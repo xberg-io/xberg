@@ -20,7 +20,7 @@ Chapter 2 | Descriptive Statistics 67
 
 **The 75**<sup>**th**</sup>
 
-**percentile, then, must be an eight**. Another way to look at the problem is to find 75% of 50, which is 37.5, and round up to 38. The third quartile, *Q*~3~, is the 38<sup>th</sup>value, which is an eight. You can check this answer by counting the values. (There are 37 values below the third quartile and 12 values above.)
+**percentile, then, must be an eight**. Another way to look at the problem is to find 75% of 50, which is 37.5, and round up to 38. The third quartile, *Q*<sub>3</sub>, is the 38<sup>th</sup>value, which is an eight. You can check this answer by counting the values. (There are 37 values below the third quartile and 12 values above.)
 
 **2.16** Forty bus drivers were asked how many hours they spend each day running their routes (rounded to the nearest hour). Find the 65<sup>th</sup>
 

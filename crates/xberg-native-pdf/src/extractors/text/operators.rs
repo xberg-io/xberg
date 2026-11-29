@@ -418,7 +418,8 @@ impl<'doc> TextExtractor<'doc> {
                                     // Fallback: static threshold if font unavailable or adaptive disabled.
                                     // ~keep
                                     let threshold = self.calculate_adaptive_tj_threshold();
-                                    if *offset < threshold {
+                                    if *offset < threshold && !self.is_monospace_letter_spacing(&array, index, *offset)
+                                    {
                                         let text_matrix = state.text_matrix;
                                         let ctm = state.ctm;
                                         let font_name = state.font_name.clone();

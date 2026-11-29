@@ -389,10 +389,7 @@ impl<'doc> TextExtractor<'doc> {
     /// of `deduplicate_overlapping_spans`. Short runs are included so a fake-bold
     /// overprint is deduplicated, on the per-glyph advance bar PHASE 1 uses, so
     /// repeated letters a full advance apart are not confused with one. ~keep
-    fn is_content_duplicate_span(
-        span: &TextSpan,
-        seen_content: &std::collections::HashMap<String, Vec<(f32, f32)>>,
-    ) -> bool {
+    fn is_content_duplicate_span(span: &TextSpan, seen_content: &AHashMap<String, Vec<(f32, f32)>>) -> bool {
         // A quarter-turned run advances along the page's Y axis, so the overlap
         // bar applies to Y and the 2 pt line tolerance to X. ~keep
         let vertical = (span.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 45.0;
@@ -438,7 +435,7 @@ impl<'doc> TextExtractor<'doc> {
         let mut prev_text: Option<String> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
-        let mut seen_content: std::collections::HashMap<String, Vec<(f32, f32)>> = std::collections::HashMap::new();
+        let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
 
         let mut geometric_skips = 0;
         let mut content_skips = 0;
@@ -518,7 +515,7 @@ impl<'doc> TextExtractor<'doc> {
     /// overflow-checked build (observed on 1008.3918v2.pdf). Split out of
     /// `dedup_stroke_fill_overlap` unchanged, for file size. ~keep
     fn grid_has_iou_duplicate(
-        grid: &std::collections::HashMap<(i32, i32), Vec<crate::geometry::Rect>>,
+        grid: &AHashMap<(i32, i32), Vec<crate::geometry::Rect>>,
         cx: i32,
         cy: i32,
         b: &crate::geometry::Rect,
@@ -538,8 +535,6 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     fn dedup_stroke_fill_overlap(&mut self) {
-        use std::collections::HashMap;
-
         if self.spans.len() < 2 {
             return;
         }
@@ -552,8 +547,8 @@ impl<'doc> TextExtractor<'doc> {
         // finds every match the full scan would. Only runs for text ≥ 2 chars
         // (shorter candidates rely on downstream positional dedup). ~keep
         const CELL: f32 = 16.0;
-        type Grid = HashMap<(i32, i32), Vec<crate::geometry::Rect>>;
-        let mut seen: HashMap<String, Grid> = HashMap::new();
+        type Grid = AHashMap<(i32, i32), Vec<crate::geometry::Rect>>;
+        let mut seen: AHashMap<String, Grid> = AHashMap::new();
         let mut kept: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut skipped = 0usize;
         for span in spans {
@@ -739,6 +734,13 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
+// Base candidates this thread examined for script snapping, so a test can bound the search without timing it.
+// ~keep
+#[cfg(test)]
+thread_local! {
+    pub(super) static SNAP_CANDIDATES_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Base-line Y each span would snap to, by `(x, y, width, font_size)` snapshot, or `None`
 /// when the span is not a raised mark. Shared by the extractor's own sort and by the
 /// script-preserving row sort, so both agree on which marks stay inside their line.
@@ -860,6 +862,8 @@ impl SnapBaseSearch<'_> {
         let lo = self.ys_sorted.partition_point(|&y| y < sy - self.max_half_em);
         let hi = self.ys_sorted.partition_point(|&y| y <= sy);
         for &j in &self.by_order[lo..hi] {
+            #[cfg(test)]
+            SNAP_CANDIDATES_EXAMINED.set(SNAP_CANDIDATES_EXAMINED.get() + 1);
             if i == j {
                 continue;
             }

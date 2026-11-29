@@ -20,9 +20,9 @@ numerically 0 for the Blasi et al., 2016 model, 2.8 10<sup>−11</sup>and 1.6 10
 
 2012 model, 3.1 10<sup>−2</sup> and 3.04 10<sup>−20</sup>for the Fro¨hlich et al., 2018 model. Therefore, we conclude that the new approach gives accurate results.
 
-**Table 1. Overview of the models and optimization problems considered in this study. n**~**θ**~ **n**~**x**~
+**Table 1. Overview of the models and optimization problems considered in this study. n**<sub>**θ**</sub> **n**<sub>**x**</sub>
 
-| Problem | n~θ~ | n~x~ | \# data points | Equilibration type | Reference |
+| Problem | n<sub>θ</sub> | n<sub>x</sub> | \# data points | Equilibration type | Reference |
 | --- | --- | --- | --- | --- | --- |
 | Blasi et al., 2016 | 9 | 16 | 288 | post-equilibration | [13] |
 | Zheng et al., 2012 | 46 | 15 | 60 | pre-equilibration | [14] |

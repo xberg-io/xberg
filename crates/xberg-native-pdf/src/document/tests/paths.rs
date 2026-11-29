@@ -551,3 +551,60 @@ fn bottom_pagination_query_declines_text_clipping_modes() {
         );
     }
 }
+
+/// Each sibling Form resolves its nested `Do` names in its own /Resources, so the page visits
+/// its `SIBLINGS` forms and each sibling's `SIBLINGS` local dead-end forms once: exactly
+/// `SIBLINGS + SIBLINGS²` visits. Resolving the names against the page scope instead recurses
+/// sibling into sibling and spends the budget long before the last visit.
+#[test]
+fn sibling_forms_with_colliding_names_visit_only_their_own_resources() {
+    use super::super::paths::FormPathBudget;
+
+    const SIBLINGS: u32 = 8;
+    const FIRST_SIBLING: u32 = 5;
+    const FIRST_LOCAL: u32 = FIRST_SIBLING + SIBLINGS;
+    let names = |first: u32| -> String {
+        (0..SIBLINGS)
+            .map(|j| format!("/Im{} {} 0 R ", j + 1, first + j))
+            .collect()
+    };
+    let content: String = (0..SIBLINGS).map(|j| format!("/Im{} Do\n", j + 1)).collect();
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /XObject << {}>> >> >>",
+        names(FIRST_SIBLING)
+    );
+    let page_stream = format!("<< /Length {} >>\nstream\n{content}endstream", content.len());
+    let sibling_content = format!("0 0 m 1 1 l S\n{content}");
+    let siblings: Vec<String> = (0..SIBLINGS)
+        .map(|i| {
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+                 /Resources << /XObject << {}>> >> /Length {} >>\nstream\n{sibling_content}endstream",
+                names(FIRST_LOCAL + i * SIBLINGS),
+                sibling_content.len()
+            )
+        })
+        .collect();
+    let empty = b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream";
+    let mut objects: Vec<(u32, &[u8])> = vec![(3, page.as_bytes()), (4, page_stream.as_bytes())];
+    objects.extend((FIRST_SIBLING..).zip(siblings.iter().map(String::as_bytes)));
+    objects.extend((FIRST_LOCAL..FIRST_LOCAL + SIBLINGS * SIBLINGS).map(|id| (id, &empty[..])));
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &objects,
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    let visits = (SIBLINGS + SIBLINGS * SIBLINGS) as usize;
+    let (bytes, operators) = (1 << 20, 100_000);
+
+    let paths = doc
+        .extract_paths_with_form_budget(0, FormPathBudget::new(visits, bytes, operators))
+        .unwrap();
+    assert_eq!(paths.len(), SIBLINGS as usize);
+    let error = doc
+        .extract_paths_with_form_budget(0, FormPathBudget::new(visits - 1, bytes, operators))
+        .unwrap_err();
+    assert!(error.to_string().contains("exceeded the page work budget"), "{error}");
+}

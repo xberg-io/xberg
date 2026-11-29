@@ -21,7 +21,8 @@
 		]
 	},
 	"ground_truth": {
+		"markdown_file": "../../../test_documents/ground_truth/md/markdown_tables.md",
 		"text_file": "../../../test_documents/ground_truth/md/markdown_tables.txt",
-		"source": "pandoc"
+		"source": "markdown_it"
 	}
 }

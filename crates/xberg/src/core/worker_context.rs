@@ -9,14 +9,15 @@
 /// Use it at per-page or per-task granularity. While a scoped dispatcher is installed anywhere in
 /// the process, every `get_default` takes the thread-local slow path, so a hot inner loop should
 /// not run inside it.
-// Image-only builds use it only for layout and OCR workers that need extra features. ~keep
-#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+// Image-only builds use it only for layout and OCR workers that need extra features, and every
+// PDF call site is native-only, so a wasm32 build may have no caller. ~keep
+#[cfg_attr(any(not(feature = "pdf"), target_arch = "wasm32"), allow(dead_code))]
 pub(crate) struct WorkerContext {
     dispatch: tracing::Dispatch,
     span: tracing::Span,
 }
 
-#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+#[cfg_attr(any(not(feature = "pdf"), target_arch = "wasm32"), allow(dead_code))]
 impl WorkerContext {
     pub(crate) fn capture() -> Self {
         Self {

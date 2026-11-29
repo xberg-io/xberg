@@ -26,7 +26,6 @@
 //! through `render_with_pipeline`, compare pixmaps byte-for-byte or
 //! sample specific pixel regions.
 
-use std::time::Instant;
 use xberg_native_pdf::document::PdfDocument;
 use xberg_native_pdf::rendering::{ImageFormat, RenderOptions, render_page};
 

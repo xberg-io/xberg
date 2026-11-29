@@ -1,7 +1,8 @@
 # `native-pdf-long-perf-v1` cohort
 
 Twelve long or very large native PDFs (10,018 pages, 257 MB) for latency, memory and success-rate measurement only.
-No member has ground truth, so run this cohort **without** `--measure-quality`: the runner rejects a quality run
+The cohort is performance-only: no member has ground truth, by design rather than as a gap to fill. Run it
+**without** `--measure-quality`: the runner rejects a quality run
 when any fixture lacks ground truth (`load_quality_ground_truth` in `src/runner/helpers.rs`), and
 `validate-artifacts` expects rows without ground truth to carry no quality block. Every document is pinned by
 `test_documents/corpus.lock.json`.

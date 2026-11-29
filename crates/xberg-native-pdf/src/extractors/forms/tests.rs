@@ -613,3 +613,54 @@ fn inherited_lookups_do_not_deep_copy_the_parent() {
         "inherited lookups cloned cached objects {clones} times for {KIDS} kids"
     );
 }
+
+/// Every selected value of a multi-select choice is looked up in one map built from /Opt, so
+/// each option is read once however many values are selected; rebuilding or scanning the
+/// options per value reads them `OPTIONS` times over.
+#[test]
+fn many_selected_values_read_each_option_once() {
+    const OPTIONS: usize = 2_000;
+    let opts: String = (0..OPTIONS).map(|i| format!("[(e{i}) (d{i})]")).collect();
+    let selected: String = (0..OPTIONS).map(|i| format!("(e{i})")).collect();
+    let objects = [
+        (
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_string(),
+        ),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_string()),
+        (
+            4,
+            format!("<< /T (Many) /FT /Ch /Ff 2097152 /V [{selected}] /Opt [{opts}] >>"),
+        ),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in &objects {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in &offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    let doc = PdfDocument::from_bytes(pdf).expect("parse");
+
+    CHOICE_OPTIONS_READ.set(0);
+    let fields = FormExtractor::extract_fields(&doc).expect("fields");
+
+    assert_eq!(CHOICE_OPTIONS_READ.get(), OPTIONS, "option mapping is quadratic");
+    let FieldValue::Array(values) = &fields[0].value else {
+        panic!("expected array value, got {:?}", fields[0].value);
+    };
+    assert_eq!(values.len(), OPTIONS);
+    assert_eq!(values[7], "d7");
+}

@@ -33,7 +33,7 @@ env:
   RUST_BACKTRACE: full
   SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes"
   RUST_MIN_STACK: 16777216
-  ORT_VERSION: "1.24.2"
+  ORT_VERSION: "1.32.0"
   MACOSX_DEPLOYMENT_TARGET: "15.0"
   BUILD_PROFILE: "ci"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -592,7 +592,7 @@ jobs:
           echo "=== swift build --build-tests -v ===" > "$out/build-tests.log"
           ( cd e2e/swift_e2e && swift build --build-tests -v ) >> "$out/build-tests.log" 2>&1
           echo "build-tests exit: $?" >> "$out/build-tests.log"
-          ls -laR "$out" 2>/dev/null | head -80
+          find "$out" -ls 2>/dev/null | head -80
 
       - name: Upload swift crash artifacts
         if: ${{ matrix.lang == 'swift' && failure() }}
