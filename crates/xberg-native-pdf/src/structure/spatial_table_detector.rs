@@ -3935,8 +3935,8 @@ fn run_inset_rules_on_to_crossed_frame(h_edges: &mut [Edge], v_edges: &[Edge]) {
             })
             .map(|(index, _)| index)
             .collect();
-        // A rule reaches a frame line it runs past, or one it stops short of when that line is the
-        // vertical nearest its end.
+        // A rule reaches a frame line its end is on or past, even beside a nearer segment, or one
+        // it stops short of when that line is the vertical nearest its end.
         let reaches = |rule: &Edge, left_side: bool| {
             let (frame, index) = if left_side {
                 (left_frame, left)
@@ -3948,7 +3948,7 @@ fn run_inset_rules_on_to_crossed_frame(h_edges: &mut [Edge], v_edges: &[Edge]) {
             } else {
                 frame.coord - rule.end
             };
-            inset < -SNAP_TOL || frame_near_rule_end(rule, v_edges, left_side).is_some_and(|(near, _)| near == index)
+            inset <= 0.0 || frame_near_rule_end(rule, v_edges, left_side).is_some_and(|(near, _)| near == index)
         };
         let closes_every_band = members
             .iter()
@@ -6796,6 +6796,37 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
         assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// The bottom rule runs 2.5pt past the left frame line, and a short segment stands 1.5pt beyond
+    /// that end: the rule still reaches the frame line it runs past, not the nearer segment.
+    #[test]
+    fn a_rule_past_the_frame_reaches_it_beside_a_nearer_segment() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.push(PathContent::line(42.5, 300., 572., 300.));
+        lines.push(PathContent::line(41., 290., 41., 310.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        run_inset_rules_on_to_crossed_frame(&mut h_edges, &v_edges);
+
+        let mut inset_rules: Vec<(f32, f32, f32)> = h_edges
+            .iter()
+            .filter(|rule| rule.coord > 300.)
+            .map(|rule| (rule.coord, rule.start, rule.end))
+            .collect();
+        inset_rules.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(inset_rules, [(340., 45., 567.), (380., 45., 567.), (400., 45., 567.)]);
     }
 
     /// Two tiers with dividers of their own: the header rule stops 4pt inside the frame, and a body
