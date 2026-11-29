@@ -253,13 +253,68 @@ impl Preparation<'_> {
                 return Err(error);
             }
             self.check_unknown_dpi_upscale(&decoded, native_dimensions, dpi, policy)?;
+            if self.reduced_decode_has_no_resolution(&decoded, policy) {
+                return self.recover_downscale_or_retry(decoded, policy, dpi);
+            }
             return Ok(retry_candidate(decoded, policy));
         }
         self.check_reduced_dpi(&decoded, dpi, policy)?;
-        if self.resize_needs_retry(&decoded, dpi, policy)? {
-            return Ok(retry_candidate(decoded, policy));
+        match self.resize_needs_retry(&decoded, dpi, policy) {
+            Ok(false) => {}
+            Ok(true) => return Ok(retry_candidate(decoded, policy)),
+            Err(error) if self.is_unknown_dpi_downscale(&decoded, native_dimensions, policy) => {
+                return self.recover_downscale(decoded, policy, dpi, error);
+            }
+            Err(error) => return Err(error),
         }
         self.finish_candidate(decoded, dpi, policy).map(Candidate::Ready)
+    }
+
+    /// A reduced decode of a raster with no source density is refused under a preprocessing policy
+    /// (`check_reduced_dpi`), so only the full-size decode can still be shrunk to fit. ~keep
+    fn reduced_decode_has_no_resolution(
+        &self,
+        decoded: &DecodedOcrImage,
+        policy: Option<&ImagePreprocessingConfig>,
+    ) -> bool {
+        policy.is_some()
+            && decoded.scale_denominator == 1
+            && self
+                .source_dpi(decoded.original_width, decoded.original_height)
+                .is_none()
+    }
+
+    /// The planned resize shrinks a densityless full-size raster, so any smaller frame that fits is
+    /// within what was asked: an inferred DPI never exceeds the target, leaving only the dimension clamp. ~keep
+    fn is_unknown_dpi_downscale(
+        &self,
+        decoded: &DecodedOcrImage,
+        normalized: (u32, u32),
+        policy: Option<&ImagePreprocessingConfig>,
+    ) -> bool {
+        let (width, height) = decoded.image.dimensions();
+        self.reduced_decode_has_no_resolution(decoded, policy) && normalized.0 <= width && normalized.1 <= height
+    }
+
+    fn recover_downscale_or_retry(
+        &self,
+        decoded: DecodedOcrImage,
+        policy: Option<&ImagePreprocessingConfig>,
+        dpi: Option<f64>,
+    ) -> crate::Result<Candidate> {
+        let retry = Assessment {
+            policy: Some(policy.cloned()),
+            maximum_pixels: (u64::from(decoded.image.width()) * u64::from(decoded.image.height())).saturating_sub(1),
+        };
+        Ok(budgeted_downscale::recover(
+            decoded.image,
+            self.bytes,
+            self.limits,
+            policy,
+            self.images,
+            dpi.map_or(SourceDpi::Unknown, SourceDpi::Known),
+        )?
+        .map_or(Candidate::Retry(retry), Candidate::Ready))
     }
 
     /// PNG and TIFF always may. A full-size JPEG may only when the engine chose the policy and the

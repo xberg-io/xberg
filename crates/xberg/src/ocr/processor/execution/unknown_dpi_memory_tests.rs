@@ -286,3 +286,40 @@ fn ndl_meiji_scan_upscales_within_the_default_limit() {
         prepared.height
     );
 }
+
+/// Densityless Meiji scan pages whose full-size raster, or the clamp to max_image_dimension, needs more
+/// than the default workspace. A reduced JPEG decode has no inferred resolution to resize, so the page
+/// shrinks from the full-size decode to the largest frame whose resize and native phase fit (#3586). ~keep
+#[test]
+fn ndl_meiji_scans_over_the_default_workspace_shrink_to_fit() {
+    let required = std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_some_and(|value| value == "1");
+    for (page, source, expected) in [
+        (9, (4195, 2938), (3765, 2636)),
+        (12, (4084, 3121), (3531, 2698)),
+        (15, (4689, 3792), (2532, 2047)),
+        (16, (5229, 3771), (2357, 1699)),
+        (18, (4808, 3706), (2537, 1955)),
+        (19, (5043, 3836), (2326, 1769)),
+        (20, (4607, 3853), (2526, 2112)),
+    ] {
+        let relative = format!("images/ndl_meiji_vertical_{page:02}.jpg");
+        let Some(scan) = crate::utils::read_test_fixture(&relative) else {
+            assert!(!required, "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing");
+            continue;
+        };
+        assert!(
+            resolve_known_source_dpi(None, &scan, source.0, source.1).is_none(),
+            "{relative}"
+        );
+        let prepared = prepare_encoded_ocr_image(
+            &scan,
+            &SecurityLimits::default(),
+            &TesseractConfig::default(),
+            None,
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{relative}: {error}"));
+        assert_eq!((prepared.width, prepared.height), expected, "{relative}");
+        assert!(prepared.apply_pix_preprocessing, "{relative}");
+    }
+}
