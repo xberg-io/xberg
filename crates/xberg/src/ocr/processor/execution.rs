@@ -6997,7 +6997,7 @@ mod tests {
         if horizontal_han.is_none() {
             assert!(
                 std::env::var_os("XBERG_REQUIRE_SCRIPT_RETRY_MODELS").is_none(),
-                "a_han_image_read_with_eng_is_read_again_with_chi_sim requires osd and eng+chi_sim in one directory"
+                "a_han_image_read_with_eng_is_read_again_with_chi_sim requires osd and chi_sim"
             );
             eprintln!("SKIP a_han_image_read_with_eng_is_read_again_with_chi_sim: osd or chi_sim not installed");
             return;
