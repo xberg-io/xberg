@@ -45,7 +45,7 @@ ${}^{P}(n^{k}/n$\!), where k is any positive integer, is a positive integral mul
 
 [Multiply numerator and denominator by n + 1, and proceed as in Ex. 7.]
 
-11. Determine a, b, c so that $\\{(x+a)e^{x}+(bx+c)\\}/x^{3}$ tends to a limit as ${}&#95;{e^{x}+}bx+c_{.}$ x → 0, evaluate the limit, and draw the graph of the function $$x+a$$
+11. Determine a, b, c so that $\\{(x+a)e^{x}+(bx+c)\\}/x^{3}$ tends to a limit as ${}&#95;{e^{x}+}bx+c.$ x → 0, evaluate the limit, and draw the graph of the function $$x+a$$
 12. Draw the graphs of 1 $+x,1+x+\frac{1}{2}x^{2},1+x+\frac{1}{2}x^{2}+\frac{1}{6}x^{3}$, and compare them with that of $e^{x}.$
 13. Prove that $e^{-x}-1+x-\frac{x^{n}}{2!}+\cdot\cdot\cdot-(-1)^{{}&#95;{n}x}\frac{n}{n!}$ is positive or negative according as n is odd or even. Deduce the exponential theorem.
 14. If

@@ -65,7 +65,7 @@ Note that we denote TDCCS with the least squares-based coefficients as TDCCS-LS.
 The main incentive behind developing TDCCS schemes is to precisely resolve small scales in multiscale physical problems. Consequently, Fourier analysis is conducted on these optimal schemes to evaluate their spectral characteristics. In this section, we investigate the dispersion and dissipation properties of TDCCS through Fourier analysis. TDCCS, being a central difference, eliminates numerically dissipative errors. The Fourier transformation, a frequently employed tool in finite difference scheme analysis, is applied to equation (2.5), and by utilizing Euler's formula, the modified wavenumber $\omega'''$ of TDCCS can be derived. It is:
 
 $$
-2a[8\sin(\frac{\omega}{2})-4\sin(\omega)]+\frac{2b}{5}[12\sin(\omega)-8\sin(\frac{3\omega}{2})]+\frac{2c}{35}[20\sin(\omega)-8\sin(\frac{5\omega}{2})]_{.}
+2a[8\sin(\frac{\omega}{2})-4\sin(\omega)]+\frac{2b}{5}[12\sin(\omega)-8\sin(\frac{3\omega}{2})]+\frac{2c}{35}[20\sin(\omega)-8\sin(\frac{5\omega}{2})].
 $$
 
 (4.1) ω<sup>′′′</sup> <sub>TDCCS</sub> =

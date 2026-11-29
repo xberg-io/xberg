@@ -33,7 +33,7 @@ $$=\frac{24x^{2}-60x-23}{(6x^{2}+7x-3)^{2}}.$$
 If we split the given expression into
 
 $$
-3x-1^{-}2x+3^{,}
+3x-1^{-}2x+3,
 $$
 
 1 2

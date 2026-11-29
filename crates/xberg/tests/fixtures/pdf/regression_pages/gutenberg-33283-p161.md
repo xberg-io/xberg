@@ -55,11 +55,11 @@ $$
 u=at^{2}+2\log_{\epsilon}t.
 $$
 
-$d(\log_{\epsilon}y)&#95;{.}$
+$d(\log_{\epsilon}y).$
 
 - (3) If $y=n^{t}$, find dt
 - (4) Show that if $y=\frac{1}{b}\cdot\frac{a^{bx}}{\log_{\epsilon}a},\frac{dy}{dx}=a^{bx}.$
 
-$dw_{.}$
+$dw.$
 
 - (5) If $w=pn^{v}$, find dv Differentiate

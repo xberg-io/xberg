@@ -20,6 +20,17 @@ pub(super) fn tex_is_reliable(tex: &str) -> bool {
     {
         return false;
     }
+    let scripts = script_groups(tex);
+    // A script that is no exponent or index: punctuation, an operator or a list label printed
+    // beside a formula and hung on it by position (`{}_{9.}`, `{}^{(16)}`).
+    if scripts.iter().any(is_stray_script) {
+        return false;
+    }
+    // Base-less scripts one after another are the pieces of a number or of a label line on
+    // another row (`{}_{4}{}_{.}{}_{.}{}_{1}`): no glyph of the formula carries them.
+    if chains_fragments(tex, &scripts) {
+        return false;
+    }
     let mut depth = 0i32;
     let mut previous: Option<char> = None;
     for ch in tex.chars() {
@@ -176,4 +187,134 @@ fn after_lone_group(body: &str) -> Option<&str> {
         (Some('{'), Some(c), Some('}')) if c == '.' || c.is_ascii_digit() => Some(&body[3..]),
         _ => None,
     }
+}
+
+/// One `_{...}` or `^{...}` group of `tex`: its content, where its `_`/`^` stands, where it ends,
+/// and whether it hangs on an empty base `{}` or on nothing, so that no glyph of the formula
+/// carries it.
+struct Script<'a> {
+    content: &'a str,
+    base_less: bool,
+    at: usize,
+    /// Byte offset just past the group's closing brace.
+    end: usize,
+}
+
+/// Every `_{...}` and `^{...}` group of `tex`, nested groups included.
+fn script_groups(tex: &str) -> Vec<Script<'_>> {
+    let mut groups = Vec::new();
+    for (at, _) in tex.match_indices(['_', '^']) {
+        let rest = &tex[at + 1..];
+        if !rest.starts_with('{') {
+            continue;
+        }
+        let mut depth = 0_usize;
+        for (offset, ch) in rest.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        groups.push(Script {
+                            content: &rest[1..offset],
+                            base_less: at == 0 || tex[..at].ends_with("{}"),
+                            at,
+                            end: at + 1 + offset + 1,
+                        });
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    groups
+}
+
+/// Whether `script` is only punctuation, or an operator or a list label on no base. Punctuation
+/// alone never is a script: `X_{.}` is a sentence's full stop (rewritten by
+/// [`without_punctuation_scripts`]). An operator (`\times`, `\pm`) or a label such as `9.` or
+/// `(16)` is a stray only on no base, where no glyph carries it: `K^{\times}`, `W^{\pm}` and
+/// `f^{(3)}` are exponents of the glyph before them.
+fn is_stray_script(script: &Script<'_>) -> bool {
+    const OPERATOR_COMMANDS: &[&str] = &["\\times", "\\div", "\\pm", "\\mp", "\\cdot", "="];
+    let content = script.content.trim();
+    if content.chars().all(|c| matches!(c, '.' | ',' | ';' | ':')) {
+        return true;
+    }
+    script.base_less && (OPERATOR_COMMANDS.contains(&content) || is_list_label(content))
+}
+
+/// A printed list or problem label (`9.`, `(16)`): digits with the punctuation of a label.
+fn is_list_label(content: &str) -> bool {
+    let number = content.trim_start_matches('(').trim_end_matches([')', '.']);
+    !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && (content.ends_with('.') || content.starts_with('(') || content.ends_with(')'))
+}
+
+/// Whether base-less scripts stand one after another with nothing between them and two or more
+/// of them are pieces of a number or a label. A prescript that names something with a base-less
+/// subscript after it (`{}^{X^{\infty}}{}_{(n-1)!}`) is how TeX sets a left and a right index,
+/// and a row of large prescripts (`{}^{-32.1699}{}^{-0.0358}`) is a matrix entry; both keep.
+fn chains_fragments(tex: &str, scripts: &[Script<'_>]) -> bool {
+    let base_less: Vec<&Script<'_>> = scripts.iter().filter(|script| script.base_less).collect();
+    let mut run: Vec<&Script<'_>> = Vec::new();
+    for script in base_less {
+        if run.last().is_some_and(|last| last.end > script.at) {
+            // A script nested in the group before it is part of that group, not a chain link.
+            continue;
+        }
+        let adjacent = run.last().is_some_and(|last| {
+            let between = &tex[last.end..script.at];
+            between.is_empty() || between == "{}"
+        });
+        if !adjacent {
+            run.clear();
+        }
+        run.push(script);
+        if run.iter().filter(|script| is_fragment(script.content)).count() >= 2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// A piece of a number or of a label hung on no base: digits with only punctuation around them
+/// (`4`, `9.`, `(16)`), or punctuation alone.
+fn is_fragment(content: &str) -> bool {
+    let content = content.trim();
+    let number = content.trim_start_matches('(').trim_end_matches([')', '.']);
+    !number.is_empty()
+        && number.len() <= 2
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && content
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ';' | ':' | '(' | ')'))
+}
+
+/// [`without_punctuation_scripts`]: `tex` with each script that is only punctuation written as
+/// that punctuation. A sentence's full stop printed after a formula is not its subscript
+/// (`...]_{.}` reads `...].`, `x{}_{,}y` reads `x,y`).
+pub(super) fn without_punctuation_scripts(tex: &str) -> String {
+    let mut out = String::with_capacity(tex.len());
+    let mut rest = tex;
+    while let Some(at) = rest.find(['_', '^']) {
+        let group = &rest[at + 1..];
+        let end = group.find('}').filter(|_| group.starts_with('{'));
+        match end {
+            Some(end) if end > 1 && group[1..end].chars().all(|c| matches!(c, '.' | ',' | ';' | ':')) => {
+                let before = rest[..at].strip_suffix("{}").unwrap_or(&rest[..at]);
+                out.push_str(before);
+                out.push_str(&group[1..end]);
+                rest = &group[end + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=at]);
+                rest = group;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
