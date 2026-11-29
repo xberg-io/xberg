@@ -27,6 +27,7 @@ mod invisible_text;
 mod key_value_rows;
 mod objects;
 mod open;
+mod page_pass_reuse;
 mod pages;
 mod paths;
 mod placed_form_copies;

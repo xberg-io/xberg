@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/ipynb/mime.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/ipynb/mime.md",
-		"source": "pandoc"
+		"source": "nbformat_json"
 	}
 }
