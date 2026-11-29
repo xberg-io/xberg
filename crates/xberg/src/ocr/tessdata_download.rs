@@ -286,6 +286,31 @@ impl<'a> PinTables<'a> {
         Ok(SetAside::Moved)
     }
 
+    /// [`Self::set_aside_unverified`] under the cross-process lock of `lang` in `output_dir`
+    /// ([`lock_pack`]), returned so the caller holds it until it has published the pinned pack:
+    /// another process then decides on what is there after the publication, instead of moving
+    /// the pack just published aside and leaving the path missing until it puts it back.
+    ///
+    /// Nothing to move (no file, no pin, the pinned pack) takes no lock. A lock that cannot be
+    /// taken is an error and moves nothing; a directory that cannot be written needs none, since
+    /// no process without write access can move anything there.
+    pub(crate) fn set_aside_locked(
+        &self,
+        lang: &str,
+        model: TessdataModel,
+        output_dir: &Path,
+    ) -> std::io::Result<(SetAside, Option<PackLock>)> {
+        let path = output_dir.join(format!("{lang}.traineddata"));
+        if self.pin(lang, model).is_none()
+            || std::fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+            || self.classify(lang, &path).is(model)
+        {
+            return Ok((SetAside::Untouched, None));
+        }
+        let lock = lock_pack(output_dir, lang)?;
+        Ok((self.set_aside_unverified(lang, model, output_dir)?, lock))
+    }
+
     /// Copy the pinned `model` pack for `lang` into `output_dir` from the first of `sources`
     /// that holds exactly those bytes. Never downloads. Returns whether `output_dir` now holds
     /// the pack.
@@ -312,6 +337,194 @@ pub(crate) enum SetAside {
     /// The file is not the pinned pack, but the directory cannot be written, so it stays and is
     /// used as given.
     Blocked,
+}
+
+/// How long a mover waits for the lock of a pack another thread or process is replacing: the
+/// limit of the one transfer the holder may be running, after which the request fails closed.
+const PACK_LOCK_TIMEOUT: Duration = DOWNLOAD_TIMEOUT;
+const PACK_LOCK_POLL: Duration = Duration::from_millis(25);
+
+/// The lock files this process holds a [`PackLock`] on, with the condition their release
+/// signals. The advisory lock alone does not order the threads of one process everywhere: on
+/// NFS it is a per-process POSIX lock, so a second thread would take it again and closing its
+/// descriptor would release the first thread's lock.
+static HELD_PACK_LOCKS: LazyLock<(Mutex<std::collections::HashSet<PathBuf>>, std::sync::Condvar)> =
+    LazyLock::new(Default::default);
+
+/// An exclusive lock on one language's pack in a tessdata directory, shared by the threads of
+/// this process and, through an advisory lock on `<lang>.traineddata.lock`, by every xberg
+/// process; released when dropped (the advisory lock also when the process exits).
+#[derive(Debug)]
+pub(crate) struct PackLock {
+    path: PathBuf,
+    _file: Option<std::fs::File>,
+}
+
+impl Drop for PackLock {
+    fn drop(&mut self) {
+        let (held, released) = &*HELD_PACK_LOCKS;
+        held.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.path);
+        released.notify_all();
+    }
+}
+
+/// Take the lock of `lang` in `output_dir`, waiting up to [`PACK_LOCK_TIMEOUT`] for the thread
+/// or process that holds it. `None` when the lock file cannot be created because the directory
+/// cannot be written (then no process without write access can move anything there).
+///
+/// The lock file is created once and kept: removing it would let two processes lock different
+/// files of one name. One another user created is opened read-only, which locks as well. A file
+/// system with no advisory locks is warned about once and serialized within this process only;
+/// any other failure, and a wait past the deadline, is an error.
+pub(crate) fn lock_pack(output_dir: &Path, lang: &str) -> std::io::Result<Option<PackLock>> {
+    lock_pack_within(output_dir, lang, PACK_LOCK_TIMEOUT)
+}
+
+fn lock_pack_within(output_dir: &Path, lang: &str, timeout: Duration) -> std::io::Result<Option<PackLock>> {
+    let deadline = Instant::now() + timeout;
+    let path = output_dir.join(format!("{lang}.traineddata.lock"));
+    let timed_out = |path: &Path| {
+        std::io::Error::new(
+            ErrorKind::TimedOut,
+            format!(
+                "timed out after {}s waiting for the lock {} of a pack another xberg thread or process is replacing",
+                timeout.as_secs_f64(),
+                path.display()
+            ),
+        )
+    };
+    {
+        let (held, released) = &*HELD_PACK_LOCKS;
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        while held.contains(&path) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(timed_out(&path));
+            }
+            #[cfg(test)]
+            lock_waits_for_tests::record(&path);
+            held = released
+                .wait_timeout(held, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        held.insert(path.clone());
+    }
+    // ~keep From here the guard releases the in-process lock on every return.
+    let mut lock = PackLock { path, _file: None };
+    let Some(file) = open_lock_file(&lock.path, output_dir)? else {
+        return Ok(None);
+    };
+    loop {
+        match try_lock_file(&file, output_dir) {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(timed_out(&lock.path));
+                }
+                #[cfg(test)]
+                lock_waits_for_tests::record(&lock.path);
+                std::thread::sleep(PACK_LOCK_POLL);
+            }
+            Err(std::fs::TryLockError::Error(error)) if error.kind() == ErrorKind::Interrupted => {}
+            Err(std::fs::TryLockError::Error(error)) if error.kind() == ErrorKind::Unsupported => {
+                warn_unlocked_once(output_dir, &error);
+                break;
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    lock._file = Some(file);
+    Ok(Some(lock))
+}
+
+/// [`std::fs::File::try_lock`], or, in tests, the answer of a file system with no file locks.
+fn try_lock_file(file: &std::fs::File, directory: &Path) -> Result<(), std::fs::TryLockError> {
+    #[cfg(test)]
+    if lock_waits_for_tests::takes_no_locks(directory) {
+        return Err(std::fs::TryLockError::Error(ErrorKind::Unsupported.into()));
+    }
+    let _ = directory;
+    file.try_lock()
+}
+
+/// Open (creating it) the lock file at `path` in `output_dir`, read-only when it exists but
+/// cannot be written. `None` when it cannot be created because the directory cannot be written.
+fn open_lock_file(path: &Path, output_dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let denied = |error: &std::io::Error| {
+        matches!(
+            error.kind(),
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+        )
+    };
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+    {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if denied(&error) => match std::fs::File::open(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(_) if !directory_is_writable(output_dir) => Ok(None),
+            Err(_) => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// Warn, once per directory in this process, that its file system takes no advisory locks.
+fn warn_unlocked_once(directory: &Path, error: &std::io::Error) {
+    static WARNED: LazyLock<Mutex<std::collections::HashSet<PathBuf>>> = LazyLock::new(Default::default);
+    if WARNED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(directory.to_path_buf())
+    {
+        tracing::warn!(
+            directory = %directory.display(),
+            %error,
+            "The file system of xberg's tessdata directory takes no file locks; a wrong pack is replaced \
+             without excluding other processes sharing it"
+        );
+    }
+}
+
+#[cfg(test)]
+mod lock_waits_for_tests {
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex, PoisonError};
+
+    static WAITED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+    pub(super) fn record(path: &Path) {
+        WAITED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf());
+    }
+
+    pub(super) fn waited(path: &Path) -> bool {
+        WAITED.lock().unwrap_or_else(PoisonError::into_inner).contains(path)
+    }
+
+    static NO_LOCKS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+    /// Make `directory` act as a file system that takes no file locks.
+    pub(super) fn take_no_locks(directory: &Path) {
+        NO_LOCKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(directory.to_path_buf());
+    }
+
+    pub(super) fn takes_no_locks(directory: &Path) -> bool {
+        NO_LOCKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(directory)
+    }
 }
 
 /// Whether a file can be created in `directory`, probed by creating and removing one.
@@ -1621,6 +1834,200 @@ mod tests {
             1,
             "no reserved name is left"
         );
+    }
+
+    /// Wait until a thread has blocked on the pack lock at `path`.
+    fn until_waiting(path: &std::path::Path) {
+        let deadline = Instant::now() + TIMEOUT;
+        while !super::lock_waits_for_tests::waited(path) {
+            assert!(Instant::now() < deadline, "no thread waited for {}", path.display());
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    #[test]
+    fn a_set_aside_keeps_other_threads_out_until_its_caller_drops_the_lock() {
+        use super::{PinTables, SetAside, TessdataModel};
+        use std::sync::mpsc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        std::fs::write(directory.path().join("eng.traineddata"), b"fast").unwrap();
+
+        let (outcome, lock) = pins
+            .set_aside_locked("eng", TessdataModel::Best, directory.path())
+            .unwrap();
+        assert_eq!(outcome, SetAside::Moved);
+        assert!(
+            lock.is_some(),
+            "the mover holds the lock until it has published the pack"
+        );
+
+        let (locked_tx, locked_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let lock = super::lock_pack(directory.path(), "eng").unwrap();
+                locked_tx.send(()).unwrap();
+                drop(lock);
+            });
+            until_waiting(&directory.path().join("eng.traineddata.lock"));
+            assert!(
+                locked_rx.try_recv().is_err(),
+                "another thread of this process waits while the path is missing"
+            );
+            drop(lock);
+            locked_rx.recv_timeout(TIMEOUT).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_mover_that_waited_for_the_lock_keeps_the_pack_published_meanwhile() {
+        use super::{PinTables, SetAside, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        let pack = directory.path().join("eng.traineddata");
+        std::fs::write(&pack, b"fast").unwrap();
+
+        let publisher = super::lock_pack(directory.path(), "eng").unwrap();
+        let outcome = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                pins.set_aside_locked("eng", TessdataModel::Best, directory.path())
+                    .map(|(outcome, _lock)| outcome)
+            });
+            until_waiting(&directory.path().join("eng.traineddata.lock"));
+            std::fs::remove_file(&pack).unwrap();
+            std::fs::write(&pack, b"best!").unwrap();
+            drop(publisher);
+            waiter.join().unwrap()
+        });
+
+        assert_eq!(outcome.unwrap(), SetAside::Untouched);
+        assert_eq!(
+            std::fs::read(&pack).unwrap(),
+            b"best!",
+            "the published pack is not moved"
+        );
+    }
+
+    #[test]
+    fn a_lock_another_process_holds_is_waited_for_until_the_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("eng.traineddata.lock");
+        // ~keep Its own open file description, as another process has.
+        let other = std::fs::File::create(&path).unwrap();
+        other.lock().unwrap();
+
+        let error = super::lock_pack_within(directory.path(), "eng", Duration::from_millis(100)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(error.to_string().contains("eng.traineddata.lock"), "{error}");
+        drop(other);
+        assert!(
+            super::lock_pack_within(directory.path(), "eng", Duration::from_millis(100))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_lock_this_process_holds_is_waited_for_until_the_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let held = super::lock_pack(directory.path(), "eng").unwrap();
+        let waited = std::thread::scope(|scope| {
+            scope
+                .spawn(|| super::lock_pack_within(directory.path(), "eng", Duration::from_millis(100)))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(waited.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        drop(held);
+        assert!(super::lock_pack(directory.path(), "eng").unwrap().is_some());
+    }
+
+    #[test]
+    fn threads_of_one_process_exclude_each_other_where_the_file_system_takes_no_locks() {
+        let directory = tempfile::tempdir().unwrap();
+        super::lock_waits_for_tests::take_no_locks(directory.path());
+        let held = super::lock_pack(directory.path(), "eng").unwrap();
+        assert!(
+            held.is_some(),
+            "a file system without locks still moves, with a warning"
+        );
+        let waited = std::thread::scope(|scope| {
+            scope
+                .spawn(|| super::lock_pack_within(directory.path(), "eng", Duration::from_millis(100)))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(
+            waited.unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut,
+            "a second thread must not move the pack while the first one replaces it"
+        );
+        drop(held);
+        assert!(super::lock_pack(directory.path(), "eng").unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_another_user_created_is_locked_read_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("eng.traineddata.lock");
+        std::fs::write(&path, b"").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            // ~keep A superuser writes any file, so the fallback is not reached.
+            return;
+        }
+
+        let lock = super::lock_pack(directory.path(), "eng").unwrap();
+        assert!(lock.is_some(), "a read-only lock file still locks");
+        let other = std::fs::File::open(&path).unwrap();
+        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    }
+
+    #[test]
+    fn a_pack_lock_that_cannot_be_taken_fails_closed_and_moves_nothing() {
+        use super::{PinTables, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        let pack = directory.path().join("eng.traineddata");
+        std::fs::write(&pack, b"fast").unwrap();
+        // ~keep A directory where the lock file goes cannot be opened as one.
+        std::fs::create_dir(directory.path().join("eng.traineddata.lock")).unwrap();
+
+        assert!(
+            pins.set_aside_locked("eng", TessdataModel::Best, directory.path())
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&pack).unwrap(), b"fast", "nothing is moved unlocked");
+    }
+
+    #[test]
+    fn a_pinned_pack_takes_no_lock_and_leaves_no_lock_file() {
+        use super::{PinTables, SetAside, TessdataModel};
+
+        let directory = tempfile::tempdir().unwrap();
+        let best_pack = hex::encode(Sha256::digest(b"best!"));
+        let best = [("eng", best_pack.as_str(), 5)];
+        let pins = PinTables { fast: &[], best: &best };
+        std::fs::write(directory.path().join("eng.traineddata"), b"best!").unwrap();
+
+        let (outcome, lock) = pins
+            .set_aside_locked("eng", TessdataModel::Best, directory.path())
+            .unwrap();
+        assert_eq!(outcome, SetAside::Untouched);
+        assert!(lock.is_none());
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]

@@ -2718,6 +2718,18 @@ pub(super) fn build_mixed_ocr_page_document(
     crate::types::internal::InternalDocument,
     Vec<crate::pdf::structure::types::PdfParagraph>,
 )> {
+    // A parsed page document (VLM or candle Markdown) holds the page's tables only there, with any
+    // boxes in the processed image's pixels. Carry them as the backend's tables, so the rotation undo
+    // and the conversion to bottom-left page points below reach them; they go back into the page
+    // document with the converted boxes (GH#1895, #3493). ~keep
+    if result.tables.is_empty()
+        && let Some(document) = result
+            .ocr_internal_document
+            .as_mut()
+            .filter(|document| crate::extraction::derive::is_adopted_ocr_document(document))
+    {
+        result.tables = std::mem::take(&mut document.tables);
+    }
     super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px);
     let mut backend_tables = std::mem::take(&mut result.tables);
     let mut raw_backend_elements = result.ocr_elements.take().unwrap_or_default();
@@ -5774,6 +5786,36 @@ mod vlm_markdown_page_tests {
         assert_eq!(
             crate::rendering::render_markdown(&page),
             "# MINUTES\n\n- [x] done\n- [ ] open\n\n| Item | Vote |\n| --- | --- |\n| 1 | Approved |\n\nClosing.\n"
+        );
+    }
+    /// A table box a backend placed on its parsed page document (GLM-OCR's paired mode) is in the
+    /// processed image's top-left pixels; on the page it is in bottom-left PDF points, like a
+    /// backend's public table boxes (GH#1895, #3493).
+    #[test]
+    fn a_parsed_page_table_box_reaches_bottom_left_page_points() {
+        let text = "| Item | Vote |\n|---|---|\n| 1 | Approved |";
+        let mut result =
+            crate::llm::vlm_ocr::build_vlm_result(text.into(), None, &[], vec!["eng".into()], true, None).unwrap();
+        let page_document = result.ocr_internal_document.as_mut().expect("page document");
+        page_document.tables[0].bounding_box = Some(crate::types::BoundingBox {
+            x0: 40.0,
+            y0: 80.0,
+            x1: 200.0,
+            y1: 160.0,
+        });
+        let margins = crate::pdf::native::text::PageMarginFractions::default();
+        let (page, _) =
+            build_mixed_ocr_page_document(&mut result, &Default::default(), 1, 400, 800, 200.0, 400.0, margins)
+                .expect("page document");
+        assert_eq!(page.tables.len(), 1);
+        assert_eq!(
+            page.tables[0].bounding_box,
+            Some(crate::types::BoundingBox {
+                x0: 20.0,
+                y0: 320.0,
+                x1: 100.0,
+                y1: 360.0,
+            })
         );
     }
 }

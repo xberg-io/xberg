@@ -309,7 +309,7 @@ impl OcrBackend for TrocrBackend {
             source: None,
         })??;
 
-        Ok(super::ocr_result::build_ocr_document(
+        super::ocr_result::build_ocr_document(
             content,
             Vec::new(),
             &image_bytes,
@@ -320,7 +320,7 @@ impl OcrBackend for TrocrBackend {
                 // TrOCR has no task selection; every call is plain-text OCR. ~keep
                 plain_text_task: true,
             },
-        ))
+        )
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {

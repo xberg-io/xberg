@@ -164,9 +164,10 @@ impl TessdataManager {
             if self.is_language_cached(lang) {
                 continue;
             }
-            if self.model == TessdataModel::Best {
-                let set_aside = super::tessdata_download::PINNED
-                    .set_aside_unverified(lang, self.model, &self.cache_dir)
+            // ~keep Held until the pack is published, so no other process moves it aside meanwhile.
+            let _pack_lock = if self.model == TessdataModel::Best {
+                let (set_aside, lock) = super::tessdata_download::PINNED
+                    .set_aside_locked(lang, self.model, &self.cache_dir)
                     .map_err(|e| {
                         OcrError::TesseractInitializationFailed(format!(
                             "'{lang}.traineddata' in {} is not the pinned {} language pack and could not be \
@@ -176,12 +177,15 @@ impl TessdataManager {
                         ))
                     })?;
                 // ~keep The directory cannot be written, so nothing can be fetched into it either;
-                // set_aside_unverified has warned that the file stays.
+                // set_aside_locked has warned that the file stays.
                 if set_aside == super::tessdata_download::SetAside::Blocked {
                     blocked.push(lang);
                     continue;
                 }
-            }
+                lock
+            } else {
+                None
+            };
             tracing::info!(
                 lang,
                 model = %self.model,

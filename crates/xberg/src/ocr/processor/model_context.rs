@@ -56,6 +56,13 @@ fn identify_packs(directory: &str, languages: &[String]) -> (blake3::Hash, bool)
     (hasher.finalize(), known)
 }
 
+/// Open the engine's model context for `language` in `directory`, as an OCR read does, for tests
+/// of the outer key outside this module.
+#[cfg(all(test, feature = "pdf", unix))]
+pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &str) {
+    ModelContext::for_config(directory.to_str().unwrap().to_owned(), 3, vec![language.to_owned()]).unwrap();
+}
+
 #[derive(Clone)]
 struct PrimaryModels {
     languages: Vec<String>,
@@ -349,6 +356,10 @@ impl ModelContext {
 
     fn for_config(directory: String, psm: u8, languages: Vec<String>) -> Result<Self, OcrError> {
         let mut context = Self::for_path(directory, psm)?;
+        crate::core::extractor::cacheability::read_primary_directory(
+            &context.canonical_directory,
+            &languages.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         let (hash, known) = identify_packs(&context.directory, &languages);
         if known {
             crate::core::extractor::cacheability::observe_primary_packs(
@@ -864,6 +875,55 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "unchanged packs still publish"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn text_read_from_another_directory_than_the_key_recorded_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let keyed = tempfile::tempdir().unwrap();
+        let fallback = tempfile::tempdir().unwrap();
+        for root in [&keyed, &fallback] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+            std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        }
+        let read_from = |root: &tempfile::TempDir, language: &str| {
+            ModelContext::for_config(root.path().to_str().unwrap().to_owned(), 3, vec![language.to_owned()]).unwrap();
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["eng"]));
+            read_from(&fallback, "eng");
+            // ~keep The key's directory serves again by the time the publish check recomputes it.
+            assert!(key_for_tests(keyed.path(), &["eng"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from the fallback directory must not be published under the key of the first"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            read_from(&fallback, "eng");
+            assert!(key_for_tests(keyed.path(), &["eng"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the order of the key and the read does not matter"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["eng"]));
+            read_from(&keyed, "eng");
+            read_from(&fallback, "deu");
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "a read from the keyed directory, or of languages the key did not bind, still publishes"
             );
         })
         .await;

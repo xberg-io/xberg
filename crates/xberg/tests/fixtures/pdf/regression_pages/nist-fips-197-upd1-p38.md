@@ -28,13 +28,9 @@
 
 Key = 8e 73 b0 f7 da 0e 64 52 c8 10 f3 2b 80 90 79 e5 62 f8 ea d2 52 2c 6b 7b for Nk = 6, which results in
 
-$$
-w_{0} = 8e73b0f7 w_{1} = da0e6452 w_{2} = c810f32b
-$$
+w<sub>0</sub> = 8e73b0f7 w<sub>1</sub> = da0e6452 w<sub>2</sub> = c810f32b
 
-$$
-w_{3} = 809079e5 w_{4} = 62f8ead2 w_{5} = 522c6b7b
-$$
+w<sub>3</sub> = 809079e5 w<sub>4</sub> = 62f8ead2 w<sub>5</sub> = 522c6b7b
 
 $w&#91;i&#93; = i$ (dec) temp After RO TWO R D() After SU
 
