@@ -339,7 +339,9 @@ fn unit_base(segments: &[&SegmentData], edges: &RightEdges, unit: &[usize]) -> O
 }
 
 /// Whether a run larger than `script`, on `carrier`'s line, other than `carrier`, covers `at` by more
-/// than `margin` on both sides.
+/// than `margin` on both sides. A run that overlaps `carrier` itself by more than `margin` does not
+/// count: two full-size runs cannot share one place, so its extent was reported across its
+/// neighbours, not over the script (NIST SP 811 p. 18 reports ` kg ` across `· s` of `kg · s⁻³`).
 fn line_run_spans(
     segments: &[&SegmentData],
     carrier: &SegmentData,
@@ -348,9 +350,12 @@ fn line_run_spans(
     margin: f32,
 ) -> bool {
     let line_tolerance = carrier.font_size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
+    let (carrier_left, carrier_right) = carrier.upright_advance_extent();
     segments.iter().any(|run| {
         let (left, right) = run.upright_advance_extent();
+        let carrier_overlap = right.min(carrier_right) - left.max(carrier_left);
         !std::ptr::eq(*run, carrier)
+            && carrier_overlap <= margin
             && run.font_size > script.font_size
             && (run.upright_baseline() - carrier.upright_baseline()).abs() <= line_tolerance
             && left < at - margin

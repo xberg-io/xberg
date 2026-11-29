@@ -977,3 +977,43 @@ fn a_bracket_touching_a_numerators_letter_seats_it_on_its_line() {
         [None, None, None, Some(2), Some(2), Some(2), None]
     );
 }
+
+/// NIST SP 811 p. 18's `W/m²` row at its measured geometry: the ` kg ` run is reported across the
+/// `·` and ` s` after it, past the exponent's start. A run overlapping the base itself is an extent
+/// artifact, not text over the script, so the `−3` set beside ` s` in its own paragraph joins it.
+#[test]
+fn a_run_reported_across_the_base_does_not_keep_its_exponent_off_the_line() {
+    let base_row = vec![
+        segment("W/m", 320.39, 20.18, 466.86, 10.02),
+        segment(" kg ", 343.62, 89.58, 466.86, 10.02),
+        segment("·", 395.94, 2.79, 466.86, 10.02),
+        segment(" s", 398.70, 6.43, 466.86, 10.02),
+    ];
+    let exponent = vec![
+        segment("−", 405.12, 3.65, 471.36, 6.48),
+        segment("3", 408.78, 3.24, 471.36, 6.48),
+    ];
+    let page: Vec<SegmentData> = base_row.iter().chain(&exponent).cloned().collect();
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None, None, Some(3), Some(3)]);
+    let mut paragraphs = blocks_to_paragraphs(base_row, &[(10.02, None)], &[]);
+    paragraphs.extend(blocks_to_paragraphs(exponent, &[(10.02, None)], &[]));
+    assert_eq!(paragraphs.len(), 2, "{:?}", line_texts(&paragraphs));
+    join_stray_scripts(&mut paragraphs);
+    assert_eq!(line_texts(&paragraphs), [[["W/m", " kg ", "·", " s", "−", "3"]]]);
+}
+
+/// A full-size run of the base's line that starts in the gap before the script and covers its
+/// start, overlapping the base by less than the edge margin, is text over the script: the script
+/// is refused. Without that run it hangs on the base.
+#[test]
+fn a_run_covering_the_scripts_start_beside_its_base_refuses_the_script() {
+    let base = segment("s", 100.0, 4.0, 300.0, 10.0);
+    let script = segment("2", 106.0, 3.0, 304.5, 7.0);
+    let lone = [base.clone(), script.clone()];
+    let segments: Vec<&SegmentData> = lone.iter().collect();
+    assert_eq!(script_parents(&segments), [None, Some(0)]);
+    let covered = [base, segment("kg", 103.4, 10.0, 300.0, 10.0), script];
+    let segments: Vec<&SegmentData> = covered.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None]);
+}
