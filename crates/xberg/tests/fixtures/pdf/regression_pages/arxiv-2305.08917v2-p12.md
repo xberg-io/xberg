@@ -4,7 +4,7 @@
 
 3.5
 
-*L*~*x*~= *L*~*y*~=10, $t =4$ CDW ED, $L=6$ ED, $L=8$
+*L*<sub>*x*</sub>= *L*<sub>*y*</sub>=10, $t =4$ CDW ED, $L=6$ ED, $L=8$
 
 3.0
 
@@ -145,7 +145,7 @@ QMC, $L=8$
 
 *t*
 
-FIG. 8: Comparison of Meron Cluster QMC values with the ED values for χ~EEcorr~ (top), χ~CDW~ (middle), and the ¯ bare ψψ (bottom). tions:
+FIG. 8: Comparison of Meron Cluster QMC values with the ED values for χ<sub>EEcorr</sub> (top), χ<sub>CDW</sub> (middle), and the ¯ bare ψψ (bottom). tions:
 
 $$
 \chi_{CDW}=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x+y}n_{x}-\frac{1}{2}
@@ -155,7 +155,7 @@ $$
 n_{y}-\frac{1}{2}
 $$
 
-¯$\psi\psi=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x}n_{x}$ (27) TABLE III: Results for the observables χ $,\chi_{CDW}$~EEcorr~ χ =
+¯$\psi\psi=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x}n_{x}$ (27) TABLE III: Results for the observables χ $,\chi_{CDW}$<sub>EEcorr</sub> χ =
 
 $$
 \frac{1}{L_{{}^{t}x,y,t}}^{X}s_{x,x+1}^{3}\cdot s_{y,y+1}^{3}.

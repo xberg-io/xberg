@@ -129,16 +129,12 @@ fn kept_numbers(text: &str) -> usize {
 
 fn assert_rows_preserved(text: &str, minimum: usize, label: &str) -> usize {
     let rows = surviving_rows(text);
-    println!(
-        "#3337 scan replay: {label}: {} of {ROWS} rows preserved, {} of {} numbers (rows {rows:?})",
+    assert!(
+        rows.len() >= minimum,
+        "{label}: kept {} of {ROWS} rows, floor {minimum}, {} of {} numbers (rows {rows:?})\n{text}",
         rows.len(),
         kept_numbers(text),
         ROWS * COLUMNS
-    );
-    assert!(
-        rows.len() >= minimum,
-        "{label}: kept {} of {ROWS} rows, floor {minimum} (rows {rows:?})\n{text}",
-        rows.len()
     );
     rows.len()
 }

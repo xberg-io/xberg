@@ -614,7 +614,7 @@ fn remove_recovered_table_lines(
     });
 }
 
-fn paragraph_segment_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32)> {
+pub(super) fn paragraph_segment_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     paragraph
         .lines
         .iter()
@@ -1052,6 +1052,7 @@ fn table_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], table: &crate::ty
                 .enumerate()
                 .map(|(slot, &(_, paragraph))| (slot, paragraph)),
             table_y,
+            table.bounding_box.map(|bbox| (bbox.x0 as f32, bbox.x1 as f32)),
             paragraphs.len(),
         )
     };
@@ -1080,22 +1081,64 @@ fn table_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], table: &crate::ty
     vertical_insertion_slot(
         overlapping.iter().map(|(slot, paragraph)| (*slot, *paragraph)),
         table_y,
+        Some((table_bbox.x0 as f32, table_bbox.x1 as f32)),
         end_slot,
     )
 }
 
+/// The first slot whose paragraph lies below `table_y`; `table_x` (the table's left and right)
+/// lets a paragraph's own first line decide where its block straddles the table's top.
 fn vertical_insertion_slot<'a>(
     mut paragraphs: impl Iterator<Item = (usize, &'a PdfParagraph)>,
     table_y: f32,
+    table_x: Option<(f32, f32)>,
     end_slot: usize,
 ) -> usize {
     paragraphs
         .find_map(|(slot, paragraph)| {
-            paragraph_vertical_anchor(paragraph)
+            paragraph_anchor_against_table(paragraph, table_y, table_x)
                 .is_some_and(|paragraph_y| paragraph_y < table_y)
                 .then_some(slot)
         })
         .unwrap_or(end_slot)
+}
+
+/// How far below a table's top, in ems of a line's font, the line lies when a table row (its
+/// heading) is drawn above it.
+const TABLE_ROW_ABOVE_EM: f32 = 1.5;
+
+/// [`paragraph_vertical_anchor`], except for a paragraph whose block straddles the table's top
+/// while its own first line is drawn over the table's columns, below a row of the table: that
+/// line decides, so a formula set under a table's heading and grouped with the lines above the
+/// table follows the table. A line level with the table's top row keeps the block's place.
+fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_x: Option<(f32, f32)>) -> Option<f32> {
+    let anchor = paragraph_vertical_anchor(paragraph)?;
+    let straddles = paragraph
+        .block_bbox
+        .is_some_and(|(_, bottom, _, top)| bottom < table_y && top >= table_y);
+    let own_line = || {
+        let (table_left, table_right) = table_x?;
+        let line = paragraph.lines.first()?;
+        let left = line
+            .segments
+            .iter()
+            .map(|segment| segment.x)
+            .fold(f32::INFINITY, f32::min);
+        let right = line
+            .segments
+            .iter()
+            .map(|segment| segment.x + segment.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        line.baseline_y
+            .filter(|baseline| baseline.is_finite())
+            .filter(|baseline| *baseline < table_y - line.dominant_font_size * TABLE_ROW_ABOVE_EM)
+            .filter(|_| horizontal_ranges_overlap(left, right, table_left, table_right))
+    };
+    Some(if straddles {
+        own_line().unwrap_or(anchor)
+    } else {
+        anchor
+    })
 }
 
 fn paragraph_horizontal_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32)> {
@@ -1544,6 +1587,26 @@ fn copy_mapped(out: &mut String, text: &str, from: usize, to: usize, start_map: 
     }
 }
 
+/// [`copy_mapped`] into TeX source: a literal brace of the text is written `\{` or `\}`, since
+/// bare it would open or close a group.
+fn copy_math_mapped(
+    out: &mut String,
+    text: &str,
+    from: usize,
+    to: usize,
+    start_map: &mut [usize],
+    end_map: &mut [usize],
+) {
+    for (offset, ch) in text[from..to].char_indices() {
+        start_map[from + offset] = out.len();
+        end_map[from + offset] = out.len();
+        if matches!(ch, '{' | '}') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+}
+
 /// Append `text[start..end]` as TeX source: each script annotation inside it becomes
 /// `^{..}` or `_{..}`. `scripts` must satisfy [`math_span_holds_its_scripts`].
 fn append_math_source(
@@ -1560,7 +1623,7 @@ fn append_math_source(
     let mut cursor = start;
     for script in ordered {
         let (script_start, script_end) = (script.start as usize, script.end as usize);
-        copy_mapped(out, text, cursor, script_start, start_map, end_map);
+        copy_math_mapped(out, text, cursor, script_start, start_map, end_map);
         start_map[script_start] = out.len();
         end_map[script_start] = out.len();
         out.push_str(if script.kind == AnnotationKind::Superscript {
@@ -1568,11 +1631,11 @@ fn append_math_source(
         } else {
             "_{"
         });
-        copy_mapped(out, text, script_start, script_end, start_map, end_map);
+        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
         out.push('}');
         cursor = script_end;
     }
-    copy_mapped(out, text, cursor, end, start_map, end_map);
+    copy_math_mapped(out, text, cursor, end, start_map, end_map);
 }
 
 /// The whole of `text` as TeX source with its script annotations written as `^{..}` and
@@ -3341,6 +3404,49 @@ mod tests {
         );
     }
 
+    /// Gutenberg 36670 p251: the formula of a table's first row was grouped into one block with
+    /// the answers above the table, so the block's top put it before the table; its own line,
+    /// drawn over the table, puts it after.
+    #[test]
+    fn test_paragraph_drawn_in_a_table_row_follows_the_table_though_its_block_starts_above() {
+        let in_block = |text: &str, baseline_y: f32| {
+            let mut paragraph = make_paragraph_at(text, None, baseline_y);
+            for segment in &mut paragraph.lines[0].segments {
+                segment.x = 185.0;
+                segment.width = 50.0;
+            }
+            paragraph.block_bbox = Some((18.0, 288.0, 315.0, 378.0));
+            paragraph
+        };
+        let pages = vec![vec![in_block("Answer 28", 343.0), in_block("Exercise 11", 288.0)]];
+        let tables = vec![make_table_in_box("| Exercise 42 |", 24.0, 331.0, 321.0)];
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["Answer 28", "<table>", "Exercise 11"]);
+    }
+
+    /// Gutenberg 33283 p59: a formula level with a table's top row, grouped with the lines above
+    /// the table, keeps its block's place before the table.
+    #[test]
+    fn test_paragraph_level_with_a_tables_top_row_keeps_its_blocks_place() {
+        let mut paragraph = make_paragraph_at("Third row formula", None, 315.0);
+        for segment in &mut paragraph.lines[0].segments {
+            segment.x = 185.0;
+            segment.width = 50.0;
+        }
+        paragraph.block_bbox = Some((18.0, 315.0, 315.0, 378.0));
+        let pages = vec![vec![make_paragraph_in_box("Answer 28", 360.0, 18.0, 315.0), paragraph]];
+        let tables = vec![make_table_in_box("| Fourth row |", 24.0, 331.0, 321.0)];
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(
+            page_element_labels(&document),
+            ["Answer 28", "Third row formula", "<table>"]
+        );
+    }
+
     #[test]
     fn test_right_column_table_uses_right_column_vertical_boundary() {
         let pages = vec![vec![
@@ -4821,6 +4927,23 @@ mod tests {
             None,
         );
         assert_eq!(builder.build().elements[0].text, "so $x_{1} = 0$ here");
+    }
+
+    /// A literal brace of the source is a character, not a TeX group: unescaped, it leaves the
+    /// run's TeX unbalanced (gutenberg-38769 p458 once read `$p = f{ y^{2}$ + ab}`).
+    #[test]
+    fn inline_math_escapes_literal_braces_of_the_source() {
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.set_inline_math(true);
+        let text = "so p = f{ y2 + ab} here";
+        push_text_with_inline_math(
+            &mut builder,
+            text,
+            vec![script_note(text, "2", AnnotationKind::Superscript)],
+            None,
+            None,
+        );
+        assert_eq!(builder.build().elements[0].text, "so $p = f\\{ y^{2}$ + ab} here");
     }
 
     /// A run whose script has no base inside it cannot be written as TeX, so the paragraph keeps

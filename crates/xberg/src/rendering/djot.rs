@@ -22,6 +22,9 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     // Where the text of the last block written ends, while that block can take an inline
     // footnote marker. A `FootnoteRef` follows the block that cites it.
     let mut inline_block_end: Option<usize> = None;
+    // A list item is written as one line ending in a single newline. A block written right
+    // after it would continue the item's paragraph lazily, so it gets a blank line first.
+    let mut after_list_item = false;
 
     for (i, elem) in doc.elements.iter().enumerate() {
         if !is_body_element(elem) {
@@ -30,12 +33,21 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
 
         if is_container_end(elem) {
             handle_container_end(&elem.kind, &mut state);
+            if after_list_item && elem.kind == ElementKind::ListEnd && state.list_depth() == 0 {
+                push_with_bq(&mut out, "\n", state.blockquote_depth());
+                after_list_item = false;
+            }
             continue;
         }
 
         state.pop_to_depth(elem.depth);
 
         let bq_depth = state.blockquote_depth();
+
+        if after_list_item && starts_a_block(elem.kind) {
+            push_with_bq(&mut out, "\n", bq_depth);
+            after_list_item = false;
+        }
 
         match elem.kind {
             ElementKind::Title => {
@@ -109,7 +121,7 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
                         push_with_bq(&mut out, &anchor, bq_depth);
                     }
                     let table_str = if !table.cells.is_empty() {
-                        render_table_djot(&table.cells)
+                        render_cells_djot(&table.cells, elem.attributes.as_ref())
                     } else {
                         table.markdown.clone()
                     };
@@ -267,6 +279,10 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
             ElementKind::GroupEnd => {}
         }
 
+        if matches!(elem.kind, ElementKind::ListItem { .. }) {
+            after_list_item = true;
+        }
+
         inline_block_end = match elem.kind {
             ElementKind::Title
             | ElementKind::Heading { .. }
@@ -338,6 +354,22 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     }
 
     finalize_output(out)
+}
+
+/// Whether `kind` writes a block of its own, as opposed to a list item, a container start or
+/// nothing in the flow.
+fn starts_a_block(kind: ElementKind) -> bool {
+    !matches!(
+        kind,
+        ElementKind::ListItem { .. }
+            | ElementKind::ListStart { .. }
+            | ElementKind::FootnoteRef
+            | ElementKind::FootnoteDefinition
+            | ElementKind::CommentRef
+            | ElementKind::CommentDefinition
+            | ElementKind::Citation
+            | ElementKind::PageBreak
+    )
 }
 
 /// Render the document-level PDF annotations (issue #63) as a Djot section:
@@ -569,6 +601,134 @@ fn block_text_end(out: &str, bq_depth: usize) -> usize {
 /// Plain text segments and annotated spans are normalized (whitespace collapsed,
 /// newlines replaced, control characters stripped) to match the markdown renderer.
 /// Code spans are left un-normalized to preserve literal content.
+/// A table's cells as Djot, with the scripts the element's private cell annotations record.
+fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<String, String>>) -> String {
+    let scripts = super::table_scripts::read_annotations(attributes, cells);
+    if scripts.is_empty() {
+        render_table_djot(cells)
+    } else {
+        render_table_djot(&cells_with_djot_scripts(cells, &scripts))
+    }
+}
+
+/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text, an
+/// underline as `[x]{.underline}` and a strikethrough as `{-x-}`. A cell with scripts escapes its
+/// own `^`, `~`, `\\`, the `-` of `-}` and the `{` of `{-` so they cannot pair with the markers,
+/// outside its code spans, where a script is not written either; a backslash that already escapes
+/// ASCII punctuation stays as it is unless a marker falls between the two. A cell without scripts
+/// keeps its text as it is. At one offset a closing marker comes before an opening one; a wider span
+/// opens first and closes last, and of two spans with equal bounds the one recorded last (the
+/// outer, as the inner closes first) opens first and closes last. ~keep
+fn cells_with_djot_scripts(
+    cells: &[Vec<String>],
+    scripts: &ahash::AHashMap<(usize, usize), Vec<crate::types::document_structure::TextAnnotation>>,
+) -> Vec<Vec<String>> {
+    let mut marked = cells.to_vec();
+    for (&(row, col), annotations) in scripts {
+        let Some(cell) = marked.get_mut(row).and_then(|cells| cells.get_mut(col)) else {
+            continue;
+        };
+        let code = code_span_ranges(cell);
+        let mut markers: Vec<(usize, bool, u32, usize, &str)> = Vec::with_capacity(annotations.len() * 2);
+        for (index, annotation) in annotations.iter().enumerate() {
+            let (open, close) = match annotation.kind {
+                AnnotationKind::Superscript => ("^", "^"),
+                AnnotationKind::Subscript => ("~", "~"),
+                AnnotationKind::Underline => ("[", "]{.underline}"),
+                AnnotationKind::Strikethrough => ("{-", "-}"),
+                _ => continue,
+            };
+            let (start, end) = (annotation.start as usize, annotation.end as usize);
+            if code.iter().any(|range| range.start < end && start < range.end) {
+                continue;
+            }
+            markers.push((end, false, u32::MAX - annotation.start, index, close));
+            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, open));
+        }
+        if markers.is_empty() {
+            continue;
+        }
+        markers.sort_unstable();
+        *cell = write_djot_cell(cell, &markers, &code);
+    }
+    marked
+}
+
+/// One cell's text with `markers` inserted at their offsets and its own Djot markers escaped.
+fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, &str)], code: &[std::ops::Range<usize>]) -> String {
+    let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
+    let mut text = String::with_capacity(cell.len() + markers.len() * 2);
+    let mut pending = markers.iter().peekable();
+    let mut chars = cell.char_indices().peekable();
+    let mut escaped = false;
+    while let Some((offset, ch)) = chars.next() {
+        while let Some(&(.., marker)) = pending.next_if(|marker| marker.0 == offset) {
+            text.push_str(marker);
+        }
+        if std::mem::take(&mut escaped) || in_code(offset) {
+            text.push(ch);
+            continue;
+        }
+        // A marker between the backslash and its character would end up escaped instead. ~keep
+        if ch == '\\'
+            && chars.peek().is_some_and(|&(next_offset, next)| {
+                next.is_ascii_punctuation() && pending.peek().is_none_or(|marker| marker.0 != next_offset)
+            })
+        {
+            escaped = true;
+        } else if matches!(ch, '^' | '~' | '\\')
+            // A literal `-}` or `{-` would close or open a strikethrough. ~keep
+            || (ch == '-' && chars.peek().is_some_and(|&(_, next)| next == '}'))
+            || (ch == '{' && chars.peek().is_some_and(|&(_, next)| next == '-'))
+        {
+            text.push('\\');
+        }
+        text.push(ch);
+    }
+    for &(.., marker) in pending {
+        text.push_str(marker);
+    }
+    text
+}
+
+/// The byte ranges of the backtick code spans in `text`, delimiters included. An unclosed run of
+/// backticks opens a code span to the end, as Djot reads it; a backslash-escaped backtick opens none.
+fn code_span_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = text.as_bytes();
+    let run = |from: usize| bytes[from..].iter().take_while(|byte| **byte == b'`').count();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && bytes.get(index + 1).is_some_and(u8::is_ascii_punctuation) {
+            index += 2;
+            continue;
+        }
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let width = run(index);
+        let mut close = index + width;
+        let mut matched = None;
+        while close < bytes.len() {
+            if bytes[close] == b'`' {
+                let other = run(close);
+                if other == width {
+                    matched = Some(close + other);
+                    break;
+                }
+                close += other;
+            } else {
+                close += 1;
+            }
+        }
+        let end = matched.unwrap_or(bytes.len());
+        ranges.push(index..end);
+        index = end;
+    }
+    ranges
+}
+
 fn render_djot_annotated(text: &str, annotations: &[crate::types::document_structure::TextAnnotation]) -> String {
     let inline = render_djot_inline(text, annotations);
     match escape_block_prefix(&inline, false) {

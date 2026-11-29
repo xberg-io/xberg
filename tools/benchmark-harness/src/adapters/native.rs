@@ -1099,6 +1099,6 @@ mod tests {
         );
         assert_eq!(result.metrics.peak_memory_bytes, 0);
         assert_eq!(result.metrics.cpu_seconds, 0.0);
-        assert!(result.duration.as_millis() < 1000);
+        assert_eq!(result.extracted_text.as_deref().map(str::trim), Some("Hello, world!"));
     }
 }

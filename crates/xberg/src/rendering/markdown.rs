@@ -168,6 +168,9 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     if let Cow::Owned(s) = collapse_excess_newlines(&output) {
         output = s;
     }
+    if let Cow::Owned(s) = table_item_marker::join_table_to_item_marker(&output) {
+        output = s;
+    }
     output = append_annotations_section(output, doc.annotations.as_deref());
     output.truncate(output.trim_end().len());
     if !output.is_empty() {
@@ -176,6 +179,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     output
 }
 
+mod table_item_marker;
 mod tag_ownership;
 
 /// Retain canonical list boundaries and configured page markers while dropping other HTML comment lines.
@@ -259,6 +263,7 @@ fn lower_standard_inline_html<'a>(
     for node in root.descendants().collect::<Vec<_>>() {
         let (opening, closing) = match node.data.borrow().value {
             NodeValue::Superscript => ("<sup>", "</sup>"),
+            NodeValue::Subscript => ("<sub>", "</sub>"),
             NodeValue::Underline => ("<u>", "</u>"),
             _ => continue,
         };

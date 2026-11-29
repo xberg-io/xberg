@@ -39,6 +39,11 @@ pub use element_id::InternalElementId;
 pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
 pub(crate) const MARKDOWN_PLAIN_TEXT_ATTRIBUTE: &str = "xberg:internal:markdown-plain-text";
 pub(crate) const MARKDOWN_ROW_LINES_ATTRIBUTE: &str = "xberg:internal:markdown-row-lines";
+/// Marks a paragraph, list item or table whose `\n` (in its text or its cells) are hard line
+/// breaks the source asked for, which renderers keep instead of folding into spaces.
+pub(crate) const HARD_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:hard-line-breaks";
+/// Marks a paragraph whose line breaks Markdown output keeps as soft breaks; a blank line ends the paragraph.
+pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown-line-breaks";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
 
@@ -489,8 +494,13 @@ impl InternalDocument {
     }
 
     /// Remove the tables whose elements were dropped, renumbering the `Table` elements that remain.
-    #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
-    fn drop_orphaned_tables(&mut self, dropped: &[u32]) {
+    #[cfg(any(
+        feature = "office",
+        feature = "hwpx",
+        feature = "wordperfect",
+        all(feature = "liter-llm", feature = "layout-detection")
+    ))]
+    pub(crate) fn drop_orphaned_tables(&mut self, dropped: &[u32]) {
         if dropped.is_empty() {
             return;
         }
@@ -762,7 +772,14 @@ impl InternalElement {
         feature = "archives",
         // The only bare-`ocr-pipeline` caller lives in `extractors::pdf::ocr`, so gate on
         // pdf+ocr-pipeline. `ocr-wasm` enables ocr-pipeline without pdf and has no caller. ~keep
-        all(feature = "pdf", feature = "ocr-pipeline")
+        all(feature = "pdf", feature = "ocr-pipeline"),
+        feature = "liter-llm",
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
     ))]
     pub(crate) fn with_index(mut self, index: u32) -> Self {
         self.id = InternalElementId::generate(self.kind.discriminant(), &self.text, self.page, index);
@@ -897,6 +914,8 @@ impl InternalElement {
 fn is_internal_only_attribute(key: &str) -> bool {
     key == MARKDOWN_PLAIN_TEXT_ATTRIBUTE
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
+        || key == HARD_LINE_BREAKS_ATTRIBUTE
+        || key == MARKDOWN_LINE_BREAKS_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE

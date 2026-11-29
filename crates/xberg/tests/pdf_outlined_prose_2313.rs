@@ -2,6 +2,7 @@
 
 mod helpers;
 
+use xberg::core::config::PdfConfig;
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig};
 
 // Synthetic 12pt DejaVu Sans glyph outlines, placed as five rows on a Letter page. ~keep
@@ -21,6 +22,15 @@ const PROSE: [&str; 5] = [
 ];
 
 async fn read(pdf: &[u8], force_ocr: bool, fallback: Option<bool>) -> xberg::ExtractedDocument {
+    read_with(pdf, force_ocr, fallback, None).await
+}
+
+async fn read_with(
+    pdf: &[u8],
+    force_ocr: bool,
+    fallback: Option<bool>,
+    pdf_options: Option<PdfConfig>,
+) -> xberg::ExtractedDocument {
     let output = xberg::extract(
         ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
         &ExtractionConfig {
@@ -28,6 +38,7 @@ async fn read(pdf: &[u8], force_ocr: bool, fallback: Option<bool>) -> xberg::Ext
             ocr_near_empty_fallback: fallback,
             use_cache: false,
             ocr: Some(OcrConfig::default()),
+            pdf_options,
             ..Default::default()
         },
     )
@@ -180,11 +191,19 @@ async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).expect("serialize invisible-heading control");
 
-    let forced = read(&bytes, true, None).await;
+    // White text over no painted content is dropped since f69c1cd53b; keep it so the native
+    // page still holds the heading that OCR cannot see. ~keep
+    let keep_white_text = || {
+        Some(PdfConfig {
+            keep_white_text: true,
+            ..Default::default()
+        })
+    };
+    let forced = read_with(&bytes, true, None, keep_white_text()).await;
     assert!(!forced.content.contains(HEADER));
     assert!(PROSE.iter().all(|line| forced.content.contains(line)));
 
-    let automatic = read(&bytes, false, None).await;
+    let automatic = read_with(&bytes, false, None, keep_white_text()).await;
     assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
     assert!(!automatic.metadata.ocr_used);
 }

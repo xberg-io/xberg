@@ -213,6 +213,8 @@ impl CMap {
 
     /// Insert individual character mapping.
     fn insert(&mut self, code: u32, unicode: String) {
+        #[cfg(test)]
+        CMAP_INSERT_CALLS.set(CMAP_INSERT_CALLS.get() + 1);
         if self.is_full() && !self.chars.contains_key(&code) {
             return;
         }
@@ -226,6 +228,12 @@ impl CMap {
 
 /// Upper bound on expanded per-code mappings; a hostile ToUnicode stream cannot pay for more with a few KB. ~keep
 const MAX_CMAP_CHAR_MAPPINGS: usize = 1_000_000;
+
+// Mappings this thread offered to `CMap::insert`, kept or not, so a test can bound expansion work. ~keep
+#[cfg(test)]
+thread_local! {
+    static CMAP_INSERT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Key for indexing into the global CMap cache.
 ///

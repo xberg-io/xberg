@@ -12,6 +12,13 @@ const MAX_FIELD_DEPTH: usize = 64;
 const MAX_FIELD_COUNT: usize = 100_000;
 const MAX_PARENT_DEPTH: usize = 64;
 
+// /Opt entries this thread read while mapping choice values, so a test can prove the mapping is linear without
+// timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static CHOICE_OPTIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Traversal state shared across one AcroForm field-tree walk. ~keep
 #[derive(Default)]
 struct FieldWalk {
@@ -537,6 +544,8 @@ impl FormExtractor {
         };
         let mut displays: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for opt in &opts {
+            #[cfg(test)]
+            CHOICE_OPTIONS_READ.set(CHOICE_OPTIONS_READ.get() + 1);
             let pair = Self::resolve_object(doc, opt)
                 .ok()
                 .and_then(|resolved| resolved.as_array().cloned());

@@ -1422,25 +1422,20 @@ mod tests {
         }
     }
 
+    /// A lookup hands out the set held in [`STOPWORDS`], so repeating it costs a map probe and
+    /// never rebuilds or copies a list.
     #[test]
-    fn test_performance_characteristics() {
-        use std::time::Instant;
-
-        let _ = get_stopwords("en");
-
-        let start = Instant::now();
-        for _ in 0..10000 {
-            let _ = get_stopwords("en");
-            let _ = get_stopwords("es");
-            let _ = get_stopwords("de");
+    fn test_repeated_lookups_return_the_shared_table() {
+        for (code, key) in [("en", "en"), ("es-ES", "es"), ("DE_at", "de")] {
+            let shared = STOPWORDS.get(key).expect("the language is in the table");
+            for _ in 0..3 {
+                let found = get_stopwords(code).expect("the language is found");
+                assert!(
+                    std::ptr::eq(found, shared),
+                    "{code}: the lookup did not return the shared set"
+                );
+            }
         }
-        let duration = start.elapsed();
-
-        assert!(
-            duration.as_millis() < 500,
-            "30,000 lookups took too long: {:?}",
-            duration
-        );
     }
 
     #[test]

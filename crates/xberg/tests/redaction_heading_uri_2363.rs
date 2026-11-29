@@ -60,7 +60,7 @@ async fn html_heading_redacts_terms_split_by_inline_markup() {
     let baseline_headers = headings(&baseline);
     assert_eq!(baseline_headers.len(), 2);
     assert_eq!(baseline_headers[0].text, "Jane Doe");
-    assert!(baseline.content.contains("## Jane ^Doe^"));
+    assert!(baseline.content.contains("## Jane <sup>Doe</sup>"));
     assert_eq!(baseline_headers[1].text, "Safe heading");
     assert_eq!(baseline_headers[1].id.as_deref(), Some("safe"));
 
@@ -242,4 +242,30 @@ async fn unsupported_superscript_delimiter_cannot_hide_the_semantic_heading() {
     .await
     .expect("literal exclamation marks do not represent a structured superscript");
     assert_eq!(headings(&literal.results[0])[0].text, "Jane !Doe!");
+}
+
+#[tokio::test]
+async fn supplied_default_script_tags_keep_the_heading_redaction_proof_gh3505() {
+    let input = b"<h2>Jane <sup>Doe</sup></h2><h3>H<sub>2</sub>O</h3>";
+    let mut options = config(false);
+    options.html_options = Some(html_to_markdown_rs::ConversionOptions {
+        extract_metadata: true,
+        sup_symbol: "<sup>".to_string(),
+        sub_symbol: "<sub>".to_string(),
+        ..Default::default()
+    });
+    let baseline = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+        .await
+        .expect("unredacted Markdown extraction");
+    assert!(baseline.results[0].content.contains("## Jane <sup>Doe</sup>"));
+    assert!(baseline.results[0].content.contains("### H<sub>2</sub>O"));
+
+    options.redaction = config(true).redaction;
+    let redacted = extract(ExtractInput::from_bytes(input, "text/html", None), &options)
+        .await
+        .expect("the tags the Markdown renderer writes are proved like the default symbols");
+    let redacted = &redacted.results[0];
+    assert!(redacted.content.contains(MASK));
+    assert_eq!(headings(redacted)[0].text, MASK);
+    assert_no_term_in_serialized_result(redacted);
 }

@@ -139,13 +139,16 @@ fn public_glyph_inventory_retains_the_left_tick_without_an_owned_right_zero() {
     }
 }
 
+/// The right panel's zeros the table owns are no longer read as prose between the rotated
+/// label's runs (fae67fcf8f), so the touching runs `(0)` and `i` join into one label in their
+/// bottom-to-top source order; it stays a paragraph, not a list item numbered `(0)`.
 #[test]
 fn rotated_chart_label_keeps_its_paragraph_role() {
     use xberg::types::document_structure::NodeContent;
 
     let result = source_result();
     let document = result.document.as_ref().expect("requested source geometry");
-    for (label, point) in [("i", (349.0, 700.0)), ("(0)", (350.0, 688.0))] {
+    for (label, point) in [("(0)i", (349.0, 700.0)), ("(0)i", (350.0, 688.0))] {
         assert_eq!(
             document
                 .nodes

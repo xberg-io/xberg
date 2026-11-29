@@ -9269,9 +9269,43 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
 
 /// The native PDF stages run on the blocking pool, which inherits neither the caller's scoped
 /// subscriber nor its span.
+///
+/// Runs in a child process. While the scoped subscriber below is the only live dispatcher,
+/// tracing-core resolves a callsite's interest from the registering thread's default alone, so a
+/// sibling test that first reaches `xberg::pdf::text_pass` (or calls `rebuild_interest_cache`) on
+/// a subscriber-less thread caches it as `never` for the whole process.
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-#[tokio::test]
-async fn native_pdf_stage_spans_keep_the_callers_subscriber_and_span() {
+#[test]
+fn native_pdf_stage_spans_keep_the_callers_subscriber_and_span() {
+    const CHILD_VARIABLE: &str = "XBERG_NATIVE_PDF_STAGE_SPANS_CHILD";
+    let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+    let test_name = format!("{module}::native_pdf_stage_spans_keep_the_callers_subscriber_and_span");
+    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(native_pdf_stage_spans_under_a_scoped_subscriber());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(CHILD_VARIABLE, &test_name)
+        .output()
+        .expect("isolated native PDF span test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("running 1 test")
+            && stdout.lines().any(|line| line == format!("test {test_name} ... ok"))
+            && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+        "the child must run exactly this test and pass:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn native_pdf_stage_spans_under_a_scoped_subscriber() {
     use std::sync::{Arc, Mutex};
     use tracing_subscriber::layer::SubscriberExt;
 
@@ -10466,8 +10500,11 @@ mod unread_page_blank_flag_tests {
         let result = extract_whole_pdf(&shifted_to_unicode_pdf_pages(WRONG_MAPPING_PROSE, 0, 4, true), &config).await;
         let took = started.elapsed();
 
+        // A call that awaits the slow page cannot return before it sleeps out, so `SLOW_PAGE` is the
+        // boundary itself; the size of the in-flight grace is pinned on a paused clock by the
+        // pipeline's `next_page_task` tests.
         assert!(
-            took < SLOW_PAGE - std::time::Duration::from_secs(3),
+            took < SLOW_PAGE,
             "the call took {took:?}: the page still recognizing was awaited"
         );
         assert_eq!(
@@ -10494,5 +10531,120 @@ mod unread_page_blank_flag_tests {
             unread.iter().any(|page| [2, 3].contains(page)),
             "one page of the batch is unread: {unread:?}"
         );
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "liter-llm", feature = "ocr-pipeline"))]
+mod inline_vlm_tables {
+    use super::*;
+    use crate::core::config::{OcrConfig, OutputFormat};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+
+    /// The `ocr.output_format` the canned backend last received.
+    static LAST_OUTPUT_FORMAT: std::sync::Mutex<Option<OutputFormat>> = std::sync::Mutex::new(None);
+
+    struct CannedVlm;
+
+    impl Plugin for CannedVlm {
+        fn name(&self) -> &str {
+            "vlm"
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for CannedVlm {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(
+            &self,
+            image: &[u8],
+            config: &OcrConfig,
+        ) -> crate::Result<crate::types::ExtractedDocument> {
+            *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
+            crate::llm::vlm_ocr::build_vlm_result(
+                "| H |\n|---|\n| v |".into(),
+                None,
+                image,
+                vec!["eng".into()],
+                matches!(config.output_format, Some(OutputFormat::Markdown)),
+                None,
+            )
+        }
+    }
+
+    struct RestoreBuiltin;
+
+    impl Drop for RestoreBuiltin {
+        fn drop(&mut self) {
+            crate::plugins::unregister_ocr_backend("vlm").expect("remove owned test backend");
+            crate::plugins::register_ocr_backend(std::sync::Arc::new(crate::llm::vlm_ocr::VlmOcrBackend))
+                .expect("restore the built-in vlm backend");
+        }
+    }
+
+    /// An embedded PDF image read by the VLM backend keeps the table of its parsed page in the
+    /// public `ocr_result.tables` (#3474).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_lists_the_tables_of_a_parsed_vlm_page() {
+        let _ = crate::plugins::unregister_ocr_backend("vlm");
+        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
+        let _restore = RestoreBuiltin;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ocr: Some(OcrConfig {
+                backend: "vlm".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage::default()];
+        apply_inline_image_ocr(&mut images, &config)
+            .await
+            .expect("inline image OCR");
+        let tables = &images[0].ocr_result.as_ref().expect("ocr result").tables;
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].cells, [["H"], ["v"]]);
+        assert_eq!(tables[0].page_number, 1);
+    }
+
+    /// A caller-set `ocr.output_format` reaches the VLM backend on the inline-image route as it
+    /// does on the PDF page routes, so a plain answer is not parsed into a table (#3503).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_keeps_a_caller_set_plain_vlm_output_format() {
+        *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
+        let _ = crate::plugins::unregister_ocr_backend("vlm");
+        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
+        let _restore = RestoreBuiltin;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ocr: Some(OcrConfig {
+                backend: "vlm".into(),
+                output_format: Some(OutputFormat::Plain),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage::default()];
+        apply_inline_image_ocr(&mut images, &config)
+            .await
+            .expect("inline image OCR");
+        assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
+        let ocr_result = images[0].ocr_result.as_ref().expect("ocr result");
+        assert!(ocr_result.ocr_internal_document.is_none());
     }
 }

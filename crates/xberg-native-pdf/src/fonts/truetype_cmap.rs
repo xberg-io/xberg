@@ -653,6 +653,8 @@ impl TrueTypeCMap {
             remaining -= width;
 
             for (offset, char_code) in (start_char_code..=end_char_code).enumerate() {
+                #[cfg(test)]
+                FORMAT12_CODE_POINTS_WALKED.set(FORMAT12_CODE_POINTS_WALKED.get() + 1);
                 // A malformed group's startGlyphId can overflow the u32 sum;
                 // wrapping matches release behaviour exactly (the `as u16` cast
                 // then truncates the same low 16 bits). ~keep
@@ -684,6 +686,12 @@ impl TrueTypeCMap {
 /// than the core crate's `SecurityLimits::max_iterations` work budget
 /// (10M), which lives in a crate this one does not depend on.
 const MAX_CMAP_EXAMINED_CODE_POINTS: usize = (u16::MAX as usize + 1) * 16;
+
+// Code points this thread walked in format 12 groups, so a test can bound the walk without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static FORMAT12_CODE_POINTS_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The cmap to donate for each stripped base font name that has a recipient
 /// on the extraction path: a Type0 Identity font without a cmap of its own.

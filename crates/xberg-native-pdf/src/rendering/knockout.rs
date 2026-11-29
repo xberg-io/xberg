@@ -401,7 +401,12 @@ impl PageRenderer {
         };
         if let Some(sidecar) = &self.cmyk_sidecar {
             for (name, _) in inks {
-                if let Some(index) = sidecar.spot_index(name) {
+                // §8.6.6.4: `/All` paints every spot lane. ~keep
+                if name == "All" {
+                    for index in 0..sidecar.spot_names().len() {
+                        shape.include_spot(index, coverage);
+                    }
+                } else if let Some(index) = sidecar.spot_index(name) {
                     shape.include_spot(index, coverage);
                 }
             }

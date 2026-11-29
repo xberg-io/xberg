@@ -133,8 +133,9 @@ fn rotated_pdf(body_text: Option<&str>, annotation: AnnotationOptions<'_>) -> Ve
 
 fn two_page_pdf_with_second_page_annotation(rect: [f64; 4], page_one_text: Option<&str>) -> Vec<u8> {
     let appearance = format!("BT\n/Helv 14 Tf\n10 20 Td\n({SECOND_PAGE_TEXT}) Tj\nET\n");
+    // Inside the 300 pt CropBox: native text outside it is dropped since f162f15ed6. ~keep
     let first_page_content = page_one_text
-        .map(|text| format!("BT\n/Helv 14 Tf\n72 700 Td\n({text}) Tj\nET\n"))
+        .map(|text| format!("BT\n/Helv 14 Tf\n72 200 Td\n({text}) Tj\nET\n"))
         .unwrap_or_default();
     let [x0, y0, x1, y1] = rect;
     let objects = [

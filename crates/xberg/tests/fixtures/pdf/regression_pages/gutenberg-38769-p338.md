@@ -12,7 +12,9 @@ $$
 
 Show also that, if the interval [x, x + h] does not include $x = 0$, the formula holds for all real values of m and all positive integral values of n; and that, even if $x < 0 < x + h$ or $x + h < 0 < x$, the formula still holds if m − n is positive.
 
-5. The formula $f(x+h)=f(x)+hf'(x+\theta_{1_{'}}hf(x)=1/x$) is not true if and x \< 0 \< x + h. [For f(x + h) − f(x) \> 0 and $hf(x+\theta_{1}h)=-h/(x+\theta_{1}h)^{2}<0;$ it is evident that the conditions for the truth of the Mean Value Theorem are not satisfied.]
+′
+
+5. The formula f(x+h) = f(x)+hf (x+θ<sub>1</sub>h ) is not true if f(x) = 1/x and x \< 0 \< x + h. [For f(x + h) − f(x) \> 0 and $hf'(x+\theta_{1}h)=-h/(x+\theta_{1}h)^{2}<0;$ it is evident that the conditions for the truth of the Mean Value Theorem are not satisfied.]
 6. If $x=-a,h=2a,f(x)=x^{1/3}$, then the equation
 
 $$
@@ -23,7 +25,7 @@ $$
 
 1 1
 
-is satisfied by $θ_{1} = ± 3$. [This example shows that the result of the theorem 2 ~18~ may hold even if the conditions under which it was proved are not satisfied.]
+is satisfied by $θ_{1} = ± 3$. [This example shows that the result of the theorem 2 <sub>18</sub> may hold even if the conditions under which it was proved are not satisfied.]
 
 7. **Newton's method of approximation to the roots of equations.**
 
@@ -39,7 +41,7 @@ so that
 
 f(ξ)
 
-f (ξ + θ~2~h) 1
+f (ξ + θ<sub>2</sub>h) 1
 
 $h = − − h^{2}$ . 2 f<sup>′</sup>(ξ) f<sup>′</sup>(ξ) It follows that in general a better approximation than $x = ξ$ is
 

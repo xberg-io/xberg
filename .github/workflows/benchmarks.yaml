@@ -19,7 +19,7 @@ env:
   ITERATIONS: "3"
   TIKA_VERSION: "3.3.1"
   TIKA_SHA256: "0e8ee9795ac4244feab466f4a5a9c3b94675af392848243842cb6e1e69d27103"
-  ORT_VERSION: "1.24.2"
+  ORT_VERSION: "1.32.0"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
@@ -170,6 +170,17 @@ jobs:
         env:
           GCP_BENCHMARK_BUCKET: ${{ secrets.GCP_BENCHMARK_BUCKET }}
         run: scripts/benchmarks/restore-corpus-cache.sh
+
+      # CI Rust cannot fetch the license-restricted `.corpus-cache/` pages, so the xberg tests that
+      # read them skip there; this job has the cache, so it runs them with the requirement on. ~keep
+      - name: Run the xberg tests that read the reference corpus cache
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
+          XBERG_REQUIRE_CORPUS_CACHE: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p xberg --features pdf --lib -- pdf::native::text::tests
+          cargo test --locked --release -p xberg --features pdf --test pdf_parsebench_table_assembly
 
       - name: Validate ground truth
         run: >-

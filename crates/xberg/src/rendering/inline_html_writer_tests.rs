@@ -95,6 +95,23 @@ fn should_restore_nested_inline_styles_in_pdf_writer() {
 }
 
 #[test]
+fn should_restore_generated_subscript_in_pdf_writer() {
+    let (text, operations) = pdf("H<sub>2</sub>O tail\n");
+    assert_eq!(
+        text.chars().filter(|c| !c.is_whitespace()).collect::<String>(),
+        "H2Otail"
+    );
+    let rises: Vec<_> = operations
+        .iter()
+        .filter(|operation| operation.operator == "Ts")
+        .map(|operation| operation.operands[0].as_float().expect("numeric rise"))
+        .collect();
+    assert_eq!(rises.len(), 2, "one subscript drops and then restores the baseline");
+    assert!(rises[0] < 0.0);
+    assert_eq!(rises[1], 0.0);
+}
+
+#[test]
 fn should_keep_unbalanced_unknown_and_code_tags_literal_in_docx_writer() {
     for markdown in LITERALS {
         let runs = word_runs(markdown);

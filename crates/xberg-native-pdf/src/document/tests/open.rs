@@ -700,6 +700,142 @@ fn test_authentication_drops_page_caches_filled_before_it() {
     assert_eq!(reads(&doc), expected);
 }
 
+/// A one-page PDF under RC4-128 (V 2, R 3, user password `secret`) whose page has two content
+/// streams: one in the Identity crypt filter, which decodes without the password, and one
+/// encrypted with the document key, which only decodes after `authenticate`. Before authentication
+/// a read of the page therefore succeeds partially, exactly as `combine_content_array` skips the
+/// elements it cannot decode.
+fn rc4_encrypted_page_with_one_readable_stream() -> Vec<u8> {
+    use crate::encryption::{compute_encryption_key, compute_owner_password_hash, compute_user_password_hash};
+    use md5::{Digest, Md5};
+
+    const FILE_ID: &[u8] = b"xberg-partial-page-content";
+    const PERMISSIONS: i32 = -1;
+    const USER_PASSWORD: &[u8] = b"secret";
+    const READABLE: &[u8] = b"BT /F1 12 Tf 10 10 Td (readable before auth) Tj ET";
+    const ENCRYPTED: &[u8] = b"BT /F1 12 Tf 10 30 Td (readable after auth) Tj ET";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02X}")).collect()
+    }
+
+    let object_key = |key: &[u8], obj_num: u32| {
+        let mut hasher = Md5::new();
+        hasher.update(key);
+        hasher.update(&obj_num.to_le_bytes()[..3]);
+        hasher.update([0u8, 0u8]);
+        hasher.finalize()[..16].to_vec()
+    };
+
+    let owner = compute_owner_password_hash(b"owner", USER_PASSWORD, 3, 16).expect("owner hash");
+    let key = compute_encryption_key(USER_PASSWORD, &owner, PERMISSIONS, FILE_ID, 3, 16, true).expect("file key");
+    let user = compute_user_password_hash(&key, FILE_ID, 3).expect("user hash");
+    let encrypted = crate::encryption::rc4::rc4_crypt(&object_key(&key, 5), ENCRYPTED).expect("encrypt stream");
+
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    let mut push = |pdf: &mut Vec<u8>, body: Vec<u8>| {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
+        pdf.extend_from_slice(&body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    };
+    let stream = |dict: &str, data: &[u8]| {
+        let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        body
+    };
+    push(&mut pdf, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    push(&mut pdf, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec());
+    push(
+        &mut pdf,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 5 0 R] \
+          /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+            .to_vec(),
+    );
+    push(
+        &mut pdf,
+        stream("/Filter [/Crypt] /DecodeParms [<< /Name /Identity >>]", READABLE),
+    );
+    push(&mut pdf, stream("", &encrypted));
+    push(
+        &mut pdf,
+        format!(
+            "<< /Filter /Standard /V 2 /R 3 /Length 128 /P {PERMISSIONS} /O <{}> /U <{}> >>",
+            hex(&owner),
+            hex(&user)
+        )
+        .into_bytes(),
+    );
+
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for offset in &offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R /Encrypt 6 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1,
+            id = hex(FILE_ID)
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+/// A page-content read that started before `authenticate` decoded only the streams it could and
+/// must cache nothing: the page it read is missing the encrypted `/Contents` elements, and a
+/// cached copy would serve that truncated page for the rest of the document's life.
+#[test]
+fn a_page_content_read_interrupted_by_authentication_stores_nothing() {
+    use super::super::extract_api::after_next_page_content_decode;
+
+    let pdf = rc4_encrypted_page_with_one_readable_stream();
+    let doc = PdfDocument::from_bytes(pdf.clone()).expect("parse pdf");
+    after_next_page_content_decode(|doc| {
+        assert!(doc.authenticate(b"secret").expect("authenticate"));
+    });
+    let partial = String::from_utf8_lossy(&doc.get_page_content_data(0).expect("pre-auth read")).into_owned();
+    assert!(
+        partial.contains("readable before auth"),
+        "the Identity stream must decode before authentication: {partial:?}"
+    );
+    assert!(
+        !partial.contains("readable after auth"),
+        "the encrypted stream must not decode before authentication: {partial:?}"
+    );
+    assert_eq!(
+        doc.page_content_cache.lock().unwrap().len(),
+        0,
+        "a read that started before the clear must store nothing"
+    );
+
+    let authenticated = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    assert!(authenticated.authenticate(b"secret").expect("authenticate"));
+    let full = authenticated.get_page_content_data(0).expect("authenticated read");
+    assert!(
+        String::from_utf8_lossy(&full).contains("readable after auth"),
+        "the fixture must decode the encrypted stream once authenticated"
+    );
+    assert_eq!(
+        doc.get_page_content_data(0).expect("read after authentication"),
+        full,
+        "the read after authentication must decode the whole page"
+    );
+}
+
+/// The same read with no authentication in flight does cache what it decoded, so the test above
+/// is about the clear and not about this cache never storing anything.
+#[test]
+fn a_page_content_read_stores_what_it_decoded() {
+    let doc = PdfDocument::from_bytes(rc4_encrypted_page_with_one_readable_stream()).expect("parse pdf");
+    let read = doc.get_page_content_data(0).expect("read");
+    assert_eq!(doc.page_content_cache.lock().unwrap().len(), 1);
+    assert_eq!(doc.get_page_content_data(0).expect("cached read"), read);
+}
+
 #[test]
 fn from_bytes_shares_the_callers_buffer_without_copying() {
     let buffer = bytes::Bytes::from(build_nested_xobject_do_with_orphaned_operands_pdf());

@@ -82,14 +82,19 @@ fn flush(source: &PdfParagraph, lines: &mut Vec<PdfLine>, formula: bool, out: &m
     }
     let lines = std::mem::take(lines);
     let word_count = PdfParagraph::compute_word_count("", &lines);
-    out.push(PdfParagraph {
+    let mut piece = PdfParagraph {
         lines,
         word_count,
         is_formula: formula,
         is_bold: source.is_bold && !formula,
         caption_for: None,
         ..source.clone()
-    });
+    };
+    // A piece covers its own segments, not the whole paragraph it was cut from.
+    if piece.block_bbox.is_some() {
+        piece.block_bbox = super::assembly::paragraph_segment_bounds(&piece);
+    }
+    out.push(piece);
 }
 
 #[cfg(test)]
@@ -171,6 +176,23 @@ mod tests {
         assert_eq!(texts(&paragraphs[1]), [display.as_str()]);
         assert!(!paragraphs[2].is_formula);
         assert_eq!(texts(&paragraphs[2]), ["(4)", "where r is the radius."]);
+    }
+
+    #[test]
+    fn should_bound_each_split_piece_by_its_own_segments() {
+        let display = format!("{}10^{{0}}{}", sentinels::DISPLAY_OPEN, sentinels::DISPLAY_CLOSE);
+        let mut source = paragraph(vec![
+            line(vec![segment("0.6", 100.0)]),
+            line(vec![segment(&display, 300.0)]),
+        ]);
+        source.block_bbox = Some((100.0, 700.0, 320.0, 710.0));
+        let mut pages = vec![vec![source]];
+        split_display_formulas(&mut pages);
+        let bounds: Vec<_> = pages[0].iter().map(|paragraph| paragraph.block_bbox).collect();
+        assert_eq!(
+            bounds,
+            [Some((100.0, 700.0, 120.0, 710.0)), Some((300.0, 700.0, 320.0, 710.0))]
+        );
     }
 
     #[test]

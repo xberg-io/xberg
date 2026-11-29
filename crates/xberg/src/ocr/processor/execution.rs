@@ -34,10 +34,11 @@ use super::ImageOcrPolicy;
 use super::api_pool::{TesseractApiLease, TesseractApiPool};
 use super::config::apply_tesseract_variables;
 use super::dictionary::WordDictionary;
-use super::model_context::ModelContext;
+use super::model_context::{ModelContext, ReadSelection};
 use super::script_retry;
 use super::validation::{
-    resolve_all_installed_languages, resolve_tessdata_path, strip_control_characters, validate_language_and_traineddata,
+    TessdataEnv, resolve_all_installed_languages, resolve_tessdata_path_in, strip_control_characters,
+    validate_language_and_traineddata,
 };
 use crate::core::config::ExtractionConfig;
 /// GH#1630/GH#1621: the explicit-hint-then-embedded-PNG-density-then-`None` precedence is
@@ -4105,11 +4106,24 @@ pub(super) fn is_all_languages(lang: &str) -> bool {
 /// languages and returns a new config with the resolved language string.
 /// Otherwise returns `None`, indicating the original config should be used as-is.
 fn resolve_config_language(config: &TesseractConfig) -> Result<Option<TesseractConfig>, OcrError> {
+    resolve_config_language_in(config, &TessdataEnv::from_process().for_model(config.tessdata_model))
+}
+
+/// [`resolve_config_language`] with the tessdata environment given as an argument.
+fn resolve_config_language_in(
+    config: &TesseractConfig,
+    tessdata_env: &TessdataEnv,
+) -> Result<Option<TesseractConfig>, OcrError> {
     if is_all_languages(&config.language) {
         let bootstrap_langs = vec!["eng".to_string()];
-        let tessdata_path =
-            resolve_tessdata_path(&bootstrap_langs, config.tessdata_path.as_deref(), config.tessdata_model)?;
-        let resolved = resolve_all_installed_languages(&tessdata_path)?;
+        let tessdata_path = resolve_tessdata_path_in(&bootstrap_langs, config.tessdata_path.as_deref(), tessdata_env)?;
+        // ~keep The list comes from this directory, so the outer key must have resolved the
+        // wildcard to it; it is listed from the path recorded, so a retargeted link between the
+        // two cannot make them disagree.
+        let canonical = super::validation::canonical_tessdata_dir(&tessdata_path);
+        ReadSelection::of(config).record_read(&["*"], &canonical);
+        let resolved = resolve_all_installed_languages(&canonical)?;
+        crate::core::extractor::cacheability::observe_wildcard_languages(&canonical, &resolved);
         let mut resolved_config = config.clone();
         resolved_config.language = resolved;
         Ok(Some(resolved_config))
@@ -4179,6 +4193,7 @@ pub(super) fn process_image_with_retry(
     } else {
         resolve_config_language(config)?
     };
+    let wildcard = resolved.is_some();
     let config = resolved.as_ref().unwrap_or(config);
 
     process_image_resolved(
@@ -4188,8 +4203,19 @@ pub(super) fn process_image_with_retry(
         api_pool,
         output_format,
         policy,
-        retry_threshold,
+        ModelRequest {
+            retry_threshold,
+            wildcard,
+        },
     )
+}
+
+/// How [`process_image_resolved`] resolves its models: the script-retry threshold, and whether
+/// the config's languages were expanded from a wildcard (`all`/`*`).
+#[derive(Clone, Copy)]
+struct ModelRequest {
+    retry_threshold: Option<f64>,
+    wildcard: bool,
 }
 
 /// Inner implementation operating on an already-resolved config.
@@ -4204,7 +4230,7 @@ fn process_image_resolved(
     api_pool: &Arc<TesseractApiPool>,
     output_format: Option<crate::core::config::OutputFormat>,
     policy: ImageOcrPolicy,
-    retry_threshold: Option<f64>,
+    request: ModelRequest,
 ) -> Result<OcrExtractionResult, OcrError> {
     let image_hash = crate::cache::blake3_hash_bytes(image_bytes);
 
@@ -4212,7 +4238,13 @@ fn process_image_resolved(
     let models = if policy.requires_provisioned_models() {
         ModelContext::for_provisioned(config)?
     } else {
-        ModelContext::resolve_with_retry(config, retry_threshold)?
+        let selection = ReadSelection::of(config);
+        let selection = if request.wildcard {
+            selection.expanded_from_wildcard()
+        } else {
+            selection
+        };
+        ModelContext::resolve_for(config, request.retry_threshold, selection)?
     };
     let mut config_str = models.result_key(config);
     config_str.push_str(match policy {
@@ -4325,6 +4357,7 @@ pub(super) fn process_image_files_batch(
                 .collect();
         }
     };
+    let wildcard = resolved.is_some();
     let config = resolved.as_ref().unwrap_or(config);
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4352,7 +4385,10 @@ pub(super) fn process_image_files_batch(
                     api_pool,
                     None,
                     ImageOcrPolicy::Default,
-                    None,
+                    ModelRequest {
+                        retry_threshold: None,
+                        wildcard,
+                    },
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -4395,7 +4431,10 @@ pub(super) fn process_image_files_batch(
                     api_pool,
                     None,
                     ImageOcrPolicy::Default,
-                    None,
+                    ModelRequest {
+                        retry_threshold: None,
+                        wildcard,
+                    },
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -6035,6 +6074,230 @@ mod tests {
         assert!(resolved.is_none(), "non-wildcard should return None (no clone)");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_expanded_from_another_directory_than_the_key_recorded_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let keyed = tempdir().unwrap();
+        let fallback = tempdir().unwrap();
+        for root in [&keyed, &fallback] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+            std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        }
+        // ~keep The fallback directory is the configured directory's next search directory, given
+        // as TESSDATA_PREFIX, so no process environment is changed.
+        let prefix = fallback.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "TESSDATA_PREFIX" => Some(prefix.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let expand = |selected: &tempfile::TempDir| {
+            let config = TesseractConfig {
+                language: "all".to_string(),
+                tessdata_path: Some(selected.path().to_path_buf()),
+                ..TesseractConfig::default()
+            };
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng");
+        };
+        let english = keyed.path().join("eng.traineddata");
+
+        cacheability::scope(async {
+            // ~keep Both directories are keyed, so only the configured selection's own binding
+            // can tell the read is from the wrong one.
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            assert!(key_for_tests(fallback.path(), &["all"]));
+            // ~keep The configured directory stops serving English, so the expansion falls back.
+            std::fs::remove_file(&english).unwrap();
+            expand(&keyed);
+            std::fs::write(&english, b"one english model").unwrap();
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "a list expanded from another directory than its selection keyed must not be published"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            assert!(key_for_tests(fallback.path(), &["all"]));
+            expand(&keyed);
+            expand(&fallback);
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "lists expanded from the directories their selections keyed still publish"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_pack_added_and_removed_between_the_key_and_the_wildcard_expansion_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+        let german = root.path().join("deu.traineddata");
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let expand = || {
+            let config = TesseractConfig {
+                language: "all".to_string(),
+                tessdata_path: Some(root.path().to_path_buf()),
+                ..TesseractConfig::default()
+            };
+            resolve_config_language_in(&config, &env).unwrap().unwrap().language
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            std::fs::write(&german, b"one german model").unwrap();
+            assert_eq!(expand(), "deu+eng");
+            std::fs::remove_file(&german).unwrap();
+            assert!(key_for_tests(root.path(), &["all"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read with a pack the key never listed must not be published under its key"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            assert_eq!(expand(), "eng");
+            assert!(key_for_tests(root.path(), &["all"]));
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "a list expanded as the key listed it still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn packs_added_and_removed_after_an_unserved_wildcard_key_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests_in, cacheability};
+
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        let added = ["eng", "fra"].map(|name| root.path().join(format!("{name}.traineddata")));
+        let cache = tempdir().unwrap();
+        let cache_dir = cache.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "XBERG_CACHE_DIR" => Some(cache_dir.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(root.path().to_path_buf()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep No directory serves English yet, so the key is the unserved one.
+            assert!(key_for_tests_in(root.path(), &["all"], &env));
+            for pack in &added {
+                std::fs::write(pack, b"a model added meanwhile").unwrap();
+            }
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng+fra");
+            for pack in &added {
+                std::fs::remove_file(pack).unwrap();
+            }
+            assert!(key_for_tests_in(root.path(), &["all"], &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read with packs the unserved key never listed must not be published under its key"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_directory_created_and_removed_after_an_unserved_wildcard_key_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests_in, cacheability};
+
+        let root = tempdir().unwrap();
+        let models = root.path().join("models");
+        let cache = tempdir().unwrap();
+        let cache_dir = cache.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "XBERG_CACHE_DIR" => Some(cache_dir.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(models.clone()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep The configured directory does not exist yet, so the key is the unserved one.
+            assert!(key_for_tests_in(&models, &["all"], &env));
+            std::fs::create_dir(&models).unwrap();
+            for name in ["eng", "deu"] {
+                std::fs::write(models.join(format!("{name}.traineddata")), b"a model added meanwhile").unwrap();
+            }
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng");
+            std::fs::remove_dir_all(&models).unwrap();
+            assert!(key_for_tests_in(&models, &["all"], &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from a directory the key saw absent must not be published under its key"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_image_read_records_its_primary_read_under_the_wildcard() {
+        use crate::core::extractor::cacheability;
+
+        let models = tempdir().unwrap();
+        for name in ["eng", "deu"] {
+            std::fs::write(models.path().join(format!("{name}.traineddata")), b"a model").unwrap();
+        }
+        let cache_dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(cache_dir.path().to_path_buf())).unwrap();
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(models.path().to_path_buf()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep The models resolve before the image is decoded, so bytes that are no image
+            // still record the read and then fail without starting an engine.
+            let result = process_image_with_retry(
+                b"not an image",
+                &config,
+                &cache,
+                &TesseractApiPool::new(),
+                None,
+                ImageOcrPolicy::Default,
+                None,
+            );
+            assert!(result.is_err());
+            assert_eq!(
+                cacheability::primary_read_lists_for_tests(),
+                ["*"],
+                "the expanded list is read under the wildcard the key binds, not under itself"
+            );
+        })
+        .await;
+    }
+
     #[test]
     fn test_compute_image_hash_deterministic() {
         let image_bytes = vec![1, 2, 3, 4, 5];
@@ -6570,7 +6833,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retry_cache_hit_blocks_outer_publication_after_models_are_removed() {
+    async fn retry_cache_hit_blocks_outer_publication_under_an_unchanged_key() {
         use crate::core::extractor::{cache_context, cacheability};
 
         let root = tempdir().unwrap();
@@ -6596,13 +6859,18 @@ mod tests {
         )];
         let snapshot = || cache_context::fingerprint(&dependencies, None);
 
+        for model in [language, "osd"] {
+            std::fs::write(root.path().join(format!("{model}.traineddata")), model).unwrap();
+        }
+        // ~keep Outside the operation: a model that comes and goes within one is an observed change.
+        let missing = snapshot().await.unwrap();
+        assert!(missing.as_ref().is_some_and(|context| !context.is_empty()));
+        std::fs::write(root.path().join("chi_sim.traineddata"), "chi_sim").unwrap();
+
         cacheability::scope(async {
             let before = snapshot().await.unwrap();
-            assert!(before.as_ref().is_some_and(|context| !context.is_empty()));
-            for model in [language, "osd", "chi_sim"] {
-                std::fs::write(root.path().join(format!("{model}.traineddata")), model).unwrap();
-            }
-            assert_eq!(snapshot().await.unwrap(), None);
+            assert!(before.is_some(), "the Han retry models are keyed, not bypassed");
+            assert_ne!(before, missing);
 
             let threshold = Some(75.0);
             let models = ModelContext::resolve_with_retry(&config, threshold).unwrap();
@@ -6648,10 +6916,16 @@ mod tests {
             assert_eq!(read.content, cached.content);
             assert_eq!(read.metadata, cached.metadata);
 
-            std::fs::remove_file(root.path().join("chi_sim.traineddata")).unwrap();
             assert_eq!(snapshot().await.unwrap(), before);
             assert!(cacheability::is_cacheable(), "only outer publication is blocked");
             assert!(!cacheability::can_publish_outer_result());
+
+            std::fs::remove_file(root.path().join("chi_sim.traineddata")).unwrap();
+            assert_eq!(snapshot().await.unwrap(), missing);
+            assert!(
+                !cacheability::is_cacheable(),
+                "the Han models the request observed were removed during it"
+            );
         })
         .await;
         assert!(cacheability::can_publish_outer_result());
@@ -6785,8 +7059,8 @@ mod tests {
         std::fs::write(&vertical, b"initial snapshot").unwrap();
         let captured = ModelContext::resolve_with_retry(&config, Some(75.0)).unwrap();
         assert!(captured.vertical_retry_is_current(&config));
-        std::fs::remove_file(&vertical).unwrap();
-        std::fs::create_dir(&vertical).unwrap();
+        std::fs::write(&vertical, b"drifted snapshot").unwrap();
+        super::super::model_context::make_unreadable(&vertical);
         let fresh = ModelContext::resolve_with_retry(&config, Some(75.0)).unwrap();
         let pool = TesseractApiPool::new();
         for models in [captured, fresh] {

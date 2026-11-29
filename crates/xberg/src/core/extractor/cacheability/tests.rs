@@ -121,6 +121,25 @@ fn repeated_roots_are_deduplicated_and_excess_distinct_roots_reject_retention() 
 
 #[cfg(all(feature = "ocr", unix))]
 #[tokio::test]
+async fn identity_read_failure_invalidates_outer_operation_even_after_restoration() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("osd.traineddata");
+    std::fs::write(&path, b"one").unwrap();
+    scope(async {
+        osd_identity(root.path()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(osd_identity(root.path()).is_err());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"one").unwrap();
+        osd_identity(root.path()).unwrap();
+        assert!(!is_cacheable());
+    })
+    .await;
+}
+
+#[cfg(all(feature = "ocr", unix))]
+#[tokio::test]
 async fn model_read_failure_invalidates_outer_operation_even_after_restoration() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("osd.traineddata");

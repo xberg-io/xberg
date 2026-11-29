@@ -81,7 +81,7 @@ async fn should_apply_complex_prm_group_indexes_by_piece_gh2275() {
                 builder::superscript(start + 2, start + 3),
                 builder::subscript(start + 8, start + 9),
             ],
-            &format!("{prefix}10<sup>9</sup>/l; H~2~O"),
+            &format!("{prefix}10<sup>9</sup>/l; H<sub>2</sub>O"),
         )
         .await;
     }
@@ -91,7 +91,11 @@ async fn should_apply_complex_prm_group_indexes_by_piece_gh2275() {
 async fn should_apply_complex_prm_last_script_and_explicit_normal_after_chpx_gh2275() {
     for compressed in [false, true] {
         for (group, expected, markdown) in [
-            ([NORMAL, SUBSCRIPT].concat(), vec![builder::subscript(2, 3)], "10~9~/l"),
+            (
+                [NORMAL, SUBSCRIPT].concat(),
+                vec![builder::subscript(2, 3)],
+                "10<sub>9</sub>/l",
+            ),
             ([SUBSCRIPT, NORMAL].concat(), Vec::new(), "109/l"),
         ] {
             let bytes = with_groups(scripted_nine(compressed, 1), &[&group]);
@@ -113,7 +117,7 @@ async fn should_keep_complex_prms_distinct_for_reused_physical_bytes_gh2275() {
             bytes,
             "999",
             vec![builder::superscript(0, 1), builder::subscript(1, 2)],
-            "<sup>9</sup>~9~9",
+            "<sup>9</sup><sub>9</sub>9",
         )
         .await;
     }
@@ -134,7 +138,7 @@ async fn should_accept_maximum_bounded_complex_prm_group_gh2275() {
     assert_eq!(group.len(), MAX_GROUP_BYTES);
     group[MAX_GROUP_BYTES - SUBSCRIPT.len()..].copy_from_slice(SUBSCRIPT);
     let bytes = with_groups(scripted_nine(false, 1), &[&group]);
-    assert_body_scripts(bytes, "109/l", vec![builder::subscript(2, 3)], "10~9~/l").await;
+    assert_body_scripts(bytes, "109/l", vec![builder::subscript(2, 3)], "10<sub>9</sub>/l").await;
 }
 
 #[test]
