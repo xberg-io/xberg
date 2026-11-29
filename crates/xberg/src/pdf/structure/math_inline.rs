@@ -195,6 +195,10 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
                 let follows_membership = matches!(previous_relation, Some('\u{2208}' | '\u{2209}'));
                 if !prefix.is_empty() && (!follows_membership || is_bare_identifier(prefix)) {
                     terms.count_left_side(prefix);
+                } else {
+                    // ~keep An uncounted prefix still opens and closes groups (`x)=`).
+                    terms.track_brackets(prefix);
+                    terms.close_group();
                 }
                 // ~keep After a big operator's range (`∑ x∈ S`) comes its summand, not the
                 // operand of an independent relation.
@@ -711,6 +715,7 @@ mod tests {
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
             "a = ( \u{2211} x\u{2208} S x ) y=2",
+            "a = ( \u{2211} x\u{2208} S x)= 1 y=2",
         ]
         .into_iter()
         .filter(|text| !relations_side_by_side(text))
