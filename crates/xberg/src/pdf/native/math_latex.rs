@@ -841,33 +841,44 @@ fn scripts_another_row(
 }
 
 /// The script-size pieces that script a full-size glyph of another row ([`scripts_another_row`]),
-/// with every script-size piece chained to one of them on its baseline: the `.3` after the `+0`
-/// of an exponent `+0.3` belongs to the same row as the `+0`.
+/// with every script-size piece chained after one of them on its baseline: the `.3` after the
+/// `+0` of an exponent `+0.3` belongs to the same row as the `+0`. A piece that scripts a member
+/// of the unit being built more closely than it touches the chain stays with the unit.
 fn scripts_of_other_rows(
     remaining: &[&Piece<'_>],
     members: &std::collections::HashSet<usize>,
     size: f32,
 ) -> std::collections::HashSet<usize> {
     let script = |piece: &Piece<'_>| piece.size <= size * SCRIPT_SIZE_RATIO && !members.contains(&piece.span);
-    let mut found: Vec<&Piece<'_>> = remaining
+    let unit_reach = |piece: &Piece<'_>| {
+        remaining
+            .iter()
+            .filter(|member| members.contains(&member.span) && !member.is_blank())
+            .filter(|member| (piece.base - member.base).abs() <= member.size * SAME_ROW_EM)
+            .map(|member| piece.gap(member))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let mut queue: Vec<&Piece<'_>> = remaining
         .iter()
         .copied()
         .filter(|piece| script(piece) && scripts_another_row(piece, remaining, members, size))
         .collect();
-    let mut index = 0;
-    while let Some(&anchor) = found.get(index) {
+    let mut found: std::collections::HashSet<usize> = queue.iter().map(|piece| piece.span).collect();
+    while let Some(anchor) = queue.pop() {
         for &piece in remaining {
             if script(piece)
-                && !found.iter().any(|known| known.span == piece.span)
+                && !found.contains(&piece.span)
+                && piece.x0 >= anchor.x0
                 && (piece.base - anchor.base).abs() <= size * ROW_TOLERANCE_EM
                 && piece.gap(anchor) <= size * CLUSTER_GAP_EM
+                && unit_reach(piece) >= piece.gap(anchor)
             {
-                found.push(piece);
+                found.insert(piece.span);
+                queue.push(piece);
             }
         }
-        index += 1;
     }
-    found.into_iter().map(|piece| piece.span).collect()
+    found
 }
 
 /// Whether `piece` attaches to a formula whose axis is at `base`.

@@ -179,7 +179,13 @@ fn should_ignore_rotated_math() {
 
 /// The page's spans as the plain path reads them, and the page's math rewrite.
 fn fixture_page(relative: &str, page: usize) -> Option<(Vec<TextSpan>, Option<Vec<TextSpan>>)> {
-    let bytes = crate::utils::read_test_fixture(relative)?;
+    let Some(bytes) = crate::utils::read_test_fixture(relative) else {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
+        );
+        return None;
+    };
     let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must parse");
     let spans = document
         .extract_spans_with_reading_order(page, xberg_native_pdf::document::ReadingOrder::ColumnAware)
@@ -876,8 +882,8 @@ fn should_leave_the_exponent_of_the_line_below_to_that_line() {
 }
 
 /// arXiv 2405.00569 p9, `\alpha + 2^2\beta = \frac{a}{16} + \frac{13b}{80} + \frac{29c}{80}`: the `c` of
-/// the last numerator is never dropped from the formula: either the fraction holds it or, where
-/// the line above takes it, the formula is refused and the `c` stays as source text.
+/// the last numerator stays in its fraction, though the line above it would take it as a
+/// script.
 #[test]
 fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
     const R7: &str = "AHUVMQ+CMR7";
@@ -914,11 +920,7 @@ fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
     ];
     let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
     let joined = texts(&rewritten).join(" ");
-    assert!(!joined.contains("\\frac{29}{80}"), "{joined}");
-    assert!(
-        joined.contains("\\frac{29c}{80}") || texts(&rewritten).contains(&"c"),
-        "{joined}"
-    );
+    assert!(joined.contains("\\frac{29c}{80}"), "{joined}");
 }
 
 /// Gutenberg 38769 p281, `x = \xi` *if* `\phi'(\xi) = 0, \phi'(x) > 0`: the prose word between
@@ -1172,4 +1174,55 @@ fn should_not_publish_an_exponent_whose_glyph_before_was_left_out() {
         .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
         .collect();
     assert!(!super::reliability::holds_every_glyph_inside(&formula, &pieces));
+}
+
+/// A span that lends its only character, an opening bracket, to the formula after it is removed
+/// whole, and the formula's left edge moves to the bracket.
+#[test]
+fn should_remove_a_span_that_lends_its_only_character_and_widen_the_formula_to_it() {
+    let lent = span("(", MR, 11.96, 90.0, 4.55, 400.0);
+    let trimmed = super::trim_trailing_chars(&lent, 1).expect("the bracket is lent");
+    assert_eq!(trimmed.text, "");
+    assert_eq!(trimmed.bbox.width, 0.0);
+    let spans = vec![
+        span("Take", MR, 11.96, 60.0, 25.0, 400.0),
+        span("(", MR, 11.96, 90.0, 4.55, 400.0),
+        span("x", MMI, 11.96, 94.6, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 101.3, 4.23, 404.11),
+        span(")", MR, 11.96, 105.9, 4.55, 400.0),
+        span(" here", MR, 11.96, 111.0, 25.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formula is rewritten");
+    let formula = rewritten
+        .iter()
+        .find(|piece| piece.text.starts_with('$'))
+        .expect("a formula");
+    assert_eq!(formula.text, "$(x^{2})$");
+    assert!(formula.bbox.x <= 90.0 + 4.55, "{}", formula.bbox.x);
+}
+
+/// A unit's own subscript set right after the exponent of the row below it is no piece of that
+/// exponent: it scripts its own base more closely than it touches the exponent, so the chain of
+/// the other row's scripts leaves it to the unit.
+#[test]
+fn should_keep_a_units_own_subscript_beside_the_exponent_of_another_row() {
+    const R6: &str = "CMR6";
+    let spans = [
+        span("y", MMI, 11.96, 97.5, 6.0, 418.0),
+        span("1", R6, 7.97, 103.5, 4.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 418.0),
+        span("x", MMI, 11.96, 88.0, 6.6, 410.0),
+        span("23", R6, 7.97, 95.0, 6.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 410.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let remaining: Vec<&super::Piece<'_>> = pieces.iter().collect();
+    let unit: std::collections::HashSet<usize> = [0, 2].into_iter().collect();
+    let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
+    assert!(others.contains(&4), "the exponent of x belongs to its row: {others:?}");
+    assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
 }

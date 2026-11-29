@@ -106,9 +106,9 @@ fn continues_number(member: &str, next: &str) -> bool {
 }
 
 /// Whether two glyphs on `formula`'s axis stand apart with nothing between them: a gap wider
-/// than TeX sets between two glyphs or two array columns that no other member spans, and no operator, relation or punctuation on
-/// either side. Two numerators of separate fractions on one row (`1` and `3a^2`) read as one
-/// formula `13a^{2}` that way.
+/// than TeX sets between two glyphs or two array columns, that no other member spans, with no
+/// operator, relation or punctuation on either side. Two numerators of separate fractions on
+/// one row (`1` and `3a^2`) read as one formula `13a^{2}` that way.
 pub(super) fn juxtaposes_apart_glyphs(formula: &Formula<'_>) -> bool {
     let tolerance = formula.size * ROW_TOLERANCE_EM;
     let script = formula.size * SCRIPT_SIZE_RATIO;
