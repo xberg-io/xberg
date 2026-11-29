@@ -226,16 +226,31 @@ fn inline_context(
         .with(|pending| pending.replace(outer))
         .unwrap_or_default();
     if result.is_some() {
-        for (directory, languages) in bindings {
-            let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
-            bind_primary_directory(&directory, &languages);
+        for binding in bindings {
+            let languages: Vec<&str> = binding.languages.iter().map(String::as_str).collect();
+            let selection = super::cacheability::PrimarySelection {
+                model: binding.model,
+                directory: binding.selected.as_deref(),
+                languages: &languages,
+            };
+            bind_primary_directory(&selection, &binding.directory);
         }
     }
     result
 }
 
+/// A binding held for an inline attempt: the selection's model set, configured directory and
+/// languages, and the directory the key resolved them to.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-type PendingBindings = Option<Vec<(std::path::PathBuf, Vec<String>)>>;
+struct PendingBinding {
+    model: crate::core::config::TessdataModel,
+    selected: Option<std::path::PathBuf>,
+    languages: Vec<String>,
+    directory: std::path::PathBuf,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+type PendingBindings = Option<Vec<PendingBinding>>;
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 std::thread_local! {
@@ -243,20 +258,26 @@ std::thread_local! {
     static PENDING_BINDINGS: std::cell::RefCell<PendingBindings> = const { std::cell::RefCell::new(None) };
 }
 
-/// Record that the key resolved `languages` to `directory`, or hold it for the inline attempt
+/// Record that the key resolved `selection` to `directory`, or hold it for the inline attempt
 /// running on this thread.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn bind_primary_directory(directory: &std::path::Path, languages: &[&str]) {
+fn bind_primary_directory(selection: &super::cacheability::PrimarySelection<'_>, directory: &std::path::Path) {
     let held = PENDING_BINDINGS.with(|pending| {
         pending.borrow_mut().as_mut().map(|bindings| {
-            bindings.push((
-                directory.to_path_buf(),
-                languages.iter().map(|language| (*language).to_owned()).collect(),
-            ));
+            bindings.push(PendingBinding {
+                model: selection.model,
+                selected: selection.directory.map(std::path::Path::to_path_buf),
+                languages: selection
+                    .languages
+                    .iter()
+                    .map(|language| (*language).to_owned())
+                    .collect(),
+                directory: directory.to_path_buf(),
+            });
         })
     });
     if held.is_none() {
-        super::cacheability::bind_primary_directory(directory, languages);
+        super::cacheability::bind_primary_directory(selection, directory);
     }
 }
 
@@ -448,7 +469,12 @@ fn hash_tessdata_selection(
     frame(hash, directory.as_os_str().as_encoded_bytes());
     // ~keep The engine expands a wildcard before it reads, so its list never matches this one.
     if !wildcard {
-        bind_primary_directory(&directory, &languages);
+        let primary = super::cacheability::PrimarySelection {
+            model: selection.tessdata_model,
+            directory: override_path,
+            languages: &languages,
+        };
+        bind_primary_directory(&primary, &directory);
     }
     if wildcard {
         let installed = installed_packs(&directory);

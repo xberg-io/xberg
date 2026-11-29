@@ -56,11 +56,43 @@ fn identify_packs(directory: &str, languages: &[String]) -> (blake3::Hash, bool)
     (hasher.finalize(), known)
 }
 
-/// Open the engine's model context for `language` in `directory`, as an OCR read does, for tests
-/// of the outer key outside this module.
+/// Open the engine's model context for `language` in `directory`, as an OCR read of a config
+/// naming that directory does, for tests of the outer key outside this module.
 #[cfg(all(test, feature = "pdf", unix))]
 pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &str) {
-    ModelContext::for_config(directory.to_str().unwrap().to_owned(), 3, vec![language.to_owned()]).unwrap();
+    ModelContext::for_config(
+        directory.to_str().unwrap().to_owned(),
+        3,
+        vec![language.to_owned()],
+        ReadSelection::naming(directory),
+    )
+    .unwrap();
+}
+
+/// The tessdata selection a context reads its primary languages under, as the outer key binds
+/// them: the config's model set and configured directory.
+#[derive(Clone, Copy)]
+pub(super) struct ReadSelection<'a> {
+    model: crate::core::config::TessdataModel,
+    directory: Option<&'a std::path::Path>,
+}
+
+impl<'a> ReadSelection<'a> {
+    pub(super) fn of(config: &'a TesseractConfig) -> Self {
+        Self {
+            model: config.tessdata_model,
+            directory: config.tessdata_path.as_deref(),
+        }
+    }
+
+    /// The selection of a `fast` config whose `tessdata_path` is `directory`.
+    #[cfg(test)]
+    pub(super) fn naming(directory: &'a std::path::Path) -> Self {
+        Self {
+            model: crate::core::config::TessdataModel::Fast,
+            directory: Some(directory),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -95,7 +127,7 @@ impl ModelContext {
                 crate::core::extractor::cacheability::invalidate_current();
             }
         })?;
-        let mut context = Self::for_config(directory, config.psm, languages)?;
+        let mut context = Self::for_config(directory, config.psm, languages, ReadSelection::of(config))?;
         if let Some(noisy_below) = retry_threshold.filter(|_| script_retry::supports_retry(config))
             && !crate::core::extractor::cacheability::ocr_stop_requested()
         {
@@ -351,14 +383,23 @@ impl ModelContext {
             })?;
         super::validation::validate_language_and_traineddata(&config.language, directory)?;
         let languages = config.language.split('+').map(|name| name.trim().to_owned()).collect();
-        Self::for_config(directory.to_owned(), config.psm, languages)
+        Self::for_config(directory.to_owned(), config.psm, languages, ReadSelection::of(config))
     }
 
-    fn for_config(directory: String, psm: u8, languages: Vec<String>) -> Result<Self, OcrError> {
+    fn for_config(
+        directory: String,
+        psm: u8,
+        languages: Vec<String>,
+        selection: ReadSelection<'_>,
+    ) -> Result<Self, OcrError> {
         let mut context = Self::for_path(directory, psm)?;
         crate::core::extractor::cacheability::read_primary_directory(
+            &crate::core::extractor::cacheability::PrimarySelection {
+                model: selection.model,
+                directory: selection.directory,
+                languages: &languages.iter().map(String::as_str).collect::<Vec<_>>(),
+            },
             &context.canonical_directory,
-            &languages.iter().map(String::as_str).collect::<Vec<_>>(),
         );
         let (hash, known) = identify_packs(&context.directory, &languages);
         if known {
@@ -819,7 +860,15 @@ mod tests {
         let directory = root.path().to_str().unwrap().to_owned();
         let english = root.path().join("eng.traineddata");
         std::fs::write(&english, b"primary model A").unwrap();
-        let open = || ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+        let open = || {
+            ModelContext::for_config(
+                directory.clone(),
+                3,
+                vec!["eng".to_owned()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap()
+        };
 
         cacheability::scope(async {
             open();
@@ -859,9 +908,21 @@ mod tests {
             assert!(cacheability::can_publish_outer_result());
             // ~keep A different length: two writes in one clock tick can share a modification time.
             std::fs::write(&english, b"primary model B, read meanwhile").unwrap();
-            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            ModelContext::for_config(
+                directory.clone(),
+                3,
+                vec!["eng".to_owned()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap();
             std::fs::write(&english, b"primary model A").unwrap();
-            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            ModelContext::for_config(
+                directory.clone(),
+                3,
+                vec!["eng".to_owned()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap();
             assert!(
                 !cacheability::can_publish_outer_result(),
                 "text read from model B must not be published under the key of model A"
@@ -871,7 +932,13 @@ mod tests {
 
         cacheability::scope(async {
             assert!(key_for_tests(root.path(), &["eng"]));
-            ModelContext::for_config(directory.clone(), 3, vec!["eng".to_owned()]).unwrap();
+            ModelContext::for_config(
+                directory.clone(),
+                3,
+                vec!["eng".to_owned()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap();
             assert!(
                 cacheability::can_publish_outer_result(),
                 "unchanged packs still publish"
@@ -892,7 +959,13 @@ mod tests {
             std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
         }
         let read_from = |root: &tempfile::TempDir, language: &str| {
-            ModelContext::for_config(root.path().to_str().unwrap().to_owned(), 3, vec![language.to_owned()]).unwrap();
+            ModelContext::for_config(
+                root.path().to_str().unwrap().to_owned(),
+                3,
+                vec![language.to_owned()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap();
         };
 
         cacheability::scope(async {
@@ -924,6 +997,63 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "a read from the keyed directory, or of languages the key did not bind, still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_read_from_the_directory_another_selection_keyed_the_same_languages_to_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        for root in [&first, &second] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+        }
+        let read = |from: &tempfile::TempDir, selected: &tempfile::TempDir| {
+            ModelContext::for_config(
+                from.path().to_str().unwrap().to_owned(),
+                3,
+                vec!["eng".to_owned()],
+                ReadSelection::naming(selected.path()),
+            )
+            .unwrap();
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(first.path(), &["eng"]));
+            assert!(key_for_tests(second.path(), &["eng"]));
+            // ~keep The first selection's directory stopped serving its packs, so its read fell
+            // back to the directory the second selection keyed.
+            read(&second, &first);
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text the first selection read from the second's directory must not be published under its key"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            read(&second, &first);
+            assert!(key_for_tests(second.path(), &["eng"]));
+            assert!(key_for_tests(first.path(), &["eng"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the order of the keys and the read does not matter"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(first.path(), &["eng"]));
+            assert!(key_for_tests(second.path(), &["eng"]));
+            read(&first, &first);
+            read(&second, &second);
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "each selection read from the directory it keyed, so the text still publishes"
             );
         })
         .await;
@@ -1254,7 +1384,13 @@ mod tests {
         std::fs::write(&pack, b"first model").unwrap();
 
         cacheability::scope(async {
-            let before = ModelContext::for_config(root.path().to_str().unwrap().into(), 3, vec!["eng".into()]).unwrap();
+            let before = ModelContext::for_config(
+                root.path().to_str().unwrap().into(),
+                3,
+                vec!["eng".into()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap();
             assert!(cacheability::can_publish_outer_result());
             // ~keep Different lengths: two writes within one clock tick can share a modification time.
             std::fs::write(&pack, b"a replaced model").unwrap();
@@ -1271,7 +1407,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let pack = root.path().join("eng.traineddata");
         std::fs::write(&pack, b"first model").unwrap();
-        let resolve = || ModelContext::for_config(root.path().to_str().unwrap().into(), 3, vec!["eng".into()]).unwrap();
+        let resolve = || {
+            ModelContext::for_config(
+                root.path().to_str().unwrap().into(),
+                3,
+                vec!["eng".into()],
+                ReadSelection::naming(root.path()),
+            )
+            .unwrap()
+        };
 
         let before = resolve();
         assert_eq!(before.if_current(|| 7), Some(7));
