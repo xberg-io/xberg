@@ -136,7 +136,7 @@ fn cell_lines<'a>(indices: &[usize], spans: &'a [TextSpan]) -> Vec<Vec<&'a TextS
 
 /// The runs of a line separated by at least [`MIN_TEXT_COLUMN_GAP`].
 fn line_runs(line: &[&TextSpan]) -> Vec<Run> {
-    let mut entries: Vec<&TextSpan> = line.iter().copied().collect();
+    let mut entries: Vec<&TextSpan> = line.to_vec();
     entries.sort_by(|a, b| crate::utils::safe_float_cmp(a.bbox.left(), b.bbox.left()));
     let mut runs: Vec<Run> = Vec::new();
     for span in entries {
