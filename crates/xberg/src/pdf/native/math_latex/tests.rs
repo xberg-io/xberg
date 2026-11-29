@@ -179,7 +179,13 @@ fn should_ignore_rotated_math() {
 
 /// The page's spans as the plain path reads them, and the page's math rewrite.
 fn fixture_page(relative: &str, page: usize) -> Option<(Vec<TextSpan>, Option<Vec<TextSpan>>)> {
-    let bytes = crate::utils::read_test_fixture(relative)?;
+    let Some(bytes) = crate::utils::read_test_fixture(relative) else {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
+        );
+        return None;
+    };
     let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must parse");
     let spans = document
         .extract_spans_with_reading_order(page, xberg_native_pdf::document::ReadingOrder::ColumnAware)
@@ -372,6 +378,7 @@ fn rebuilt_tex_with_misplaced_scripts_is_not_published() {
         "^{x^{3}}",
         "a+_{3}b",
         "\\frac{dy}{dx",
+        "3359.7_{-6}^{+1.3}{}_{.}{}_{.}{}_{7}{}_{V}",
     ] {
         assert!(!tex_is_reliable(broken), "{broken}");
     }
@@ -380,6 +387,7 @@ fn rebuilt_tex_with_misplaced_scripts_is_not_published() {
         "e^{-ax}",
         "f_{j+1}'",
         "{}^{14}\\mathrm{C}",
+        "{}^{2}W(\\omega)d\\omega.",
         "x_{1}^{2}",
         "(a+b)^{2}",
     ] {
@@ -542,12 +550,12 @@ fn should_take_the_operator_line_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
     );
 }
 
 /// A tall radical (`\bigg`, slot `r`) over a plain letter has no readable radicand: the group is
-/// read as main did, with the sign as the letter `r`.
+/// kept as source text, the sign read as `√`.
 #[test]
 fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
     let spans = vec![
@@ -556,7 +564,8 @@ fn should_read_a_tall_radical_over_a_letter_as_the_plain_group() {
         span("r", "QTXDXT+CMEX10", 11.96, 100.8, 11.96, 439.37),
         span("x", MMI, 11.96, 114.0, 6.65, 429.39),
     ];
-    assert!(rewrite_math_spans(&spans).is_none());
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["y", "=", "√", "x"]);
 }
 
 /// An exponent that ends before the radical sign stays an exponent; one that reaches over the
@@ -592,7 +601,7 @@ fn should_read_a_degree_hung_on_the_glyph_before_the_sign_as_the_plain_group() {
 }
 
 /// `r = \sqrt{x^2+y^2}`: the radicand is not drawn, so the sum after its first term is read as
-/// outside the sign and the group is kept as main read it.
+/// outside the sign and the group is kept as source text, the sign read as `√`.
 #[test]
 fn should_not_close_a_small_radical_after_the_first_term_of_its_radicand() {
     let spans = vec![
@@ -604,6 +613,32 @@ fn should_not_close_a_small_radical_after_the_first_term_of_its_radicand() {
         span("+", MR, 11.96, 105.0, 9.11, 429.39),
         span("y", MMI, 11.96, 116.0, 5.71, 429.39),
         span("2", "PXXQUV+CMR7", 6.97, 122.0, 3.97, 433.5),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["r", "=", "√", "x", "2", "+", "y", "2"]);
+}
+
+/// Gutenberg 33283 p161: a radical sign left as source text, beside prose and outside every
+/// formula, reads `√`, not the letter of its slot (`= p .`).
+#[test]
+fn should_read_a_radical_sign_kept_as_source_text_as_the_sign() {
+    let spans = vec![
+        span("Hence", "TRYITZ+CMR12", 11.96, 20.0, 30.0, 429.39),
+        span("=", MR, 11.96, 56.0, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 68.0, 11.96, 439.37),
+        span("p ", "TRYITZ+CMR12", 11.96, 140.0, 8.0, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["Hence", "=", "√", "p "]);
+}
+
+/// A slot letter of an extension font that is not a radical sign keeps its text.
+#[test]
+fn should_leave_a_page_whose_extension_glyphs_are_not_radicals_untouched() {
+    let spans = vec![
+        span("Let", "TRYITZ+CMR12", 11.96, 60.0, 18.0, 429.39),
+        span("P", "QTXDXT+CMEX10", 11.96, 90.0, 11.96, 429.39),
+        span("hold", "TRYITZ+CMR12", 11.96, 120.0, 22.0, 429.39),
     ];
     assert!(rewrite_math_spans(&spans).is_none());
 }
@@ -645,7 +680,7 @@ fn should_take_a_text_font_times_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
     );
 }
 
@@ -705,7 +740,7 @@ fn should_take_a_text_font_division_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
     );
 }
 
@@ -721,8 +756,8 @@ fn should_not_close_a_radicand_before_a_decimal_point() {
         span(".", MMI, 11.96, 98.0, 3.25, 429.39),
         span("5", MR, 11.96, 102.0, 5.85, 429.39),
     ];
-    let rewritten = rewrite_math_spans(&spans).unwrap_or_default();
-    assert_eq!(texts(&rewritten), Vec::<&str>::new());
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert_eq!(texts(&rewritten), ["y", "=", "√", "2", ".", "5"]);
 }
 
 /// A script that belongs to a tall sign, ending before the fraction, is not the fraction's
@@ -752,4 +787,465 @@ fn should_count_the_degree_pieces_over_a_sign_from_its_members() {
     let members = [&sign, &degree];
     assert!(radical_tex_is_sound("\\sqrt[3]{x}", &members));
     assert!(!radical_tex_is_sound("3^{3}\\sqrt{x}", &members));
+}
+
+/// Gutenberg 33283 p139, exercise (15): the problem label and the full stop after the fraction
+/// sit level with its bar, so that line is the axis and the rows above and below it are the
+/// numerator and denominator, not a line hung on the numerator as a subscript (`{}_{(15)}`).
+#[test]
+fn should_take_a_problem_label_level_with_a_fraction_bar_as_the_axis() {
+    const SUP: &str = "PSEHXM+CMR8";
+    let spans = vec![
+        span("3", MR, 11.96, 94.64, 5.85, 527.64),
+        span("x", MMI, 11.96, 100.50, 6.65, 527.64),
+        span("2", SUP, 7.97, 107.15, 4.23, 531.75),
+        span("+ 2", MR, 11.96, 114.54, 17.61, 527.64),
+        span("x", MMI, 11.96, 132.15, 6.65, 527.64),
+        span("+ 1", MR, 11.96, 141.46, 17.61, 527.64),
+        span("(15)", MR, 11.96, 47.71, 20.81, 519.55),
+        span(". ", MR, 11.96, 179.35, 6.24, 519.55),
+        span("(", MR, 11.96, 75.57, 4.55, 511.35),
+        span("x", MMI, 11.96, 80.12, 6.65, 511.35),
+        span("+ 2)(", MR, 11.96, 89.43, 26.72, 511.35),
+        span("x", MMI, 11.96, 116.15, 6.65, 511.35),
+        span("2", SUP, 7.97, 122.80, 4.23, 515.46),
+        span("+", MR, 11.96, 130.19, 9.11, 511.35),
+        span("x", MMI, 11.96, 141.95, 6.65, 511.35),
+        span("+ 1)", MR, 11.96, 151.26, 22.16, 511.35),
+        span("2", SUP, 7.97, 173.42, 4.23, 515.46),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$(15)\\frac{3x^{2}+2x+1}{(x+2)(x^{2}+x+1)^{2}}.$$"]
+    );
+}
+
+/// Gutenberg 33283 p139, exercise (18), whose numerator `x^2` stands too far off to join: the
+/// label is no script of the denominator (`{}^{(18)}(x^{3}-8)(x-2)^{.}`), so the group is kept
+/// as its source text.
+#[test]
+fn should_not_hang_a_problem_label_on_a_formula_as_a_script() {
+    const SUP: &str = "PSEHXM+CMR8";
+    let spans = vec![
+        span("(18)", MR, 11.96, 232.69, 20.81, 477.56),
+        span(".", MR, 11.96, 338.92, 3.25, 477.56),
+        span("(", MR, 11.96, 260.55, 4.55, 469.36),
+        span("x", MMI, 11.96, 265.10, 6.65, 469.36),
+        span("3", SUP, 7.97, 271.75, 4.23, 473.47),
+        span("−", "CLCCHF+CMSY10", 11.96, 279.14, 9.30, 469.36),
+        span("8)(", MR, 11.96, 291.10, 14.96, 469.36),
+        span("x", MMI, 11.96, 306.05, 6.65, 469.36),
+        span("−", "CLCCHF+CMSY10", 11.96, 315.36, 9.30, 469.36),
+        span("2)", MR, 11.96, 327.32, 10.41, 469.36),
+    ];
+    assert_eq!(
+        rewrite_math_spans(&spans).map(|rewritten| texts(&rewritten).join(" ")),
+        None
+    );
+}
+
+/// Gutenberg 36670 p106, exercises 12 and 13 set one per line: the exponent of `(a-5b)` sits
+/// within a limit's reach under the `)` of the line above, but it scripts the `)` of its own
+/// line, so neither line takes it as a subscript (`(a+3b)_{2}^{2}`, `(a-5b)-9c^{2}`).
+#[test]
+fn should_leave_the_exponent_of_the_line_below_to_that_line() {
+    const BX: &str = "XULGOR+CMBX12";
+    const R12: &str = "FQBHCU+CMR12";
+    const SY: &str = "LKAHCF+CMSY10";
+    const SUP: &str = "GFCZPI+CMR8";
+    let line = |label: &str, inner: &str, tail: &str, base: f32| {
+        vec![
+            span(label, BX, 11.96, 184.16, 13.19, base),
+            span(" (", R12, 11.96, 201.34, 12.36, base),
+            span("a", MMI, 11.96, 213.70, 6.14, base),
+            span(inner, R12, 11.96, 219.85, 20.27, base),
+            span("b", MMI, 11.96, 240.12, 4.98, base),
+            span(")", R12, 11.96, 245.09, 4.55, base),
+            span("2", SUP, 7.97, 249.65, 4.23, base + 4.11),
+            span("−", SY, 11.96, 257.04, 9.30, base),
+            span(tail, R12, 11.96, 266.33, 14.36, base),
+            span("c", MMI, 11.96, 280.69, 5.04, base),
+            span("2", SUP, 7.97, 285.73, 4.23, base + 4.11),
+            span(".", R12, 11.96, 290.47, 3.25, base),
+        ]
+    };
+    let mut spans = line("12.", " + 3", " 16", 202.06);
+    spans.extend(line("13.", " − 5", " 9", 180.94));
+    let rewritten = rewrite_math_spans(&spans).expect("both exercises are rewritten");
+    let mut formulas = texts(&rewritten);
+    formulas.sort_unstable();
+    assert_eq!(
+        formulas,
+        ["$$12.\\ (a+3b)^{2}-16c^{2}.$$", "$$13.\\ (a-5b)^{2}-9c^{2}.$$"]
+    );
+}
+
+/// arXiv 2405.00569 p9, `\alpha + 2^2\beta = \frac{a}{16} + \frac{13b}{80} + \frac{29c}{80}`: the `c` of
+/// the last numerator stays in its fraction, though the line above it would take it as a
+/// script.
+#[test]
+fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
+    const R7: &str = "AHUVMQ+CMR7";
+    const MI7: &str = "VAYNGT+CMMI7";
+    const R10: &str = "YBENFD+CMR10";
+    const MI10: &str = "VMGGEI+CMMI10";
+    let spans = vec![
+        span("1 + 2", R10, 9.96, 250.61, 22.13, 394.38),
+        span("α", MI10, 9.96, 272.74, 6.37, 394.38),
+        span("+ 2", R10, 9.96, 281.37, 14.94, 394.38),
+        span("β", MI10, 9.96, 296.31, 5.63, 394.38),
+        span("=", R10, 9.96, 305.24, 7.75, 394.38),
+        span("a", MI10, 9.96, 315.76, 5.27, 394.38),
+        span("+", R10, 9.96, 323.24, 7.75, 394.38),
+        span("b", MI10, 9.96, 333.20, 4.28, 394.38),
+        span("+", R10, 9.96, 339.69, 7.75, 394.38),
+        span("c,", MI10, 9.96, 349.65, 7.08, 394.38),
+        span("b", MI7, 6.97, 329.73, 3.50, 383.96),
+        span("c", MI7, 6.97, 355.75, 3.56, 383.96),
+        span("α", MI10, 9.96, 250.61, 6.37, 380.04),
+        span("+ 2", R10, 9.96, 259.23, 14.94, 380.04),
+        span("2", R7, 6.97, 274.17, 3.97, 383.65),
+        span("β", MI10, 9.96, 278.64, 5.63, 380.04),
+        span("=", R10, 9.96, 287.57, 7.75, 380.04),
+        span("a", MI7, 6.97, 301.09, 4.32, 383.96),
+        span("+", R10, 9.96, 310.63, 7.75, 380.04),
+        span("13", R7, 6.97, 321.79, 7.94, 383.96),
+        span("+", R10, 9.96, 336.65, 7.75, 380.04),
+        span("29", R7, 6.97, 347.81, 7.94, 383.96),
+        span(".", MI10, 9.96, 360.51, 2.77, 380.04),
+        span("16", R7, 6.97, 299.28, 7.94, 376.60),
+        span("80", R7, 6.97, 323.54, 7.94, 376.60),
+        span("80", R7, 6.97, 349.59, 7.94, 376.60),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    let joined = texts(&rewritten).join(" ");
+    assert!(joined.contains("\\frac{29c}{80}"), "{joined}");
+}
+
+/// Gutenberg 38769 p281, `x = \xi` *if* `\phi'(\xi) = 0, \phi'(x) > 0`: the prose word between
+/// the two formulas is no part of either, so one formula spanning both, with `if` left after it,
+/// is not published.
+#[test]
+fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
+    const MI: &str = "UNNLJI+CMMI12";
+    const R12: &str = "GPFYFA+CMR12";
+    const TI: &str = "IRKERU+CMTI12";
+    const SY8: &str = "EUUOAW+CMSY8";
+    let spans = vec![
+        span("there will certainly be a maximum at", TI, 11.96, 49.84, 187.89, 159.71),
+        span("x", MI, 11.96, 241.94, 6.65, 159.71),
+        span("=", R12, 11.96, 251.98, 9.11, 159.71),
+        span("ξ", MI, 11.96, 264.46, 5.11, 159.71),
+        span("if", TI, 11.96, 274.37, 7.17, 159.71),
+        span("ϕ", MI, 11.96, 285.76, 6.93, 159.71),
+        span("′", SY8, 7.97, 292.68, 2.30, 164.05),
+        span("(", R12, 11.96, 295.48, 4.55, 159.71),
+        span("ξ", MI, 11.96, 300.03, 5.11, 159.71),
+        span(") = 0", R12, 11.96, 305.72, 26.27, 159.71),
+        span(",", TI, 11.96, 331.99, 3.59, 159.71),
+        span("ϕ", MI, 11.96, 339.80, 6.93, 159.71),
+        span("′", SY8, 7.97, 346.73, 2.30, 164.05),
+        span("(", R12, 11.96, 349.53, 4.55, 159.71),
+        span("x", MI, 11.96, 354.08, 6.65, 159.71),
+        span(")", R12, 11.96, 360.73, 4.55, 159.71),
+        span(">", MI, 11.96, 368.66, 9.11, 159.71),
+        span("0", R12, 11.96, 381.15, 5.85, 159.71),
+        span("for all values of", TI, 11.96, 9.00, 83.19, 145.26),
+        span("x", MI, 11.96, 97.45, 6.65, 145.26),
+        span("less than but near to", TI, 11.96, 109.37, 109.07, 145.26),
+        span("ξ", MI, 11.96, 223.70, 5.11, 145.26),
+        span(", and", TI, 11.96, 229.39, 27.65, 145.26),
+        span("ϕ", MI, 11.96, 262.30, 6.93, 145.26),
+        span("′", SY8, 7.97, 269.23, 2.30, 149.60),
+        span("(", R12, 11.96, 272.03, 4.55, 145.26),
+        span("x", MI, 11.96, 276.58, 6.65, 145.26),
+        span(")", R12, 11.96, 283.23, 4.55, 145.26),
+        span("<", MI, 11.96, 293.10, 9.11, 145.26),
+        span("0", R12, 11.96, 307.52, 5.85, 145.26),
+        span("for all values", TI, 11.96, 318.64, 68.35, 145.26),
+    ];
+    let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
+    for text in texts(&rewritten) {
+        assert!(!(text.contains("\\xi") && text.contains(">0")), "{text}");
+    }
+}
+
+/// A formula over `spans`, each member at its own baseline, for the reliability checks.
+fn formula_of<'a>(spans: &'a [TextSpan], tex: &str) -> super::Formula<'a> {
+    let members: Vec<super::Piece<'a>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    super::Formula {
+        x0: members.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min),
+        x1: members.iter().map(|piece| piece.x1).fold(f32::NEG_INFINITY, f32::max),
+        base: members[0].base,
+        size: members.iter().map(|piece| piece.size).fold(0.0, f32::max),
+        anchor_span: 0,
+        display: true,
+        tex: tex.to_owned(),
+        closers: None,
+        openers: None,
+        members,
+    }
+}
+
+/// arXiv 2312.13591 p8, `3409.2^{+0.3}_{-1.0}`: the `.3` of the exponent, a text-font glyph left
+/// out of the formula, continues its member `+0`, so `^{+0}` would publish a wrong number; the
+/// formula's base-less `{}_{V}` does not exempt it.
+#[test]
+fn should_not_publish_an_exponent_whose_next_glyph_was_left_out() {
+    const R7: &str = "AHUVMQ+CMR7";
+    let spans = [
+        span("3409.2", MR, 9.96, 100.0, 27.0, 400.0),
+        span("+0", R7, 6.97, 127.5, 7.0, 403.6),
+        span("−1.0", R7, 6.97, 127.5, 11.0, 397.5),
+        span(".3", R7, 6.97, 134.6, 5.0, 403.6),
+    ];
+    let formula = formula_of(&spans[..3], "3409.2_{-1.0}^{+0}{}_{V}");
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    assert!(!super::reliability::holds_every_glyph_inside(&formula, &pieces));
+}
+
+/// Gutenberg 33283 p84: the numerators `1` and `3a^2` of two fractions share a row with
+/// nothing between them, so the row is not one formula `13a^{2}`; `x = 1` is.
+#[test]
+fn should_not_read_two_glyphs_apart_on_a_row_as_one_formula() {
+    let apart = [
+        span("1", MR, 11.96, 100.0, 5.85, 400.0),
+        span("3", MR, 11.96, 170.0, 5.85, 400.0),
+        span("a", MMI, 11.96, 175.9, 6.14, 400.0),
+    ];
+    assert!(super::reliability::juxtaposes_apart_glyphs(&formula_of(&apart, "13a")));
+    let related = [
+        span("x", MMI, 11.96, 100.0, 6.65, 400.0),
+        span("=", MR, 11.96, 140.0, 9.11, 400.0),
+        span("1", MR, 11.96, 180.0, 5.85, 400.0),
+    ];
+    assert!(!super::reliability::juxtaposes_apart_glyphs(&formula_of(
+        &related, "x=1"
+    )));
+}
+
+/// Gutenberg 36670 p106, exercise 14: the label `14.` before the coefficient `16` would read as
+/// the decimal `14.16`, so a space keeps it apart.
+#[test]
+fn should_keep_a_problem_label_apart_from_a_leading_coefficient() {
+    let spans = vec![
+        span("14.", "XULGOR+CMBX12", 11.96, 184.16, 13.19, 400.0),
+        span(" 16", MR, 11.96, 201.34, 12.36, 400.0),
+        span("c", MMI, 11.96, 213.70, 5.04, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 218.74, 4.23, 404.11),
+        span(".", MR, 11.96, 223.5, 3.25, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(texts(&rewritten), ["$$14.\\ 16c^{2}.$$"]);
+}
+
+/// Gutenberg 36670 p106, `Therefore (x + 3y)^2`: the opening bracket ends the prose span before
+/// the formula, which takes it, so the TeX holds both brackets.
+#[test]
+fn should_take_the_opening_bracket_from_the_prose_before_an_inline_formula() {
+    let spans = vec![
+        span("Therefore (", MR, 11.96, 40.0, 54.0, 400.0),
+        span("x", MMI, 11.96, 94.5, 6.65, 400.0),
+        span(" + 3", MR, 11.96, 101.2, 20.0, 400.0),
+        span("y", MMI, 11.96, 121.2, 5.85, 400.0),
+        span(")", MR, 11.96, 127.1, 4.55, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 131.7, 4.23, 404.11),
+        span(" is the square", MR, 11.96, 140.0, 70.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formula is rewritten");
+    let text = texts(&rewritten).join("|");
+    assert!(text.contains("$(x+3y)^{2}$"), "{text}");
+    assert!(
+        text.starts_with("Therefore|") || text.starts_with("Therefore |"),
+        "{text}"
+    );
+}
+
+/// A two-line display with its equation number centred between the lines, set level with
+/// neither: the lines are not a numerator and denominator, so no fraction is read.
+#[test]
+fn should_not_read_a_display_beside_a_centred_equation_number_as_a_fraction() {
+    let spans = vec![
+        span("(4)", MR, 11.96, 78.0, 18.0, 410.0),
+        span("a", MMI, 11.96, 100.0, 6.14, 420.0),
+        span("+", MR, 11.96, 110.0, 9.11, 420.0),
+        span("b", MMI, 11.96, 123.0, 5.0, 420.0),
+        span("+", MR, 11.96, 132.0, 9.11, 420.0),
+        span("c", MMI, 11.96, 145.0, 5.0, 420.0),
+        span("+", MR, 11.96, 154.0, 9.11, 420.0),
+        span("d", MMI, 11.96, 167.0, 6.0, 420.0),
+        span("e", MMI, 11.96, 100.0, 5.5, 400.0),
+        span("+", MR, 11.96, 110.0, 9.11, 400.0),
+        span("f", MMI, 11.96, 123.0, 5.0, 400.0),
+        span(".", MR, 11.96, 180.0, 3.25, 410.0),
+    ];
+    let joined = rewrite_math_spans(&spans)
+        .map(|rewritten| texts(&rewritten).join(" "))
+        .unwrap_or_default();
+    assert!(!joined.contains("\\frac"), "{joined}");
+}
+
+/// One prose span lends its `)` to the formula before it and its `(` to the one after it
+/// (`(x^2) and (y^3)`): each formula takes its own bracket once and the prose keeps ` and `.
+#[test]
+fn should_lend_each_bracket_of_one_prose_span_once() {
+    let spans = vec![
+        span("Take", MR, 11.96, 30.0, 25.0, 400.0),
+        span("(", MR, 11.96, 60.0, 4.55, 400.0),
+        span("x", MMI, 11.96, 64.6, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 71.3, 4.23, 404.11),
+        span(") and (", MR, 11.96, 75.9, 34.0, 400.0),
+        span("y", MMI, 11.96, 110.4, 5.85, 400.0),
+        span("3", "GFCZPI+CMR8", 7.97, 116.3, 4.23, 404.11),
+        span(")", MR, 11.96, 120.9, 4.55, 400.0),
+        span(" here", MR, 11.96, 126.0, 25.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formulas are rewritten");
+    let text = texts(&rewritten).concat();
+    assert_eq!(text.matches('(').count(), 2, "{text}");
+    assert_eq!(text.matches(')').count(), 2, "{text}");
+    assert!(text.contains("$(x^{2})$") && text.contains("$(y^{3})$"), "{text}");
+}
+
+/// A decimal split across two touching spans (`3.` and `14`) is no label: it stays one number.
+#[test]
+fn should_not_set_apart_a_decimal_split_across_touching_spans() {
+    let spans = vec![
+        span("3.", MR, 11.96, 100.0, 9.0, 400.0),
+        span("14", MR, 11.96, 109.0, 11.7, 400.0),
+        span("x", MMI, 11.96, 120.7, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 127.4, 4.23, 404.11),
+    ];
+    let joined = rewrite_math_spans(&spans)
+        .map(|rewritten| texts(&rewritten).concat())
+        .unwrap_or_default();
+    assert!(!joined.contains("\\ "), "{joined}");
+}
+
+/// arXiv 2312.13591 p8, two masses set one over the other, `3409.2^{+0.3}_{-1.0}` and
+/// `3409.0^{+0.7}_{-3.6}`: the `.3` after the `+0` of the upper exponent, drawn in another font,
+/// belongs to that exponent, not to the lower row, so each mass keeps both of its scripts whole.
+#[test]
+fn should_keep_each_stacked_mass_with_its_own_whole_scripts() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/arxiv-2312.13591v2-p8.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("the page sets math");
+    let formulas = texts(&rewritten);
+    for (mass, up, down) in [
+        ("3409.2", "^{+0.3}", "_{-1.0}"),
+        ("3409.0", "^{+0.7}", "_{-3.6}"),
+        ("3356.0", "^{+3.7}", "_{-7.6}"),
+        ("3359.7", "^{+1.3}", "_{-6.6}"),
+    ] {
+        assert!(
+            formulas
+                .iter()
+                .any(|text| text.contains(mass) && text.contains(up) && text.contains(down)),
+            "{mass}{down}{up} is not whole in {formulas:?}"
+        );
+    }
+}
+
+/// The other half of `+0.3`: a formula holding the `.3` of an exponent whose `+0`, to its left,
+/// it left out continues that number, so it is not published either way round.
+#[test]
+fn should_not_publish_an_exponent_whose_glyph_before_was_left_out() {
+    const R7: &str = "AHUVMQ+CMR7";
+    let spans = [
+        span("3409.2", MR, 9.96, 100.0, 27.0, 400.0),
+        span(".", "CMMI6", 6.97, 134.6, 2.27, 403.6),
+        span("3", R7, 6.97, 136.9, 3.65, 403.6),
+        span("+0", R7, 6.97, 127.5, 7.0, 403.6),
+    ];
+    let formula = formula_of(&spans[..3], "3409.2^{.3}");
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    assert!(!super::reliability::holds_every_glyph_inside(&formula, &pieces));
+}
+
+/// A span that lends its only character, an opening bracket, to the formula after it is removed
+/// whole, and the formula's left edge moves to the bracket.
+#[test]
+fn should_remove_a_span_that_lends_its_only_character_and_widen_the_formula_to_it() {
+    let lent = span("(", MR, 11.96, 90.0, 4.55, 400.0);
+    let trimmed = super::trim_trailing_chars(&lent, 1).expect("the bracket is lent");
+    assert_eq!(trimmed.text, "");
+    assert_eq!(trimmed.bbox.width, 0.0);
+    let spans = vec![
+        span("Take", MR, 11.96, 60.0, 25.0, 400.0),
+        span("(", MR, 11.96, 90.0, 4.55, 400.0),
+        span("x", MMI, 11.96, 94.6, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 101.3, 4.23, 404.11),
+        span(")", MR, 11.96, 105.9, 4.55, 400.0),
+        span(" here", MR, 11.96, 111.0, 25.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formula is rewritten");
+    let formula = rewritten
+        .iter()
+        .find(|piece| piece.text.starts_with('$'))
+        .expect("a formula");
+    assert_eq!(formula.text, "$(x^{2})$");
+    assert!(formula.bbox.x <= 90.0 + 4.55, "{}", formula.bbox.x);
+}
+
+/// A unit's own subscript set right after the exponent of the row below it is no piece of that
+/// exponent: it scripts its own base more closely than it touches the exponent, so the chain of
+/// the other row's scripts leaves it to the unit.
+#[test]
+fn should_keep_a_units_own_subscript_beside_the_exponent_of_another_row() {
+    const R6: &str = "CMR6";
+    let spans = [
+        span("y", MMI, 11.96, 101.5, 2.0, 418.0),
+        span("1", R6, 7.97, 103.5, 4.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 418.0),
+        span("x", MMI, 11.96, 88.0, 6.6, 410.0),
+        span("23", R6, 7.97, 94.6, 6.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 410.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let remaining: Vec<&super::Piece<'_>> = pieces.iter().collect();
+    let unit: std::collections::HashSet<usize> = [0, 2].into_iter().collect();
+    let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
+    assert!(others.contains(&4), "the exponent of x belongs to its row: {others:?}");
+    assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
+}
+
+/// A unit's own subscript within reach of the other row's glyph is no script of that row when it
+/// touches its own base more closely.
+#[test]
+fn should_keep_a_units_own_subscript_that_also_reaches_the_other_row() {
+    const R6: &str = "CMR6";
+    let spans = [
+        span("y", MMI, 11.96, 100.0, 6.0, 418.0),
+        span("1", R6, 7.97, 106.0, 4.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 418.0),
+        span("x", MMI, 11.96, 93.0, 6.6, 410.0),
+        span("=", MR, 11.96, 114.0, 9.11, 410.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let remaining: Vec<&super::Piece<'_>> = pieces.iter().collect();
+    let unit: std::collections::HashSet<usize> = [0, 2].into_iter().collect();
+    let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
+    assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
 }

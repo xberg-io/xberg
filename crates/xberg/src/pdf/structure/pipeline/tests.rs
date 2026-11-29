@@ -2541,6 +2541,25 @@ fn a_native_formula_segment_inside_a_table_is_suppressed() {
     assert!(filtered[0].text.contains('x'));
 }
 
+/// gutenberg-36670 p184: a cell prints `x2 = 5 .` where the formula's TeX reads `x^{2}=5.`; the
+/// table carries it, so the formula is not printed again. A cell with another operator does not.
+#[test]
+fn a_native_formula_whose_scripts_a_cell_prints_joined_is_carried_only_with_its_operators() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let holds = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["or", "x2 = 5 ."]])).expect("box");
+    let formula = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}=5.{DISPLAY_CLOSE}"), 10.0, 10.0);
+    assert!(filter_segments_by_table_bboxes(vec![formula], std::slice::from_ref(&holds)).is_empty());
+    let differs = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2-y3"]])).expect("box");
+    let other = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}+y^{{3}}{DISPLAY_CLOSE}"), 10.0, 10.0);
+    assert_eq!(filter_segments_by_table_bboxes(vec![other], &[differs]).len(), 1);
+    let plain = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2"]])).expect("box");
+    for kept in ["\\sqrt{x^{2}}", "-x^{2}", "x^{2}!"] {
+        let segment = printed_at(&format!("{DISPLAY_OPEN}{kept}{DISPLAY_CLOSE}"), 10.0, 10.0);
+        let filtered = filter_segments_by_table_bboxes(vec![segment], std::slice::from_ref(&plain));
+        assert_eq!(filtered.len(), 1, "{kept} is not what the cell prints");
+    }
+}
+
 /// A formula over the table that no cell spells (a column the grid omitted) is kept.
 #[test]
 fn a_native_formula_segment_the_table_does_not_spell_is_kept() {

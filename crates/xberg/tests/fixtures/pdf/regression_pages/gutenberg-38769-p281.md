@@ -18,11 +18,7 @@ value of ϕ(x) at x = ξ is that $\phi'(\xi)=0.$ This follows at once from Theor
 
 ′ ′
 
-But there will certainly be a maximum at $x = ξ$ if $ϕ (ξ) = 0, ϕ (x) > 0$
-
-′
-
-for all values of x less than but near to ξ, and $ϕ (x) < 0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
+But there will certainly be a maximum at x = ξ if ϕ (ξ) = 0, ϕ (x) \> 0 for all values of x less than but near to ξ, and $\phi'(x)<0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
 
 ?
 

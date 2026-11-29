@@ -6627,6 +6627,32 @@ impl TableCoverage {
         })
     }
 
+    /// [`Self::cell_spells`] with the spaces of each separator ignored and the separator before
+    /// the first run compared too: TeX sets no space around a relation (`x2=5.`) where the cell
+    /// prints one (`x2 = 5 .`), and a leading sign (`-x2`) must be the cell's.
+    fn cell_spells_spaced_apart(&self, piece: &[TextRun]) -> bool {
+        let Some(first) = piece.first() else {
+            return false;
+        };
+        // A cell prints a minus as `−` where TeX source has `-`.
+        let bare = |separator: &str| {
+            separator
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| if c == '−' { '-' } else { c })
+                .collect::<String>()
+        };
+        self.run_index.get(&first.run).is_some_and(|places| {
+            places.iter().any(|&(cell, position)| {
+                let cell = &self.cell_runs[cell as usize][position as usize..];
+                cell.len() >= piece.len()
+                    && cell.iter().zip(piece).all(|(cell_run, piece_run)| {
+                        cell_run.run == piece_run.run && bare(&cell_run.separator) == bare(&piece_run.separator)
+                    })
+            })
+        })
+    }
+
     /// Whether one row holds every word, read through the shortest list of rows that hold one.
     fn row_holds_every_word(&self, words: &[String]) -> bool {
         let mut shortest: Option<&Vec<u32>> = None;
@@ -6913,13 +6939,56 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
     // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
-        let spelled = tex_as_cell_text(seg_text);
-        return table.carries_with(&spelled, |normalized| {
+        let spelled = tex_as_cell_text(seg_text, false);
+        let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
+        // Joined, a formula must match one cell's runs with their separators, from its first
+        // operator to its last: its words alone drop the operators (`x2+y3` against a cell
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints.
+        let joined = tex_as_cell_text(seg_text, true);
+        let joined_carried = !drops_a_command(seg_text)
+            && ends_in_sentence_punctuation_only(&joined)
+            && table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
+        return carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
 }
+
+/// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
+/// its spelling then leaves out what the command prints.
+fn drops_a_command(text: &str) -> bool {
+    text.split('\\').skip(1).any(|rest| {
+        let name: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+        !name.is_empty()
+            && !TEX_FUNCTION_NAMES.contains(&name.as_str())
+            && !TEX_OPERATOR_GLYPHS.iter().any(|(command, _)| *command == name)
+    })
+}
+
+/// Whether `spelled` ends with its last letter or digit, or with sentence punctuation after it
+/// (`x2=5.`), not with an operator a cell may not print (`x2!`).
+fn ends_in_sentence_punctuation_only(spelled: &str) -> bool {
+    spelled.rsplit(char::is_alphanumeric).next().is_none_or(|tail| {
+        tail.chars().all(|c| {
+            c.is_whitespace()
+                || matches!(c, '.' | ',' | ';')
+                || crate::pdf::native::math_latex::sentinels::is_sentinel(c)
+        })
+    })
+}
+
+/// Operators a TeX command stands for, kept as the glyph a cell prints.
+const TEX_OPERATOR_GLYPHS: [(&str, char); 8] = [
+    ("times", '×'),
+    ("div", '÷'),
+    ("cdot", '·'),
+    ("pm", '±'),
+    ("mp", '∓'),
+    ("leq", '≤'),
+    ("geq", '≥'),
+    ("neq", '≠'),
+];
 
 /// Function names a TeX command stands for in printed text, kept when commands are stripped.
 const TEX_FUNCTION_NAMES: [&str; 11] = [
@@ -6927,11 +6996,37 @@ const TEX_FUNCTION_NAMES: [&str; 11] = [
 ];
 
 /// A segment holding math as the words a table cell would spell: sentinels, TeX commands (but
-/// not the function names they print) and the script and group marks removed.
-fn tex_as_cell_text(text: &str) -> String {
+/// not the function names they print) and the script and group marks removed. With
+/// `join_scripts` a script joins its base (`60x^{2}` spells `60x2`); otherwise, and for any other
+/// group, it is a word apart.
+fn tex_as_cell_text(text: &str, join_scripts: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    // For each open group, whether it is a script's, whose braces print nothing.
+    let mut groups: Vec<bool> = Vec::new();
+    let mut after_script_mark = false;
     while let Some(ch) = chars.next() {
+        let opens_script = std::mem::take(&mut after_script_mark);
+        if ch == '{' {
+            groups.push(opens_script);
+            if !opens_script {
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '}' {
+            if !groups.pop().unwrap_or(false) {
+                out.push(' ');
+            }
+            continue;
+        }
+        if matches!(ch, '^' | '_') {
+            after_script_mark = join_scripts;
+            if !join_scripts {
+                out.push(' ');
+            }
+            continue;
+        }
         if crate::pdf::native::math_latex::sentinels::is_sentinel(ch) {
             out.push(' ');
         } else if ch == '\\' {
@@ -6945,9 +7040,10 @@ fn tex_as_cell_text(text: &str) -> String {
             }
             if TEX_FUNCTION_NAMES.contains(&name.as_str()) {
                 out.push_str(&name);
+            } else if let Some(&(_, glyph)) = TEX_OPERATOR_GLYPHS.iter().find(|(command, _)| *command == name) {
+                out.push(' ');
+                out.push(glyph);
             }
-            out.push(' ');
-        } else if matches!(ch, '{' | '}' | '^' | '_') {
             out.push(' ');
         } else {
             out.push(ch);
