@@ -90,6 +90,7 @@ pub(super) fn validate_language_and_traineddata(language: &str, tessdata_path: &
 ///
 /// `Ok(String)` with the path to a valid tessdata directory containing all
 /// requested languages, or `Err(OcrError)` if resolution fails.
+#[cfg(test)]
 pub(crate) fn resolve_tessdata_path(
     languages: &[String],
     override_path: Option<&Path>,
@@ -933,13 +934,13 @@ fn materialize_missing_languages(
 ///
 /// # Arguments
 ///
-/// * `tessdata_path` - Path to the tessdata directory
+/// * `tessdata_dir` - The tessdata directory
 ///
 /// # Returns
 ///
 /// A `+`-separated string of installed language codes, or an error if no languages are found.
-pub(super) fn resolve_all_installed_languages(tessdata_path: &str) -> Result<String, OcrError> {
-    if tessdata_path.is_empty() {
+pub(super) fn resolve_all_installed_languages(tessdata_dir: &Path) -> Result<String, OcrError> {
+    if tessdata_dir.as_os_str().is_empty() {
         return Err(OcrError::TesseractInitializationFailed(
             "Cannot resolve installed languages: tessdata path is empty. \
              Set TESSDATA_PREFIX or install Tesseract with language data."
@@ -947,16 +948,19 @@ pub(super) fn resolve_all_installed_languages(tessdata_path: &str) -> Result<Str
         ));
     }
 
-    let tessdata_dir = Path::new(tessdata_path);
     if !tessdata_dir.exists() {
         return Err(OcrError::TesseractInitializationFailed(format!(
             "Tessdata directory does not exist: {}",
-            tessdata_path
+            tessdata_dir.display()
         )));
     }
 
     let entries = std::fs::read_dir(tessdata_dir).map_err(|e| {
-        OcrError::TesseractInitializationFailed(format!("Failed to read tessdata directory '{}': {}", tessdata_path, e))
+        OcrError::TesseractInitializationFailed(format!(
+            "Failed to read tessdata directory '{}': {}",
+            tessdata_dir.display(),
+            e
+        ))
     })?;
 
     const EXCLUDED: &[&str] = &["osd", "equ"];
@@ -981,7 +985,7 @@ pub(super) fn resolve_all_installed_languages(tessdata_path: &str) -> Result<Str
     if languages.is_empty() {
         return Err(OcrError::TesseractInitializationFailed(format!(
             "No installed Tesseract languages found in '{}'",
-            tessdata_path
+            tessdata_dir.display()
         )));
     }
 
