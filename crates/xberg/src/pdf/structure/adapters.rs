@@ -173,6 +173,7 @@ fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph
         && !below.text.contains('\n')
         && !below.is_list_item
         && !super::pipeline::looks_like_list_item(&below.text)
+        && !super::pipeline::is_bare_list_marker(&below.text)
         && !super::pipeline::opens_with_caption_label(&below.text)
         && (0.0..=MAX_CAPTION_LINE_GAP * height).contains(&gap)
         && (line.0 - above.0).abs() <= MAX_CAPTION_LINE_DRIFT * height
@@ -2155,6 +2156,8 @@ mod tests {
             ("Figure 4: A caption", 457.0, 2173.0),
             ("1. First listed step", 457.0, 2219.0),
             ("2. Second listed step", 457.0, 2264.0),
+            ("Figure 5: Another caption", 457.0, 2400.0),
+            ("3.", 457.0, 2446.0),
         ]);
 
         let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
@@ -2162,7 +2165,13 @@ mod tests {
         let texts: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
         assert_eq!(
             texts,
-            ["Figure 4: A caption", "1. First listed step", "2. Second listed step"]
+            [
+                "Figure 4: A caption",
+                "1. First listed step",
+                "2. Second listed step",
+                "Figure 5: Another caption",
+                "3.",
+            ]
         );
     }
 
