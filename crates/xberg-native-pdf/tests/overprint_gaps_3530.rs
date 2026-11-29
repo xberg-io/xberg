@@ -19,7 +19,8 @@ const BLACK: &str = "[/Separation /Black /DeviceCMYK \
 /// sample, `/Im3` a 1x1 white DeviceRGB image, `/Sh1` a flat red DeviceRGB axial shading and `/ShP`
 /// a shading pattern of it. `/ShSpot` is a SpotRed shading through a stitching function. `/TileP`
 /// is an uncoloured tiling pattern whose cell fills its whole box. `/Masked` is a soft mask that
-/// hides everything painted under it.
+/// hides everything painted under it, `/HalfMask` one that lets half through. `/Im4` is a 1x1
+/// SpotRed image of tint 0.6, `/Im5` a 1x1 `/CsSpotK` image of SpotRed 0.6 and Black 0.2.
 fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let resources = format!(
         "/ColorSpace << /CsSpot {SPOT_RED} /CsK {BLACK} \
@@ -29,13 +30,15 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             /CsCM [/DeviceN [/Cyan /Magenta] /DeviceCMYK 9 0 R \
                 << /Process << /ColorSpace /DeviceCMYK /Components [/Cyan /Magenta] >> >>] \
             /PatK [/Pattern {BLACK}] /PatSpot [/Pattern {SPOT_RED}] \
+            /CsSpotK [/DeviceN [/SpotRed /Black] /DeviceCMYK 16 0 R] \
             /PatN [/Pattern [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R]] >> \
         /Pattern << /TileP 8 0 R /ShP << /PatternType 2 /Shading 10 0 R >> >> \
         /ExtGState << /OP1 << /Type /ExtGState /OP true /op true /OPM 1 >> \
             /OPh << /Type /ExtGState /OP true /op true /OPM 1 /ca 0.5 >> \
             /Half << /Type /ExtGState /ca 0.5 >> /Mul << /Type /ExtGState /BM /Multiply >> \
-            /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> >> \
-        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R >> \
+            /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> \
+            /HalfMask << /Type /ExtGState /SMask << /S /Luminosity /G 13 0 R >> >> >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
                 /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
@@ -43,12 +46,14 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
     );
     let identity = "{}";
     let cyan_magenta = "{0 0}";
+    // SpotRed s and Black k to CMYK (0, s, s, k). ~keep
+    let spot_black = "{0 3 1 roll exch dup 3 -1 roll}";
     let red = "FF0000FF0000FF0000FF0000";
     let stencil = "0000000000000000";
     let cell = "0 0 10 10 re f";
     let catalog = if output_intent {
         "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 13 0 R >>] >>"
+         /OutputCondition (Constant) /DestOutputProfile 17 0 R >>] >>"
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
@@ -95,6 +100,20 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
         b"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >> \
           /Resources << >> /Length 18 >>\nstream\n0 g 0 0 100 100 re f\nendstream"
             .to_vec(),
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >> \
+          /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 100 100 re f\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /CsSpot /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 3 >>\nstream\n99>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /CsSpotK /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 5 >>\nstream\n9933>\nendstream"
+            .to_vec(),
+        format!(
+            "<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1] /Length {} >>\nstream\n{spot_black}\nendstream",
+            spot_black.len()
+        )
+        .into_bytes(),
     ];
     if output_intent {
         let icc = constant_cmyk_icc(135);
@@ -451,4 +470,89 @@ fn a_masked_out_inline_stencil_mask_paints_nothing() {
     let mask = "1 0 0 rg q 100 0 0 100 0 0 cm BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q";
     assert_eq!(count_pixels(mask, red), 100 * 100, "the control mask must paint");
     assert_eq!(count_pixels(&format!("/Masked gs {mask}"), red), 0);
+}
+
+// Follow-ups of #3530 (#3557). ~keep
+
+#[test]
+fn an_inline_stencil_matching_its_backdrop_still_writes_its_spot_ink() {
+    // SpotRed's alternate is the DeviceCMYK red under it, so the stencil changes no pixel and only
+    // its own coverage finds it. ~keep
+    let plates = centre_plates(
+        "0 1 1 0 k 0 0 100 100 re f /CsSpot cs 1 scn q 100 0 0 100 0 0 cm \
+         BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q",
+        ["SpotRed"],
+    );
+    assert_eq!(plates, [255], "SpotRed plate");
+}
+
+#[test]
+fn an_inline_image_writes_its_own_process_colour_into_the_plates() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f q 100 0 0 100 0 0 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FF0000> EI Q \
+         /OPh gs 0 0 0 0 k 0 0 100 100 re f",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 255, 255, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn an_image_under_a_half_soft_mask_writes_half_its_process_colour() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /HalfMask gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    // The mask's 0.5 grey rasterises as byte 128, so 127/255 of the Cyan stays. ~keep
+    assert_eq!(plates, [127, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_spot_fill_knocks_out_the_process_plates_instead_of_a_stale_colour() {
+    let plates = centre_plates(
+        "0 0 0 0 k 0 0 1 1 re f /CsSpot cs 1 scn 0 0 100 100 re f /Half gs",
+        ["Cyan", "Magenta", "Yellow", "Black", "SpotRed"],
+    );
+    assert_eq!(plates, [0, 0, 0, 0, 255], "C, M, Y, K and SpotRed plates");
+}
+
+#[test]
+fn a_black_separation_fill_writes_only_the_black_plate() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /CsK cs 1 scn 0 0 100 100 re f /Half gs",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 0, 0, 255], "C, M, Y, K plates");
+}
+
+#[test]
+fn overprinted_text_in_a_spot_and_black_devicen_shows_its_spot_part_on_the_raster() {
+    // Knocked out, SpotRed with half Black is a dark red; overprinted, the red must not vanish
+    // into the grey of the Black alone. ~keep
+    let dark_red = |rgb: &[u8]| rgb[0] > 60 && i32::from(rgb[0]) > i32::from(rgb[1]) + 40 && rgb[1] < 96;
+    let color = "/CsSpotK cs 1 .5 scn";
+    let plain = count_pixels(&format!("{color} {TEXT}"), dark_red);
+    let overprinted = count_pixels(&format!("/OP1 gs {color} {TEXT}"), dark_red);
+    assert!(plain > 200, "the control text must render: {plain} dark red pixels");
+    assert!(
+        overprinted * 10 >= plain * 9,
+        "{overprinted} of {plain} dark red pixels"
+    );
+}
+
+#[test]
+fn a_spot_image_writes_its_own_tint_into_its_spot_plate() {
+    let plates = centre_plates(
+        "/CsSpot cs 0.2 scn /Half gs q 100 0 0 100 0 0 cm /Im4 Do Q",
+        ["SpotRed"],
+    );
+    assert_eq!(plates, [77], "SpotRed plate: half of the 0.6 sample");
+}
+
+#[test]
+fn a_devicen_image_writes_its_own_spot_tint_into_its_spot_plate() {
+    let plates = centre_plates(
+        "/CsSpot cs 0.2 scn /Half gs q 100 0 0 100 0 0 cm /Im5 Do Q",
+        ["SpotRed"],
+    );
+    assert_eq!(plates, [77], "SpotRed plate: half of the 0.6 sample");
 }

@@ -2156,6 +2156,104 @@ impl PageRenderer {
         lookup().unwrap_or(false)
     }
 
+    /// The named image XObject and its reference, when `resources` hold one.
+    pub(super) fn resolve_image_xobject(
+        &self,
+        name: &str,
+        resources: &Object,
+        doc: &PdfDocument,
+    ) -> Option<(Object, Option<ObjectRef>)> {
+        let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
+        let entry = xobjects.as_dict()?.get(name)?;
+        Some((doc.resolve_object(entry).ok()?, entry.as_reference()))
+    }
+
+    /// Write the tints of an image in a Separation or DeviceN space, directly or as an Indexed
+    /// base, into the spot lanes of the colorants it names (§8.6.6.4, §11.7.3). Each lane's tint is
+    /// rendered on its own: the image is repainted with its colour space swapped for one whose
+    /// tint transform outputs that colorant as DeviceGray, so the scratch raster holds the tint at
+    /// every pixel with the image's own coverage and soft mask. The tint composes with the lane in
+    /// the paint's blend mode at coverage times the fill alpha, as the spot mirror composes a
+    /// uniform tint, and `shape`, the image's geometry, joins each lane's knockout shape. Process
+    /// plates are left as they are. ~keep
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn mirror_spot_image_into_sidecar(
+        &mut self,
+        image: &Object,
+        image_ref: Option<ObjectRef>,
+        transform: Transform,
+        gs: &GraphicsState,
+        resources: &Object,
+        doc: &PdfDocument,
+        clip_mask: Option<&tiny_skia::Mask>,
+        shape: Option<&[u8]>,
+    ) {
+        let Some(sidecar) = self.cmyk_sidecar.as_ref() else {
+            return;
+        };
+        let Some(dict) = image.as_dict() else {
+            return;
+        };
+        let Some(space) = dict
+            .get("ColorSpace")
+            .map(|space| resolve_named_space(space, resources, doc))
+        else {
+            return;
+        };
+        let Some(plan) = SpotImagePlan::new(&space, resources, doc) else {
+            return;
+        };
+        let lanes: Vec<(usize, usize)> = plan
+            .colorants
+            .iter()
+            .enumerate()
+            .filter_map(|(colorant, name)| sidecar.spot_index(name).map(|lane| (colorant, lane)))
+            .collect();
+        let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
+        let mode = match class.spot_dispatch() {
+            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.clone(),
+            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal".to_string(),
+        };
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        for (colorant, lane) in lanes {
+            let Some((single, single_ref)) = plan.single_colorant_image(image, image_ref, doc, colorant) else {
+                return;
+            };
+            let Some(paint) =
+                self.rasterise_image_object_paint(&single, single_ref, transform, gs, doc, clip_mask, false)
+            else {
+                return;
+            };
+            // A knockout group takes the image's geometry, not its opacity, as the lane's shape. ~keep
+            if let Some(shape) = shape {
+                let mut shape_gs = gs.clone();
+                shape_gs.fill_spot_inks = vec![(plan.colorants[colorant].clone(), 0.0)];
+                self.record_knockout_shape(Some(shape), &shape_gs, true);
+            }
+            let Some((plane, painted)) = self
+                .cmyk_sidecar
+                .as_mut()
+                .and_then(|sidecar| sidecar.spot_lane_mut(lane))
+            else {
+                return;
+            };
+            let pixels = paint.data().as_chunks::<4>().0.iter();
+            for ((source, tint), backdrop) in pixels.zip(plane.iter_mut()).zip(painted.iter_mut()) {
+                if source[3] == 0 {
+                    continue;
+                }
+                let coverage = f32::from(source[3]) / 255.0;
+                let t_s = (f32::from(source[0]) / 255.0 / coverage).clamp(0.0, 1.0);
+                let alpha = (coverage * opacity).clamp(0.0, 1.0);
+                let t_b = f32::from(*tint) / 255.0;
+                let a_b = f32::from(*backdrop) / 255.0;
+                let blended = crate::rendering::sidecar::blend_subtractive_tint(&mode, t_b, a_b, t_s);
+                *tint = (((1.0 - alpha) * t_b + alpha * blended).clamp(0.0, 1.0) * 255.0).round() as u8;
+                *backdrop = ((a_b + alpha - a_b * alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+
     /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
     fn xobject_is_image_mask(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
@@ -4596,9 +4694,6 @@ impl PageRenderer {
         clip_mask: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Pixmap> {
-        let (w, h) = self.coverage_dimensions()?;
-        let mut scratch = Pixmap::new(w, h)?;
-        let cov_gs = Self::coverage_only_gs(gs);
         // Resolve the XObject reference + subtype dispatch the same
         // way the visible-paint Do arm does, but only for Image and
         // ImageMask subtypes. Form XObjects are excluded because
@@ -4617,37 +4712,9 @@ impl PageRenderer {
                         if let Object::Stream { ref dict, .. } = xobj {
                             if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
                                 if subtype == "Image" {
-                                    let is_image_mask = dict
-                                        .get("ImageMask")
-                                        .map(|o| matches!(o, Object::Boolean(true)))
-                                        .unwrap_or(false);
-                                    if is_image_mask {
-                                        let _ = self.render_image_mask(
-                                            &mut scratch,
-                                            &xobj,
-                                            xobj_ref,
-                                            transform,
-                                            doc,
-                                            clip_mask,
-                                            &cov_gs,
-                                            (Transform::identity(), &Object::Dictionary(HashMap::new())),
-                                        );
-                                    } else {
-                                        // Keep image opacity in the mirror replay, independent of knockout geometry. ~keep
-                                        let smask = (!shape_only).then(|| dict.get("SMask").cloned()).flatten();
-                                        let mask = dict.get("Mask").cloned();
-                                        let _ = self.render_image(
-                                            &mut scratch,
-                                            &xobj,
-                                            xobj_ref,
-                                            transform,
-                                            doc,
-                                            clip_mask,
-                                            smask,
-                                            mask,
-                                            &cov_gs,
-                                        );
-                                    }
+                                    return self.rasterise_image_object_paint(
+                                        &xobj, xobj_ref, transform, gs, doc, clip_mask, shape_only,
+                                    );
                                 } else {
                                     // Form XObject (or other): no
                                     // coverage from this site —
@@ -4665,6 +4732,57 @@ impl PageRenderer {
                     }
                 }
             }
+        }
+        // An XObject that is neither found nor typed paints nothing here. ~keep
+        let (w, h) = self.coverage_dimensions()?;
+        Pixmap::new(w, h)
+    }
+
+    /// Paints `image`, an image or image-mask stream, alone on a transparent scratch pixmap with
+    /// [`Self::coverage_only_gs`]: its premultiplied colour and coverage, the stencil bits of a mask
+    /// and, unless `shape_only`, the opacity of its own soft mask. `None` without a sidecar or
+    /// knockout group. ~keep
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rasterise_image_object_paint(
+        &mut self,
+        image: &Object,
+        image_ref: Option<ObjectRef>,
+        transform: Transform,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        clip_mask: Option<&tiny_skia::Mask>,
+        shape_only: bool,
+    ) -> Option<Pixmap> {
+        let (w, h) = self.coverage_dimensions()?;
+        let mut scratch = Pixmap::new(w, h)?;
+        let cov_gs = Self::coverage_only_gs(gs);
+        let dict = image.as_dict()?;
+        if dict.get("ImageMask").and_then(Object::as_bool) == Some(true) {
+            let _ = self.render_image_mask(
+                &mut scratch,
+                image,
+                image_ref,
+                transform,
+                doc,
+                clip_mask,
+                &cov_gs,
+                (Transform::identity(), &Object::Dictionary(HashMap::new())),
+            );
+        } else {
+            // Keep image opacity in the mirror replay, independent of knockout geometry. ~keep
+            let smask = (!shape_only).then(|| dict.get("SMask").cloned()).flatten();
+            let mask = dict.get("Mask").cloned();
+            let _ = self.render_image(
+                &mut scratch,
+                image,
+                image_ref,
+                transform,
+                doc,
+                clip_mask,
+                smask,
+                mask,
+                &cov_gs,
+            );
         }
         Some(scratch)
     }
@@ -5122,6 +5240,7 @@ impl PageRenderer {
         let (sc, sm, sy, sk) = source.cmyk;
         let coverage = coverage.expect("checked above");
         let spot_ink = self.spot_overprint_ink(source, gs, doc, fill_side);
+        let spot_part = self.spot_part_ink(source, gs, doc, fill_side);
 
         let icc_path = doc.output_intent_cmyk_profile().is_some();
         let icc_profile = if icc_path {
@@ -5184,6 +5303,10 @@ impl PageRenderer {
             dest[off] = r_byte;
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
+            if let Some(ink) = spot_part {
+                let process = [r_byte, g_byte, b_byte, dest[off + 3]];
+                lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
+            }
 
             let plane = self.cmyk_sidecar.as_mut().expect("re-borrow").cmyk_mut();
             plane[off] = (mc.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -5216,6 +5339,54 @@ impl PageRenderer {
             },
             |(r, g, b, _)| (r, g, b),
         );
+        Some([r, g, b])
+    }
+
+    /// The alternate colour of the spot colorants of an overprinted DeviceN that also names process
+    /// colorants, or `None`. The process plates show the process part; the spot part is laid over
+    /// it as [`Self::spot_overprint_ink`] lays a spot-only paint, evaluated through the tint
+    /// transform with the process colorants at zero. ~keep
+    fn spot_part_ink(
+        &self,
+        source: OverprintSource,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        fill_side: bool,
+    ) -> Option<[f32; 3]> {
+        let SourceCsClass::NamedProcess(_) = source.class else {
+            return None;
+        };
+        let (name, components) = if fill_side {
+            (&gs.fill_color_space, &gs.fill_color_components)
+        } else {
+            (&gs.stroke_color_space, &gs.stroke_color_components)
+        };
+        let mut space = self.color_spaces.get(name)?.clone();
+        if self.is_pattern_space(name) {
+            let underlying = space.as_array()?.get(1)?.clone();
+            space = doc.resolve_object(&underlying).unwrap_or(underlying);
+        }
+        let array = space.as_array()?;
+        if array.first()?.as_name()? != "DeviceN" {
+            return None;
+        }
+        let names = doc.resolve_object(array.get(1)?).ok()?;
+        let mut spot_only: Vec<f32> = components.to_vec();
+        let mut any_spot = false;
+        for (index, colorant) in names.as_array()?.iter().enumerate() {
+            let Some(tint) = spot_only.get_mut(index) else {
+                break;
+            };
+            match colorant.as_name() {
+                Some("Cyan" | "Magenta" | "Yellow" | "Black") => *tint = 0.0,
+                Some("None") => {}
+                _ => any_spot |= *tint > 0.0,
+            }
+        }
+        if !any_spot {
+            return None;
+        }
+        let (r, g, b) = self.colorant_space_rgb(&space, &spot_only, doc)?;
         Some([r, g, b])
     }
 
@@ -5265,12 +5436,59 @@ impl PageRenderer {
         doc: &PdfDocument,
         fill_side: bool,
     ) -> (f32, f32, f32, f32) {
+        if let Some(cmyk) = self.colorant_paint_process(gs, doc, fill_side) {
+            return cmyk;
+        }
         let rgb = if fill_side {
             gs.fill_color_rgb
         } else {
             gs.stroke_color_rgb
         };
         self.rgb_to_process(rgb, gs, doc)
+    }
+
+    /// The process ink a Separation or DeviceN paint (also as an uncoloured pattern's underlying
+    /// space) leaves on the plates without overprint, or `None` for any other space. Its process
+    /// colorants write their tints and every other process plate is erased (§8.6.6.4); when a
+    /// spot colorant has no sidecar lane, the device lacks that plate and the alternate colour
+    /// stands in on the process plates instead (§8.6.6.3). The colour comes from the paint, as
+    /// `fill_color_rgb` is not kept for these spaces. ~keep
+    fn colorant_paint_process(
+        &mut self,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        fill_side: bool,
+    ) -> Option<(f32, f32, f32, f32)> {
+        let (name, components, inks) = if fill_side {
+            (&gs.fill_color_space, &gs.fill_color_components, &gs.fill_spot_inks)
+        } else {
+            (
+                &gs.stroke_color_space,
+                &gs.stroke_color_components,
+                &gs.stroke_spot_inks,
+            )
+        };
+        let mut space = self.color_spaces.get(name)?.clone();
+        if self.is_pattern_space(name) {
+            let underlying = space.as_array()?.get(1)?.clone();
+            space = doc.resolve_object(&underlying).unwrap_or(underlying);
+        }
+        let family = space.as_array()?.first()?.as_name()?;
+        if !matches!(family, "Separation" | "DeviceN") || inks.iter().any(|(ink, _)| ink == "None") {
+            return None;
+        }
+        let sidecar = self.cmyk_sidecar.as_ref()?;
+        let unplated = inks.iter().any(|(ink, _)| {
+            !matches!(ink.as_str(), "Cyan" | "Magenta" | "Yellow" | "Black" | "All")
+                && sidecar.spot_index(ink).is_none()
+        });
+        if unplated {
+            let side = if fill_side { PaintSide::Fill } else { PaintSide::Stroke };
+            let (r, g, b, _) = self.pipeline_resolve_rgba(doc, gs, side)?;
+            return Some(self.rgb_to_process((r, g, b), gs, doc));
+        }
+        let tints = named_process_plates(&space, components, doc).map_or([0.0; 4], |(_, tints)| tints);
+        Some((tints[0], tints[1], tints[2], tints[3]))
     }
 
     /// [`Self::resolve_rgb_paint_to_cmyk`] for an explicit RGB colour.
@@ -5337,8 +5555,8 @@ impl PageRenderer {
     /// not hold (a spot ink's simulation). Its RGB maps to process values as RGB paints do, and
     /// composes with the plates at its coverage times the fill alpha in the paint's blend mode
     /// (§11.3.3), against `backdrop_alpha`, the canvas alpha before the paint, which a blend mode
-    /// other than Normal needs. Only for paints in a process colour space without a soft mask: a
-    /// spot paint keeps the process plates, and so does a masked one, whose mask the scratch lacks.
+    /// other than Normal needs. Only for paints in a process colour space: a spot paint keeps the
+    /// process plates. A soft mask applies after this write, against the plates before the paint.
     pub(super) fn mirror_own_colour_paint_into_sidecar(
         &mut self,
         paint: &Pixmap,
@@ -5969,6 +6187,7 @@ impl PageRenderer {
         };
 
         let spot_ink = self.spot_overprint_ink(source, gs, doc, fill_side);
+        let spot_part = self.spot_part_ink(source, gs, doc, fill_side);
         let dest = pixmap.data_mut();
         debug_assert_eq!(dest.len(), snapshot.len());
 
@@ -6060,6 +6279,10 @@ impl PageRenderer {
             dest[off] = r_byte;
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
+            if let Some(ink) = spot_part {
+                let process = [r_byte, g_byte, b_byte, dest[off + 3]];
+                lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
+            }
 
             // Mirror the composed CMYK into the sidecar so subsequent
             // paints see the post-overprint backdrop. ~keep
@@ -8871,22 +9094,119 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
     }
 }
 
+/// `space` resolved, through a `/ColorSpace` resource name of `resources` when it is one.
+fn resolve_named_space(space: &Object, resources: &Object, doc: &PdfDocument) -> Object {
+    let space = doc.resolve_object(space).unwrap_or_else(|_| space.clone());
+    let Some(space_name) = space.as_name() else {
+        return space;
+    };
+    resources
+        .as_dict()
+        .and_then(|dict| dict.get("ColorSpace"))
+        .and_then(|spaces| doc.resolve_object(spaces).ok())
+        .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
+        .and_then(|entry| doc.resolve_object(&entry).ok())
+        .unwrap_or(space)
+}
+
+/// How [`PageRenderer::mirror_spot_image_into_sidecar`] isolates one colorant of a Separation or
+/// DeviceN image: the colorant names and, for an Indexed image, its maximum index and lookup.
+struct SpotImagePlan {
+    colorants: Vec<String>,
+    indexed: Option<(Object, Vec<u8>)>,
+}
+
+impl SpotImagePlan {
+    fn new(space: &Object, resources: &Object, doc: &PdfDocument) -> Option<Self> {
+        let array = space.as_array()?;
+        let (base, indexed) = if array.first()?.as_name()? == "Indexed" {
+            let base = resolve_named_space(array.get(1)?, resources, doc);
+            let lookup = match doc.resolve_object(array.get(3)?).ok()? {
+                Object::String(bytes) => bytes,
+                stream @ Object::Stream { .. } => match array.get(3)?.as_reference() {
+                    Some(reference) => doc.decode_stream_with_encryption(&stream, reference).ok()?,
+                    None => stream.decode_stream_data().ok()?,
+                },
+                _ => return None,
+            };
+            (base, Some((array.get(2)?.clone(), lookup)))
+        } else {
+            (space.clone(), None)
+        };
+        let base = base.as_array()?;
+        let colorants = match base.first()?.as_name()? {
+            "Separation" => vec![doc.resolve_object(base.get(1)?).ok()?.as_name()?.to_string()],
+            "DeviceN" => doc
+                .resolve_object(base.get(1)?)
+                .ok()?
+                .as_array()?
+                .iter()
+                .map(|name| name.as_name().unwrap_or_default().to_string())
+                .collect(),
+            _ => return None,
+        };
+        Some(Self { colorants, indexed })
+    }
+
+    /// `image` repainted as DeviceGray with colorant `index`'s tint as its gray, so the gray it
+    /// paints is that tint. An Indexed image keeps its indices over a one-component lookup; a
+    /// direct image keeps its samples when it has one colorant and takes that colorant's 8-bit
+    /// samples otherwise, decoded, so without the reference its data no longer needs. `None` for a
+    /// multi-colorant image at another bit depth. ~keep
+    fn single_colorant_image(
+        &self,
+        image: &Object,
+        image_ref: Option<ObjectRef>,
+        doc: &PdfDocument,
+        index: usize,
+    ) -> Option<(Object, Option<ObjectRef>)> {
+        let Object::Stream { dict, data } = image else {
+            return None;
+        };
+        let count = self.colorants.len();
+        let mut dict = dict.clone();
+        let mut data = data.clone();
+        let gray = Object::Name("DeviceGray".to_string());
+        if let Some((hival, lookup)) = &self.indexed {
+            let single: Vec<u8> = lookup.iter().skip(index).step_by(count).copied().collect();
+            let space = vec![
+                Object::Name("Indexed".to_string()),
+                gray,
+                hival.clone(),
+                Object::String(single),
+            ];
+            dict.insert("ColorSpace".to_string(), Object::Array(space));
+            return Some((Object::Stream { dict, data }, image_ref));
+        }
+        dict.insert("ColorSpace".to_string(), gray);
+        if count > 1 {
+            if dict.get("BitsPerComponent").and_then(Object::as_integer) != Some(8) {
+                return None;
+            }
+            let samples = match image_ref {
+                Some(reference) => doc.decode_stream_with_encryption(image, reference).ok()?,
+                None => image.decode_stream_data().ok()?,
+            };
+            data = bytes::Bytes::from(samples.iter().skip(index).step_by(count).copied().collect::<Vec<u8>>());
+            dict.remove("Filter");
+            dict.remove("DecodeParms");
+            if let Some(Object::Array(decode)) = dict.get("Decode").cloned() {
+                let pair = decode.get(index * 2..index * 2 + 2)?.to_vec();
+                dict.insert("Decode".to_string(), Object::Array(pair));
+            }
+        }
+        if count == 1 {
+            return Some((Object::Stream { dict, data }, image_ref));
+        }
+        dict.insert("Length".to_string(), Object::Integer(data.len() as i64));
+        Some((Object::Stream { dict, data }, None))
+    }
+}
+
 /// Whether `space`, a colour space entry of `resources`' content, is Separation or DeviceN, directly,
 /// through a `/ColorSpace` resource name or as the base of an Indexed space (§8.6.6).
 fn space_paints_spot_colours(space: &Object, resources: &Object, doc: &PdfDocument) -> bool {
-    let named = |space: &Object| -> Object {
-        let space = doc.resolve_object(space).unwrap_or_else(|_| space.clone());
-        let Some(space_name) = space.as_name() else {
-            return space;
-        };
-        resources
-            .as_dict()
-            .and_then(|dict| dict.get("ColorSpace"))
-            .and_then(|spaces| doc.resolve_object(spaces).ok())
-            .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
-            .and_then(|entry| doc.resolve_object(&entry).ok())
-            .unwrap_or(space)
-    };
+    let named = |space: &Object| resolve_named_space(space, resources, doc);
     let family = |space: &Object| {
         space
             .as_array()
