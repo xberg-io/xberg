@@ -88,19 +88,20 @@ fn tiff_predictor_one_bit_four_color_steps_by_component_within_a_byte() {
     assert_eq!(decoded, vec![0b1011_1101]);
 }
 
-/// The single-pixel declaration through the full production path:
+/// Two 1-bit, 4-colour pixels in one byte through the full production path:
 /// `Object::decode_stream_data` -> `decoders::decode_stream_with_params` ->
 /// `decode_predictor`, with the DecodeParms dictionary parsed by
 /// `object.rs::extract_decode_params` exactly as a real PDF stream would supply it.
+/// Pixel 0 = 1,0,1,1, deltas 0,1,1,0 -> 1,1,0,1.
 ///
-/// Fails if: the call panics, errors, or alters the row.
+/// Fails if: the call panics, errors, or the Object path drops `/Columns` or steps by bytes.
 #[test]
-fn object_stream_one_bit_four_color_single_pixel_row_decodes_unchanged() {
-    let stream = stream_with_filter_and_decode_parms(b"B6", "ASCIIHexDecode", Some(decode_parms_dict(2, 1, 4, 1)));
+fn object_stream_one_bit_four_color_steps_by_component_within_a_byte() {
+    let stream = stream_with_filter_and_decode_parms(b"B6", "ASCIIHexDecode", Some(decode_parms_dict(2, 2, 4, 1)));
     let decoded = stream
         .decode_stream_data()
-        .expect("4-bit pixel in a 1-byte row is valid via Object path");
-    assert_eq!(decoded, vec![0xB6]);
+        .expect("two 4-bit pixels in a 1-byte row are valid via Object path");
+    assert_eq!(decoded, vec![0xBD]);
 }
 
 // ---------------------------------------------------------------------------
