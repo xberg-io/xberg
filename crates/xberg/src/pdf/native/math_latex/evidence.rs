@@ -143,25 +143,3 @@ pub(super) fn has_structure(members: &[&Piece<'_>], size: f32) -> bool {
             || piece.accent().is_some()
     })
 }
-
-/// A row of binary operators and punctuation led by an exercise label (`1.  +  +  .`): what TeX
-/// sets on the bar line of an exercise that sums fractions. Read around the wider numerator
-/// row, the bar-line pieces became its subscripts and the denominators fell out of the formula.
-/// A bar line of operators alone is left to the widest row: in a worked solution laid out in a
-/// grid (Gutenberg 36670 p. 133, 33283 p. 135) the table reconstruction keeps its pieces, and
-/// a formula rebuilt around them was printed a second time below the table.
-pub(super) fn is_operator_line(row: &[&Piece<'_>]) -> bool {
-    let is_label = |text: &str| {
-        text.strip_suffix('.')
-            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let [label, rest @ ..] = row else {
-        return false;
-    };
-    is_label(label.text.trim())
-        && rest.iter().all(|piece| {
-            let text = piece.text.trim();
-            !text.is_empty() && text.chars().all(|c| is_operator(c) || matches!(c, '.' | ',' | ';'))
-        })
-        && rest.iter().any(|piece| piece.text.chars().any(is_operator))
-}

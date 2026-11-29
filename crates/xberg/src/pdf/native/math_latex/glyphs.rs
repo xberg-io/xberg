@@ -24,16 +24,6 @@ const SYMBOL_FAMILIES: &[&str] = &["CMSY", "CMBSY", "TXSY", "PXSY", "NTXSY", "LM
 const BLACKBOARD_FAMILIES: &[&str] = &["MSBM"];
 const FRAKTUR_FAMILIES: &[&str] = &["EUFM", "EUFB"];
 const SCRIPT_FAMILIES: &[&str] = &["RSFS", "EUSM", "EUSB"];
-const EXTENSION_FAMILIES: &[&str] = &[
-    "CMEX",
-    "EUEX",
-    "TXEX",
-    "PXEX",
-    "NTXEX",
-    "MTEX",
-    "LMEX",
-    "LMMATHEXTENSION",
-];
 
 /// Length of a PDF subset tag (`ABCDEF+`), ISO 32000-1 §9.6.4.
 const SUBSET_TAG_LEN: usize = 6;
@@ -60,12 +50,16 @@ const TALL_RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'r'..='s';
 /// entry for it, so it reads as the letter of its slot.
 pub(crate) fn is_radical_glyph(font_name: &str, text: &str) -> bool {
     let mut chars = text.trim().chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if RADICAL_SLOTS.contains(&c)) && is_radical_font(font_name)
+    matches!((chars.next(), chars.next()), (Some(c), None) if RADICAL_SLOTS.contains(&c))
+        && is_extension_font(font_name)
 }
 
-/// Whether `font_name` is a TeX extension font that draws radical signs in its `p`..`s` slots.
-fn is_radical_font(font_name: &str) -> bool {
-    has_family(font_family(font_name), RADICAL_FAMILIES)
+/// Whether `font_name` is a TeX extension font.
+fn is_extension_font(font_name: &str) -> bool {
+    let family = font_family(font_name);
+    RADICAL_FAMILIES
+        .iter()
+        .any(|prefix| family.len() >= prefix.len() && family[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// Classify a PDF font name as a math font, or `None` for a text font.
@@ -75,7 +69,9 @@ fn is_radical_font(font_name: &str) -> bool {
 pub(crate) fn math_font(font_name: &str) -> Option<MathFont> {
     // Called for every span of every page, so the family is compared in place. ~keep
     let family = font_family(font_name);
-    let has = |families: &[&str]| has_family(family, families);
+    let starts_with =
+        |prefix: &str| family.len() >= prefix.len() && family[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes());
+    let has = |families: &[&str]| families.iter().any(|prefix| starts_with(prefix));
     let ends_with_math = family.len() >= 4 && family[family.len() - 4..].eq_ignore_ascii_case(b"MATH");
     if has(BLACKBOARD_FAMILIES) {
         Some(MathFont::Blackboard)
@@ -90,18 +86,6 @@ pub(crate) fn math_font(font_name: &str) -> Option<MathFont> {
     } else {
         None
     }
-}
-
-/// Whether `font_name` is a TeX extension font, which draws big delimiters, radicals, sums and
-/// integrals taller than its font size says.
-pub(crate) fn is_extension_font(font_name: &str) -> bool {
-    has_family(font_family(font_name), EXTENSION_FAMILIES)
-}
-
-fn has_family(family: &[u8], families: &[&str]) -> bool {
-    families
-        .iter()
-        .any(|prefix| family.len() >= prefix.len() && family[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// The LaTeX command name of a Greek letter.

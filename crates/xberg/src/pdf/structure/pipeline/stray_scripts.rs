@@ -20,12 +20,6 @@ use super::{INLINE_STYLE_BASELINE_TOLERANCE, INLINE_STYLE_MAX_OVERLAP_FONT_FACTO
 /// paragraph grouper's own font-change threshold.
 const ROW_FONT_TOLERANCE_PT: f32 = 1.5;
 
-/// The furthest, in ems of the row's size, the second half of a row may start past the end of the
-/// first. A row's halves are one printed row: a section number and its indented title are 4.4 ems
-/// apart (NIST SP 800-22 p. 115), and every other row this pass has rejoined is 1.6 ems apart or
-/// less. Text in the next column starts a gutter and more further on, and is no continuation.
-const CONTINUES_ROW_MAX_GAP_EM: f32 = 6.0;
-
 /// Two runs whose right edges lie within this many ems of the base of each other are equally near
 /// a script's start, and the script is left where it is.
 const NEAREST_BASE_TIE_EM: f32 = 0.1;
@@ -265,14 +259,7 @@ fn script_units(segments: &[&SegmentData], stacked: &[bool], max_font: f32) -> V
                 next[index] = Some(other);
                 joins[other] += 1;
             }
-            (Some(first), Some(second)) => {
-                // Two runs abut this one, so neither is its successor: both are refused with it,
-                // or one of them would head a unit of its own and be moved away from the run it
-                // hangs on, leaving that run behind.
-                forked[index] = true;
-                forked[first] = true;
-                forked[second] = true;
-            }
+            (Some(_), Some(_)) => forked[index] = true,
             _ => {}
         }
     }
@@ -452,9 +439,7 @@ fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool 
 }
 
 /// The scripts of each segment, in the order they read: by where they start, a raised script before
-/// a lowered one that starts at the same place (`ψ²ₘ`). The runs of one script stay together, so a
-/// raised script and a lowered one that start at the same place do not interleave: the markup pass
-/// links only runs that abut, and a lowered run between two raised ones cuts their script in two.
+/// a lowered one that starts at the same place (`ψ²ₘ`).
 fn ordered_children(segments: &[&SegmentData], parents: &[Option<usize>]) -> Vec<Vec<usize>> {
     let mut children = vec![Vec::new(); segments.len()];
     for (script, parent) in parents.iter().enumerate() {
@@ -464,25 +449,13 @@ fn ordered_children(segments: &[&SegmentData], parents: &[Option<usize>]) -> Vec
     }
     for (parent, scripts) in children.iter_mut().enumerate() {
         let base_line = segments[parent].upright_baseline();
-        let start = |index: usize| segments[index].upright_advance_extent().0;
-        let lowered = |index: usize| segments[index].upright_baseline() <= base_line;
         scripts.sort_by(|&left, &right| {
+            let start = |index: usize| segments[index].upright_advance_extent().0;
+            let lowered = |index: usize| segments[index].upright_baseline() <= base_line;
             start(left)
                 .total_cmp(&start(right))
                 .then_with(|| lowered(left).cmp(&lowered(right)))
         });
-        let mut units: Vec<Vec<usize>> = Vec::new();
-        for &script in scripts.iter() {
-            let unit = units.iter_mut().rev().find(|unit| {
-                unit.last()
-                    .is_some_and(|&last| abuts_script_run(segments[last], segments[script]))
-            });
-            match unit {
-                Some(unit) => unit.push(script),
-                None => units.push(vec![script]),
-            }
-        }
-        *scripts = units.into_iter().flatten().collect();
     }
     children
 }
@@ -606,7 +579,6 @@ fn continues_row(previous: &PdfParagraph, next: &PdfParagraph) -> bool {
         && start.is_finite()
         && end.is_finite()
         && start >= end - first.font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
-        && start <= end + first.font_size * CONTINUES_ROW_MAX_GAP_EM
 }
 
 fn append_row(previous: &mut PdfParagraph, next: PdfParagraph) {

@@ -5,7 +5,7 @@ use super::glyphs::{MathFont, spell_glyph};
 use super::{
     ACCENT_SHARE, AXIS_OVERLAP_EM, BASE_REACH_EM, CLUSTER_GAP_EM, COLLISION_SHARE, FRACTION_LEFT_GAP_EM,
     FRACTION_OFFSET_EM, LIMIT_OFFSET_EM, LIMIT_SHARE, MAX_DEPTH, OFF_AXIS_EM, Piece, SAME_ROW_EM, SCRIPT_REACH_EM,
-    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, axis_row, contains, glyphs, is_label_line, is_problem_label,
+    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, axis_row, contains, glyphs, is_label_line,
 };
 
 /// LaTeX writer that separates a command word from a following letter.
@@ -110,47 +110,28 @@ impl<'p, 'a> Item<'p, 'a> {
 /// source text for those left whole display formulas (arXiv 1602.03238's, whose integral
 /// signs and limits sit off the axis with no base) as a scatter of loose glyphs. ~keep
 pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
-    match arrange(pieces, depth) {
-        Arranged::Tex(tex) => Some(tex),
-        Arranged::Collided | Arranged::Unspellable => None,
-        Arranged::Items(items, size, _) => write_items(&items, depth, size),
-    }
-}
-
-/// A group laid out as items, or the TeX it reduces to without a layout.
-enum Arranged<'p, 'a> {
-    Tex(String),
-    Collided,
-    /// A cluster that is no script of the group's bases is a problem label: the group cannot be
-    /// spelled without inventing a base for it.
-    Unspellable,
-    /// The items, the group's size and its glyphs.
-    Items(Vec<Item<'p, 'a>>, f32, Vec<&'p Piece<'a>>),
-}
-
-fn arrange<'p, 'a>(pieces: &[&'p Piece<'a>], depth: usize) -> Arranged<'p, 'a> {
-    let visible: Vec<&'p Piece<'a>> = pieces.iter().copied().filter(|piece| !piece.is_blank()).collect();
+    let visible: Vec<&Piece<'_>> = pieces.iter().copied().filter(|piece| !piece.is_blank()).collect();
     if visible.is_empty() {
-        return Arranged::Tex(String::new());
+        return Some(String::new());
     }
     if depth >= MAX_DEPTH {
-        return Arranged::Tex(flat_tex(&visible));
+        return Some(flat_tex(&visible));
     }
     let size = visible.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
     let (accents, glyphs) = split_accents(&visible, size);
     let Some(axis) = axis_row(&glyphs) else {
-        return Arranged::Tex(flat_tex(&visible));
+        return Some(flat_tex(&visible));
     };
     if axis_glyphs_collide(&axis) {
-        return Arranged::Collided;
+        return None;
     }
     let base = axis[0].base;
-    let rest: Vec<&'p Piece<'a>> = glyphs.iter().copied().filter(|piece| !contains(&axis, piece)).collect();
+    let rest: Vec<&Piece<'_>> = glyphs.iter().copied().filter(|piece| !contains(&axis, piece)).collect();
     let on_axis = |piece: &Piece<'_>| {
         (piece.base - base).abs() <= size * OFF_AXIS_EM
             || (piece.radical && covers_axis_radicand(piece, &axis, &glyphs, size))
     };
-    let mut items: Vec<Item<'p, 'a>> = axis
+    let mut items: Vec<Item<'_, '_>> = axis
         .iter()
         .copied()
         .chain(rest.iter().copied().filter(|piece| on_axis(piece)))
@@ -169,106 +150,19 @@ fn arrange<'p, 'a>(pieces: &[&'p Piece<'a>], depth: usize) -> Arranged<'p, 'a> {
         rest.iter()
             .copied()
             .filter(|piece| !on_axis(piece) && piece.base > base + size * OFF_AXIS_EM),
-        &axis,
         size,
     );
     let below = clusters(
         rest.iter()
             .copied()
             .filter(|piece| !on_axis(piece) && piece.base < base - size * OFF_AXIS_EM),
-        &axis,
         size,
     );
     let (above, below) = pair_stacks(&mut items, above, below, &axis, base, size);
     if !attach_scripts(&mut items, above, below, size) {
-        return Arranged::Unspellable;
+        return None;
     }
-    Arranged::Items(items, size, glyphs)
-}
-
-/// The rows a formula without a relation writes as scripts of nothing, to be read apart from it:
-/// each a group of source spans. Table V of arXiv 2312.13591 p. 8 wrote the value
-/// `3356.0⁺³·⁷₋₇.₆` beside the next cell's `Ξ_c K* [3361.1]` as `{}^{3356.0_{-7.6}^{+3.7}}`, and
-/// the next row's dash as `{}_{-}`. Such a script holds a full-size glyph; an extension-font
-/// glyph (an integral or sum set off the axis) stays a script, as do an exercise or equation
-/// label (`(16)`, `14.`) and punctuation, beside a formula that is otherwise read right
-/// (`5x^{2}+8x-12` of Gutenberg 33283 p. 139). The script-size marks hanging on a stray row
-/// (the value's `V`) go with it.
-fn stray_rows(pieces: &[&Piece<'_>]) -> Vec<Vec<usize>> {
-    let Arranged::Items(items, size, members) = arrange(pieces, 0) else {
-        return Vec::new();
-    };
-    let related = members
-        .iter()
-        .any(|piece| piece.accent().is_none() && piece.text.chars().any(glyphs::is_relation));
-    if related {
-        return Vec::new();
-    }
-    let scripts = |item: &Item<'_, '_>| -> Vec<usize> {
-        item.subscripts
-            .iter()
-            .chain(&item.superscripts)
-            .map(|piece| piece.span)
-            .collect()
-    };
-    let stray = |item: &Item<'_, '_>| {
-        item.subscripts.iter().chain(&item.superscripts).any(|piece| {
-            !piece.extension
-                && !piece.is_blank()
-                && piece.size >= size * SCRIPT_SIZE_RATIO
-                && piece
-                    .text
-                    .chars()
-                    .any(|c| c.is_alphanumeric() || glyphs::is_operator(c))
-                && !is_problem_label(piece.text)
-        })
-    };
-    let mut groups: Vec<(f32, Vec<usize>)> = Vec::new();
-    let mut marks = Vec::new();
-    for item in &items {
-        if !matches!(item.kind, ItemKind::Orphan) {
-            continue;
-        }
-        if stray(item) {
-            groups.push((item.x1, scripts(item)));
-        } else {
-            marks.push(item);
-        }
-    }
-    for item in marks {
-        let reach = |x1: f32| item.x0 >= x1 - size * BASE_REACH_EM && item.x0 - x1 <= size * SCRIPT_REACH_EM;
-        if let Some((_, group)) = groups.iter_mut().find(|(x1, _)| reach(*x1)) {
-            group.extend(scripts(item));
-        }
-    }
-    groups.into_iter().map(|(_, group)| group).collect()
-}
-
-/// `unit` split into its [`stray_rows`] and the rest, each to be read on its own, or `unit`
-/// itself when it has none or is nothing else.
-pub(super) fn split_stray_rows<'p, 'a>(
-    unit: Vec<&'p Piece<'a>>,
-) -> Result<Vec<Vec<&'p Piece<'a>>>, Vec<&'p Piece<'a>>> {
-    let strays = stray_rows(&unit);
-    let stray_spans: std::collections::HashSet<usize> = strays.iter().flatten().copied().collect();
-    if strays.is_empty() || unit.iter().all(|piece| stray_spans.contains(&piece.span)) {
-        return Err(unit);
-    }
-    let mut parts: Vec<Vec<&'p Piece<'a>>> = strays
-        .iter()
-        .map(|stray| {
-            unit.iter()
-                .copied()
-                .filter(|piece| stray.contains(&piece.span))
-                .collect()
-        })
-        .collect();
-    parts.push(
-        unit.into_iter()
-            .filter(|piece| !stray_spans.contains(&piece.span))
-            .collect(),
-    );
-    Ok(parts)
+    write_items(&items, depth)
 }
 
 /// Whether the axis row carries the radicand of a radical sign drawn off the axis: a glyph of
@@ -343,39 +237,18 @@ fn split_accents<'p, 'a>(
 }
 
 /// Group off-axis pieces into runs of one baseline (a script, a numerator, a limit).
-///
-/// A run that opens with a script of an axis glyph takes no full-size glyph set off its
-/// baseline: in `(−1)ⁿ xⁿ/n!` the numerator starts right after the exponent of `)`, and read
-/// as one run the two wrote `(-1)^{{}_{n}x}` and lost the fraction. A sum's limits open their
-/// numerator's run (`∑_{n=0} a_n cos(nω)`) and keep it.
-fn clusters<'p, 'a>(
-    pieces: impl Iterator<Item = &'p Piece<'a>>,
-    axis: &[&Piece<'_>],
-    size: f32,
-) -> Vec<Vec<&'p Piece<'a>>>
+fn clusters<'p, 'a>(pieces: impl Iterator<Item = &'p Piece<'a>>, size: f32) -> Vec<Vec<&'p Piece<'a>>>
 where
     'a: 'p,
 {
     let mut sorted: Vec<&'p Piece<'a>> = pieces.collect();
     sorted.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-    let full_size = |piece: &Piece<'_>| piece.size >= size * SCRIPT_SIZE_RATIO;
-    let scripts_axis = |script: &Piece<'_>| {
-        axis.iter()
-            .any(|glyph| script.x0 >= glyph.x1 - size * BASE_REACH_EM && script.x0 - glyph.x1 <= size * SCRIPT_REACH_EM)
-    };
-    let leaves_scripts = |cluster: &[&Piece<'_>], piece: &Piece<'_>| {
-        scripts_axis(cluster[0])
-            && full_size(piece)
-            && !cluster.iter().any(|&member| full_size(member))
-            && (piece.base - cluster[0].base).abs() > size * STRUCTURE_OFFSET_EM
-    };
     let mut clusters: Vec<Vec<&'p Piece<'a>>> = Vec::new();
     for piece in sorted {
         match clusters.last_mut() {
             Some(cluster)
                 if piece.x0 - extent(cluster).1 <= size * CLUSTER_GAP_EM
-                    && (piece.base - cluster[0].base).abs() <= size * SAME_ROW_EM
-                    && !leaves_scripts(cluster.as_slice(), piece) =>
+                    && (piece.base - cluster[0].base).abs() <= size * SAME_ROW_EM =>
             {
                 cluster.push(piece);
             }
@@ -450,7 +323,7 @@ fn stacks_with(
     size: f32,
 ) -> bool {
     let highest = lower.iter().map(|piece| piece.base).fold(f32::NEG_INFINITY, f32::max);
-    if highest > base - size * FRACTION_OFFSET_EM || is_lone_operator(upper) || is_lone_operator(lower) {
+    if highest > base - size * FRACTION_OFFSET_EM {
         return false;
     }
     let (upper_x0, upper_x1) = extent(upper);
@@ -472,15 +345,6 @@ fn stacks_with(
     x0 - left_edge >= size * FRACTION_LEFT_GAP_EM
 }
 
-/// A run of nothing but binary operators: no fraction part. Under a table value it is the
-/// next row's dash for an empty cell, which arXiv 2312.13591 p. 8 wrote as `\frac{3356.0}{-}`.
-fn is_lone_operator(part: &[&Piece<'_>]) -> bool {
-    part.iter()
-        .all(|piece| piece.text.chars().all(|c| c.is_whitespace() || glyphs::is_operator(c)))
-}
-
-/// Hang each unpaired cluster on the item it scripts; a cluster with no base in reach gets an
-/// [`ItemKind::Orphan`] base at its own position.
 /// Hang each unpaired cluster on the item it scripts; a cluster with no base in reach gets an
 /// [`ItemKind::Orphan`] base at its own position. `false` when such a cluster is a full-size
 /// problem label (`(18)`, `14.`): the label of an exercise whose fraction did not pair, not a
@@ -534,18 +398,12 @@ fn attach_scripts<'p, 'a>(
     true
 }
 
-/// Write each item with its scripts. Two numbers a wide gap apart on one row are two
-/// quantities, not one: `1` and `3a²`, numerators of two fractions, wrote `13a^{2}`; a thin
-/// space keeps them apart.
-fn write_items(items: &[Item<'_, '_>], depth: usize, size: f32) -> Option<String> {
+fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
     let mut tex = Tex::default();
     // Radical signs whose argument is still to come: each takes the item after it, the
     // innermost last, so the braces of all of them close after that item.
     let mut pending = 0_usize;
-    let mut previous_x1 = f32::NEG_INFINITY;
     for (index, item) in items.iter().enumerate() {
-        let apart = item.x0 - previous_x1 > size * CLUSTER_GAP_EM;
-        previous_x1 = item.x1;
         let subscript = group_tex(&item.subscripts, depth + 1)?;
         let superscript = group_tex(&item.superscripts, depth + 1)?;
         if !radical_context_is_readable(items, index) {
@@ -571,12 +429,6 @@ fn write_items(items: &[Item<'_, '_>], depth: usize, size: f32) -> Option<String
                 } else if radical {
                     radical_sign = Some(spelled);
                 } else {
-                    if apart
-                        && tex.out.ends_with(|c: char| c.is_ascii_digit())
-                        && spelled.starts_with(|c: char| c.is_ascii_digit())
-                    {
-                        tex.raw("\\;");
-                    }
                     body.push(&spelled, command && item.accents.is_empty());
                     write_scripts(&mut body, &subscript, &superscript);
                 }

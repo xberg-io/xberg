@@ -2222,40 +2222,12 @@ pub(crate) fn is_well_formed_borderless_table(
         return false;
     }
     if !short_grid_has_positive_table_evidence(grid) && !rules_every_row(grid, horizontal_rules) {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "short_grid_without_table_evidence",
-            rows = grid.len(),
-            min_rows = MIN_ROWS_FOR_PROSE_FLOW_TESTS,
-            horizontal_rules,
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
     if looks_like_numbered_reference_list(grid) || looks_like_bulleted_list(grid) {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "reference_or_bulleted_list",
-            rows = grid.len(),
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
-    if ruled {
-        return true;
-    }
-    let straddled = straddled_boundary_ratio(region, column_positions);
-    if straddled >= MAX_STRADDLED_BOUNDARY_RATIO {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "straddled_column_boundaries",
-            straddled,
-            limit = MAX_STRADDLED_BOUNDARY_RATIO,
-            horizontal_rules,
-            "is_well_formed_table: rejected table"
-        );
-    }
-    straddled < MAX_STRADDLED_BOUNDARY_RATIO
+    ruled || straddled_boundary_ratio(region, column_positions) < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
 /// Fewest rows a candidate must open with a bullet before it reads as a list.
@@ -2418,51 +2390,18 @@ pub(crate) fn is_well_formed_definition_grid(
         return false;
     }
     if !short_grid_has_positive_table_evidence(grid) {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "short_grid_without_table_evidence",
-            rows = grid.len(),
-            min_rows = MIN_ROWS_FOR_PROSE_FLOW_TESTS,
-            horizontal_rules,
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
-    if horizontal_rules >= MIN_HORIZONTAL_RULES_FOR_ADMISSION {
-        return true;
-    }
-    let straddled = straddled_boundary_ratio(region, column_positions);
-    if straddled >= MAX_STRADDLED_BOUNDARY_RATIO {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "straddled_column_boundaries",
-            straddled,
-            limit = MAX_STRADDLED_BOUNDARY_RATIO,
-            horizontal_rules,
-            "is_well_formed_table: rejected table"
-        );
-    }
-    straddled < MAX_STRADDLED_BOUNDARY_RATIO
+    horizontal_rules >= MIN_HORIZONTAL_RULES_FOR_ADMISSION
+        || straddled_boundary_ratio(region, column_positions) < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
 fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: bool, definition_grid: bool) -> bool {
     if grid.len() < 2 {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "too_few_rows",
-            rows = grid.len(),
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
     let num_cols = grid[0].len();
     if num_cols < 2 {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "too_few_columns",
-            cols = num_cols,
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
     let dense_numeric_grid = is_dense_numeric_grid(grid);
@@ -2485,16 +2424,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
                 .filter(|cell| !cell.trim().is_empty())
                 .count();
         if empty_cells * 100 > total_cells * max_empty_cell_percent {
-            tracing::debug!(
-                target: "xberg::table_reconstruct",
-                reason = "empty_cell_share",
-                empty_cells,
-                total_cells,
-                limit_percent = max_empty_cell_percent,
-                rows = grid.len(),
-                cols = max_cols,
-                "is_well_formed_table: rejected table"
-            );
             return false;
         }
     }
@@ -2507,13 +2436,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
             .filter(|row| looks_like_shredded_prose_row(row, num_cols))
             .count();
         if shredded_rows == data_rows.len() {
-            tracing::debug!(
-                target: "xberg::table_reconstruct",
-                reason = "shredded_prose_rows",
-                shredded_rows,
-                cols = num_cols,
-                "is_well_formed_table: rejected table"
-            );
             return false;
         }
     }
@@ -2523,13 +2445,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
         && !dense_numeric_grid
         && looks_like_short_columned_prose(data_rows, num_cols)
     {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "short_columned_prose",
-            rows = grid.len(),
-            cols = num_cols,
-            "is_well_formed_table: rejected table"
-        );
         return false;
     }
 
@@ -2562,14 +2477,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
         }
 
         if !definition_grid && eligible_rows >= 3 && prose_like_rows * 2 > eligible_rows {
-            tracing::debug!(
-                target: "xberg::table_reconstruct",
-                reason = "alphabetic_prose_rows",
-                prose_like_rows,
-                eligible_rows,
-                limit = 0.5,
-                "is_well_formed_table: rejected table"
-            );
             return false;
         }
     }
@@ -2608,15 +2515,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
                 .all(|(mean, stddev)| *mean > 0.0 && *stddev / *mean < 0.3);
 
             if !skip_columnar_prose_guard && !dense_numeric_grid && columns_uniform && low_variance {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "uniform_column_lengths",
-                    min_mean,
-                    max_mean,
-                    rows = grid.len(),
-                    cols = num_cols,
-                    "is_well_formed_table: rejected table"
-                );
                 return false;
             }
         }
@@ -2633,14 +2531,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
         }
         let row_count = data_rows.len();
         if !definition_grid && !dense_numeric_grid && row_count >= 3 && unique_words.len() < row_count * 2 {
-            tracing::debug!(
-                target: "xberg::table_reconstruct",
-                reason = "low_vocabulary",
-                unique_words = unique_words.len(),
-                limit = row_count * 2,
-                rows = row_count,
-                "is_well_formed_table: rejected table"
-            );
             return false;
         }
     }
@@ -2652,13 +2542,6 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
             .filter(|row| row.len() == header.len() && row.iter().zip(header.iter()).all(|(a, b)| a.trim() == b.trim()))
             .count();
         if header_matches >= 2 {
-            tracing::debug!(
-                target: "xberg::table_reconstruct",
-                reason = "repeated_header_rows",
-                header_matches,
-                limit = 2,
-                "is_well_formed_table: rejected table"
-            );
             return false;
         }
     }

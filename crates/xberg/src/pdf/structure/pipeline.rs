@@ -4037,20 +4037,6 @@ impl PendingParagraph {
     }
 }
 
-/// Whether the paragraph opens with a bare marker on a line of its own that starts right of
-/// where the next line's first run ends. A list marker hangs at or left of its body; an
-/// equation number set at the right margin (`(96)` on a NACA report page) is followed by the
-/// next line of the display far to its left, and read as `(96)\nat =_ ...` it became an item.
-fn is_marker_past_next_line(lines: &[&SegmentData]) -> bool {
-    let [marker, next, ..] = lines else {
-        return false;
-    };
-    is_bare_list_marker(&marker.text)
-        && next.has_same_rotation(marker)
-        && (next.upright_baseline() - marker.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
-        && marker.upright_advance_extent().0 >= next.upright_advance_extent().1
-}
-
 fn finalize_paragraph(
     lines: &[&SegmentData],
     heading_map: &[(f32, Option<u8>)],
@@ -4086,7 +4072,6 @@ fn finalize_paragraph(
     // body: the touching runs `(0)` `i` of an arXiv 2302.00681 page 3 axis label read as an item
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
-        && !is_marker_past_next_line(lines)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -4463,12 +4448,9 @@ const CAPTION_LABELS: &[&str] = &["table", "figure", "fig.", "fig", "chart", "ex
 /// folio or a figure, and a caption label opens a caption: 2026-13845 set its five-digit
 /// page numbers in 11pt bold and its table titles (`TABLE 1—SAN JOAQUIN VALLEY ...`) at
 /// 10pt over a 9pt body, so both became H1s, and the dozen false headings then outnumbered
-/// the bold body-size section titles enough to block their promotion. A piece of a display
-/// formula ([`super::classify::reads_as_math_fragment`]) names none either.
+/// the bold body-size section titles enough to block their promotion.
 fn names_a_section(text: &str) -> bool {
-    text.chars().any(char::is_alphabetic)
-        && !opens_with_caption_label(text)
-        && !super::classify::reads_as_math_fragment(text)
+    text.chars().any(char::is_alphabetic) && !opens_with_caption_label(text)
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {
@@ -6735,9 +6717,6 @@ struct TableCoverage {
     /// For each run, every place a cell has it: the cell in `cell_runs` and the position in it, so a
     /// piece is tested only where its first run occurs instead of in every cell.
     run_index: ahash::AHashMap<String, Vec<(u32, u32)>>,
-    /// Each cell's ASCII glyph runs at its row and column, for a formula stacked over several
-    /// rows: [`TableCoverage::holds_more_than`].
-    grid: Vec<Vec<Vec<String>>>,
 }
 
 /// Normalized length, in characters, at which [`TableCoverage::carries_with`] stops matching a segment against the
@@ -6754,9 +6733,7 @@ impl TableCoverage {
         let mut row_words = Vec::new();
         let mut words = ahash::AHashSet::new();
         let mut cell_runs = Vec::new();
-        let mut grid = Vec::new();
         for row in rows {
-            grid.push(row.iter().map(|cell| ascii_runs(&alphanumeric_runs(cell))).collect());
             cell_runs.extend(
                 row.iter()
                     .map(|cell| alphanumeric_runs(cell))
@@ -6800,53 +6777,7 @@ impl TableCoverage {
             cell_runs,
             word_rows,
             run_index,
-            grid,
         }
-    }
-
-    /// Whether the smallest block of cells that holds every glyph run of a formula also holds
-    /// runs the formula lacks: the formula rebuilt from part of what the grid prints. Gutenberg
-    /// 38769 p. 458's Ex. 34 integral lost its integral sign (`Z`) and 33283 p. 265's lines their
-    /// `1` numerators; a fraction the grid holds whole (36670 p. 177's `(x+2)/y = 1/2`) is
-    /// complete and is not this grid's copy to drop. `None` when no block holds the formula.
-    fn holds_more_than(&self, formula: &[String]) -> Option<bool> {
-        if formula.iter().any(|run| !self.run_index.contains_key(run)) {
-            return None;
-        }
-        let mut wanted: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
-        for run in formula {
-            *wanted.entry(run.as_str()).or_default() += 1;
-        }
-        let columns = self.grid.iter().map(Vec::len).max().unwrap_or(0);
-        let mut best: Option<(usize, bool)> = None;
-        for top in 0..self.grid.len() {
-            for left in 0..columns {
-                for right in left..columns {
-                    let mut held: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
-                    let mut total = 0usize;
-                    for (row_offset, row) in self.grid[top..].iter().enumerate() {
-                        let area = (row_offset + 1) * (right - left + 1);
-                        if best.is_some_and(|(best_area, _)| area >= best_area) {
-                            break;
-                        }
-                        for cell in row.iter().take(right + 1).skip(left) {
-                            for run in cell {
-                                *held.entry(run.as_str()).or_default() += 1;
-                                total += 1;
-                            }
-                        }
-                        if wanted
-                            .iter()
-                            .all(|(run, count)| held.get(run).is_some_and(|held| held >= count))
-                        {
-                            best = Some((area, total > formula.len()));
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        best.map(|(_, more)| more)
     }
 
     /// Whether the grid represents `text`. A run shorter than [`MIN_CROSS_CELL_RUN_GLYPHS`] is
@@ -7200,48 +7131,23 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     #[cfg(test)]
     CARRY_CHECKS.with(|checks| checks.set(checks.get() + 1));
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
-    // can carry. Every one must be there, so a formula in a column the grid omitted is kept. A formula of
-    // several glyph runs that one cell prints in order is that cell's text, emitted once, by the table.
-    // A fraction's parts are stacked, so a grid over it puts them in rows of their own. A fraction
-    // rebuilt from only part of the cells that hold it is a broken copy of what the grid prints and is
-    // dropped; a whole one is kept ([`TableCoverage::holds_more_than`]).
+    // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
         let spelled = tex_as_cell_text(seg_text, false);
-        let runs = alphanumeric_runs(&spelled);
-        let formula_runs = ascii_runs(&runs);
-        let incomplete_copy = seg_text.contains("\\frac")
-            && formula_runs.len() >= MIN_FORMULA_CELL_RUNS
-            && table.holds_more_than(&formula_runs) == Some(true);
         let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
         // Joined, a formula must match one cell's runs with their separators, from its first
         // operator to its last: its words alone drop the operators (`x2+y3` against a cell
-        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints, and a
-        // formula of one glyph run (`x^{2}`) occurs inside many cells by accident.
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints.
         let joined = tex_as_cell_text(seg_text, true);
-        let joined_runs = alphanumeric_runs(&joined);
-        let joined_carried = joined_runs.len() >= MIN_FORMULA_CELL_RUNS
-            && !drops_a_command(seg_text)
+        let joined_carried = !drops_a_command(seg_text)
             && ends_in_sentence_punctuation_only(&joined)
-            && table.cell_spells_spaced_apart(&joined_runs);
-        return incomplete_copy || carried || joined_carried;
+            && table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
+        return carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
 }
-
-/// The runs of ASCII letters and digits: TeX spells a Greek letter as a command, which a cell
-/// prints as the letter itself, so only these compare between a formula and the cells.
-fn ascii_runs(runs: &[TextRun]) -> Vec<String> {
-    runs.iter()
-        .filter(|run| run.run.chars().all(|c| c.is_ascii_alphanumeric()))
-        .map(|run| run.run.clone())
-        .collect()
-}
-
-/// Glyph runs a formula needs before one cell holding them in order makes it that cell's text: a run
-/// or two (`x`, `x^{2}`) occur inside many cells by accident.
-const MIN_FORMULA_CELL_RUNS: usize = 3;
 
 /// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
 /// its spelling then leaves out what the command prints.
