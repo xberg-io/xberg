@@ -1017,3 +1017,70 @@ fn a_run_covering_the_scripts_start_beside_its_base_refuses_the_script() {
     let segments: Vec<&SegmentData> = covered.iter().collect();
     assert_eq!(script_parents(&segments), [None, None, None]);
 }
+
+/// NIST SP 811 p. 18's `m⁻¹` cell at its measured geometry: the producer pads ` m` with 4.2769 Tc,
+/// so its advance runs from 338.04 to 434.05, while the `m` glyph ends at 391.20, where the raised
+/// `−1` starts. `ink` is the glyph range the extractor measured, or none.
+fn padded_unit_cell(ink: Option<(f32, f32)>) -> Vec<SegmentData> {
+    let mut base = segment(" m", 338.04, 96.01, 386.34, 10.02);
+    base.set_ink_x_range(ink);
+    vec![
+        base,
+        segment("−", 391.14, 3.65, 390.84, 6.48),
+        segment("1", 394.80, 3.24, 390.84, 6.48),
+    ]
+}
+
+#[test]
+fn an_exponent_hangs_on_the_ink_of_a_base_padded_past_it() {
+    let page = padded_unit_cell(Some((383.40, 391.20)));
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, Some(0), Some(0)]);
+
+    let (base, exponent) = page.split_at(1);
+    let mut paragraphs = blocks_to_paragraphs(base.to_vec(), &[(10.02, None)], &[]);
+    paragraphs.extend(blocks_to_paragraphs(exponent.to_vec(), &[(10.02, None)], &[]));
+    assert_eq!(paragraphs.len(), 2, "{:?}", line_texts(&paragraphs));
+    join_stray_scripts(&mut paragraphs);
+    assert_eq!(line_texts(&paragraphs), [[[" m", "−", "1"]]]);
+}
+
+#[test]
+fn a_base_without_measured_ink_keeps_its_advance_edge() {
+    let page = padded_unit_cell(None);
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None]);
+
+    let mut moved = padded_unit_cell(Some((383.40, 391.20)));
+    moved[0].x += 0.5;
+    let segments: Vec<&SegmentData> = moved.iter().collect();
+    assert_eq!(
+        script_parents(&segments),
+        [None, None, None],
+        "ink measured for another extent is not read"
+    );
+}
+
+/// The `m⁻¹` cell once the join has set its exponent after ` m`: the markup reads the `−1` as a
+/// superscript of `m` from the glyph's edge, and with no measured ink the padded advance keeps it
+/// unmarked, as before.
+#[test]
+fn an_exponent_at_the_ink_edge_of_a_padded_base_reads_as_its_superscript() {
+    let page = padded_unit_cell(Some((383.40, 391.20)));
+    let (base, exponent) = page.split_at(1);
+    let mut paragraphs = blocks_to_paragraphs(base.to_vec(), &[(10.02, None)], &[]);
+    paragraphs.extend(blocks_to_paragraphs(exponent.to_vec(), &[(10.02, None)], &[]));
+    join_stray_scripts(&mut paragraphs);
+    assert_eq!(line_texts(&paragraphs), [[[" m", "−", "1"]]]);
+    let raised = |paragraphs: Vec<PdfParagraph>| -> Vec<String> {
+        all_scripts(paragraphs, &AnnotationKind::Superscript)
+            .into_iter()
+            .map(|script| script.split_whitespace().collect())
+            .collect()
+    };
+    assert_eq!(raised(paragraphs.clone()), ["−1"]);
+
+    let mut unmeasured = paragraphs;
+    unmeasured[0].lines[0].segments[0].set_ink_x_range(None);
+    assert_eq!(raised(unmeasured), Vec::<String>::new());
+}
