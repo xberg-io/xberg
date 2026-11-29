@@ -36,33 +36,88 @@ pub(super) fn join_table_to_item_marker(input: &str) -> Cow<'_, str> {
     }
 }
 
-/// The open code fence after `line`: its character and length, or `None` outside a fence.
+/// The open code fence after `line`: its character and length, or `None` outside a fence. A fence
+/// that opens a list item's first block starts on the marker line (`- ```), behind the markers.
 fn next_fence_state(fence: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
-    let content = line.trim_start_matches([' ', '>']);
-    let run = |c: char| content.chars().take_while(|&x| x == c).count();
+    let run = |content: &str, c: char| content.chars().take_while(|&x| x == c).count();
     match fence {
-        Some((c, len)) => (!(run(c) >= len && content[run(c)..].trim().is_empty())).then_some((c, len)),
-        None => ['`', '~'].into_iter().map(|c| (c, run(c))).find(|&(_, len)| len >= 3),
+        Some((c, len)) => {
+            let content = line.trim_start_matches([' ', '>']);
+            let closes = run(content, c) >= len && content[run(content, c)..].trim().is_empty();
+            (!closes).then_some((c, len))
+        }
+        None => {
+            let content = &line[Containers::of(line).len..];
+            ['`', '~']
+                .into_iter()
+                .map(|c| (c, run(content, c)))
+                .find(|&(_, len)| len >= 3)
+        }
     }
 }
 
-/// `marker` with `row` appended when `marker` is a bare list marker, `blank` holds only the item's
-/// container prefix and `row` is a table row indented to the item's content column.
+/// The blockquote markers, list markers and indentation that open a line.
+struct Containers {
+    /// Bytes they take.
+    len: usize,
+    /// Whether the last of them is a list marker.
+    ends_in_marker: bool,
+    /// The prefix a continuation line of the innermost item carries: the markers as spaces.
+    continuation: String,
+}
+
+impl Containers {
+    fn of(line: &str) -> Self {
+        let bytes = line.as_bytes();
+        let ends_at = |i: usize| i == bytes.len() || bytes[i] == b' ';
+        let (mut i, mut ends_in_marker) = (0, false);
+        let mut continuation = String::new();
+        while i < bytes.len() {
+            let digits = bytes[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let marker = if matches!(bytes[i], b'-' | b'*' | b'+') && ends_at(i + 1) {
+                1
+            } else if (1..=9).contains(&digits)
+                && matches!(bytes.get(i + digits), Some(b'.' | b')'))
+                && ends_at(i + digits + 1)
+            {
+                digits + 1
+            } else {
+                0
+            };
+            if marker > 0 {
+                continuation.push_str(&" ".repeat(marker));
+                ends_in_marker = true;
+                i += marker;
+            } else if matches!(bytes[i], b' ' | b'>') {
+                continuation.push(bytes[i] as char);
+                ends_in_marker &= bytes[i] == b' ';
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        Self {
+            len: i,
+            ends_in_marker,
+            continuation,
+        }
+    }
+}
+
+/// `marker` with `row` appended when `marker` holds only container markers and ends in a list
+/// marker, `blank` holds only that item's continuation prefix and `row` is a table row at the
+/// item's content column.
 fn table_row_on_marker(marker: &str, blank: &str, row: &str) -> Option<String> {
-    let prefix_len = marker.len() - marker.trim_start_matches([' ', '>']).len();
-    let (prefix, rest) = marker.split_at(prefix_len);
-    let label = rest.trim_end_matches(' ');
-    let is_marker = matches!(label, "-" | "*" | "+")
-        || label
-            .strip_suffix(['.', ')'])
-            .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()));
-    let column = marker.len();
-    if !is_marker || label.len() == rest.len() || blank.trim_end() != prefix.trim_end() {
+    let containers = Containers::of(marker);
+    if !containers.ends_in_marker
+        || containers.len != marker.len()
+        || !marker.ends_with(' ')
+        || blank.trim_end() != containers.continuation.trim_end()
+    {
         return None;
     }
-    let (indent, cells) = (row.get(..column)?, row.get(column..)?);
-    (indent.starts_with(prefix) && indent[prefix.len()..].bytes().all(|b| b == b' ') && cells.starts_with('|'))
-        .then(|| format!("{marker}{cells}"))
+    let cells = row.strip_prefix(containers.continuation.as_str())?;
+    cells.starts_with('|').then(|| format!("{marker}{cells}"))
 }
 
 #[cfg(test)]
@@ -146,9 +201,39 @@ mod tests {
     }
 
     #[test]
+    fn should_start_a_nested_implicit_list_item_with_its_table_gh3578() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_list(false);
+        b.push_list(false);
+        b.push_table_from_cells(&[vec!["x".to_string()]], None, None);
+        b.end_list();
+        b.end_list();
+        let out = render_markdown(&b.build());
+        assert_eq!(out, "- - | x |\n    | --- |\n");
+        let arena = Arena::new();
+        let root = comrak::parse_document(&arena, &out, &comrak_options());
+        let depths: Vec<usize> = root
+            .descendants()
+            .filter(|node| matches!(node.data.borrow().value, NodeValue::Table(..)))
+            .map(|table| {
+                table
+                    .ancestors()
+                    .filter(|node| matches!(node.data.borrow().value, NodeValue::Item(..)))
+                    .count()
+            })
+            .collect();
+        assert_eq!(depths, [2], "the table must be read back inside the inner item");
+    }
+
+    #[test]
     fn should_not_join_a_table_to_a_marker_inside_a_code_fence_gh3578() {
         let fenced = "```\n- \n  \n  | x |\n```\n";
         assert!(matches!(join_table_to_item_marker(fenced), Cow::Borrowed(_)));
+        let fenced_on_marker = "- ```\n  - \n    \n    | x |\n  ```\n- \n  \n  | y |\n";
+        assert_eq!(
+            join_table_to_item_marker(fenced_on_marker),
+            "- ```\n  - \n    \n    | x |\n  ```\n- | y |\n"
+        );
         let unindented = "- \n\n| x |\n| --- |\n";
         assert!(matches!(join_table_to_item_marker(unindented), Cow::Borrowed(_)));
     }
