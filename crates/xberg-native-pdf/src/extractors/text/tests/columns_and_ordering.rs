@@ -37,6 +37,7 @@ fn test_detect_span_columns_single_column() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         });
     }
 
@@ -228,6 +229,7 @@ fn test_merge_adjacent_spans_same_line() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -259,6 +261,7 @@ fn test_merge_adjacent_spans_same_line() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -349,6 +352,7 @@ fn test_merge_adjacent_spans_different_lines() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -380,6 +384,7 @@ fn test_merge_adjacent_spans_different_lines() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -430,6 +435,7 @@ fn test_merge_adjacent_spans_column_boundary() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -461,6 +467,7 @@ fn test_merge_adjacent_spans_column_boundary() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 

@@ -541,9 +541,11 @@ impl<'doc> TextExtractor<'doc> {
                 current.ligature_glyph = false;
                 let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
                 let new_height = current.bbox.height.max(span.bbox.height);
+                let merged_ink = merged_ink_x_range(&current, &span, current_chars_before);
 
                 current.bbox.width = new_width;
                 current.bbox.height = new_height;
+                current.set_ink_x_range(merged_ink);
 
                 // Keep `char_widths` in POSITIONAL lockstep with the merged
                 // text. The downstream width-based splitters
@@ -842,6 +844,23 @@ impl InkRows {
             .filter_map(|bucket| self.rows.get(&bucket))
             .flatten()
             .any(is_script)
+    }
+}
+
+/// The ink range of `current` merged with `span`, read while both still have their own bboxes.
+/// `current_chars` is how many characters `current` held before the merge appended to its text. The
+/// union of the two ranges, or one side's when the other holds only whitespace; `None` when a side
+/// that shows text has no range. ~keep
+pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_chars: usize) -> Option<(f32, f32)> {
+    let current_blank = current.text.chars().take(current_chars).all(char::is_whitespace);
+    let span_blank = span.text.chars().all(char::is_whitespace);
+    match (current.ink_x_range(), span.ink_x_range()) {
+        (Some((current_start, current_end)), Some((span_start, span_end))) => {
+            Some((current_start.min(span_start), current_end.max(span_end)))
+        }
+        (Some(range), None) if span_blank => Some(range),
+        (None, Some(range)) if current_blank => Some(range),
+        _ => None,
     }
 }
 

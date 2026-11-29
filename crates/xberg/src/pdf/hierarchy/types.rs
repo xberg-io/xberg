@@ -50,9 +50,51 @@ pub struct SegmentData {
     /// when the heading level is unknown and must be inferred via font-size clustering.
     pub assigned_role: Option<u8>,
     pub(crate) ocr_heading_spans: Option<Box<[crate::types::internal::OcrSourceSpan]>>,
+    /// Where the segment's visible glyphs lie along x, read through [`Self::upright_ink_extent`].
+    pub(crate) ink_extent: Option<InkExtent>,
+}
+
+/// The x range of a segment's visible glyphs, without the character and word spacing and the padding
+/// spaces its advance (`x`, `width`) holds. It holds for the `x` and `width` it was measured against
+/// and for no other: a pass that moves, resizes or merges segments and does not measure again leaves
+/// a range [`SegmentData::upright_ink_extent`] does not read. ~keep
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct InkExtent {
+    start: f32,
+    end: f32,
+    x: f32,
+    width: f32,
 }
 
 impl SegmentData {
+    /// Records `range` as the x range of the segment's visible glyphs for its current `x` and `width`.
+    /// A range that is not known, or not a finite, ordered pair, records none.
+    pub(crate) fn set_ink_x_range(&mut self, range: Option<(f32, f32)>) {
+        self.ink_extent = range
+            .filter(|&(start, end)| start.is_finite() && end.is_finite() && start <= end)
+            .map(|(start, end)| InkExtent {
+                start,
+                end,
+                x: self.x,
+                width: self.width,
+            });
+    }
+
+    /// `(start, end)` of the visible glyphs along this segment's reading direction: the measured ink
+    /// range of an unrotated segment, else [`Self::upright_advance_extent`].
+    pub(crate) fn upright_ink_extent(&self) -> (f32, f32) {
+        match self.ink_extent {
+            Some(ink)
+                if self.is_unrotated()
+                    && ink.x.to_bits() == self.x.to_bits()
+                    && ink.width.to_bits() == self.width.to_bits() =>
+            {
+                (ink.start, ink.end)
+            }
+            _ => self.upright_advance_extent(),
+        }
+    }
+
     /// Whether the segment is painted on the page's upright text axis.
     pub(crate) fn is_unrotated(&self) -> bool {
         self.rotation_degrees.abs() <= f32::EPSILON
@@ -116,6 +158,7 @@ mod tests {
             rotation_degrees,
             assigned_role: None,
             ocr_heading_spans: None,
+            ink_extent: None,
         }
     }
 
@@ -137,5 +180,46 @@ mod tests {
         assert!((cross + 100.0).abs() < 1e-3, "cross axis was {cross}");
         let (start, end) = segment.upright_advance_extent();
         assert!((start - 700.0).abs() < 1e-3 && (end - 740.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn should_read_the_measured_ink_of_an_unrotated_segment() {
+        let mut segment = segment(0.0);
+        assert_eq!(
+            segment.upright_ink_extent(),
+            (100.0, 140.0),
+            "no ink falls back to the advance"
+        );
+
+        segment.set_ink_x_range(Some((112.0, 120.0)));
+
+        assert_eq!(segment.upright_ink_extent(), (112.0, 120.0));
+        assert_eq!(segment.upright_advance_extent(), (100.0, 140.0));
+    }
+
+    #[test]
+    fn should_fall_back_to_the_advance_once_the_segment_moves_or_turns() {
+        let mut moved = segment(0.0);
+        moved.set_ink_x_range(Some((112.0, 120.0)));
+        moved.x += 5.0;
+        assert_eq!(moved.upright_ink_extent(), (105.0, 145.0));
+
+        let mut widened = segment(0.0);
+        widened.set_ink_x_range(Some((112.0, 120.0)));
+        widened.width = 50.0;
+        assert_eq!(widened.upright_ink_extent(), (100.0, 150.0));
+
+        let mut turned = segment(90.0);
+        turned.set_ink_x_range(Some((112.0, 120.0)));
+        assert_eq!(turned.upright_ink_extent(), turned.upright_advance_extent());
+    }
+
+    #[test]
+    fn should_record_no_ink_for_a_reversed_or_infinite_range() {
+        let mut segment = segment(0.0);
+        segment.set_ink_x_range(Some((120.0, 112.0)));
+        assert_eq!(segment.upright_ink_extent(), (100.0, 140.0));
+        segment.set_ink_x_range(Some((f32::NEG_INFINITY, 120.0)));
+        assert_eq!(segment.upright_ink_extent(), (100.0, 140.0));
     }
 }

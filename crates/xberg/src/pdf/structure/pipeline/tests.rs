@@ -3300,6 +3300,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
         rotation_degrees: 0.0,
         assigned_role,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -3524,6 +3525,7 @@ fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -4933,6 +4935,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -5112,6 +5115,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -5239,6 +5243,7 @@ fn a_list_item_wraps_onto_later_lines_though_its_bullet_is_set_larger() {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     };
     let segments = vec![
         line("\u{2022}", 60.0, 4.0, 12.0, 722.36),
@@ -5284,6 +5289,7 @@ fn a_bare_label_carries_a_script_run_but_a_bullet_glyph_does_not() {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     };
     let label = run("(0)", 100.0, 14.0, 12.0, 500.0);
     let bullet = run("\u{2022}", 100.0, 14.0, 12.0, 500.0);
@@ -5311,6 +5317,7 @@ fn a_raised_mark_drawn_before_its_base_is_measured_by_its_own_advance() {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     };
     // Word's ordinal rise: 0.38em, past a lone mark's 0.35em reach and inside the row's 0.5em.
     let base = run("Item", 100.0, 30.0, 12.0, 700.0);
@@ -5349,6 +5356,7 @@ fn a_bullet_drawn_after_its_body_still_leads_that_item() {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     };
     let segments = vec![
         line(
@@ -5384,6 +5392,7 @@ fn seg(text: &str, x: f32, width: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -8740,6 +8749,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -8758,6 +8768,7 @@ pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -10653,6 +10664,7 @@ fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 
@@ -11529,6 +11541,7 @@ fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> S
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }
 }
 

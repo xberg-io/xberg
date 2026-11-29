@@ -852,6 +852,7 @@ fn extract_cell(
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         });
         prev_block = Some((line_index, block));
     }
@@ -1378,6 +1379,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         }
     }
 
@@ -1565,6 +1567,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         let spans = vec![
             crate::layout::TextSpan {
@@ -1646,6 +1649,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         // Line 1: "Hello" ends at x=100, y=200.  Line 2: "World" starts at x=10, y=188.
         // y_diff = 12 > line_h * 0.5 = 6 → different lines → space inserted. ~keep
@@ -1726,6 +1730,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         let spans = vec![
             crate::layout::TextSpan {
@@ -1862,6 +1867,7 @@ mod tests {
                 ligature_glyph: false,
                 mirrored: false,
                 page_rotation_applied: 0,
+                ink_extent: None,
             });
         }
         let mut tr = StructElem::new(StructType::TR);
@@ -1918,6 +1924,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            ink_extent: None,
         };
 
         let result = extract_table_from_spans(&table_elem, &[span]).unwrap();
@@ -1992,6 +1999,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         // "数" ends at x=10+10=20; "≤" starts at x=23 → gap=3.0 > 1.5 → gap branch fires
         // CJK("数")→math_op("≤") with at least one CJK side → suppress space
@@ -2081,6 +2089,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         // "Hello" ends at 50; "world" starts at 53 → gap=3.0 > 1.5 → space inserted
         // Neither side is CJK, so the CJK suppression must NOT fire. ~keep

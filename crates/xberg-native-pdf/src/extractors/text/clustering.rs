@@ -129,6 +129,7 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph: false,
             mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
             page_rotation_applied: 0,
+            ink_extent: None,
         };
 
         self.span_sequence_counter += 1;

@@ -205,7 +205,7 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
         .iter()
         .enumerate()
         .filter(|&(index, _)| !stacked[index])
-        .map(|(index, segment)| (segment.upright_advance_extent().1, index))
+        .map(|(index, segment)| (segment.upright_ink_extent().1, index))
         .filter(|(right, _)| right.is_finite())
         .collect();
     edges.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -224,7 +224,9 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
     parents
 }
 
-/// The right edges of a page's runs, sorted, with the reach a script may start from one.
+/// The right edges of a page's runs, sorted, with the reach a script may start from one. A run's
+/// edge is where its last visible glyph ends, not where its advance does: NIST SP 811 p. 18 pads
+/// ` m` with character spacing to 434.05 though `m` ends at 391.20, where its exponent starts.
 struct RightEdges {
     edges: Vec<(f32, usize)>,
     reach: f32,
@@ -317,7 +319,7 @@ fn unit_base(segments: &[&SegmentData], edges: &RightEdges, unit: &[usize]) -> O
     {
         return None;
     }
-    let (base_start, base_end) = carrier.upright_advance_extent();
+    let (base_start, base_end) = carrier.upright_ink_extent();
     let size = carrier.font_size;
     let overlap = size * super::EDGE_SCRIPT_MAX_EDGE_OFFSET_EM;
     let inside = size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
@@ -339,7 +341,7 @@ fn unit_base(segments: &[&SegmentData], edges: &RightEdges, unit: &[usize]) -> O
 }
 
 /// Whether a run larger than `script`, on `carrier`'s line, other than `carrier`, covers `at` by more
-/// than `margin` on both sides. A run that overlaps `carrier` itself by more than `margin` does not
+/// than `margin` on both sides. A run that overlaps the glyphs of `carrier` by more than `margin` does not
 /// count: two full-size runs cannot share one place, so its extent was reported across its
 /// neighbours, not over the script (NIST SP 811 p. 18 reports ` kg ` across `· s` of `kg · s⁻³`).
 fn line_run_spans(
@@ -350,7 +352,7 @@ fn line_run_spans(
     margin: f32,
 ) -> bool {
     let line_tolerance = carrier.font_size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
-    let (carrier_left, carrier_right) = carrier.upright_advance_extent();
+    let (carrier_left, carrier_right) = carrier.upright_ink_extent();
     segments.iter().any(|run| {
         let (left, right) = run.upright_advance_extent();
         let carrier_overlap = right.min(carrier_right) - left.max(carrier_left);

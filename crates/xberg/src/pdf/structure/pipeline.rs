@@ -3172,9 +3172,11 @@ pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> boo
 
 /// Whether `script` is placed as an edge script of `base`, whatever its text: sized and shifted as
 /// one, starting within a quarter em of the right edge of a base that carries scripts. The `−` that
-/// opens `s^{−2}` (NIST SP 811 p. 18) is placed so, and is a script with the digit after it.
+/// opens `s^{−2}` (NIST SP 811 p. 18) is placed so, and is a script with the digit after it. The
+/// base's edge is where its last glyph ends: the same page pads ` m` with character spacing 43 pt
+/// past the `m` whose exponent starts at it.
 pub(crate) fn is_edge_placed(base: &SegmentData, script: &SegmentData) -> bool {
-    let (_, base_end) = base.upright_advance_extent();
+    let (_, base_end) = base.upright_ink_extent();
     let (script_start, _) = script.upright_advance_extent();
     base_end.is_finite()
         && script_start.is_finite()

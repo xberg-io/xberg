@@ -44,6 +44,7 @@ fn span(text: &str, left: f32, bottom: f32, width: f32, height: f32, rotation: f
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 
