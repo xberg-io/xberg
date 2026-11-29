@@ -939,3 +939,41 @@ fn unmarked_exponents_on_a_later_line_of_their_bases_paragraph_join_their_bases(
         ["2", "−1", "−2", "−2"]
     );
 }
+
+/// NIST SP 800-22 p. 49's `v_{i₁…iₘ}`: the 7.996 pt `i` sits 2.5 pt below the 9.995 pt `v`, exactly
+/// four fifths of its size, and carries the 4.997 pt `1`. It follows a letter, not a bracket, so it
+/// keeps its subscript, and the `1` reads with it.
+#[test]
+fn a_script_carrying_its_own_index_after_a_letter_stays_a_script() {
+    let page = vec![
+        segment("v", 378.78, 5.32, 521.03, 9.995),
+        segment("i", 384.28, 2.22, 518.53, 7.996),
+        segment("1", 386.21, 2.50, 516.53, 4.997),
+    ];
+    let lowered: Vec<String> = all_scripts(paragraphs_of(page, 9.995), &AnnotationKind::Subscript)
+        .into_iter()
+        .map(|script| script.split_whitespace().collect())
+        .collect();
+    assert_eq!(lowered, ["i1"]);
+}
+
+/// NIST SP 800-22 p. 33 at its measured geometry: the second `(F_{M−1} − 0.5776N)` is a numerator,
+/// and the fraction's `+` sits 0.69 em below it, beside `F`. The `(` touching `F` seats it on its
+/// line, so `F` is no displaced glyph and its index `M−1` joins it.
+#[test]
+fn a_bracket_touching_a_numerators_letter_seats_it_on_its_line() {
+    let page = [
+        segment("+", 251.52, 6.59, 354.14, 11.994),
+        segment("(", 261.24, 4.0, 362.38, 11.994),
+        segment("F", 265.93, 7.33, 362.38, 11.994),
+        segment("M", 273.27, 5.83, 359.38, 6.996),
+        segment("−", 280.74, 3.84, 359.38, 6.996),
+        segment("1", 284.37, 3.50, 359.38, 6.996),
+        segment("−", 291.33, 6.59, 362.38, 11.994),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(
+        script_parents(&segments),
+        [None, None, None, Some(2), Some(2), Some(2), None]
+    );
+}

@@ -3050,10 +3050,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
 
 /// Font size of a script set at its base's right edge, as a fraction of the base's. A drop cap is
 /// several times the text beside it, and a run at nearly the base's size is not a script.
-const EDGE_SCRIPT_SIZE_RATIO: std::ops::RangeInclusive<f32> = 0.5..=EDGE_SCRIPT_MAX_SIZE_RATIO;
-/// The upper end of [`EDGE_SCRIPT_SIZE_RATIO`]: a run past four fifths of its neighbour's size is
-/// set at full size beside it.
-pub(super) const EDGE_SCRIPT_MAX_SIZE_RATIO: f32 = 0.8;
+const EDGE_SCRIPT_SIZE_RATIO: std::ops::RangeInclusive<f32> = 0.5..=0.8;
 /// A script set at its base's right edge sits more than this many ems of the base off the base's
 /// line: text set on the line is not a script.
 const EDGE_SCRIPT_MIN_SHIFT_EM: f32 = 0.1;

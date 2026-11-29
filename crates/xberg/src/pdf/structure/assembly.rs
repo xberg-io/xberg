@@ -1755,21 +1755,30 @@ pub(super) fn segment_script_kind(
 }
 
 pub(super) fn segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
-    match based_segment_script(segments, index) {
-        Some((_, Some(base))) if carries_edge_unit_at_full_size(segments, base, index) => None,
-        Some((script, _)) => Some(script),
-        None => unit_segment_script(segments, index),
+    if is_full_size_after_bracket(segments, index) {
+        return None;
     }
+    based_segment_script(segments, index)
+        .map(|(script, _)| script)
+        .or_else(|| unit_segment_script(segments, index))
 }
 
-/// Whether `segments[index]`, which a rule reads as a script of `segments[base]`, is itself a
-/// full-size base: four fifths of that base's size or more, with a script unit at its own right edge.
-/// The `2` of `(M − m + 1)·2^{−m}` and the `e` of `λ(e^t` on NIST SP 800-22 p. 74 are set at 12 pt
-/// beside a 13.5 pt bracket and carry the 7 pt `−m` and `t`; marking them as well ran the base into
-/// its exponent (`(M − m + 1)^{2−m}`).
-fn carries_edge_unit_at_full_size(segments: &[&crate::pdf::hierarchy::SegmentData], base: usize, index: usize) -> bool {
+/// Whether `segments[index]` is a full-size base set right after a larger lone bracket: it carries
+/// a script unit at its own right edge, so it is the base, not a script of the bracket. The `2` of
+/// `(M − m + 1)·2^{−m}`, the `e` of `λ(e^t` (NIST SP 800-22 p. 74) and the `F` of `(F_M` (p. 68)
+/// sit a point above a bracket 1.2 to 1.25 times their size, which reads them as its scripts and
+/// ran each into its own exponent (`(M − m + 1)^{2−m}`). A script of a letter (`v_{i₁}` on p. 49)
+/// follows no bracket and keeps its markup.
+fn is_full_size_after_bracket(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> bool {
     let run = segments[index];
-    run.font_size >= segments[base].font_size * super::pipeline::EDGE_SCRIPT_MAX_SIZE_RATIO
+    let lone_bracket = |text: &str| {
+        let text = text.trim();
+        !text.is_empty() && text.chars().all(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}'))
+    };
+    index
+        .checked_sub(1)
+        .map(|previous| segments[previous])
+        .is_some_and(|bracket| lone_bracket(&bracket.text) && bracket.font_size > run.font_size)
         && segments
             .get(index + 1)
             .is_some_and(|next| super::pipeline::is_edge_placed(run, next) && is_unit_of(segments, run, index + 1))
@@ -1932,6 +1941,9 @@ pub(super) fn extract_text_with_glyph_offset(
 
     let native_scripts: Vec<_> = para.lines.iter().flat_map(|line| line.valid_native_scripts()).collect();
     let script_at = |index| {
+        if is_full_size_after_bracket(&all_segments, index) {
+            return None;
+        }
         if let Some(owner) = native_scripts
             .iter()
             .find(|owner| owner.matches_script(all_segments[index]))

@@ -393,11 +393,12 @@ const BESIDE_GLYPH_GAP_EM: f32 = 1.0;
 /// a math extension font is, sunk below or hoisted above its row (`Z` on arXiv 2403.00970 p. 3).
 /// Its limits are not scripts: against the displaced glyph they read as raised or lowered.
 ///
-/// The glyph has no same-size text on its own baseline within an em of it (a lone glyph touching it,
-/// such as the bracket piece set against an integral, is part of the same drawing and does not make
-/// a line; the `·` between units on NIST SP 811 p. 18 does), and same-size text beside it, clear
-/// of it to the left or right, sits a quarter em to two ems off its baseline. A line above or below
-/// lies over the glyph, not beside it, and does not count.
+/// The glyph has no same-size text on its own baseline within an em of it, and same-size text
+/// beside it, clear of it to the left or right, sits a quarter em to two ems off its baseline. A
+/// line above or below lies over the glyph, not beside it, and does not count. A lone letter
+/// touching the glyph does not make a line: the bracket piece set against an integral decodes as one
+/// (`ï` from the extension font). A bracket or a sign does: the `(` of `(F_{M−1}` on NIST SP 800-22
+/// p. 33 seats `F` on its line, though the fraction's `+` sits 0.69 em beside it.
 fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool {
     let mut glyphs = carrier.text.chars().filter(|c| !c.is_whitespace());
     if glyphs.next().is_none() || glyphs.next().is_some() {
@@ -417,9 +418,10 @@ fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool 
     let touch = size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
     let on_own_line = segments.iter().filter(same_size_near).any(|run| {
         let (run_left, run_right) = run.upright_advance_extent();
-        let lone = run.text.chars().filter(|c| !c.is_whitespace()).nth(1).is_none();
+        let mut glyphs = run.text.chars().filter(|c| !c.is_whitespace());
+        let lone_letter = glyphs.next().is_some_and(char::is_alphabetic) && glyphs.next().is_none();
         let touching = run_right > left - touch && run_left < right + touch;
-        !(lone && touching) && (run.upright_baseline() - carrier.upright_baseline()).abs() <= touch
+        (run.upright_baseline() - carrier.upright_baseline()).abs() <= touch && !(lone_letter && touching)
     });
     !on_own_line
         && segments.iter().filter(same_size_near).any(|run| {
