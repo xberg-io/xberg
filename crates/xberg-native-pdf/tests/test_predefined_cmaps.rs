@@ -66,7 +66,7 @@ fn test_identity_h_cmap_simple_cid_to_unicode() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x4E00);
@@ -128,7 +128,7 @@ fn test_unigb_ucs2_h_cmap_simplified_chinese() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x2EE5);
@@ -193,7 +193,7 @@ fn test_unijis_ucs2_h_cmap_japanese() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x3042);
@@ -258,7 +258,7 @@ fn test_unicns_ucs2_h_cmap_traditional_chinese() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x4E00);
@@ -320,7 +320,7 @@ fn test_uniks_ucs2_h_cmap_korean() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0xAC00);
