@@ -251,8 +251,9 @@ impl SideBySideTerms {
         let factor = std::mem::take(&mut self.factor_group);
         let before = self.depth;
         let (joins, joins_group) = self.track_brackets(term);
+        // ~keep Only a group that is the whole operand; a call such as `sin(x)` is not one.
         let closes_group =
-            self.depth == 0 && term.ends_with([')', ']', '}']) && (before > 0 || term.contains(['(', '[', '{']));
+            self.depth == 0 && term.ends_with([')', ']', '}']) && (before > 0 || term.starts_with(['(', '[', '{']));
         self.factor_group = closes_group && !self.group_numeric;
         if !term.is_empty() && term.chars().all(is_bracket) {
             if before == 0 && self.depth > 0 {
@@ -300,26 +301,43 @@ impl SideBySideTerms {
     /// Tracks the brackets of `text`, whether its group holds only numbers and arithmetic and the
     /// big operators a group still holds open. Returns whether `text` holds a joining character (an operator or
     /// punctuation) outside every group, each character judged at its own depth (`+(`, `)+`), and
-    /// whether a binary operator there is written against a group (`)+c`, `c+(`).
+    /// whether a binary operator there is written against a group another term opens or closes
+    /// (`)+c`, `c+(`), unlike one inside a compact operand (`f(x)+1`).
     fn track_brackets(&mut self, text: &str) -> (bool, bool) {
         let mut joins = false;
         let mut joins_group = false;
         let mut previous = None;
+        // ~keep Brackets opened in `text` and still open, the level of one opened right after an
+        // operator, and whether the last character closed a group another term opened.
+        let mut open_here = 0usize;
+        let mut opened_after_operator: Option<usize> = None;
+        let mut closed_elsewhere = false;
         for ch in text.chars() {
             if self.depth == 0 {
-                joins_group |= (is_binary_operator(ch)
-                    && previous.is_some_and(|before| matches!(before, ')' | ']' | '}')))
-                    || (matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator));
+                joins_group |= is_binary_operator(ch) && closed_elsewhere;
+                if matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator) {
+                    opened_after_operator = Some(open_here + 1);
+                }
             }
             previous = Some(ch);
+            closed_elsewhere = false;
             match ch {
                 '(' | '[' | '{' => {
                     if self.depth == 0 {
                         self.group_numeric = true;
                     }
                     self.depth += 1;
+                    open_here += 1;
                 }
                 ')' | ']' | '}' => {
+                    if open_here > 0 {
+                        open_here -= 1;
+                        if opened_after_operator.is_some_and(|level| open_here < level) {
+                            opened_after_operator = None;
+                        }
+                    } else {
+                        closed_elsewhere = true;
+                    }
                     self.depth = self.depth.saturating_sub(1);
                     if self.big_operator.is_some_and(|depth| self.depth < depth) {
                         self.big_operator = None;
@@ -342,7 +360,7 @@ impl SideBySideTerms {
                 _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
-        (joins, joins_group)
+        (joins, joins_group || opened_after_operator.is_some())
     }
 
     fn close_group(&mut self) {
@@ -719,6 +737,10 @@ mod tests {
             "x = ( 1 + 2 ) y=3",
             "x = ( 1 + 2 ) y = 3",
             "x = ( 2^3 ) y = 4",
+            "u = sin(x) v = cos(x)",
+            "y = f(x) z = g(x)",
+            "x = 2(a+b) y = 3",
+            "y = f(x)+1 z = 2",
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
             "a = ( \u{2211} x\u{2208} S x ) y=2",
