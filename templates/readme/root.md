@@ -27,6 +27,12 @@ The fastest, most precise open-source document and PDF-to-Markdown engine — [s
 
 ---
 
+## Sponsors
+
+Xberg is MIT-licensed and maintained in the open. Sponsors fund the maintenance, benchmarks, and releases behind Xberg and the [rest of the ecosystem](#part-of-xbergio); Gold sponsors also appear on [docs.xberg.io](https://docs.xberg.io). [Become a sponsor](https://github.com/sponsors/xberg-io).
+
+---
+
 ## What you get
 
 Point Xberg at anything — a PDF, a spreadsheet, a scanned image, an audio file, a URL, an archive, a source tree — and get back clean, structured content you can use right away. One core does the format detection, reading, and extraction, so you don't assemble a pipeline yourself. Call it from Rust, Python, Node.js, Go, Java, C#, Ruby, PHP, Elixir, Dart, Swift, Zig, WASM, Kotlin, or C FFI, and run it as a library, CLI tool, REST API, or MCP server.
