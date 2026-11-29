@@ -9,7 +9,72 @@ use super::*;
 
 pub(super) const TJ_OFFSET_HISTORY_LIMIT: usize = 10_000;
 
+/// Share of a monospace glyph cell a `TJ` offset after it must reach to be a word gap.
+const MONOSPACE_WORD_GAP_CELLS: f32 = 0.5;
+
+/// Fewest glyphs a `/Widths` array must give one advance for its font to count as monospace. A
+/// figures-only subset of a proportional face (ten tabular digits and a few signs) stays under it.
+const MIN_ONE_ADVANCE_GLYPHS: usize = 32;
+
+/// Whether a simple font's `/Widths` give at least [`MIN_ONE_ADVANCE_GLYPHS`] glyphs, every one
+/// of them the same advance.
+fn has_one_glyph_advance(font: &FontInfo) -> bool {
+    let Some(widths) = font.widths.as_deref() else {
+        return false;
+    };
+    let mut drawn = widths.iter().copied().filter(|width| *width > 0.0);
+    let Some(first) = drawn.next() else {
+        return false;
+    };
+    let mut count = 1;
+    for width in drawn {
+        if (width - first).abs() > 0.5 {
+            return false;
+        }
+        count += 1;
+    }
+    count >= MIN_ONE_ADVANCE_GLYPHS
+}
+
 impl<'doc> TextExtractor<'doc> {
+    /// Whether the `TJ` offset at `index` of `array`, past the word-boundary threshold, is letter
+    /// spacing inside a word of a monospace face: it follows a visible glyph of that face and is
+    /// narrower than half its cell.
+    ///
+    /// A monospace word gap is a whole cell, but tracked small caps in a monospace face set their
+    /// letters a fraction of a cell apart: FIPS 197 p38 draws `[(O)-150 (T)]` in NimbusMonL, a
+    /// 0.15 em gap past the -120 default, so `ROTWORD()` read as `RO TWO R D()` while p37 draws
+    /// the same gap with `Td` and reads it whole (#3550). That subset neither sets the FixedPitch
+    /// flag nor has a monospace name, so a face whose `/Widths` give every glyph one advance is
+    /// monospace here too. ~keep
+    pub(super) fn is_monospace_letter_spacing(&self, array: &[TextElement], index: usize, offset: f32) -> bool {
+        let state = self.state_stack.current();
+        if state.render_mode == 3 || state.render_mode == 7 {
+            return false;
+        }
+        let Some(font) = state.font_name.as_ref().and_then(|name| self.fonts.get(name)) else {
+            return false;
+        };
+        if font.subtype == "Type0" {
+            return false;
+        }
+        let Some(TextElement::String(previous)) = index.checked_sub(1).and_then(|previous| array.get(previous)) else {
+            return false;
+        };
+        let Some(&code) = previous.last() else {
+            return false;
+        };
+        let cell = font.get_glyph_width(u16::from(code));
+        if !cell.is_finite() || cell <= 0.0 || -offset >= cell * MONOSPACE_WORD_GAP_CELLS {
+            return false;
+        }
+        let traits = self.font_provenance_cache.name_traits(font);
+        if traits.glyphless {
+            return false;
+        }
+        font.flags.is_some_and(|flags| flags & 1 != 0) || traits.monospace || has_one_glyph_advance(font)
+    }
+
     /// Calculate adaptive TJ offset threshold based on font size and text justification.
     ///
     /// When `use_adaptive_tj_threshold` is enabled, this method calculates the TJ offset

@@ -152,8 +152,8 @@ fn adjacent_indexed_display_rows_preserve_their_separate_source_baselines() {
             digits
         );
     }
-    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text }
-        if text == "w[i] = i After After After XOR temp Rcon[i/Nk] w[i−Nk] temp⊕"));
+    // ~keep The small caps drawn with `TJ` letter spacing read as on p37 (#3550).
+    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text } if text == HEADER_ROW));
     assert!(result.tables.iter().any(|table| table.cells.len() == 17
         && table.cells.iter().all(|row| row.len() == 8)
         && table.cells[0][1] == "11f915bc"
