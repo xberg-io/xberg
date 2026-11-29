@@ -407,12 +407,7 @@ fn hash_tessdata_selection(
     selection: &ModelSelection,
     env: &crate::ocr::processor::validation::TessdataEnv,
 ) -> bool {
-    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for, tessdata_search_dirs};
-
-    fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
-        hash.update(&(bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    }
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for};
 
     frame(hash, selection.tessdata_model.as_str().as_bytes());
     let languages: Vec<&str> = selection
@@ -443,26 +438,7 @@ fn hash_tessdata_selection(
     }
     let override_path = selection.directory.as_deref();
     let Some(directory) = existing_tessdata_dir_for(&required, override_path, env) else {
-        hash.update(&[0]);
-        let mut identified = true;
-        for candidate in tessdata_search_dirs(override_path, env) {
-            frame(hash, candidate.as_bytes());
-            // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
-            // here but is read as given, so its identity has to follow the file.
-            let candidate = canonical_tessdata_dir(&candidate);
-            let mut names = required.clone();
-            if wildcard {
-                names.extend(installed_packs(&candidate));
-                names.sort();
-                names.dedup();
-            }
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            identified &= hash_observed_packs(hash, &candidate, &names);
-        }
-        for language in &languages {
-            frame(hash, language.as_bytes());
-        }
-        return identified;
+        return hash_unserved_selection(hash, &required, &languages, wildcard, override_path, env);
     };
     let directory = canonical_tessdata_dir(&directory);
     hash.update(&[1]);
@@ -484,6 +460,50 @@ fn hash_tessdata_selection(
     } else {
         hash_observed_packs(hash, &directory, &languages)
     }
+}
+
+/// Write `bytes` to `hash` behind their length, so adjacent fields cannot run together.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
+    hash.update(&(bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+/// [`hash_tessdata_selection`] of a selection no directory serves yet: its candidate directories
+/// and the identity of the packs already in them, then its languages. Returns false when a model
+/// file cannot be identified.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[must_use]
+fn hash_unserved_selection(
+    hash: &mut blake3::Hasher,
+    required: &[String],
+    languages: &[&str],
+    wildcard: bool,
+    override_path: Option<&std::path::Path>,
+    env: &crate::ocr::processor::validation::TessdataEnv,
+) -> bool {
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, tessdata_search_dirs};
+
+    hash.update(&[0]);
+    let mut identified = true;
+    for candidate in tessdata_search_dirs(override_path, env) {
+        frame(hash, candidate.as_bytes());
+        // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
+        // here but is read as given, so its identity has to follow the file.
+        let candidate = canonical_tessdata_dir(&candidate);
+        let mut names = required.to_vec();
+        if wildcard {
+            names.extend(installed_packs(&candidate));
+            names.sort();
+            names.dedup();
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        identified &= hash_observed_packs(hash, &candidate, &names);
+    }
+    for language in languages {
+        frame(hash, language.as_bytes());
+    }
+    identified
 }
 
 /// The key side of a request that names `directory`, for tests of the engine side.

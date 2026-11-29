@@ -4110,9 +4110,17 @@ fn resolve_config_language(config: &TesseractConfig) -> Result<Option<TesseractC
         let tessdata_path =
             resolve_tessdata_path(&bootstrap_langs, config.tessdata_path.as_deref(), config.tessdata_model)?;
         // ~keep The list comes from this directory, so the outer key must have resolved the
-        // wildcard to it.
-        ReadSelection::of(config).record_read(&["*"], &super::validation::canonical_tessdata_dir(&tessdata_path));
-        let resolved = resolve_all_installed_languages(&tessdata_path)?;
+        // wildcard to it; it is listed from the path recorded, so a retargeted link between the
+        // two cannot make them disagree.
+        let canonical = super::validation::canonical_tessdata_dir(&tessdata_path);
+        ReadSelection::of(config).record_read(&["*"], &canonical);
+        let listed = canonical.to_str().ok_or_else(|| {
+            OcrError::TesseractInitializationFailed(format!(
+                "Tessdata directory is not valid UTF-8: {}",
+                canonical.display()
+            ))
+        })?;
+        let resolved = resolve_all_installed_languages(listed)?;
         let mut resolved_config = config.clone();
         resolved_config.language = resolved;
         Ok(Some(resolved_config))

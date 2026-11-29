@@ -88,28 +88,25 @@ impl<'a> ReadSelection<'a> {
         }
     }
 
-    /// This selection, for languages expanded from a wildcard: the read is also recorded under
-    /// the wildcard, which the outer key binds instead of the expanded list.
+    /// This selection, for languages expanded from a wildcard: the read is recorded under the
+    /// wildcard, which the outer key binds instead of the expanded list.
     pub(super) fn expanded_from_wildcard(self) -> Self {
         Self { wildcard: true, ..self }
     }
 
     /// Record that this selection read `languages` from `directory`.
     pub(super) fn record_read(self, languages: &[&str], directory: &std::path::Path) {
-        let read = |languages: &[&str]| {
-            crate::core::extractor::cacheability::read_primary_directory(
-                &crate::core::extractor::cacheability::PrimarySelection {
-                    model: self.model,
-                    directory: self.directory,
-                    languages,
-                },
-                directory,
-            );
-        };
-        read(languages);
-        if self.wildcard {
-            read(&["*"]);
-        }
+        // ~keep The key binds a wildcard under `*` alone; recording the expanded list too would
+        // check it against a named selection of the same list that keyed another directory.
+        let languages: &[&str] = if self.wildcard { &["*"] } else { languages };
+        crate::core::extractor::cacheability::read_primary_directory(
+            &crate::core::extractor::cacheability::PrimarySelection {
+                model: self.model,
+                directory: self.directory,
+                languages,
+            },
+            directory,
+        );
     }
 
     /// The selection of a `fast` config whose `tessdata_path` is `directory`.
@@ -1144,6 +1141,44 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "a wildcard read from the keyed directory still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_read_and_a_named_selection_of_its_expanded_list_both_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let wildcard = tempfile::tempdir().unwrap();
+        let named = tempfile::tempdir().unwrap();
+        for root in [&wildcard, &named] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+            std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        }
+        let languages = || vec!["deu".to_owned(), "eng".to_owned()];
+
+        cacheability::scope(async {
+            assert!(key_for_tests(wildcard.path(), &["all"]));
+            assert!(key_for_tests(named.path(), &["deu", "eng"]));
+            ModelContext::for_config(
+                wildcard.path().to_str().unwrap().to_owned(),
+                3,
+                languages(),
+                ReadSelection::naming(wildcard.path()).expanded_from_wildcard(),
+            )
+            .unwrap();
+            ModelContext::for_config(
+                named.path().to_str().unwrap().to_owned(),
+                3,
+                languages(),
+                ReadSelection::naming(named.path()),
+            )
+            .unwrap();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "each read came from the directory its own selection keyed"
             );
         })
         .await;
