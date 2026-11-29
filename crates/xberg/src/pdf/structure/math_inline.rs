@@ -296,7 +296,8 @@ impl SideBySideTerms {
         self.group_counted = false;
         self.previous_operand = false;
         self.factor_group = false;
-        self.track_brackets(relation);
+        // ~keep A group right after the relation opens its right side (`=( b )`).
+        self.track_brackets(relation.trim_start_matches(is_math_relation));
         self.close_group();
     }
 
@@ -780,6 +781,7 @@ mod tests {
             "a = ( b )+ c = d",
             "\u{2211} x\u{2208} S x_1 \u{2264} \u{221E}",
             "a = (b) c = d",
+            "a =( b ) c = d",
             "a = ( b +c) d = e",
             "a = ( b )+c d = e",
         ]
