@@ -821,6 +821,11 @@ fn group_words_into_cell_tokens<'a>(
         return words.iter().map(|word| (word.clone(), vec![word])).collect();
     }
 
+    cell_token_rows(words, row_positions).into_iter().flatten().collect()
+}
+
+/// The cell tokens of [`group_words_into_cell_tokens`], one list per row of `row_positions`.
+fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
     let median_height = median_word_height(words);
     let merge_gap = median_height as f64 * CELL_MERGE_GAP_HEIGHT_RATIO;
 
@@ -836,12 +841,28 @@ fn group_words_into_cell_tokens<'a>(
     }
     let column_edges = repeated_column_edge_words(&rows, median_height);
 
-    let mut groups: Vec<(HocrWord, Vec<&HocrWord>)> = Vec::with_capacity(words.len());
-    for row_words in rows {
-        groups.extend(merge_row_into_cell_tokens(&row_words, merge_gap, &column_edges));
-    }
+    rows.iter()
+        .map(|row_words| merge_row_into_cell_tokens(row_words, merge_gap, &column_edges))
+        .collect()
+}
 
-    groups
+/// The rows of `words` that hold at least two cell tokens, under the row model and cell merge
+/// [`reconstruct_table_with_columns`] uses with the same `row_threshold_ratio`, top to bottom: each
+/// row's cell tokens left to right, every token its merged bbox and text paired with the words it
+/// holds. A row with one token fills at most one grid cell whatever the columns turn out to be. ~keep
+#[cfg(feature = "pdf")]
+pub(crate) fn multi_cell_token_rows(
+    words: &[HocrWord],
+    row_threshold_ratio: f64,
+) -> Vec<Vec<(HocrWord, Vec<&HocrWord>)>> {
+    if words.len() <= 1 {
+        return Vec::new();
+    }
+    let row_positions = table_row_positions(words, row_threshold_ratio, median_word_height(words));
+    cell_token_rows(words, &row_positions)
+        .into_iter()
+        .filter(|row| row.len() >= 2)
+        .collect()
 }
 
 /// Minimum number of rows whose non-leading words share a left edge before that edge counts as
