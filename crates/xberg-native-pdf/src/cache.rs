@@ -157,3 +157,73 @@ impl<K: Eq + std::hash::Hash, V> AdmissionBudgetCache<K, V> {
         self.budget_bytes
     }
 }
+
+/// First-in first-out cache bounded by an entry count and an estimated byte budget.
+///
+/// It holds the most recently stored entries, for results that were just computed and are likely
+/// to be read again at once even though a never-evicting cache refused them. An entry larger than
+/// the whole budget is never stored.
+pub(crate) struct RecentBudgetCache<K: Eq, V> {
+    entries: std::collections::VecDeque<(K, V, usize)>,
+    used_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl<K: Eq, V> RecentBudgetCache<K, V> {
+    pub(crate) fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            used_bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find_map(|(entry_key, value, _)| (entry_key == key).then_some(value))
+    }
+
+    /// The most bytes one entry may take, 0 when the cache stores nothing.
+    pub(crate) fn max_entry_bytes(&self) -> usize {
+        if self.max_entries == 0 { 0 } else { self.max_bytes }
+    }
+
+    /// Store `value` under `key`, replacing an existing entry and dropping the oldest ones until
+    /// the count and the bytes fit. Returns whether it was stored; a cache of no entries stores
+    /// nothing, not even an entry of no bytes.
+    pub(crate) fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
+        if self.max_entries == 0 || bytes > self.max_bytes {
+            return false;
+        }
+        if let Some(position) = self.entries.iter().position(|(entry_key, _, _)| *entry_key == key)
+            && let Some((_, _, replaced)) = self.entries.remove(position)
+        {
+            self.used_bytes -= replaced;
+        }
+        while self.entries.len() >= self.max_entries || self.used_bytes + bytes > self.max_bytes {
+            let Some((_, _, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.used_bytes -= evicted;
+        }
+        self.used_bytes += bytes;
+        self.entries.push_back((key, value, bytes));
+        true
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.used_bytes = 0;
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn used_bytes(&self) -> usize {
+        self.used_bytes
+    }
+}
