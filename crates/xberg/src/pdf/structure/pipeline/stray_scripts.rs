@@ -87,9 +87,26 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
     rebuild(paragraphs, &moved, inserted, &touched);
 }
 
+/// Which segments belong to a nested script stack, as its base or a member. Stack placement has set
+/// each stack after its base and the markup pass reads it there, so this pass leaves it alone.
+fn stack_segments(segments: &[&SegmentData]) -> Vec<bool> {
+    let mut stacked = vec![false; segments.len()];
+    for base in 0..segments.len() {
+        let members = super::script_stack_members(segments, base);
+        if !members.is_empty() {
+            stacked[base] = true;
+            for member in members {
+                stacked[member] = true;
+            }
+        }
+    }
+    stacked
+}
+
 /// For each segment, the one run it hangs on as a script, if exactly one does; a later piece of a
-/// script hangs on that script's base.
+/// script hangs on that script's base. Members and bases of a script stack take no part.
 fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
+    let stacked = stack_segments(segments);
     let max_font = segments
         .iter()
         .map(|segment| segment.font_size)
@@ -98,6 +115,7 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
     let mut edges: Vec<(f32, usize)> = segments
         .iter()
         .enumerate()
+        .filter(|&(index, _)| !stacked[index])
         .map(|(index, segment)| (segment.upright_advance_extent().1, index))
         .filter(|(right, _)| right.is_finite())
         .collect();
@@ -108,7 +126,7 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
         .enumerate()
         .map(|(index, script)| {
             let start = script.upright_advance_extent().0;
-            if !super::is_compact_script_text(&script.text) || !start.is_finite() {
+            if stacked[index] || !super::is_compact_script_text(&script.text) || !start.is_finite() {
                 return None;
             }
             let first = edges.partition_point(|(right, _)| *right < start - reach);
@@ -116,7 +134,13 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
                 .iter()
                 .take_while(|(right, _)| *right <= start + reach)
                 .map(|&(_, base)| base)
-                .filter(|&base| base != index && is_edge_script_of(segments[base], script));
+                .filter(|&base| {
+                    base != index
+                        && is_edge_script_of(segments[base], script)
+                        && !segments
+                            .get(index + 1)
+                            .is_some_and(|next| super::opens_script_stack(segments[base], script, next))
+                });
             let base = bases.next()?;
             bases.next().is_none().then_some(base)
         })
@@ -125,7 +149,7 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
     for _ in 0..super::MAX_SCRIPT_PIECES {
         let mut pieces = Vec::new();
         for next in 0..segments.len() {
-            if parents[next].is_some() {
+            if stacked[next] || parents[next].is_some() {
                 continue;
             }
             let mut owners = frontier

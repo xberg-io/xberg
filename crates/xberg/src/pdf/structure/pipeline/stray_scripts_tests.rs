@@ -358,3 +358,43 @@ fn an_edge_script_starts_at_its_base_a_little_off_its_line() {
     // A run of words is not a script.
     assert!(!is_edge_script_of(&psi, &segment("2 is", 164.12, 9.0, 87.45, 7.0)));
 }
+
+/// A nested script stack `e^{0123}` of two sizes, set after its base by stack placement, beside an
+/// exponent of `y` that reading order set before `y`'s row. The stack is the stack rules' to read:
+/// its same-size members, a member of the other size apart, are not pieces of one script. The
+/// exponent still joins its base.
+#[test]
+fn a_script_stack_is_left_to_the_stack_rules_while_an_edge_script_beside_it_joins_its_base() {
+    let mut page = vec![segment("e", 100.0, 4.0, 100.0, 10.0)];
+    page.extend((0..4).map(|n| {
+        let size = if n % 2 == 0 { 7.0 } else { 5.0 };
+        segment(&n.to_string(), 104.0 + 3.0 * n as f32, 3.0, 104.2, size)
+    }));
+    page.push(segment("2", 105.2, 3.5, 64.5, 7.0));
+    page.push(segment("y", 100.0, 5.0, 60.0, 10.0));
+    page.push(segment("= 1", 110.0, 12.0, 60.0, 10.0));
+    let stack = ["e", "0", "1", "2", "3"];
+
+    let paragraphs = blocks_to_paragraphs(page.clone(), &[(10.0, None)], &[]);
+    assert!(holding(&paragraphs, &stack).is_some(), "{:?}", line_texts(&paragraphs));
+    let mut joined = paragraphs;
+    join_stray_scripts(&mut joined);
+    assert!(
+        holding(&joined, &stack).is_some(),
+        "the stack is untouched: {:?}",
+        line_texts(&joined)
+    );
+    assert!(
+        holding(&joined, &["y", "2", "= 1"]).is_some(),
+        "the exponent joins y: {:?}",
+        line_texts(&joined)
+    );
+
+    let paragraphs = paragraphs_of(page, 10.0);
+    let raised = scripts_of(paragraphs, "= 1", &AnnotationKind::Superscript);
+    assert_eq!(
+        raised.iter().filter(|script| script.as_str() == "2").count(),
+        1,
+        "y's exponent is marked once: {raised:?}"
+    );
+}

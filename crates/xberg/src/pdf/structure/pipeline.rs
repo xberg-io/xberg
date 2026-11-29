@@ -3049,8 +3049,9 @@ const EDGE_SCRIPT_MAX_GLYPHS: usize = 4;
 /// of one script.
 const SCRIPT_PIECE_TOLERANCE: f32 = 0.1;
 /// How far, in ems of the script, the next piece of a script may start past the end of the one
-/// before it.
-const SCRIPT_PIECE_MAX_GAP_EM: f32 = 0.5;
+/// before it. The pieces of `m−1` touch; a member of a script stack two places on, past a member of
+/// the other size, starts a run's width away.
+const SCRIPT_PIECE_MAX_GAP_EM: f32 = 0.25;
 /// How far, in ems of the script, the next piece of a script may start before the end of the one
 /// before it: `1` of `m−1` starts under the minus's side bearing.
 const SCRIPT_PIECE_MAX_OVERLAP_EM: f32 = 0.1;
@@ -3108,6 +3109,21 @@ pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> boo
         && shift > size * EDGE_SCRIPT_MIN_SHIFT_EM
         && shift <= size * EDGE_SCRIPT_MAX_SHIFT_EM
         && (script_start - base_end).abs() <= size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
+}
+
+/// Whether `next` abuts the edge script `script` of `base` on the same side of the base's line at
+/// another size: the shape of a nested script stack, which the stack rules read, marking a stack of
+/// up to eight members and refusing a longer one whole.
+pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next: &SegmentData) -> bool {
+    let line = base.upright_baseline();
+    let same_side = (script.upright_baseline() - line) * (next.upright_baseline() - line) > 0.0;
+    let (_, end) = script.upright_advance_extent();
+    let (start, _) = next.upright_advance_extent();
+    same_side
+        && next.has_same_rotation(script)
+        && next.font_size < base.font_size
+        && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
+        && (start - end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
 }
 
 /// Whether `next` is the next piece of the script `script`: a short run at its size on its line,

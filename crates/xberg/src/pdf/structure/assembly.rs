@@ -1784,7 +1784,10 @@ fn based_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index:
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
                     && (super::pipeline::is_script_run_of(base, script)
-                        || super::pipeline::is_edge_script_of(base, script)))
+                        || (super::pipeline::is_edge_script_of(base, script)
+                            && !segments
+                                .get(index + 1)
+                                .is_some_and(|next| super::pipeline::opens_script_stack(base, script, next)))))
                     || super::pipeline::script_stack_members(segments, index - 1 - back).contains(&index))
             {
                 return None;
