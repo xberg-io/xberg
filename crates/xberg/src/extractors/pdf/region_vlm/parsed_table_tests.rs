@@ -402,3 +402,57 @@ fn should_give_the_elements_of_two_identical_table_answers_distinct_ids() {
     let ids: ahash::AHashSet<_> = document.elements.iter().map(|element| element.id.clone()).collect();
     assert_eq!(ids.len(), document.elements.len());
 }
+
+#[test]
+fn should_refuse_a_table_answer_that_would_take_the_document_over_the_cell_limit() {
+    let answer = "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |";
+    let mut document = InternalDocument::default();
+    document.elements.push(paragraph_at(1, "one", 650.0, 700.0));
+    document.elements.push(page_break());
+    document.elements.push(paragraph_at(2, "two", 650.0, 700.0));
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 6,
+        ..Default::default()
+    };
+
+    inject_region_results(
+        &mut document,
+        vec![
+            region_result(0, answer, region_hint(LayoutHintClass::Table, 300.0, 600.0)),
+            region_result(1, answer, region_hint(LayoutHintClass::Table, 300.0, 600.0)),
+        ],
+        Some(&limits),
+    );
+
+    let listed: Vec<u32> = document.tables.iter().map(|table| table.page_number).collect();
+    assert_eq!(listed, [1]);
+    assert_eq!(texts(&document)[3..], ["two".to_string()]);
+    assert_eq!(document.processing_warnings.len(), 1);
+    assert!(document.processing_warnings[0].message.starts_with("page 2: "));
+}
+
+#[test]
+fn should_not_count_the_native_table_an_answer_replaces_against_the_cell_limit() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
+    document.elements.push(table);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 6,
+        ..Default::default()
+    };
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        Some(&limits),
+    );
+
+    assert_eq!(document.tables.len(), 1);
+    assert_eq!(document.tables[0].bounding_box, Some(REGION_BOX));
+    assert!(document.processing_warnings.is_empty());
+}

@@ -532,21 +532,9 @@ fn remove_elements(document: &mut InternalDocument, drop: &[bool]) {
     });
 }
 
-/// Removes the native content a table or other region's `answer` replaces from the document elements,
-/// reporting the replaced tables in `replaced_tables`. Neither `document.tables` nor any prebuilt pages are
-/// touched here: [`inject_region_results`] drops the replaced tables when the answer brings its own, and the
-/// caller then reconciles prebuilt `pages[n].tables`; prebuilt Plain or Json page content keeps the native
-/// text, while page content rendered from the elements, and pages built from them, show the answer. Returns where the removed content
-/// began in the remaining elements, and the depth of the first element replaced, so the answer takes
-/// its place; `None` when that element has no page of its own, as the flat path's table element
-/// pushed at the document's end, whose slot is not where its page is.
-fn remove_region_content(
-    document: &mut InternalDocument,
-    page_num: u32,
-    hint: &LayoutHint,
-    answer: &str,
-    replaced_tables: &mut Vec<u32>,
-) -> Option<(usize, u16)> {
+/// Marks the elements a table or other region's `answer` replaces: the tables and body paragraphs mostly
+/// inside the region whose words it carries. Nothing is changed, so an answer can still be refused.
+fn plan_region_replacement(document: &InternalDocument, page_num: u32, hint: &LayoutHint, answer: &str) -> Vec<bool> {
     let captions: ahash::AHashSet<u32> = document
         .relationships
         .iter()
@@ -569,17 +557,44 @@ fn remove_region_content(
     for index in tables.into_iter().chain(paragraphs) {
         drop[index] = take_if_carried(document, &document.elements[index], &mut answer_words);
     }
+    drop
+}
+
+/// The native tables `drop` marks for replacement.
+fn dropped_tables<'a>(document: &'a InternalDocument, drop: &'a [bool]) -> impl Iterator<Item = u32> + 'a {
+    document
+        .elements
+        .iter()
+        .zip(drop)
+        .filter_map(|(element, dropped)| match element.kind {
+            ElementKind::Table { table_index } if *dropped => Some(table_index),
+            _ => None,
+        })
+}
+
+fn table_cells<'a>(tables: impl IntoIterator<Item = &'a crate::types::Table>) -> usize {
+    tables
+        .into_iter()
+        .map(|table| table.cells.iter().map(Vec::len).sum::<usize>())
+        .sum()
+}
+
+/// Removes the elements `drop` marks ([`plan_region_replacement`]) and the containers and page breaks the
+/// removal empties, reporting the replaced tables in `replaced_tables`. Neither `document.tables` nor any
+/// prebuilt pages are touched here: [`inject_region_results`] drops the replaced tables when the answer brings
+/// its own, and the caller then reconciles prebuilt `pages[n].tables`; prebuilt Plain or Json page content keeps
+/// the native text, while page content rendered from the elements, and pages built from them, show the answer.
+/// Returns where the removed content began in the remaining elements, and the depth of the first element
+/// replaced, so the answer takes its place; `None` when that element has no page of its own, as the flat path's
+/// table element pushed at the document's end, whose slot is not where its page is.
+fn remove_region_content(
+    document: &mut InternalDocument,
+    page_num: u32,
+    mut drop: Vec<bool>,
+    replaced_tables: &mut Vec<u32>,
+) -> Option<(usize, u16)> {
     let first = &document.elements[drop.iter().position(|dropped| *dropped)?];
-    replaced_tables.extend(
-        document
-            .elements
-            .iter()
-            .zip(&drop)
-            .filter_map(|(element, dropped)| match element.kind {
-                ElementKind::Table { table_index } if *dropped => Some(table_index),
-                _ => None,
-            }),
-    );
+    replaced_tables.extend(dropped_tables(document, &drop));
     let (depth, paged) = (first.depth, first.page == Some(page_num));
     drop_emptied_containers(&document.elements, &mut drop);
     drop_emptied_page_breaks(&document.elements, &mut drop);
@@ -615,22 +630,33 @@ pub(crate) fn inject_region_results(
             match parse_table_answer(&result.markdown, limits) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    document.processing_warnings.push(crate::types::ProcessingWarning {
-                        source: std::borrow::Cow::Borrowed("region_vlm"),
-                        message: std::borrow::Cow::Owned(format!(
-                            "page {page_num}: kept the native content of a table region whose VLM answer was refused: {error}"
-                        )),
-                    });
+                    refuse_answer(document, page_num, &error.to_string());
                     continue;
                 }
             }
         } else {
             None
         };
+        let plan = answer_replaces_native(result.hint.class_name)
+            .then(|| plan_region_replacement(document, page_num, &result.hint, &result.markdown));
+        if let Some(answer) = &parsed {
+            // `max_table_cells` bounds the whole document: the tables it keeps, answers accepted before this one
+            // included, plus this answer's, less the native tables it replaces. ~keep
+            let budget = limits.map_or_else(|| SecurityLimits::default().max_table_cells, |l| l.max_table_cells);
+            let replaced: Vec<u32> = plan
+                .as_deref()
+                .map(|drop| dropped_tables(document, drop).collect())
+                .unwrap_or_default();
+            let retained = table_cells(&document.tables)
+                - table_cells(replaced.iter().filter_map(|&index| document.tables.get(index as usize)));
+            if retained.saturating_add(table_cells(&answer.tables)) > budget {
+                let reason = format!("the document's tables would exceed security_limits.max_table_cells ({budget})");
+                refuse_answer(document, page_num, &reason);
+                continue;
+            }
+        }
         let mut replaced_tables = Vec::new();
-        let replaced = answer_replaces_native(result.hint.class_name)
-            .then(|| remove_region_content(document, page_num, &result.hint, &result.markdown, &mut replaced_tables))
-            .flatten();
+        let replaced = plan.and_then(|drop| remove_region_content(document, page_num, drop, &mut replaced_tables));
         let (insert_at, depth) =
             replaced.unwrap_or_else(|| (find_insertion_index(&document.elements, page_num, result.hint.top), 0));
         let inserted_at = match parsed {
@@ -654,6 +680,16 @@ pub(crate) fn inject_region_results(
         };
         tracing::debug!(page = page_num, inserted_at, "injected VLM region result into document");
     }
+}
+
+/// Keeps a table region's native content in place of an answer that was refused, with a processing warning.
+fn refuse_answer(document: &mut InternalDocument, page_num: u32, reason: &str) {
+    document.processing_warnings.push(crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("region_vlm"),
+        message: std::borrow::Cow::Owned(format!(
+            "page {page_num}: kept the native content of a table region whose VLM answer was refused: {reason}"
+        )),
+    });
 }
 
 /// A table region's answer parsed into lists, tables and paragraphs by the parser the VLM OCR route uses,
