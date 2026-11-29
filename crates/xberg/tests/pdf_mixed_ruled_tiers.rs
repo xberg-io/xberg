@@ -92,15 +92,19 @@ fn ruled_pdf(grids: &[Grid]) -> Vec<u8> {
 }
 
 fn ruled_pdf_with_header(grids: &[Grid], header: Option<&[&str]>) -> Vec<u8> {
+    let mut content = String::from("1 w 0 0 0 RG\n");
+    for grid in grids {
+        append_grid(&mut content, *grid, header);
+    }
+    single_page_pdf(content)
+}
+
+fn single_page_pdf(content: String) -> Vec<u8> {
     let mut pdf = Document::with_version("1.7");
     let pages = pdf.new_object_id();
     let font = pdf.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
     });
-    let mut content = String::from("1 w 0 0 0 RG\n");
-    for grid in grids {
-        append_grid(&mut content, *grid, header);
-    }
     let stream = pdf.add_object(Stream::new(dictionary! {}, content.into_bytes()));
     let page = pdf.add_object(dictionary! {
         "Type" => "Page", "Parent" => pages, "Contents" => stream,
@@ -364,4 +368,54 @@ fn should_expose_strict_ruled_table_column_labels_alongside_grid_roles() {
 #[test]
 fn should_expose_bordered_ruled_table_column_labels_alongside_grid_roles() {
     assert_public_columns_preserve_native_header(BORDERED, bordered_config());
+}
+
+/// #3538: a drawn frame crossed by the bottom rule, with the other rules stopping 4pt inside it.
+fn crossed_frame_pdf() -> Vec<u8> {
+    let mut content = String::from("1 w 0 0 0 RG\n");
+    for y in [400, 380, 340] {
+        content.push_str(&format!("49 {y} m 563 {y} l S\n"));
+    }
+    content.push_str("45 300 m 567 300 l S\n");
+    for x in [45, 140, 240, 340, 440, 567] {
+        content.push_str(&format!("{x} 300 m {x} 400 l S\n"));
+    }
+    let rows = [
+        (386, ["Stock", "Alpha", "Beta", "Gamma", "Last"]),
+        (356, ["Row1", "11", "12", "13", "14"]),
+        (316, ["Row2", "21", "22", "23", "24"]),
+    ];
+    for (y, cells) in rows {
+        for (x, text) in [55, 150, 250, 350, 450].into_iter().zip(cells) {
+            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
+        }
+    }
+    single_page_pdf(content)
+}
+
+#[test]
+fn should_keep_the_outer_columns_of_rules_stopping_short_of_a_crossed_frame() {
+    let config = ExtractionConfig {
+        use_cache: false,
+        disable_ocr: true,
+        output_format: OutputFormat::Markdown,
+        pdf_options: Some(PdfConfig {
+            backend: PdfBackend::Native,
+            extract_tables: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let result = extract_bytes_document_blocking(&crossed_frame_pdf(), "application/pdf", &config)
+        .expect("public extraction succeeds");
+
+    assert_eq!(result.tables.len(), 1);
+    assert_eq!(
+        result.tables[0].cells,
+        [
+            ["Stock", "Alpha", "Beta", "Gamma", "Last"],
+            ["Row1", "11", "12", "13", "14"],
+            ["Row2", "21", "22", "23", "24"],
+        ]
+    );
 }
