@@ -130,7 +130,10 @@ pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types:
     lines.extend(text.match_indices('\n').map(|(index, _)| index + 1));
     let mut scripts = Vec::new();
     for parent in root.descendants() {
-        if matches!(parent.data.borrow().value, NodeValue::Image(_)) {
+        if parent
+            .ancestors()
+            .any(|node| matches!(node.data.borrow().value, NodeValue::Image(_)))
+        {
             continue;
         }
         let Some(pairs) = pairs(parent) else {
@@ -152,9 +155,16 @@ pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types:
         .flat_map(|(open, close, _)| [open.clone(), close.clone()])
         .collect();
     tags.sort_by_key(|range| range.start);
+    // The tags do not overlap, so the bytes removed before an offset are a prefix sum over them. ~keep
+    let removed_before: Vec<usize> = std::iter::once(0)
+        .chain(tags.iter().scan(0, |removed, tag| {
+            *removed += tag.len();
+            Some(*removed)
+        }))
+        .collect();
     let kept = |offset: usize| {
-        let removed: usize = tags.iter().filter(|tag| tag.end <= offset).map(|tag| tag.len()).sum();
-        (offset - removed) as u32
+        let ended = tags.partition_point(|tag| tag.end <= offset);
+        (offset - removed_before[ended]) as u32
     };
     let mut annotations: Vec<_> = scripts
         .iter()

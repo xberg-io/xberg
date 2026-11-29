@@ -268,10 +268,14 @@ fn source_table_roles(html: &str) -> Vec<TableGrid> {
         .collect()
 }
 
-/// The number of `<sub>`/`<sup>` elements with text in every table of `html`, in document order.
-/// Elements under `code` or `pre` and those of a nested table are not the table's own; a table
-/// whose cells hold another table gets `None`, as the conversion reads it as two tables. `None`
-/// for the whole document when it does not parse. ~keep
+/// The number of `<sub>`/`<sup>` elements with text in the cells of every table of `html`, in
+/// document order. Only a `td`/`th`'s own scripts count, not those of a caption or of code-like
+/// content (`kbd`, `samp`, `tt`, `code`, `pre`, `script`, `style`, `template`, `noscript`, `math`,
+/// `svg`). A table gets `None` when it holds another table, which the conversion reads as two
+/// tables, or when any text or attribute value under it spells a script tag, which the conversion
+/// writes like a real one. The conversion's tables line up with these by position only, so a
+/// reading that reaches a different number of tables is not used at all. `None` for the whole
+/// document when it does not parse. ~keep
 fn source_table_scripts(html: &str) -> Option<Vec<Option<usize>>> {
     use html_to_markdown_rs::dom::Node;
 
@@ -286,31 +290,116 @@ fn source_table_scripts(html: &str) -> Option<Vec<Option<usize>>> {
         Node::Tag(tag) => index + 1 + tag.children().all(parser).len(),
         _ => index + 1,
     };
+    let node_spells_tag = |node: &Node<'_>| match node {
+        Node::Raw(text) => spells_script_tag(&text.as_utf8_str()),
+        Node::Tag(tag) => tag
+            .attributes()
+            .iter()
+            .any(|(_, value)| value.is_some_and(|value| spells_script_tag(&value))),
+        Node::Comment(_) => false,
+    };
+    let has_text = |index: usize| {
+        nodes[index + 1..end(index)].iter().any(|node| match node {
+            Node::Raw(text) => !decode_markup_entities(&text.as_utf8_str()).trim().is_empty(),
+            _ => false,
+        })
+    };
     let mut counts = Vec::new();
     for (table, node) in nodes.iter().enumerate() {
         if name(node).as_deref() != Some("table") {
             continue;
         }
-        let (mut index, table_end, mut count) = (table + 1, end(table), Some(0));
+        let table_end = end(table);
+        let own = nodes[table + 1..table_end]
+            .iter()
+            .all(|node| name(node).as_deref() != Some("table") && !node_spells_tag(node));
+        if !own {
+            counts.push(None);
+            continue;
+        }
+        let (mut count, mut cell_end, mut index) = (0, 0, table + 1);
         while index < table_end {
             match name(&nodes[index]).as_deref() {
-                Some("table") => {
-                    count = None;
+                Some("td" | "th") => cell_end = cell_end.max(end(index)),
+                Some(
+                    "kbd" | "samp" | "tt" | "code" | "pre" | "script" | "style" | "template" | "noscript" | "math"
+                    | "svg",
+                ) => {
                     index = end(index);
+                    continue;
                 }
-                Some("code" | "pre") => index = end(index),
-                Some("sub" | "sup") => {
-                    if !nodes[index].inner_text(parser).trim().is_empty() {
-                        count = count.map(|count| count + 1);
-                    }
-                    index += 1;
-                }
-                _ => index += 1,
+                Some("sub" | "sup") if index < cell_end && has_text(index) => count += 1,
+                _ => {}
             }
+            index += 1;
         }
-        counts.push(count);
+        counts.push(Some(count));
     }
     Some(counts)
+}
+
+/// Whether `raw` source text, its character references decoded, spells a `<sub>` or `<sup>` tag.
+fn spells_script_tag(raw: &str) -> bool {
+    if !raw.contains(['<', '&']) {
+        return false;
+    }
+    let text = decode_markup_entities(raw).to_ascii_lowercase();
+    ["<sub", "<sup", "</sub", "</sup"].iter().any(|tag| text.contains(tag))
+}
+
+/// `raw` with its numeric character references and the named ones that can spell markup or
+/// whitespace (`lt`, `gt`, `amp`, `sol`, `quot`, `apos`, `nbsp`, with or without `;`) decoded.
+/// Other named references stay as written, which only ever reads as text. ~keep
+fn decode_markup_entities(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('&') {
+        return Cow::Borrowed(raw);
+    }
+    const NAMED: [(&str, char); 7] = [
+        ("lt", '<'),
+        ("gt", '>'),
+        ("amp", '&'),
+        ("sol", '/'),
+        ("quot", '"'),
+        ("apos", '\''),
+        ("nbsp", '\u{a0}'),
+    ];
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let numeric = after.strip_prefix('#').and_then(|number| {
+            let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => (hex, 16),
+                None => (number, 10),
+            };
+            let len = digits.chars().take_while(|c| c.is_digit(radix)).count();
+            let value = u32::from_str_radix(&digits[..len], radix)
+                .ok()
+                .and_then(char::from_u32)?;
+            let consumed = (number.len() - digits.len()) + len + 1;
+            Some((value, consumed))
+        });
+        let named = || {
+            NAMED.iter().find_map(|(name, value)| {
+                let head = after.get(..name.len())?;
+                head.eq_ignore_ascii_case(name).then_some((*value, name.len()))
+            })
+        };
+        match numeric.or_else(named) {
+            Some((value, consumed)) => {
+                out.push(value);
+                let consumed = consumed + usize::from(after[consumed..].starts_with(';'));
+                rest = &after[consumed..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 /// The source readings of the conversion's `tables` tables: their `<th>` roles, and their script
@@ -1840,19 +1929,61 @@ mod tests {
             r#"<table><tr><td><img src="a.png" alt="&lt;sub&gt;x&lt;/sub&gt;"> H<sub>2</sub>O</td></tr></table>"#,
         )
         .await;
-        let cell = &doc.tables[0].cells[0][0];
-        assert!(cell.contains("<sub>x</sub>") && cell.ends_with(" H2O"), "{cell}");
-        let annotations = crate::rendering::table_scripts::read_annotations(
-            doc.elements
-                .iter()
-                .find(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }))
-                .and_then(|element| element.attributes.as_ref()),
-            &doc.tables[0].cells,
+        assert!(!has_cell_scripts(&doc), "{:?}", table_cells(&doc));
+        assert_eq!(doc.tables[0].cells[0][0], "![<sub>x</sub>](a.png) H<sub>2</sub>O");
+    }
+
+    fn table_cells(doc: &InternalDocument) -> Vec<Vec<Vec<String>>> {
+        doc.tables.iter().map(|table| table.cells.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_script_tag_spelled_in_an_attribute_beside_a_caption_script_as_text_gh3505() {
+        let doc = markdown_document(
+            r#"<table><caption>H<sub>2</sub>O</caption><tr><td><abbr title="&lt;sup&gt;x&lt;/sup&gt;">y</abbr></td></tr></table>"#,
+        )
+        .await;
+        assert!(!has_cell_scripts(&doc), "{:?}", table_cells(&doc));
+        assert!(
+            doc.tables[0].cells[0][0].contains("<sup>x</sup>"),
+            "{:?}",
+            table_cells(&doc)
         );
-        assert_eq!(annotations[&(0, 0)].len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_count_a_keyboard_script_as_a_cell_script_gh3505() {
+        let doc = markdown_document(r#"<table><tr><td><kbd><sub>x</sub></kbd> H<sub>2</sub>O</td></tr></table>"#).await;
+        assert_eq!(table_cells(&doc), [[["`x` H2O"]]]);
+        assert!(has_cell_scripts(&doc));
+    }
+
+    #[tokio::test]
+    async fn should_not_count_a_script_holding_only_a_no_break_space_gh3505() {
+        let doc = markdown_document(r#"<table><tr><td>a<sub>&nbsp;</sub>b H<sub>2</sub>O</td></tr></table>"#).await;
+        assert_eq!(table_cells(&doc), [[["a b H2O"]]]);
+        assert!(has_cell_scripts(&doc));
+    }
+
+    #[tokio::test]
+    async fn should_not_split_scripts_beside_a_nested_and_an_empty_table_gh3505_coverage() {
+        // The source counts line up with the conversion's tables by position, so a nested table
+        // (read as two) and an empty one must leave every table's tags as converted. ~keep
+        let doc = markdown_document(
+            r#"<table><tr><td>a<table><tr><td>H<sub>2</sub>O</td></tr></table></td></tr></table><table></table><table><tr><td>10<sup>9</sup></td></tr></table>"#,
+        )
+        .await;
+        assert!(!has_cell_scripts(&doc), "{:?}", table_cells(&doc));
+    }
+
+    #[test]
+    fn should_keep_a_script_pair_nested_in_image_alt_text_gh3505() {
         assert_eq!(
-            &cell[annotations[&(0, 0)][0].start as usize..annotations[&(0, 0)][0].end as usize],
-            "2"
+            crate::rendering::split_script_tags("![*<sub>x</sub>*](a) H<sub>2</sub>O"),
+            Some((
+                "![*<sub>x</sub>*](a) H2O".to_string(),
+                vec![crate::types::builder::subscript(22, 23)]
+            ))
         );
     }
 

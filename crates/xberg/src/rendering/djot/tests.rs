@@ -2103,3 +2103,19 @@ fn should_write_recorded_pdf_table_cell_scripts_as_djot_markers_gh3505() {
     let djot = render_djot(&builder.build());
     assert!(djot.contains("| x^2^ and H~2~O |"), "{djot}");
 }
+
+#[test]
+fn should_nest_coextensive_cell_scripts_and_keep_escapes_and_open_code_gh3505() {
+    let cells = vec![vec!["x".to_string(), "\\*H2O `x~".to_string()]];
+    let mut scripts = ahash::AHashMap::new();
+    scripts.insert(
+        (0, 0),
+        vec![
+            crate::types::builder::superscript(0, 1),
+            crate::types::builder::subscript(0, 1),
+        ],
+    );
+    scripts.insert((0, 1), vec![crate::types::builder::subscript(3, 4)]);
+    let marked = cells_with_djot_scripts(&cells, &scripts);
+    assert_eq!(marked, [["~^x^~", "\\*H~2~O `x~"]]);
+}

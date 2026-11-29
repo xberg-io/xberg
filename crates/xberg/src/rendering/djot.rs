@@ -581,9 +581,11 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
 
 /// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
 /// with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
-/// its code spans, where a script is not written either; a cell without scripts keeps its text as
-/// it is. At one offset a closing marker comes before an opening one; a wider span opens first
-/// and closes last. ~keep
+/// its code spans, where a script is not written either; a backslash that already escapes ASCII
+/// punctuation stays as it is. A cell without scripts keeps its text as it is. At one offset a
+/// closing marker comes before an opening one; a wider span opens first and closes last, and of
+/// two spans with equal bounds the one recorded last (the outer, as the inner closes first) opens
+/// first and closes last. ~keep
 fn cells_with_djot_scripts(
     cells: &[Vec<String>],
     scripts: &ahash::AHashMap<(usize, usize), Vec<crate::types::document_structure::TextAnnotation>>,
@@ -594,9 +596,8 @@ fn cells_with_djot_scripts(
             continue;
         };
         let code = code_span_ranges(cell);
-        let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
-        let mut markers: Vec<(usize, bool, u32, char)> = Vec::with_capacity(annotations.len() * 2);
-        for annotation in annotations {
+        let mut markers: Vec<(usize, bool, u32, usize, char)> = Vec::with_capacity(annotations.len() * 2);
+        for (index, annotation) in annotations.iter().enumerate() {
             let marker = match annotation.kind {
                 AnnotationKind::Superscript => '^',
                 AnnotationKind::Subscript => '~',
@@ -606,39 +607,58 @@ fn cells_with_djot_scripts(
             if code.iter().any(|range| range.start < end && start < range.end) {
                 continue;
             }
-            markers.push((end, false, u32::MAX - annotation.start, marker));
-            markers.push((start, true, u32::MAX - annotation.end, marker));
+            markers.push((end, false, u32::MAX - annotation.start, index, marker));
+            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, marker));
         }
         if markers.is_empty() {
             continue;
         }
         markers.sort_unstable();
-        let mut text = String::with_capacity(cell.len() + markers.len() * 2);
-        let mut pending = markers.iter().peekable();
-        for (offset, ch) in cell.char_indices() {
-            while let Some(&(_, _, _, marker)) = pending.next_if(|marker| marker.0 == offset) {
-                text.push(marker);
-            }
-            if matches!(ch, '^' | '~' | '\\') && !in_code(offset) {
-                text.push('\\');
-            }
-            text.push(ch);
-        }
-        for &(_, _, _, marker) in pending {
-            text.push(marker);
-        }
-        *cell = text;
+        *cell = write_djot_cell(cell, &markers, &code);
     }
     marked
 }
 
-/// The byte ranges of the backtick code spans in `text`, delimiters included.
+/// One cell's text with `markers` inserted at their offsets and its own Djot markers escaped.
+fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code: &[std::ops::Range<usize>]) -> String {
+    let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
+    let mut text = String::with_capacity(cell.len() + markers.len() * 2);
+    let mut pending = markers.iter().peekable();
+    let mut chars = cell.char_indices().peekable();
+    let mut escaped = false;
+    while let Some((offset, ch)) = chars.next() {
+        while let Some(&(.., marker)) = pending.next_if(|marker| marker.0 == offset) {
+            text.push(marker);
+        }
+        if std::mem::take(&mut escaped) || in_code(offset) {
+            text.push(ch);
+            continue;
+        }
+        if ch == '\\' && chars.peek().is_some_and(|(_, next)| next.is_ascii_punctuation()) {
+            escaped = true;
+        } else if matches!(ch, '^' | '~' | '\\') {
+            text.push('\\');
+        }
+        text.push(ch);
+    }
+    for &(.., marker) in pending {
+        text.push(marker);
+    }
+    text
+}
+
+/// The byte ranges of the backtick code spans in `text`, delimiters included. An unclosed run of
+/// backticks opens a code span to the end, as Djot reads it; a backslash-escaped backtick opens none.
 fn code_span_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let bytes = text.as_bytes();
     let run = |from: usize| bytes[from..].iter().take_while(|byte| **byte == b'`').count();
     let mut ranges = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
+        if bytes[index] == b'\\' && bytes.get(index + 1).is_some_and(u8::is_ascii_punctuation) {
+            index += 2;
+            continue;
+        }
         if bytes[index] != b'`' {
             index += 1;
             continue;
@@ -658,13 +678,9 @@ fn code_span_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
                 close += 1;
             }
         }
-        match matched {
-            Some(end) => {
-                ranges.push(index..end);
-                index = end;
-            }
-            None => index += width,
-        }
+        let end = matched.unwrap_or(bytes.len());
+        ranges.push(index..end);
+        index = end;
     }
     ranges
 }
