@@ -455,7 +455,7 @@ fn a_bracket_a_word_and_a_comma_take_no_part_in_edge_scripts() {
 /// of an em below a base, so it hangs on its own row's `m`.
 #[test]
 fn an_exponent_in_a_column_of_units_hangs_on_its_own_row() {
-    let page = vec![
+    let page = [
         segment("m", 383.40, 7.80, 513.1, 10.9),
         segment("−1", 391.14, 6.90, 517.4, 7.0),
         segment("m", 383.40, 7.80, 501.6, 10.9),
@@ -469,14 +469,14 @@ fn an_exponent_in_a_column_of_units_hangs_on_its_own_row() {
 /// italic `jk` before it. The nearest edge decides the base.
 #[test]
 fn a_script_hangs_on_the_run_whose_edge_it_touches() {
-    let page = vec![
+    let page = [
         segment("jk", 222.26, 19.0, 210.6, 11.0),
         segment("τ", 238.87, 4.34, 210.6, 11.0),
         segment("2", 243.30, 2.85, 215.4, 7.0),
     ];
     let segments: Vec<&SegmentData> = page.iter().collect();
     assert_eq!(script_parents(&segments), [None, None, Some(1)]);
-    let crowded = vec![
+    let crowded = [
         segment("k", 222.26, 20.5, 210.6, 11.0),
         segment("τ", 238.87, 4.34, 210.6, 11.0),
         segment("2", 243.30, 2.85, 215.4, 7.0),
