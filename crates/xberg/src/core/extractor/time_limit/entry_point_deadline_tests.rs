@@ -99,10 +99,9 @@ async fn assert_entry_point_deadline(file: bool) {
     };
     let elapsed = started.elapsed();
 
-    assert!(
-        elapsed >= Duration::from_secs(LIMIT_SECS) && elapsed < FAILSAFE,
-        "{elapsed:?}"
-    );
+    // No upper bound: `observed_deadline` already proves the processor left on the deadline and
+    // not on FAILSAFE, and a wall-clock ceiling only measures how loaded the machine is.
+    assert!(elapsed >= Duration::from_secs(LIMIT_SECS), "{elapsed:?}");
     assert!(
         observed_deadline.load(Ordering::Relaxed),
         "processor must observe the armed deadline before the outer timeout returns: {result:?}"
