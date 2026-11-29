@@ -579,8 +579,8 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
     }
 }
 
-/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
-/// with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
+/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text, an
+/// underline as `[x]{.underline}` and a strikethrough as `{-x-}`. A cell with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
 /// its code spans, where a script is not written either; a backslash that already escapes ASCII
 /// punctuation stays as it is unless a marker falls between the two. A cell without scripts keeps
 /// its text as it is. At one offset a closing marker comes before an opening one; a wider span
@@ -596,19 +596,21 @@ fn cells_with_djot_scripts(
             continue;
         };
         let code = code_span_ranges(cell);
-        let mut markers: Vec<(usize, bool, u32, usize, char)> = Vec::with_capacity(annotations.len() * 2);
+        let mut markers: Vec<(usize, bool, u32, usize, &str)> = Vec::with_capacity(annotations.len() * 2);
         for (index, annotation) in annotations.iter().enumerate() {
-            let marker = match annotation.kind {
-                AnnotationKind::Superscript => '^',
-                AnnotationKind::Subscript => '~',
+            let (open, close) = match annotation.kind {
+                AnnotationKind::Superscript => ("^", "^"),
+                AnnotationKind::Subscript => ("~", "~"),
+                AnnotationKind::Underline => ("[", "]{.underline}"),
+                AnnotationKind::Strikethrough => ("{-", "-}"),
                 _ => continue,
             };
             let (start, end) = (annotation.start as usize, annotation.end as usize);
             if code.iter().any(|range| range.start < end && start < range.end) {
                 continue;
             }
-            markers.push((end, false, u32::MAX - annotation.start, index, marker));
-            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, marker));
+            markers.push((end, false, u32::MAX - annotation.start, index, close));
+            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, open));
         }
         if markers.is_empty() {
             continue;
@@ -620,7 +622,7 @@ fn cells_with_djot_scripts(
 }
 
 /// One cell's text with `markers` inserted at their offsets and its own Djot markers escaped.
-fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code: &[std::ops::Range<usize>]) -> String {
+fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, &str)], code: &[std::ops::Range<usize>]) -> String {
     let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
     let mut text = String::with_capacity(cell.len() + markers.len() * 2);
     let mut pending = markers.iter().peekable();
@@ -628,7 +630,7 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code
     let mut escaped = false;
     while let Some((offset, ch)) = chars.next() {
         while let Some(&(.., marker)) = pending.next_if(|marker| marker.0 == offset) {
-            text.push(marker);
+            text.push_str(marker);
         }
         if std::mem::take(&mut escaped) || in_code(offset) {
             text.push(ch);
@@ -647,7 +649,7 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code
         text.push(ch);
     }
     for &(.., marker) in pending {
-        text.push(marker);
+        text.push_str(marker);
     }
     text
 }

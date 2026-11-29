@@ -1496,16 +1496,18 @@ impl Paragraph {
         self.write_runs(None).0
     }
 
-    /// [`Self::runs_to_markdown`] without the script tags, with the span of each equation it
-    /// writes and a script annotation for each script run. Text the renderer escapes cannot
-    /// carry a tag the renderer owns, so element and cell text takes scripts as annotations.
+    /// [`Self::runs_to_markdown`] without the script, underline and strikethrough markup, with the
+    /// span of each equation it writes and an annotation for each such run instead. Text the
+    /// renderer escapes cannot carry markup the renderer owns, so element and cell text takes
+    /// them as annotations.
     pub(crate) fn runs_to_markdown_with_annotations(&self) -> (String, Vec<MathSpan>, Vec<TextAnnotation>) {
         let mut scripts = Vec::new();
         let (text, math) = self.write_runs(Some(&mut scripts));
         (text, math, scripts)
     }
 
-    /// Write the runs, as script tags when `scripts` is `None`, otherwise as script annotations.
+    /// Write the runs, scripts, underline and strikethrough as markup when `scripts` is `None`,
+    /// otherwise as annotations.
     fn write_runs(&self, mut scripts: Option<&mut Vec<TextAnnotation>>) -> (String, Vec<MathSpan>) {
         let mut text = String::new();
         let mut math = Vec::new();
@@ -1587,17 +1589,22 @@ impl Paragraph {
                         }
                         script = next_script;
                     }
-                    if r.underline {
+                    let annotated = scripts.is_some();
+                    if r.underline && !annotated {
                         text.push_str("<u>");
                     }
-                    if r.strikethrough {
+                    if r.strikethrough && !annotated {
                         text.push_str("~~");
                     }
+                    let start = text.len();
                     text.push_str(&r.text);
-                    if r.strikethrough {
+                    if let Some(annotations) = scripts.as_deref_mut() {
+                        r.annotate_line_styles(annotations, start, text.len());
+                    }
+                    if r.strikethrough && !annotated {
                         text.push_str("~~");
                     }
-                    if r.underline {
+                    if r.underline && !annotated {
                         text.push_str("</u>");
                     }
                 }
@@ -1712,9 +1719,9 @@ impl Run {
         out
     }
 
-    /// Append this text run's markdown to `out`, its script as tags when `scripts` is `None`,
-    /// otherwise as an annotation over its text in `out`.
-    fn write_markdown(&self, out: &mut String, scripts: Option<&mut Vec<TextAnnotation>>) {
+    /// Append this text run's markdown to `out`, its script, underline and strikethrough as markup
+    /// when `scripts` is `None`, otherwise as annotations over its text in `out`.
+    fn write_markdown(&self, out: &mut String, mut scripts: Option<&mut Vec<TextAnnotation>>) {
         if self.text.is_empty() {
             return;
         }
@@ -1731,13 +1738,14 @@ impl Run {
             + self.hyperlink_url.as_ref().map_or(0, |u| u.len() + 4);
         out.reserve(self.text.len() + extra);
 
+        let annotated = scripts.is_some();
         if self.hyperlink_url.is_some() {
             out.push('[');
         }
-        if self.underline {
+        if self.underline && !annotated {
             out.push_str("<u>");
         }
-        if self.strikethrough {
+        if self.strikethrough && !annotated {
             out.push_str("~~");
         }
         if self.bold && self.italic {
@@ -1749,8 +1757,11 @@ impl Run {
         }
 
         let script = self.script();
-        let script_start = script.map_or(out.len(), |script| script.open(out, scripts.is_some()));
+        let script_start = script.map_or(out.len(), |script| script.open(out, annotated));
         out.push_str(&self.text);
+        if let Some(annotations) = scripts.as_deref_mut() {
+            self.annotate_line_styles(annotations, script_start, out.len());
+        }
         if let Some(script) = script {
             script.close(out, script_start, scripts);
         }
@@ -1762,16 +1773,30 @@ impl Run {
         } else if self.italic {
             out.push('*');
         }
-        if self.strikethrough {
+        if self.strikethrough && !annotated {
             out.push_str("~~");
         }
-        if self.underline {
+        if self.underline && !annotated {
             out.push_str("</u>");
         }
         if let Some(ref url) = self.hyperlink_url {
             out.push_str("](");
             out.push_str(url);
             out.push(')');
+        }
+    }
+
+    /// Record this run's underline and strikethrough over `start..end`, its text in the output.
+    fn annotate_line_styles(&self, annotations: &mut Vec<TextAnnotation>, start: usize, end: usize) {
+        if start >= end {
+            return;
+        }
+        let (start, end) = (start as u32, end as u32);
+        if self.underline {
+            annotations.push(crate::types::builder::underline(start, end));
+        }
+        if self.strikethrough {
+            annotations.push(crate::types::builder::strikethrough(start, end));
         }
     }
 }
