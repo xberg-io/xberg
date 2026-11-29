@@ -43,8 +43,12 @@ const PAGES: [(u32, f64, &str); 20] = [
 /// The pages the issue names as producing no Japanese with the default language.
 const ISSUE_PAGES: [u32; 9] = [1, 5, 7, 8, 10, 11, 13, 14, 17];
 
-/// Pages where the default read must stay as close as the explicit `jpn_vert` read gets.
-const EXPLICIT_PAGES: [u32; 2] = [13, 17];
+/// Pages where the default read must stay close to the explicit `jpn_vert` read, each with how much
+/// worse than it the default may read. On 13 the default is better (0.549 against 0.604); on 17 it
+/// is 0.12 worse (0.821 against 0.701) because the retry reads the first read's thresholded image.
+/// Each bound sits 0.10 above the measured difference, so a read that stops retrying at all (CER
+/// around 1.0-2.6) fails.
+const EXPLICIT_PAGES: [(u32, f64); 2] = [(13, 0.05), (17, 0.22)];
 
 fn installed_vertical_japanese() -> Option<std::path::PathBuf> {
     std::env::var_os("TESSDATA_PREFIX")
@@ -126,17 +130,19 @@ fn meiji_vertical_pages_read_japanese_with_the_default_language() {
                 read.chars().take(60).collect::<String>()
             );
         }
-        if EXPLICIT_PAGES.contains(&page) {
+        if let Some((_, margin)) = EXPLICIT_PAGES.iter().find(|(explicit_page, _)| *explicit_page == page) {
             let explicit_read = stripped(
                 &extract_bytes_document_blocking(&bytes, "image/jpeg", &explicit)
                     .unwrap_or_else(|error| panic!("{image}: {error}"))
                     .content,
             );
             let explicit_rate = character_error_rate(&explicit_read, &expected);
-            eprintln!("{image}: explicit jpn_vert CER {explicit_rate:.3}");
+            let above = rate - explicit_rate;
+            eprintln!("{image}: explicit jpn_vert CER {explicit_rate:.3}, default {above:+.3} above it");
             assert!(
-                explicit_rate <= rate + 0.08,
-                "{image}: explicit jpn_vert CER {explicit_rate:.3} far from the default {rate:.3}"
+                above <= *margin,
+                "{image}: default CER {rate:.3} is {above:.3} above explicit jpn_vert {explicit_rate:.3}, \
+                 bound {margin:.2} (measured 0.549/0.604 on 13, 0.821/0.701 on 17)"
             );
         }
         read_pages += 1;
