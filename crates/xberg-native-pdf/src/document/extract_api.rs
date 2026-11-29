@@ -372,9 +372,7 @@ impl PageContentCache {
     /// large pages cannot hold the whole file decompressed.
     pub(crate) fn with_byte_budget(max_entries: usize, max_bytes: usize) -> Self {
         Self {
-            entries: BoundedEntryCache::with_byte_budget(max_entries, max_bytes, |data: &Arc<
-                Vec<u8>,
-            >| data.capacity()),
+            entries: BoundedEntryCache::with_byte_budget(max_entries, max_bytes, |data: &Arc<Vec<u8>>| data.capacity()),
             generation: next_page_content_generation(),
         }
     }

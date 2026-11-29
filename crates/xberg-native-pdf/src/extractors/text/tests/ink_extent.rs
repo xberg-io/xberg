@@ -55,11 +55,7 @@ fn should_measure_ink_without_word_spacing_or_trailing_space_in_a_tj_show() {
     let m_origin = 343.14 + (SPACE + tc + tw) * SIZE;
     assert_close(start, m_origin, "ink start");
     assert_close(end, m_origin + M * SIZE, "ink end");
-    assert_close(
-        span.bbox.width,
-        ((SPACE + tc + tw) * 2.0 + M + tc) * SIZE,
-        "bbox width",
-    );
+    assert_close(span.bbox.width, ((SPACE + tc + tw) * 2.0 + M + tc) * SIZE, "bbox width");
 }
 
 #[test]
