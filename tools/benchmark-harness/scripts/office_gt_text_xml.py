@@ -163,8 +163,8 @@ class _Walker:
     def list_item(self, item: Element) -> None:
         self.walk(item)
 
-    def table(self, rows: list[list[tuple[Element, int, int]]]) -> None:
-        grid = span_grid([[(self.cell_text(cell), rs, cs) for cell, rs, cs in row] for row in rows])
+    def table(self, rows: list[list[tuple[Element, int, int] | tuple[Element, int, int, int | None]]]) -> None:
+        grid = span_grid([[(self.cell_text(cell), *shape) for cell, *shape in row] for row in rows])
         if grid:
             self.blocks.append(("table", grid))
 
@@ -340,7 +340,8 @@ class _DocBookWalker(_Walker):
             self.table(html_table_rows(element))
 
     @staticmethod
-    def cals_rows(tgroup: Element) -> list[list[tuple[Element, int, int]]]:
+    def cals_rows(tgroup: Element) -> list[list[tuple[Element, int, int, int | None]]]:
+        """(entry, rows spanned, columns spanned, start column) rows; the start is None when unplaced."""
         columns = {spec.get("colname"): index for index, spec in enumerate(_children(tgroup, "colspec"))}
         spans = {
             spec.get("spanname"): (spec.get("namest"), spec.get("nameend")) for spec in _children(tgroup, "spanspec")
@@ -351,9 +352,11 @@ class _DocBookWalker(_Walker):
                 cells = []
                 for entry in _children(row, "entry", "entrytbl"):
                     start, end = spans.get(entry.get("spanname"), (entry.get("namest"), entry.get("nameend")))
-                    width = columns[end] - columns[start] + 1 if start in columns and end in columns else 1
+                    start = entry.get("colname") or start
+                    column = columns.get(start)
+                    width = columns[end] - column + 1 if column is not None and end in columns else 1
                     more = entry.get("morerows") or "0"
-                    cells.append((entry, int(more) + 1 if more.isdigit() else 1, max(width, 1)))
+                    cells.append((entry, int(more) + 1 if more.isdigit() else 1, max(width, 1), column))
                 rows.append(cells)
         return rows
 

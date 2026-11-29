@@ -107,12 +107,15 @@ def fold_item(
     blocks.extend(block if block[0] in {"item", "sub"} else ("sub", depth, block) for block in content)
 
 
-def span_grid(rows: list[list[tuple[str, int, int]]]) -> list[list[str]]:
-    """A table grid from rows of (text, rowspan, colspan) cells; spanned positions are empty."""
+def span_grid(rows: list[list[tuple[str, int, int] | tuple[str, int, int, int | None]]]) -> list[list[str]]:
+    """A table grid from rows of (text, rowspan, colspan[, start column]) cells; spanned positions are empty."""
     grid: dict[tuple[int, int], str] = {}
     for r, row in enumerate(rows):
         c = 0
-        for text, rowspan, colspan in row:
+        for cell in row:
+            text, rowspan, colspan = cell[:3]
+            if len(cell) > 3 and cell[3] is not None:
+                c = cell[3]
             while (r, c) in grid:
                 c += 1
             grid |= {(r + dr, c + dc): "" for dr in range(rowspan) for dc in range(colspan)}

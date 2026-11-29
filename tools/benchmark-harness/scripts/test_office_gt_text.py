@@ -127,6 +127,20 @@ make install</programlisting>
             "1 2 3\nUsage\nRun it.\nNeeds root.\n",
         )
 
+    def test_should_place_cals_entries_at_the_column_they_name(self):
+        source = b"""<article xmlns="http://docbook.org/ns/docbook"><informaltable><tgroup cols="3">
+<colspec colname="a"/><colspec colname="b"/><colspec colname="c"/>
+<spanspec spanname="bc" namest="b" nameend="c"/>
+<thead><row><entry>a</entry><entry>b</entry><entry>c</entry></row></thead>
+<tbody><row><entry colname="c">9</entry></row>
+<row><entry>1</entry><entry spanname="bc">wide</entry></row></tbody></tgroup></informaltable></article>"""
+
+        self.assert_renders(
+            xml.docbook_blocks(io.BytesIO(source)),
+            "| a | b | c |\n| --- | --- | --- |\n|  |  | 9 |\n| 1 | wide |  |\n",
+            "a b c\n9\n1 wide\n",
+        )
+
     def test_should_read_jats_front_body_back_and_formulas(self):
         source = b"""<article xmlns:mml="http://www.w3.org/1998/Math/MathML"><front>
 <journal-meta><journal-title>J</journal-title></journal-meta><article-meta>
