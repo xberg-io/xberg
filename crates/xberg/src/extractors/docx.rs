@@ -95,6 +95,7 @@ fn build_internal_document(
     doc: &crate::extraction::docx::parser::Document,
     hyperlinks: &crate::extraction::docx::parser::BodyHyperlinks,
     inject_placeholders: bool,
+    tables: &[Table],
 ) -> InternalDocument {
     use crate::types::document_structure::ContentLayer;
     use crate::types::extraction::BoundingBox;
@@ -356,11 +357,22 @@ fn build_internal_document(
                     None => table,
                 };
                 let grid = grid_table.to_markdown_cell_grid_with_annotations();
-                let (cells, math, scripts) = crate::rendering::table_math::split_cell_grid(grid);
+                let (cells, annotations) = crate::rendering::table_math::split_cell_grid(grid);
                 if !cells.is_empty() {
                     let cell_styles = resolve_table_cell_styles(doc, table);
-                    let element_index =
-                        builder.push_table_from_cells_with_styles(&cells, &cell_styles, Some(current_page), None);
+                    // `tables` holds this grid's Markdown already unless note markers were removed. ~keep
+                    let markdown = tables
+                        .get(*idx)
+                        .filter(|rendered| rendered.cells == cells)
+                        .map(|rendered| rendered.markdown.clone());
+                    let element_index = builder.push_annotated_table(
+                        &cells,
+                        annotations,
+                        &cell_styles,
+                        None,
+                        Some(current_page),
+                        markdown,
+                    );
                     // The cells hold Markdown (links, emphasis); Plain output holds the same grid as text. ~keep
                     builder.merge_attribute(
                         element_index,
@@ -370,7 +382,6 @@ fn build_internal_document(
                                 .to_cell_grid(crate::extraction::docx::parser::Paragraph::to_text_with_math_delimiters),
                         ),
                     );
-                    builder.set_table_cell_annotations(element_index, math, scripts);
                 }
                 push_note_refs(&mut builder, table_note_refs, current_page);
             }
@@ -592,11 +603,10 @@ fn push_header_footer_content(
         // Previously read no span at all, so a merged header/footer cell shifted every
         // following cell left; now shares the same origin-once grid as body tables
         // (xberg-io/xberg#1549). ~keep
-        let (cells, _, scripts) =
+        let (cells, annotations) =
             crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
-        if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{scripts:?}")) {
-            let idx = builder.push_table_from_cells(&cells, None, None);
-            builder.set_table_cell_annotations(idx, None, scripts);
+        if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{annotations:?}")) {
+            let idx = builder.push_annotated_table(&cells, annotations, &[], None, None, None);
             builder.set_layer(idx, layer);
         }
     }
@@ -927,7 +937,7 @@ fn parse_docx_core(
     };
 
     check_cancelled(cancel)?;
-    let mut internal_doc = build_internal_document(&doc, &hyperlinks, inject_placeholders);
+    let mut internal_doc = build_internal_document(&doc, &hyperlinks, inject_placeholders, &tables);
     if !doc.revisions.is_empty() {
         internal_doc.revisions = Some(std::mem::take(&mut doc.revisions));
     }
@@ -1026,9 +1036,9 @@ fn convert_docx_table_to_table(
     // Same grid as the element builder's Table arm above, and the same reason: a
     // gridSpan/vMerge cell must appear once, not cloned per covered column/row
     // (xberg-io/xberg#1549). ~keep
-    let (cells, math, scripts) =
+    let (cells, annotations) =
         crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_annotations());
-    let markdown = crate::rendering::table_math::render_table_markdown(&cells, math.as_deref(), scripts.as_deref());
+    let markdown = annotations.render_markdown(&cells);
 
     Table {
         cells,

@@ -327,3 +327,98 @@ async fn should_keep_issue_2275_scripts_in_docx_heading_markdown() {
     let result = extract_package(&body, OutputFormat::Markdown).await;
     assert_eq!(result.content.trim(), "# 7,2 x 10<sup>9</sup>/l; H<sub>2</sub>O");
 }
+
+#[cfg(feature = "tokio-runtime")]
+fn table_rows(rows: &[&str]) -> String {
+    let rows: String = rows.iter().map(|row| format!("<w:tr>{row}</w:tr>")).collect();
+    format!("<w:tbl>{rows}</w:tbl>")
+}
+
+#[cfg(feature = "tokio-runtime")]
+fn cell(properties: &str, runs: &str) -> String {
+    format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p>{runs}</w:p></w:tc>")
+}
+
+#[cfg(feature = "tokio-runtime")]
+async fn table_markdown_rows(body: &str, output_format: OutputFormat) -> (Vec<Vec<String>>, Vec<String>) {
+    let result = extract_package(body, output_format).await;
+    let rows = result
+        .content
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .map(str::to_owned)
+        .collect();
+    (result.tables[0].cells.clone(), rows)
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_write_issue_3505_docx_table_scripts_as_djot_markers() {
+    let (cells, rows) = table_markdown_rows(&table_body(&value_runs()), OutputFormat::Djot).await;
+    assert_eq!(cells[1], ["7,2 x 109/l; H2O"]);
+    assert_eq!(rows, ["| Value |", "| --- |", "| 7,2 x 10^9^/l; H~2~O |"]);
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_keep_issue_3505_math_and_a_script_in_one_cell() {
+    let math = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let runs = format!("{}{math}{}", xml_run("a ", "baseline"), xml_run("2", "superscript"));
+    let (cells, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Markdown).await;
+    assert_eq!(cells[1], ["a $x$2"]);
+    assert_eq!(rows[2], "| a $x$<sup>2</sup> |");
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_place_issue_3505_scripts_in_merged_table_cells() {
+    let body = table_rows(&[
+        &cell(
+            r#"<w:gridSpan w:val="2"/>"#,
+            &format!("{}{}", xml_run("H", "baseline"), xml_run("2", "subscript")),
+        ),
+        &format!(
+            "{}{}",
+            cell(
+                r#"<w:vMerge w:val="restart"/>"#,
+                &format!("{}{}", xml_run("10", "baseline"), xml_run("9", "superscript"))
+            ),
+            cell("", &xml_run("b", "baseline"))
+        ),
+        &format!(
+            "{}{}",
+            cell("<w:vMerge/>", ""),
+            cell(
+                "",
+                &format!("{}{}", xml_run("c", "baseline"), xml_run("3", "subscript"))
+            )
+        ),
+    ]);
+    let (cells, rows) = table_markdown_rows(&body, OutputFormat::Markdown).await;
+    assert_eq!(cells, [vec!["H2", ""], vec!["109", "b"], vec!["", "c3"]]);
+    assert_eq!(
+        rows,
+        [
+            "| H<sub>2</sub> |  |",
+            "| --- | --- |",
+            "| 10<sup>9</sup> | b |",
+            "|  | c<sub>3</sub> |"
+        ]
+    );
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_keep_issue_3505_scripts_after_multibyte_text_and_at_trimmed_cell_edges() {
+    let runs = format!(
+        "{}{}{}{}{}",
+        xml_run(" ", "superscript"),
+        xml_run(" 9", "superscript"),
+        xml_run("é€10", "baseline"),
+        xml_run("2 ", "subscript"),
+        xml_run(" ", "subscript"),
+    );
+    let (cells, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Markdown).await;
+    assert_eq!(cells[1], ["9é€102"]);
+    assert_eq!(rows[2], "| <sup>9</sup>é€10<sub>2</sub> |");
+}

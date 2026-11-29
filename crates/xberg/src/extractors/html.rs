@@ -54,6 +54,8 @@ struct SourceTable {
     /// declares no header at all: a label list the source does not show would
     /// be inferred structure, not preserved structure.
     columns: Option<Vec<String>>,
+    /// The cells' `<sup>`/`<sub>` the conversion wrote, as annotations on cell text without them.
+    scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
 }
 
 impl SourceTable {
@@ -62,14 +64,22 @@ impl SourceTable {
     /// ignored when it does not describe this table's cells, and a table whose
     /// header roles cannot be proved keeps none rather than a guessed one.
     fn from_grid(grid: &html_to_markdown_rs::types::TableGrid, roles: Option<&TableGrid>) -> Self {
+        let roles = roles.filter(|roles| roles_describe(grid, roles));
+        // The conversion writes a source's literal `&lt;sub&gt;` text as `<sub>` too, so a cell's
+        // tags are the conversion's own only when no cell's source text spells one. ~keep
+        let generated_scripts = roles.is_some_and(|roles| {
+            !roles.cells.iter().any(|cell| {
+                let text = cell.content.to_ascii_lowercase();
+                text.contains("<sub") || text.contains("<sup") || text.contains("</sub") || text.contains("</sup")
+            })
+        });
         let header_positions: std::collections::HashSet<(u32, u32)> = roles
-            .filter(|roles| roles_describe(grid, roles))
             .into_iter()
             .flat_map(|roles| roles.cells.iter())
             .filter(|role| role.is_header)
             .map(|role| (role.row, role.col))
             .collect();
-        let (cells, grid) = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
+        let (mut cells, mut grid) = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
             grid.rows as usize,
             grid.cells.iter().map(|cell| {
                 (
@@ -81,8 +91,18 @@ impl SourceTable {
                 )
             }),
         );
+        let scripts = if generated_scripts {
+            split_cell_scripts(&mut cells, &mut grid)
+        } else {
+            Vec::new()
+        };
         let columns = first_row_labels(&cells, &grid);
-        Self { cells, grid, columns }
+        Self {
+            cells,
+            grid,
+            columns,
+            scripts,
+        }
     }
 
     /// Whether the source grid carries structure the dense cell grid cannot:
@@ -99,14 +119,61 @@ impl SourceTable {
     /// lets HTML output emit the source roles and spans.
     fn push(self, b: &mut InternalDocumentBuilder) -> u32 {
         let carries_structure = self.carries_structure();
-        let SourceTable { cells, grid, columns } = self;
-        let element = b.push_table_from_cells_with_columns(&cells, columns, None, None);
+        let SourceTable {
+            cells,
+            grid,
+            columns,
+            scripts,
+        } = self;
+        let annotations = crate::rendering::table_math::EncodedCellAnnotations {
+            math: None,
+            scripts: (!scripts.is_empty())
+                .then(|| serde_json::to_string(&scripts).expect("table script annotations are serialisable")),
+        };
+        let element = b.push_annotated_table(&cells, annotations, &[], columns, None, None);
         if carries_structure {
             let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
             b.merge_attribute(element, crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE, encoded);
         }
         element
     }
+}
+
+/// Move the `<sup>`/`<sub>` pairs the conversion wrote into each cell out of its text and into
+/// script annotations, so a cell holds the same text however it is rendered: re-rendered from its
+/// elements, a tag left in the text would be escaped. The retained grid's copy of each cell gets
+/// the same text. A cell whose tags cannot be located keeps its text. ~keep
+fn split_cell_scripts(
+    cells: &mut [Vec<String>],
+    grid: &mut TableGrid,
+) -> Vec<crate::rendering::table_scripts::CellScriptAnnotation> {
+    let mut scripts = Vec::new();
+    for (row, values) in cells.iter_mut().enumerate() {
+        for (col, cell) in values.iter_mut().enumerate() {
+            let Some((text, annotations)) = crate::rendering::split_script_tags(cell) else {
+                continue;
+            };
+            if annotations.is_empty() && text == *cell {
+                continue;
+            }
+            for grid_cell in grid
+                .cells
+                .iter_mut()
+                .filter(|grid_cell| grid_cell.row as usize == row && grid_cell.col as usize == col)
+            {
+                if grid_cell.content == *cell {
+                    grid_cell.content.clone_from(&text);
+                }
+            }
+            *cell = text;
+            scripts.extend(
+                annotations
+                    .into_iter()
+                    .map(|annotation| crate::rendering::table_scripts::CellScriptAnnotation { row, col, annotation }),
+            );
+        }
+    }
+    scripts
 }
 
 /// Whether `roles` describes the same cells as the converted `grid`, so its
@@ -987,7 +1054,10 @@ impl SyncExtractor for HtmlExtractor {
 
         let mut doc = if let Some(ref structure) = doc_structure {
             let tables = table_count(structure);
-            let table_roles = (tables > 0 && declares_header_cells(&html))
+            // A cell's script tags are moved to annotations only against the source reading. ~keep
+            let reads_roles =
+                declares_header_cells(&html) || content_text.contains("<sub>") || content_text.contains("<sup>");
+            let table_roles = (tables > 0 && reads_roles)
                 .then(|| source_table_roles(&html))
                 // A second reading that reaches a different set of tables cannot label
                 // them; a table nested in another is emitted as its own table by the
@@ -1576,6 +1646,68 @@ mod tests {
 
         assert!(doc.pre_rendered_content.is_none());
         assert_eq!(doc.images.len(), 1);
+    }
+
+    const SCRIPT_TABLE: &str = "<table><tr><th>Value</th></tr><tr><td>10<sup>9</sup> H<sub>2</sub>O</td></tr></table>";
+    const LITERAL_TAG_TABLE: &str =
+        "<table><tr><td>H<sub>2</sub>O</td></tr><tr><td>&lt;sub&gt;x&lt;/sub&gt;</td></tr></table>";
+
+    #[tokio::test]
+    async fn should_keep_html_cell_scripts_when_markdown_is_rendered_from_elements_gh3505() {
+        let png_b64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+        let html = format!(
+            r#"<html><body>{SCRIPT_TABLE}<p>Between</p>{LITERAL_TAG_TABLE}<img src="data:image/png;base64,{png_b64}"></body></html>"#
+        );
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ocr: Some(crate::core::config::OcrConfig::default()),
+            ..Default::default()
+        };
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("HTML extraction must succeed");
+        assert!(
+            doc.pre_rendered_content.is_none(),
+            "embedded-image OCR renders from elements"
+        );
+        assert_eq!(doc.tables[0].cells[1], ["109 H2O"]);
+        assert!(
+            doc.tables[0].markdown.contains("| 10<sup>9</sup> H<sub>2</sub>O |"),
+            "{}",
+            doc.tables[0].markdown
+        );
+        // A table whose source spells a tag as text keeps every cell's text as converted. ~keep
+        assert_eq!(doc.tables[1].cells, [vec!["H<sub>2</sub>O"], vec!["<sub>x</sub>"]]);
+        let markdown = crate::rendering::render_markdown(&doc);
+        let rows: Vec<_> = markdown.lines().filter(|line| line.starts_with('|')).collect();
+        assert_eq!(rows[2], "| 10<sup>9</sup> H<sub>2</sub>O |", "{markdown}");
+        assert_eq!(rows[5], "| \\<sub\\>x\\</sub\\> |", "{markdown}");
+    }
+
+    #[tokio::test]
+    async fn should_match_pre_rendered_html_table_scripts_when_re_rendered_gh3505() {
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let mut doc = HtmlExtractor::new()
+            .extract_content(SCRIPT_TABLE.as_bytes(), "text/html", &config)
+            .await
+            .expect("HTML extraction must succeed");
+        let pre_rendered = doc
+            .pre_rendered_content
+            .take()
+            .expect("Markdown output is pre-rendered");
+        let row = |markdown: &str| {
+            markdown
+                .lines()
+                .find(|line| line.contains("10<sup>9</sup>"))
+                .map(str::to_owned)
+        };
+        assert_eq!(row(&pre_rendered).as_deref(), Some("| 10<sup>9</sup> H<sub>2</sub>O |"));
+        assert_eq!(row(&crate::rendering::render_markdown(&doc)), row(&pre_rendered));
     }
 
     #[tokio::test]

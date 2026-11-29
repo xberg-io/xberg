@@ -367,3 +367,29 @@ async fn should_redact_verified_djot_from_a_local_html_file() {
     assert_eq!(result.results[0].content, REDACTED);
     assert_verified_fallback(&result.results[0], 2);
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn should_fail_closed_on_html_table_scripts_in_redacted_djot_gh3505() {
+    let source = b"<table><tr><th>Who</th></tr><tr><td>Jane Doe, H<sub>2</sub>O and 10<sup>9</sup></td></tr></table>";
+    let baseline = convert(source, "text/html", OutputFormat::Djot, false, false).await;
+    assert!(
+        baseline.content.contains("| Jane Doe, H~2~O and 10^9^ |"),
+        "{}",
+        baseline.content
+    );
+    // Djot redaction re-renders HTML from its elements and cannot yet verify a table, with or
+    // without scripts, so it refuses the document rather than return the term. ~keep
+    let error = extract(
+        ExtractInput::from_bytes(source, "text/html", None),
+        &config(OutputFormat::Djot, true, false),
+    )
+    .await
+    .expect_err("an unverified Djot table is refused");
+    assert!(
+        error
+            .to_string()
+            .contains("Djot redaction requires unchanged renderer output"),
+        "{error}"
+    );
+}

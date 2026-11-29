@@ -109,7 +109,7 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
                         push_with_bq(&mut out, &anchor, bq_depth);
                     }
                     let table_str = if !table.cells.is_empty() {
-                        render_table_djot(&table.cells)
+                        render_cells_djot(&table.cells, elem.attributes.as_ref())
                     } else {
                         table.markdown.clone()
                     };
@@ -569,6 +569,53 @@ fn block_text_end(out: &str, bq_depth: usize) -> usize {
 /// Plain text segments and annotated spans are normalized (whitespace collapsed,
 /// newlines replaced, control characters stripped) to match the markdown renderer.
 /// Code spans are left un-normalized to preserve literal content.
+/// A table's cells as Djot, with the scripts the element's private cell annotations record.
+fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<String, String>>) -> String {
+    let scripts = super::table_scripts::read_annotations(attributes, cells);
+    if scripts.is_empty() {
+        render_table_djot(cells)
+    } else {
+        render_table_djot(&cells_with_djot_scripts(cells, &scripts))
+    }
+}
+
+/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
+/// keeps the rest of its text as it is, as a cell without scripts does. At one offset a closing
+/// marker comes before an opening one; a wider span opens first and closes last. ~keep
+fn cells_with_djot_scripts(
+    cells: &[Vec<String>],
+    scripts: &ahash::AHashMap<(usize, usize), Vec<crate::types::document_structure::TextAnnotation>>,
+) -> Vec<Vec<String>> {
+    let mut marked = cells.to_vec();
+    for (&(row, col), annotations) in scripts {
+        let Some(cell) = marked.get_mut(row).and_then(|cells| cells.get_mut(col)) else {
+            continue;
+        };
+        let mut markers: Vec<(u32, bool, u32, char)> = Vec::with_capacity(annotations.len() * 2);
+        for annotation in annotations {
+            let marker = match annotation.kind {
+                AnnotationKind::Superscript => '^',
+                AnnotationKind::Subscript => '~',
+                _ => continue,
+            };
+            markers.push((annotation.end, false, u32::MAX - annotation.start, marker));
+            markers.push((annotation.start, true, u32::MAX - annotation.end, marker));
+        }
+        markers.sort_unstable();
+        let mut text = String::with_capacity(cell.len() + markers.len());
+        let mut cursor = 0;
+        for (offset, _, _, marker) in markers {
+            let offset = offset as usize;
+            text.push_str(&cell[cursor..offset]);
+            text.push(marker);
+            cursor = offset;
+        }
+        text.push_str(&cell[cursor..]);
+        *cell = text;
+    }
+    marked
+}
+
 fn render_djot_annotated(text: &str, annotations: &[crate::types::document_structure::TextAnnotation]) -> String {
     let inline = render_djot_inline(text, annotations);
     match escape_block_prefix(&inline, false) {

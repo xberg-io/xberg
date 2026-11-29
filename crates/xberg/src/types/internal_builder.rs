@@ -211,7 +211,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox)
+        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox, None)
     }
 
     /// Push a table whose source also declares its column labels.
@@ -227,7 +227,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox)
+        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox, None)
     }
 
     fn push_table_from_cells_with_roles(
@@ -237,6 +237,7 @@ impl InternalDocumentBuilder {
         columns: Option<Vec<String>>,
         page: Option<u32>,
         bbox: Option<BoundingBox>,
+        markdown: Option<String>,
     ) -> u32 {
         // A cell keeps its equation in the cell, so the equation cannot also be
         // an element without emptying the cell or repeating it beside the table.
@@ -262,7 +263,7 @@ impl InternalDocumentBuilder {
             }
         }
 
-        let markdown = crate::rendering::common::render_table_markdown(cells);
+        let markdown = markdown.unwrap_or_else(|| crate::rendering::common::render_table_markdown(cells));
         let table = Table {
             cells: cells.to_vec(),
             markdown,
@@ -275,38 +276,22 @@ impl InternalDocumentBuilder {
         self.push_table(table, page, bbox)
     }
 
-    /// Attach a table's encoded cell equations and scripts and write its Markdown with them.
-    pub(crate) fn set_table_cell_annotations(
+    /// Push a table whose cells carry encoded equations and scripts. `markdown` is the table's
+    /// Markdown when the caller already rendered it; otherwise it is rendered here, once.
+    pub(crate) fn push_annotated_table(
         &mut self,
-        element_index: u32,
-        math: Option<String>,
-        scripts: Option<String>,
-    ) {
-        if math.is_none() && scripts.is_none() {
-            return;
-        }
-        let Some(ElementKind::Table { table_index }) = self.doc.elements.get(element_index as usize).map(|e| e.kind)
-        else {
-            return;
-        };
-        if let Some(table) = self.doc.tables.get_mut(table_index as usize) {
-            table.markdown =
-                crate::rendering::table_math::render_table_markdown(&table.cells, math.as_deref(), scripts.as_deref());
-        }
-        if let Some(math) = math {
-            self.merge_attribute(
-                element_index,
-                crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE,
-                math,
-            );
-        }
-        if let Some(scripts) = scripts {
-            self.merge_attribute(
-                element_index,
-                crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE,
-                scripts,
-            );
-        }
+        cells: &[Vec<String>],
+        annotations: crate::rendering::table_math::EncodedCellAnnotations,
+        cell_styles: &[crate::types::TableCellStyle],
+        columns: Option<Vec<String>>,
+        page: Option<u32>,
+        markdown: Option<String>,
+    ) -> u32 {
+        let markdown = markdown.unwrap_or_else(|| annotations.render_markdown(cells));
+        let element_index =
+            self.push_table_from_cells_with_roles(cells, cell_styles, columns, page, None, Some(markdown));
+        annotations.attach(self, element_index);
+        element_index
     }
 
     /// Push an image element. The image data is stored separately in

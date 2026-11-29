@@ -73,7 +73,7 @@ pub(super) fn decode_standard_inline_html<'a>(root: &'a AstNode<'a>, arena: &'a 
     }
 }
 
-#[cfg(feature = "redaction")]
+#[cfg(any(feature = "redaction", feature = "html"))]
 fn original_tag_range(node: &AstNode<'_>, text: &str, lines: &[usize]) -> Option<std::ops::Range<usize>> {
     let data = node.data.borrow();
     let NodeValue::HtmlInline(tag) = &data.value else {
@@ -112,6 +112,63 @@ pub(crate) fn standard_inline_html_ranges(text: &str) -> Option<Vec<std::ops::Ra
     }
     ranges.sort_by_key(|range| range.start);
     Some(ranges)
+}
+
+/// `text` without its balanced bare `<sup>`/`<sub>` pairs, each pair a script annotation over the
+/// text it held. Only tags that parse as inline HTML count, so an escaped `\<sub\>` or one in a
+/// code span stays text. `None` when a tag's source position cannot be proved.
+#[cfg(feature = "html")]
+pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types::TextAnnotation>)> {
+    if !text.contains("<sup>") && !text.contains("<sub>") {
+        return Some((text.to_string(), Vec::new()));
+    }
+    let arena = Arena::new();
+    let options = super::markdown::comrak_options();
+    let root = comrak::parse_document(&arena, text, &options);
+    let mut lines = vec![0];
+    lines.extend(text.match_indices('\n').map(|(index, _)| index + 1));
+    let mut scripts = Vec::new();
+    for parent in root.descendants() {
+        let Some(pairs) = pairs(parent) else {
+            continue;
+        };
+        for (opening, closing, kind) in pairs {
+            if kind == Kind::Underline {
+                continue;
+            }
+            let open = original_tag_range(opening, text, &lines)?;
+            let close = original_tag_range(closing, text, &lines)?;
+            scripts.push((open, close, kind));
+        }
+    }
+    let mut tags: Vec<_> = scripts
+        .iter()
+        .flat_map(|(open, close, _)| [open.clone(), close.clone()])
+        .collect();
+    tags.sort_by_key(|range| range.start);
+    let kept = |offset: usize| {
+        let removed: usize = tags.iter().filter(|tag| tag.end <= offset).map(|tag| tag.len()).sum();
+        (offset - removed) as u32
+    };
+    let mut annotations: Vec<_> = scripts
+        .iter()
+        .filter_map(|(open, close, kind)| {
+            let (start, end) = (kept(open.end), kept(close.start));
+            (start < end).then(|| match kind {
+                Kind::Superscript => crate::types::builder::superscript(start, end),
+                _ => crate::types::builder::subscript(start, end),
+            })
+        })
+        .collect();
+    annotations.sort_by_key(|annotation| annotation.start);
+    let mut stripped = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for tag in &tags {
+        stripped.push_str(&text[cursor..tag.start]);
+        cursor = tag.end;
+    }
+    stripped.push_str(&text[cursor..]);
+    Some((stripped, annotations))
 }
 
 #[cfg(all(test, feature = "redaction"))]
