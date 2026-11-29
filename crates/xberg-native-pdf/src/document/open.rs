@@ -335,7 +335,7 @@ impl PdfDocument {
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
-            page_content_cache: Mutex::new(BoundedEntryCache::new(64)),
+            page_content_cache: Mutex::new(extract_api::PageContentCache::new(64)),
             page_spans_cache: Mutex::new(BoundedEntryCache::new(8)),
             raw_page_spans_cache: Mutex::new(None),
             paired_geometry_pages: AtomicUsize::new(0),
@@ -728,9 +728,11 @@ impl PdfDocument {
             }
             self.page_content_cache.lock_or_recover().clear();
             // Every per-page result read before authentication came from
-            // undecrypted streams or an empty encrypted-page read. Cleared after
-            // the page contents, so a read that starts under the new generation
-            // never decodes a content stream cached before authentication. ~keep
+            // undecrypted streams or an empty encrypted-page read. Both caches
+            // now refuse a read that started before this clear, so no later read
+            // decodes a content stream or serves spans read before
+            // authentication — including a page-content read that skipped an
+            // encrypted `/Contents` element it could not yet decrypt. ~keep
             if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
                 cache.clear();
             }

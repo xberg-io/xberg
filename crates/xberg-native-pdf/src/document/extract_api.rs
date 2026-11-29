@@ -196,6 +196,8 @@ thread_local! {
     static PAIRED_FINISHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static AFTER_PAGE_PASS_INTERPRETATION: std::cell::Cell<Option<fn(&PdfDocument)>> =
         const { std::cell::Cell::new(None) };
+    static AFTER_PAGE_CONTENT_DECODE: std::cell::Cell<Option<fn(&PdfDocument)>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Run `hook` on the document once the next cache-backed read on this thread has interpreted its
@@ -203,6 +205,13 @@ thread_local! {
 #[cfg(test)]
 pub(super) fn after_next_page_pass_interpretation(hook: fn(&PdfDocument)) {
     AFTER_PAGE_PASS_INTERPRETATION.with(|cell| cell.set(Some(hook)));
+}
+
+/// Run `hook` on the document once the next page-content read on this thread has decoded its
+/// streams and before it stores them, as another thread authenticating during that read would.
+#[cfg(test)]
+pub(super) fn after_next_page_content_decode(hook: fn(&PdfDocument)) {
+    AFTER_PAGE_CONTENT_DECODE.with(|cell| cell.set(Some(hook)));
 }
 
 /// Content interpretations for spans run on this thread so far.
@@ -335,6 +344,64 @@ pub fn order_on_script_base_lines(
         {
             span.bbox.y = raw_y;
         }
+    }
+}
+
+/// Decompressed content streams per page, with the generation a read decoded under.
+///
+/// A read stores what it decoded only under the generation it started in: one that started before
+/// `authenticate` cleared the cache may have decoded a pre-authentication stream. A single-stream
+/// encrypted read fails as a whole, but `combine_content_array` skips a `/Contents` element it
+/// cannot decode and returns the rest, so a read that straddles the clear would otherwise cache a
+/// page missing its encrypted elements, and every later read of the page would serve it.
+pub(crate) struct PageContentCache {
+    entries: BoundedEntryCache<usize, Arc<Vec<u8>>>,
+    generation: u64,
+}
+
+/// Source of [`PageContentCache`] generations: every clear takes a value no other has had, so a
+/// read never stores bytes decoded under the state the clear retired.
+static NEXT_PAGE_CONTENT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_page_content_generation() -> u64 {
+    NEXT_PAGE_CONTENT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+impl PageContentCache {
+    pub(crate) fn new(max_entries: usize) -> Self {
+        Self {
+            entries: BoundedEntryCache::new(max_entries),
+            generation: next_page_content_generation(),
+        }
+    }
+
+    /// The cached content of `page_index`, promoted to most recently used.
+    fn get(&mut self, page_index: &usize) -> Option<&Arc<Vec<u8>>> {
+        self.entries.get(page_index)
+    }
+
+    /// The generation a read that starts now decodes under.
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Store `content` unless a clear ran since `generation`; taken under the same lock the clear
+    /// takes, so the check and the insert cannot straddle it.
+    fn insert_if_current(&mut self, page_index: usize, content: Arc<Vec<u8>>, generation: u64) {
+        if generation == self.generation {
+            self.entries.insert(page_index, content);
+        }
+    }
+
+    /// Drop every entry and retire the generation a read would have stored under.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.generation = next_page_content_generation();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -3091,11 +3158,15 @@ impl PdfDocument {
     /// this twice (once for spans, once for chars), so handing back the `Arc`
     /// avoids copying the decompressed stream on every call.
     pub(crate) fn cached_page_content(&self, page_index: usize) -> Result<std::sync::Arc<Vec<u8>>> {
-        {
+        // The generation is captured with the miss: the decode below runs unlocked, and a clear
+        // that lands meanwhile (`authenticate`) retires the settings those bytes were read under.
+        let (generation, cached) = {
             let mut cache = self.page_content_cache.lock_or_recover();
-            if let Some(data) = cache.get(&page_index) {
-                return Ok(std::sync::Arc::clone(data));
-            }
+            let generation = cache.generation();
+            (generation, cache.get(&page_index).cloned())
+        };
+        if let Some(data) = cached {
+            return Ok(data);
         }
 
         self.ensure_encryption_initialized()?;
@@ -3142,9 +3213,15 @@ impl PdfDocument {
         let mut content_data = content_data;
         content_data.shrink_to_fit();
         let content_data = std::sync::Arc::new(content_data);
-        self.page_content_cache
-            .lock_or_recover()
-            .insert(page_index, std::sync::Arc::clone(&content_data));
+        #[cfg(test)]
+        if let Some(hook) = AFTER_PAGE_CONTENT_DECODE.with(std::cell::Cell::take) {
+            hook(self);
+        }
+        self.page_content_cache.lock_or_recover().insert_if_current(
+            page_index,
+            std::sync::Arc::clone(&content_data),
+            generation,
+        );
 
         Ok(content_data)
     }

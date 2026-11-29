@@ -995,8 +995,10 @@ pub struct PdfDocument {
     pub(crate) form_xobject_images_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<crate::extractors::PdfImage>>>,
     /// Regions marked for erasure per page. Mutex for `&self` write-path methods.
     pub(crate) erase_regions: Mutex<HashMap<usize, Vec<crate::geometry::Rect>>>,
-    /// LRU cache of decompressed page content streams, keyed by page index.
-    page_content_cache: Mutex<BoundedEntryCache<usize, std::sync::Arc<Vec<u8>>>>,
+    /// LRU cache of decompressed page content streams, keyed by page index, with the generation a
+    /// read decodes under: `authenticate` clears it after a read may have skipped an encrypted
+    /// `/Contents` element, and that read then stores nothing.
+    page_content_cache: Mutex<extract_api::PageContentCache>,
     /// LRU cache of postprocessed [`TextSpan`]s per page. `to_markdown`/`to_html`
     /// reach `extract_spans` twice per page — once directly, once via
     /// `extract_page_tables` → `extract_words` → `page_reading_order`; this serves
