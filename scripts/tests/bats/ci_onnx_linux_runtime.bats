@@ -24,7 +24,38 @@ block = action.split("id: cache-onnx", 1)[1].split("\n    - name:", 1)[0]
 key = re.findall(r"(?m)^\s+key: (onnx-v\d+-)", block)
 restores = re.findall(r"(?m)^\s+(onnx-v\d+-)", block.split("restore-keys: |", 1)[1])
 assert key == ["onnx-v5-"] and restores == ["onnx-v5-", "onnx-v5-"], (key, restores)
+pinned = r"(?m)^\s+(?:key: )?onnx-v5-\$\{\{ runner\.os \}\}-\$\{\{ steps\.onnx-pins\.outputs\.digest \}\}-"
+assert len(re.findall(pinned, block)) == 3, block
+assert action.index("id: onnx-pins") < action.index("id: cache-onnx")
 PYTHON
+}
+
+@test "ORT setup should key the runtime cache on the digest of the effective pin manifest" {
+	python3 - "$REPOSITORY_ROOT/.github/actions/setup-onnx-runtime/action.yml" >"$BATS_TEST_TMPDIR/digest.sh" <<'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+action = Path(sys.argv[1]).read_text()
+[body] = re.findall(r"(?ms)^      id: onnx-pins\n      shell: bash\n      run: \|\n(.*?)(?=^\n|^    - )", action)
+print("\n".join(line[8:] for line in body.splitlines()))
+PYTHON
+	action_path="$BATS_TEST_TMPDIR/repo/.github/actions/setup-onnx-runtime"
+	mkdir -p "$action_path" "$BATS_TEST_TMPDIR/repo/scripts/ci/actions/setup-onnx-runtime"
+	printf 'default pins\n' >"$BATS_TEST_TMPDIR/repo/scripts/ci/actions/setup-onnx-runtime/checksums.sha256"
+	printf 'override pins\n' >"$BATS_TEST_TMPDIR/override.sha256"
+	export GITHUB_ACTION_PATH="$action_path"
+	GITHUB_OUTPUT="$BATS_TEST_TMPDIR/default.out" run bash -euo pipefail "$BATS_TEST_TMPDIR/digest.sh"
+	xberg_assert_status 0
+	xberg_assert_file "$BATS_TEST_TMPDIR/default.out" "digest=$(printf 'default pins\n' | shasum -a 256 | cut -d' ' -f1)"
+	ORT_CHECKSUMS_FILE="$BATS_TEST_TMPDIR/override.sha256" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/override.out" \
+		run bash -euo pipefail "$BATS_TEST_TMPDIR/digest.sh"
+	xberg_assert_status 0
+	xberg_assert_file "$BATS_TEST_TMPDIR/override.out" "digest=$(printf 'override pins\n' | shasum -a 256 | cut -d' ' -f1)"
+	ORT_CHECKSUMS_FILE="$BATS_TEST_TMPDIR/missing.sha256" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/missing.out" \
+		run bash -euo pipefail "$BATS_TEST_TMPDIR/digest.sh"
+	[ "$status" -ne 0 ]
+	[ ! -s "$BATS_TEST_TMPDIR/missing.out" ]
 }
 
 @test "ORT setup should pin a NuGet package and a PyPI wheel for every runtime callers select" {
@@ -86,6 +117,15 @@ for line in (scripts / "checksums.sha256").read_text().splitlines():
         _, name, rid, url = fields
         assert name.startswith("onnxruntime-") and name.endswith(".whl"), line
         assert url.startswith("https://files.pythonhosted.org/packages/") and url.endswith("/" + name), line
+        # The stager selects a wheel by its RID column, so a swapped RID would stage the wrong architecture. ~keep
+        platform = name.removesuffix(".whl").split("-")[-1]
+        expected = {
+            "linux-x64": r"manylinux_\d+_\d+_x86_64",
+            "linux-arm64": r"manylinux_\d+_\d+_aarch64",
+            "osx-arm64": r"macosx_\d+_\d+_arm64",
+            "osx-x64": r"macosx_\d+_\d+_x86_64",
+        }
+        assert rid in expected and re.fullmatch(expected[rid], platform), (rid, name)
         wheels.append((name, rid))
     else:
         assert re.fullmatch(r"microsoft\.ml\.onnxruntime\.[0-9.]+\.nupkg", fields[1]), line
@@ -371,7 +411,7 @@ run_stage_runtime() {
 		1.32.0 linux-x64 "$BATS_TEST_TMPDIR/ort-root" "$ORT_CHECKSUMS_FILE"
 }
 
-@test "ORT staging should force HTTPS and omit --retry-all-errors when curl predates it" {
+@test "ORT staging should force HTTPS, bound each transfer and omit --retry-all-errors when curl predates it" {
 	prepare_sources linux-x64 1.32.0 x86_64
 	xberg_stub curl \
 		'printf "%s\n" "$*" >>"$XBERG_TRACE"' \
@@ -381,7 +421,7 @@ run_stage_runtime() {
 	run_stage_runtime
 	xberg_assert_status 0
 	download="$(downloads)"
-	[[ "$download" == '--proto =https --proto-redir =https --retry 5 --retry-delay 5 -fsSL -o '* ]]
+	[[ "$download" == '--proto =https --proto-redir =https --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 600 --retry 5 --retry-delay 5 --retry-max-time 1200 -fsSL -o '* ]]
 	[[ "$download" != *--retry-all-errors* ]]
 }
 
@@ -394,7 +434,7 @@ run_stage_runtime() {
 		'exit 91'
 	run_stage_runtime
 	xberg_assert_status 0
-	downloads | grep -Fq -e '--proto =https --proto-redir =https --retry 5 --retry-delay 5 --retry-all-errors -fsSL'
+	downloads | grep -Fq -e '--proto =https --proto-redir =https --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 600 --retry 5 --retry-delay 5 --retry-max-time 1200 --retry-all-errors -fsSL'
 }
 
 @test "ORT staging should extract the NuGet package and the wheel with python3 when unzip is missing" {

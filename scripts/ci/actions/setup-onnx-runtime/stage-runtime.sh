@@ -48,7 +48,10 @@ bash "$script_dir/verify-archive.sh" "$wheel" "$checksums" --known
 work="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP required}/onnxruntime-stage.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 # manylinux_2_28 ships curl 7.61, which predates --retry-all-errors. ~keep
-curl_options=(--proto '=https' --proto-redir '=https' --retry 5 --retry-delay 5)
+# --retry only follows a failed attempt, so each attempt is bounded: a NuGet transfer that stalls
+# must fail for the PyPI fallback to run before the job timeout. ~keep
+curl_options=(--proto '=https' --proto-redir '=https' --connect-timeout 30 --speed-limit 1024 --speed-time 60
+  --max-time 600 --retry 5 --retry-delay 5 --retry-max-time 1200)
 if curl --retry-all-errors --version >/dev/null 2>&1; then
   curl_options+=(--retry-all-errors)
 fi
