@@ -5082,10 +5082,16 @@ impl PageRenderer {
             let mk_u8 = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
 
             let rgb = transform.convert_cmyk_pixel(mc_u8, mm_u8, my_u8, mk_u8);
+            // The paint covers the spot inks laid earlier by its own opacity. ~keep
+            let factor = self
+                .spot_sim_at(px, &snapshot[off..off + 4])
+                .map(|f| f + (1.0 - f) * c_alpha);
+            let rgb = apply_factor(rgb, factor);
 
             dest[off] = rgb[0];
             dest[off + 1] = rgb[1];
             dest[off + 2] = rgb[2];
+            self.record_spot_sim(px, factor, [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]]);
 
             let plane = self.cmyk_sidecar.as_mut().expect("re-borrow").cmyk_mut();
             plane[off] = mc_u8;
@@ -5242,10 +5248,16 @@ impl PageRenderer {
             let my_u8 = (my.clamp(0.0, 1.0) * 255.0).round() as u8;
             let mk_u8 = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
             let rgb = transform.convert_cmyk_pixel(mc_u8, mm_u8, my_u8, mk_u8);
+            // The paint covers the spot inks laid earlier by its own opacity. ~keep
+            let factor = self
+                .spot_sim_at(px, &snapshot[off..off + 4])
+                .map(|f| f + (1.0 - f) * c_alpha);
+            let rgb = apply_factor(rgb, factor);
 
             dest[off] = rgb[0];
             dest[off + 1] = rgb[1];
             dest[off + 2] = rgb[2];
+            self.record_spot_sim(px, factor, [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]]);
             // Alpha unchanged — the source-over alpha rule is identical
             // in convert-first vs compose-first, so the tiny_skia
             // rasteriser's alpha output is correct as-is. ~keep
@@ -5400,10 +5412,14 @@ impl PageRenderer {
             // Effective alpha for this pixel — §11.3.3's α'. ~keep
             let c_alpha = ((cov as f32 / 255.0) * alpha_g).clamp(0.0, 1.0);
             if let Some(ink) = spot_ink {
+                let prior = self.spot_sim_at(px, &snapshot[off..off + 4]);
                 lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
+                let laid = [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]];
+                self.record_spot_sim(px, multiply_factors(prior, ink_factor(ink, c_alpha)), laid);
                 continue;
             }
 
+            let prior = self.spot_sim_at(px, &snapshot[off..off + 4]);
             let plane = self.cmyk_sidecar.as_ref().expect("checked above").cmyk();
             let dc = plane[off] as f32 / 255.0;
             let dm = plane[off + 1] as f32 / 255.0;
@@ -5432,9 +5448,12 @@ impl PageRenderer {
                 )
             };
 
+            // The spot inks laid earlier stay over the process colour rebuilt from the plates. ~keep
+            let [r_byte, g_byte, b_byte] = apply_factor([r_byte, g_byte, b_byte], prior);
             dest[off] = r_byte;
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
+            let mut factor = prior;
             if let Some(ink) = spot_part {
                 // `dest` is premultiplied and its alpha already holds the paint, so the spot part
                 // multiplies the premultiplied process colour within that alpha. ~keep
@@ -5442,13 +5461,32 @@ impl PageRenderer {
                 let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
                 let process = [process[0], process[1], process[2], 255];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
+                factor = multiply_factors(prior, ink_factor(ink, c_alpha));
             }
+            self.record_spot_sim(px, factor, [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]]);
 
             let plane = self.cmyk_sidecar.as_mut().expect("re-borrow").cmyk_mut();
             plane[off] = (mc.clamp(0.0, 1.0) * 255.0).round() as u8;
             plane[off + 1] = (mm.clamp(0.0, 1.0) * 255.0).round() as u8;
             plane[off + 2] = (my.clamp(0.0, 1.0) * 255.0).round() as u8;
             plane[off + 3] = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+
+    /// The spot simulation factor still showing at pixel `px`, whose pre-paint RGBA is `current`:
+    /// the spot inks an earlier overprint laid, unless a paint has since replaced the pixel. ~keep
+    fn spot_sim_at(&self, px: usize, current: &[u8]) -> [f32; 3] {
+        self.cmyk_sidecar
+            .as_ref()
+            .and_then(|sidecar| sidecar.spot_sim_factor(px, current))
+            .map_or([1.0; 3], |factor| factor.map(|value| f32::from(value) / 255.0))
+    }
+
+    /// Record the spot simulation `factor` at pixel `px`, which now holds `rgba`.
+    fn record_spot_sim(&mut self, px: usize, factor: [f32; 3], rgba: [u8; 4]) {
+        if let Some(sidecar) = self.cmyk_sidecar.as_mut() {
+            let factor = factor.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
+            sidecar.set_spot_sim(px, factor, rgba);
         }
     }
 
@@ -6406,10 +6444,14 @@ impl PageRenderer {
                 alpha_g
             };
             if let Some(ink) = spot_ink {
+                let prior = self.spot_sim_at(px, &snapshot[off..off + 4]);
                 lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
+                let laid = [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]];
+                self.record_spot_sim(px, multiply_factors(prior, ink_factor(ink, c_alpha)), laid);
                 continue;
             }
 
+            let prior = self.spot_sim_at(px, &snapshot[off..off + 4]);
             // Backdrop CMYK from sidecar; additive-clamp fallback when
             // the sidecar is None. ~keep
             let (dc, dm, dy, dk_existing) = if let Some(plane) = self.cmyk_sidecar.as_ref().map(CmykSidecar::cmyk) {
@@ -6454,9 +6496,12 @@ impl PageRenderer {
             // Preserve the painted pixel's alpha (post-paint alpha
             // already accounts for the paint's contribution); just
             // overwrite RGB with the per-channel composed value. ~keep
+            // The spot inks laid earlier stay over the process colour rebuilt from the plates. ~keep
+            let [r_byte, g_byte, b_byte] = apply_factor([r_byte, g_byte, b_byte], prior);
             dest[off] = r_byte;
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
+            let mut factor = prior;
             if let Some(ink) = spot_part {
                 // `dest` is premultiplied and its alpha already holds the paint, so the spot part
                 // multiplies the premultiplied process colour within that alpha. ~keep
@@ -6464,7 +6509,9 @@ impl PageRenderer {
                 let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
                 let process = [process[0], process[1], process[2], 255];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
+                factor = multiply_factors(prior, ink_factor(ink, c_alpha));
             }
+            self.record_spot_sim(px, factor, [dest[off], dest[off + 1], dest[off + 2], dest[off + 3]]);
 
             // Mirror the composed CMYK into the sidecar so subsequent
             // paints see the post-overprint backdrop. ~keep
@@ -9586,6 +9633,21 @@ fn convert_rgb_to_process(
 /// Distinct colours [`PageRenderer::mirror_own_colour_paint_into_sidecar`] keeps converted, so a
 /// photograph's colour cache stays a fixed size; further colours are converted each time.
 const OWN_COLOUR_CACHE_ENTRIES: usize = 4096;
+
+/// The factor a spot ink of alternate colour `ink` at coverage `alpha` multiplies a colour by, as
+/// [`lay_spot_ink`] lays it over an opaque backdrop.
+fn ink_factor(ink: [f32; 3], alpha: f32) -> [f32; 3] {
+    ink.map(|ink| 1.0 - alpha + alpha * ink.clamp(0.0, 1.0))
+}
+
+fn multiply_factors(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
+}
+
+/// `rgb` multiplied by a spot simulation `factor`.
+fn apply_factor(rgb: [u8; 3], factor: [f32; 3]) -> [u8; 3] {
+    [0, 1, 2].map(|channel| (f32::from(rgb[channel]) * factor[channel]).round().clamp(0.0, 255.0) as u8)
+}
 
 /// Lays a spot ink of alternate colour `ink` over the premultiplied `backdrop` RGBA at coverage
 /// `alpha`, as subtractive inks combine: Multiply composed per §11.3.6, where the backdrop is
