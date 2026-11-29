@@ -4,7 +4,9 @@
 
 Let us try the effect of repeating several times over the operation of differentiating a function (see p. 13). Begin with a concrete case. Let $y=x^{5}.$ First differentiation, $5x^{4}.$ Second differentiation, 5 $\times4x^{3}$
 
-$$=20x^{3}.$$
+$$=20x_{2}^{3}.$$
+
+$5\times4\times3x^{2}$
 
 | Third differentiation, | 5 × 4 × 3x2 = 60x2 . |
 | --- | --- |

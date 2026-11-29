@@ -181,16 +181,18 @@ fn should_keep_a_fraction_under_a_row_of_prescripts() {
     );
 }
 
-/// Gutenberg 38769 p338 and p490: a base-less left index (`{}_{n-1}x`, `{}^{X^\infty}`) and the
-/// base-less subscript after it (`{}_{(n-1)!}`) are how TeX sets a left and a right index.
+/// Gutenberg 38769 p338 and p490: the `m` numerator of the p338 expansion binds to its `n-1`
+/// denominator, and p490's `(n-1)!` binds to the `xn` numerator it sits under, rather than
+/// standing as a base-less left index and subscript. The p490 base-less left index
+/// (`{}^{X^\infty}`) is still published with the expression it scripts.
 #[test]
 fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     let Some(left) = formulas("pdf/regression_pages/gutenberg-38769-p338.pdf") else {
         return;
     };
     assert!(
-        left.iter().any(|formula| formula.contains("{}_{n-1}x")),
-        "the left index is not published"
+        left.iter().any(|formula| formula.contains("\\frac{m}{n-1}x")),
+        "the m over n-1 fraction is not published: {left:?}"
     );
     let Some(formulas) = formulas("pdf/regression_pages/gutenberg-38769-p490.pdf") else {
         return;
@@ -204,8 +206,8 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     assert!(
         formulas
             .iter()
-            .any(|formula| formula.contains("{}^{X^{\\infty}}{}_{(n-1)!}")),
-        "the base-less subscript is not published"
+            .any(|formula| formula.contains("A_{1}{}^{X^{\\infty}}\\frac{xn}{(n-1)!}")),
+        "the factorial denominator is not bound to its numerator: {formulas:?}"
     );
 }
 

@@ -16,13 +16,13 @@ FIRST STEPS IN ALGEBRA.
 | 8. |  | × | . | 12. | ÷ | . |
 | x2 − 4a2 |  | x − a |  | 16a 2 − 9b2 | 4a − 3b |  |
 
-$$9.\ \frac{x^{2}y^{2}+3xy}{4c^{2}-1}\times\frac{2c+1}{xy+3}.$$
+$$9.\frac{x^{2}y^{2}+3xy}{4c^{2}-1}\times\frac{2c+1}{xy+3}.$$
 
-$$10.\ \frac{a^{2}-100}{a^{2}-9}\times\frac{a-3}{a-10}.$$
+$$10.\frac{a^{2}-100}{a^{2}-9}\times\frac{a-3}{a-10}.$$
 
-$$11.\ \frac{9x^{2}-4y^{2}}{x^{2}-4}\times\frac{x+2}{3x-2y}.$$
+$$11.\frac{9x^{2}-4y^{2}}{x^{2}-4}\times\frac{x+2}{3x-2y}.$$
 
-$$12.\ \frac{25a^{2}-b^{2}}{16a^{2}-9b^{2}}\div\frac{5a-b}{4a-3b}.$$
+$$12.\frac{25a^{2}-b^{2}}{16a^{2}-9b^{2}}\div\frac{5a-b}{4a-3b}.$$
 
 x<sup>2</sup> − 49 x + 7
 

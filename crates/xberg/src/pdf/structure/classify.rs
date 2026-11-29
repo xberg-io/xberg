@@ -326,6 +326,52 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
     detect_monospace_code_blocks(paragraphs);
 }
 
+/// Whether `text` is a piece of an equation rather than a heading: it carries a math operator and
+/// either opens with one, holds no word of two or more letters, or is mostly operators and
+/// brackets. A display formula sets its large glyphs (a big `∑`, `Φ =`) above the body size, so a
+/// line of them clusters into a heading font; each false heading then adds a font tier that
+/// demotes the real headings by a level. Text with no operator is left alone, so a year or a
+/// chapter number set as a heading is unaffected. ~keep
+pub(super) fn reads_as_math_fragment(text: &str) -> bool {
+    let text = text.trim();
+    let mut operators = 0usize;
+    let mut symbols = 0usize;
+    let mut visible = 0usize;
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        visible += 1;
+        if is_math_operator(c) {
+            operators += 1;
+            symbols += 1;
+        } else if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+            symbols += 1;
+        }
+    }
+    if operators == 0 {
+        return false;
+    }
+    let opens_with_operator = text.chars().next().is_some_and(is_math_operator);
+    let has_word = text
+        .split_whitespace()
+        .any(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2);
+    opens_with_operator || !has_word || symbols.saturating_mul(2) >= visible
+}
+
+/// An arithmetic, relation or n-ary operator: ASCII `+ < = >`, `± × ÷` and the Mathematical
+/// Operators blocks (`∑ − ≤ ∫` and the rest).
+fn is_math_operator(c: char) -> bool {
+    matches!(
+        c,
+        '+' | '<'
+            | '='
+            | '>'
+            | '\u{00B1}'
+            | '\u{00D7}'
+            | '\u{00F7}'
+            | '\u{2200}'..='\u{22FF}'
+            | '\u{2A00}'..='\u{2AFF}'
+    )
+}
+
 /// Longest text that may read as an equation rather than as prose carrying symbols.
 const FORMULA_MAX_WORDS: usize = 30;
 /// Share of math characters above which a short line is an equation.
@@ -4642,6 +4688,35 @@ mod tests {
         assert!(is_greek_letter('Ω'));
         assert!(!is_greek_letter('a'));
         assert!(!is_greek_letter('Z'));
+    }
+
+    #[test]
+    fn a_line_of_formula_glyphs_reads_as_a_math_fragment() {
+        // nist-sp800-22r1a p81 and nasa-naca-report-1135 p8: display-formula pieces set above
+        // the body size.
+        for text in [
+            "\u{2211} logC i",
+            "\u{3a6} =",
+            "\u{2212} \u{3a6}",
+            "( m) =( \u{3b5}i",
+            "M,2+ 5",
+        ] {
+            assert!(reads_as_math_fragment(text), "{text:?} is a formula piece");
+        }
+    }
+
+    #[test]
+    fn a_heading_does_not_read_as_a_math_fragment() {
+        for text in [
+            "3.12 Approximate Entropy Test",
+            "Introduction",
+            "2025",
+            "C++ Programming",
+            "Results for n \u{2265} 10",
+            "Appendix A",
+        ] {
+            assert!(!reads_as_math_fragment(text), "{text:?} is a heading");
+        }
     }
 
     #[test]

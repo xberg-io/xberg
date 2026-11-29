@@ -9,16 +9,18 @@ $$
 1
 
 $$
-\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log_{\epsilon}^{2}x}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
+\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
 $$
 
-$(11)y=\sqrt&#91;3&#93;{\log_{\epsilon}x}=(\log_{\epsilon}x)^{\frac{1}{3}}$. Let $z=\log_{\epsilon}x;y=z^{\frac{1}{3}}.$ dy 1
+2 x
 
-$$
-\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};
-$$
+ϵ
 
-= √ .
+p
+
+1 1 3
+
+- (11) y = log<sub>ϵ</sub>x = (log<sub>ϵ</sub>x)<sup>3</sup>. Let z = log<sub>ϵ</sub>x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = p .
 
 3 2
 
@@ -53,11 +55,11 @@ $$
 u=at^{2}+2\log_{\epsilon}t.
 $$
 
-$d(\log_{\epsilon}y).$
+$d(\log_{\epsilon}y)&#95;{.}$
 
 - (3) If $y=n^{t}$, find dt
 - (4) Show that if $y=\frac{1}{b}\cdot\frac{a^{bx}}{\log_{\epsilon}a},\frac{dy}{dx}=a^{bx}.$
 
-$dw.$
+$dw_{.}$
 
 - (5) If $w=pn^{v}$, find dv Differentiate

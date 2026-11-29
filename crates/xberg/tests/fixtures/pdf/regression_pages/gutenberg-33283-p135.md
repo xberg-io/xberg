@@ -1,8 +1,8 @@
 **CALCULUS MADE EASY**
 
-124 $3x^{2}-2x+1$ fraction we must allow for the possible existence of a $(x+1)^{2}(x-2)$ denominator x + 1 as well as $(x+1)^{2}$ and (x − 2).
+124 $3x^{2}-2x+1$ fraction we must allow for the possible existence of a $(x+1)^{2}(x-2)$ denominator x + 1 as well as ($x+1)^{2}$ and (x − 2).
 
-It maybe thought, however, that, since the numerator of the fraction the denominator of which is $(x+1)^{2}$ may contain terms in x, we must allow for this in writing Ax + B for its numerator, so that
+It maybe thought, however, that, since the numerator of the fraction the denominator of which is ($x+1)^{2}$ may contain terms in x, we must allow for this in writing Ax + B for its numerator, so that
 
 $$
 \frac{3x^{2}-2x+1}{(x+1)^{2}(x-2)}=\frac{Ax+B}{(x+1)^{2}}+\frac{C}{x+1}+\frac{D}{x-2}.

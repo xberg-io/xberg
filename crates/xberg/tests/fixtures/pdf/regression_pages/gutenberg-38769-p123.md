@@ -29,7 +29,7 @@ $$
 i\cot\omega=\frac{(\beta-\gamma)(\beta_{0}-\gamma_{0})+(\gamma-\alpha)(\gamma_{0}-\alpha_{0})+(\alpha-\beta)(\alpha_{0}-\beta_{0})}{\beta\gamma_{0}-\beta_{0}\gamma+\gamma\alpha_{0}-\gamma_{0}\alpha+\alpha\beta_{0}-\alpha_{0}\beta}.
 $$
 
-From this it is easily deduced that the value of cot ω is `(a^{2}+b^{2}+c^{2})/`4∆, where ∆ is the area of the triangle; and this is equivalent to the result given. To determine z, we multiply the numerators and denominators of the equal fractions by ($\gamma_{0}-\beta_{0})/(\beta-\alpha),(\alpha_{0}-\gamma_{0})/(\gamma-\beta),(\beta_{0}-\alpha_{0})/(\alpha-\gamma$), and add to form a new fraction. It will be found that aα Cis A + bβ Cis B + cγ Cis C
+From this it is easily deduced that the value of cot ω is (`a^{2}+b^{2}+c^{2})/`4∆, where ∆ is the area of the triangle; and this is equivalent to the result given. To determine z, we multiply the numerators and denominators of the equal fractions by ($\gamma_{0}-\beta_{0})/(\beta-\alpha),(\alpha_{0}-\gamma_{0})/(\gamma-\beta),(\beta_{0}-\alpha_{0})/(\alpha-\gamma$), and add to form a new fraction. It will be found that aα Cis A + bβ Cis B + cγ Cis C
 
 $$
 z=
