@@ -7167,7 +7167,10 @@ mod tests {
     fn vertical_japanese_ground_truth() -> Option<String> {
         let bytes = crate::utils::read_test_fixture("ground_truth/jpg/ndl_meiji_vertical_03.txt");
         if std::env::var_os("XBERG_REQUIRE_VERTICAL_JAPANESE_FIXTURES").is_some() {
-            assert!(bytes.is_some(), "qualification requires the ndl_meiji_vertical_03 ground truth");
+            assert!(
+                bytes.is_some(),
+                "qualification requires the ndl_meiji_vertical_03 ground truth"
+            );
         }
         bytes.map(|bytes| String::from_utf8(bytes).expect("ground truth is UTF-8"))
     }
