@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 const LIMIT_SECS: u64 = 1;
 const FAILSAFE: Duration = Duration::from_secs(4);
+const HANG_GUARD: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const WAIT: &str = "entry-deadline-wait";
 const SKIPPED: &str = "entry-deadline-skipped";
@@ -99,9 +100,13 @@ async fn assert_entry_point_deadline(file: bool) {
     };
     let elapsed = started.elapsed();
 
+    // `observed_deadline` proves the processor left on the deadline and not on FAILSAFE. It does not
+    // bound finalization, so HANG_GUARD catches an entry point that stalls after the deadline; it is
+    // far above any loaded-machine runtime and measures no speed.
+    assert!(elapsed >= Duration::from_secs(LIMIT_SECS), "{elapsed:?}");
     assert!(
-        elapsed >= Duration::from_secs(LIMIT_SECS) && elapsed < FAILSAFE,
-        "{elapsed:?}"
+        elapsed < HANG_GUARD,
+        "entry point returned {elapsed:?} after a {LIMIT_SECS}s limit"
     );
     assert!(
         observed_deadline.load(Ordering::Relaxed),

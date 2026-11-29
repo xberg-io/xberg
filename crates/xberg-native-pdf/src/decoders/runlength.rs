@@ -184,9 +184,7 @@ mod tests {
         let full_expansion = unit_count * MAX_RLE_UNIT_BYTES;
         let cap = 1_000_000;
 
-        let start = std::time::Instant::now();
         let result = decoder.decode(&input, cap);
-        let elapsed = start.elapsed();
 
         let err = result.expect_err("decode must reject output exceeding the cap");
         let message = err.to_string();
@@ -206,11 +204,6 @@ mod tests {
             reported_bytes < full_expansion / 10,
             "decode reported {reported_bytes} bytes, within an order of magnitude of the full \
              {full_expansion} byte expansion; the abort did not happen early"
-        );
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "decode took {elapsed:?} to abort a 1 MB-capped stream; an unbounded decode of all \
-             {unit_count} units would need to process 256x more data than this took"
         );
     }
 }

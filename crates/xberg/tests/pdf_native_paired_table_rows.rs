@@ -172,25 +172,29 @@ fn row_painted_native_table_keeps_each_value_with_its_label() {
     }
 }
 
+/// Plain text reads the page in the structured path's order (0bfe9981c2), so column-painted
+/// rows with the same geometry read row by row like the row-painted page, not in paint order.
 #[test]
-fn column_painted_text_with_the_same_geometry_keeps_legacy_order() {
+fn column_painted_text_with_the_same_geometry_reads_each_value_with_its_label() {
     let rows = table_rows();
     let result = extract(&table_pdf(&rows, true, false), OutputFormat::Plain);
+    let expected = expected_rows(&rows, false);
     for text in texts(&result) {
-        assert_word_inventory(text, &expected_rows(&rows, false));
-        assert_eq!(lines(text)[..2], ["Item 1", "Item 2"]);
+        assert_word_inventory(text, &expected);
+        assert_eq!(lines(text), expected);
     }
 }
 
 #[test]
-fn a_caption_keeps_the_mixed_page_on_its_legacy_path() {
+fn a_caption_page_reads_its_rows_below_the_caption() {
     let rows = table_rows();
     let result = extract(&table_pdf(&rows, false, true), OutputFormat::Plain);
-    let mut expected = expected_rows(&rows, false);
-    expected.push(CAPTION.to_owned());
+    let expected: Vec<String> = std::iter::once(CAPTION.to_owned())
+        .chain(expected_rows(&rows, false))
+        .collect();
     for text in texts(&result) {
         assert_word_inventory(text, &expected);
-        assert_eq!(lines(text)[..3], [CAPTION, "Item 1", "Item 2"]);
+        assert_eq!(lines(text), expected);
     }
 }
 

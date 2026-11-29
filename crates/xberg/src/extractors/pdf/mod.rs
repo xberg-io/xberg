@@ -2623,7 +2623,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         registry.read().get(&ocr_config.backend)?
     };
     let mut ocr_config_with_format = ocr_config.clone();
-    ocr_config_with_format.output_format = Some(config.output_format.clone());
+    ocr_config_with_format.inherit_output_format(&config.output_format);
     // GH#1651: this embedded-image route never carried the caller's decode limits,
     // so every decode ran under `SecurityLimits::default()`. Conditional so a limit
     // set directly on `OcrConfig` is not replaced by `None`. ~keep

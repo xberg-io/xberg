@@ -3804,7 +3804,11 @@ fn finalize_paragraph(
             && (body.upright_baseline() - first.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             && !body.text.trim().is_empty()
     });
-    let is_list_candidate = looks_like_list_item(trimmed) || starts_with_split_list_marker;
+    // A rotated run reads as a list item only when whitespace sets its marker apart from the
+    // body: the touching runs `(0)` `i` of an arXiv 2302.00681 page 3 axis label read as an item
+    // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
+    let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
+        && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
     if let Some(level) = structure_tree_role {
@@ -4020,6 +4024,19 @@ pub(super) fn is_bare_list_marker(text: &str) -> bool {
         return true;
     }
     super::list_marker::parse_ordered_list_marker(t).is_some_and(|marker| !marker.has_content)
+}
+
+/// Whether whitespace follows the list marker that opens `text`.
+fn list_marker_is_spaced(text: &str) -> bool {
+    let text = text.trim_start();
+    if let Some(marker) = super::list_marker::parse_ordered_list_marker(text) {
+        return marker.has_separator;
+    }
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|c| super::list_marker::is_bullet_glyph(c) || matches!(c, '-' | '\u{2013}' | '\u{2014}'))
+        && chars.next().is_some_and(char::is_whitespace)
 }
 
 /// Check if text starts with a common list marker.

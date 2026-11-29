@@ -261,14 +261,16 @@ fn plain_pages_and_structured_grids_preserve_the_exact_body_rows() {
     }
 }
 
+/// Plain text reads the page in the structured path's order (0bfe9981c2): column-painted
+/// amounts and a captioned schedule read row by row, each amount after its label, on the
+/// unruled and the ruled page alike.
 #[test]
-fn column_painting_and_independent_caption_keep_legacy_plain_order() {
+fn column_painting_and_independent_caption_read_each_row_with_its_amounts() {
     for painting in [Painting::Columns, Painting::Caption] {
         let page: Vec<_> = matches!(painting, Painting::Caption)
             .then_some(CAPTION.to_owned())
             .into_iter()
-            .chain(LABELS.map(str::to_owned))
-            .chain(expected_rows().into_iter().map(|row| row[1..].join(" ")))
+            .chain(expected_plain())
             .collect();
         let result = extract(painting, ExtractionConfig::default());
         assert_eq!(
