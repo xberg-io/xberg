@@ -102,8 +102,8 @@ async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_origina
     assert_eq!(native.content.chars().filter(|c| *c == '\u{17e0}').count(), 1);
     assert!(native.content.split_whitespace().count() >= super::PROSE_WORDS);
     let baseline = read(&plain, &config).await;
-    // ~keep Without the digit the adapter takes page acceptance: it reads the page, whose
-    // undecodable glyphs rule out keeping the native layer, and the read spells the same words.
+    // ~keep Without the digit the adapter takes page acceptance. This fixture's page is read there
+    // (the result is Mixed, not Ocr), and the read spells the same words as the native layer.
     assert_eq!(baseline.extraction_method, Some(ExtractionMethod::Mixed));
     assert_eq!(baseline.content.split_whitespace().count(), super::PROSE_WORDS);
     assert_original_document_route(&bytes, &config).await;
