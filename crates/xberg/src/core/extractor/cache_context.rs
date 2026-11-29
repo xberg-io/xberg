@@ -452,6 +452,7 @@ fn hash_tessdata_selection(
     bind_primary_directory(&primary, &directory);
     if wildcard {
         let installed = installed_packs(&directory);
+        super::cacheability::observe_wildcard_languages(&directory, &installed.join("+"));
         hash_observed_packs(
             hash,
             &directory,
@@ -521,7 +522,8 @@ pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> 
     hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
 }
 
-/// The languages of every `.traineddata` file in `directory`, sorted.
+/// The languages of the `.traineddata` files in `directory` that the wildcard expands to, sorted,
+/// as the engine lists them.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn installed_packs(directory: &std::path::Path) -> Vec<String> {
     let mut installed: Vec<String> = std::fs::read_dir(directory)
@@ -529,7 +531,9 @@ fn installed_packs(directory: &std::path::Path) -> Vec<String> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.ok()?.file_name().into_string().ok()?;
-            name.strip_suffix(".traineddata").map(str::to_owned)
+            name.strip_suffix(".traineddata")
+                .filter(|language| crate::ocr::processor::validation::is_wildcard_language(language))
+                .map(str::to_owned)
         })
         .collect();
     installed.sort();

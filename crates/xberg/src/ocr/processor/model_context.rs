@@ -1188,6 +1188,54 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn a_wildcard_pack_swapped_after_the_key_and_restored_before_ocr_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+        let german = root.path().join("deu.traineddata");
+        std::fs::write(&german, b"german model A").unwrap();
+        // ~keep Packs the engine never expands the wildcard to.
+        for name in ["osd", "equ", "notalanguage"] {
+            std::fs::write(root.path().join(format!("{name}.traineddata")), b"not expanded").unwrap();
+        }
+        let expanded = || {
+            ModelContext::for_config(
+                root.path().to_str().unwrap().to_owned(),
+                3,
+                vec!["deu".to_owned(), "eng".to_owned()],
+                ReadSelection::naming(root.path()).expanded_from_wildcard(),
+            )
+            .unwrap();
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            // ~keep A different length: two writes in one clock tick can share a modification time.
+            std::fs::write(&german, b"german model B, read meanwhile").unwrap();
+            expanded();
+            std::fs::write(&german, b"german model A").unwrap();
+            assert!(key_for_tests(root.path(), &["all"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from german model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            expanded();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "unchanged packs still publish"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn osd_model_swapped_after_the_key_and_restored_before_ocr_cannot_publish() {
         use crate::core::extractor::cacheability;
 

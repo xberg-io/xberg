@@ -963,22 +963,13 @@ pub(super) fn resolve_all_installed_languages(tessdata_dir: &Path) -> Result<Str
         ))
     })?;
 
-    const EXCLUDED: &[&str] = &["osd", "equ"];
-
     let mut languages: Vec<String> = entries
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let path = entry.path();
             let file_name = path.file_name()?.to_str()?;
             let lang = file_name.strip_suffix(".traineddata")?;
-            if EXCLUDED.contains(&lang) {
-                return None;
-            }
-            if TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(lang) {
-                Some(lang.to_string())
-            } else {
-                None
-            }
+            is_wildcard_language(lang).then(|| lang.to_string())
         })
         .collect();
 
@@ -991,6 +982,12 @@ pub(super) fn resolve_all_installed_languages(tessdata_dir: &Path) -> Result<Str
 
     languages.sort();
     Ok(languages.join("+"))
+}
+
+/// Whether a `.traineddata` pack named `language` is one the `all`/`*` wildcard expands to: a
+/// known language code, not the orientation (`osd`) or equation (`equ`) model.
+pub(crate) fn is_wildcard_language(language: &str) -> bool {
+    !matches!(language, "osd" | "equ") && TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(language)
 }
 
 /// Strip control characters from text, preserving whitespace.
