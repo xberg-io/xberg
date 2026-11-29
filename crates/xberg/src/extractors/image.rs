@@ -3486,7 +3486,7 @@ impl ImageExtractor {
 
         let mut ocr_config_with_format = ocr_config.clone();
         apply_default_whole_image_tesseract_psm(&mut ocr_config_with_format);
-        ocr_config_with_format.output_format = Some(config.output_format.clone());
+        ocr_config_with_format.inherit_output_format(&config.output_format);
         ocr_config_with_format.acceleration = config.acceleration.clone();
         // GH#1651: the sibling injection the embedded-image route already does
         // (`extraction::image_ocr`). Without it a standalone image's OCR decode never sees

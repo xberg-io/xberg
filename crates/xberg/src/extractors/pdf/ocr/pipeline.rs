@@ -8367,11 +8367,7 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
 /// backend its config. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {
-    ocr.output_format.is_none()
-        && matches!(
-            crate::plugins::registry::canonical_ocr_backend_name(backend).as_str(),
-            "vlm" | "candle-glm-ocr" | "candle-paddleocr-vl" | "candle-deepseek-ocr"
-        )
+    ocr.output_format.is_none() && crate::plugins::registry::ocr_backend_answers_in_markdown(backend)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
