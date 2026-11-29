@@ -27,7 +27,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end
 }
 
 fn english_page_with_one_khmer_digit() -> Vec<u8> {
-    let mut document = Document::load_mem(&super::excerpt(&[super::SOURCE_PAGE])).unwrap();
+    let mut document = Document::load_mem(&super::undecodable_glyph_page(false)).unwrap();
     let id = *document.get_pages().values().next().unwrap();
     let page = document.get_dictionary(id).unwrap().clone();
     let mut resources = super::structured_output::resources(&document, &page);
@@ -84,7 +84,7 @@ async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_origina
         use_cache: false,
         ..Default::default()
     });
-    let plain = super::excerpt(&[super::SOURCE_PAGE]);
+    let plain = super::undecodable_glyph_page(false);
     let bytes = english_page_with_one_khmer_digit();
     assert_eq!(
         png(&plain, 0),
@@ -100,10 +100,12 @@ async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_origina
     )
     .await;
     assert_eq!(native.content.chars().filter(|c| *c == '\u{17e0}').count(), 1);
-    assert!(native.content.split_whitespace().count() >= super::SOURCE_WORDS);
+    assert!(native.content.split_whitespace().count() >= super::PROSE_WORDS);
     let baseline = read(&plain, &config).await;
-    assert_eq!(baseline.extraction_method, Some(ExtractionMethod::Native));
-    assert_eq!(baseline.content.split_whitespace().count(), super::SOURCE_WORDS);
+    // ~keep Without the digit the adapter takes page acceptance: it reads the page, whose
+    // undecodable glyphs rule out keeping the native layer, and the read spells the same words.
+    assert_eq!(baseline.extraction_method, Some(ExtractionMethod::Mixed));
+    assert_eq!(baseline.content.split_whitespace().count(), super::PROSE_WORDS);
     assert_original_document_route(&bytes, &config).await;
 }
 
