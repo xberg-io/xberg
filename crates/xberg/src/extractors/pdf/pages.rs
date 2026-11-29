@@ -66,7 +66,10 @@ pub(crate) fn assign_hierarchy_to_pages(pages: &mut [PageContent], doc: &Interna
 
 /// Refresh native PDF snapshots after canonical table selection and metadata assignment.
 /// Keep extractor-owned page content, image associations, hierarchy and blank pages intact.
-pub(crate) fn reconcile_native_page_tables(pages: &mut [PageContent], tables: &[crate::types::Table]) {
+pub(crate) fn reconcile_native_page_tables<'a>(
+    pages: &mut [PageContent],
+    tables: impl IntoIterator<Item = &'a crate::types::Table>,
+) {
     let mut by_page: std::collections::HashMap<u32, Vec<std::sync::Arc<crate::types::Table>>> =
         std::collections::HashMap::new();
     for table in tables {

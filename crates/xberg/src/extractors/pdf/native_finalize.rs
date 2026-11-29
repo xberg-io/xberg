@@ -522,7 +522,10 @@ fn reconcile_prebuilt_page_tables(
                 .filter(|(_, page)| ocr_text_pages.contains(&page.page_number))
                 .map(|(index, page)| (index, std::mem::take(&mut page.tables)))
                 .collect();
-            reconcile_native_page_tables(pages, tables);
+            let native_tables = tables
+                .iter()
+                .filter(|table| !ocr_text_pages.contains(&table.page_number));
+            reconcile_native_page_tables(pages, native_tables);
             for (index, owned) in ocr_owned {
                 pages[index].tables = owned;
             }
