@@ -360,10 +360,11 @@ fn build_internal_document(
                 let (cells, annotations) = crate::rendering::table_math::split_cell_grid(grid);
                 if !cells.is_empty() {
                     let cell_styles = resolve_table_cell_styles(doc, table);
-                    // `tables` holds this grid's Markdown already unless note markers were removed. ~keep
+                    // `tables[idx]` was written from this same table by the same grid writer, so with no
+                    // note markers removed its cells, annotations and Markdown are this table's. ~keep
                     let markdown = tables
                         .get(*idx)
-                        .filter(|rendered| rendered.cells == cells)
+                        .filter(|rendered| table_note_refs.is_none() && rendered.cells == cells)
                         .map(|rendered| rendered.markdown.clone());
                     let element_index = builder.push_annotated_table(
                         &cells,

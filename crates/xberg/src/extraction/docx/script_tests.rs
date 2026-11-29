@@ -361,7 +361,7 @@ async fn should_write_issue_3505_docx_table_scripts_as_djot_markers() {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn should_keep_issue_3505_math_and_a_script_in_one_cell() {
+async fn should_keep_issue_3505_math_and_a_script_in_one_cell_coverage() {
     let math = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
     let runs = format!("{}{math}{}", xml_run("a ", "baseline"), xml_run("2", "superscript"));
     let (cells, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Markdown).await;
@@ -371,7 +371,7 @@ async fn should_keep_issue_3505_math_and_a_script_in_one_cell() {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn should_place_issue_3505_scripts_in_merged_table_cells() {
+async fn should_place_issue_3505_scripts_in_merged_table_cells_coverage() {
     let body = table_rows(&[
         &cell(
             r#"<w:gridSpan w:val="2"/>"#,
@@ -409,7 +409,7 @@ async fn should_place_issue_3505_scripts_in_merged_table_cells() {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn should_keep_issue_3505_scripts_after_multibyte_text_and_at_trimmed_cell_edges() {
+async fn should_keep_issue_3505_scripts_after_multibyte_text_and_at_trimmed_cell_edges_coverage() {
     let runs = format!(
         "{}{}{}{}{}",
         xml_run(" ", "superscript"),
@@ -421,4 +421,17 @@ async fn should_keep_issue_3505_scripts_after_multibyte_text_and_at_trimmed_cell
     let (cells, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Markdown).await;
     assert_eq!(cells[1], ["9é€102"]);
     assert_eq!(rows[2], "| <sup>9</sup>é€10<sub>2</sub> |");
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_escape_issue_3505_literal_djot_markers_beside_cell_scripts() {
+    let runs = format!(
+        "{}{}{}",
+        xml_run("~5 mg H", "baseline"),
+        xml_run("2", "subscript"),
+        xml_run("O ^ \\ `a~b`", "baseline")
+    );
+    let (_, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Djot).await;
+    assert_eq!(rows[2], "| \\~5 mg H~2~O \\^ \\\\ `a~b` |");
 }

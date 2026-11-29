@@ -580,8 +580,10 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
 }
 
 /// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
-/// keeps the rest of its text as it is, as a cell without scripts does. At one offset a closing
-/// marker comes before an opening one; a wider span opens first and closes last. ~keep
+/// with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
+/// its code spans, where a script is not written either; a cell without scripts keeps its text as
+/// it is. At one offset a closing marker comes before an opening one; a wider span opens first
+/// and closes last. ~keep
 fn cells_with_djot_scripts(
     cells: &[Vec<String>],
     scripts: &ahash::AHashMap<(usize, usize), Vec<crate::types::document_structure::TextAnnotation>>,
@@ -591,29 +593,80 @@ fn cells_with_djot_scripts(
         let Some(cell) = marked.get_mut(row).and_then(|cells| cells.get_mut(col)) else {
             continue;
         };
-        let mut markers: Vec<(u32, bool, u32, char)> = Vec::with_capacity(annotations.len() * 2);
+        let code = code_span_ranges(cell);
+        let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
+        let mut markers: Vec<(usize, bool, u32, char)> = Vec::with_capacity(annotations.len() * 2);
         for annotation in annotations {
             let marker = match annotation.kind {
                 AnnotationKind::Superscript => '^',
                 AnnotationKind::Subscript => '~',
                 _ => continue,
             };
-            markers.push((annotation.end, false, u32::MAX - annotation.start, marker));
-            markers.push((annotation.start, true, u32::MAX - annotation.end, marker));
+            let (start, end) = (annotation.start as usize, annotation.end as usize);
+            if code.iter().any(|range| range.start < end && start < range.end) {
+                continue;
+            }
+            markers.push((end, false, u32::MAX - annotation.start, marker));
+            markers.push((start, true, u32::MAX - annotation.end, marker));
+        }
+        if markers.is_empty() {
+            continue;
         }
         markers.sort_unstable();
-        let mut text = String::with_capacity(cell.len() + markers.len());
-        let mut cursor = 0;
-        for (offset, _, _, marker) in markers {
-            let offset = offset as usize;
-            text.push_str(&cell[cursor..offset]);
-            text.push(marker);
-            cursor = offset;
+        let mut text = String::with_capacity(cell.len() + markers.len() * 2);
+        let mut pending = markers.iter().peekable();
+        for (offset, ch) in cell.char_indices() {
+            while let Some(&(_, _, _, marker)) = pending.next_if(|marker| marker.0 == offset) {
+                text.push(marker);
+            }
+            if matches!(ch, '^' | '~' | '\\') && !in_code(offset) {
+                text.push('\\');
+            }
+            text.push(ch);
         }
-        text.push_str(&cell[cursor..]);
+        for &(_, _, _, marker) in pending {
+            text.push(marker);
+        }
         *cell = text;
     }
     marked
+}
+
+/// The byte ranges of the backtick code spans in `text`, delimiters included.
+fn code_span_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = text.as_bytes();
+    let run = |from: usize| bytes[from..].iter().take_while(|byte| **byte == b'`').count();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let width = run(index);
+        let mut close = index + width;
+        let mut matched = None;
+        while close < bytes.len() {
+            if bytes[close] == b'`' {
+                let other = run(close);
+                if other == width {
+                    matched = Some(close + other);
+                    break;
+                }
+                close += other;
+            } else {
+                close += 1;
+            }
+        }
+        match matched {
+            Some(end) => {
+                ranges.push(index..end);
+                index = end;
+            }
+            None => index += width,
+        }
+    }
+    ranges
 }
 
 fn render_djot_annotated(text: &str, annotations: &[crate::types::document_structure::TextAnnotation]) -> String {

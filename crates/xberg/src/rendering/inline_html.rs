@@ -116,7 +116,8 @@ pub(crate) fn standard_inline_html_ranges(text: &str) -> Option<Vec<std::ops::Ra
 
 /// `text` without its balanced bare `<sup>`/`<sub>` pairs, each pair a script annotation over the
 /// text it held. Only tags that parse as inline HTML count, so an escaped `\<sub\>` or one in a
-/// code span stays text. `None` when a tag's source position cannot be proved.
+/// code span stays text; so does an empty pair and a pair in an image's alt text. `None` when a
+/// tag's source position cannot be proved.
 #[cfg(feature = "html")]
 pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types::TextAnnotation>)> {
     if !text.contains("<sup>") && !text.contains("<sub>") {
@@ -129,6 +130,9 @@ pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types:
     lines.extend(text.match_indices('\n').map(|(index, _)| index + 1));
     let mut scripts = Vec::new();
     for parent in root.descendants() {
+        if matches!(parent.data.borrow().value, NodeValue::Image(_)) {
+            continue;
+        }
         let Some(pairs) = pairs(parent) else {
             continue;
         };
@@ -138,7 +142,9 @@ pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types:
             }
             let open = original_tag_range(opening, text, &lines)?;
             let close = original_tag_range(closing, text, &lines)?;
-            scripts.push((open, close, kind));
+            if open.end < close.start {
+                scripts.push((open, close, kind));
+            }
         }
     }
     let mut tags: Vec<_> = scripts
@@ -152,12 +158,12 @@ pub(crate) fn split_script_tags(text: &str) -> Option<(String, Vec<crate::types:
     };
     let mut annotations: Vec<_> = scripts
         .iter()
-        .filter_map(|(open, close, kind)| {
+        .map(|(open, close, kind)| {
             let (start, end) = (kept(open.end), kept(close.start));
-            (start < end).then(|| match kind {
+            match kind {
                 Kind::Superscript => crate::types::builder::superscript(start, end),
                 _ => crate::types::builder::subscript(start, end),
-            })
+            }
         })
         .collect();
     annotations.sort_by_key(|annotation| annotation.start);

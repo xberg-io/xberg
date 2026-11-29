@@ -2076,3 +2076,30 @@ fn should_drop_script_image_sources_in_djot() {
     assert!(!out.contains("javascript"), "got: {out}");
     assert!(out.contains("![pic]()"), "got: {out}");
 }
+
+#[test]
+fn should_write_recorded_pdf_table_cell_scripts_as_djot_markers_gh3505() {
+    use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+    let cells = vec![vec!["Value".to_string()], vec!["x2 and H2O".to_string()]];
+    let element = builder.push_table_from_cells(&cells, Some(1), None);
+    let scripts = vec![
+        CellScriptAnnotation {
+            row: 1,
+            col: 0,
+            annotation: crate::types::builder::superscript(1, 2),
+        },
+        CellScriptAnnotation {
+            row: 1,
+            col: 0,
+            annotation: crate::types::builder::subscript(8, 9),
+        },
+    ];
+    builder.merge_attribute(
+        element,
+        TABLE_CELL_SCRIPTS_ATTRIBUTE,
+        serde_json::to_string(&scripts).unwrap(),
+    );
+    let djot = render_djot(&builder.build());
+    assert!(djot.contains("| x^2^ and H~2~O |"), "{djot}");
+}

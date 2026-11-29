@@ -370,7 +370,7 @@ async fn should_redact_verified_djot_from_a_local_html_file() {
 
 #[tokio::test]
 #[serial_test::serial]
-async fn should_fail_closed_on_html_table_scripts_in_redacted_djot_gh3505() {
+async fn should_fail_closed_on_html_table_scripts_in_redacted_djot_gh3505_coverage() {
     let source = b"<table><tr><th>Who</th></tr><tr><td>Jane Doe, H<sub>2</sub>O and 10<sup>9</sup></td></tr></table>";
     let baseline = convert(source, "text/html", OutputFormat::Djot, false, false).await;
     assert!(
