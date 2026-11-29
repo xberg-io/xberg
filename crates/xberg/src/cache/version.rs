@@ -112,7 +112,8 @@
 /// Invalidate OCR results from rasters missing overprinted Separation text (#2817). ~keep
 /// Invalidate final PDFs cached before receipt-dependent Indexed OCR recovery bypassed the OCR cache (#2502). ~keep
 /// Invalidate OCR results from rasters missing overprinted process DeviceN text (#3522). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 26;
+/// Invalidate OCR results from rasters missing overprinted spot, registration and pattern ink (#3530). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 27;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

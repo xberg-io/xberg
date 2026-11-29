@@ -196,7 +196,7 @@ impl PageRenderer {
     ) -> SidecarPaintModulatorSnapshots {
         SidecarPaintModulatorSnapshots {
             cmyk_compose: self.cmyk_compose_snapshot(dest, ctx.gs, ctx.doc, fill),
-            overprint: self.overprint_snapshot(dest, ctx.gs, fill),
+            overprint: self.overprint_snapshot(dest, ctx.gs, ctx.doc, fill),
             cmyk_sidecar: self.cmyk_sidecar_snapshot(dest, ctx.gs, fill),
             rgb_sidecar: self.cmyk_sidecar_snapshot_for_rgb_paint(dest, ctx.gs, fill),
             smask: None,
