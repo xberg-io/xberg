@@ -1,0 +1,153 @@
+#![cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+
+//! #3587: with the default OCR language (`eng`) the script retry read no Japanese on Meiji
+//! vertical pages, leaving the first read's Latin noise. The sparse gate now tolerates the merged
+//! glyph boxes of a dense column field, a page without confident lines is admitted on its confident
+//! characters, and a stray first-read fragment inside the columns no longer refuses the read.
+//!
+//! Character error rate = Levenshtein(whitespace removed) / ground-truth characters.
+
+mod helpers;
+
+use helpers::{extract_bytes_document_blocking, get_test_file_path, skip_if_missing};
+use xberg::TesseractConfig;
+use xberg::core::config::{ExtractionConfig, OcrConfig};
+
+/// The issue's nine pages plus the pages the retry already read, and the seven #3586 control pages
+/// that `max_content_size` used to refuse. Each bound sits about 0.1 above the rate measured with
+/// the fix (Tesseract 5.5.5, Homebrew tesseract-lang models, macOS arm64); measured inside the
+/// parentheses. Before the fix, 01, 05, 08, 10 and 17 read at 1.0-2.6 with no Japanese at all.
+const PAGES: [(u32, f64, &str); 20] = [
+    (1, 0.84, "0.735"),
+    (2, 0.64, "0.536"),
+    (3, 0.86, "0.758"),
+    (4, 0.33, "0.224"),
+    (5, 0.99, "0.893"),
+    (6, 0.87, "0.767"),
+    (7, 1.03, "0.931"),
+    (8, 1.02, "0.917"),
+    (9, 0.81, "0.711"),
+    (10, 1.33, "1.233"),
+    (11, 0.90, "0.797"),
+    (12, 0.88, "0.782"),
+    (13, 0.65, "0.549"),
+    (14, 0.76, "0.660"),
+    (15, 0.76, "0.657"),
+    (16, 0.66, "0.559"),
+    (17, 0.92, "0.821"),
+    (18, 0.43, "0.331"),
+    (19, 0.64, "0.542"),
+    (20, 0.48, "0.379"),
+];
+
+/// The pages the issue names as producing no Japanese with the default language.
+const ISSUE_PAGES: [u32; 9] = [1, 5, 7, 8, 10, 11, 13, 14, 17];
+
+/// Pages where the default read must stay close to the explicit `jpn_vert` read, each with how much
+/// worse than it the default may read. On 13 the default is better (0.549 against 0.604); on 17 it
+/// is 0.12 worse (0.821 against 0.701) because the retry reads the first read's thresholded image.
+/// Each bound sits 0.10 above the measured difference, so a read that stops retrying at all (CER
+/// around 1.0-2.6) fails.
+const EXPLICIT_PAGES: [(u32, f64); 2] = [(13, 0.05), (17, 0.22)];
+
+fn installed_vertical_japanese() -> Option<std::path::PathBuf> {
+    std::env::var_os("TESSDATA_PREFIX")
+        .map(std::path::PathBuf::from)
+        .into_iter()
+        .chain(
+            [
+                "/opt/homebrew/share/tessdata",
+                "/usr/local/share/tessdata",
+                "/usr/share/tesseract-ocr/5/tessdata",
+                "/usr/share/tessdata",
+            ]
+            .map(Into::into),
+        )
+        .find(|dir| dir.join("jpn_vert.traineddata").is_file())
+}
+
+fn stripped(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn is_japanese(c: char) -> bool {
+    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}')
+        || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+        || ('\u{3400}'..='\u{4DBF}').contains(&c)
+}
+
+fn character_error_rate(read: &str, expected: &str) -> f64 {
+    strsim::levenshtein(read, expected) as f64 / expected.chars().count() as f64
+}
+
+#[test]
+#[allow(clippy::print_stderr)]
+fn meiji_vertical_pages_read_japanese_with_the_default_language() {
+    let Some(tessdata) = installed_vertical_japanese() else {
+        eprintln!("skipped: jpn_vert.traineddata is not installed");
+        return;
+    };
+    let default = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let explicit = ExtractionConfig {
+        use_cache: false,
+        ocr: Some(OcrConfig {
+            language: vec!["jpn_vert".to_string()],
+            tessdata_path: Some(tessdata),
+            // The vertical columns otherwise come back as a reconstructed table grid. ~keep
+            tesseract_config: Some(TesseractConfig {
+                psm: Some(5),
+                enable_table_detection: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut read_pages = 0;
+    for (page, bound, measured) in PAGES {
+        let image = format!("images/ndl_meiji_vertical_{page:02}.jpg");
+        let truth = format!("ground_truth/jpg/ndl_meiji_vertical_{page:02}.txt");
+        if skip_if_missing(&image) || skip_if_missing(&truth) {
+            continue;
+        }
+        let bytes = std::fs::read(get_test_file_path(&image)).unwrap();
+        let expected = stripped(&std::fs::read_to_string(get_test_file_path(&truth)).unwrap());
+        let read = stripped(
+            &extract_bytes_document_blocking(&bytes, "image/jpeg", &default)
+                .unwrap_or_else(|error| panic!("{image}: {error}"))
+                .content,
+        );
+        let rate = character_error_rate(&read, &expected);
+        eprintln!("{image}: CER {rate:.3} (measured {measured}, bound {bound})");
+        assert!(rate <= bound, "{image}: CER {rate:.3} above {bound}");
+        if ISSUE_PAGES.contains(&page) {
+            assert!(
+                read.chars().any(is_japanese),
+                "{image}: the default read must contain Japanese, got {:?}",
+                read.chars().take(60).collect::<String>()
+            );
+        }
+        if let Some((_, margin)) = EXPLICIT_PAGES.iter().find(|(explicit_page, _)| *explicit_page == page) {
+            let explicit_read = stripped(
+                &extract_bytes_document_blocking(&bytes, "image/jpeg", &explicit)
+                    .unwrap_or_else(|error| panic!("{image}: {error}"))
+                    .content,
+            );
+            let explicit_rate = character_error_rate(&explicit_read, &expected);
+            let above = rate - explicit_rate;
+            eprintln!("{image}: explicit jpn_vert CER {explicit_rate:.3}, default {above:+.3} above it");
+            assert!(
+                above <= *margin,
+                "{image}: default CER {rate:.3} is {above:.3} above explicit jpn_vert {explicit_rate:.3}, \
+                 bound {margin:.2} (measured 0.549/0.604 on 13, 0.821/0.701 on 17)"
+            );
+        }
+        read_pages += 1;
+    }
+    if read_pages < PAGES.len() {
+        eprintln!("skipped: read {read_pages} of {} pages", PAGES.len());
+    }
+}
