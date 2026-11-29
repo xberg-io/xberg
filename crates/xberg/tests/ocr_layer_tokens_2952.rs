@@ -81,6 +81,20 @@ fn token_counts(text: &str) -> BTreeMap<String, usize> {
     counts
 }
 
+/// The position of `token` in `tokens`, accepting the platform OCR variants the recovery check
+/// accepts: an alternate spelling (`BOX92Q` for `B0X92Q`) or a token split into two words
+/// (`J 8H4G2` for `J8H4G2`).
+fn token_position(tokens: &[&str], token: &str) -> Option<usize> {
+    if let Some(index) = tokens.iter().position(|candidate| *candidate == token) {
+        return Some(index);
+    }
+    let (_, alternate) = OCR_VARIANTS.iter().find(|(source, _)| *source == token)?;
+    match alternate.split_once(' ') {
+        Some((first, second)) => tokens.windows(2).position(|pair| pair[0] == first && pair[1] == second),
+        None => tokens.iter().position(|candidate| *candidate == *alternate),
+    }
+}
+
 // Platform OCR can leave these substitutions or split a token across words. ~keep
 const OCR_VARIANTS: [(&str, &str); 2] = [("B0X92Q", "BOX92Q"), ("J8H4G2", "J 8H4G2")];
 
@@ -121,11 +135,20 @@ async fn the_structured_markdown_page_keeps_the_same_layer_tokens_in_reading_ord
         .split(|c: char| c.is_whitespace() || c == '|')
         .filter(|t| !t.is_empty())
         .collect();
-    let at = |token: &str| tokens.iter().position(|candidate| *candidate == token).unwrap();
+    // The layer keeps every token (#2952); what this pins is that the chart block stays after the
+    // identifier table and the footer after the chart. The chart's own order is the OCR boxes'
+    // geometry: Tesseract 5.5.4 returned its values right to left (100, 80, 60), 5.5.5 returns them
+    // top to bottom (120, 80, 150, 60, 100), and both keep every label and value.
+    let at = |token: &str| token_position(&tokens, token).unwrap();
+    let last_identifier = IDENTIFIERS.iter().map(|token| at(token)).max().unwrap();
+    let chart: Vec<&str> = LABELS.iter().chain(&VALUES).copied().collect();
+    let first_chart = chart.iter().map(|token| at(token)).min().unwrap();
+    let last_chart = chart.iter().map(|token| at(token)).max().unwrap();
     assert!(
-        at("100") < at("80") && at("80") < at("60") && at("60") < at("7"),
-        "{text}"
+        last_identifier < first_chart,
+        "the chart stays after the identifier table:\n{text}"
     );
+    assert!(last_chart < at("7"), "the footer stays after the chart:\n{text}");
 }
 
 // The implicit fallback routes mixed OCR through the per-page stage that consumes the decision layer. ~keep
