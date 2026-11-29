@@ -512,12 +512,17 @@ fn hash_unserved_selection(
     identified
 }
 
-/// `directory` as the engine canonicalizes it once it exists: its nearest existing ancestor
-/// resolved, with the rest of the path appended.
+/// `directory` as the engine canonicalizes it once it exists: made absolute, its nearest
+/// existing ancestor resolved, with the rest of the path appended.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn canonical_once_created(directory: &std::path::Path) -> std::path::PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(directory) {
         return canonical;
+    }
+    if directory.is_relative()
+        && let Ok(absolute) = std::path::absolute(directory)
+    {
+        return canonical_once_created(&absolute);
     }
     match (directory.parent(), directory.file_name()) {
         (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => canonical_once_created(parent).join(name),
@@ -1735,6 +1740,17 @@ mod tests {
             first,
             context(),
             "text read from the pack used as given must not be served once it changes"
+        );
+    }
+
+    #[test]
+    fn a_relative_directory_that_does_not_exist_resolves_to_the_path_the_engine_will_see() {
+        let relative = std::path::Path::new("absent-tessdata-for-a-test/models");
+        assert_eq!(
+            canonical_once_created(relative),
+            std::fs::canonicalize(std::env::current_dir().unwrap())
+                .unwrap()
+                .join(relative)
         );
     }
 
