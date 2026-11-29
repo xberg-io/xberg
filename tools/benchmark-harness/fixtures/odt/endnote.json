@@ -10,7 +10,7 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/odt/endnote.md",
-		"source": "pandoc",
+		"source": "odfpy",
 		"text_file": "../../../../test_documents/ground_truth/odt/endnote.txt"
 	}
 }

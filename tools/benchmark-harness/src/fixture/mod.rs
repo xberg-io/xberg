@@ -220,6 +220,8 @@ impl Fixture {
                 | "nbformat"
                 | "xml_parse"
                 | "beautifulsoup"
+                | "html_parser"
+                | "epub_spine"
                 | "xlrd"
                 | "antiword"
                 | "libreoffice"
@@ -236,6 +238,18 @@ impl Fixture {
                 | "fintabnet"
                 | "federal_register"
                 | "apple_preview"
+                | "csv_module"
+                | "nbformat_json"
+                | "markdown_it"
+                | "rtf_tokenizer"
+                | "docutils"
+                | "opml_xml"
+                | "docbook_xml"
+                | "jats_xml"
+                | "fb2_xml"
+                | "org_parser"
+                | "pylatexenc"
+                | "olefile_piece_table"
         ) {
             return Err(Error::InvalidFixture {
                 path: fixture_path.to_path_buf(),
