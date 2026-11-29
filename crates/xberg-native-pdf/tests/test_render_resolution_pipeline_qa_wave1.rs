@@ -845,18 +845,12 @@ fn qa_scn_too_few_components_no_panic() {
     );
 }
 
-/// Probe 25 — Wall-clock smoke check: 1000 fills, all through the
-/// pipeline.
-///
-/// The pipeline allocates a single-pixel `PathBuilder`, builds a
-/// `LogicalColor`, instantiates a `ResolutionPipeline`, and runs the
-/// colour stage on every paint. This test does NOT assert a tight
-/// bound — wall-clock varies by system, and the design intentionally
-/// favours correctness (capability gain) over hot-path latency. It
-/// exists to surface a 100×-scale regression that would be visible to
-/// operators.
+/// Probe 25 — 1000 fills, all through the pipeline, paint the 50×20
+/// block they tile and nothing beside it. The per-fill pipeline cost is
+/// bounded by a resolution counter in the unit test
+/// `rendering::pipeline_work_tests::device_rgb_fills_resolve_once_per_fill_without_a_clone`.
 #[test]
-fn qa_perf_thousand_fills_within_bound() {
+fn qa_thousand_fills_paint_their_block() {
     let mut content = String::with_capacity(20_000);
     content.push_str("1 0 0 rg\n");
     for i in 0..1000 {
@@ -867,20 +861,19 @@ fn qa_perf_thousand_fills_within_bound() {
     let bytes = build_pdf(&content, "");
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
 
-    let _ = render_with_pipeline(&doc, true);
+    let on = render_with_pipeline(&doc, true);
 
-    let t = std::time::Instant::now();
-    let _ = render_with_pipeline(&doc, true);
-    let d = t.elapsed();
-
-    println!("perf-1000-fills: {:?}", d);
-
-    // 1000 trivial 1x1 fills must finish well under a second on any
-    // modern system. A 5s ceiling catches catastrophic regression
-    // without flaking on slow CI. ~keep
+    for (x, y) in [(0u32, 99u32), (25, 90), (49, 80)] {
+        let (r, g, b, _) = pixel_at(&on, x, y);
+        assert!(
+            r > 225 && g < 30 && b < 30,
+            "({x}, {y}) inside the fills must be red; got ({r}, {g}, {b})"
+        );
+    }
+    let (r, g, b, _) = pixel_at(&on, 75, 90);
     assert!(
-        d < std::time::Duration::from_secs(5),
-        "1000 fills must finish under 5s; took {d:?}"
+        r > 225 && g > 225 && b > 225,
+        "(75, 90) beside the fills must stay white; got ({r}, {g}, {b})"
     );
 }
 

@@ -119,60 +119,43 @@ fn test_docling_content_quality() {
 }
 
 /// Regression test for issue #752: structured output was ~1000x slower than text
-/// on Ghostscript-produced PDFs with many inline images (~1,924 per page).
-///
-/// Root cause: `populate_images_from_native` used `Vec::contains` (O(N)) inside
-/// the per-page object loop — O(N²) total. Fixed by converting to `AHashSet` for
-/// O(1) lookup before the loop.
+/// on Ghostscript-produced PDFs with many inline images (~1,924 per page), because
+/// `populate_images_from_pdfium` looked each image up with `Vec::contains` inside the
+/// per-page object loop. That function went with the pdfium backend. The native path
+/// groups image positions by page in one map (`assemble_internal_document`) and has no
+/// per-image search over the collected images, so there is no work to count here; this
+/// test pins that every inline image still reaches the Markdown.
 ///
 /// This test skips when the repro file is absent (it is not committed to the
 /// repository due to size). To reproduce locally, generate a Ghostscript vector
 /// decomposition PDF and place it at:
 ///   test_documents/pdf/ghostscript_inline_images_repro.pdf
-///
-/// The budget below guards against the O(N²) blowup coming back — which cost
-/// *minutes* — and is not a throughput target.
-///
-/// It was originally 10s, which no machine has ever met in a debug build: measured
-/// 2026-08-09 at 27.0s locally (isolated, `cargo test` debug profile) against 13.2s
-/// on macos-latest and 14.5s on ubuntu-24.04-arm. That bound went unnoticed because
-/// the skip branch above was always taken — `test_documents` is bucket-fetched, and
-/// CI only began materialising this fixture once the corpus fetcher landed. The
-/// first CI run that actually had the file was the first one to measure anything.
-/// So this is a budget that was never exercised, not a performance regression.
-/// Upper bound for the Ghostscript inline-image repro. See the note on
-/// [`test_ghostscript_inline_images_completes_in_reasonable_time`] — this guards against a
-/// complexity regression, so it sits well above the slowest healthy CI measurement.
-const MAX_GHOSTSCRIPT_INLINE_IMAGE_EXTRACTION: std::time::Duration = std::time::Duration::from_secs(45);
-
 #[test]
-fn test_ghostscript_inline_images_completes_in_reasonable_time() {
-    let path = test_documents_dir().join("pdf/ghostscript_inline_images_repro.pdf");
-    if !path.exists() {
+fn test_ghostscript_inline_images_reach_the_markdown() {
+    if !test_documents_dir()
+        .join("pdf/ghostscript_inline_images_repro.pdf")
+        .exists()
+    {
         eprintln!("SKIP: test_documents/pdf/ghostscript_inline_images_repro.pdf not present");
         return;
     }
 
-    let config = xberg::core::config::ExtractionConfig {
-        output_format: xberg::core::config::OutputFormat::Markdown,
-        ..Default::default()
-    };
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let result = extract_markdown("pdf/ghostscript_inline_images_repro.pdf");
 
-    let start = std::time::Instant::now();
-    let result = rt
-        .block_on(extract_uri_document(&path, None, &config))
-        .expect("extraction must succeed for Ghostscript inline-image PDF");
-    let elapsed = start.elapsed();
-
+    let images = result.images.as_ref().expect("images field must be Some");
+    assert!(!images.is_empty(), "the inline images must be extracted");
     assert!(
-        elapsed < MAX_GHOSTSCRIPT_INLINE_IMAGE_EXTRACTION,
-        "Ghostscript inline-image PDF took {elapsed:?}, over the \
-         {MAX_GHOSTSCRIPT_INLINE_IMAGE_EXTRACTION:?} blowup guard -- suspect the O(N²) inline-image \
-         scan of issue #752 has returned"
+        images.iter().all(|image| !image.data.is_empty()),
+        "every extracted inline image carries its data"
     );
-
-    let _ = result;
+    assert!(
+        !result.content.contains("![]()"),
+        "the Markdown must not hold an empty image reference"
+    );
+    assert!(
+        result.content.contains("![](image_"),
+        "the Markdown must reference the extracted images"
+    );
 }
 
 /// Helper: extract with a specific output format and images explicitly disabled

@@ -1508,6 +1508,12 @@ pub(crate) struct PageLayers<'a> {
     pub(crate) lines: &'a ahash::AHashMap<u32, String>,
     pub(crate) boxes: &'a ahash::AHashMap<u32, PageLineBoxes>,
 }
+// OCR lines this thread's `OcrRowIndex::band` windows held, so a test can bound the matching work without
+// timing it. ~keep
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+thread_local! {
+    pub(crate) static OCR_BAND_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 /// The OCR lines of a page ordered by the vertical centre of their box: the row index that bounds
 /// the matching work to one band per layer line. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1532,7 +1538,10 @@ impl OcrRowIndex {
         let height = bbox.bottom - bbox.top;
         let from = self.rows.partition_point(|(centre, _)| *centre < bbox.top - height);
         let to = self.rows.partition_point(|(centre, _)| *centre <= bbox.bottom + height);
-        self.rows[from..to.max(from)].iter().map(|(_, at)| *at)
+        let window = &self.rows[from..to.max(from)];
+        #[cfg(test)]
+        OCR_BAND_LINES.set(OCR_BAND_LINES.get() + window.len());
+        window.iter().map(|(_, at)| *at)
     }
 }
 /// Geometry establishes the row; ordered literal tokens establish complete native coverage. ~keep

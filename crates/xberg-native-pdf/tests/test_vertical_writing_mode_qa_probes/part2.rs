@@ -459,11 +459,10 @@ end";
 // Probe 37 — Performance regression: horizontal-only path
 // --------------------------------------------------------------------------- ~keep
 
-/// Smoke benchmark: extract 1000-glyph horizontal page and assert wall
-/// clock under a generous bound. Not a strict perf test but pins that the
-/// hot path hasn't gained an obviously expensive op.
+/// A 200-glyph horizontal show extracts every glyph. Extraction speed is
+/// the benchmarks' concern, not this probe's.
 #[test]
-fn probe37_horizontal_extraction_bulk_within_bound() {
+fn probe37_horizontal_extraction_bulk_emits_every_glyph() {
     let mut content = Vec::new();
     content.extend_from_slice(b"BT /F1 12 Tf 100 700 Td <");
     for _ in 0..200 {
@@ -472,17 +471,10 @@ fn probe37_horizontal_extraction_bulk_within_bound() {
     content.extend_from_slice(b"> Tj ET");
     let pdf = build_pdf("Identity-H", &content, 1000, (880, -1000), None, None);
     let doc = PdfDocument::from_bytes(pdf).expect("parse");
-    let start = std::time::Instant::now();
-    let _spans = doc.extract_spans(0).expect("extract_spans");
-    let elapsed = start.elapsed();
-    // A 200-glyph horizontal page should extract well under 200ms on any
-    // reasonable machine. This is generous; the goal is to catch ~100x
-    // regressions, not micro-regressions. ~keep
-    assert!(
-        elapsed.as_millis() < 1000,
-        "horizontal extraction took {}ms — significant regression?",
-        elapsed.as_millis()
-    );
+    let spans = doc.extract_spans(0).expect("extract_spans");
+    let glyphs: usize = spans.iter().map(|s| s.text.matches('A').count()).sum();
+    let texts: Vec<&str> = spans.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(glyphs, 200, "every <0001> glyph must map to an 'A'; got {texts:?}");
 }
 
 // ---------------------------------------------------------------------------
