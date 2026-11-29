@@ -2525,6 +2525,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn header_footer_and_comment_underline_and_strikethrough_render_as_the_body_writes_them_gh3541() {
+        use crate::core::config::ContentFilterConfig;
+        const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let runs = concat!(
+            r#"<w:r><w:t xml:space="preserve">a </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>u</w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:strike/></w:rPr><w:t>s</w:t></w:r>"#,
+        );
+        let header = format!(
+            r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Head</w:t></w:r></w:p><w:p>{runs}</w:p><w:tbl><w:tr><w:tc><w:p>{runs}</w:p></w:tc></w:tr></w:tbl></w:hdr>"#
+        );
+        let footer = format!(r#"<w:ftr xmlns:w="{W}"><w:p>{runs}</w:p></w:ftr>"#);
+        let comments = format!(
+            r#"<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="A"><w:p>{runs}</w:p></w:comment></w:comments>"#
+        );
+        let body = format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body></w:document>"#
+        );
+        let data = build_hf_docx(
+            &body,
+            DEFAULT_HF_SECT,
+            &[
+                ("word/header1.xml", header.as_str()),
+                ("word/footer1.xml", footer.as_str()),
+                ("word/comments.xml", comments.as_str()),
+            ],
+        );
+        for escape_markdown in [false, true] {
+            let config = ExtractionConfig {
+                escape_markdown,
+                content_filter: Some(ContentFilterConfig {
+                    include_headers: true,
+                    include_footers: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut internal = DocxExtractor::new()
+                .extract_content(&data, DOCX_MIME, &config)
+                .await
+                .unwrap();
+            internal.escape_markdown = escape_markdown;
+            let content = crate::rendering::render_markdown(&internal);
+            let styles = "a <u>u</u> ~~s~~";
+            let lines: Vec<_> = content.lines().filter(|line| line.contains("<u>")).collect();
+            assert_eq!(
+                lines,
+                [
+                    format!("Head {styles}"),
+                    format!("| {styles} |"),
+                    styles.to_string(),
+                    format!("    {styles}"),
+                ],
+                "escape {escape_markdown}: {content}"
+            );
+            assert!(!content.contains(r"\<u\>"), "escape {escape_markdown}: {content}");
+            assert!(!content.contains(r"\~\~"), "escape {escape_markdown}: {content}");
+        }
+    }
+
+    #[tokio::test]
     async fn identical_header_and_footer_variants_are_emitted_once_after_the_body() {
         use crate::core::config::{ContentFilterConfig, OutputFormat};
         let parts = [
