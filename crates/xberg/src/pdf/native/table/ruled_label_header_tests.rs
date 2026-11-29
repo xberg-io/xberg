@@ -112,3 +112,81 @@ fn a_ruled_heading_over_one_column_is_not_a_header_row() {
 
     assert!(regions_holding(&regions, "Common").is_empty());
 }
+
+/// A record table: three record identifiers at the left margin, each followed by continuation
+/// lines whose key cell is blank, and a measure-name column that wraps on every line.
+fn record_body() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for row in 0..16u32 {
+        let top = BODY_TOP + row * BODY_PITCH;
+        let key = if row % 6 == 0 {
+            word(&format!("0125{row}–01–C–LTSS"), 18, top, 70)
+        } else {
+            word("(MLTSS–2) and", 25, top, 54)
+        };
+        words.push(key);
+        words.push(word("Long-Term Serv-", 200, top, 64));
+    }
+    words
+}
+
+/// A three-line label block, every row of which sets two labels (`CMIT ID | Measure steward`,
+/// `Type of data | source`, `Technical specifications | 33`).
+fn multi_row_label_block() -> Vec<HocrWord> {
+    [
+        ("CMIT ID", "Measure steward"),
+        ("Type of data", "source"),
+        ("Technical specifications", "33"),
+    ]
+    .into_iter()
+    .enumerate()
+    .flat_map(|(row, (left, right))| {
+        let top = HEADER_TOP - 20 + row as u32 * 8;
+        [word(left, 18, top, 60), word(right, 200, top, 60)]
+    })
+    .collect()
+}
+
+fn rule_under_label_block() -> Vec<HeaderRule> {
+    vec![HeaderRule {
+        y: 98.0,
+        left: 18.0,
+        right: 290.0,
+    }]
+}
+
+#[test]
+fn a_multi_row_label_block_joins_the_record_table_it_heads() {
+    let mut words = record_body();
+    words.extend(multi_row_label_block());
+
+    let regions = cluster_words_into_vertical_regions_with_rules(&words, &rule_under_label_block());
+
+    for label in ["CMIT ID", "Measure steward", "source"] {
+        let owners = regions_holding(&regions, label);
+        assert!(!owners.is_empty(), "{label} must join the record table");
+        for owner in owners {
+            assert!(
+                regions[owner].iter().any(|word| word.text == "Long-Term Serv-"),
+                "{label} must join a region holding the record rows"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_multi_row_label_block_over_an_ordinary_table_stays_out() {
+    let mut words = holdings_body();
+    words.extend(multi_row_label_block());
+
+    let regions = cluster_words_into_vertical_regions_with_rules(&words, &rule_under_label_block());
+
+    for label in ["CMIT ID", "Measure steward", "source"] {
+        for owner in regions_holding(&regions, label) {
+            assert!(
+                !regions[owner].iter().any(|word| word.text.starts_with("Holding")),
+                "{label} must not join an ordinary table it does not head"
+            );
+        }
+    }
+}

@@ -3482,6 +3482,9 @@ const RULED_HEADER_MIN_WORDS: usize = 2;
 /// Fewest separate labels (words more than two heights apart) each table under a ruled header
 /// row must take; a heading over one column is not a header row.
 const RULED_HEADER_MIN_LABELS_PER_TABLE: usize = 2;
+/// Most rows a ruled label block may hold and still read as one header: a Federal Register table
+/// sets `CMIT ID | Measure steward | Measure name | ...` over three or four lines.
+const MAX_RULED_HEADER_ROWS: usize = 4;
 
 /// Join a lone row of column labels to the table regions it heads.
 ///
@@ -3492,7 +3495,10 @@ const RULED_HEADER_MIN_LABELS_PER_TABLE: usize = 2;
 /// the table. A single text row, separated from the region below only by a rule and a gap of at
 /// most [`RULED_HEADER_MAX_GAP_HEIGHTS`] heights, whose every word stands over words of that
 /// region and whose words form at least two separate labels, is its header. When two
-/// side-by-side regions sit under one label row, each takes the labels over its own columns. ~keep
+/// side-by-side regions sit under one label row, each takes the labels over its own columns. A
+/// block of at most [`MAX_RULED_HEADER_ROWS`] rows whose every row sets at least two labels is a
+/// header too, when it heads a record table: the Federal Register sets its measure table's seven
+/// column labels over three or four lines. ~keep
 fn attach_ruled_label_headers(
     regions: &mut Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>,
     rules: &[HeaderRule],
@@ -3517,6 +3523,51 @@ fn attach_ruled_label_headers(
     }
 }
 
+/// Whether a region is a record table: its rows are wrapped cell lines, so the few identifiers
+/// that open the records sit at its left margin, against many more rows.
+fn heads_record_table(region: &[crate::pdf::table_reconstruct::HocrWord], median_height: u32) -> bool {
+    let Some(left) = region.iter().map(|word| word.left).min() else {
+        return false;
+    };
+    let margin = left.saturating_add(median_height.saturating_mul(2));
+    let mut centres: Vec<u32> = region.iter().map(|word| word.top + word.height / 2).collect();
+    centres.sort_unstable();
+    let row_count = 1 + centres
+        .windows(2)
+        .filter(|pair| pair[1].abs_diff(pair[0]) > median_height)
+        .count();
+    let identifiers = region
+        .iter()
+        .filter(|word| {
+            word.left <= margin && word.text.trim_start().chars().take_while(char::is_ascii_digit).count() >= 3
+        })
+        .count();
+    identifiers > 0 && row_count >= 8 && identifiers.saturating_mul(4) <= row_count
+}
+
+/// Whether a header row's words are labels rather than data values: most of them carry letters.
+/// A two-word row may hold a lone superscript (`33`) beside its label (`source`).
+fn row_reads_as_label(row: &[&crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let alphabetic = row
+        .iter()
+        .filter(|word| word.text.chars().any(char::is_alphabetic))
+        .count();
+    alphabetic > 0 && (alphabetic.saturating_mul(3) >= row.len().saturating_mul(2) || row.len() <= 2)
+}
+
+/// Whether a header row sets at least two separate labels, as column headers do. A title or
+/// caption line is one run of words and does not.
+fn row_has_labels(row: &[&crate::pdf::table_reconstruct::HocrWord], median_height: u32) -> bool {
+    let mut spans: Vec<(u32, u32)> = row.iter().map(|word| (word.left, word.right())).collect();
+    spans.sort_unstable();
+    let gap_threshold = median_height.saturating_mul(2).max(1);
+    1 + spans
+        .windows(2)
+        .filter(|pair| pair[1].0.saturating_sub(pair[0].1) > gap_threshold)
+        .count()
+        >= 2
+}
+
 /// The region each word of `regions[index]` heads, when that region is a ruled label header row.
 fn ruled_label_header_targets(
     regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
@@ -3530,8 +3581,13 @@ fn ruled_label_header_targets(
         .iter()
         .filter(|word| word.text.chars().any(char::is_alphabetic))
         .count();
+    let header_rows = numeric_rows(header, row_tolerance);
     if header.len() < RULED_HEADER_MIN_WORDS
-        || numeric_rows(header, row_tolerance).len() != 1
+        || header_rows.len() > MAX_RULED_HEADER_ROWS
+        || (header_rows.len() > 1
+            && !header_rows
+                .iter()
+                .all(|row| row_reads_as_label(row) && row_has_labels(row, median_height)))
         || labels.saturating_mul(3) < header.len().saturating_mul(2)
     {
         return None;
@@ -3539,7 +3595,7 @@ fn ruled_label_header_targets(
     let header_bottom = header.iter().map(|word| word.top + word.height).max()?;
     let topmost_header_center = header.iter().map(|word| word.top + word.height / 2).min()?;
     let max_gap = median_height.saturating_mul(RULED_HEADER_MAX_GAP_HEIGHTS);
-    let candidates: Vec<(usize, u32)> = regions
+    let mut candidates: Vec<(usize, u32)> = regions
         .iter()
         .enumerate()
         .filter(|(candidate, _)| *candidate != index)
@@ -3548,20 +3604,53 @@ fn ruled_label_header_targets(
             (top >= header_bottom && top - header_bottom <= max_gap).then_some((candidate, top))
         })
         .collect();
+    // A multi-row label block is only a header when it heads a record table: its rows are wrapped
+    // cell lines, so the identifiers that open the records are few against the region's rows. A
+    // caption block over an ordinary table, or a schedule's years column, keeps its own reading.
+    if header_rows.len() > 1 {
+        candidates.retain(|(candidate, _)| heads_record_table(&regions[*candidate], median_height));
+    }
+    if candidates.is_empty() {
+        return None;
+    }
     let overlaps = |word: &crate::pdf::table_reconstruct::HocrWord, left: f32, right: f32| {
         (word.left as f32) < right && left < word.right() as f32
     };
+    // A row's last label can jut past the table's own text (`for 2028` over a `Yes.` column).
+    // Such a word heads the nearest region whose extent it sits within a few heights of.
+    let extent_tolerance = median_height.saturating_mul(3).max(1);
+    let distance = |candidate: usize, word: &crate::pdf::table_reconstruct::HocrWord| -> u32 {
+        let region = &regions[candidate];
+        let left = region.iter().map(|below| below.left).min().unwrap_or(0);
+        let right = region.iter().map(|below| below.right()).max().unwrap_or(0);
+        let centre = word.left + word.width / 2;
+        if centre < left {
+            left - centre
+        } else if centre > right {
+            centre - right
+        } else {
+            0
+        }
+    };
     let mut targets = Vec::with_capacity(header.len());
     for word in header {
-        let (target, _) = candidates
+        let found: Option<(usize, u32)> = candidates
             .iter()
             .filter(|(candidate, _)| {
                 regions[*candidate]
                     .iter()
                     .any(|below| overlaps(below, word.left as f32, word.right() as f32))
             })
-            .min_by_key(|(_, top)| *top)?;
-        targets.push(*target);
+            .min_by_key(|(_, top)| *top)
+            .map(|(candidate, top)| (*candidate, *top))
+            .or_else(|| {
+                let (candidate, top) = *candidates
+                    .iter()
+                    .min_by_key(|(candidate, _)| distance(*candidate, word))?;
+                (distance(candidate, word) <= extent_tolerance).then_some((candidate, top))
+            });
+        let (target, _) = found?;
+        targets.push(target);
     }
     let mut distinct = targets.clone();
     distinct.sort_unstable();
