@@ -3065,8 +3065,6 @@ const EDGE_SCRIPT_MAX_DROP_EM: f32 = 0.35;
 /// How far, in ems of the base, a script set at its base's right edge may start from that edge,
 /// before or after it.
 const EDGE_SCRIPT_MAX_EDGE_OFFSET_EM: f32 = 0.25;
-/// Most glyphs of a script set at its base's right edge: an index, an exponent, a reference mark.
-const EDGE_SCRIPT_MAX_GLYPHS: usize = 4;
 /// A script holds fewer letters than this: `i+1`, `m`, `nd`; a run of three is a word (`Mean`).
 const EDGE_SCRIPT_MIN_WORD_LETTERS: usize = 3;
 /// A base taller than this many times its font size is a stretched glyph (a bracket or an integral
@@ -3089,22 +3087,6 @@ pub(super) const SCRIPT_UNIT_MAX_RUNS: usize = 6;
 /// Most glyphs of one script set in several runs: `−0.15`, `(m+1)`. NIST SP 800-22 p. 67's exponent
 /// `r(Q+M−r)−MQ` is longer and is left as it is.
 const SCRIPT_UNIT_MAX_GLYPHS: usize = 8;
-
-/// Whether `text` is one short word with at most two letters, as an index, an exponent or a
-/// reference mark is.
-fn is_short_script_word(text: &str) -> bool {
-    let mut words = text.split_whitespace();
-    words.next().is_some_and(|word| {
-        word.chars().count() <= EDGE_SCRIPT_MAX_GLYPHS
-            && word.chars().filter(|c| c.is_alphabetic()).count() < EDGE_SCRIPT_MIN_WORD_LETTERS
-    }) && words.next().is_none()
-}
-
-/// Whether `text` can be a script by itself: a short word holding a letter or a digit. A lone
-/// comma or minus is punctuation of the line, not a script.
-fn is_compact_script_text(text: &str) -> bool {
-    is_short_script_word(text) && text.chars().any(char::is_alphanumeric)
-}
 
 /// Whether the joined text of the runs of one script reads as a script: one word of at most
 /// [`SCRIPT_UNIT_MAX_GLYPHS`] glyphs and fewer than three letters, holding a letter or digit, and
@@ -3180,13 +3162,20 @@ fn is_sized_and_shifted_script_of(base: &SegmentData, script: &SegmentData) -> b
 /// (`x_i^2` on NIST SP 800-22 p. 115, 0.46 em up) was set apart from its base. This rule asks the
 /// mark to start at the base's edge instead of anywhere inside it, which a run of the next line does
 /// not do.
+#[cfg(test)]
 pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> bool {
+    is_script_unit_text(&script.text) && is_edge_placed(base, script)
+}
+
+/// Whether `script` is placed as an edge script of `base`, whatever its text: sized and shifted as
+/// one, starting within a quarter em of the right edge of a base that carries scripts. The `−` that
+/// opens `s^{−2}` (NIST SP 811 p. 18) is placed so, and is a script with the digit after it.
+pub(crate) fn is_edge_placed(base: &SegmentData, script: &SegmentData) -> bool {
     let (_, base_end) = base.upright_advance_extent();
     let (script_start, _) = script.upright_advance_extent();
     base_end.is_finite()
         && script_start.is_finite()
         && is_script_base(base)
-        && is_compact_script_text(&script.text)
         && is_sized_and_shifted_script_of(base, script)
         && (script_start - base_end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
 }

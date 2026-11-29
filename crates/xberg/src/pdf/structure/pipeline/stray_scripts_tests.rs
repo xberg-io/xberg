@@ -746,3 +746,84 @@ fn a_glyph_sunk_below_its_line_carries_no_script() {
     let segments: Vec<&SegmentData> = page.iter().collect();
     assert_eq!(script_parents(&segments)[2], None);
 }
+
+/// NIST SP 800-22 p. 74 sets the paren of `P(U = 3)` at 13.55 pt in a 12 pt row. The row's dominant
+/// size is 12 pt, so the row break a stray exponent left under it still keeps the next body row
+/// ("when …") out of it.
+#[test]
+fn an_oversized_bracket_does_not_lift_a_rows_size_against_its_neighbour() {
+    let page = vec![
+        segment("P", 72.0, 7.0, 500.0, 12.0),
+        segment("(", 79.0, 4.5, 500.0, 13.55),
+        segment("U = 3) = x", 84.0, 60.0, 500.0, 12.0),
+        segment("2", 144.2, 3.5, 505.5, 7.0),
+        segment("when the test is done on the whole", 72.0, 180.0, 470.0, 12.0),
+    ];
+    let mut paragraphs = blocks_to_paragraphs(page.clone(), &[(12.0, None)], &[]);
+    assert!(
+        !join_stray_scripts(&mut paragraphs).is_empty(),
+        "the stray left a row break"
+    );
+    let paragraphs = paragraphs_of(page, 12.0);
+    let row = holding(&paragraphs, &["U = 3) = x", "2"]).expect("the exponent joins x");
+    assert!(
+        !texts(row).contains(&"when the test is done on the whole"),
+        "{:?}",
+        line_texts(&paragraphs)
+    );
+}
+
+/// arXiv 2403.00970 p. 3 at its measured geometry: integrals drawn as `Z` from a math extension
+/// font, hoisted 1.4 em above their rows. The first row's lower limit `0` ends up 0.58 em above the
+/// second row's integral, at its right edge; neither integral carries its limits as scripts.
+#[test]
+fn an_integral_hoisted_above_its_row_carries_no_script() {
+    let page = [
+        segment("−", 183.24, 6.10, 628.92, 9.96),
+        segment("Z", 191.04, 6.22, 642.84, 9.96),
+        segment("v", 201.24, 3.72, 639.96, 7.57),
+        segment("0", 197.52, 4.13, 619.56, 7.57),
+        segment("N", 207.00, 7.69, 628.92, 9.96),
+        segment("−", 183.12, 6.10, 599.88, 9.96),
+        segment("Z", 190.92, 6.22, 613.80, 9.96),
+        segment("v", 201.12, 3.72, 610.92, 7.57),
+        segment("N", 206.88, 7.69, 599.88, 9.96),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert!(
+        script_parents(&segments).iter().all(Option::is_none),
+        "{:?}",
+        script_parents(&segments)
+    );
+}
+
+/// NIST SP 811 p. 18's `s⁻²`: the exponent opens with a wide minus run, so its digit starts 3.6 pt
+/// past the base's edge. The minus is placed at the edge, and the unit reads as one superscript
+/// with no space before it.
+#[test]
+fn a_minus_led_exponent_reads_as_one_superscript() {
+    let page = vec![
+        segment("m · kg ·", 383.40, 37.0, 513.1, 10.9),
+        segment("s", 421.39, 3.90, 513.1, 10.9),
+        segment("−", 425.28, 3.60, 517.4, 7.0),
+        segment("2", 428.88, 3.30, 517.4, 7.0),
+    ];
+    let paragraphs = paragraphs_of(page, 10.9);
+    let document = crate::pdf::structure::assembly::assemble_internal_document(
+        vec![paragraphs.clone()],
+        &[],
+        None,
+        &[],
+        &Default::default(),
+    );
+    assert!(
+        document.elements.iter().any(|element| element.text.contains("s−2")),
+        "{:?}",
+        document
+            .elements
+            .iter()
+            .map(|element| &element.text)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(all_scripts(paragraphs, &AnnotationKind::Superscript), ["−2"]);
+}

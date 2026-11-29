@@ -115,20 +115,40 @@ fn row_break(previous: &PdfParagraph, next: &PdfParagraph) -> Option<RowBreak> {
     })
 }
 
-/// Whether neither paragraph is set at script size against the other. A row of raised text left
-/// between an equation's rows (`Re^{−0.15}` over equation (2) of NTRS 20040081236 p. 13) is joined
-/// to it by the continuation merge as before; only two full-size rows are kept apart.
+/// Whether neither paragraph is set at script size against the other: neither's dominant size,
+/// the size most of its characters are set in, is four fifths of the other's or less. A row of
+/// raised text left between an equation's rows (`Re^{−0.15}` over equation (2) of NTRS 20040081236
+/// p. 13) is joined to it by the continuation merge as before; two body rows stay apart however
+/// large a bracket or checkbox one of them holds (NIST SP 800-22 p. 74, p. 81, SP 811 p. 7).
 fn full_size_rows(previous: &PdfParagraph, next: &PdfParagraph) -> bool {
-    let largest = |paragraph: &PdfParagraph| {
-        paragraph
-            .lines
-            .iter()
-            .flat_map(|line| &line.segments)
-            .map(|segment| segment.font_size)
-            .fold(0.0_f32, f32::max)
-    };
-    let (before, after) = (largest(previous), largest(next));
-    before > 0.0 && after > 0.0 && (before - after).abs() <= ROW_FONT_TOLERANCE_PT
+    let (before, after) = (dominant_size(previous), dominant_size(next));
+    before > 0.0 && after > 0.0 && before.min(after) > before.max(after) * SCRIPT_ROW_SIZE_RATIO
+}
+
+/// A paragraph whose dominant size is this fraction of its neighbour's or less is set at script
+/// size against it.
+const SCRIPT_ROW_SIZE_RATIO: f32 = 0.8;
+
+/// The font size most of `paragraph`'s characters are set in, the larger on a tie.
+fn dominant_size(paragraph: &PdfParagraph) -> f32 {
+    let mut sizes: Vec<(f32, usize)> = Vec::new();
+    for segment in paragraph.lines.iter().flat_map(|line| &line.segments) {
+        let characters = segment.text.chars().filter(|c| !c.is_whitespace()).count();
+        if !segment.font_size.is_finite() || characters == 0 {
+            continue;
+        }
+        match sizes
+            .iter_mut()
+            .find(|(size, _)| size.to_bits() == segment.font_size.to_bits())
+        {
+            Some((_, count)) => *count += characters,
+            None => sizes.push((segment.font_size, characters)),
+        }
+    }
+    sizes
+        .into_iter()
+        .max_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.total_cmp(&right.0)))
+        .map_or(0.0, |(size, _)| size)
 }
 
 /// Whether a stray script paragraph stood between `current` and `next` until it was moved out.
@@ -252,8 +272,8 @@ fn script_units(segments: &[&SegmentData], stacked: &[bool], max_font: f32) -> V
 
 /// The run the script unit `unit` hangs on: of the runs it is sized and shifted to be a script of,
 /// the one whose right edge lies nearest its start. Nothing when that run does not carry the whole
-/// unit as one script, when another run's edge lies about as near, when the base is a glyph sunk
-/// below its line, or when a run of the base's line spans the script's start or starts between the
+/// unit as one script, when another run's edge lies about as near, when the base is a glyph set
+/// off its line, or when a run of the base's line spans the script's start or starts between the
 /// base and the script, so a script is never moved onto a base it does not touch.
 fn unit_base(segments: &[&SegmentData], edges: &RightEdges, unit: &[usize]) -> Option<usize> {
     let runs: Vec<&SegmentData> = unit.iter().map(|&member| segments[member]).collect();
@@ -298,7 +318,7 @@ fn unit_base(segments: &[&SegmentData], edges: &RightEdges, unit: &[usize]) -> O
         && !interposed
         && !crossed
         && !opens_stack
-        && !is_sunk_glyph(segments, carrier)
+        && !is_displaced_glyph(segments, carrier)
         && super::is_script_unit_of(carrier, &runs))
     .then_some(base)
 }
@@ -347,36 +367,47 @@ fn line_run_starts_within(
         })
 }
 
-/// Text beside a sunk glyph sits this many ems of the glyph above it at least.
-const SUNK_GLYPH_MIN_DROP_EM: f32 = 0.25;
-/// Text beside a sunk glyph sits at most this many ems of the glyph above it: a line above is a
-/// whole em away.
-const SUNK_GLYPH_MAX_DROP_EM: f32 = 1.0;
-/// How far, in ems of the glyph, the text beside a sunk glyph may lie from it.
-const SUNK_GLYPH_NEIGHBOUR_REACH_EM: f32 = 3.0;
+/// Same-size text beside a displaced glyph sits more than this many ems of it off its baseline.
+const DISPLACED_GLYPH_MIN_OFFSET_EM: f32 = 0.25;
+/// ...and at most this many: an integral hoisted 1.4 em above its row (arXiv 2403.00970 p. 3).
+const DISPLACED_GLYPH_MAX_OFFSET_EM: f32 = 2.0;
+/// Text within this many ems of a glyph, left or right of it, stands beside it.
+const BESIDE_GLYPH_GAP_EM: f32 = 1.0;
 
-/// Whether `carrier` is one glyph set below the line of the same-size text beside it, as an integral
-/// drawn from a math extension font (`Z` on arXiv 2403.00970 p. 3) is. Its limits are not scripts:
-/// the lower one would read as raised against the sunk glyph.
-fn is_sunk_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool {
+/// Whether `carrier` is one glyph set off the line of the text beside it, as an integral drawn from
+/// a math extension font is, sunk below or hoisted above its row (`Z` on arXiv 2403.00970 p. 3).
+/// Its limits are not scripts: against the displaced glyph they read as raised or lowered.
+///
+/// The glyph has no same-size text on its own baseline within an em of it, and same-size text
+/// beside it, clear of it to the left or right, sits a quarter em to two ems off its baseline. A
+/// line above or below lies over the glyph, not beside it, and does not count.
+fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool {
     let mut glyphs = carrier.text.chars().filter(|c| !c.is_whitespace());
     if glyphs.next().is_none() || glyphs.next().is_some() {
         return false;
     }
     let size = carrier.font_size;
     let (left, right) = carrier.upright_advance_extent();
-    let reach = size * SUNK_GLYPH_NEIGHBOUR_REACH_EM;
-    segments.iter().any(|run| {
+    let reach = size * BESIDE_GLYPH_GAP_EM;
+    let same_size_near = |run: &&&SegmentData| {
         let (run_left, run_right) = run.upright_advance_extent();
-        let rise = run.upright_baseline() - carrier.upright_baseline();
-        !std::ptr::eq(*run, carrier)
+        !std::ptr::eq(**run, carrier)
             && run.has_same_rotation(carrier)
             && (run.font_size - size).abs() <= size * super::SCRIPT_PIECE_TOLERANCE
             && run_left < right + reach
             && run_right > left - reach
-            && rise > size * SUNK_GLYPH_MIN_DROP_EM
-            && rise <= size * SUNK_GLYPH_MAX_DROP_EM
-    })
+    };
+    let on_own_line = segments.iter().filter(same_size_near).any(|run| {
+        (run.upright_baseline() - carrier.upright_baseline()).abs() <= size * super::EDGE_SCRIPT_MIN_SHIFT_EM
+    });
+    !on_own_line
+        && segments.iter().filter(same_size_near).any(|run| {
+            let (run_left, run_right) = run.upright_advance_extent();
+            let offset = (run.upright_baseline() - carrier.upright_baseline()).abs();
+            (run_right <= left || run_left >= right)
+                && offset > size * DISPLACED_GLYPH_MIN_OFFSET_EM
+                && offset <= size * DISPLACED_GLYPH_MAX_OFFSET_EM
+        })
 }
 
 /// The scripts of each segment, in the order they read: by where they start, a raised script before

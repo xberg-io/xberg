@@ -1734,7 +1734,7 @@ fn annotated_segments_need_space(
     let script_boundary = starts_paragraph && raised_numeric_prefix_has_word_gap(previous, next);
     if !explicit_space
         && !script_boundary
-        && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_script_of(previous, next))
+        && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
     }
@@ -1846,7 +1846,7 @@ fn based_segment_script(
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
                     && (super::pipeline::is_script_run_of(base, script)
-                        || (super::pipeline::is_edge_script_of(base, script)
+                        || (super::pipeline::is_edge_placed(base, script)
                             && !segments
                                 .get(index + 1)
                                 .is_some_and(|next| super::pipeline::opens_script_stack(base, script, next))
