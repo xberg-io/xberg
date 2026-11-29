@@ -835,7 +835,7 @@ jobs:
         mode: [single-file, batch]
         output_format: [markdown, plaintext]
         # Docling supports the multi-format families it has native readers for (office,
-        # markup, data) plus images; ebook/email are xberg-only. Cells for formats Docling
+        # markup, data) plus images; it has no ebook or email reader. Cells for formats Docling
         # cannot read are best-effort in the release contract, so partial coverage is fine.
         cohort:
           - native-pdf-fast-b8
@@ -983,8 +983,9 @@ jobs:
       matrix:
         mode: [single-file]
         output_format: [markdown, plaintext]
-        # MarkItDown emits markdown; run it over PDF plus the office/markup/data families it supports.
-        cohort: [native-pdf-fast-b8, native-office-fast, native-markup-fast, native-data-fast]
+        # MarkItDown emits markdown; run it over PDF plus the office/markup/ebook/data families it
+        # supports (EPUB only within ebook).
+        cohort: [native-pdf-fast-b8, native-office-fast, native-markup-fast, native-ebook-fast, native-data-fast]
         exclude:
           - output_format: plaintext
     steps:
@@ -1085,12 +1086,14 @@ jobs:
       matrix:
         mode: [single-file]
         output_format: [plaintext]
-        # Unstructured emits plaintext; run it over PDF plus the office/markup/email/data families.
+        # Unstructured emits plaintext; run it over PDF plus the office/markup/ebook/email/data
+        # families (EPUB only within ebook).
         cohort:
           [
             native-pdf-fast-b8,
             native-office-fast,
             native-markup-fast,
+            native-ebook-fast,
             native-email-fast,
             native-data-fast,
             ocr-pdf-fast-b4,

@@ -18,6 +18,9 @@ run = [
   "python3 -m unittest tools/benchmark-harness/tests/test_mineru_extract.py",
 ]
 
+["benchmark:validate:language-sidecar"]
+description = "Validate the independent (Lingua) ground-truth language labeller"
+run = "uv run --frozen --only-group bench-language-labels --python 3.13 python -m unittest tools/benchmark-harness/tests/test_build_language_sidecar.py"
 ["benchmark:validate:office-gt"]
 description = "Validate the independent office, ebook and HTML ground-truth readers"
 run = "uv run --isolated --frozen --only-group bench-gt python -m unittest tools/benchmark-harness/scripts/test_office_gt.py tools/benchmark-harness/scripts/test_office_gt_rich.py tools/benchmark-harness/scripts/test_office_gt_text.py"

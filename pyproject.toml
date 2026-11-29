@@ -61,6 +61,9 @@ bench-gt = [
   "xlrd==2.0.2",
 ]
 bench-markitdown = ["markitdown[all]==0.1.9"]
+# Labels ground-truth languages independently of xberg (build_language_sidecar.py). Lingua
+# 2.2.0 publishes cp312-cp314 wheels and no sdist, so the group is empty below 3.12. ~keep
+bench-language-labels = ["lingua-language-detector==2.2.0; python_version >= '3.12'"]
 bench-mineru = ["mineru==4.2.3", "onnxruntime", "transformers>=5.10.0"]
 # paddlepaddle==3.3.1 ships no manylinux aarch64 wheel for any CPython version (checked
 # against every cp39-cp313 build on PyPI), so it carries an explicit platform exclusion
