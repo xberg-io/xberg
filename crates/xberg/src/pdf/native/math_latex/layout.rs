@@ -127,10 +127,13 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
     }
     let base = axis[0].base;
     let rest: Vec<&Piece<'_>> = glyphs.iter().copied().filter(|piece| !contains(&axis, piece)).collect();
+    let nested = |piece: &Piece<'_>| nested_script_side(piece, &rest, &axis, base, size);
     let on_axis = |piece: &Piece<'_>| {
-        (piece.base - base).abs() <= size * OFF_AXIS_EM
-            || (piece.radical && covers_axis_radicand(piece, &axis, &glyphs, size))
+        nested(piece).is_none()
+            && ((piece.base - base).abs() <= size * OFF_AXIS_EM
+                || (piece.radical && covers_axis_radicand(piece, &axis, &glyphs, size)))
     };
+    let side = |piece: &Piece<'_>| nested(piece).or_else(|| (!on_axis(piece)).then_some(piece.base > base));
     let mut items: Vec<Item<'_, '_>> = axis
         .iter()
         .copied()
@@ -146,23 +149,50 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
                 .collect();
         }
     }
-    let above = clusters(
-        rest.iter()
-            .copied()
-            .filter(|piece| !on_axis(piece) && piece.base > base + size * OFF_AXIS_EM),
-        size,
-    );
-    let below = clusters(
-        rest.iter()
-            .copied()
-            .filter(|piece| !on_axis(piece) && piece.base < base - size * OFF_AXIS_EM),
-        size,
-    );
+    let above = clusters(rest.iter().copied().filter(|piece| side(piece) == Some(true)), size);
+    let below = clusters(rest.iter().copied().filter(|piece| side(piece) == Some(false)), size);
     let (above, below) = pair_stacks(&mut items, above, below, &axis, base, size);
     if !attach_scripts(&mut items, above, below, size) {
         return None;
     }
     write_items(&items, depth)
+}
+
+/// The side of the axis (`true` above) of the script `piece` scripts, when `piece` is a script of
+/// a script: script-size, right after an off-axis script no larger than it with no axis glyph
+/// between them, and shifted from that script toward the axis without passing as far beyond it.
+/// TeX raises the `+` of `c_{K^{+}}` or the `-` of `u_{k^{-}}` from its lowered index to about
+/// the axis baseline, where it would read as an operator after the subscript (`c_{K}+`).
+fn nested_script_side(
+    piece: &Piece<'_>,
+    rest: &[&Piece<'_>],
+    axis: &[&Piece<'_>],
+    base: f32,
+    size: f32,
+) -> Option<bool> {
+    if piece.size > size * SCRIPT_SIZE_RATIO || piece.radical {
+        return None;
+    }
+    rest.iter()
+        .copied()
+        .filter(|parent| {
+            let parent_rise = parent.base - base;
+            let rise = piece.base - parent.base;
+            !std::ptr::eq(*parent, piece)
+                && parent.size <= size * SCRIPT_SIZE_RATIO
+                && piece.size <= parent.size
+                && parent_rise.abs() > size * OFF_AXIS_EM
+                && piece.x0 >= parent.x1 - size * AXIS_OVERLAP_EM
+                && piece.x0 - parent.x1 <= size * CLUSTER_GAP_EM
+                && rise.abs() > parent.size * STRUCTURE_OFFSET_EM
+                && rise.signum() != parent_rise.signum()
+                && (piece.base - base).abs() < parent_rise.abs()
+                && !axis
+                    .iter()
+                    .any(|glyph| glyph.overlap(parent.x1, piece.x0) > size * AXIS_OVERLAP_EM)
+        })
+        .min_by(|a, b| (piece.x0 - a.x1).total_cmp(&(piece.x0 - b.x1)))
+        .map(|parent| parent.base > base)
 }
 
 /// Whether the axis row carries the radicand of a radical sign drawn off the axis: a glyph of
