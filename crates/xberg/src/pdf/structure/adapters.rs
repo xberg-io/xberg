@@ -162,7 +162,8 @@ fn opens_ocr_caption(paragraph: &types::PdfParagraph) -> Option<(f32, f32, f32, 
 
 /// The box of `below` when it is the next wrapped line of the caption whose last line is `above`:
 /// a lone line set at the caption's left edge and size, directly beneath it, that opens no caption
-/// of its own.
+/// or list item of its own. A list block split into items leaves `is_list_item` unset, so the
+/// marker itself is checked.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     let line = below.block_bbox?;
@@ -171,6 +172,7 @@ fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph
     (height > 0.0
         && !below.text.contains('\n')
         && !below.is_list_item
+        && !super::pipeline::looks_like_list_item(&below.text)
         && !super::pipeline::opens_with_caption_label(&below.text)
         && (0.0..=MAX_CAPTION_LINE_GAP * height).contains(&gap)
         && (line.0 - above.0).abs() <= MAX_CAPTION_LINE_DRIFT * height
@@ -2145,6 +2147,23 @@ mod tests {
         let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
 
         assert_eq!(paragraphs.len(), 5);
+    }
+
+    #[test]
+    fn sparse_ocr_list_items_beneath_a_caption_stay_separate() {
+        let doc = sparse_line_document(&[
+            ("Figure 4: A caption", 457.0, 2173.0),
+            ("1. First listed step", 457.0, 2219.0),
+            ("2. Second listed step", 457.0, 2264.0),
+        ]);
+
+        let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
+
+        let texts: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["Figure 4: A caption", "1. First listed step", "2. Second listed step"]
+        );
     }
 
     /// #713: the non-layout OCR route (`ocr_doc_to_paragraphs`, used whenever
