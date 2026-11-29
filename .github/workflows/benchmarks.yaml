@@ -171,6 +171,17 @@ jobs:
           GCP_BENCHMARK_BUCKET: ${{ secrets.GCP_BENCHMARK_BUCKET }}
         run: scripts/benchmarks/restore-corpus-cache.sh
 
+      # CI Rust cannot fetch the license-restricted `.corpus-cache/` pages, so the xberg tests that
+      # read them skip there; this job has the cache, so it runs them with the requirement on. ~keep
+      - name: Run the xberg tests that read the reference corpus cache
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
+          XBERG_REQUIRE_CORPUS_CACHE: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p xberg --features pdf --lib -- pdf::native::text::tests
+          cargo test --locked --release -p xberg --features pdf --test pdf_parsebench_table_assembly
+
       - name: Validate ground truth
         run: >-
           cargo run --locked --release -p benchmark-harness -- validate-gt
