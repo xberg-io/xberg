@@ -456,3 +456,26 @@ fn should_not_count_the_native_table_an_answer_replaces_against_the_cell_limit()
     assert_eq!(document.tables[0].bounding_box, Some(REGION_BOX));
     assert!(document.processing_warnings.is_empty());
 }
+
+#[test]
+fn should_not_count_the_language_of_an_answers_fence_as_a_carried_native_cell() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![vec!["Language".into()], vec!["Markdown".into()], vec!["Python".into()]];
+    document.elements.push(table);
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "```markdown\n| Language |\n| --- |\n| Python |\n```",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        None,
+    );
+
+    assert_eq!(
+        texts(&document),
+        ["table:| Language |\n| --- |\n| Python |\n", "table:| native |"]
+    );
+}

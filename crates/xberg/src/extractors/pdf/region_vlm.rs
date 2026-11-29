@@ -21,6 +21,7 @@
 
 #![cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use image::{ExtendedColorType, ImageEncoder};
@@ -637,8 +638,15 @@ pub(crate) fn inject_region_results(
         } else {
             None
         };
+        // A table region's answer is matched by what it transcribes, so a fence's language word cannot stand in
+        // for a native cell: the parsed text and cells, else the answer without its wrapping fence. ~keep
+        let matched_text = match &parsed {
+            Some(answer) => Cow::Owned(parsed_answer_text(answer)),
+            None if is_table => Cow::Borrowed(strip_wrapping_fence(&result.markdown)),
+            None => Cow::Borrowed(result.markdown.as_str()),
+        };
         let plan = answer_replaces_native(result.hint.class_name)
-            .then(|| plan_region_replacement(document, page_num, &result.hint, &result.markdown));
+            .then(|| plan_region_replacement(document, page_num, &result.hint, &matched_text));
         if let Some(answer) = &parsed {
             // `max_table_cells` bounds the whole document: the tables it keeps, answers accepted before this one
             // included, plus this answer's, less the native tables it replaces. ~keep
@@ -680,6 +688,20 @@ pub(crate) fn inject_region_results(
         };
         tracing::debug!(page = page_num, inserted_at, "injected VLM region result into document");
     }
+}
+
+/// The text and table cells of a parsed answer, one space apart.
+fn parsed_answer_text(answer: &InternalDocument) -> String {
+    let elements = answer.elements.iter().map(|element| element.text.as_str());
+    let cells = answer
+        .tables
+        .iter()
+        .flat_map(|table| table.cells.iter().flatten().map(String::as_str));
+    elements
+        .chain(cells)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Keeps a table region's native content in place of an answer that was refused, with a processing warning.
