@@ -107,7 +107,6 @@ async fn replay(pdf: &[u8], position_control: bool, invisible_control: bool) {
         if position_control {
             assert_positioned_words(doc, page, &format);
         }
-        let expected = normalized(BODY);
         for (surface, text) in [("document", &doc.content), ("page", &page.content)] {
             let text = normalized(text);
             if position_control {
@@ -125,9 +124,23 @@ async fn replay(pdf: &[u8], position_control: bool, invisible_control: bool) {
             if invisible_control {
                 assert!(!text.contains("invisibilización"), "{format:?} {surface}: {text}");
             }
-            assert_eq!(text.matches(&expected).count(), 1, "{format:?} {surface}: {text}");
+            assert_body_read(&text, &format, surface);
         }
     }
+}
+
+/// The body must be read, at a character error rate low enough that the English OCR cannot have
+/// replaced it with unrelated text. Tesseract 5.5.5 built for Linux reads the last line's accents
+/// as `participacion` / `colaboracidon` (4 characters of the body's 899, CER 0.004) where the
+/// macOS build reads them exactly; the body is preserved either way, which is what #2951 pins.
+/// A dropped line or paragraph costs 0.1 or more.
+fn assert_body_read(text: &str, format: &OutputFormat, surface: &str) {
+    let expected = normalized(BODY);
+    let rate = strsim::levenshtein(text, &expected) as f64 / expected.chars().count() as f64;
+    assert!(
+        rate <= 0.05,
+        "{format:?} {surface}: the body is missing or unreadable (CER {rate:.3}): {text}"
+    );
 }
 
 fn normalized(text: &str) -> String {
