@@ -613,12 +613,17 @@ fn raised_texts(page: Vec<SegmentData>, body_size: f32) -> Vec<String> {
         .collect()
 }
 
+/// A run of a script: its text, x and width.
+type ScriptRun = (&'static str, f32, f32);
+/// A base with its text, x and width, the runs of its exponent, and the exponent's text.
+type ExponentCase = (&'static str, f32, f32, &'static [ScriptRun], &'static str);
+
 /// NTRS 20040081236 p. 36 equations (17) and (18) and p. 13 equations (1) to (3): exponents set in
 /// several runs (`0`, `.`, `08`) right after their base, which the grouper already keeps in the
 /// base's paragraph. They are marked whole and none of their runs moves.
 #[test]
 fn exponents_set_in_several_runs_beside_their_base_read_whole() {
-    let cases: [(&str, f32, f32, &[(&str, f32, f32)], &str); 5] = [
+    let cases: [ExponentCase; 5] = [
         (
             "Re",
             432.53,

@@ -3191,8 +3191,8 @@ pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> boo
         && (script_start - base_end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
 }
 
-/// Whether `next` abuts the edge script `script` of `base` on the same side of the base's line at
-/// another size: the shape of a nested script stack, which the stack rules read, marking a stack of
+/// Whether `next` abuts the edge script `script` of `base` on the same side of the base's line, at
+/// another size and within a script's shift of that line: the shape of a nested script stack, which the stack rules read, marking a stack of
 /// up to eight members and refusing a longer one whole.
 pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next: &SegmentData) -> bool {
     let line = base.upright_baseline();
@@ -3201,6 +3201,7 @@ pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next:
     let (start, _) = next.upright_advance_extent();
     same_side
         && next.has_same_rotation(script)
+        && script_shift_fits(base, next)
         && next.font_size < base.font_size
         && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
         && (start - end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
