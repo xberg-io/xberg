@@ -3771,14 +3771,17 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
             if !outermost.is_finite() || (outermost - end).abs() < MIN_OPEN_COLUMN_WIDTH {
                 continue;
             }
-            // A frame drawn at the end, or one the rule stops short of by less than an open
-            // column's width, already closes the strip; an edge at the rule's end would cut a
-            // sliver column off the frame. ~keep
+            // A frame drawn at the end closes the strip. So does a frame the rule stops short of
+            // by less than an open column's width once another rule crosses it: the frame is then
+            // a grid boundary already, and an edge at this rule's end would cut a sliver column
+            // off it. A frame no rule reaches forms no crossing, so the rule's end stays the
+            // column edge. ~keep
             let end_is_drawn = v_edges.iter().any(|v| {
                 let beyond_end = if left_side { end - v.coord } else { v.coord - end };
-                (-SNAP_TOL..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end)
-                    && rule.coord >= v.start - SNAP_TOL
-                    && rule.coord <= v.end + SNAP_TOL
+                let spans_rule = rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL;
+                spans_rule
+                    && (beyond_end.abs() <= SNAP_TOL
+                        || ((0.0..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end) && frame_is_crossed(v, h_edges)))
             });
             if end_is_drawn {
                 continue;
@@ -3849,6 +3852,16 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
         }
     }
     edges
+}
+
+/// Whether some horizontal rule reaches the vertical `frame`, giving it a grid crossing.
+fn frame_is_crossed(frame: &Edge, h_edges: &[Edge]) -> bool {
+    h_edges.iter().any(|h| {
+        frame.coord >= h.start - SNAP_TOL
+            && frame.coord <= h.end + SNAP_TOL
+            && h.coord >= frame.start - SNAP_TOL
+            && h.coord <= frame.end + SNAP_TOL
+    })
 }
 
 /// Whether the strip `low..high` between `bottom` and `top` holds a line of text in several columns:
@@ -6577,6 +6590,32 @@ mod tests {
         snap_and_merge(&mut v_edges);
 
         assert!(open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true)).is_empty());
+    }
+
+    /// Every rule stops 4pt inside the frame, so no rule crosses the frame lines and they form
+    /// no grid boundary: the rules' ends must stay the outer column edges, or the stub and last
+    /// columns fall out of the grid.
+    #[test]
+    fn rules_stopping_short_of_an_uncrossed_frame_keep_the_outer_columns() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 300.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.extend(
+            [45., 389., 464., 500., 535., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.first().copied(), Some(49.));
+        assert_eq!(groups[0].1.last().copied(), Some(563.));
+        assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
     }
 
     /// 2026-13845 tables 2 and 3: a year band over the value columns has its own column rules, so
