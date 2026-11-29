@@ -55,7 +55,8 @@ impl<'doc> TextExtractor<'doc> {
         let Some(font) = state.font_name.as_ref().and_then(|name| self.fonts.get(name)) else {
             return false;
         };
-        if font.subtype == "Type0" {
+        // Type0 codes span several bytes, and Type3 widths are in glyph space, not thousandths of an em.
+        if matches!(font.subtype.as_str(), "Type0" | "Type3") {
             return false;
         }
         let Some(TextElement::String(previous)) = index.checked_sub(1).and_then(|previous| array.get(previous)) else {
