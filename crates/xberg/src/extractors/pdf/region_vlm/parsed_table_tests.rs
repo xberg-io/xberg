@@ -426,9 +426,14 @@ fn should_refuse_a_table_answer_that_would_take_the_document_over_the_cell_limit
 
     let listed: Vec<u32> = document.tables.iter().map(|table| table.page_number).collect();
     assert_eq!(listed, [1]);
-    assert_eq!(texts(&document)[3..], ["two".to_string()]);
+    // The second region holds no native content, so its answer stays as text.
+    assert_eq!(texts(&document)[3..], ["two".to_string(), answer.to_string()]);
     assert_eq!(document.processing_warnings.len(), 1);
-    assert!(document.processing_warnings[0].message.starts_with("page 2: "));
+    assert!(
+        document.processing_warnings[0]
+            .message
+            .starts_with("page 2: kept the VLM answer of a table region as text, ")
+    );
 }
 
 #[test]
@@ -478,4 +483,98 @@ fn should_not_count_the_language_of_an_answers_fence_as_a_carried_native_cell() 
         texts(&document),
         ["table:| Language |\n| --- |\n| Python |\n", "table:| native |"]
     );
+}
+
+#[test]
+fn should_keep_an_over_limit_answer_for_a_region_without_native_content_as_text() {
+    let answer = "```markdown\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n```";
+    let mut document = InternalDocument {
+        escape_markdown: true,
+        ..Default::default()
+    };
+    document.elements.push(paragraph_at(1, "above", 650.0, 700.0));
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 3,
+        ..Default::default()
+    };
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            answer,
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        Some(&limits),
+    );
+
+    assert!(document.tables.is_empty());
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "above\n\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n"
+    );
+    assert_eq!(document.processing_warnings.len(), 1);
+    assert!(
+        document.processing_warnings[0]
+            .message
+            .starts_with("page 1: kept the VLM answer of a table region as text, ")
+    );
+}
+
+#[test]
+fn should_accept_an_answer_no_larger_than_a_native_table_already_over_the_limit() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
+    document.elements.push(table);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 4,
+        ..Default::default()
+    };
+    // The native table's 4 cells plus another 4-cell table outside the region already exceed the limit.
+    let outside = table_at(&mut document, 1, "outside", 50.0, 90.0);
+    document.tables[1].cells = vec![vec!["a".into(), "b".into()], vec!["c".into(), "d".into()]];
+    document.elements.push(outside);
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        Some(&limits),
+    );
+
+    let boxes: Vec<_> = document.tables.iter().map(|table| table.bounding_box).collect();
+    assert_eq!(
+        boxes,
+        [Some(super::replace_tests::page_box(50.0, 90.0)), Some(REGION_BOX)]
+    );
+    assert!(document.processing_warnings.is_empty());
+}
+
+#[test]
+fn should_strip_only_one_fence_that_wraps_the_whole_answer() {
+    let table = "| A |\n| --- |\n| 1 |\n";
+    for wrapped in [
+        "```\n| A |\n| --- |\n| 1 |\n```",
+        "``` markdown\n| A |\n| --- |\n| 1 |\n```",
+        "~~~md\n| A |\n| --- |\n| 1 |\n~~~",
+    ] {
+        assert_eq!(strip_wrapping_fence(wrapped), table, "{wrapped:?}");
+    }
+    assert_eq!(
+        strip_wrapping_fence("```markdown\r\n| A |\r\n| --- |\r\n| 1 |\r\n```\r\n"),
+        "| A |\r\n| --- |\r\n| 1 |\r\n"
+    );
+    for kept in [
+        "```\n| A |\n```\n\nNote after the fence",
+        "```\n| A |\n```\n```\n| B |\n```",
+        "```python\nprint(1)\n```",
+        "```\n| A |\n~~~",
+        "| A |\n| --- |\n| 1 |",
+    ] {
+        assert_eq!(strip_wrapping_fence(kept), kept, "{kept:?}");
+    }
 }

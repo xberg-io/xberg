@@ -14,7 +14,7 @@ pub(super) fn region_hint(class_name: LayoutHintClass, bottom: f32, top: f32) ->
     }
 }
 
-fn page_box(bottom: f64, top: f64) -> BoundingBox {
+pub(super) fn page_box(bottom: f64, top: f64) -> BoundingBox {
     BoundingBox {
         x0: 60.0,
         y0: bottom,

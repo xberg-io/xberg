@@ -616,8 +616,9 @@ fn remove_region_content(
 /// recorded before the splice keep pointing at the correct element.
 ///
 /// A table region's answer that holds a table is parsed like a VLM OCR page ([`parse_table_answer`]);
-/// `limits` are the caller's security limits for that parse, and an answer over them is dropped with a
-/// processing warning, the native content kept. Any other answer is one paragraph; a table region's keeps
+/// `limits` are the caller's security limits for that parse and for the document's tables together; an answer
+/// over them leaves the native content it would replace, or stays as text when it replaces none, with a
+/// processing warning. Any other answer is one paragraph; a table region's keeps
 /// its lines in Markdown ([`MARKDOWN_LINE_BREAKS_ATTRIBUTE`]).
 pub(crate) fn inject_region_results(
     document: &mut InternalDocument,
@@ -627,16 +628,13 @@ pub(crate) fn inject_region_results(
     for result in results {
         let page_num = (result.page_index + 1) as u32;
         let is_table = result.hint.class_name == LayoutHintClass::Table;
-        let parsed = if is_table {
+        let (mut parsed, mut refused) = if is_table {
             match parse_table_answer(&result.markdown, limits) {
-                Ok(parsed) => parsed,
-                Err(error) => {
-                    refuse_answer(document, page_num, &error.to_string());
-                    continue;
-                }
+                Ok(parsed) => (parsed, None),
+                Err(error) => (None, Some(error.to_string())),
             }
         } else {
-            None
+            (None, None)
         };
         // A table region's answer is matched by what it transcribes, so a fence's language word cannot stand in
         // for a native cell: the parsed text and cells, else the answer without its wrapping fence. ~keep
@@ -647,21 +645,25 @@ pub(crate) fn inject_region_results(
         };
         let plan = answer_replaces_native(result.hint.class_name)
             .then(|| plan_region_replacement(document, page_num, &result.hint, &matched_text));
-        if let Some(answer) = &parsed {
-            // `max_table_cells` bounds the whole document: the tables it keeps, answers accepted before this one
-            // included, plus this answer's, less the native tables it replaces. ~keep
-            let budget = limits.map_or_else(|| SecurityLimits::default().max_table_cells, |l| l.max_table_cells);
-            let replaced: Vec<u32> = plan
-                .as_deref()
-                .map(|drop| dropped_tables(document, drop).collect())
-                .unwrap_or_default();
-            let retained = table_cells(&document.tables)
-                - table_cells(replaced.iter().filter_map(|&index| document.tables.get(index as usize)));
-            if retained.saturating_add(table_cells(&answer.tables)) > budget {
-                let reason = format!("the document's tables would exceed security_limits.max_table_cells ({budget})");
-                refuse_answer(document, page_num, &reason);
+        if let Some(answer) = &parsed
+            && let Some(reason) = over_table_budget(document, plan.as_deref(), answer, limits)
+        {
+            refused = Some(reason);
+            parsed = None;
+        }
+        if let Some(reason) = refused {
+            // A refused answer that would replace native content leaves it; one with nothing to replace (an image
+            // of a table) is the only transcription of the region, so it stays as the paragraph of text. ~keep
+            if plan.as_ref().is_some_and(|drop| drop.iter().any(|dropped| *dropped)) {
+                refuse_answer(document, page_num, "kept the native content of a table region", &reason);
                 continue;
             }
+            refuse_answer(
+                document,
+                page_num,
+                "kept the VLM answer of a table region as text",
+                &reason,
+            );
         }
         let mut replaced_tables = Vec::new();
         let replaced = plan.and_then(|drop| remove_region_content(document, page_num, drop, &mut replaced_tables));
@@ -674,8 +676,12 @@ pub(crate) fn inject_region_results(
                 splice_parsed_answer(document, insert_at, depth, page_num, &result.hint, answer)
             }
             None => {
-                let mut answer =
-                    InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
+                let text = if is_table {
+                    strip_wrapping_fence(&result.markdown).to_string()
+                } else {
+                    result.markdown
+                };
+                let mut answer = InternalElement::text(ElementKind::Paragraph, text, depth).with_page(page_num);
                 if is_table {
                     answer
                         .attributes
@@ -704,12 +710,35 @@ fn parsed_answer_text(answer: &InternalDocument) -> String {
         .join(" ")
 }
 
-/// Keeps a table region's native content in place of an answer that was refused, with a processing warning.
-fn refuse_answer(document: &mut InternalDocument, page_num: u32, reason: &str) {
+/// Why `answer` may not join the document's tables, if it may not. `max_table_cells` bounds the whole
+/// document: the tables it keeps, answers accepted before this one included, plus this answer's, less the native
+/// tables `plan` replaces. An answer no larger than what it replaces never grows the document, so it is accepted
+/// even when the native tables were already over. ~keep
+fn over_table_budget(
+    document: &InternalDocument,
+    plan: Option<&[bool]>,
+    answer: &InternalDocument,
+    limits: Option<&SecurityLimits>,
+) -> Option<String> {
+    let budget = limits.map_or_else(|| SecurityLimits::default().max_table_cells, |l| l.max_table_cells);
+    let mut replaced: Vec<u32> = plan
+        .map(|drop| dropped_tables(document, drop).collect())
+        .unwrap_or_default();
+    replaced.sort_unstable();
+    replaced.dedup();
+    let replaced_cells = table_cells(replaced.iter().filter_map(|&index| document.tables.get(index as usize)));
+    let retained = table_cells(&document.tables).saturating_sub(replaced_cells);
+    let answer_cells = table_cells(&answer.tables);
+    (retained.saturating_add(answer_cells) > budget && answer_cells > replaced_cells)
+        .then(|| format!("its tables would take the document's tables over security_limits.max_table_cells ({budget})"))
+}
+
+/// Reports a table region's answer whose tables were refused: what was kept in its place, and why.
+fn refuse_answer(document: &mut InternalDocument, page_num: u32, kept: &str, reason: &str) {
     document.processing_warnings.push(crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("region_vlm"),
         message: std::borrow::Cow::Owned(format!(
-            "page {page_num}: kept the native content of a table region whose VLM answer was refused: {reason}"
+            "page {page_num}: {kept}, since the tables of its VLM answer were refused: {reason}"
         )),
     });
 }
@@ -727,20 +756,28 @@ fn parse_table_answer(answer: &str, limits: Option<&SecurityLimits>) -> crate::R
     )
 }
 
-/// `answer` without one backtick fence that opens on its first line and closes on its last, or `answer`
-/// itself when it has no such fence.
+/// `answer` without one fence (```` ``` ```` or `~~~`, untagged or tagged `markdown` or `md`) that opens on its
+/// first line and closes on its last, or `answer` itself when it has no such fence or a line inside starts
+/// another fence.
 fn strip_wrapping_fence(answer: &str) -> &str {
     let trimmed = answer.trim();
     let Some((opening, rest)) = trimmed.split_once('\n') else {
         return answer;
     };
-    let wraps = opening.trim_end().strip_prefix("```").is_some_and(|info| {
-        info.is_empty() || info.eq_ignore_ascii_case("markdown") || info.eq_ignore_ascii_case("md")
-    });
-    match rest.strip_suffix("```") {
-        Some(body) if wraps && (body.is_empty() || body.ends_with('\n')) => body,
-        _ => answer,
-    }
+    let opening = opening.trim_end();
+    let Some(marker) = ["```", "~~~"].into_iter().find(|marker| opening.starts_with(marker)) else {
+        return answer;
+    };
+    let info = opening[marker.len()..].trim();
+    let tagged = info.is_empty() || info.eq_ignore_ascii_case("markdown") || info.eq_ignore_ascii_case("md");
+    let Some(body) = rest.strip_suffix(marker) else {
+        return answer;
+    };
+    let closed = body.is_empty() || body.ends_with('\n');
+    let nested = body
+        .lines()
+        .any(|line| ["```", "~~~"].iter().any(|fence| line.trim_start().starts_with(fence)));
+    if tagged && closed && !nested { body } else { answer }
 }
 
 /// Splices the elements of a parsed answer in order from `at`, each on `page_num` inside the region's box and
