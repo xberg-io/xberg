@@ -177,6 +177,12 @@ pub struct LlmConfig {
     ///
     /// Mirrors liter-llm's `LlmConfig::providers`, for OpenAI-compatible gateways
     /// and self-hosted model servers that are not in the built-in provider catalog.
+    ///
+    /// xberg registers each entry in liter-llm's process-global registry under a name
+    /// scoped to its `name`, `base_url`, `auth_header` and `model_prefixes`, so two
+    /// configs in one process may reuse the same provider name with different endpoints
+    /// or keys without colliding (GH#3589). An entry with an empty `model_prefixes` list,
+    /// or an empty prefix, is rejected: it would claim no model, or every model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
     pub providers: Option<Vec<LlmProviderConfig>>,

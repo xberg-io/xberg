@@ -51,7 +51,7 @@ pub(crate) async fn rerank_via_llm(
     let docs: Vec<RerankDocument> = documents.iter().map(|d| RerankDocument::Text(d.clone())).collect();
 
     let request = RerankRequest {
-        model: config.model.clone(),
+        model: super::client::request_model(config),
         query: query.to_string(),
         documents: docs,
         top_n: top_k.map(|k| k as u32),

@@ -140,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **llm:** two configs in one process may name the same custom provider with different endpoints or keys, and each now reaches its own endpoint with its own key. Providers are registered under a name scoped to the provider's name, base URL, auth header and model prefixes, and each request carries that scoped prefix, which the provider strips, so the model the server receives is unchanged. A custom provider with an empty `model_prefixes` list, or an empty prefix, is rejected. (#3589)
 - **pdf:** small caps set in a monospace font with `TJ` letter spacing under half a character cell read as one word (`ROTWORD()`) instead of being split at every gap (`RO TWO R D()`). (#3550)
 - **pdf:** a small-caps word ending a line whose smaller letters are drawn as several runs no longer splits the full-size line after it into a new paragraph. (#3548)
 - **pdf:** a region VLM table answer's tables now take the place of the native tables they replace in `tables`, or come before the tables of later pages, instead of being listed last; an answer no larger than the tables it replaces is accepted under a `security_limits.max_table_cells` the document's tables already exceed, and a fence closed by a longer run of backticks or tildes is removed from the answer. (#3549, #3551)
