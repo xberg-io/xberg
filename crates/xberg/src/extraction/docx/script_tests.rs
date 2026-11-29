@@ -264,6 +264,31 @@ async fn should_write_issue_3505_docx_table_scripts_as_body_tags() {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
+async fn should_render_issue_3541_annotated_table_markdown_with_the_configured_escaping() {
+    let cell = format!("{}{}", xml_run("f(x) - #1 H", "baseline"), xml_run("2", "subscript"));
+    let package = docx_package(&table_body(&cell), false);
+    let mut rows = Vec::new();
+    for escape_markdown in [false, true] {
+        let result = extract_configured(&package, OutputFormat::Markdown, escape_markdown).await;
+        let content_row = result
+            .content
+            .lines()
+            .find(|line| line.contains("H<sub>"))
+            .map(str::to_owned);
+        let table_row = result.tables[0]
+            .markdown
+            .lines()
+            .find(|line| line.contains("H<sub>"))
+            .map(str::to_owned);
+        assert_eq!(table_row, content_row, "escape {escape_markdown}");
+        rows.push(content_row);
+    }
+    assert_eq!(rows[0].as_deref(), Some("| f(x) - #1 H<sub>2</sub> |"));
+    assert_ne!(rows[0], rows[1], "the fixture must render differently with escaping");
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
 async fn should_keep_issue_3505_source_typed_script_tags_in_cells_as_text() {
     let cell = format!(
         "{}{}",

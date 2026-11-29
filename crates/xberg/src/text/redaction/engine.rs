@@ -351,6 +351,7 @@ fn redact_pass(
         counter: TokenCounter::new(),
         findings: Vec::new(),
         plans: SurfacePlans::default(),
+        limits,
     };
 
     pass.plans = pass.plan_surfaces(result, surfaces, limits)?;
@@ -442,6 +443,7 @@ struct RedactionPass<'a> {
     counter: TokenCounter,
     findings: Vec<RedactionFinding>,
     plans: SurfacePlans<'a>,
+    limits: &'a SecurityLimits,
 }
 
 impl<'a> RedactionPass<'a> {
@@ -1035,18 +1037,52 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite the document-level table cells and their rendered markdown.
     fn redact_tables(&mut self, doc: &mut ExtractedDocument) {
         for table in doc.tables.iter_mut() {
-            for row in table.cells.iter_mut() {
-                for cell in row.iter_mut() {
-                    self.redact_in_place(cell);
-                }
-            }
-            if let Some(columns) = table.columns.as_mut() {
-                for column in columns.iter_mut() {
-                    self.redact_in_place(column);
-                }
-            }
-            self.redact_in_place(&mut table.markdown);
+            self.redact_table(table);
         }
+    }
+
+    /// Rewrite a table's cells, column labels and Markdown. A cell or the Markdown can hold inline
+    /// markup (`Jane <sup>Doe</sup>`) that splits a term in its source text, so each is matched as
+    /// it reads; one whose source matches cannot cover that reading is rewritten from it instead:
+    /// a cell as its redacted visible text, the Markdown from the redacted cells. ~keep
+    fn redact_table(&mut self, table: &mut crate::types::tables::Table) {
+        for row in table.cells.iter_mut() {
+            for cell in row.iter_mut() {
+                if !self.redact_covered_markdown(cell) {
+                    let visible = crate::rendering::VisibleMarkdown::parse(cell, self.limits).map(|view| view.text);
+                    *cell = self.redact(visible.as_deref().unwrap_or(cell.as_str()));
+                }
+            }
+        }
+        if let Some(columns) = table.columns.as_mut() {
+            for column in columns.iter_mut() {
+                self.redact_in_place(column);
+            }
+        }
+        if !self.redact_covered_markdown(&mut table.markdown) {
+            table.markdown = crate::rendering::common::render_table_markdown(&table.cells);
+        }
+    }
+
+    /// Redact `text` from its source matches when they cover every match its visible Markdown
+    /// reading holds, and report whether they did; `text` is unchanged when they did not.
+    fn redact_covered_markdown(&mut self, text: &mut String) -> bool {
+        if !text.bytes().any(|byte| byte.is_ascii_punctuation()) {
+            self.redact_in_place(text);
+            return true;
+        }
+        let Some(projection) = crate::rendering::VisibleMarkdown::parse(text, self.limits) else {
+            return false;
+        };
+        let sensitive = match_ranges(&self.applicable_matches(&projection.text));
+        let Some(matches) = content_matches(text, self.applicable_matches(text), false, None) else {
+            return false;
+        };
+        if !projection.covered(&sensitive, &match_ranges(&matches)) {
+            return false;
+        }
+        *text = self.apply_matches(text, matches);
+        true
     }
 
     /// Rewrite per-page text, slide/sheet names, hierarchy blocks, and page tables.
@@ -1087,18 +1123,7 @@ impl<'a> RedactionPass<'a> {
                 }
             }
             for table in page.tables.iter_mut() {
-                let table = std::sync::Arc::make_mut(table);
-                for row in table.cells.iter_mut() {
-                    for cell in row.iter_mut() {
-                        self.redact_in_place(cell);
-                    }
-                }
-                if let Some(columns) = table.columns.as_mut() {
-                    for column in columns.iter_mut() {
-                        self.redact_in_place(column);
-                    }
-                }
-                self.redact_in_place(&mut table.markdown);
+                self.redact_table(std::sync::Arc::make_mut(table));
             }
         }
     }
@@ -2259,6 +2284,53 @@ mod tests {
 
     /// xberg-io/xberg#200 — every occurrence of an NER mention must be redacted,
     /// not just the first.
+    #[test]
+    fn should_redact_a_table_term_split_by_script_tags_gh3541() {
+        let table = crate::types::tables::Table {
+            cells: vec![
+                vec!["Name".into()],
+                vec!["Zarnak Quorlim".into()],
+                vec!["H<sub>2</sub>O".into()],
+            ],
+            markdown: "| Name |\n| --- |\n| Zarnak <sup>Quorlim</sup> |\n| H<sub>2</sub>O |\n".into(),
+            ..Default::default()
+        };
+        let mut doc = ExtractedDocument {
+            content: "Zarnak Quorlim".to_string(),
+            tables: vec![table.clone()],
+            pages: Some(vec![crate::types::PageContent {
+                page_number: 1,
+                content: "Zarnak Quorlim".to_string(),
+                tables: vec![std::sync::Arc::new(table)],
+                image_indices: Vec::new(),
+                image_preprocessing: None,
+                hierarchy: None,
+                is_blank: None,
+                layout_regions: None,
+                speaker_notes: None,
+                section_name: None,
+                sheet_name: None,
+                ocr_confidence: None,
+                native_content: None,
+                geometry: None,
+                viewports: None,
+            }]),
+            ..Default::default()
+        };
+        let entities = vec![entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14)];
+
+        redact_with_entities(&mut doc, &RedactionConfig::default(), &entities).expect("redaction must succeed");
+
+        let page_table = &doc.pages.as_ref().unwrap()[0].tables[0];
+        for table in [&doc.tables[0], page_table.as_ref()] {
+            assert_eq!(table.cells[1], ["[REDACTED]"]);
+            assert_eq!(
+                table.markdown,
+                "| Name |\n| --- |\n| [REDACTED] |\n| H<sub>2</sub>O |\n"
+            );
+        }
+    }
+
     #[test]
     fn redacts_every_occurrence_of_an_ner_mention() {
         let mut doc = ExtractedDocument {

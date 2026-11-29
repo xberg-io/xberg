@@ -34,6 +34,11 @@ pub(crate) struct EncodedCellAnnotations {
 impl EncodedCellAnnotations {
     /// The table's Markdown with these equations and scripts, as the renderer writes them.
     pub(crate) fn render_markdown(&self, cells: &[Vec<String>]) -> String {
+        self.render_markdown_escaped(cells, true)
+    }
+
+    /// [`Self::render_markdown`] with `escape_markdown` as the document renderer applies it.
+    fn render_markdown_escaped(&self, cells: &[Vec<String>], escape_markdown: bool) -> String {
         if self.math.is_none() && self.scripts.is_none() {
             return super::common::render_table_markdown(cells);
         }
@@ -47,7 +52,9 @@ impl EncodedCellAnnotations {
                 String::new(),
             );
         }
-        super::render_markdown(&builder.build())
+        let mut doc = builder.build();
+        doc.escape_markdown = escape_markdown;
+        super::render_markdown(&doc)
     }
 
     /// Record the annotations on the table element at `element_index`.
@@ -61,6 +68,39 @@ impl EncodedCellAnnotations {
                 super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE,
                 scripts,
             );
+        }
+    }
+}
+
+/// Write the Markdown of each table whose cell annotations had it rendered with the default
+/// escaping again without it, when `doc.escape_markdown` is off, so `tables[].markdown` follows
+/// the configuration as the content does. A table whose Markdown is not that rendering (one the
+/// extractor wrote itself) keeps it. ~keep
+pub(crate) fn follow_markdown_escaping(doc: &mut crate::types::internal::InternalDocument) {
+    if doc.escape_markdown {
+        return;
+    }
+    for element in &doc.elements {
+        let crate::types::internal::ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(attributes) = element.attributes.as_ref() else {
+            continue;
+        };
+        let annotations = EncodedCellAnnotations {
+            math: attributes.get(TABLE_CELL_MATH_ATTRIBUTE).cloned(),
+            scripts: attributes
+                .get(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
+                .cloned(),
+        };
+        if annotations.math.is_none() && annotations.scripts.is_none() {
+            continue;
+        }
+        let Some(table) = doc.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        if table.markdown == annotations.render_markdown(&table.cells) {
+            table.markdown = annotations.render_markdown_escaped(&table.cells, false);
         }
     }
 }
