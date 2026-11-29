@@ -30,6 +30,7 @@ fn should_render_a_table_answer_as_a_table_with_line_breaks_lifted_and_other_htm
     );
 }
 
+/// Guard: a note between two tables stays between them, each table once; main renders this the same.
 #[test]
 fn should_keep_a_blank_line_in_a_table_answer_as_a_paragraph_break() {
     let answer = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote: values in USD\n\n| C | D |\n| --- | --- |\n| 3 | 4 |";
@@ -42,7 +43,7 @@ fn should_keep_a_blank_line_in_a_table_answer_as_a_paragraph_break() {
 }
 
 #[test]
-fn should_keep_a_fenced_table_answer_as_one_escaped_paragraph_before_what_follows() {
+fn should_keep_what_follows_a_table_answer_with_an_unterminated_fence() {
     let answer = "```\n| A | B |\n| --- | --- |\n| 1 | 2 |";
     let markdown = markdown_with_answer(
         LayoutHintClass::Table,
@@ -55,8 +56,160 @@ fn should_keep_a_fenced_table_answer_as_one_escaped_paragraph_before_what_follow
 
     assert_eq!(
         markdown,
-        "above\n\n\\`\\`\\` | A | B | | --- | --- | | 1 | 2 |\n\nafter\n\n## Next\n"
+        "above\n\n\\`\\`\\`\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nafter\n\n## Next\n"
     );
+}
+
+#[test]
+fn should_parse_a_table_answer_wrapped_in_one_fence_into_a_table() {
+    for opening in ["```", "```markdown", "```md", "```Markdown"] {
+        let document = table_answer_document(&format!(
+            "{opening}\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n```\n"
+        ));
+
+        assert_eq!(document.tables.len(), 1, "{opening}");
+        assert_eq!(
+            document.tables[0].cells,
+            [["Name", "Qty"], ["Bolts", "12"]],
+            "{opening}"
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "above\n\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n\nbelow\n",
+            "{opening}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_the_rows_of_a_table_answer_without_a_table_on_their_own_lines() {
+    let answer = "| Name | Qty |\n| Bolts | 12 |";
+    let document = table_answer_document(answer);
+
+    assert!(document.tables.is_empty());
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "above\n\n| Name | Qty |\n| Bolts | 12 |\n\nbelow\n"
+    );
+}
+
+#[test]
+fn should_keep_the_native_table_and_warn_when_a_table_answer_is_over_the_cell_limit() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
+    document.elements.push(table);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 3,
+        ..Default::default()
+    };
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        Some(&limits),
+    );
+
+    assert_eq!(texts(&document), ["table:| native |"]);
+    assert_eq!(document.tables.len(), 1);
+    assert_eq!(document.processing_warnings.len(), 1);
+    assert_eq!(document.processing_warnings[0].source, "region_vlm");
+}
+
+#[test]
+fn should_demote_a_heading_in_a_table_answer_to_a_paragraph() {
+    let document = table_answer_document("# Revenue\n\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |");
+
+    let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ElementKind::Paragraph,
+            ElementKind::Paragraph,
+            ElementKind::Table { table_index: 0 },
+            ElementKind::Paragraph
+        ]
+    );
+    assert_eq!(document.elements[1].text, "Revenue");
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "above\n\nRevenue\n\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n\nbelow\n"
+    );
+}
+
+#[test]
+fn should_list_the_answers_table_on_its_prebuilt_page_in_place_of_the_native_one() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
+    document.elements.push(table);
+    let mut pages: Vec<crate::types::PageContent> = (1..=2)
+        .map(|page_number| crate::types::PageContent {
+            page_number,
+            content: String::new(),
+            tables: Vec::new(),
+            image_indices: Vec::new(),
+            image_preprocessing: None,
+            hierarchy: None,
+            is_blank: None,
+            layout_regions: None,
+            speaker_notes: None,
+            section_name: None,
+            sheet_name: None,
+            ocr_confidence: None,
+            native_content: None,
+            geometry: None,
+            viewports: None,
+        })
+        .collect();
+    super::super::pages::reconcile_native_page_tables(&mut pages, &document.tables);
+    document.prebuilt_pages = Some(pages);
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        None,
+    );
+    super::super::native_finalize::reconcile_region_answer_pages(&mut document);
+
+    let pages = document.prebuilt_pages.as_ref().expect("pages");
+    assert_eq!(pages[0].tables.len(), 1);
+    assert_eq!(pages[0].tables[0].bounding_box, Some(REGION_BOX));
+    assert_eq!(pages[0].tables[0].cells, [["Name", "Qty"], ["Bolts", "12"]]);
+    assert!(pages[1].tables.is_empty());
+}
+
+#[test]
+fn should_give_two_identical_paragraph_answers_distinct_ids() {
+    let mut document = InternalDocument::default();
+    document.elements.push(paragraph_at(1, "one", 650.0, 700.0));
+    document.elements.push(page_break());
+    document.elements.push(paragraph_at(2, "two", 650.0, 700.0));
+    inject_region_results(
+        &mut document,
+        vec![
+            region_result(0, "A bar chart", region_hint(LayoutHintClass::Picture, 300.0, 600.0)),
+            region_result(1, "A bar chart", region_hint(LayoutHintClass::Picture, 300.0, 600.0)),
+        ],
+        None,
+    );
+
+    let answers: Vec<_> = document
+        .elements
+        .iter()
+        .filter(|element| element.text == "A bar chart")
+        .map(|element| element.id.clone())
+        .collect();
+    assert_eq!(answers.len(), 2);
+    assert_ne!(answers[0], answers[1]);
 }
 
 #[test]
@@ -140,6 +293,7 @@ fn should_list_a_parsed_table_answer_once_in_the_result_and_its_structure() {
     assert_eq!(tables[0].page, Some(1));
 }
 
+/// Guard against printing the table twice (in prose and from `tables`); main also writes it once.
 #[cfg(feature = "office")]
 #[test]
 fn should_write_a_parsed_table_answer_as_one_docx_table() {
@@ -160,6 +314,7 @@ fn should_write_a_parsed_table_answer_as_one_docx_table() {
     assert_eq!(body.matches("Bolts").count(), 1);
 }
 
+/// Guard against printing the table twice (in prose and from `tables`); main also writes it once.
 #[test]
 fn should_write_a_parsed_table_answer_once_in_pdf_output() {
     let markdown =

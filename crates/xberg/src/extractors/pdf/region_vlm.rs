@@ -34,7 +34,8 @@ use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, Relationship, RelationshipKind, RelationshipTarget,
+    ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, Relationship, RelationshipKind,
+    RelationshipTarget,
 };
 
 /// Minimum confidence threshold for a layout hint to trigger VLM region extraction.
@@ -531,10 +532,11 @@ fn remove_elements(document: &mut InternalDocument, drop: &[bool]) {
     });
 }
 
-/// Removes the native content a table or other region's `answer` replaces from the document elements.
-/// `document.tables` and any prebuilt pages are not touched, so the `tables` list keeps the native
-/// table, as do prebuilt `pages[n].tables` and Plain or Json page content; page content rendered
-/// from the elements, and pages built from them, show the answer. Returns where the removed content
+/// Removes the native content a table or other region's `answer` replaces from the document elements,
+/// reporting the replaced tables in `replaced_tables`. Neither `document.tables` nor any prebuilt pages are
+/// touched here: [`inject_region_results`] drops the replaced tables when the answer brings its own, and the
+/// caller then reconciles prebuilt `pages[n].tables`; prebuilt Plain or Json page content keeps the native
+/// text, while page content rendered from the elements, and pages built from them, show the answer. Returns where the removed content
 /// began in the remaining elements, and the depth of the first element replaced, so the answer takes
 /// its place; `None` when that element has no page of its own, as the flat path's table element
 /// pushed at the document's end, whose slot is not where its page is.
@@ -598,7 +600,9 @@ fn remove_region_content(
 /// recorded before the splice keep pointing at the correct element.
 ///
 /// A table region's answer that holds a table is parsed like a VLM OCR page ([`parse_table_answer`]);
-/// `limits` are the caller's security limits for that parse. Any other answer is one paragraph.
+/// `limits` are the caller's security limits for that parse, and an answer over them is dropped with a
+/// processing warning, the native content kept. Any other answer is one paragraph; a table region's keeps
+/// its lines in Markdown ([`MARKDOWN_LINE_BREAKS_ATTRIBUTE`]).
 pub(crate) fn inject_region_results(
     document: &mut InternalDocument,
     results: Vec<RegionVlmResult>,
@@ -606,9 +610,23 @@ pub(crate) fn inject_region_results(
 ) {
     for result in results {
         let page_num = (result.page_index + 1) as u32;
-        let parsed = (result.hint.class_name == LayoutHintClass::Table)
-            .then(|| parse_table_answer(&result.markdown, limits))
-            .flatten();
+        let is_table = result.hint.class_name == LayoutHintClass::Table;
+        let parsed = if is_table {
+            match parse_table_answer(&result.markdown, limits) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    document.processing_warnings.push(crate::types::ProcessingWarning {
+                        source: std::borrow::Cow::Borrowed("region_vlm"),
+                        message: std::borrow::Cow::Owned(format!(
+                            "page {page_num}: kept the native content of a table region whose VLM answer was refused: {error}"
+                        )),
+                    });
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         let mut replaced_tables = Vec::new();
         let replaced = answer_replaces_native(result.hint.class_name)
             .then(|| remove_region_content(document, page_num, &result.hint, &result.markdown, &mut replaced_tables))
@@ -622,7 +640,15 @@ pub(crate) fn inject_region_results(
                 splice_parsed_answer(document, insert_at, depth, page_num, &result.hint, answer)
             }
             None => {
-                let answer = InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
+                let mut answer =
+                    InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
+                if is_table {
+                    answer
+                        .attributes
+                        .get_or_insert_with(Default::default)
+                        .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
+                }
+                super::assign_unique_element_id(document, &mut answer);
                 splice_element(document, insert_at, answer)
             }
         };
@@ -630,21 +656,38 @@ pub(crate) fn inject_region_results(
     }
 }
 
-/// A table region's answer parsed into headings, lists, tables and paragraphs by the parser the VLM OCR
-/// route uses, so its tables are tables: in `tables`, in the document structure and in every output format.
-/// `None` when the answer holds no table, and when the parse fails: a table over the cell limit stays the
-/// paragraph of text it was before. An answer without a table is not spliced as structure, since a
-/// degenerate one (`* * * ---`) parses into empty list items. ~keep
-fn parse_table_answer(answer: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
-    crate::extraction::ocr_markdown::markdown_ocr_document(answer, limits)
-        .inspect_err(|error| tracing::warn!(%error, "keeping a VLM table region answer as text"))
-        .ok()
-        .flatten()
-        .filter(|document| !document.tables.is_empty())
+/// A table region's answer parsed into lists, tables and paragraphs by the parser the VLM OCR route uses,
+/// so its tables are tables: in `tables`, in the document structure and in every output format. One fence
+/// around the whole answer (```` ``` ````, ```` ```markdown ````, ```` ```md ````), as chat models write, is
+/// removed first. `Ok(None)` when the answer holds no table: one without is not spliced as structure, since
+/// a degenerate one (`* * * ---`) parses into empty list items. Fails when the answer's tables exceed the
+/// cell limit. ~keep
+fn parse_table_answer(answer: &str, limits: Option<&SecurityLimits>) -> crate::Result<Option<InternalDocument>> {
+    Ok(
+        crate::extraction::ocr_markdown::markdown_ocr_document(strip_wrapping_fence(answer), limits)?
+            .filter(|document| !document.tables.is_empty()),
+    )
+}
+
+/// `answer` without one backtick fence that opens on its first line and closes on its last, or `answer`
+/// itself when it has no such fence.
+fn strip_wrapping_fence(answer: &str) -> &str {
+    let trimmed = answer.trim();
+    let Some((opening, rest)) = trimmed.split_once('\n') else {
+        return answer;
+    };
+    let wraps = opening.trim_end().strip_prefix("```").is_some_and(|info| {
+        info.is_empty() || info.eq_ignore_ascii_case("markdown") || info.eq_ignore_ascii_case("md")
+    });
+    match rest.strip_suffix("```") {
+        Some(body) if wraps && (body.is_empty() || body.ends_with('\n')) => body,
+        _ => answer,
+    }
 }
 
 /// Splices the elements of a parsed answer in order from `at`, each on `page_num` inside the region's box and
-/// nested at `depth`, with its tables appended to the document's. Returns the index of the first element.
+/// nested at `depth`, with its tables appended to the document's. A heading in the answer becomes a paragraph:
+/// a region is a part of one page, never a section of the document. Returns the index of the first element.
 fn splice_parsed_answer(
     document: &mut InternalDocument,
     at: usize,
@@ -672,13 +715,15 @@ fn splice_parsed_answer(
     let mut first = None;
     let mut next = at;
     for mut element in answer.elements {
-        if let ElementKind::Table { table_index } = &mut element.kind {
-            *table_index += table_base;
+        match &mut element.kind {
+            ElementKind::Table { table_index } => *table_index += table_base,
+            kind @ (ElementKind::Heading { .. } | ElementKind::Title) => *kind = ElementKind::Paragraph,
+            _ => {}
         }
         element.depth += depth;
         element.page = Some(page_num);
         element.bbox = Some(region_box);
-        assign_unique_id(document, &mut element);
+        super::assign_unique_element_id(document, &mut element);
         next = match first {
             None => splice_element(document, next, element),
             Some(_) => {
@@ -688,9 +733,8 @@ fn splice_parsed_answer(
         };
         first.get_or_insert(next);
     }
-    let Some(first) = first else {
-        return at;
-    };
+    debug_assert!(first.is_some(), "a parsed answer holds at least its table");
+    let first = first.unwrap_or(at);
     let base = first as u32;
     for relationship in answer.relationships {
         document.push_relationship(Relationship {
@@ -703,24 +747,6 @@ fn splice_parsed_answer(
         });
     }
     first
-}
-
-/// Gives a spliced element an ID no element of `document` has. The parser numbered the answer's elements
-/// from zero with no page, so two answers would otherwise share IDs; the same loop as the formula splice.
-fn assign_unique_id(document: &InternalDocument, element: &mut InternalElement) {
-    let mut identity_index = document.elements.len() as u32;
-    loop {
-        element.id = crate::types::internal::InternalElementId::generate(
-            element.kind.discriminant(),
-            &element.text,
-            element.page,
-            identity_index,
-        );
-        if document.elements.iter().all(|existing| existing.id != element.id) {
-            break;
-        }
-        identity_index = identity_index.wrapping_add(1);
-    }
 }
 
 #[cfg(test)]

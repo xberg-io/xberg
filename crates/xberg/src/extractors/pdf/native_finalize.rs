@@ -465,6 +465,7 @@ pub(super) async fn recognize_native_formulas(
 pub(super) async fn inject_vlm_region_results(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
+    extraction_method: ExtractionMethod,
     markdown_layout_images: Option<&[image::RgbImage]>,
     markdown_layout_hints: Option<&[Vec<crate::pdf::structure::types::LayoutHint>]>,
     markdown_layout_detections: Option<&[crate::layout::DetectionResult]>,
@@ -484,7 +485,19 @@ pub(super) async fn inject_vlm_region_results(
                 "injecting VLM region results into document"
             );
             region_vlm::inject_region_results(doc, region_results, config.security_limits.as_ref());
+            if extraction_method == ExtractionMethod::Native {
+                reconcile_region_answer_pages(doc);
+            }
         }
+    }
+}
+
+/// Brings prebuilt `pages[n].tables` back in line with `doc.tables` after region answers replaced native
+/// tables: [`attach_prebuilt_pages`] reconciled them before the answers were injected.
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+pub(super) fn reconcile_region_answer_pages(doc: &mut InternalDocument) {
+    if let Some(pages) = doc.prebuilt_pages.as_mut() {
+        reconcile_native_page_tables(pages, &doc.tables);
     }
 }
 
