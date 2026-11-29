@@ -70,6 +70,45 @@ pub(crate) fn horizontal_rule_extent(path: &xberg_native_pdf::elements::PathCont
     ))
 }
 
+/// The vertical rules a path draws, each as `(x, bottom, top)` in PDF user space: the path itself
+/// when it is one rule, else every straight vertical line segment of a thin stroked path. A form
+/// generator strokes several box edges as one path of `m`/`l` pairs, which [`count_rules`] and the
+/// per-path rule helpers see as one shape that is no rule. A rectangle (`re`) is left out: a
+/// chart's plot frame is drawn as one. ~keep
+pub(crate) fn vertical_rule_segments(path: &xberg_native_pdf::elements::PathContent) -> Vec<(f32, f32, f32)> {
+    use xberg_native_pdf::elements::PathOperation;
+    if rule_orientation(path) == Some(RuleOrientation::Vertical) {
+        return vec![(
+            path.bbox.x + path.bbox.width * 0.5,
+            path.bbox.y,
+            path.bbox.y + path.bbox.height,
+        )];
+    }
+    if !path.has_stroke() || path.matrix.is_some() || path.stroke_width > GRID_EDGE_ALIGN_TOLERANCE_PTS {
+        return Vec::new();
+    }
+    let mut segments = Vec::new();
+    let mut current: Option<(f32, f32)> = None;
+    for operation in &path.operations {
+        match *operation {
+            PathOperation::MoveTo(x, y) => current = Some((x, y)),
+            PathOperation::LineTo(x, y) => {
+                if let Some((from_x, from_y)) = current
+                    && [from_x, from_y, x, y].iter().all(|value| value.is_finite())
+                    && (from_x - x).abs() <= GRID_EDGE_ALIGN_TOLERANCE_PTS
+                    && (from_y - y).abs() >= RULED_LINE_MIN_LENGTH_PTS
+                {
+                    segments.push(((from_x + x) * 0.5, from_y.min(y), from_y.max(y)));
+                }
+                current = Some((x, y));
+            }
+            PathOperation::CurveTo(.., x, y) => current = Some((x, y)),
+            PathOperation::Rectangle(..) | PathOperation::ClosePath => current = None,
+        }
+    }
+    segments
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RuleOrientation {
     Horizontal,
@@ -155,6 +194,42 @@ mod tests {
         // How SERFF and other print-era form generators draw table rules
         // (xberg-io/xberg#3352).
         assert_eq!(rule_orientation(&painted_bar(300.0)), Some(RuleOrientation::Horizontal));
+    }
+
+    #[test]
+    fn splits_a_stroked_path_of_box_edges_into_its_vertical_rules() {
+        // ntrs-20040081236 p50 strokes two edges of its column divider as one path.
+        let divider = PathContent::from_operations(vec![
+            PathOperation::MoveTo(406.38, 770.64),
+            PathOperation::LineTo(406.38, 741.48),
+            PathOperation::MoveTo(406.38, 686.28),
+            PathOperation::LineTo(406.38, 444.96),
+            PathOperation::MoveTo(48.24, 589.38),
+            PathOperation::LineTo(565.68, 589.38),
+            PathOperation::MoveTo(200.0, 400.0),
+            PathOperation::LineTo(200.0, 390.0),
+        ]);
+
+        assert_eq!(rule_orientation(&divider), None);
+        assert_eq!(
+            super::vertical_rule_segments(&divider),
+            vec![(406.38, 741.48, 770.64), (406.38, 444.96, 686.28)]
+        );
+    }
+
+    #[test]
+    fn a_rectangle_or_an_unstroked_outline_draws_no_vertical_rule() {
+        let frame = PathContent::from_operations(vec![PathOperation::Rectangle(60.0, 100.0, 300.0, 200.0)]);
+        let outline = PathContent::from_operations(vec![
+            PathOperation::MoveTo(60.0, 100.0),
+            PathOperation::LineTo(60.0, 300.0),
+            PathOperation::LineTo(90.0, 300.0),
+        ])
+        .with_fill(Color::black())
+        .with_stroke_width(0.0);
+
+        assert!(super::vertical_rule_segments(&frame).is_empty());
+        assert!(super::vertical_rule_segments(&outline).is_empty());
     }
 
     #[test]

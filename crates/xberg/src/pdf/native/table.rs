@@ -74,11 +74,12 @@ pub(crate) fn append_bordered_tables(strict: &mut Vec<NativeTable>, bordered: Ve
     );
 }
 
-/// Cap on candidate vertical regions per page. Real tables fit comfortably
-/// under this; prose-heavy pages can otherwise generate dozens of small
+/// Cap on candidate vertical bands per page, and on corridor splits per page. Real tables fit
+/// comfortably under this; prose-heavy pages can otherwise generate dozens of small
 /// regions that each go through `reconstruct_table` + `post_process_table`,
 /// burning CPU on guaranteed rejections. The cap is generous on purpose —
-/// the validation chain is fast.
+/// the validation chain is fast. The halves of a corridor split share one band
+/// (see [`truncate_regions_to_bands`]), so the cap never separates them. ~keep
 const MAX_REGIONS_PER_PAGE: usize = 20;
 const DENSE_NUMERIC_MIN_RECURRING_ROWS: usize = 5;
 const DENSE_NUMERIC_MIN_WORDS_PER_ROW: usize = 3;
@@ -980,6 +981,7 @@ pub(crate) fn extract_tables_heuristic(
         if skip_pages.contains(&page_number) {
             continue;
         }
+        let _page_span = tracing::debug_span!("xberg::pdf::heuristic_tables_page", page_index = page_idx).entered();
 
         let Some(segments) = per_page_segments.get(page_idx) else {
             continue;
@@ -1014,14 +1016,15 @@ pub(crate) fn extract_tables_heuristic(
             Vec::new()
         };
         let mut regions = cluster_words_into_vertical_regions_with_rules(&words, &label_rules);
-        if regions.len() > MAX_REGIONS_PER_PAGE {
+        let candidates = regions.len();
+        if truncate_regions_to_bands(&mut regions, MAX_REGIONS_PER_PAGE) {
             tracing::debug!(
                 page = page_number,
-                regions = regions.len(),
+                regions = candidates,
+                kept = regions.len(),
                 cap = MAX_REGIONS_PER_PAGE,
                 "heuristic table extraction: capping candidate regions on this page",
             );
-            regions.truncate(MAX_REGIONS_PER_PAGE);
         }
 
         let lifted_frame = crate::pdf::table_reconstruct::page_has_lifted_rotation_frame(segments, page_height);
@@ -1122,6 +1125,77 @@ fn without_title_lines(
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The path (`generic` or `definition_grid`) and top edge of each region the page loop sends to
+    /// generic reconstruction or to the definition-grid fallback, for the region gate tests.
+    static REGION_PATH_LOG: std::cell::RefCell<Vec<(&'static str, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn log_region_path(path: &'static str, region: &[crate::pdf::table_reconstruct::HocrWord]) {
+    let top = region.iter().map(|word| word.top).min().unwrap_or(u32::MAX);
+    REGION_PATH_LOG.with(|log| log.borrow_mut().push((path, top)));
+}
+
+#[cfg(test)]
+fn take_region_path_log() -> Vec<(&'static str, u32)> {
+    REGION_PATH_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+/// Whether every row of `lower` sits below every row of `upper`. Consecutive regions from vertical
+/// clustering always do; the two halves of a corridor split share their rows and do not, so the
+/// passes that join a region to the one after it must not join them. ~keep
+fn region_rows_below(
+    upper: &[crate::pdf::table_reconstruct::HocrWord],
+    lower: &[crate::pdf::table_reconstruct::HocrWord],
+) -> bool {
+    let upper_bottom = upper.iter().map(row_center).fold(f32::NEG_INFINITY, f32::max);
+    let lower_top = lower.iter().map(row_center).fold(f32::INFINITY, f32::min);
+    lower_top > upper_bottom
+}
+
+/// Keep the first `cap` vertical bands of `regions`, returning whether any region was dropped.
+///
+/// A band is a run of consecutive regions whose row-centre ranges overlap. Vertical clustering
+/// leaves consecutive regions separated by a row gap, so each is its own band and this is a plain
+/// truncation to `cap` regions; only the halves of a corridor split share their rows, and they
+/// are kept or dropped together. ~keep
+fn truncate_regions_to_bands(regions: &mut Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>, cap: usize) -> bool {
+    let mut bands = 0usize;
+    let mut band_bottom: Option<f32> = None;
+    let cut = regions.iter().position(|region| {
+        let centers = region.iter().map(row_center);
+        let top = centers.clone().fold(f32::INFINITY, f32::min);
+        let bottom = centers.fold(f32::NEG_INFINITY, f32::max);
+        match band_bottom {
+            Some(previous) if top <= previous => {
+                band_bottom = Some(previous.max(bottom));
+                false
+            }
+            _ if bands == cap => true,
+            _ => {
+                bands += 1;
+                band_bottom = Some(bottom);
+                false
+            }
+        }
+    });
+    if let Some(cut) = cut {
+        regions.truncate(cut);
+    }
+    cut.is_some()
+}
+
+/// `(left, top, right, bottom)` of a word region in the words' top-down image space.
+fn region_image_bounds(region: &[crate::pdf::table_reconstruct::HocrWord]) -> Option<(u32, u32, u32, u32)> {
+    let left = region.iter().map(|word| word.left).min()?;
+    let top = region.iter().map(|word| word.top).min()?;
+    let right = region.iter().map(|word| word.left.saturating_add(word.width)).max()?;
+    let bottom = region.iter().map(|word| word.top.saturating_add(word.height)).max()?;
+    Some((left, top, right, bottom))
+}
+
 /// A reconstructed table, its grid, and whether the definition-grid path produced it.
 type RegionTable = (Table, Option<crate::types::TableGrid>, bool);
 
@@ -1153,10 +1227,23 @@ fn reconstruct_page_region_tables(
         None => regions,
     };
     let ruling_paths = column_rules.paths();
+    // Page-space rules cannot be attributed to the words of a lifted rotation frame. ~keep
+    let page_rulings = if column_rules.attributes_source_rules() {
+        column_rulings(ruling_paths, page_height)
+    } else {
+        Vec::new()
+    };
     let mut tables = Vec::new();
     let mut definition_tables = Vec::new();
     let mut index = 0;
     while index < regions.len() {
+        let _region_span = tracing::debug_span!(
+            "xberg::pdf::heuristic_table_region",
+            region = index,
+            words = regions[index].len(),
+            bbox = ?region_image_bounds(&regions[index]),
+        )
+        .entered();
         let horizontal_rules = region_rules.get(index).copied().unwrap_or(0);
         // Several separately titled tables share one slab of aligned columns:
         // each title row, followed by a fresh header band, starts its own table.
@@ -1229,14 +1316,22 @@ fn reconstruct_page_region_tables(
         let Some((first, first_tracks, track_tolerance)) =
             reconstruct_label_heavy_financial_region(&regions[index], page_height, page_number)
         else {
-            let reconstructed = reconstruct_region_tables(
-                &regions[index],
-                page_height,
-                page_number,
-                allow_single_column,
-                horizontal_rules,
-                column_rules,
-            );
+            let reconstructed =
+                if admits_generic_reconstruction(&regions[index], horizontal_rules, allow_single_column, &page_rulings)
+                {
+                    #[cfg(test)]
+                    log_region_path("generic", &regions[index]);
+                    reconstruct_region_tables(
+                        &regions[index],
+                        page_height,
+                        page_number,
+                        allow_single_column,
+                        horizontal_rules,
+                        column_rules,
+                    )
+                } else {
+                    Vec::new()
+                };
             if reconstructed.is_empty() {
                 let frame = definition_grid::GridFrame {
                     page_height,
@@ -1251,6 +1346,8 @@ fn reconstruct_page_region_tables(
                         &[]
                     },
                 };
+                #[cfg(test)]
+                log_region_path("definition_grid", &regions[index]);
                 if let Some(grids) = definition_grid::segment_region(&regions[index], frame) {
                     definition_tables.extend(std::iter::repeat_n(true, grids.len()));
                     tables.extend(grids.into_iter().map(|table| (table, None, false)));
@@ -1348,7 +1445,7 @@ fn ruled_bands_continue(
     ruling_paths: &[PathContent],
     page_height: f32,
 ) -> bool {
-    if upper.is_empty() || lower.is_empty() {
+    if upper.is_empty() || lower.is_empty() || !region_rows_below(upper, lower) {
         return false;
     }
     let Some(upper_bottom) = upper.iter().map(|word| word.top + word.height).max() else {
@@ -3350,11 +3447,17 @@ fn split_regions_at_column_corridors(
     median_height: u32,
 ) {
     let mut index = 0;
-    while index < regions.len() && regions.len() < MAX_REGIONS_PER_PAGE {
+    let mut splits = 0usize;
+    // Bounded by splits, not by the region count: the count still holds the one-row fragments
+    // that the shape filter drops afterwards, and a page with many of them got no split at all. ~keep
+    while index < regions.len() && splits < MAX_REGIONS_PER_PAGE {
         match split_region_at_column_corridor(&regions[index], median_height) {
             Some((left, right)) => {
+                splits += 1;
+                // The right half shares the left half's rows, so it must stay next to it: the
+                // band-adjacency passes and the page's table order both follow region order. ~keep
                 regions[index] = left;
-                regions.push(right);
+                regions.insert(index + 1, right);
             }
             None => index += 1,
         }
@@ -3596,7 +3699,9 @@ fn attach_aligned_numeric_headers(
 ) {
     let mut index = 1;
     while index < regions.len() {
-        if is_aligned_numeric_header(&regions[index - 1], &regions[index], median_height, row_tolerance) {
+        if region_rows_below(&regions[index - 1], &regions[index])
+            && is_aligned_numeric_header(&regions[index - 1], &regions[index], median_height, row_tolerance)
+        {
             let data = regions.remove(index);
             regions[index - 1].extend(data);
             tracing::trace!(
@@ -3726,6 +3831,222 @@ fn reconstruct_region_table_with_column_gap(
 
 /// Row grouping tolerance, as a multiple of median word height, for heuristic region grids.
 const REGION_ROW_THRESHOLD_RATIO: f64 = 0.5;
+
+/// Fewest rows holding two or more cell tokens that a region needs to be reconstructed on its own.
+const REGION_MIN_MULTI_CELL_ROWS: usize = 3;
+
+/// Fewest multi-cell rows that admit a region of numeric data rows ([`has_numeric_data_rows`]).
+const REGION_MIN_NUMERIC_DATA_ROWS: usize = 2;
+
+/// Fewest dots in a leader run that stands in for an empty numeric cell.
+const LEADER_PLACEHOLDER_MIN_DOTS: usize = 3;
+
+/// The cell-token rows of a region that split into two or more cells
+/// ([`crate::table_core::multi_cell_token_rows`]).
+type CellTokenRows<'a> = [Vec<(
+    crate::pdf::table_reconstruct::HocrWord,
+    Vec<&'a crate::pdf::table_reconstruct::HocrWord>,
+)>];
+
+/// Whether the page loop runs the generic reconstruction ([`reconstruct_region_tables`]) on
+/// `region`.
+///
+/// Vertical clustering only checks that a region has three rows and two distinct left edges, which
+/// every indented paragraph meets, so prose regions ran the whole generic reconstruction before
+/// being rejected. An unruled region now needs [`REGION_MIN_MULTI_CELL_ROWS`] rows that split into
+/// two or more cells, rows of numeric data ([`has_numeric_data_rows`]) or a vertical rule between
+/// two of its cells ([`has_ruled_column_gap`]). A region with horizontal rules of its own, or a
+/// page that allows single-column tables, keeps the old path, and the definition-grid fallback
+/// still runs on a skipped region: its wrapped label rows can merge into one token. Titled splits,
+/// ruled band rejoins and label-heavy financial chains are decided before this point. ~keep
+fn admits_generic_reconstruction(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    horizontal_rules: usize,
+    allow_single_column: bool,
+    rulings: &[ColumnRuling],
+) -> bool {
+    if is_stacked_fraction_region(region) {
+        tracing::debug!(
+            words = region.len(),
+            "heuristic table region of stacked fractions rejected"
+        );
+        return false;
+    }
+    if allow_single_column || horizontal_rules > 0 {
+        return true;
+    }
+    let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
+    if has_multi_cell_rows(&rows) {
+        return true;
+    }
+    if has_numeric_data_rows(&rows) {
+        tracing::debug!(
+            reason = "numeric_data_rows",
+            rows = rows.len(),
+            words = region.len(),
+            "heuristic table region admitted"
+        );
+        return true;
+    }
+    let spanning = rulings_spanning(region, rulings);
+    if has_ruled_column_gap(&rows, &spanning) {
+        tracing::debug!(
+            reason = "ruled_column_gap",
+            rows = rows.len(),
+            words = region.len(),
+            "heuristic table region admitted"
+        );
+        return true;
+    }
+    tracing::debug!(
+        reason = "too_few_multi_cell_rows",
+        rows = rows.len(),
+        limit = REGION_MIN_MULTI_CELL_ROWS,
+        numeric_rows = numeric_data_row_count(&rows),
+        horizontal_rules,
+        spanning_rulings = spanning.len(),
+        words = region.len(),
+        "heuristic table region rejected"
+    );
+    false
+}
+
+/// Rows of item numbers and lone operators that a region needs to be a column of stacked
+/// fractions.
+const STACKED_FRACTION_OPERATOR_ROWS: usize = 2;
+
+/// Whether `region` is exercises of stacked fractions, `5. (2a/bc) × (3b/ac) × (5c/ab).`: rows
+/// holding only item numbers and the lone operators set on the fraction axis, between the
+/// numerator and denominator rows. Read as a table they split each fraction across rows and
+/// print beside the math rebuild of the same glyphs (Gutenberg 36670 p. 140), so the region
+/// is left to the math pass.
+pub(super) fn is_stacked_fraction_region(region: &[crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let is_item_number = |word: &str| {
+        let core = word
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+            .or_else(|| word.strip_suffix('.'))
+            .unwrap_or("");
+        !core.is_empty() && core.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let is_operator = |word: &str| matches!(word, "×" | "÷" | "+" | "−" | "-" | "=");
+    let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
+    rows.iter()
+        .filter(|row| {
+            let words: Vec<&str> = row
+                .iter()
+                .flat_map(|(_, members)| members.iter().flat_map(|word| word.text.split_whitespace()))
+                .collect();
+            words.iter().any(|word| is_operator(word))
+                && words.iter().any(|word| is_item_number(word))
+                && words
+                    .iter()
+                    .all(|word| is_operator(word) || is_item_number(word) || matches!(*word, "." | "," | ";"))
+        })
+        .count()
+        >= STACKED_FRACTION_OPERATOR_ROWS
+}
+
+/// A vertical rule in image space (y grows down the page), the frame region words are in.
+#[derive(Clone, Copy, Debug)]
+struct ColumnRuling {
+    x: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// Every vertical rule on the page ([`crate::pdf::rules::vertical_rule_segments`]), in image space.
+fn column_rulings(paths: &[PathContent], page_height: f32) -> Vec<ColumnRuling> {
+    paths
+        .iter()
+        .flat_map(crate::pdf::rules::vertical_rule_segments)
+        .map(|(x, bottom, top)| ColumnRuling {
+            x,
+            top: page_height - top,
+            bottom: page_height - bottom,
+        })
+        .collect()
+}
+
+/// The rulings that run the full height of `region`, from above its first row to below its last.
+fn rulings_spanning<'a>(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    rulings: &'a [ColumnRuling],
+) -> Vec<&'a ColumnRuling> {
+    let top = region.iter().map(|word| word.top).min();
+    let bottom = region.iter().map(|word| word.top.saturating_add(word.height)).max();
+    let (Some(top), Some(bottom)) = (top, bottom) else {
+        return Vec::new();
+    };
+    let tolerance = crate::pdf::rules::GRID_EDGE_ALIGN_TOLERANCE_PTS;
+    rulings
+        .iter()
+        .filter(|ruling| ruling.top <= top as f32 + tolerance && ruling.bottom >= bottom as f32 - tolerance)
+        .collect()
+}
+
+/// Whether one of `spanning` runs through the gap between two cell tokens of one row. A form draws
+/// each field as a box, and the divider between two boxes of one row is a column boundary even when
+/// the boxes hold only a heading row and one value (ntrs-20040081236 p50, boxes 7 and 8). Its rules
+/// above and below can sit nearer to the neighbouring boxes' text, so the region is credited none.
+/// A chart's axis starts below its own label, so it does not span a region that holds the label. ~keep
+fn has_ruled_column_gap(rows: &CellTokenRows<'_>, spanning: &[&ColumnRuling]) -> bool {
+    spanning.iter().any(|ruling| {
+        rows.iter().any(|row| {
+            row.windows(2).any(|pair| {
+                let (left, right) = (&pair[0].0, &pair[1].0);
+                left.left.saturating_add(left.width) as f32 <= ruling.x && ruling.x <= right.left as f32
+            })
+        })
+    })
+}
+
+/// Whether a region has [`REGION_MIN_MULTI_CELL_ROWS`] rows that split into two or more cells,
+/// counted with the grid's own row model and cell merge ([`crate::table_core::multi_cell_token_rows`]);
+/// a row that merges into one token can fill at most one grid cell. ~keep
+fn has_multi_cell_rows(rows: &CellTokenRows<'_>) -> bool {
+    rows.len() >= REGION_MIN_MULTI_CELL_ROWS
+}
+
+/// Whether a region is a block of numeric data rows: at least [`REGION_MIN_NUMERIC_DATA_ROWS`] rows
+/// split into two or more cells, each holding [`DENSE_NUMERIC_MIN_WORDS_PER_ROW`] numeric cell
+/// tokens. A statistical table interrupts its columns with one-cell section titles, so a section
+/// with two data rows has too few multi-cell rows for [`has_multi_cell_rows`], yet its values glue
+/// onto a later line when the region is not reconstructed. A formula, a chart's tick labels or a
+/// prose row split by wide spacing carries at most two numerals per row. ~keep
+fn has_numeric_data_rows(rows: &CellTokenRows<'_>) -> bool {
+    rows.len() >= REGION_MIN_NUMERIC_DATA_ROWS && numeric_data_row_count(rows) == rows.len()
+}
+
+/// How many of `rows` hold [`DENSE_NUMERIC_MIN_WORDS_PER_ROW`] numeric cell tokens.
+fn numeric_data_row_count(rows: &CellTokenRows<'_>) -> usize {
+    rows.iter()
+        .filter(|row| {
+            row.iter().filter(|(_, members)| is_numeric_cell_token(members)).count() >= DENSE_NUMERIC_MIN_WORDS_PER_ROW
+        })
+        .count()
+}
+
+/// Whether every word of a cell token is a number or a leader-dot placeholder.
+fn is_numeric_cell_token(members: &[&crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let mut words = members.iter().flat_map(|word| word.text.split_whitespace()).peekable();
+    words.peek().is_some() && words.all(|word| is_numeric_cell_word(word) || is_leader_placeholder(word))
+}
+
+/// A number once its grouping, sign, currency, percent and footnote marks are stripped: `1,564`,
+/// `(44.0)`, `$12`, `3.5%`, `-7`.
+fn is_numeric_cell_word(word: &str) -> bool {
+    let mut digits = word
+        .chars()
+        .filter(|c| !matches!(c, ',' | '.' | '(' | ')' | '$' | '%' | '*' | '-'))
+        .peekable();
+    digits.peek().is_some() && digits.all(|c| c.is_ascii_digit())
+}
+
+/// A run of leader dots that fills a numeric cell with no value.
+fn is_leader_placeholder(word: &str) -> bool {
+    word.chars().count() >= LEADER_PLACEHOLDER_MIN_DOTS && word.chars().all(|c| c == '.' || c == '\u{2026}')
+}
 
 fn reconstruct_region_grid(
     region: &[crate::pdf::table_reconstruct::HocrWord],
@@ -9159,3 +9480,9 @@ mod ruled_tier_tests;
 
 #[cfg(test)]
 mod ruled_label_header_tests;
+
+#[cfg(test)]
+mod region_order_tests;
+
+#[cfg(test)]
+mod region_gate_tests;

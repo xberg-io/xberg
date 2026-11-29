@@ -8,13 +8,9 @@
 
 **2.7.3 Test Statistic and Reference Distribution**
 
-*2*
+χ<sup>*2*</sup>*(obs)*: A measure of how well the observed number of template "hits" matches the expected number of template "hits" (under an assumption of randomness).
 
-χ *(obs)*: A measure of how well the observed number of template "hits" matches the expected number of template "hits" (under an assumption of randomness).
-
-*2*
-
-The reference distribution for the test statistic is the χ distribution.
+The reference distribution for the test statistic is the χ<sup>*2*</sup> distribution.
 
 **2.7.4 Test Description**
 
@@ -37,22 +33,12 @@ For example, if $ε = 10100100101110010110$, then $n = 20$. If $N = 2$ and $M = 
 | 7-9 | 001 | Increment to 2 | 011 | 1 |
 | 8-10 | 010 (hit) | 2 | 110 | 1 |
 
-Thus, $W_{1} = 2$, and $W = 1$.
+Thus, $W_{1} = 2$, and $W_{2} = 1$.
 
-2
+$µ = (M-m+1)/2^{m}$
 
-$$
-µ = (M-m+1)/2
-$$
-
-- (3) Under an assumption of randomness, compute the theoretical mean µ and variance σ :
-
-*m*
-
-2
+- (3) Under an assumption of randomness, compute the theoretical mean µ and variance σ<sup>2</sup>:
 
  1 2*m* −1
 
-2
-
-$σ = M$  − . *m*  2 2<sup>2</sup><sup>*m*</sup> 
+$σ^{2} = M$  − . *m*  2 2<sup>2</sup><sup>*m*</sup> 

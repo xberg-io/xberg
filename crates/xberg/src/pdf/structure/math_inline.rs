@@ -328,6 +328,11 @@ impl SideBySideTerms {
             }
             previous = Some(ch);
             closed_elsewhere = false;
+            match ch {
+                '(' | '[' | '{' => {
+                    if self.depth == 0 {
+                        self.group_numeric = true;
+                        self.group_whole = index == 0 && !self.previous_operand;
             let after_whole_group = std::mem::take(&mut self.after_whole_group);
             match ch {
                 '(' | '[' | '{' => {
@@ -492,7 +497,7 @@ fn classify_token(raw: &str, start: usize, end: usize) -> Option<Token> {
     let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
     let separator = raw[body.len()..].contains([',', ';']);
     let end = end - (raw.len() - body.len());
-    if body.is_empty() {
+    if body.is_empty() || has_stray_underscore(body) || has_compound_assignment(body) {
         return None;
     }
 
@@ -556,6 +561,38 @@ fn classify_token(raw: &str, start: usize, end: usize) -> Option<Token> {
         superscript,
         separator,
     })
+}
+
+/// Whether an underscore in `body` scripts nothing: a subscript (`x_1`, `a)_n`, `y_{i}`) follows
+/// an operand and opens its script. A garbled OCR text layer is full of loose underscores
+/// (`[_`, `_+!`, `=L(_`, `)_,-_` on NACA report 1135 p. 8), which read as operators had
+/// the line written as one `$...$` run.
+fn has_stray_underscore(body: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    chars.iter().enumerate().any(|(index, &ch)| {
+        let after_operand = index
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .is_some_and(|&before| before.is_alphanumeric() || matches!(before, ')' | ']' | '}'));
+        let opens_script = chars
+            .get(index + 1)
+            .is_some_and(|&next| next.is_alphanumeric() || next == '{');
+        ch == '_' && !(after_operand && opens_script)
+    })
+}
+
+/// Whether a relation in `body` follows an arithmetic operator glued to it (`-=`, `+=`, `*=`,
+/// `/=`): a compound assignment of source code, never an equation of prose. NACA report 1135
+/// p. 34's garbled OCR line `.1092 -= .2602` was written as `$.1092 -= .2602$`.
+fn has_compound_assignment(body: &str) -> bool {
+    let mut previous = None;
+    for ch in body.chars() {
+        if is_math_relation(ch) && previous.is_some_and(|before| matches!(before, '+' | '-' | '\u{2212}' | '*' | '/')) {
+            return true;
+        }
+        previous = Some(ch);
+    }
+    false
 }
 
 /// Letters in the longest unbroken run of `body`: `f(x)` holds single-letter variables
@@ -829,6 +866,27 @@ mod tests {
             spans("The area of a circle is A = pi r^2 for a radius r."),
             ["A = pi r^2"]
         );
+    }
+
+    /// NACA report 1135 p. 8: lines of its garbled OCR text layer read as one `$...$` run
+    /// each, through loose underscores taken as operators.
+    #[test]
+    fn should_leave_garbled_ocr_text_with_loose_underscores_out_of_math() {
+        for garbled in [
+            "T,,= T, 2.1 [- (5\"+ 1) M, * -- [_ _+! .T -1 =L(_ i-)_,-_ 2]'-' L2,_M,'-(5\"- l)j [adiab, perf] (88b)",
+            "1 u2+ _ p_=l 2 , 7 P2 [adiab, perf] (86b)",
+        ] {
+            assert_eq!(spans(garbled), Vec::<&str>::new(), "{garbled}");
+        }
+        assert_eq!(spans("so x_1 = y_{i} holds"), ["x_1 = y_{i}"]);
+    }
+
+    /// NACA report 1135 p. 34: `-=` glued together is a compound assignment, not a relation.
+    #[test]
+    fn should_leave_a_compound_assignment_out_of_math() {
+        assert_eq!(spans("-_ .1092 -= .2602"), Vec::<&str>::new());
+        assert_eq!(spans("then a - b = c holds"), ["a - b = c"]);
+        assert_eq!(spans("so x=-1 holds"), ["x=-1"]);
     }
 
     #[test]

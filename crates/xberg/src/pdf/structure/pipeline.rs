@@ -31,7 +31,7 @@ use super::constants::{
 };
 use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
 use super::paragraphs::{
-    accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_with_gaps,
+    accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
     split_embedded_list_items,
 };
 use super::text_repair::{
@@ -80,6 +80,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod prose_rows;
 mod script_evidence;
+mod stray_scripts;
 
 type HeadingMap = Vec<(f32, Option<u8>)>;
 
@@ -1305,25 +1306,44 @@ fn segments_to_paragraphs_with_folio(
 ) -> Vec<PdfParagraph> {
     let segments = place_script_stacks_after_bases(order_segments_in_reading_frames(segments));
     let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
+    let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
-    *accepted_folio = merge_native_continuations(&mut paragraphs, paragraph_gap_ys, isolated_folio_page_height);
+    *accepted_folio = merge_native_continuations_keeping_apart(
+        &mut paragraphs,
+        paragraph_gap_ys,
+        isolated_folio_page_height,
+        &row_breaks,
+    );
     synchronize_paragraph_text_metadata(&mut paragraphs);
     paragraphs
 }
 
+#[cfg(test)]
 fn merge_native_continuations(
     paragraphs: &mut Vec<PdfParagraph>,
     paragraph_gaps: &[f32],
     isolated_folio_page_height: Option<f32>,
 ) -> Option<FolioBounds> {
+    merge_native_continuations_keeping_apart(paragraphs, paragraph_gaps, isolated_folio_page_height, &[])
+}
+
+/// Merges continuation paragraphs, never across a row break a moved stray script left.
+fn merge_native_continuations_keeping_apart(
+    paragraphs: &mut Vec<PdfParagraph>,
+    paragraph_gaps: &[f32],
+    isolated_folio_page_height: Option<f32>,
+    row_breaks: &[stray_scripts::RowBreak],
+) -> Option<FolioBounds> {
     let accepted = isolated_folio_page_height.and_then(|height| classify_isolated_folio_header(paragraphs, height));
+    let keep_apart =
+        |current: &PdfParagraph, next: &PdfParagraph| stray_scripts::keeps_apart(row_breaks, current, next);
     if accepted.is_some() {
         let mut body = paragraphs.split_off(1);
-        merge_continuation_paragraphs_with_gaps(&mut body, paragraph_gaps);
+        merge_continuation_paragraphs_keeping_apart(&mut body, paragraph_gaps, keep_apart);
         paragraphs.append(&mut body);
     } else {
-        merge_continuation_paragraphs_with_gaps(paragraphs, paragraph_gaps);
+        merge_continuation_paragraphs_keeping_apart(paragraphs, paragraph_gaps, keep_apart);
     }
     accepted
 }
@@ -3031,6 +3051,177 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
         && crate::script_run::is_script_run_forward_gap(previous_start, previous_end, next_start, font_size)
 }
 
+/// Font size of a script set at its base's right edge, as a fraction of the base's. A drop cap is
+/// several times the text beside it, and a run at nearly the base's size is not a script.
+const EDGE_SCRIPT_SIZE_RATIO: std::ops::RangeInclusive<f32> = 0.5..=0.8;
+/// A script set at its base's right edge sits more than this many ems of the base off the base's
+/// line: text set on the line is not a script.
+const EDGE_SCRIPT_MIN_SHIFT_EM: f32 = 0.1;
+/// A raised script set at its base's right edge sits at most this many ems of the base above the
+/// base's line. NIST SP 800-22 p. 49 raises the exponents of `ψ²ₘ` 0.52 em, past the half-em row
+/// reach of [`crate::script_run`], and the next line is a whole em away.
+const EDGE_SCRIPT_MAX_RAISE_EM: f32 = 0.6;
+/// A lowered script set at its base's right edge sits at most this many ems of the base below the
+/// base's line. Indices drop a quarter em (`ψₘ` 0.26 em on NIST SP 800-22 p. 49); an exponent of
+/// the row below, in a table of units set about an em apart (NIST SP 811 p. 18), sits further.
+const EDGE_SCRIPT_MAX_DROP_EM: f32 = 0.35;
+/// How far, in ems of the base, a script set at its base's right edge may start from that edge,
+/// before or after it.
+const EDGE_SCRIPT_MAX_EDGE_OFFSET_EM: f32 = 0.25;
+/// A script holds fewer letters than this: `i+1`, `m`, `nd`; a run of three is a word (`Mean`).
+const EDGE_SCRIPT_MIN_WORD_LETTERS: usize = 3;
+/// A base taller than this many times its font size is a stretched glyph (a bracket or an integral
+/// drawn at display size), which the text beside it does not hang on as a script.
+const SCRIPT_BASE_MAX_HEIGHT_FACTOR: f32 = 1.5;
+/// Largest difference in size and baseline, as a fraction of the script's size, between two pieces
+/// of one script.
+const SCRIPT_PIECE_TOLERANCE: f32 = 0.1;
+/// How far, in ems of the script, the next piece of a script may start past the end of the one
+/// before it. The pieces of `m−1` touch; a member of a script stack two places on, past a member of
+/// the other size, starts a run's width away.
+const SCRIPT_PIECE_MAX_GAP_EM: f32 = 0.25;
+/// How far, in ems of the script, the next piece of a script may start before the end of the one
+/// before it: `1` of `m−1` starts under the minus's side bearing.
+const SCRIPT_PIECE_MAX_OVERLAP_EM: f32 = 0.1;
+/// Most runs one script is set in: `(`, `m`, `+`, `1`, `)` of `Φ^{(m+1)}` on NIST SP 800-22 p. 81.
+/// A longer run of script-size text is not a script and is refused whole, as a script stack past its
+/// window is.
+pub(super) const SCRIPT_UNIT_MAX_RUNS: usize = 6;
+/// Most glyphs of one script set in several runs: `−0.15`, `(m+1)`. NIST SP 800-22 p. 67's exponent
+/// `r(Q+M−r)−MQ` is longer and is left as it is.
+const SCRIPT_UNIT_MAX_GLYPHS: usize = 8;
+
+/// Whether the joined text of the runs of one script reads as a script: one word of at most
+/// [`SCRIPT_UNIT_MAX_GLYPHS`] glyphs and fewer than three letters, holding a letter or digit, and
+/// nothing but letters, digits, signs, brackets, points and commas (`0.08`, `−0.15`, `(m+1)`).
+fn is_script_unit_text(text: &str) -> bool {
+    let glyphs: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    !glyphs.is_empty()
+        && glyphs.len() <= SCRIPT_UNIT_MAX_GLYPHS
+        && text.split_whitespace().count() == 1
+        && glyphs.iter().any(|c| c.is_alphanumeric())
+        && glyphs.iter().filter(|c| c.is_alphabetic()).count() < EDGE_SCRIPT_MIN_WORD_LETTERS
+        && glyphs
+            .iter()
+            .all(|&c| c.is_alphanumeric() || matches!(c, '+' | '−' | '-' | '(' | ')' | '[' | ']' | '.' | ','))
+}
+
+/// Whether `unit`, runs at one size on one line each starting where the one before ends, is one
+/// script of `base`: every run sized and shifted as a script of a base that carries one, at most
+/// [`SCRIPT_UNIT_MAX_RUNS`] runs, their joined text a script.
+pub(crate) fn is_script_unit_of(base: &SegmentData, unit: &[&SegmentData]) -> bool {
+    !unit.is_empty()
+        && unit.len() <= SCRIPT_UNIT_MAX_RUNS
+        && is_script_base(base)
+        && unit.iter().all(|run| is_sized_and_shifted_script_of(base, run))
+        && is_script_unit_text(&unit.iter().map(|run| run.text.as_str()).collect::<String>())
+}
+
+/// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
+/// other glyphs, and it is not a stretched glyph. A lone bracket, a large operator and an integral
+/// drawn at display size are set beside the text that follows them, not under it.
+pub(crate) fn is_script_base(base: &SegmentData) -> bool {
+    let text = base.text.trim_end();
+    let carries = text.chars().next_back().is_some_and(|last| {
+        last.is_alphanumeric()
+            || (matches!(last, ')' | ']' | '}') && text.chars().filter(|c| !c.is_whitespace()).count() > 1)
+    });
+    let stretched = base.height.is_finite()
+        && base.font_size.is_finite()
+        && base.height > base.font_size * SCRIPT_BASE_MAX_HEIGHT_FACTOR;
+    carries && !stretched && !base.is_monospace
+}
+
+/// Whether `script` sits off `base`'s line as a sub- or superscript does: raised a tenth to six
+/// tenths of an em, or lowered a tenth to about a third.
+fn script_shift_fits(base: &SegmentData, script: &SegmentData) -> bool {
+    let size = base.font_size;
+    let rise = script.upright_baseline() - base.upright_baseline();
+    rise.is_finite()
+        && ((rise > size * EDGE_SCRIPT_MIN_SHIFT_EM && rise <= size * EDGE_SCRIPT_MAX_RAISE_EM)
+            || (-rise > size * EDGE_SCRIPT_MIN_SHIFT_EM && -rise <= size * EDGE_SCRIPT_MAX_DROP_EM))
+}
+
+/// Whether `script` is sized and placed as a script of `base`, wherever it starts: half to four
+/// fifths of its size, in its frame and role, off its line by a script's shift.
+fn is_sized_and_shifted_script_of(base: &SegmentData, script: &SegmentData) -> bool {
+    let size = base.font_size;
+    !script.is_monospace
+        && base.assigned_role == script.assigned_role
+        && base.has_same_rotation(script)
+        && size.is_finite()
+        && script.font_size.is_finite()
+        && size > 0.0
+        && script.font_size > 0.0
+        && EDGE_SCRIPT_SIZE_RATIO.contains(&(script.font_size / size))
+        && script_shift_fits(base, script)
+}
+
+/// Whether `script` is a sub- or superscript set at the right edge of `base`: a short run at half to
+/// four fifths of its size, starting within a quarter em of its right edge, raised a tenth to six
+/// tenths of an em or lowered a tenth to about a third.
+///
+/// [`is_script_run_of`] reaches a lone mark only 0.35 em off the line, so a raised exponent past that
+/// (`x_i^2` on NIST SP 800-22 p. 115, 0.46 em up) was set apart from its base. This rule asks the
+/// mark to start at the base's edge instead of anywhere inside it, which a run of the next line does
+/// not do.
+#[cfg(test)]
+pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> bool {
+    is_script_unit_text(&script.text) && is_edge_placed(base, script)
+}
+
+/// Whether `script` is placed as an edge script of `base`, whatever its text: sized and shifted as
+/// one, starting within a quarter em of the right edge of a base that carries scripts. The `−` that
+/// opens `s^{−2}` (NIST SP 811 p. 18) is placed so, and is a script with the digit after it.
+pub(crate) fn is_edge_placed(base: &SegmentData, script: &SegmentData) -> bool {
+    let (_, base_end) = base.upright_advance_extent();
+    let (script_start, _) = script.upright_advance_extent();
+    base_end.is_finite()
+        && script_start.is_finite()
+        && is_script_base(base)
+        && is_sized_and_shifted_script_of(base, script)
+        && (script_start - base_end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
+}
+
+/// Whether `next` abuts the edge script `script` of `base` on the same side of the base's line, at
+/// another size and within a script's shift of that line: the shape of a nested script stack, which the stack rules read, marking a stack of
+/// up to eight members and refusing a longer one whole.
+pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next: &SegmentData) -> bool {
+    let line = base.upright_baseline();
+    let same_side = (script.upright_baseline() - line) * (next.upright_baseline() - line) > 0.0;
+    let (_, end) = script.upright_advance_extent();
+    let (start, _) = next.upright_advance_extent();
+    same_side
+        && next.has_same_rotation(script)
+        && script_shift_fits(base, next)
+        && next.font_size < base.font_size
+        && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
+        && (start - end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
+}
+
+/// Whether `next` sits at the size and on the line of the script run `script` and starts where it
+/// ends: the next run of the same script, whatever its text (`.` between the digits of `0.08`).
+pub(crate) fn abuts_script_run(script: &SegmentData, next: &SegmentData) -> bool {
+    if script.is_monospace
+        || next.is_monospace
+        || script.assigned_role != next.assigned_role
+        || !script.has_same_rotation(next)
+    {
+        return false;
+    }
+    let size = script.font_size;
+    let (_, end) = script.upright_advance_extent();
+    let (start, _) = next.upright_advance_extent();
+    let gap = start - end;
+    let drift = (next.upright_baseline() - script.upright_baseline()).abs();
+    [size, next.font_size, gap, drift].iter().all(|value| value.is_finite())
+        && size > 0.0
+        && (next.font_size - size).abs() <= size * SCRIPT_PIECE_TOLERANCE
+        && drift <= size * SCRIPT_PIECE_TOLERANCE
+        && gap >= -size * SCRIPT_PIECE_MAX_OVERLAP_EM
+        && gap <= size * SCRIPT_PIECE_MAX_GAP_EM
+}
+
 /// How many runs after a base are searched for the members of its script stack: one more than the
 /// longest stack, so a longer one is seen as too long and refused, not cut short.
 pub(super) const SCRIPT_STACK_WINDOW: usize = xberg_native_pdf::document::MAX_STACK_MEMBERS + 1;
@@ -3846,6 +4037,20 @@ impl PendingParagraph {
     }
 }
 
+/// Whether the paragraph opens with a bare marker on a line of its own that starts right of
+/// where the next line's first run ends. A list marker hangs at or left of its body; an
+/// equation number set at the right margin (`(96)` on a NACA report page) is followed by the
+/// next line of the display far to its left, and read as `(96)\nat =_ ...` it became an item.
+fn is_marker_past_next_line(lines: &[&SegmentData]) -> bool {
+    let [marker, next, ..] = lines else {
+        return false;
+    };
+    is_bare_list_marker(&marker.text)
+        && next.has_same_rotation(marker)
+        && (next.upright_baseline() - marker.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
+        && marker.upright_advance_extent().0 >= next.upright_advance_extent().1
+}
+
 fn finalize_paragraph(
     lines: &[&SegmentData],
     heading_map: &[(f32, Option<u8>)],
@@ -3881,6 +4086,7 @@ fn finalize_paragraph(
     // body: the touching runs `(0)` `i` of an arXiv 2302.00681 page 3 axis label read as an item
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
+        && !is_marker_past_next_line(lines)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -4257,9 +4463,12 @@ const CAPTION_LABELS: &[&str] = &["table", "figure", "fig.", "fig", "chart", "ex
 /// folio or a figure, and a caption label opens a caption: 2026-13845 set its five-digit
 /// page numbers in 11pt bold and its table titles (`TABLE 1—SAN JOAQUIN VALLEY ...`) at
 /// 10pt over a 9pt body, so both became H1s, and the dozen false headings then outnumbered
-/// the bold body-size section titles enough to block their promotion.
+/// the bold body-size section titles enough to block their promotion. A piece of a display
+/// formula ([`super::classify::reads_as_math_fragment`]) names none either.
 fn names_a_section(text: &str) -> bool {
-    text.chars().any(char::is_alphabetic) && !opens_with_caption_label(text)
+    text.chars().any(char::is_alphabetic)
+        && !opens_with_caption_label(text)
+        && !super::classify::reads_as_math_fragment(text)
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {
@@ -6526,6 +6735,9 @@ struct TableCoverage {
     /// For each run, every place a cell has it: the cell in `cell_runs` and the position in it, so a
     /// piece is tested only where its first run occurs instead of in every cell.
     run_index: ahash::AHashMap<String, Vec<(u32, u32)>>,
+    /// Each cell's ASCII glyph runs at its row and column, for a formula stacked over several
+    /// rows: [`TableCoverage::holds_more_than`].
+    grid: Vec<Vec<Vec<String>>>,
 }
 
 /// Normalized length, in characters, at which [`TableCoverage::carries_with`] stops matching a segment against the
@@ -6542,7 +6754,9 @@ impl TableCoverage {
         let mut row_words = Vec::new();
         let mut words = ahash::AHashSet::new();
         let mut cell_runs = Vec::new();
+        let mut grid = Vec::new();
         for row in rows {
+            grid.push(row.iter().map(|cell| ascii_runs(&alphanumeric_runs(cell))).collect());
             cell_runs.extend(
                 row.iter()
                     .map(|cell| alphanumeric_runs(cell))
@@ -6586,7 +6800,53 @@ impl TableCoverage {
             cell_runs,
             word_rows,
             run_index,
+            grid,
         }
+    }
+
+    /// Whether the smallest block of cells that holds every glyph run of a formula also holds
+    /// runs the formula lacks: the formula rebuilt from part of what the grid prints. Gutenberg
+    /// 38769 p. 458's Ex. 34 integral lost its integral sign (`Z`) and 33283 p. 265's lines their
+    /// `1` numerators; a fraction the grid holds whole (36670 p. 177's `(x+2)/y = 1/2`) is
+    /// complete and is not this grid's copy to drop. `None` when no block holds the formula.
+    fn holds_more_than(&self, formula: &[String]) -> Option<bool> {
+        if formula.iter().any(|run| !self.run_index.contains_key(run)) {
+            return None;
+        }
+        let mut wanted: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
+        for run in formula {
+            *wanted.entry(run.as_str()).or_default() += 1;
+        }
+        let columns = self.grid.iter().map(Vec::len).max().unwrap_or(0);
+        let mut best: Option<(usize, bool)> = None;
+        for top in 0..self.grid.len() {
+            for left in 0..columns {
+                for right in left..columns {
+                    let mut held: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
+                    let mut total = 0usize;
+                    for (row_offset, row) in self.grid[top..].iter().enumerate() {
+                        let area = (row_offset + 1) * (right - left + 1);
+                        if best.is_some_and(|(best_area, _)| area >= best_area) {
+                            break;
+                        }
+                        for cell in row.iter().take(right + 1).skip(left) {
+                            for run in cell {
+                                *held.entry(run.as_str()).or_default() += 1;
+                                total += 1;
+                            }
+                        }
+                        if wanted
+                            .iter()
+                            .all(|(run, count)| held.get(run).is_some_and(|held| held >= count))
+                        {
+                            best = Some((area, total > formula.len()));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(_, more)| more)
     }
 
     /// Whether the grid represents `text`. A run shorter than [`MIN_CROSS_CELL_RUN_GLYPHS`] is
@@ -6940,23 +7200,48 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     #[cfg(test)]
     CARRY_CHECKS.with(|checks| checks.set(checks.get() + 1));
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
-    // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
+    // can carry. Every one must be there, so a formula in a column the grid omitted is kept. A formula of
+    // several glyph runs that one cell prints in order is that cell's text, emitted once, by the table.
+    // A fraction's parts are stacked, so a grid over it puts them in rows of their own. A fraction
+    // rebuilt from only part of the cells that hold it is a broken copy of what the grid prints and is
+    // dropped; a whole one is kept ([`TableCoverage::holds_more_than`]).
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
         let spelled = tex_as_cell_text(seg_text, false);
+        let runs = alphanumeric_runs(&spelled);
+        let formula_runs = ascii_runs(&runs);
+        let incomplete_copy = seg_text.contains("\\frac")
+            && formula_runs.len() >= MIN_FORMULA_CELL_RUNS
+            && table.holds_more_than(&formula_runs) == Some(true);
         let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
         // Joined, a formula must match one cell's runs with their separators, from its first
         // operator to its last: its words alone drop the operators (`x2+y3` against a cell
-        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints.
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints, and a
+        // formula of one glyph run (`x^{2}`) occurs inside many cells by accident.
         let joined = tex_as_cell_text(seg_text, true);
-        let joined_carried = !drops_a_command(seg_text)
+        let joined_runs = alphanumeric_runs(&joined);
+        let joined_carried = joined_runs.len() >= MIN_FORMULA_CELL_RUNS
+            && !drops_a_command(seg_text)
             && ends_in_sentence_punctuation_only(&joined)
-            && table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
-        return carried || joined_carried;
+            && table.cell_spells_spaced_apart(&joined_runs);
+        return incomplete_copy || carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
 }
+
+/// The runs of ASCII letters and digits: TeX spells a Greek letter as a command, which a cell
+/// prints as the letter itself, so only these compare between a formula and the cells.
+fn ascii_runs(runs: &[TextRun]) -> Vec<String> {
+    runs.iter()
+        .filter(|run| run.run.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|run| run.run.clone())
+        .collect()
+}
+
+/// Glyph runs a formula needs before one cell holding them in order makes it that cell's text: a run
+/// or two (`x`, `x^{2}`) occur inside many cells by accident.
+const MIN_FORMULA_CELL_RUNS: usize = 3;
 
 /// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
 /// its spelling then leaves out what the command prints.

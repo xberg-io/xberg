@@ -4,31 +4,25 @@ This test rejects sequences which show too many or too few occurrences of *m*-ru
 
 To implement this test, parameters *M* and *N* are determined so that *n* = *MN*, i.e., the original string is partitioned into *N* blocks, each of length *M*.
 
-Let *W* ˜ = *W* ˜ *m* in the jth block.
+Let *W*<sub>*j*</sub> ˜ = *W*<sub>*j*</sub> ˜ *m* in the jth block.
 
-*j j* (<sup>*m*</sup>, *n*) <sup>be the number of (possibly overlapping) runs of ones of length</sup>
+(<sup>*m*</sup>, *n*) <sup>be the number of (possibly overlapping) runs of ones of length</sup>
 
 The asymptotic distribution of *W*<sub>*j*</sub> is the compound Poisson distribution (the so-called Pòlya-Aeppli law, see[1]):
 
 
 
-*t*
+λ(*e*<sup>*t*</sup> −1)<sup></sup> *E* exp{<sup>*tW*</sup> ˜ <sub>*j*</sub> } <sup>→</sup> exp  (5) 
 
-λ(<sup>*e*</sup> −1)<sup></sup> *E* exp{<sup>*tW*</sup> ˜ <sub>*j*</sub> } <sup>→</sup> exp  (5) 
+ 2 − *e*<sup>*t*</sup>   
 
-*t*
+when (<sup>*M*</sup> − *m* + 1)2<sup>−</sup> <sup>*m*</sup> → λ \> 0 (*t* is a real variable).
 
- 2 − *e*   
+The corresponding probabilities can be expressed in terms of the confluent hypergeometric function $Φ = F_{1}$. If *U* denotes a random variable with the compound Poisson asymptotic distribution, then for u ≥ 1 1 with $η = λ/2$.
 
-− *m*
+*u l*
 
-when $(^{M} − m + 1)^{2} → λ > 0 (t$ is a real variable).
-
-The corresponding probabilities can be expressed in terms of the confluent hypergeometric function $Φ = F$ . If *U* denotes a random variable with the compound Poisson asymptotic distribution, then for u ≥ 1 1 1 with $η = λ/2$.
-
-*u l* −2η
-
-*e*<sup>−η</sup>  *u* −1η ηe *P* ( *u*)<sup>=</sup>
+*e*<sup>−η</sup>  *u* −1η ηe<sup>−2η</sup> *P* ( *u*)<sup>=</sup>
 
 ∑<sub></sub>
 
