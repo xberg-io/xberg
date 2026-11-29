@@ -427,13 +427,9 @@ fn should_keep_raised_exponents_inside_their_line_on_a_real_page() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes this line as TeX; the exponents stay inside it.
     assert!(
-        markdown.contains("(x + 3y)<sup>2</sup> − 16a<sup>2</sup>"),
-        "{markdown}"
-    );
-    let plain = markdown.replace("<sup>", "").replace("</sup>", "");
-    assert!(
-        plain.contains("Therefore (x + 3y)2 − 16a2 = (x + 3y + 4a)(x + 3y − 4a)."),
+        markdown.contains("Therefore ($x+3y)^{2}-16a^{2}=(x+3y+4a)(x+3y-4a).$"),
         "{markdown}"
     );
 }
@@ -457,9 +453,10 @@ fn should_keep_the_squared_parenthesized_term_on_gutenberg_36670_page_106() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes these formulas as TeX, each with every exponent of the source.
     for expression in [
-        "Resolve into factors a<sup>2</sup> − (3b − 5c)<sup>2</sup>",
-        "Therefore a<sup>2</sup> − (3b − 5c)<sup>2</sup> =",
+        "Resolve into factors $a^{2}-(3b-5c)^{2}.$",
+        "Therefore $a^{2}-(3b-5c)^{2}=",
     ] {
         assert!(markdown.contains(expression), "missing {expression:?} in\n{markdown}");
     }
@@ -470,15 +467,17 @@ fn gutenberg_page_106_keeps_all_source_verified_exponents() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes the exercises as TeX; each line keeps every exponent the page
+    // sets (checked against the source PDF), so the TeX is expected rather than `<sup>` markup.
     for line in [
-        "Therefore (x + 3y)<sup>2</sup> − 16a<sup>2</sup> = (x + 3y + 4a)(x + 3y − 4a).",
-        "2. Resolve into factors a<sup>2</sup> − (3b − 5c)<sup>2</sup>.",
-        "Therefore a<sup>2</sup> − (3b − 5c)<sup>2</sup> = (a + 3b − 5c)(a − 3b + 5c).",
-        "14. 16c<sup>2</sup> − (a − 5b)<sup>2</sup>.",
-        "19. 16a<sup>2</sup> − (2b + 5c)<sup>2</sup>.",
-        "20. 25c<sup>2</sup> − (3a − 2x)<sup>2</sup>.",
-        "9. c<sup>2</sup> − (a − 2b)<sup>2</sup>.",
-        "16. b<sup>2</sup> − (a − 2x)<sup>2</sup>.",
+        "Therefore ($x+3y)^{2}-16a^{2}=(x+3y+4a)(x+3y-4a).$",
+        "2. Resolve into factors $a^{2}-(3b-5c)^{2}.$",
+        "Therefore $a^{2}-(3b-5c)^{2}=(a+3b-5c)(a-3b+5c).$",
+        "$$14.16c^{2}-(a-5b)^{2}.$$",
+        "$$19.16a^{2}-(2b+5c)^{2}.$$",
+        "$$20.25c^{2}-(3a-2x)^{2}.$$",
+        "$$9.c^{2}-(a-2b)^{2}.$$",
+        "$$16.b^{2}-(a-2x)^{2}.$$",
     ] {
         assert!(
             markdown.lines().any(|candidate| candidate == line),

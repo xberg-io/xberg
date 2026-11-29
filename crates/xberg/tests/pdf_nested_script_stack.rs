@@ -71,7 +71,11 @@ fn should_keep_a_subscripted_exponent_with_its_base_in_arxiv_00970_equation_7() 
 
 #[test]
 fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_2() {
-    assert_one_line("arxiv-2403.01153v1-p3", "ejθR = α(");
+    // The native math pass writes equation 4 as TeX, its exponent `j\theta_{R}` whole on its base.
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "\\parallel H_{R}(f,t)\\parallel\\cdot e^{j\\theta_{R}}=\\alpha(",
+    );
 }
 
 #[test]
@@ -119,10 +123,8 @@ fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_a
 
 #[test]
 fn should_mark_the_scripts_of_s_and_sigma_in_arxiv_02305() {
-    assert_markup(
-        "arxiv-2305.08917v2-p2",
-        "s<sup>1</sup> = σ<sup>1</sup>/2 couples to fermions",
-    );
+    // The inline math pass writes this formula as TeX, both exponents on their bases.
+    assert_markup("arxiv-2305.08917v2-p2", "$s^{1}=\\sigma^{1}/2$ couples to fermions");
 }
 
 #[test]
@@ -138,12 +140,18 @@ fn should_hold_the_exponent_n_in_the_superscript_of_r_in_plos_1010783() {
 
 #[test]
 fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base() {
-    assert_markup("arxiv-2403.01153v1-p3", "· e<sup>iθ</sup> (2)");
-    assert_markup("arxiv-2403.01153v1-p3", "∥H(f, t)∥ · e<sup>jθ</sup>\n");
-    assert_markup("arxiv-2403.01153v1-p3", "= ∥H<sub>s</sub>(f, t)∥ · e<sup>jθs</sup>");
+    // The native math pass writes equations 2 and 3 as TeX, each exponent on its base; `\theta s`
+    // flattens the index of θ as the `<sup>jθs</sup>` reading did.
     assert_markup(
         "arxiv-2403.01153v1-p3",
-        "\\+ ∥H<sub>m</sub>(f, t)∥ · e<sup>jθm</sup> (3)",
+        "H(f,t)=\\parallel H(f,t)\\parallel\\cdot e^{i\\theta}\n$$\n\n(2)",
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        concat!(
+            "\\parallel H(f,t)\\parallel\\cdot e^{j\\theta}=\\parallel H_{s}(f,t)\\parallel\\cdot e^{j\\theta s}",
+            "+\\parallel H_{m}(f,t)\\parallel\\cdot e^{j\\theta m}",
+        ),
     );
     assert_no_markup("arxiv-2403.01153v1-p3", "\njθs\n\n∥H");
 }
@@ -161,7 +169,8 @@ fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
 fn should_not_flatten_the_fractional_powers_of_gutenberg_33283_p84_and_p161_into_integers() {
     assert_no_markup("gutenberg-33283-p84", "x<sup>−");
     assert_no_markup("gutenberg-33283-p84", "<sup>− 2</sup>");
-    assert_one_line("gutenberg-33283-p84", "θ=3a2x");
+    // The native math pass writes this formula as TeX with the fractional power whole.
+    assert_markup("gutenberg-33283-p84", "\\theta=3a^{2}x^{-\\frac{1}{2}};");
     assert_no_markup("gutenberg-33283-p161", "z<sup>−");
     assert_no_markup("gutenberg-33283-p161", "<sup>− 3</sup>");
 }
