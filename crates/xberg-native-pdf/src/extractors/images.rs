@@ -3309,14 +3309,18 @@ mod jbig2_pixel_capacity_tests {
             data: bytes::Bytes::from(codestream),
         };
 
-        let started = std::time::Instant::now();
         let result = decode_jbig2_image(&xobject, None, &dict, None, 8, 8);
 
+        // The page-information bound must reject the page before any pixel is decoded; the
+        // collector's own overflow error would mean the whole 320 Mpixel page was walked first.
+        let message = match result {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("320 Mpixel codestream page decoded against an 8x8 dictionary"),
+        };
         assert!(
-            result.is_err(),
-            "320 Mpixel codestream page decoded against an 8x8 dictionary"
+            message.contains("width=20000, height=16000"),
+            "rejected by something other than the page-size bound: {message}"
         );
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
