@@ -8732,6 +8732,34 @@ fn test_finalize_paragraph_page_number_is_not_heading_and_not_yet_furniture() {
     );
 }
 
+/// arXiv 2302.00681 page 3: the rotated chart axis label's runs `(0)` and `i` read like an
+/// item numbered `(0)`; the same runs set upright stay a list item.
+#[test]
+fn finalize_paragraph_keeps_a_rotated_label_out_of_lists() {
+    let heading_map = vec![(9.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let marker = seg_at("(0)", 346.0, 684.0, 9.0, false);
+    let body = seg_at("i", 357.0, 684.0, 9.0, false);
+    // Turned a quarter, the label's runs share their x and stack upward, as on the page.
+    let rotated_marker = SegmentData {
+        rotation_degrees: 90.0,
+        ..marker.clone()
+    };
+    let rotated_body = SegmentData {
+        text: "i".to_string(),
+        rotation_degrees: 90.0,
+        y: 695.0,
+        baseline_y: 695.0,
+        ..marker.clone()
+    };
+
+    let upright = finalize_paragraph(&[&marker, &body], &heading_map, &gap_info).expect("paragraph");
+    let rotated = finalize_paragraph(&[&rotated_marker, &rotated_body], &heading_map, &gap_info).expect("paragraph");
+
+    assert!(upright.is_list_item);
+    assert!(!rotated.is_list_item);
+}
+
 /// #712: a fragment whose text starts lowercase must not be promoted to a
 /// heading even when its font size matches a heading centroid exactly. This is
 /// the fabrication signature the OCR mid-line `font_change` break produces --

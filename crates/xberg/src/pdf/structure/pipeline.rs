@@ -3804,7 +3804,9 @@ fn finalize_paragraph(
             && (body.upright_baseline() - first.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             && !body.text.trim().is_empty()
     });
-    let is_list_candidate = looks_like_list_item(trimmed) || starts_with_split_list_marker;
+    // A rotated run is a chart axis label or a margin stamp, not a list item: the axis label
+    // `(0)` `i` of arXiv 2302.00681 page 3 read as an item numbered `(0)`. ~keep
+    let is_list_candidate = first.is_unrotated() && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
     if let Some(level) = structure_tree_role {
