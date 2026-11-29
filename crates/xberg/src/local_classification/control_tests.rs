@@ -86,7 +86,7 @@ async fn cancellation_signals_active_work_and_waits_for_its_native_return() {
                 while !state.is_cancelled() && started.elapsed() < Duration::from_secs(60) {
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                observed.store(true, std::sync::atomic::Ordering::Release);
+                observed.store(state.is_cancelled(), std::sync::atomic::Ordering::Release);
                 Ok(())
             },
         )
@@ -95,7 +95,10 @@ async fn cancellation_signals_active_work_and_waits_for_its_native_return() {
     started_rx.await.unwrap();
     token.cancel();
     let result = worker.await.unwrap();
-    assert!(returned.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        returned.load(std::sync::atomic::Ordering::Acquire),
+        "the running work never saw the cancellation"
+    );
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
 }
 

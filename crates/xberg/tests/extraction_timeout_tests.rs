@@ -77,9 +77,10 @@ async fn test_extract_file_no_timeout_succeeds() {
     assert!(result.is_ok(), "extraction without timeout should succeed: {result:?}");
 }
 
-/// A 0 s limit ends the call promptly, and a `Timeout` it returns reports the configured limit
-/// and no more elapsed time than the call actually took (a lower bound, so load cannot fail it).
-/// The failsafe only turns a call that never returns into a failure instead of a hang.
+/// A 0 s limit ends the call before the 10 s partial-result grace runs out, and a `Timeout` it
+/// returns reports the configured limit and no more elapsed time than the call actually took (a
+/// lower bound, so load cannot fail it). The failsafe only turns a call that never returns into a
+/// failure instead of a hang.
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
 async fn test_extract_bytes_zero_timeout_reports_the_elapsed_time_it_measured() {
@@ -93,7 +94,11 @@ async fn test_extract_bytes_zero_timeout_reports_the_elapsed_time_it_measured() 
     let result = tokio::time::timeout(FAILSAFE, extract_bytes_document(content, "text/plain", &config))
         .await
         .expect("a 0s limit must end the call");
-    let wall_ms = start.elapsed().as_millis() as u64;
+    let wall = start.elapsed();
+    let wall_ms = wall.as_millis() as u64;
+    // ~keep Mirrors `PARTIAL_RESULT_GRACE` in core/extractor/time_limit.rs: a 0 s limit that waits
+    // out the grace is the regression this bound catches.
+    assert!(wall < std::time::Duration::from_secs(10), "a 0s limit took {wall:?}");
     match result {
         Err(XbergError::Timeout { elapsed_ms, limit_ms }) => {
             assert_eq!(limit_ms, 0, "limit_ms reflects the configured 0-second timeout");
