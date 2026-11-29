@@ -414,6 +414,56 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
     Ok(())
 }
 
+/// Fail when a table cell or column label of `doc` or a document nested in it holds Markdown
+/// whose visible reading cannot be built within `limits`: a term split by its markup could not be
+/// found there. A text without ASCII punctuation holds no markup and is not read. ~keep
+fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, depth: usize) -> Result<()> {
+    let pages = doc.pages.as_deref().unwrap_or_default();
+    let tables = doc.tables.iter().chain(
+        pages
+            .iter()
+            .flat_map(|page| page.tables.iter().map(std::sync::Arc::as_ref)),
+    );
+    for table in tables {
+        let texts = table.cells.iter().flatten().chain(table.columns.iter().flatten());
+        for text in texts {
+            if text.bytes().any(|byte| byte.is_ascii_punctuation())
+                && crate::rendering::VisibleMarkdown::parse(text, limits).is_none()
+            {
+                return Err(crate::XbergError::validation(
+                    "Cannot prove complete table cell redaction",
+                ));
+            }
+        }
+    }
+    if depth >= MAX_NESTED_DOCUMENT_DEPTH {
+        return Ok(());
+    }
+    let images = doc.images.as_deref().unwrap_or_default();
+    let children = doc.children.as_deref().unwrap_or_default();
+    let nested = images
+        .iter()
+        .filter_map(|image| image.ocr_result.as_deref())
+        .chain(children.iter().map(|child| child.result.as_ref()));
+    for nested in nested {
+        verify_table_text_readable(nested, limits, depth + 1)?;
+    }
+    Ok(())
+}
+
+/// `cell` as literal Markdown table cell text: every ASCII punctuation character escaped except
+/// `|`, which the table writer escapes itself. ~keep
+fn literal_cell_markdown(cell: &str) -> String {
+    let mut output = String::with_capacity(cell.len());
+    for character in cell.chars() {
+        if character.is_ascii_punctuation() && character != '|' {
+            output.push('\\');
+        }
+        output.push(character);
+    }
+    output
+}
+
 /// One document-wide redaction pass.
 ///
 /// Owns the compiled matcher set, the strategy counter, and the audit findings
@@ -456,6 +506,7 @@ impl<'a> RedactionPass<'a> {
         if surfaces.formatted_markdown() || surfaces.html_heading_sources().is_some() {
             self.verify_html_heading_redaction(doc, surfaces.html_heading_sources(), limits)?;
         }
+        verify_table_text_readable(doc, limits, 0)?;
         if let Some(kind) = surfaces.formatted_markup() {
             return self.plan_verified_surfaces(doc, surfaces, limits, kind);
         }
@@ -1050,16 +1101,14 @@ impl<'a> RedactionPass<'a> {
         let mut rewritten = ahash::AHashSet::new();
         for (row_index, row) in table.cells.iter_mut().enumerate() {
             for (col_index, cell) in row.iter_mut().enumerate() {
-                if !self.redact_covered_markdown(cell) {
-                    let visible = crate::rendering::VisibleMarkdown::parse(cell, self.limits).map(|view| view.text);
-                    *cell = self.redact(visible.as_deref().unwrap_or(cell.as_str()));
+                if self.redact_table_text(cell) {
                     rewritten.insert((row_index, col_index));
                 }
             }
         }
         if let Some(columns) = table.columns.as_mut() {
             for column in columns.iter_mut() {
-                self.redact_in_place(column);
+                self.redact_table_text(column);
             }
         }
         if !self.redact_covered_markdown(&mut table.markdown) {
@@ -1072,7 +1121,7 @@ impl<'a> RedactionPass<'a> {
                         .enumerate()
                         .map(|(col_index, cell)| {
                             if rewritten.contains(&(row_index, col_index)) {
-                                escaped_plain_markdown(cell)
+                                literal_cell_markdown(cell)
                             } else {
                                 cell.clone()
                             }
@@ -1082,6 +1131,19 @@ impl<'a> RedactionPass<'a> {
                 .collect();
             table.markdown = crate::rendering::common::render_table_markdown(&cells);
         }
+    }
+
+    /// Redact a cell or column label as it reads, and report whether it was rewritten as its
+    /// redacted visible text. [`verify_table_text_readable`] proved every such text readable. ~keep
+    fn redact_table_text(&mut self, text: &mut String) -> bool {
+        if self.redact_covered_markdown(text) {
+            return false;
+        }
+        *text = match crate::rendering::VisibleMarkdown::parse(text, self.limits) {
+            Some(view) => self.redact(&view.text),
+            None => self.redact(text),
+        };
+        true
     }
 
     /// Redact `text` from its source matches when they cover every match its visible Markdown
@@ -2375,6 +2437,57 @@ mod tests {
             doc.tables[0].markdown,
             crate::rendering::common::render_table_markdown(&[vec!["Jane \\*Doe\\* \\[REDACTED\\]".to_string()]])
         );
+    }
+
+    fn table_doc(cells: Vec<Vec<String>>, columns: Option<Vec<String>>) -> ExtractedDocument {
+        let markdown = crate::rendering::common::render_table_markdown(&cells);
+        ExtractedDocument {
+            content: "Zarnak Quorlim".to_string(),
+            tables: vec![crate::types::tables::Table {
+                cells,
+                markdown,
+                columns,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn redact_person(doc: &mut ExtractedDocument) -> Result<()> {
+        let entities = vec![entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14)];
+        redact_with_entities(doc, &RedactionConfig::default(), &entities)
+    }
+
+    #[test]
+    fn should_refuse_a_table_cell_whose_markdown_reading_cannot_be_proved_gh3541() {
+        let cell = format!("{}Zarnak <sup>Quorlim</sup>", "> ".repeat(1100));
+        let mut doc = table_doc(vec![vec![cell]], None);
+
+        let error = redact_person(&mut doc).expect_err("an unreadable cell must fail closed");
+
+        assert!(error.to_string().contains("table cell"), "{error}");
+    }
+
+    #[test]
+    fn should_keep_a_pipe_in_a_rewritten_table_cell_one_column_gh3541() {
+        let mut doc = table_doc(vec![vec!["a|b Zarnak <sup>Quorlim</sup>".into()]], None);
+
+        redact_person(&mut doc).expect("redaction must succeed");
+
+        assert_eq!(doc.tables[0].cells[0], ["a|b [REDACTED]"]);
+        assert_eq!(
+            doc.tables[0].markdown,
+            crate::rendering::common::render_table_markdown(&[vec!["a|b \\[REDACTED\\]".to_string()]])
+        );
+    }
+
+    #[test]
+    fn should_redact_a_table_column_label_term_split_by_script_tags_gh3541() {
+        let mut doc = table_doc(vec![vec!["x".into()]], Some(vec!["Zarnak <sup>Quorlim</sup>".into()]));
+
+        redact_person(&mut doc).expect("redaction must succeed");
+
+        assert_eq!(doc.tables[0].columns.as_deref(), Some(&["[REDACTED]".to_string()][..]));
     }
 
     #[test]
