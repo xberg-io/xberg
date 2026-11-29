@@ -1,6 +1,7 @@
 //! Whether rebuilt TeX is fit to publish in place of the plain reading of its source spans.
 
-use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SCRIPT_SIZE_RATIO};
+use super::glyphs::{is_operator, is_relation};
+use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SCRIPT_SIZE_RATIO, WORD_GAP_EM};
 
 /// Whether rebuilt TeX is well formed enough to publish. Wrong math is worse than the plain prose
 /// reading, so a formula the layout pass could not structure is left as its source spans: an
@@ -35,22 +36,30 @@ pub(super) fn tex_is_reliable(tex: &str) -> bool {
     depth == 0
 }
 
-/// Whether `formula` keeps every glyph of its rows that belongs with it: no prose word set
-/// between its leftmost and rightmost glyph on its axis (`x=\xi` and `\phi'(\xi)=0` read as one
-/// formula across `if`), and no script-size math glyph touching a script-size member on its row
-/// as the next glyph of that script or fraction part (the `c` of a numerator `29c` left on a
-/// line of its own). Either means the rebuild spliced across or dropped part of the source, so
-/// its TeX would misstate it. An accent drawn as its own glyph (`¯` over `D`) is not counted. A
-/// formula that already hangs a script on no base (`{}_{3}`) is not judged here: its source
-/// text would scatter the same pieces over several lines.
+/// Whether `formula` keeps every glyph of its rows that belongs with it: no text-font digit
+/// going on with a script-size number of its row (the `.3` of an exponent `+0.3` read as
+/// `^{+0}`), no script-size math glyph touching a script-size member on its row as the next
+/// glyph of that script or fraction part (the `c` of a numerator `29c` left on a line of its
+/// own), and no prose word set between its leftmost and rightmost glyph on its axis (`x=\xi`
+/// and `\phi'(\xi)=0` read as one formula across `if`). Each means the rebuild spliced across or
+/// dropped part of the source, so its TeX would misstate it. An accent drawn as its own glyph
+/// (`¯` over `D`) is not counted. Only the number test judges a formula that already hangs a
+/// script on no base (`{}_{3}`): its other pieces are scattered either way, and its source
+/// text would scatter them further.
 pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_>]) -> bool {
-    if formula.tex.contains("{}") {
-        return true;
-    }
     let tolerance = formula.size * ROW_TOLERANCE_EM;
     let script = formula.size * SCRIPT_SIZE_RATIO;
+    let judges_glyphs = !formula.tex.contains("{}");
+    let (low, high) = formula
+        .members
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), member| {
+            (low.min(member.base), high.max(member.base))
+        });
     !pieces.iter().any(|piece| {
-        if piece.is_blank()
+        if piece.base < low - tolerance
+            || piece.base > high + tolerance
+            || piece.is_blank()
             || piece.accent().is_some()
             || formula.members.iter().any(|member| member.span == piece.span)
         {
@@ -62,15 +71,55 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
             .iter()
             .filter(|member| (member.base - piece.base).abs() <= tolerance)
             .collect();
-        let inside = piece.class == Class::Prose
+        let inside = judges_glyphs
+            && piece.class == Class::Prose
             && (piece.base - formula.base).abs() <= tolerance
             && centre > formula.x0
             && centre < formula.x1;
-        let continues_a_part = piece.is_math()
+        let continues_a_part = piece.class != Class::Prose
             && piece.size <= script
-            && row
-                .iter()
-                .any(|member| member.size <= script && piece.gap(member) <= formula.size * CLUSTER_GAP_EM);
+            && row.iter().any(|member| {
+                member.size <= script
+                    && piece.gap(member) <= formula.size * CLUSTER_GAP_EM
+                    && ((judges_glyphs && piece.is_math()) || continues_number(member.text, piece.text))
+            });
         !row.is_empty() && (inside || continues_a_part)
+    })
+}
+
+/// Whether text-font `next` goes on with the number `member` ends with (`+0` then `.3`).
+fn continues_number(member: &str, next: &str) -> bool {
+    let next = next.trim_start();
+    member.trim_end().ends_with(|c: char| c.is_ascii_digit())
+        && (next.starts_with(|c: char| c.is_ascii_digit())
+            || next
+                .strip_prefix(['.', ','])
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())))
+}
+
+/// Whether two glyphs on `formula`'s axis stand apart with nothing between them: a gap wider
+/// than TeX sets between two glyphs or two array columns that no other member spans, and no operator, relation or punctuation on
+/// either side. Two numerators of separate fractions on one row (`1` and `3a^2`) read as one
+/// formula `13a^{2}` that way.
+pub(super) fn juxtaposes_apart_glyphs(formula: &Formula<'_>) -> bool {
+    let tolerance = formula.size * ROW_TOLERANCE_EM;
+    let script = formula.size * SCRIPT_SIZE_RATIO;
+    let mut axis: Vec<&Piece<'_>> = formula
+        .members
+        .iter()
+        .filter(|member| member.size > script && (member.base - formula.base).abs() <= tolerance)
+        .collect();
+    axis.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+    let joins =
+        |c: char| is_operator(c) || is_relation(c) || matches!(c, ',' | ';' | '.' | ':' | '(' | ')' | '[' | ']');
+    axis.windows(2).any(|pair| {
+        let (left, right) = (pair[0], pair[1]);
+        let (from, to) = (left.x1, right.x0);
+        to - from > formula.size * WORD_GAP_EM
+            && !formula.members.iter().any(|member| {
+                member.x0 < to && member.x1 > from && !std::ptr::eq(member, left) && !std::ptr::eq(member, right)
+            })
+            && !left.text.trim_end().chars().next_back().is_some_and(joins)
+            && !right.text.trim_start().chars().next().is_some_and(joins)
     })
 }

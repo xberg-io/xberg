@@ -542,7 +542,7 @@ fn should_take_the_operator_line_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
     );
 }
 
@@ -672,7 +672,7 @@ fn should_take_a_text_font_times_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\times\\frac{a-3}{a-10}.$$"]
     );
 }
 
@@ -732,7 +732,7 @@ fn should_take_a_text_font_division_between_two_fraction_rows_as_the_axis() {
     let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
     assert_eq!(
         texts(&rewritten),
-        ["$$10.\\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
+        ["$$10.\\ \\frac{a^{2}-100}{a^{2}-9}\\div\\frac{a-3}{a-10}.$$"]
     );
 }
 
@@ -867,7 +867,10 @@ fn should_leave_the_exponent_of_the_line_below_to_that_line() {
     let rewritten = rewrite_math_spans(&spans).expect("both exercises are rewritten");
     let mut formulas = texts(&rewritten);
     formulas.sort_unstable();
-    assert_eq!(formulas, ["$$12.(a+3b)^{2}-16c^{2}.$$", "$$13.(a-5b)^{2}-9c^{2}.$$"]);
+    assert_eq!(
+        formulas,
+        ["$$12.\\ (a+3b)^{2}-16c^{2}.$$", "$$13.\\ (a-5b)^{2}-9c^{2}.$$"]
+    );
 }
 
 /// arXiv 2405.00569 p9, `\alpha + 2^2\beta = \frac{a}{16} + \frac{13b}{80} + \frac{29c}{80}`: the `c` of
@@ -960,4 +963,127 @@ fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
     for text in texts(&rewritten) {
         assert!(!(text.contains("\\xi") && text.contains(">0")), "{text}");
     }
+}
+
+/// A formula over `spans`, each member at its own baseline, for the reliability checks.
+fn formula_of<'a>(spans: &'a [TextSpan], tex: &str) -> super::Formula<'a> {
+    let members: Vec<super::Piece<'a>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    super::Formula {
+        x0: members.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min),
+        x1: members.iter().map(|piece| piece.x1).fold(f32::NEG_INFINITY, f32::max),
+        base: members[0].base,
+        size: members.iter().map(|piece| piece.size).fold(0.0, f32::max),
+        anchor_span: 0,
+        display: true,
+        tex: tex.to_owned(),
+        closers: None,
+        openers: None,
+        members,
+    }
+}
+
+/// arXiv 2312.13591 p8, `3409.2^{+0.3}_{-1.0}`: the `.3` of the exponent, a text-font glyph left
+/// out of the formula, continues its member `+0`, so `^{+0}` would publish a wrong number; the
+/// formula's base-less `{}_{V}` does not exempt it.
+#[test]
+fn should_not_publish_an_exponent_whose_next_glyph_was_left_out() {
+    const R7: &str = "AHUVMQ+CMR7";
+    let spans = [
+        span("3409.2", MR, 9.96, 100.0, 27.0, 400.0),
+        span("+0", R7, 6.97, 127.5, 7.0, 403.6),
+        span("−1.0", R7, 6.97, 127.5, 11.0, 397.5),
+        span(".3", R7, 6.97, 134.6, 5.0, 403.6),
+    ];
+    let formula = formula_of(&spans[..3], "3409.2_{-1.0}^{+0}{}_{V}");
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    assert!(!super::reliability::holds_every_glyph_inside(&formula, &pieces));
+}
+
+/// Gutenberg 33283 p84: the numerators `1` and `3a^2` of two fractions share a row with
+/// nothing between them, so the row is not one formula `13a^{2}`; `x = 1` is.
+#[test]
+fn should_not_read_two_glyphs_apart_on_a_row_as_one_formula() {
+    let apart = [
+        span("1", MR, 11.96, 100.0, 5.85, 400.0),
+        span("3", MR, 11.96, 170.0, 5.85, 400.0),
+        span("a", MMI, 11.96, 175.9, 6.14, 400.0),
+    ];
+    assert!(super::reliability::juxtaposes_apart_glyphs(&formula_of(&apart, "13a")));
+    let related = [
+        span("x", MMI, 11.96, 100.0, 6.65, 400.0),
+        span("=", MR, 11.96, 140.0, 9.11, 400.0),
+        span("1", MR, 11.96, 180.0, 5.85, 400.0),
+    ];
+    assert!(!super::reliability::juxtaposes_apart_glyphs(&formula_of(
+        &related, "x=1"
+    )));
+}
+
+/// Gutenberg 36670 p106, exercise 14: the label `14.` before the coefficient `16` would read as
+/// the decimal `14.16`, so a space keeps it apart.
+#[test]
+fn should_keep_a_problem_label_apart_from_a_leading_coefficient() {
+    let spans = vec![
+        span("14.", "XULGOR+CMBX12", 11.96, 184.16, 17.19, 400.0),
+        span(" 16", MR, 11.96, 201.34, 12.36, 400.0),
+        span("c", MMI, 11.96, 213.70, 5.04, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 218.74, 4.23, 404.11),
+        span(".", MR, 11.96, 223.5, 3.25, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(texts(&rewritten), ["$$14.\\ 16c^{2}.$$"]);
+}
+
+/// Gutenberg 36670 p106, `Therefore (x + 3y)^2`: the opening bracket ends the prose span before
+/// the formula, which takes it, so the TeX holds both brackets.
+#[test]
+fn should_take_the_opening_bracket_from_the_prose_before_an_inline_formula() {
+    let spans = vec![
+        span("Therefore (", MR, 11.96, 40.0, 54.0, 400.0),
+        span("x", MMI, 11.96, 94.5, 6.65, 400.0),
+        span(" + 3", MR, 11.96, 101.2, 20.0, 400.0),
+        span("y", MMI, 11.96, 121.2, 5.85, 400.0),
+        span(")", MR, 11.96, 127.1, 4.55, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 131.7, 4.23, 404.11),
+        span(" is the square", MR, 11.96, 140.0, 70.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formula is rewritten");
+    let text = texts(&rewritten).join("|");
+    assert!(text.contains("$(x+3y)^{2}$"), "{text}");
+    assert!(
+        text.starts_with("Therefore|") || text.starts_with("Therefore |"),
+        "{text}"
+    );
+}
+
+/// A two-line display with its equation number centred between the lines, set level with
+/// neither: the lines are not a numerator and denominator, so no fraction is read.
+#[test]
+fn should_not_read_a_display_beside_a_centred_equation_number_as_a_fraction() {
+    let spans = vec![
+        span("(4)", MR, 11.96, 40.0, 20.0, 410.0),
+        span("a", MMI, 11.96, 100.0, 6.14, 420.0),
+        span("=", MR, 11.96, 110.0, 9.11, 420.0),
+        span("b", MMI, 11.96, 123.0, 5.0, 420.0),
+        span("+", MR, 11.96, 132.0, 9.11, 420.0),
+        span("c", MMI, 11.96, 145.0, 5.0, 420.0),
+        span("+", MR, 11.96, 154.0, 9.11, 420.0),
+        span("d", MMI, 11.96, 167.0, 6.0, 420.0),
+        span("e", MMI, 11.96, 100.0, 5.5, 400.0),
+        span("=", MR, 11.96, 110.0, 9.11, 400.0),
+        span("f", MMI, 11.96, 123.0, 5.0, 400.0),
+        span(".", MR, 11.96, 180.0, 3.25, 410.0),
+    ];
+    let joined = rewrite_math_spans(&spans)
+        .map(|rewritten| texts(&rewritten).join(" "))
+        .unwrap_or_default();
+    assert!(!joined.contains("\\frac"), "{joined}");
 }
