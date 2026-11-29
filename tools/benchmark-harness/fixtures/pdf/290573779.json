@@ -17,7 +17,7 @@
       "multipage-reading-order"
     ],
     "size_tier": "core",
-    "role": "tune"
+    "role": "eval"
   },
   "ground_truth": {
     "text_file": "../../../../test_documents/ground_truth/pdf/290573779.txt",

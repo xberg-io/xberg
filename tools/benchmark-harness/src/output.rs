@@ -167,6 +167,21 @@ pub struct FrameworkExtensionStats {
     /// Mean combined quality score (0.0-1.0), successful extractions only
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avg_quality_score: Option<f64>,
+    /// Mean text F1 excluding ground-truth ignorable spans, over the successful extractions whose
+    /// fixture has an `.ignorable.json` sidecar. `None` when none has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_f1_text_excluding_ignorable: Option<f64>,
+    /// Mean table TEDS over the successful extractions scored against ground-truth tables.
+    /// `None` when none was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_table_teds: Option<f64>,
+    /// Mean structure-only table TEDS (TEDS-S) over the same extractions as `avg_table_teds`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_table_teds_structure: Option<f64>,
+    /// Mean display-formula edit distance (Hungarian matching, no CDM) over the successful
+    /// extractions scored against ground-truth formulas. `None` when none was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_formula_edit_distance_hungarian: Option<f64>,
 }
 
 /// Analysis of results grouped by file extension
@@ -361,6 +376,10 @@ struct QualityAverages {
     avg_f1_numeric: Option<f64>,
     avg_f1_layout: Option<f64>,
     avg_quality_score: Option<f64>,
+    avg_f1_text_excluding_ignorable: Option<f64>,
+    avg_table_teds: Option<f64>,
+    avg_table_teds_structure: Option<f64>,
+    avg_formula_edit_distance_hungarian: Option<f64>,
 }
 
 fn calculate_quality_averages(successful_results: &[&BenchmarkResult]) -> QualityAverages {
@@ -385,11 +404,23 @@ fn calculate_quality_averages(successful_results: &[&BenchmarkResult]) -> Qualit
             .filter_map(|r| r.quality.as_ref().map(|q| q.quality_score)),
     );
 
+    let optional_mean = |metric: fn(&crate::types::QualityMetrics) -> Option<f64>| {
+        mean_of(&finite_values(
+            successful_results
+                .iter()
+                .filter_map(|r| r.quality.as_ref().and_then(metric)),
+        ))
+    };
+
     QualityAverages {
         avg_f1_text: mean_of(&f1_texts),
         avg_f1_numeric: mean_of(&f1_numerics),
         avg_f1_layout: mean_of(&f1_layouts),
         avg_quality_score: mean_of(&quality_scores),
+        avg_f1_text_excluding_ignorable: optional_mean(|q| q.f1_score_text_excluding_ignorable),
+        avg_table_teds: optional_mean(|q| q.table_teds),
+        avg_table_teds_structure: optional_mean(|q| q.table_teds_structure),
+        avg_formula_edit_distance_hungarian: optional_mean(|q| q.formula_edit_distance_hungarian),
     }
 }
 
@@ -449,6 +480,10 @@ fn calculate_framework_stats(results: &[&BenchmarkResult]) -> FrameworkExtension
         avg_f1_numeric: quality.avg_f1_numeric,
         avg_f1_layout: quality.avg_f1_layout,
         avg_quality_score: quality.avg_quality_score,
+        avg_f1_text_excluding_ignorable: quality.avg_f1_text_excluding_ignorable,
+        avg_table_teds: quality.avg_table_teds,
+        avg_table_teds_structure: quality.avg_table_teds_structure,
+        avg_formula_edit_distance_hungarian: quality.avg_formula_edit_distance_hungarian,
     }
 }
 

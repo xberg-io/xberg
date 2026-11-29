@@ -1,0 +1,62 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.pdf",
+  "file_type": "pdf",
+  "file_size": 95066,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: exam_paper (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "en_ch_mixed",
+    "layout": "single_column",
+    "data_source": "exam_paper",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "jiaocaineedrop_jiaocai_needrop_en_397",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 1050,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.layout.json",
+      "sha256": "220d00081ca6fde689b527ed782a663ecc8020ac0634b319f31d5ac25aa9a720"
+    },
+    "table_html_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.html",
+      "sha256": "bd79c89025a203195f1151f3043036b251197b71ef0621f4bad7022538a2e4b0"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.ignorable.json",
+      "sha256": "a6e616606c0d0914bc0f3e54d0f3ab2b76a6a07451b47c3b01e284e693a39f07"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.structural.json",
+      "sha256": "57803d86e681c3b6cab76315c0e776634e81acf4b1e2c2cef462b9bb0fa609be"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_jiaocaineedrop_jiaocai_needrop_en_397.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

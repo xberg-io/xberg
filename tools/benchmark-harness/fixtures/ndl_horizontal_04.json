@@ -2,7 +2,7 @@
   "document": "../../../test_documents/images/ndl_horizontal_04.jpg",
   "file_type": "jpg",
   "file_size": 1325693,
-  "expected_frameworks": ["xberg"],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "tika", "unstructured"],
   "metadata": {
     "description": "NDL 1920s horizontal Japanese page",
     "category": "image-ocr-realgt",

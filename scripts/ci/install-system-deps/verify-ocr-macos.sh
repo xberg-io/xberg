@@ -5,7 +5,7 @@ set -euo pipefail
 # [floor, next minor) range instead of matching one release: a Homebrew patch release
 # passes, while an older release or a new minor fails until the floors are reviewed.
 # The floors are the versions the bundled build and the Linux CI pin. ~keep
-TESSERACT_FLOOR=5.5.4
+TESSERACT_FLOOR=5.5.5
 TESSERACT_BELOW=5.6
 LEPTONICA_FLOOR=1.87.0
 LEPTONICA_BELOW=1.88

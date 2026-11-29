@@ -681,3 +681,42 @@ fn run_help_documents_cohort_path_precedence() {
     assert!(help.contains("existing relative paths use the current directory"));
     assert!(help.contains("others use the fixture directory"));
 }
+
+#[test]
+fn run_and_consolidate_accept_the_omnidocbench_official_flags() {
+    let cli = Cli::try_parse_from([
+        "benchmark-harness",
+        "run",
+        "--fixtures",
+        "fixtures",
+        "--save-extractions",
+        "/scratch/extractions",
+    ])
+    .unwrap();
+    let Commands::Run(crate::commands::run::RunArgs { save_extractions, .. }) = cli.command else {
+        panic!("expected run command");
+    };
+    assert_eq!(save_extractions, Some(std::path::PathBuf::from("/scratch/extractions")));
+
+    let cli = Cli::try_parse_from([
+        "benchmark-harness",
+        "consolidate",
+        "--inputs",
+        "a",
+        "--output",
+        "out",
+        "--omnidocbench-official",
+        "/scratch/omnidocbench-official.json",
+    ])
+    .unwrap();
+    let Commands::Consolidate {
+        omnidocbench_official, ..
+    } = cli.command
+    else {
+        panic!("expected consolidate command");
+    };
+    assert_eq!(
+        omnidocbench_official,
+        Some(std::path::PathBuf::from("/scratch/omnidocbench-official.json"))
+    );
+}

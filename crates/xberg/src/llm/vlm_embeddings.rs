@@ -72,7 +72,7 @@ pub(crate) async fn embed_via_llm<T: AsRef<str>>(
     };
 
     let request = EmbeddingRequest {
-        model: config.model.clone(),
+        model: super::client::request_model(config),
         input,
         encoding_format: Some(EmbeddingFormat::Base64),
         dimensions: None,

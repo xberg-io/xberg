@@ -679,6 +679,6 @@ mod tests {
         assert!(doc.has_small_painted_text_for_ocr());
         assert!(doc.has_small_painted_text_for_ocr());
         assert_eq!(doc.mc_actualtext_mcids.lock_or_recover().get(&0), Some(&sentinel));
-        assert!(doc.page_content_cache.lock_or_recover().get(&0).is_none());
+        assert_eq!(doc.page_content_cache.lock_or_recover().len(), 0);
     }
 }

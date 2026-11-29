@@ -1,15 +1,16 @@
 {
-	"document": "../../../test_documents/data_formats/sample.enw",
-	"file_type": "enw",
-	"file_size": 242,
-	"expected_frameworks": ["xberg"],
-	"metadata": {
-		"description": "EndNote citation format with journal article metadata",
-		"category": "citation",
-		"size_class": "tiny"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/enw/enw_citation.txt",
-		"source": "vision"
-	}
+  "document": "../../../test_documents/data_formats/sample.enw",
+  "file_type": "enw",
+  "file_size": 242,
+  "expected_frameworks": ["xberg"],
+  "metadata": {
+    "role": "eval",
+    "description": "EndNote citation format with journal article metadata",
+    "category": "citation",
+    "size_class": "tiny"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/enw/enw_citation.txt",
+    "source": "vision"
+  }
 }

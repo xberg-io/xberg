@@ -1,0 +1,62 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.pdf",
+  "file_type": "pdf",
+  "file_size": 20337,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: academic_literature (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "english",
+    "layout": "1andmore_column",
+    "data_source": "academic_literature",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "docstructbench_llm-raw-scihub-o.O-s0167-8655%2801%2900019-8.pdf_10",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 2645,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.layout.json",
+      "sha256": "79145c6c74657069a6cb35843a67d6a9962568e3d96b5c8eb793a4628e258e92"
+    },
+    "table_html_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.html",
+      "sha256": "9031ae93348f8a25a703f997a823107e4f020b7b036caee8ce207684c4b18546"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.ignorable.json",
+      "sha256": "97c736d010c50ffc8d3c2e17f754336fd359c296b793c0615ac9efacca2af479"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.structural.json",
+      "sha256": "627a44f45d62f524a6ce4b50fd448407aafdea9cc1a593b8ca5721c0acc358b8"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-s0167-8655_2801_2900019-8_pdf_10_a550e863.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

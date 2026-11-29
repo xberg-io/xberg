@@ -14,6 +14,14 @@ use super::*;
 /// one a reader looks back to; each entry holds every glyph of a page. ~keep
 pub(crate) const PAGE_CHARS_CACHE_ENTRIES: usize = 2;
 
+/// Pages of decoded content streams kept by `page_content_cache`.
+const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
+
+/// Bytes of decoded content streams kept by `page_content_cache`. Vector-heavy
+/// pages decode to tens of megabytes each, so 64 of them alone could hold
+/// gigabytes; a page that misses decodes again to the same bytes. ~keep
+pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
     ///
@@ -335,7 +343,10 @@ impl PdfDocument {
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
-            page_content_cache: Mutex::new(BoundedEntryCache::new(64)),
+            page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(
+                PAGE_CONTENT_CACHE_ENTRIES,
+                PAGE_CONTENT_CACHE_MAX_BYTES,
+            )),
             page_spans_cache: Mutex::new(BoundedEntryCache::new(8)),
             raw_page_spans_cache: Mutex::new(None),
             paired_geometry_pages: AtomicUsize::new(0),
@@ -723,15 +734,19 @@ impl PdfDocument {
             // cache path (it is resolved independently), so clearing
             // is always safe. ~keep
             self.object_cache.lock_or_recover().clear();
-            // Every per-page result read before authentication came from
-            // undecrypted streams or an empty encrypted-page read. ~keep
-            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
-                cache.clear();
-            }
             if let Some(cache) = self.painted_regions_cache.lock_or_recover().as_mut() {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            // Every per-page result read before authentication came from
+            // undecrypted streams or an empty encrypted-page read. Both caches
+            // now refuse a read that started before this clear, so no later read
+            // decodes a content stream or serves spans read before
+            // authentication — including a page-content read that skipped an
+            // encrypted `/Contents` element it could not yet decrypt. ~keep
+            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+                cache.clear();
+            }
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.search_index.lock_or_recover().clear();

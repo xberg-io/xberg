@@ -2,8 +2,9 @@
   "document": "../../../test_documents/images/cord_receipt_19.jpg",
   "file_type": "jpg",
   "file_size": 116211,
-  "expected_frameworks": ["xberg"],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "CORD receipt image",
     "category": "image-ocr-realgt",
     "dataset": "cord",

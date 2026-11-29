@@ -951,4 +951,98 @@ mod tests {
             "{message}"
         );
     }
+
+    /// A colour JPEG whose dimensions match no standard page, so no source DPI is known for it.
+    fn unknown_dpi_jpeg(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x * 7 % 256) as u8, (y * 11 % 256) as u8, ((x + y) * 5 % 256) as u8])
+        });
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut encoded, image::ImageFormat::Jpeg).unwrap();
+        let bytes = encoded.into_inner();
+        assert_eq!(
+            crate::extraction::image::resolve_known_source_dpi(None, &bytes, width, height),
+            None
+        );
+        bytes
+    }
+
+    /// The config the standalone sparse retry hands the processor, under `max_content_size`.
+    fn sparse_retry_config(max_content_size: usize) -> TesseractConfig {
+        TesseractConfig {
+            preprocessing: Some(ImagePreprocessingConfig {
+                deskew: false,
+                contrast_enhance: true,
+                binarization_method: "none".into(),
+                ..Default::default()
+            }),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn sparse_retry_preparation_fails(bytes: &[u8], config: &TesseractConfig) -> bool {
+        let limits = config.security_limits.clone().unwrap();
+        prepare_with_dpi_policy(bytes, &limits, config, None, false, true).is_err()
+    }
+
+    #[test]
+    fn header_precheck_claims_failure_only_where_unknown_dpi_jpeg_preparation_fails() {
+        use crate::ocr::tesseract_backend::unknown_dpi_jpeg_preparation_fails;
+
+        let (width, height) = (300, 100);
+        let bytes = unknown_dpi_jpeg(width, height);
+        let pixels = u64::from(width * height);
+        let encoded = bytes.len() as u64;
+        let glyph = crate::image::text_height::glyph_workspace_bound(width as usize, height as usize).unwrap();
+        let full_decode_limit = (3 * pixels + encoded) as usize;
+        let estimate_limit = (2 * encoded + 3 * pixels + glyph) as usize;
+        assert!(
+            full_decode_limit < estimate_limit - 1,
+            "{full_decode_limit} vs {estimate_limit}"
+        );
+        for (limit, claimed) in [
+            (full_decode_limit - 1, true),
+            (estimate_limit - 1, true),
+            (estimate_limit, false),
+            (SecurityLimits::default().max_content_size, false),
+        ] {
+            let config = sparse_retry_config(limit);
+            assert_eq!(
+                unknown_dpi_jpeg_preparation_fails(&bytes, &config),
+                claimed,
+                "limit {limit}"
+            );
+            if claimed {
+                assert!(sparse_retry_preparation_fails(&bytes, &config), "limit {limit}");
+            }
+        }
+        let config = sparse_retry_config(SecurityLimits::default().max_content_size);
+        assert!(
+            !sparse_retry_preparation_fails(&bytes, &config),
+            "the fixture prepares under the default limit"
+        );
+
+        let doomed = sparse_retry_config(estimate_limit - 1);
+        let known_dpi = TesseractConfig {
+            source_dpi: Some(150.0),
+            ..doomed.clone()
+        };
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &known_dpi));
+        let mut no_estimate = doomed.clone();
+        no_estimate.preprocessing.as_mut().unwrap().target_dpi = 72;
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &no_estimate));
+        let raw = TesseractConfig {
+            preprocessing: None,
+            ..doomed.clone()
+        };
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &raw));
+        assert!(!unknown_dpi_jpeg_preparation_fails(
+            &png_fixture([0, 0, 0], true),
+            &doomed
+        ));
+    }
 }
