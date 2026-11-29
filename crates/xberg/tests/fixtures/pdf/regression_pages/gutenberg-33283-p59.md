@@ -6,10 +6,6 @@ Let us try the effect of repeating several times over the operation of different
 
 $$=20x^{3}.$$
 
-$5\times4\times3x^{2}$
-
-$$=60x^{2}.$$
-
 | Third differentiation, | 5 × 4 × 3x2 = 60x2 . |
 | --- | --- |
 | Fourth differentiation, 5 × 4 × 3 × 2x | = 120x. |

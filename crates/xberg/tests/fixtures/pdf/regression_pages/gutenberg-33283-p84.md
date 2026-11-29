@@ -68,8 +68,4 @@ $$
 \frac{d\phi}{d\omega}=\sqrt{2\omega^{2}1}.
 $$
 
-$$
-13a^{2}
-$$
-
-So that $\frac{d\theta}{dx}=\sqrt{2\times\omega^{2}}{}^{1}\times_{(1+\theta)}\sqrt{1-\theta^{2}}\times_{2}\sqrt{x^{3}}.$ Replace now first ω, then θ by its value.
+1 3a<sup>2</sup> So that $\frac{d\theta}{dx}=\sqrt{2\times\omega^{2}}{}^{1}\times_{(1+\theta)}\sqrt{1-\theta^{2}}\times_{2}\sqrt{x^{3}}.$ Replace now first ω, then θ by its value.

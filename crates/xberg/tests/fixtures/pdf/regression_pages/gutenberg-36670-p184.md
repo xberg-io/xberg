@@ -34,14 +34,10 @@ The sign ± before the 4, read plus or minus, shows that the root is either + or
 
 required. 4 means the third root of 4 is required; the small figure placed over the radical sign is called the **index** of the root, and shows the root required.
 
-2. Solve the equation 3$x^{2}-15=0.$ $$3x^{2}=15,$$
+2. Solve the equation 3$x^{2}-15=0.$
 
 | We have | 3x2 = 15, |
 | --- | --- |
 | or | x2 = 5 . |
 |  | √ |
 | Extract the square root, | x = ± 5 . |
-
-$$
-x^{2}=5.
-$$
