@@ -41,7 +41,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             /Half << /Type /ExtGState /ca 0.5 >> /Mul << /Type /ExtGState /BM /Multiply >> \
             /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> \
             /HalfMask << /Type /ExtGState /SMask << /S /Luminosity /G 13 0 R >> >> >> \
-        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R /Im6 17 0 R /Im7 18 0 R /Im8 19 0 R /Im9 20 0 R /Im10 22 0 R /Huge 25 0 R >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R /Im6 17 0 R /Im7 18 0 R /Im8 19 0 R /Im9 20 0 R /Im10 22 0 R /Huge 24 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
                 /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
@@ -56,7 +56,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let cell = "0 0 10 10 re f";
     let catalog = if output_intent {
         "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 26 0 R >>] >>"
+         /OutputCondition (Constant) /DestOutputProfile 25 0 R >>] >>"
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
