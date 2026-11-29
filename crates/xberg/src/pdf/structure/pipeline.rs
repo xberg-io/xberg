@@ -2931,12 +2931,15 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
         && advance_gap.abs() <= font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
 }
 
-/// Whether the paragraph's last run continues the word of the run before it in another size.
+/// Whether the paragraph ends in a word that changes size: the trailing runs that each continue
+/// the word of the run before them on its baseline include a size change, however many runs the
+/// smaller part is drawn as (`SU`, `BWO`, `RD`; #3548).
 fn continues_word_in_another_size(current_lines: &[&SegmentData]) -> bool {
-    let [.., previous, last] = current_lines else {
-        return false;
-    };
-    (last.font_size - previous.font_size).abs() > 1.5 && continues_word_on_baseline(previous, last)
+    current_lines
+        .windows(2)
+        .rev()
+        .take_while(|pair| continues_word_on_baseline(pair[0], pair[1]))
+        .any(|pair| (pair[1].font_size - pair[0].font_size).abs() > 1.5)
 }
 
 /// Largest difference between two font sizes, in points, read as one size by
