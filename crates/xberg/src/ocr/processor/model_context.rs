@@ -1313,7 +1313,6 @@ mod tests {
         };
         write(&primary, "eng", b"eng");
         write(&fallback, "osd", b"osd");
-        write(&fallback, "chi_sim", b"han1");
         let directories = vec![
             SearchDir::as_given(primary.to_str().unwrap()),
             SearchDir::as_given(fallback.to_str().unwrap()),
@@ -1353,7 +1352,7 @@ mod tests {
         let missing = snapshot(75.0);
         assert!(missing.retry_models(&config, 30.0, || true).is_none());
         seed(&missing);
-        write(&fallback, "eng", b"eng");
+        write(&fallback, "chi_sim", b"han1");
         assert!(missing.if_result_current(&config, || ()).is_none());
         let complete = snapshot(75.0);
         assert!(lookup(&complete).is_none());
