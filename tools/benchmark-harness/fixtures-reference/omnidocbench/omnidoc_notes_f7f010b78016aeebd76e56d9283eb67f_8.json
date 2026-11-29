@@ -1,0 +1,59 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.pdf",
+  "file_type": "pdf",
+  "file_size": 293997,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: note (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "en_ch_mixed",
+    "layout": "single_column",
+    "data_source": "note",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "notes_f7f010b78016aeebd76e56d9283eb67f_8",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": true,
+    "text_layer_chars": 0,
+    "ocr_language": "chi_sim+eng",
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.layout.json",
+      "sha256": "9ab23b3a59d3410a90f084963f11a82f60b1ca2c2c92495f4bfe15e5a6e24e29"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.ignorable.json",
+      "sha256": "9d3cab41ae2e67a9f7f2e81d6015f8b05b2c21d7eeff94687c4be3bafe240237"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.structural.json",
+      "sha256": "5e87351e6d5aed2875d405a95d416bcf7303e131438e67f256ae053611cc8fc5"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_notes_f7f010b78016aeebd76e56d9283eb67f_8.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

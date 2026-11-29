@@ -1,0 +1,58 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.pdf",
+  "file_type": "pdf",
+  "file_size": 1316252,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: newspaper (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "medium",
+    "language": "simplified_chinese",
+    "layout": "other_layout",
+    "data_source": "newspaper",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 7484,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.layout.json",
+      "sha256": "710709727128f621ba589b6f22ba23fa2ee813b526d6fa156802cacb911e57ec"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.ignorable.json",
+      "sha256": "3faf94f6b74538071122c310c7ba56d9be91f4a2ca468d860c474cb713492b13"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.structural.json",
+      "sha256": "27a7998a8159c1d86c19dbebb45a70fd9624c7aacc771dab795290a317419729"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_newspaper_73fc8720a9b2798307ba43a8b8e47b5e_1.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

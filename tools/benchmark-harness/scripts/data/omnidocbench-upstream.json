@@ -1,0 +1,26 @@
+{
+  "format": "xberg-benchmark-upstreams",
+  "schema_version": 1,
+  "sources": {
+    "omnidocbench-v1": {
+      "dataset": "opendatalab/OmniDocBench",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "dataset_version": "v1.6",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "pdf_note": "v1.5 (2025-09-25) deleted ori_pdfs/; f5f559bd is its last revision. All 981 ori_pdfs/<stem>.pdf match a v1.6 image stem.",
+      "annotations_path": "OmniDocBench.json",
+      "annotations_sha256": "a45cd84b04ad8b793e775089640e6b681209abea33ead54c1828ddca35fae496",
+      "annotations_size": 42208096,
+      "pdf_count": 981,
+      "page_count": 1651,
+      "evaluator": "opendatalab/OmniDocBench",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7",
+      "evaluator_license": "Apache-2.0",
+      "annotations_license": "not separately specified",
+      "database_license": "not specified; dataset card: research purposes only, not for commercial use",
+      "attribution": "Ouyang et al. / OpenDataLab, OmniDocBench (arXiv:2412.07626)",
+      "content_rights": "reference/unreviewed",
+      "redistribution": "reference-only"
+    }
+  }
+}
