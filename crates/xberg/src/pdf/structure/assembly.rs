@@ -1717,7 +1717,10 @@ fn annotated_segments_need_space(
     }
     let explicit_space = previous.text.ends_with(char::is_whitespace) || next.text.starts_with(char::is_whitespace);
     let script_boundary = starts_paragraph && raised_numeric_prefix_has_word_gap(previous, next);
-    if !explicit_space && !script_boundary && super::pipeline::is_script_run_of(previous, next) {
+    if !explicit_space
+        && !script_boundary
+        && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_script_of(previous, next))
+    {
         return false;
     }
     segments_need_space(previous, previous_word, next, next_word)
@@ -1737,6 +1740,28 @@ pub(super) fn segment_script_kind(
 }
 
 pub(super) fn segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
+    based_segment_script(segments, index).or_else(|| continued_segment_script(segments, index))
+}
+
+/// The script a later piece of a script reads in: `−` and `1` of `x_{m−1}` follow `m` at its size
+/// on its line, but start too far from `x` to be scripts of it.
+fn continued_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
+    let mut piece = index;
+    for _ in 0..super::pipeline::MAX_SCRIPT_PIECES {
+        let previous = piece.checked_sub(1)?;
+        if !super::pipeline::continues_script_run(segments[previous], segments[piece]) {
+            return None;
+        }
+        if let Some(script) = based_segment_script(segments, previous) {
+            return Some(script);
+        }
+        piece = previous;
+    }
+    None
+}
+
+/// The script `segments[index]` reads in from the base it hangs on.
+fn based_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
     let script = segments[index];
     if let Some(parent) = super::pipeline::adjacent_outer_sign_parent(segments, index) {
         return Some(SegmentScript {
@@ -1758,7 +1783,8 @@ pub(super) fn segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], i
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
-                    && super::pipeline::is_script_run_of(base, script))
+                    && (super::pipeline::is_script_run_of(base, script)
+                        || super::pipeline::is_edge_script_of(base, script)))
                     || super::pipeline::script_stack_members(segments, index - 1 - back).contains(&index))
             {
                 return None;

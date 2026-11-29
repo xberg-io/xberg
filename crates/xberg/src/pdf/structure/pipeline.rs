@@ -80,6 +80,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod prose_rows;
 mod script_evidence;
+mod stray_scripts;
 
 type HeadingMap = Vec<(f32, Option<u8>)>;
 
@@ -1305,6 +1306,7 @@ fn segments_to_paragraphs_with_folio(
 ) -> Vec<PdfParagraph> {
     let segments = place_script_stacks_after_bases(order_segments_in_reading_frames(segments));
     let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
+    stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
     *accepted_folio = merge_native_continuations(&mut paragraphs, paragraph_gap_ys, isolated_folio_page_height);
@@ -3026,6 +3028,111 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
     let (next_start, _) = next.upright_advance_extent();
     is_script_run_offset(previous, next, baseline_delta, font_size)
         && crate::script_run::is_script_run_forward_gap(previous_start, previous_end, next_start, font_size)
+}
+
+/// Font size of a script set at its base's right edge, as a fraction of the base's. A drop cap is
+/// several times the text beside it, and a run at nearly the base's size is not a script.
+const EDGE_SCRIPT_SIZE_RATIO: std::ops::RangeInclusive<f32> = 0.5..=0.8;
+/// A script set at its base's right edge sits more than this many ems of the base off the base's
+/// line: text set on the line is not a script.
+const EDGE_SCRIPT_MIN_SHIFT_EM: f32 = 0.1;
+/// A script set at its base's right edge sits at most this many ems of the base off the base's
+/// line. NIST SP 800-22 p. 49 raises the exponents of `ψ²ₘ` 0.52 em, past the half-em row reach of
+/// [`crate::script_run`], and the next line is a whole em away.
+const EDGE_SCRIPT_MAX_SHIFT_EM: f32 = 0.6;
+/// How far, in ems of the base, a script set at its base's right edge may start from that edge,
+/// before or after it.
+const EDGE_SCRIPT_MAX_EDGE_OFFSET_EM: f32 = 0.25;
+/// Most glyphs of a script set at its base's right edge: an index, an exponent, a reference mark.
+const EDGE_SCRIPT_MAX_GLYPHS: usize = 4;
+/// Largest difference in size and baseline, as a fraction of the script's size, between two pieces
+/// of one script.
+const SCRIPT_PIECE_TOLERANCE: f32 = 0.1;
+/// How far, in ems of the script, the next piece of a script may start past the end of the one
+/// before it.
+const SCRIPT_PIECE_MAX_GAP_EM: f32 = 0.5;
+/// How far, in ems of the script, the next piece of a script may start before the end of the one
+/// before it: `1` of `m−1` starts under the minus's side bearing.
+const SCRIPT_PIECE_MAX_OVERLAP_EM: f32 = 0.1;
+/// Most pieces a script carries after its first: `−` and `1` of `x_{m−1}`.
+pub(super) const MAX_SCRIPT_PIECES: usize = 3;
+
+/// Whether `text` is one short word, as an index, an exponent or a reference mark is.
+fn is_compact_script_text(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words
+        .next()
+        .is_some_and(|word| word.chars().count() <= EDGE_SCRIPT_MAX_GLYPHS)
+        && words.next().is_none()
+}
+
+/// Whether `text` ends in a glyph that carries a script: a letter, a digit or a closing bracket.
+fn ends_in_script_carrier(text: &str) -> bool {
+    text.trim_end()
+        .chars()
+        .next_back()
+        .is_some_and(|last| last.is_alphanumeric() || matches!(last, ')' | ']' | '}'))
+}
+
+/// Whether `script` is a sub- or superscript set at the right edge of `base`: a short run at half to
+/// four fifths of its size, starting within a quarter em of its right edge, a tenth to six tenths of
+/// an em off its line.
+///
+/// [`is_script_run_of`] reaches a lone mark only 0.35 em off the line, so a raised exponent past that
+/// (`x_i^2` on NIST SP 800-22 p. 115, 0.46 em up) was set apart from its base. This rule asks the
+/// mark to start at the base's edge instead of anywhere inside it, which a run of the next line does
+/// not do.
+pub(crate) fn is_edge_script_of(base: &SegmentData, script: &SegmentData) -> bool {
+    if base.is_monospace
+        || script.is_monospace
+        || base.assigned_role != script.assigned_role
+        || !base.has_same_rotation(script)
+    {
+        return false;
+    }
+    let size = base.font_size;
+    let (_, base_end) = base.upright_advance_extent();
+    let (script_start, _) = script.upright_advance_extent();
+    let shift = (script.upright_baseline() - base.upright_baseline()).abs();
+    if ![size, script.font_size, base_end, script_start, shift]
+        .iter()
+        .all(|value| value.is_finite())
+        || size <= 0.0
+        || script.font_size <= 0.0
+    {
+        return false;
+    }
+    is_compact_script_text(&script.text)
+        && ends_in_script_carrier(&base.text)
+        && EDGE_SCRIPT_SIZE_RATIO.contains(&(script.font_size / size))
+        && shift > size * EDGE_SCRIPT_MIN_SHIFT_EM
+        && shift <= size * EDGE_SCRIPT_MAX_SHIFT_EM
+        && (script_start - base_end).abs() <= size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
+}
+
+/// Whether `next` is the next piece of the script `script`: a short run at its size on its line,
+/// starting where it ends, as `−` follows `m` in `x_{m−1}`.
+pub(crate) fn continues_script_run(script: &SegmentData, next: &SegmentData) -> bool {
+    if script.is_monospace
+        || next.is_monospace
+        || script.assigned_role != next.assigned_role
+        || !script.has_same_rotation(next)
+    {
+        return false;
+    }
+    let size = script.font_size;
+    let (_, end) = script.upright_advance_extent();
+    let (start, _) = next.upright_advance_extent();
+    let gap = start - end;
+    let drift = (next.upright_baseline() - script.upright_baseline()).abs();
+    if ![size, next.font_size, gap, drift].iter().all(|value| value.is_finite()) || size <= 0.0 {
+        return false;
+    }
+    is_compact_script_text(&next.text)
+        && (next.font_size - size).abs() <= size * SCRIPT_PIECE_TOLERANCE
+        && drift <= size * SCRIPT_PIECE_TOLERANCE
+        && gap >= -size * SCRIPT_PIECE_MAX_OVERLAP_EM
+        && gap <= size * SCRIPT_PIECE_MAX_GAP_EM
 }
 
 /// How many runs after a base are searched for the members of its script stack: one more than the
