@@ -32,6 +32,9 @@ const SHORT_WIDE_MAX_EMPTY_CELL_PERCENT: usize = 35;
 const LARGE_TABLE_MIN_COLUMNS: usize = 6;
 const DEFAULT_MIN_DATA_ROW_DIGIT_CELLS: usize = 3;
 const MAX_MERGED_HEADER_ROWS: usize = 2;
+/// Most label rows a record table's header may hold: the Federal Register sets `CMIT ID`,
+/// `Measure steward`, `Measure name`, ... over three or four lines.
+const MAX_RECORD_TABLE_HEADER_ROWS: usize = 4;
 const REPEATED_DATA_ROW_COUNT: usize = 3;
 const ROW_SHAPE_MIN_OVERLAP_PERCENT: usize = 80;
 const DENSE_SCALAR_MIN_DATA_ROWS: usize = 20;
@@ -661,7 +664,17 @@ fn post_process_table_inner(
         return None;
     }
 
-    let data_start = find_data_start(&table, layout_guided);
+    let record_key = record_key_column(&table, table.first().map_or(0, Vec::len));
+    let detected_start = find_data_start(&table, layout_guided);
+    // A record table's header is its leading label block: at least two rows that set two or more
+    // cells across the table and hold no record identifier. A single row keeps the established
+    // data-start scan. The rows below the block are data even when they fill one column (a
+    // measure's cell continuing from the page above).
+    let record_header = record_key.map(|column| record_table_header_rows(&table, column));
+    let data_start = match record_header {
+        Some(rows) if (2..=MAX_RECORD_TABLE_HEADER_ROWS).contains(&rows) => rows,
+        _ => detected_start,
+    };
 
     let mut header_rows = if data_start > 0 {
         table[..data_start].to_vec()
@@ -671,15 +684,23 @@ fn post_process_table_inner(
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
-        // Keep the established two-row header cap, but do not discard an
-        // unusually long prefix inferred by `find_data_start`. Earlier rows
-        // are still table content; demote them to data in their original
-        // order while retaining the two rows closest to the detected data
-        // boundary as the header. ~keep
-        let surplus_header_rows = header_rows.len() - MAX_MERGED_HEADER_ROWS;
-        let mut demoted_rows: Vec<Vec<String>> = header_rows.drain(..surplus_header_rows).collect();
-        demoted_rows.append(&mut data_rows);
-        data_rows = demoted_rows;
+        let max_header_rows = if record_key.is_some() && header_rows.iter().all(|row| row_reads_as_labels(row)) {
+            MAX_RECORD_TABLE_HEADER_ROWS
+        } else {
+            MAX_MERGED_HEADER_ROWS
+        };
+
+        if header_rows.len() > max_header_rows {
+            // Keep the established two-row header cap, but do not discard an
+            // unusually long prefix inferred by `find_data_start`. Earlier rows
+            // are still table content; demote them to data in their original
+            // order while retaining the two rows closest to the detected data
+            // boundary as the header. ~keep
+            let surplus_header_rows = header_rows.len() - max_header_rows;
+            let mut demoted_rows: Vec<Vec<String>> = header_rows.drain(..surplus_header_rows).collect();
+            demoted_rows.append(&mut data_rows);
+            data_rows = demoted_rows;
+        }
     }
 
     if header_rows.is_empty() {
@@ -1208,7 +1229,16 @@ fn post_process_table_inner(
     // others hold values (nougat_005 page 1 read its SUMMARY and INDICATORS columns as a
     // 16-row table, row by row). ~keep
     if !definition_grid && !has_recurring_numeric_tracks(&processed) {
-        let wrapping_columns = independent_wrapping_columns(&processed[1..], processed[0].len());
+        // A record table restarts each wrapped cell at a key row and leaves the key column blank
+        // on its continuation lines; its wraps are cells wrapping, not columns of running prose.
+        // The Federal Register's measure tables restart on the `CMIT ID` column (xberg-io/xberg#3445).
+        // The evidence comes from the grid as detected, before column pruning fuses the key with
+        // its neighbour.
+        let wrapping_columns = if record_key.is_some() {
+            0
+        } else {
+            independent_wrapping_columns(&processed[1..], processed[0].len())
+        };
         if wrapping_columns >= 2 {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
@@ -2405,6 +2435,10 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
         return false;
     }
     let dense_numeric_grid = is_dense_numeric_grid(grid);
+    let data_rows = &grid[1..];
+    // A record table (xberg-io/xberg#3445) is sparse and its rows are mostly words: its key
+    // column restarts each record and leaves the continuation lines blank.
+    let record_table = record_key_column(data_rows, num_cols).is_some();
 
     const DEFAULT_MAX_EMPTY_CELL_PERCENT: usize = 40;
     let data_row_count = grid.len().saturating_sub(1);
@@ -2423,12 +2457,10 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
                 .flat_map(|row| row.iter())
                 .filter(|cell| !cell.trim().is_empty())
                 .count();
-        if empty_cells * 100 > total_cells * max_empty_cell_percent {
+        if !record_table && empty_cells * 100 > total_cells * max_empty_cell_percent {
             return false;
         }
     }
-
-    let data_rows = &grid[1..];
 
     if (1..3).contains(&data_rows.len()) && num_cols >= LARGE_TABLE_MIN_COLUMNS && !dense_numeric_grid {
         let shredded_rows = data_rows
@@ -2476,7 +2508,7 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
             }
         }
 
-        if !definition_grid && eligible_rows >= 3 && prose_like_rows * 2 > eligible_rows {
+        if !definition_grid && !record_table && eligible_rows >= 3 && prose_like_rows * 2 > eligible_rows {
             return false;
         }
     }
@@ -2651,6 +2683,92 @@ fn independent_wrapping_columns(data_rows: &[Vec<String>], columns: usize) -> us
         .filter(|rows| rows.len() >= MIN_COLUMN_WRAPS_FOR_PROSE)
         .filter(|rows| rows.iter().any(|&row| !record_wrap(row)))
         .count()
+}
+
+/// Most words a record key may hold: an identifier, its dot leader and a short steward.
+const MAX_RECORD_KEY_WORDS: usize = 8;
+/// Longest record key, in characters, with its dot leader and steward.
+const MAX_RECORD_KEY_CHARS: usize = 96;
+/// Fewest digits in a run for a cell to carry a record identifier.
+const MIN_RECORD_KEY_DIGITS: usize = 3;
+/// Fewest records a sparse key column must start.
+const MIN_RECORD_KEY_ROWS: usize = 2;
+/// Fewest identifier rows a key column needs: a page can continue a table whose first record is
+/// the only one it sets (`01255–01–C–LTSS`) before a `Varies` record.
+const MIN_RECORD_KEY_IDENTIFIERS: usize = 1;
+
+/// The column that restarts each record of a wrapped table, if there is one.
+///
+/// A record table holds one row per physical line, so every long cell wraps down the rows like a
+/// prose column. What tells them apart is the key column: it is mostly blank (its values sit only
+/// on the lines that begin a record), its entries are short identifiers, and it never wraps. The
+/// Federal Register's measure tables restart on `CMIT ID` under `Measure steward`, `Measure name`
+/// and `Technical specifications` cells that run for twenty lines (xberg-io/xberg#3445).
+fn record_key_column(data_rows: &[Vec<String>], columns: usize) -> Option<usize> {
+    if columns == 0 {
+        return None;
+    }
+    // A record's identifier opens its row: only the first column can key the records.
+    let column = 0;
+    let cells: Vec<&str> = data_rows
+        .iter()
+        .map(|row| row.get(column).map_or("", |cell| cell.trim()))
+        .collect();
+    let filled: Vec<&&str> = cells.iter().filter(|cell| !cell.is_empty()).collect();
+    if filled.len() < MIN_RECORD_KEY_ROWS || filled.len() * 2 >= cells.len() {
+        return None;
+    }
+    if !column_wrap_rows(data_rows, column).is_empty() {
+        return None;
+    }
+    let identifiers = filled.iter().filter(|cell| carries_identifier(cell)).count();
+    let keys = identifiers >= MIN_RECORD_KEY_IDENTIFIERS
+        && filled.iter().all(|cell| {
+            // A key cell carries words (its record's identifier, its steward); a numeric value
+            // track like a `Par` column is sparse too, but never a key.
+            cell.chars().any(char::is_alphabetic)
+                && cell.split_whitespace().count() <= MAX_RECORD_KEY_WORDS
+                && cell.chars().count() <= MAX_RECORD_KEY_CHARS
+        });
+    keys.then_some(column)
+}
+
+/// Whether a cell opens with an identifier: a run of at least [`MIN_RECORD_KEY_DIGITS`] digits in
+/// its first token. A year inside a later header word (`to CMS for 2028`) is not an identifier.
+fn carries_identifier(cell: &str) -> bool {
+    cell.split_whitespace()
+        .next()
+        .unwrap_or("")
+        .split(|character: char| !character.is_ascii_digit())
+        .any(|run| run.len() >= MIN_RECORD_KEY_DIGITS)
+}
+
+/// The rows a record table's header spans: the leading rows that set at least two cells and hold
+/// no record identifier.
+fn record_table_header_rows(table: &[Vec<String>], column: usize) -> usize {
+    table
+        .iter()
+        .take_while(|row| {
+            let populated = row.iter().filter(|cell| !cell.trim().is_empty()).count();
+            populated >= 2 && !row.get(column).is_some_and(|cell| carries_identifier(cell.trim()))
+        })
+        .count()
+}
+
+/// Whether a row holds only labels: at least one cell, each carrying letters except at most one
+/// bare superscript (`33`). A header may name a year (`for 2028`); a record row opens with an
+/// identifier, which the record-key detection already reads as data.
+fn row_reads_as_labels(row: &[String]) -> bool {
+    let mut labels = 0;
+    let mut bare = 0;
+    for cell in row.iter().map(|cell| cell.trim()).filter(|cell| !cell.is_empty()) {
+        if cell.chars().any(char::is_alphabetic) {
+            labels += 1;
+        } else {
+            bare += 1;
+        }
+    }
+    labels > 0 && bare <= 1
 }
 
 /// Words the cell a line breaks out of needs before the break reads as running prose.
@@ -7669,6 +7787,55 @@ mod tests {
         assert!(
             is_well_formed_borderless_table(&grid, &region, &columns, 2),
             "two spanning row rules are the table evidence that replaces that guard"
+        );
+    }
+
+    #[test]
+    fn a_sparse_identifier_column_keys_a_record_table() {
+        let records = [
+            ("00961–01–C–LTSS CMS .....................", "LTSS–2: Long-Term Serv-"),
+            ("", "ices and Supports Com-"),
+            ("00961–02–C–", "prehensive Person-Cen-"),
+            ("", "tered Plan and Up-"),
+            ("", "date 36 37 ."),
+            ("00020–03–C–LTSS (FFS LTSS–6)", "LTSS–6: Long-Term Services"),
+            ("", "Community."),
+        ];
+        let grid: Vec<Vec<String>> = records
+            .iter()
+            .map(|(key, name)| vec![(*key).to_string(), (*name).to_string()])
+            .collect();
+
+        assert_eq!(record_key_column(&grid, 2), Some(0), "CMIT ID restarts each record");
+
+        let prose: Vec<Vec<String>> = (0..8)
+            .map(|row| {
+                vec![
+                    format!("the summary of findings continues on line {row}"),
+                    format!("and the indicators run on line {row} as well"),
+                ]
+            })
+            .collect();
+        assert_eq!(record_key_column(&prose, 2), None, "a prose column is no record key");
+    }
+
+    #[test]
+    fn a_record_header_is_the_leading_label_block() {
+        let grid: Vec<Vec<String>> = [
+            ["Type of data", "Method of", "Mandatory"],
+            ["CMIT ID", "Measure steward", "source"],
+            ["", "", "Denominator: A statistically valid"],
+            ["00961–01–C–LTSS", "CMS .....................", "Assessment/"],
+            ["(MLTSS–2) and", "", "Case Man-"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+
+        assert_eq!(
+            record_table_header_rows(&grid, 0),
+            2,
+            "the label rows above the first record"
         );
     }
 }
