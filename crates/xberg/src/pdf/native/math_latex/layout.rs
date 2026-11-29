@@ -688,10 +688,21 @@ fn radical_argument(items: &[Item<'_, '_>], index: usize) -> std::ops::Range<usi
     }
     let mut end = start;
     while let Some(item) = items.get(end) {
-        if let ItemKind::Base(piece) = &item.kind
-            && (piece.radical || piece.text.trim().chars().next().is_some_and(ends_a_radicand))
-        {
-            break;
+        if let ItemKind::Base(piece) = &item.kind {
+            let first = piece.text.trim().chars().next();
+            if piece.radical {
+                break;
+            }
+            // A decimal point or comma arrives as a span of its own between two digit spans: it
+            // belongs to the number, where one before prose or a full stop ends the radicand.
+            let continues_a_number = matches!(first, Some('.' | ','))
+                && matches!(
+                    items.get(end + 1).map(|next| &next.kind),
+                    Some(ItemKind::Base(next)) if next.text.trim().starts_with(|c: char| c.is_ascii_digit())
+                );
+            if first.is_some_and(ends_a_radicand) && !continues_a_number {
+                break;
+            }
         }
         end += 1;
     }

@@ -21,7 +21,7 @@ $11^{-}$
 $$3345.4_{-1.8}^{+0.1}\frac{\dagger}{V}$$
 
 $$
-D^{(*)}N,\Lambda_{c}K
+D_{s}^{(*)}N,\Lambda_{c}K
 $$
 
 2
@@ -31,7 +31,7 @@ $$
 1 3 −
 
 $$
-D_{s}^{{}^{s}*}N,\Lambda_{c}K^{*}
+D_{s}^{*}N,\Lambda_{c}K^{*}
 $$
 
 2
@@ -61,7 +61,7 @@ $\Sigma_{c}K^{&#42;}&#91;3345.5&#93;\frac{3344.8_{-2.5}^{+0.6}}{-}^{V^{\dagger}}
 $$3409.5_{-1.2}^{+0.6}\frac{\dagger}{V}&#95;{\dagger}$$
 
 $$
-D^{(*)}N,\Lambda_{c}K
+D_{s}^{(*)}N,\Lambda_{c}K
 $$
 
 2
@@ -73,7 +73,7 @@ $$
 $$3409.2_{-1.0}^{+0.3}{}&#95;{V}$$
 
 $$
-D_{s}^{{}^{s}*}N,\Lambda_{c}K^{*}
+D_{s}^{*}N,\Lambda_{c}K^{*}
 $$
 
 2
@@ -197,7 +197,7 @@ $$
 $$3534.9_{-3.6}^{+1.7}{}&#95;{V}$$
 
 $$
-D^{*}\Lambda,\Lambda\phi,\Xi_{c}K\pi
+D_{s}^{*}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi
 $$
 
 **Ä**<sup>2</sup> **ä**
@@ -207,7 +207,7 @@ $$
 0
 
 $$
-D_{s}^{(*}{}^{s}{}^{)}\Lambda,\Lambda_{c}^{c}\phi(\eta),\Xi_{c}K
+D_{s}^{(*)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K
 $$
 
 **Ä**<sup>2</sup> **ä**
@@ -258,7 +258,7 @@ $D^{&#42;}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{&#42;}\pi,\Lambda_{c}(\Si
 
 $$&#91;3337.0,3345.5&#93;&#95;{B}^{\dagger}$$
 
-$D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − − − ¯$&#91;3408.6,3408.8&#93;&#95;{B}D^{(&#42;)}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{(&#42;)}\pi,\Lambda_{c}(\Sigma_{c})K$¯$\Sigma_{c}^{&#42;}K^{&#42;}$ ¯$&#91;3390.0,3409.9&#93;D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K$ ¯$&#91;3161.7,3406.2&#93;&#95;{V}^{B}D^{&#42;}\Sigma,\Xi_{c}^{&#42;}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − ¯
+$D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − − − ¯$&#91;3408.6,3408.8&#93;&#95;{B}D^{(&#42;)}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{(&#42;)}\pi,\Lambda_{c}(\Sigma_{c})K$¯$\Sigma_{c}^{&#42;}K^{&#42;}$ ¯$&#91;3390.0,3409.9&#93;&#95;{B}D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K$ ¯$&#91;3161.7,3406.2&#93;&#95;{V}D^{&#42;}\Sigma,\Xi_{c}^{&#42;}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − ¯
 
 $$&#91;3361.0,3361.1&#93;&#95;{V}$$
 
@@ -300,8 +300,8 @@ tems, we identified several states, such as the ( ) and 2 <sub>2</sub>
 
 − ∗ 3 3
 
-$\frac{{}&#95;{1}-}{2})$ states in ΣD , the $\frac{1}{2}(\frac{{}&#95;{5}-}{2}),\frac{3}{2}(\frac{{}&#95;{1}-}{2})$, and ( ) states 2 <sub>2</sub>
+$\frac{3}{2}(\frac{{}&#95;{1}-}{2})$ states in ΣD , the $\frac{1}{2}(\frac{{}&#95;{5}-}{2}),\frac{3}{2}(\frac{{}&#95;{1}-}{2})$, and ( ) states 2 <sub>2</sub>
 
 ∗
 
-in${}^{3}{}^{{}&#95;{2}(}\Sigma^{&#42;}D^{&#42;}$, and the $0(\frac{{}&#95;{1}-}{2})$ state in ΞD , as well as the $0(\frac{{}&#95;{5}-}{2}),$ $1(\frac{{}&#95;{1}-}{2})$, and $1(\frac{{}&#95;{3}-}{2})$ states in $\Xi^{&#42;}D^{&#42;}$, which are strong candidates of the molecular states.
+in $\Sigma^{&#42;}D^{&#42;}$, and the $0(\frac{{}&#95;{1}-}{2})$ state in ΞD , as well as the $0(\frac{{}&#95;{5}-}{2}),$ $1(\frac{{}&#95;{1}-}{2})$, and $1(\frac{{}&#95;{3}-}{2})$ states in $\Xi^{&#42;}D^{&#42;}$, which are strong candidates of the molecular states.

@@ -66,7 +66,11 @@ frequencies and dc gains, and maximum actuator noises are
 
 **Actuator**
 
-shown in table I, and are plotted in Fig.3, Fig.4, and Fig.5. as $\omega^{&#42;}$ (rad/s) Actuator $\mathcal{H}&#95;{2}^{c}$
+shown in table I, and are plotted in Fig.3, Fig.4, and Fig.5. as $\omega_{c}^{&#42;}$ (rad/s) Actuator
+
+$$
+\mathcal{H}_{2}
+$$
 
 $$
 \mathcal{H}_{\infty}

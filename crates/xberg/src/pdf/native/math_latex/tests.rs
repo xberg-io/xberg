@@ -1525,3 +1525,70 @@ fn should_rebuild_the_radical_and_both_statements_of_gutenberg_161() {
         "{formulas:?}"
     );
 }
+
+/// A row split at a word keeps every script `split_rows` attached to it: the inner `3` of
+/// `a=b^{2^{3}}` enters through the limit reach, farther from the axis than a stack, and a split
+/// that dropped it would publish `a=b^{2}`, which states another formula.
+#[test]
+fn should_keep_every_attached_script_when_a_row_splits_at_a_word() {
+    let spans = vec![
+        span("a", MMI, 10.0, 100.0, 5.0, 700.0),
+        span("=", MR, 10.0, 106.0, 7.8, 700.0),
+        span("b", MMI, 10.0, 114.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 119.0, 4.0, 707.0),
+        span("3", "CMR5", 5.0, 119.0, 3.0, 713.0),
+        span("and", MR, 10.0, 128.0, 20.0, 700.0),
+        span("c", MMI, 10.0, 151.0, 5.0, 700.0),
+        span("=", MR, 10.0, 157.0, 7.8, 700.0),
+        span("d", MMI, 10.0, 165.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 170.0, 4.0, 707.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let prose: Vec<&super::Piece<'_>> = pieces
+        .iter()
+        .filter(|piece| piece.class == super::Class::Prose)
+        .collect();
+    let groups = super::split_at_prose(pieces.iter().collect(), &prose);
+    assert_eq!(groups.len(), 2, "the row splits at the word");
+    assert!(
+        groups[0].iter().any(|piece| piece.span == 4),
+        "the inner exponent stays with its base: {:?}",
+        groups[0].iter().map(|piece| piece.span).collect::<Vec<_>>()
+    );
+}
+
+/// A degree'd radical's argument keeps a decimal point set between digit spans:
+/// `\sqrt[3]{1.25}`, not `\sqrt[3]{1}.25`.
+#[test]
+fn should_keep_a_decimal_point_inside_a_degree_radical() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+        span("1", MR, 11.96, 112.76, 5.85, 429.39),
+        span(".", MR, 11.96, 118.61, 3.25, 429.39),
+        span("25", MR, 11.96, 121.86, 9.0, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{1.25}$$"]);
+}
+
+/// A point after the radicand ends the sentence, not the number: it stays outside the radical.
+#[test]
+fn should_keep_a_sentence_point_outside_a_degree_radical() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+        span("x", MMI, 11.96, 112.76, 6.65, 429.39),
+        span(".", MR, 11.96, 120.0, 3.25, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}.$$"]);
+}

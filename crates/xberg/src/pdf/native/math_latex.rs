@@ -944,7 +944,7 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
             for &piece in &remaining {
                 if members.contains(&piece.span)
                     || covers_axis(piece)
-                    || !hangs_off(piece, &unit, base, size)
+                    || !hangs_off(piece, &unit, &remaining, base, size)
                     || others.contains(&piece.span)
                 {
                     continue;
@@ -968,8 +968,9 @@ fn contains(group: &[&Piece<'_>], piece: &Piece<'_>) -> bool {
 /// joins the pieces of two statements across the word (`(11) y = \sqrt[3]{...} = (...). Let
 /// z = ...`, where `. Let` is prose on the axis), and a formula cannot hold prose. A word splits
 /// the row only with a relation on each side of it, so each half is a statement of its own. Each
-/// piece goes with the group whose span holds its centre, and a piece farther from the axis than
-/// a row's stack reaches (the denominator of the display above) is no part of either half.
+/// piece goes with the group whose span holds its centre, and every piece the unit holds stays in
+/// its half: a script the row split attached to its base (the inner `3` of `b^{2^{3}}`) must not
+/// be dropped, or the shorter formula would state another expression.
 fn split_at_prose<'p, 'a>(unit: Vec<&'p Piece<'a>>, prose: &[&Piece<'a>]) -> Vec<Vec<&'p Piece<'a>>> {
     let Some(axis) = axis_row(&unit) else {
         return vec![unit];
@@ -999,11 +1000,22 @@ fn split_at_prose<'p, 'a>(unit: Vec<&'p Piece<'a>>, prose: &[&Piece<'a>]) -> Vec
         let group = boundaries.iter().filter(|&&boundary| boundary < centre).count();
         groups[group].push(piece);
     }
-    groups.retain_mut(|group| {
-        group.retain(|piece| (piece.base - base).abs() <= size * STACK_EM);
-        !group.is_empty()
-    });
+    groups.retain(|group| !group.is_empty());
     groups
+}
+
+/// Whether a script-size piece beside a full-size glyph on its own row belongs to that row, not to
+/// this unit: the `\epsilon` after the `x` of the `\log^2_\epsilon x` above Gutenberg 33283
+/// p161's `(11)` line, which is that row's subscript rather than a limit under the `)` of the line
+/// below. A limit cluster holds only script-size glyphs.
+fn beside_a_full_size_glyph(piece: &Piece<'_>, remaining: &[&Piece<'_>], size: f32) -> bool {
+    piece.size <= size * SCRIPT_SIZE_RATIO
+        && remaining.iter().any(|other| {
+            other.span != piece.span
+                && other.size > size * SCRIPT_SIZE_RATIO
+                && (other.base - piece.base).abs() <= piece.size * SAME_ROW_EM
+                && piece.gap(other) <= size * CLUSTER_GAP_EM
+        })
 }
 
 /// Whether script-size `piece`, off this unit's axis, is a script of a full-size glyph of
@@ -1089,7 +1101,7 @@ fn scripts_of_other_rows(
 }
 
 /// Whether `piece` attaches to a formula whose axis is at `base`.
-fn hangs_off(piece: &Piece<'_>, unit: &[&Piece<'_>], base: f32, size: f32) -> bool {
+fn hangs_off(piece: &Piece<'_>, unit: &[&Piece<'_>], remaining: &[&Piece<'_>], base: f32, size: f32) -> bool {
     let rise = (piece.base - base).abs();
     let near = |reach: f32| unit.iter().any(|member| piece.gap(member) <= size * reach);
     if piece.is_blank() {
@@ -1108,6 +1120,7 @@ fn hangs_off(piece: &Piece<'_>, unit: &[&Piece<'_>], base: f32, size: f32) -> bo
     }
     let is_limit = piece.size <= size * SCRIPT_SIZE_RATIO && rise <= size * LIMIT_EM;
     is_limit
+        && !beside_a_full_size_glyph(piece, remaining, size)
         && unit.iter().any(|member| {
             (member.base - base).abs() <= size * AXIS_MEMBER_EM && piece.gap(member) <= size * STACK_GAP_EM
         })
