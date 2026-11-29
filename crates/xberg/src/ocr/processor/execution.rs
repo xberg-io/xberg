@@ -37,7 +37,8 @@ use super::dictionary::WordDictionary;
 use super::model_context::{ModelContext, ReadSelection};
 use super::script_retry;
 use super::validation::{
-    resolve_all_installed_languages, resolve_tessdata_path, strip_control_characters, validate_language_and_traineddata,
+    TessdataEnv, resolve_all_installed_languages, resolve_tessdata_path_in, strip_control_characters,
+    validate_language_and_traineddata,
 };
 use crate::core::config::ExtractionConfig;
 /// GH#1630/GH#1621: the explicit-hint-then-embedded-PNG-density-then-`None` precedence is
@@ -4105,22 +4106,23 @@ pub(super) fn is_all_languages(lang: &str) -> bool {
 /// languages and returns a new config with the resolved language string.
 /// Otherwise returns `None`, indicating the original config should be used as-is.
 fn resolve_config_language(config: &TesseractConfig) -> Result<Option<TesseractConfig>, OcrError> {
+    resolve_config_language_in(config, &TessdataEnv::from_process().for_model(config.tessdata_model))
+}
+
+/// [`resolve_config_language`] with the tessdata environment given as an argument.
+fn resolve_config_language_in(
+    config: &TesseractConfig,
+    tessdata_env: &TessdataEnv,
+) -> Result<Option<TesseractConfig>, OcrError> {
     if is_all_languages(&config.language) {
         let bootstrap_langs = vec!["eng".to_string()];
-        let tessdata_path =
-            resolve_tessdata_path(&bootstrap_langs, config.tessdata_path.as_deref(), config.tessdata_model)?;
+        let tessdata_path = resolve_tessdata_path_in(&bootstrap_langs, config.tessdata_path.as_deref(), tessdata_env)?;
         // ~keep The list comes from this directory, so the outer key must have resolved the
         // wildcard to it; it is listed from the path recorded, so a retargeted link between the
         // two cannot make them disagree.
         let canonical = super::validation::canonical_tessdata_dir(&tessdata_path);
         ReadSelection::of(config).record_read(&["*"], &canonical);
-        let listed = canonical.to_str().ok_or_else(|| {
-            OcrError::TesseractInitializationFailed(format!(
-                "Tessdata directory is not valid UTF-8: {}",
-                canonical.display()
-            ))
-        })?;
-        let resolved = resolve_all_installed_languages(listed)?;
+        let resolved = resolve_all_installed_languages(&canonical)?;
         let mut resolved_config = config.clone();
         resolved_config.language = resolved;
         Ok(Some(resolved_config))
@@ -4200,17 +4202,26 @@ pub(super) fn process_image_with_retry(
         api_pool,
         output_format,
         policy,
-        retry_threshold,
-        wildcard,
+        ModelRequest {
+            retry_threshold,
+            wildcard,
+        },
     )
+}
+
+/// How [`process_image_resolved`] resolves its models: the script-retry threshold, and whether
+/// the config's languages were expanded from a wildcard (`all`/`*`).
+#[derive(Clone, Copy)]
+struct ModelRequest {
+    retry_threshold: Option<f64>,
+    wildcard: bool,
 }
 
 /// Inner implementation operating on an already-resolved config.
 ///
 /// Handles cache lookup, OCR execution, and cache storage. Callers are
 /// responsible for validating and resolving wildcards in the config before
-/// calling this function; `wildcard` says its languages were expanded from one.
-#[allow(clippy::too_many_arguments)]
+/// calling this function.
 fn process_image_resolved(
     image_bytes: &[u8],
     config: &TesseractConfig,
@@ -4218,8 +4229,7 @@ fn process_image_resolved(
     api_pool: &Arc<TesseractApiPool>,
     output_format: Option<crate::core::config::OutputFormat>,
     policy: ImageOcrPolicy,
-    retry_threshold: Option<f64>,
-    wildcard: bool,
+    request: ModelRequest,
 ) -> Result<OcrExtractionResult, OcrError> {
     let image_hash = crate::cache::blake3_hash_bytes(image_bytes);
 
@@ -4228,12 +4238,12 @@ fn process_image_resolved(
         ModelContext::for_provisioned(config)?
     } else {
         let selection = ReadSelection::of(config);
-        let selection = if wildcard {
+        let selection = if request.wildcard {
             selection.expanded_from_wildcard()
         } else {
             selection
         };
-        ModelContext::resolve_for(config, retry_threshold, selection)?
+        ModelContext::resolve_for(config, request.retry_threshold, selection)?
     };
     let mut config_str = models.result_key(config);
     config_str.push_str(match policy {
@@ -4374,8 +4384,10 @@ pub(super) fn process_image_files_batch(
                     api_pool,
                     None,
                     ImageOcrPolicy::Default,
-                    None,
-                    wildcard,
+                    ModelRequest {
+                        retry_threshold: None,
+                        wildcard,
+                    },
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -4418,8 +4430,10 @@ pub(super) fn process_image_files_batch(
                     api_pool,
                     None,
                     ImageOcrPolicy::Default,
-                    None,
-                    wildcard,
+                    ModelRequest {
+                        retry_threshold: None,
+                        wildcard,
+                    },
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -6070,32 +6084,88 @@ mod tests {
             std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
             std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
         }
-        let expand = |from: &tempfile::TempDir| {
+        // ~keep The fallback directory is the configured directory's next search directory, given
+        // as TESSDATA_PREFIX, so no process environment is changed.
+        let prefix = fallback.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "TESSDATA_PREFIX" => Some(prefix.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let expand = |selected: &tempfile::TempDir| {
             let config = TesseractConfig {
                 language: "all".to_string(),
-                tessdata_path: Some(from.path().to_path_buf()),
+                tessdata_path: Some(selected.path().to_path_buf()),
                 ..TesseractConfig::default()
             };
-            let resolved = resolve_config_language(&config).unwrap().unwrap();
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
             assert_eq!(resolved.language, "deu+eng");
         };
+        let english = keyed.path().join("eng.traineddata");
 
         cacheability::scope(async {
+            // ~keep Both directories are keyed, so only the configured selection's own binding
+            // can tell the read is from the wrong one.
             assert!(key_for_tests(keyed.path(), &["all"]));
-            expand(&fallback);
+            assert!(key_for_tests(fallback.path(), &["all"]));
+            // ~keep The configured directory stops serving English, so the expansion falls back.
+            std::fs::remove_file(&english).unwrap();
+            expand(&keyed);
+            std::fs::write(&english, b"one english model").unwrap();
             assert!(
                 !cacheability::can_publish_outer_result(),
-                "a list expanded from another directory than the key's must not be published under it"
+                "a list expanded from another directory than its selection keyed must not be published"
             );
         })
         .await;
 
         cacheability::scope(async {
             assert!(key_for_tests(keyed.path(), &["all"]));
+            assert!(key_for_tests(fallback.path(), &["all"]));
             expand(&keyed);
+            expand(&fallback);
             assert!(
                 cacheability::can_publish_outer_result(),
-                "a list expanded from the keyed directory still publishes"
+                "lists expanded from the directories their selections keyed still publish"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_image_read_records_its_primary_read_under_the_wildcard() {
+        use crate::core::extractor::cacheability;
+
+        let models = tempdir().unwrap();
+        for name in ["eng", "deu"] {
+            std::fs::write(models.path().join(format!("{name}.traineddata")), b"a model").unwrap();
+        }
+        let cache_dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(cache_dir.path().to_path_buf())).unwrap();
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(models.path().to_path_buf()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep The models resolve before the image is decoded, so bytes that are no image
+            // still record the read and then fail without starting an engine.
+            let result = process_image_with_retry(
+                b"not an image",
+                &config,
+                &cache,
+                &TesseractApiPool::new(),
+                None,
+                ImageOcrPolicy::Default,
+                None,
+            );
+            assert!(result.is_err());
+            assert_eq!(
+                cacheability::primary_read_lists_for_tests(),
+                ["*"],
+                "the expanded list is read under the wildcard the key binds, not under itself"
             );
         })
         .await;

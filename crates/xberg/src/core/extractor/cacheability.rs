@@ -486,6 +486,23 @@ fn unkeyed_read(directories: &HashMap<PrimaryKey, PrimaryDirectories>, list: &st
         })
 }
 
+/// The `+`-joined lists (`*` for a wildcard) the engine has read under in this operation, sorted.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn primary_read_lists_for_tests() -> Vec<String> {
+    let Some(context) = current() else {
+        return Vec::new();
+    };
+    let directories = context.0.primary_directories.lock().unwrap();
+    let mut lists: Vec<String> = directories
+        .iter()
+        .filter(|(_, entry)| !entry.read.is_empty())
+        .map(|(key, _)| key.languages.clone())
+        .collect();
+    lists.sort();
+    lists.dedup();
+    lists
+}
+
 #[cfg(all(test, feature = "ocr", unix))]
 pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
     osd_revision_with(directory, crate::cache::blake3_hash_file)

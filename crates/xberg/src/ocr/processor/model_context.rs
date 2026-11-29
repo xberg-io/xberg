@@ -144,7 +144,9 @@ impl ModelContext {
         Self::resolve_for(config, retry_threshold, ReadSelection::of(config))
     }
 
-    /// Like [`Self::resolve_with_retry`], recording the primary read under `selection`.
+    /// Resolve the directory that serves `config`'s languages and open its model context,
+    /// recording the primary read under `selection`. With `retry_threshold`, also select the
+    /// script-retry models a result below it may be read again with.
     pub(super) fn resolve_for(
         config: &TesseractConfig,
         retry_threshold: Option<f64>,
