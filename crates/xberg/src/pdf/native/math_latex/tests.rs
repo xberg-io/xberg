@@ -1069,16 +1069,16 @@ fn should_take_the_opening_bracket_from_the_prose_before_an_inline_formula() {
 #[test]
 fn should_not_read_a_display_beside_a_centred_equation_number_as_a_fraction() {
     let spans = vec![
-        span("(4)", MR, 11.96, 40.0, 20.0, 410.0),
+        span("(4)", MR, 11.96, 78.0, 18.0, 410.0),
         span("a", MMI, 11.96, 100.0, 6.14, 420.0),
-        span("=", MR, 11.96, 110.0, 9.11, 420.0),
+        span("+", MR, 11.96, 110.0, 9.11, 420.0),
         span("b", MMI, 11.96, 123.0, 5.0, 420.0),
         span("+", MR, 11.96, 132.0, 9.11, 420.0),
         span("c", MMI, 11.96, 145.0, 5.0, 420.0),
         span("+", MR, 11.96, 154.0, 9.11, 420.0),
         span("d", MMI, 11.96, 167.0, 6.0, 420.0),
         span("e", MMI, 11.96, 100.0, 5.5, 400.0),
-        span("=", MR, 11.96, 110.0, 9.11, 400.0),
+        span("+", MR, 11.96, 110.0, 9.11, 400.0),
         span("f", MMI, 11.96, 123.0, 5.0, 400.0),
         span(".", MR, 11.96, 180.0, 3.25, 410.0),
     ];
