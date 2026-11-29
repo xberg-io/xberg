@@ -8,8 +8,6 @@ at any time-step t is given by a string configuration $C(t)=(\sigma_{1},s_{1,2},
 
 3
 
-1.0
-
 $$
 S=1/2
 $$
@@ -17,6 +15,8 @@ $$
 $$
 S=1
 $$
+
+1.0
 
 (0)i
 

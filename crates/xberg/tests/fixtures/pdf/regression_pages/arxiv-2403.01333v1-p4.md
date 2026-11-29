@@ -18,9 +18,11 @@ $$
 0\leq0,
 $$
 
-  ∗
+ ∗
 
 $$-\gamma\frac{W_{d}^{-2}}{0}$$
+
+
 
 $$
 \mathrm{diag}(\kappa_{a})
