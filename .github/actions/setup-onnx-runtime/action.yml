@@ -4,9 +4,9 @@ inputs:
   ort-version:
     description: ONNX Runtime version to download
     required: false
-    default: "1.24.2"
+    default: "1.32.0"
   verify-linux-archive:
-    description: Verify a supported Linux archive against the committed checksum manifest before extraction
+    description: Stage freshly verified Linux bytes instead of reusing the extracted-tree cache
     required: false
     default: "false"
   dest-dir:
@@ -28,28 +28,43 @@ inputs:
 runs:
   using: composite
   steps:
+    # A cached tree records no pins, so the key carries the digest of the manifest that stages it:
+    # corrected pins for the same version miss instead of restoring bytes the old pins chose. ~keep
+    - name: Digest ONNX Runtime pins
+      id: onnx-pins
+      shell: bash
+      run: |
+        manifest="${ORT_CHECKSUMS_FILE:-$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/checksums.sha256}"
+        if command -v cygpath >/dev/null 2>&1; then manifest="$(cygpath -u "$manifest")"; fi
+        if command -v sha256sum >/dev/null 2>&1; then digest="$(sha256sum <"$manifest")"; else digest="$(shasum -a 256 <"$manifest")"; fi
+        digest="${digest%% *}"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "Could not digest ONNX Runtime pins at $manifest" >&2; exit 1; }
+        echo "digest=$digest" >>"$GITHUB_OUTPUT"
+
     - name: Cache ONNX Runtime
       id: cache-onnx
       uses: actions/cache@v6
       with:
         path: |
           ${{ runner.temp }}/onnxruntime
-        key: onnx-v4-${{ runner.os }}-${{ inputs.arch-id != '' && inputs.arch-id || runner.arch }}-${{ inputs.ort-version }}
+        key: onnx-v5-${{ runner.os }}-${{ steps.onnx-pins.outputs.digest }}-${{ inputs.arch-id != '' && inputs.arch-id || runner.arch }}-${{ inputs.ort-version }}
         restore-keys: |
-          onnx-v4-${{ runner.os }}-${{ inputs.arch-id != '' && inputs.arch-id || runner.arch }}-
-          onnx-v4-${{ runner.os }}-
+          onnx-v5-${{ runner.os }}-${{ steps.onnx-pins.outputs.digest }}-${{ inputs.arch-id != '' && inputs.arch-id || runner.arch }}-
+          onnx-v5-${{ runner.os }}-${{ steps.onnx-pins.outputs.digest }}-
 
+    # Scripts and pins resolve beside this action, never from the workspace, so a caller that
+    # runs it from a workflow-revision checkout stages with that revision's pins. ~keep
     - name: Prepare ONNX Runtime (Linux)
       if: runner.os == 'Linux'
       shell: bash
-      run: scripts/ci/actions/setup-onnx-runtime/linux.sh "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.verify-linux-archive }}"
+      run: '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/linux.sh" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.verify-linux-archive }}"'
 
     - name: Prepare ONNX Runtime (macOS)
       if: runner.os == 'macOS'
       shell: bash
-      run: scripts/ci/actions/setup-onnx-runtime/macos.sh "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.add-macos-rpath }}"
+      run: '"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/macos.sh" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}" "${{ inputs.add-macos-rpath }}"'
 
     - name: Prepare ONNX Runtime (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
-      run: scripts/ci/actions/setup-onnx-runtime/windows.ps1 "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}"
+      run: '& "$env:GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-onnx-runtime/windows.ps1" "${{ inputs.ort-version }}" "${{ inputs.dest-dir }}" "${{ inputs.arch-id }}" "${{ inputs.strategy }}"'

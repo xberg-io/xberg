@@ -56,6 +56,45 @@ pub(super) fn missing_closers(
     (count > 0).then_some((next.span, count))
 }
 
+/// The prose span right before an inline formula that ends with the opening brackets the
+/// formula is missing, and how many of them it lends: (span, count). `Therefore (` before
+/// `x+3y)^{2}` lends its `(`.
+pub(super) fn missing_openers(
+    members: &[&Piece<'_>],
+    prose: &[&Piece<'_>],
+    x0: f32,
+    base: f32,
+    size: f32,
+) -> Option<(usize, usize)> {
+    let balance = |open: char, close: char| {
+        members
+            .iter()
+            .flat_map(|piece| piece.text.chars())
+            .fold(0_isize, |depth, c| {
+                depth + isize::from(c == close) - isize::from(c == open)
+            })
+    };
+    let (mut parens, mut brackets) = (balance('(', ')'), balance('[', ']'));
+    if parens <= 0 && brackets <= 0 {
+        return None;
+    }
+    let reach = size * STRUCTURE_OFFSET_EM;
+    let previous = prose_near(prose, base - reach, base + reach)
+        .iter()
+        .filter(|piece| piece.x1 <= x0 + size * AXIS_OVERLAP_EM && x0 - piece.x1 <= size * CLUSTER_GAP_EM)
+        .max_by(|a, b| a.x1.total_cmp(&b.x1))?;
+    let mut count = 0;
+    for c in previous.text.trim_end().chars().rev() {
+        match c {
+            '(' if parens > 0 => parens -= 1,
+            '[' if brackets > 0 => brackets -= 1,
+            _ => break,
+        }
+        count += 1;
+    }
+    (count > 0).then_some((previous.span, count))
+}
+
 /// Whether every math-font glyph is a binary operator, as a LaTeX table's `$-$3.4` minus is.
 pub(super) fn only_operator_glyphs(members: &[&Piece<'_>]) -> bool {
     members
@@ -103,4 +142,26 @@ pub(super) fn has_structure(members: &[&Piece<'_>], size: f32) -> bool {
             || piece.size < size * SCRIPT_SIZE_RATIO
             || piece.accent().is_some()
     })
+}
+
+/// A row of binary operators and punctuation led by an exercise label (`1.  +  +  .`): what TeX
+/// sets on the bar line of an exercise that sums fractions. Read around the wider numerator
+/// row, the bar-line pieces became its subscripts and the denominators fell out of the formula.
+/// A bar line of operators alone is left to the widest row: in a worked solution laid out in a
+/// grid (Gutenberg 36670 p. 133, 33283 p. 135) the table reconstruction keeps its pieces, and
+/// a formula rebuilt around them was printed a second time below the table.
+pub(super) fn is_operator_line(row: &[&Piece<'_>]) -> bool {
+    let is_label = |text: &str| {
+        text.strip_suffix('.')
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let [label, rest @ ..] = row else {
+        return false;
+    };
+    is_label(label.text.trim())
+        && rest.iter().all(|piece| {
+            let text = piece.text.trim();
+            !text.is_empty() && text.chars().all(|c| is_operator(c) || matches!(c, '.' | ',' | ';'))
+        })
+        && rest.iter().any(|piece| piece.text.chars().any(is_operator))
 }

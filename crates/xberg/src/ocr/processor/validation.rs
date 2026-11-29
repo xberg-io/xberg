@@ -268,21 +268,16 @@ pub(crate) fn canonical_tessdata_dir(directory: &str) -> PathBuf {
 /// How close to a file's last modification or status change a read may be and still be
 /// remembered ([`FileStamp::settled_at`]). Covers the coarsest timestamps a tessdata directory is
 /// likely to sit on: one second on HFS+ and many network file systems, two on FAT.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Wait until the file at `path` is old enough for its digest to be remembered
 /// ([`FileStamp::settled_at`]). A status-change time cannot be set back, so a test that needs a
 /// file it just wrote answered from a memo waits out [`RACY_WINDOW`].
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn wait_until_settled(path: &Path) {
     let deadline = std::time::Instant::now() + RACY_WINDOW * 5;
-    while !std::fs::metadata(path)
-        .ok()
-        .as_ref()
-        .and_then(FileStamp::of)
-        .is_some_and(|stamp| stamp.settled_at(std::time::SystemTime::now()))
-    {
+    while !FileStamp::of_path(path).is_some_and(|stamp| stamp.settled_at(std::time::SystemTime::now())) {
         assert!(
             std::time::Instant::now() < deadline,
             "{} did not settle; is its timestamp in the future?",
@@ -293,8 +288,9 @@ pub(crate) fn wait_until_settled(path: &Path) {
 }
 
 /// What tells one version of a file from another without reading it: its size and modification
-/// time and, on Unix, its device, inode and status-change time, which replacing the file changes
-/// even when the size and modification time are kept.
+/// time and, on Unix, its device, inode and status-change time, on Windows its volume, file ID
+/// and change time, which replacing the file changes even when the size and modification time
+/// are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileStamp {
     len: u64,
@@ -303,14 +299,31 @@ pub(crate) struct FileStamp {
     inode: (u64, u64),
     #[cfg(unix)]
     changed: (i64, i64),
+    /// `None` where the file system reports no file ID or change time (FAT, some network
+    /// shares): such a stamp is never settled, so nothing is remembered under it.
+    #[cfg(windows)]
+    identity: Option<WindowsIdentity>,
+}
+
+/// The Windows counterpart of a Unix device, inode and status-change time.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowsIdentity {
+    volume: u64,
+    file_id: [u8; 16],
+    /// `FILE_BASIC_INFO::ChangeTime`: 100 ns ticks since 1601, moved by every write, rename and
+    /// attribute change, and out of reach of `SetFileTime`, which copy tools keep times with.
+    changed: i64,
 }
 
 impl FileStamp {
-    /// The stamp of the file `metadata` describes, or `None` when the platform reports no
-    /// modification time: such a file cannot be told from a replacement of the same size.
-    pub(crate) fn of(metadata: &std::fs::Metadata) -> Option<Self> {
+    /// The stamp of the open `file`, whose metadata is `metadata`, or `None` when the platform
+    /// reports no modification time: such a file cannot be told from a replacement of the same size.
+    pub(crate) fn of(file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt as _;
+        #[cfg(not(windows))]
+        let _ = file;
 
         Some(Self {
             len: metadata.len(),
@@ -319,24 +332,99 @@ impl FileStamp {
             inode: (metadata.dev(), metadata.ino()),
             #[cfg(unix)]
             changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            identity: windows_identity(file),
         })
+    }
+
+    /// The stamp of the file at `path`, opened for it.
+    #[cfg(all(test, any(unix, windows)))]
+    pub(crate) fn of_path(path: &Path) -> Option<Self> {
+        let file = std::fs::File::open(path).ok()?;
+        Self::of(&file, &file.metadata().ok()?)
     }
 
     /// Whether bytes read from this version by `read_at` may be remembered under this stamp:
     /// false while its modification or status-change time is less than [`RACY_WINDOW`] before
-    /// `read_at`, or after it. A write landing in the same timestamp tick as the one stamped keeps
-    /// every field, so a digest taken that close to it could be served for other bytes until the
-    /// file changes again; such a file is read again next time instead (git's racy-clean rule).
-    #[cfg(unix)]
+    /// `read_at`, or after it, and false when there is no status-change time. A write landing in
+    /// the same timestamp tick as the one stamped keeps every field, so a digest taken that close
+    /// to it could be served for other bytes until the file changes again; such a file is read
+    /// again next time instead (git's racy-clean rule).
+    #[cfg(any(unix, windows))]
     pub(crate) fn settled_at(&self, read_at: std::time::SystemTime) -> bool {
         let settled = |time: std::time::SystemTime| read_at.duration_since(time).is_ok_and(|age| age >= RACY_WINDOW);
-        let changed = match (u64::try_from(self.changed.0), u32::try_from(self.changed.1)) {
+        settled(self.modified) && self.changed_at().is_some_and(settled)
+    }
+
+    #[cfg(unix)]
+    fn changed_at(&self) -> Option<std::time::SystemTime> {
+        match (u64::try_from(self.changed.0), u32::try_from(self.changed.1)) {
             (Ok(seconds), Ok(nanos)) => std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos)),
             (Err(_), _) => Some(std::time::UNIX_EPOCH),
             (Ok(_), Err(_)) => None,
-        };
-        settled(self.modified) && changed.is_some_and(settled)
+        }
     }
+
+    #[cfg(windows)]
+    fn changed_at(&self) -> Option<std::time::SystemTime> {
+        system_time_from_file_time(self.identity?.changed)
+    }
+}
+
+/// The volume, file ID and change time of the open `file`, or `None` when the file system does
+/// not report them.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_identity(file: &std::fs::File) -> Option<WindowsIdentity> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
+    };
+
+    let handle = file.as_raw_handle();
+    let mut id = FILE_ID_INFO::default();
+    let mut basic = FILE_BASIC_INFO::default();
+    // SAFETY: `handle` stays open for the borrow of `file`, and each buffer is the structure its
+    // information class names, passed with its own size.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            (&raw mut id).cast(),
+            u32::try_from(size_of::<FILE_ID_INFO>()).ok()?,
+        ) != 0
+            && GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                (&raw mut basic).cast(),
+                u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?,
+            ) != 0
+    };
+    // ~keep All zeros means the file system has no 128-bit IDs and all ones that none could be
+    // established; Microsoft documents both as no usable ID, so the stamp carries no identity.
+    let usable = ![[0; 16], [0xFF; 16]].contains(&id.FileId.Identifier);
+    (read && usable).then_some(WindowsIdentity {
+        volume: id.VolumeSerialNumber,
+        file_id: id.FileId.Identifier,
+        changed: basic.ChangeTime,
+    })
+}
+
+/// The instant a Windows `FILETIME`-style count of 100 ns ticks since 1601-01-01 names; `None`
+/// for zero or less, which a file system that keeps no such time reports.
+#[cfg(any(windows, test))]
+fn system_time_from_file_time(ticks: i64) -> Option<std::time::SystemTime> {
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+    const NANOS_PER_TICK: u64 = 100;
+    const SECONDS_FROM_1601_TO_1970: u64 = 11_644_473_600;
+
+    let ticks = u64::try_from(ticks).ok().filter(|ticks| *ticks > 0)?;
+    let since_1601 = std::time::Duration::new(
+        ticks / TICKS_PER_SECOND,
+        u32::try_from((ticks % TICKS_PER_SECOND) * NANOS_PER_TICK).ok()?,
+    );
+    let epoch_1601 = std::time::UNIX_EPOCH.checked_sub(std::time::Duration::from_secs(SECONDS_FROM_1601_TO_1970))?;
+    epoch_1601.checked_add(since_1601)
 }
 
 /// Hash what identifies each language's model file in `directory`: the language, then for a
@@ -348,7 +436,7 @@ impl FileStamp {
 /// Cache keys carry this beside the directory so a pack replaced in place stops matching entries
 /// and engines made from the old one, while a pinned pack written again with the same bytes (a
 /// remount, a copy, a re-adoption) keeps them. It costs a `stat` and an `open` per language; a
-/// file is read once per call, and on Unix only once per settled version, as
+/// file is read once per call, and on Unix and Windows only once per settled version, as
 /// [`PinTables::classify`] does. Returns false when a file cannot be identified: nothing keyed on
 /// it may be stored or reused.
 #[must_use]
@@ -963,22 +1051,13 @@ pub(super) fn resolve_all_installed_languages(tessdata_dir: &Path) -> Result<Str
         ))
     })?;
 
-    const EXCLUDED: &[&str] = &["osd", "equ"];
-
     let mut languages: Vec<String> = entries
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let path = entry.path();
             let file_name = path.file_name()?.to_str()?;
             let lang = file_name.strip_suffix(".traineddata")?;
-            if EXCLUDED.contains(&lang) {
-                return None;
-            }
-            if TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(lang) {
-                Some(lang.to_string())
-            } else {
-                None
-            }
+            is_wildcard_language(lang).then(|| lang.to_string())
         })
         .collect();
 
@@ -991,6 +1070,12 @@ pub(super) fn resolve_all_installed_languages(tessdata_dir: &Path) -> Result<Str
 
     languages.sort();
     Ok(languages.join("+"))
+}
+
+/// Whether a `.traineddata` pack named `language` is one the `all`/`*` wildcard expands to: a
+/// known language code, not the orientation (`osd`) or equation (`equ`) model.
+pub(crate) fn is_wildcard_language(language: &str) -> bool {
+    !matches!(language, "osd" | "equ") && TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(language)
 }
 
 /// Strip control characters from text, preserving whitespace.

@@ -108,7 +108,7 @@ fn should_keep_the_native_table_and_warn_when_a_table_answer_is_over_the_cell_li
         &mut document,
         vec![region_result(
             0,
-            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            "| Name | Qty | Unit |\n| --- | --- | --- |\n| Bolts | 12 | box |",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
         Some(&limits),
@@ -178,7 +178,11 @@ fn should_list_the_answers_table_on_its_prebuilt_page_in_place_of_the_native_one
         )],
         None,
     );
-    super::super::native_finalize::reconcile_region_answer_pages(&mut document);
+    super::super::native_finalize::reconcile_region_answer_pages(
+        &mut document,
+        crate::types::ExtractionMethod::Native,
+        &[],
+    );
 
     let pages = document.prebuilt_pages.as_ref().expect("pages");
     assert_eq!(pages[0].tables.len(), 1);
@@ -371,7 +375,7 @@ fn should_list_only_the_answers_table_when_it_replaces_a_native_table() {
         .iter()
         .map(|table| (table.page_number, table.cells[0][0].as_str()))
         .collect();
-    assert_eq!(listed, [(2, "page-two"), (1, "Item")]);
+    assert_eq!(listed, [(1, "Item"), (2, "page-two")]);
     assert_eq!(
         texts(&document),
         [
@@ -380,6 +384,75 @@ fn should_list_only_the_answers_table_when_it_replaces_a_native_table() {
             "table:| page-two |".to_string(),
         ]
     );
+}
+
+#[test]
+fn should_list_a_table_answer_replacing_nothing_before_the_tables_of_later_pages() {
+    let mut document = InternalDocument::default();
+    let first = table_at(&mut document, 1, "page-one", 650.0, 700.0);
+    document.elements.push(first);
+    let later = table_at(&mut document, 2, "page-two", 340.0, 580.0);
+    document.elements.push(page_break());
+    document.elements.push(later);
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        None,
+    );
+
+    let listed: Vec<(u32, &str)> = document
+        .tables
+        .iter()
+        .map(|table| (table.page_number, table.cells[0][0].as_str()))
+        .collect();
+    assert_eq!(listed, [(1, "page-one"), (1, "Name"), (2, "page-two")]);
+    assert_eq!(
+        texts(&document),
+        [
+            "table:| page-one |".to_string(),
+            "table:| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n".to_string(),
+            "break".to_string(),
+            "table:| page-two |".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn should_accept_an_answer_as_large_as_the_native_table_it_replaces_when_both_are_over_the_limit() {
+    let mut document = InternalDocument::default();
+    let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+    document.tables[0].cells = vec![
+        vec!["Name".into(), "Qty".into(), "Unit".into()],
+        vec!["Bolts".into(), "12".into(), "box".into()],
+    ];
+    document.elements.push(table);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 4,
+        ..Default::default()
+    };
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            "| Name | Qty | Unit |\n| --- | --- | --- |\n| Bolts | 12 | box |",
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        Some(&limits),
+    );
+
+    assert_eq!(document.tables.len(), 1);
+    assert_eq!(document.tables[0].bounding_box, Some(REGION_BOX));
+    assert_eq!(
+        document.tables[0].cells,
+        [["Name", "Qty", "Unit"], ["Bolts", "12", "box"]]
+    );
+    assert!(document.processing_warnings.is_empty());
 }
 
 #[test]
@@ -549,7 +622,7 @@ fn should_accept_an_answer_no_larger_than_a_native_table_already_over_the_limit(
     let boxes: Vec<_> = document.tables.iter().map(|table| table.bounding_box).collect();
     assert_eq!(
         boxes,
-        [Some(super::replace_tests::page_box(50.0, 90.0)), Some(REGION_BOX)]
+        [Some(REGION_BOX), Some(super::replace_tests::page_box(50.0, 90.0))]
     );
     assert!(document.processing_warnings.is_empty());
 }
@@ -561,6 +634,9 @@ fn should_strip_only_one_fence_that_wraps_the_whole_answer() {
         "```\n| A |\n| --- |\n| 1 |\n```",
         "``` markdown\n| A |\n| --- |\n| 1 |\n```",
         "~~~md\n| A |\n| --- |\n| 1 |\n~~~",
+        "```markdown\n| A |\n| --- |\n| 1 |\n````",
+        "````md\n| A |\n| --- |\n| 1 |\n`````  ",
+        "~~~\n| A |\n| --- |\n| 1 |\n~~~~",
     ] {
         assert_eq!(strip_wrapping_fence(wrapped), table, "{wrapped:?}");
     }
@@ -573,6 +649,9 @@ fn should_strip_only_one_fence_that_wraps_the_whole_answer() {
         "```\n| A |\n```\n```\n| B |\n```",
         "```python\nprint(1)\n```",
         "```\n| A |\n~~~",
+        "````\n| A |\n```",
+        "```\n| A |\n``` x",
+        "```\n| A |\n```~",
         "| A |\n| --- |\n| 1 |",
     ] {
         assert_eq!(strip_wrapping_fence(kept), kept, "{kept:?}");

@@ -17,10 +17,10 @@
 //! correct scope handling, each form's Do ops resolve to its local dead-end
 //! forms (O(N) total work). With broken scope handling they resolve to the
 //! sibling parent-scope forms and cross-recurse — 8! = 40 320 visits, each
-//! parsing a few hundred bytes of content, which takes long enough that a
-//! one-second wall-clock guard reliably catches the regression.
+//! parsing a few hundred bytes of content. The visit count is asserted by the
+//! unit test `sibling_forms_with_colliding_names_visit_only_their_own_resources`
+//! in `src/document/tests/paths.rs`; this test checks the text still comes out.
 
-use std::time::{Duration, Instant};
 use xberg_native_pdf::document::PdfDocument;
 
 const N_SIBLINGS: u32 = 8;
@@ -144,20 +144,12 @@ fn build_sibling_form_collision_pdf() -> Vec<u8> {
 }
 
 #[test]
-fn sibling_form_xobject_name_collision_does_not_hang() {
+fn sibling_form_xobject_name_collision_still_extracts_text() {
     let pdf_bytes = build_sibling_form_collision_pdf();
 
     let doc = PdfDocument::from_bytes(pdf_bytes).expect("doc should open");
     assert_eq!(doc.page_count().unwrap(), 1);
 
-    let start = Instant::now();
     let text = doc.extract_text(0).expect("extract_text should succeed");
-    let elapsed = start.elapsed();
-
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "extract_text took {:?} — sibling Form XObject scope regression",
-        elapsed
-    );
     assert!(text.contains("marker"));
 }

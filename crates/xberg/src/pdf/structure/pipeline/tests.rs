@@ -2541,6 +2541,25 @@ fn a_native_formula_segment_inside_a_table_is_suppressed() {
     assert!(filtered[0].text.contains('x'));
 }
 
+/// gutenberg-36670 p184: a cell prints `x2 = 5 .` where the formula's TeX reads `x^{2}=5.`; the
+/// table carries it, so the formula is not printed again. A cell with another operator does not.
+#[test]
+fn a_native_formula_whose_scripts_a_cell_prints_joined_is_carried_only_with_its_operators() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let holds = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["or", "x2 = 5 ."]])).expect("box");
+    let formula = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}=5.{DISPLAY_CLOSE}"), 10.0, 10.0);
+    assert!(filter_segments_by_table_bboxes(vec![formula], std::slice::from_ref(&holds)).is_empty());
+    let differs = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2-y3"]])).expect("box");
+    let other = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}+y^{{3}}{DISPLAY_CLOSE}"), 10.0, 10.0);
+    assert_eq!(filter_segments_by_table_bboxes(vec![other], &[differs]).len(), 1);
+    let plain = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2"]])).expect("box");
+    for kept in ["\\sqrt{x^{2}}", "-x^{2}", "x^{2}!"] {
+        let segment = printed_at(&format!("{DISPLAY_OPEN}{kept}{DISPLAY_CLOSE}"), 10.0, 10.0);
+        let filtered = filter_segments_by_table_bboxes(vec![segment], std::slice::from_ref(&plain));
+        assert_eq!(filtered.len(), 1, "{kept} is not what the cell prints");
+    }
+}
+
 /// A formula over the table that no cell spells (a column the grid omitted) is kept.
 #[test]
 fn a_native_formula_segment_the_table_does_not_spell_is_kept() {
@@ -2548,6 +2567,117 @@ fn a_native_formula_segment_the_table_does_not_spell_is_kept() {
     let covering = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["Number", "log ϵ"]])).expect("box");
     let omitted = printed_at(&format!("{INLINE_OPEN}y^{{2}}+3z{INLINE_CLOSE}"), 10.0, 10.0);
     let filtered = filter_segments_by_table_bboxes(vec![omitted], &[covering]);
+    assert_eq!(filtered.len(), 1);
+}
+
+/// Gutenberg 33283 p. 59 and 36670 p. 184 keep a label and equation grid whose equation cells the math
+/// pass also rebuilt as display formulas: `=60x^{2}.` is the glyphs of the cell `5 × 4 × 3x2 = 60x2 .`
+/// and `x^{2}=5.` those of `x2 = 5 .`, spaced and signed apart. The table owns them, and the formula is
+/// not printed a second time after it.
+#[test]
+fn a_display_formula_whose_glyphs_one_cell_prints_is_suppressed() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let covering = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 100.0, 100.0),
+        &[&["Third differentiation,", "5 × 4 × 3x2 = 60x2 ."], &["or", "x2 = 5 ."]],
+    ))
+    .expect("box");
+    let formulas = vec![
+        printed_at(&format!("{DISPLAY_OPEN}=60x^{{2}}.{DISPLAY_CLOSE}"), 10.0, 10.0),
+        printed_at(&format!("{DISPLAY_OPEN}x^{{2}}=5.{DISPLAY_CLOSE}"), 10.0, 30.0),
+    ];
+    let filtered = filter_segments_by_table_bboxes(formulas, &[covering]);
+    assert!(
+        filtered.is_empty(),
+        "{:?}",
+        filtered.iter().map(|segment| &segment.text).collect::<Vec<_>>()
+    );
+}
+
+/// Gutenberg 38769 p. 458, Ex. 34: a grid holds the integral `∫₀^∞ x² dx / ((x² + a²)(x² + b²)) =
+/// π / 2(a + b)` with its numerator, denominator and right side in rows of their own. The fraction
+/// rebuilt without the integral sign (`Z`) the same cells print is a broken copy and not printed
+/// again after the grid; a fraction with a glyph run the grid lacks is kept.
+#[test]
+fn an_incomplete_fraction_whose_parts_the_grid_holds_is_suppressed() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let covering = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 100.0, 100.0),
+        &[
+            &["dx", "π =", ", x 2 dx", "π = ."],
+            &["Z ∞", "", "Z ∞", ""],
+            &[
+                "0 (x2 + a2 )( x2 + b2 )",
+                "2ab( a + b)",
+                "0 (x2 + a 2 )( x2 + b 2 )",
+                "2( a + b)",
+            ],
+        ],
+    ))
+    .expect("box");
+    let held = printed_at(
+        &format!(
+            "{DISPLAY_OPEN}{{}}_{{0}}\\frac{{x^{{2}}dx}}{{(x^{{2}}+a^{{2}})(x^{{2}}+b^{{2}})}}=\\frac{{\\pi}}{{2(a+b)}}.{DISPLAY_CLOSE}"
+        ),
+        10.0,
+        10.0,
+    );
+    let foreign = printed_at(
+        &format!("{DISPLAY_OPEN}\\frac{{x^{{2}}dx}}{{(x^{{2}}+c^{{2}})}}{DISPLAY_CLOSE}"),
+        10.0,
+        30.0,
+    );
+    let filtered = filter_segments_by_table_bboxes(vec![held, foreign], &[covering]);
+    assert_eq!(filtered.len(), 1);
+    assert!(filtered[0].text.contains("c^{2}"));
+}
+
+/// Gutenberg 36670 p. 177: a false grid holds `(x+2)/y = 1/2` and `x/(y+3) = 1/3` cell by cell. The
+/// fractions rebuilt from those glyphs are whole, and the only reading of them as math: kept.
+#[test]
+fn a_whole_fraction_whose_parts_the_grid_holds_is_kept() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let covering = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 100.0, 100.0),
+        &[
+            &["", "x"],
+            &["Let", "= the required fraction."],
+            &["", "y"],
+            &["", "x + 2 1"],
+            &["Then", "= ,"],
+            &["", "y 2"],
+            &["", "x 1"],
+            &["and", "= ."],
+            &["", "y + 3 3"],
+        ],
+    ))
+    .expect("box");
+    let formulas = vec![
+        printed_at(
+            &format!("{DISPLAY_OPEN}\\frac{{x+2}}{{y}}=\\frac{{1}}{{2}},{DISPLAY_CLOSE}"),
+            10.0,
+            10.0,
+        ),
+        printed_at(
+            &format!("{DISPLAY_OPEN}\\frac{{x}}{{y+3}}=\\frac{{1}}{{3}}.{DISPLAY_CLOSE}"),
+            10.0,
+            30.0,
+        ),
+    ];
+    let filtered = filter_segments_by_table_bboxes(formulas, &[covering]);
+    assert_eq!(filtered.len(), 2);
+}
+
+/// A short formula whose one or two glyph runs happen to occur inside a cell is no copy of it.
+#[test]
+fn a_formula_of_few_glyph_runs_inside_a_longer_cell_is_kept() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let covering = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["Total", "3x2 = 60"]])).expect("box");
+    let formula = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}{DISPLAY_CLOSE}"), 10.0, 10.0);
+    let filtered = filter_segments_by_table_bboxes(vec![formula], &[covering]);
     assert_eq!(filtered.len(), 1);
 }
 
@@ -5589,6 +5719,23 @@ fn small_caps_word_ending_a_line_keeps_the_next_line_in_its_paragraph() {
         texts_of(&paragraphs),
         ["After XOR with Rcon SU  BWO R D Rcon with After"]
     );
+}
+
+/// The same word with its small-caps tail drawn as two runs (`BWO`, `RD`): the full-size line is
+/// still compared against the paragraph's size, not against the tail (#3548).
+#[test]
+fn small_caps_tail_drawn_as_several_runs_keeps_the_next_line_in_its_paragraph() {
+    let segments = vec![
+        sized_seg("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
+        sized_seg("SU", 242.41, 133.31, 11.36, 9.96),
+        sized_seg("BWO", 253.77, 133.31, 16.73, 7.97),
+        sized_seg("RD", 270.5, 133.31, 11.15, 7.97),
+        sized_seg("Rcon with After", 230.0, 123.07, 80.0, 9.96),
+    ];
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(texts_of(&paragraphs), ["After XOR with Rcon SU BWO RD Rcon with After"]);
 }
 
 /// A run ending in a space ends its word, so a size change after it stays a boundary: the
@@ -8910,6 +9057,33 @@ fn finalize_paragraph_keeps_a_rotated_label_out_of_lists() {
     assert!(!rotated.is_list_item);
 }
 
+/// NACA report 1135 page 8: the equation number `(96)` at the right margin, joined to the
+/// display line below it that starts far to its left, read as an item numbered `(96)`. The
+/// same marker over the start of its body stays an item.
+#[test]
+fn finalize_paragraph_keeps_an_equation_number_at_the_margin_out_of_lists() {
+    let heading_map = vec![(6.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let body = SegmentData {
+        width: 87.0,
+        ..seg_at("at =_ u2_+__ 1 a22", 114.0, 652.0, 6.0, false)
+    };
+    let number = SegmentData {
+        width: 12.0,
+        ..seg_at("(96)", 569.0, 660.0, 6.0, false)
+    };
+    let marker = SegmentData {
+        x: 114.0,
+        ..number.clone()
+    };
+
+    let equation = finalize_paragraph(&[&number, &body], &heading_map, &gap_info).expect("paragraph");
+    let item = finalize_paragraph(&[&marker, &body], &heading_map, &gap_info).expect("paragraph");
+
+    assert!(!equation.is_list_item);
+    assert!(item.is_list_item);
+}
+
 /// A landscape page's list turned a quarter keeps its items: whitespace sets the marker apart.
 #[test]
 fn finalize_paragraph_keeps_a_spaced_rotated_list_item() {
@@ -8977,6 +9151,36 @@ fn finalize_paragraph_keeps_a_display_title_that_opens_with_an_article() {
         para.heading_level, None,
         "below display scale a capitalized article opener keeps the fragment guard"
     );
+}
+
+/// nist-sp800-22r1a p81 sets a display formula's `∑` at 18pt and its `Φ =` at 12pt over a 10.9pt
+/// body. Both clustered as heading tiers, and the extra tiers demoted "3.12 Approximate Entropy
+/// Test" from `###` to `####`.
+#[test]
+fn finalize_paragraph_does_not_make_a_formula_piece_a_heading() {
+    let heading_map = vec![(18.0, Some(1)), (12.0, Some(2)), (10.9, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    for (text, size) in [
+        ("\u{2211} logC i", 18.0),
+        ("\u{3a6} =", 12.0),
+        ("( m) =( \u{3b5}i", 12.0),
+        ("M,2+ 5", 12.0),
+    ] {
+        let piece = seg_at(text, 300.0, 400.0, size, false);
+        let para = finalize_paragraph(&[&piece], &heading_map, &gap_info).expect("paragraph");
+        assert_eq!(para.heading_level, None, "{text:?} is a formula piece");
+    }
+
+    let section = seg_at("Approximate Entropy", 72.0, 520.0, 12.0, false);
+    let para = finalize_paragraph(&[&section], &heading_map, &gap_info).expect("paragraph");
+    assert_eq!(
+        para.heading_level,
+        Some(2),
+        "a heading in the same font stays a heading"
+    );
+    let single_word = seg_at("Introduction", 72.0, 520.0, 18.0, false);
+    let para = finalize_paragraph(&[&single_word], &heading_map, &gap_info).expect("paragraph");
+    assert_eq!(para.heading_level, Some(1));
 }
 
 /// 2026-13845 sets its five-digit page numbers in 11pt bold and its table titles at 10pt over

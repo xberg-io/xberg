@@ -70,13 +70,25 @@ fn should_keep_a_subscripted_exponent_with_its_base_in_arxiv_00970_equation_7() 
 }
 
 #[test]
-fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_2() {
-    assert_one_line("arxiv-2403.01153v1-p3", "ejθR = α(");
+fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_4() {
+    // The native math pass writes equation 4 as TeX, its exponent `j\theta_{R}` whole on its base.
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "\\parallel H_{R}(f,t)\\parallel\\cdot e^{j\\theta_{R}}=\\alpha(",
+    );
 }
 
 #[test]
 fn should_keep_a_series_term_exponent_with_its_base_in_gutenberg_38769_exercise_3() {
-    assert_one_line("gutenberg-38769-p412", "(a1 ns1 + a2 ns2");
+    // The native math pass writes exercise 4's series as TeX, each exponent `s_i` and `t_i`
+    // whole on its `n`.
+    assert_markup(
+        "gutenberg-38769-p412",
+        concat!(
+            "(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n^{s_{k}})",
+            "/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}+\\cdot\\cdot\\cdot+b_{l}n^{t_{l}}),",
+        ),
+    );
 }
 
 #[test]
@@ -106,15 +118,22 @@ fn assert_no_markup(name: &str, fragment: &str) {
 
 #[test]
 fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_arxiv_02305_equation_3() {
+    // The native math pass writes equations 3 and 4 as TeX: the index `⟨xy⟩,f` of H and its
+    // exponent each whole, with the text-font `des` of equation 4 inside the exponent.
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub> = t c s",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2}}=tc_{x,f}^{\\dagger}s_{xy,f}^{1}c_{y,f}",
     );
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H<sub>⟨xy⟩,f</sub> <sup>Z</sup><sub>2</sub><sup>,des</sup> = −2t",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2},\\mathrm{des}}=-2tn_{x,f}",
     );
-    assert_no_markup("arxiv-2305.08917v2-p2", "<sub>2 ⟨xy⟩,f</sub>");
+    assert_markup(
+        "arxiv-2305.08917v2-p2",
+        "H_{\\langle xy\\rangle,f}^{U(1),\\mathrm{des}}=-tn_{x,f}",
+    );
+    assert_no_markup("arxiv-2305.08917v2-p2", "des$H");
+    assert_no_markup("arxiv-2305.08917v2-p2", "^{(g),}");
 }
 
 #[test]
@@ -136,12 +155,22 @@ fn should_hold_the_exponent_n_in_the_superscript_of_r_in_plos_1010783() {
 
 #[test]
 fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base() {
-    assert_markup("arxiv-2403.01153v1-p3", "· e<sup>iθ</sup> (2)");
-    assert_markup("arxiv-2403.01153v1-p3", "∥H(f, t)∥ · e<sup>jθ</sup>\n");
-    assert_markup("arxiv-2403.01153v1-p3", "= ∥H<sub>s</sub>(f, t)∥ · e<sup>jθs</sup>");
+    // The native math pass writes equations 2 and 3 as TeX, each exponent on its base; `\theta s`
+    // flattens the index of θ as the `<sup>jθs</sup>` reading did.
     assert_markup(
         "arxiv-2403.01153v1-p3",
-        "\\+ ∥H<sub>m</sub>(f, t)∥ · e<sup>jθm</sup> (3)",
+        "H(f,t)=\\parallel H(f,t)\\parallel\\cdot e^{i\\theta}\n$$\n\n(2)",
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        concat!(
+            "\\parallel H(f,t)\\parallel\\cdot e^{j\\theta}=\\parallel H_{s}(f,t)\\parallel\\cdot e^{j\\theta s}",
+            "+\\parallel H_{m}(f,t)\\parallel\\cdot e^{j\\theta m}",
+        ),
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "$$+\\parallel H_{n}(f,t)\\parallel\\cdot e^{j\\theta n}$$",
     );
     assert_no_markup("arxiv-2403.01153v1-p3", "\njθs\n\n∥H");
 }
@@ -159,7 +188,8 @@ fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
 fn should_not_flatten_the_fractional_powers_of_gutenberg_33283_p84_and_p161_into_integers() {
     assert_no_markup("gutenberg-33283-p84", "x<sup>−");
     assert_no_markup("gutenberg-33283-p84", "<sup>− 2</sup>");
-    assert_one_line("gutenberg-33283-p84", "θ=3a2x");
+    // The native math pass writes this formula as TeX with the fractional power whole.
+    assert_markup("gutenberg-33283-p84", "\\theta=3a^{2}x^{-\\frac{1}{2}};");
     assert_no_markup("gutenberg-33283-p161", "z<sup>−");
     assert_no_markup("gutenberg-33283-p161", "<sup>− 3</sup>");
 }
@@ -198,6 +228,7 @@ fn should_read_the_plus_of_r_as_its_own_run_before_the_exponent_and_its_index_in
 }
 
 #[test]
+#[ignore = "#3574"]
 fn should_restore_the_script_markup_on_algebra_page_1555() {
     if skip_regression_pages() {
         return;

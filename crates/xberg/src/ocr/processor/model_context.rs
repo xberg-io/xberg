@@ -23,8 +23,8 @@ pub(super) struct ModelContext {
     pub(super) osd_revision: Option<blake3::Hash>,
     /// The identity of each primary language's model file
     /// ([`hash_pack_identities`](super::validation::hash_pack_identities)), for cache and pool
-    /// keys. Unlike `primary` it is taken for every PSM; on Unix it reads a file at most once per
-    /// version.
+    /// keys. Unlike `primary` it is taken for every PSM; on Unix and Windows it reads a file at most
+    /// once per version.
     identity: Option<PackIdentity>,
     primary: Option<PrimaryModels>,
     retry: Option<RetryContext>,
@@ -58,7 +58,7 @@ fn identify_packs(directory: &str, languages: &[String]) -> (blake3::Hash, bool)
 
 /// Open the engine's model context for `language` in `directory`, as an OCR read of a config
 /// naming that directory does, for tests of the outer key outside this module.
-#[cfg(all(test, feature = "pdf", unix))]
+#[cfg(all(test, feature = "pdf", any(unix, windows)))]
 pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &str) {
     ModelContext::for_config(
         directory.to_str().unwrap().to_owned(),
@@ -875,7 +875,7 @@ mod tests {
         };
         let context = select_han_retry(&directory, &config);
         // ~keep A new stamp, so a pack identity could only come from reading the file, which the
-        // memo-only run refuses; off Unix no identity is ever memoized.
+        // memo-only run refuses; elsewhere no identity is ever memoized.
         std::fs::write(root.path().join("chi_sim.traineddata"), b"chi_sim fixture, replaced").unwrap();
         assert_eq!(
             without_reading_packs(|| context.han_retry_is_current(&config)),
@@ -1181,6 +1181,54 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "each read came from the directory its own selection keyed"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_pack_swapped_after_the_key_and_restored_before_ocr_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+        let german = root.path().join("deu.traineddata");
+        std::fs::write(&german, b"german model A").unwrap();
+        // ~keep Packs the engine never expands the wildcard to.
+        for name in ["osd", "equ", "notalanguage"] {
+            std::fs::write(root.path().join(format!("{name}.traineddata")), b"not expanded").unwrap();
+        }
+        let expanded = || {
+            ModelContext::for_config(
+                root.path().to_str().unwrap().to_owned(),
+                3,
+                vec!["deu".to_owned(), "eng".to_owned()],
+                ReadSelection::naming(root.path()).expanded_from_wildcard(),
+            )
+            .unwrap();
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            // ~keep A different length: two writes in one clock tick can share a modification time.
+            std::fs::write(&german, b"german model B, read meanwhile").unwrap();
+            expanded();
+            std::fs::write(&german, b"german model A").unwrap();
+            assert!(key_for_tests(root.path(), &["all"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from german model B must not be published under the key of model A"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(root.path(), &["all"]));
+            expanded();
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "unchanged packs still publish"
             );
         })
         .await;

@@ -152,13 +152,9 @@ fn adjacent_indexed_display_rows_preserve_their_separate_source_baselines() {
             digits
         );
     }
-    // ~keep The header row reads as one paragraph in page order, like page 37's (#3524). The small
-    // caps of ROTWORD() and SUBWORD() still read as `RO TWO R D()` and `SU BWO R D()` (#3550).
-    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text }
-    if text == concat!(
-        "$w[i] = i$ (dec) temp After RO TWO R D() After SU BWO R D() ",
-        "Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]"
-    )));
+    // ~keep The header row reads as one paragraph in page order, like page 37's (#3524), and the
+    // small caps drawn with `TJ` letter spacing read as on page 37 (#3550).
+    assert!(matches!(&nodes[start + 3].content, NodeContent::Paragraph { text } if text == HEADER_ROW));
     assert!(result.tables.iter().any(|table| table.cells.len() == 17
         && table.cells.iter().all(|row| row.len() == 8)
         && table.cells[0][1] == "11f915bc"

@@ -22,6 +22,9 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     // Where the text of the last block written ends, while that block can take an inline
     // footnote marker. A `FootnoteRef` follows the block that cites it.
     let mut inline_block_end: Option<usize> = None;
+    // A list item is written as one line ending in a single newline. A block written right
+    // after it would continue the item's paragraph lazily, so it gets a blank line first.
+    let mut after_list_item = false;
 
     for (i, elem) in doc.elements.iter().enumerate() {
         if !is_body_element(elem) {
@@ -30,12 +33,21 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
 
         if is_container_end(elem) {
             handle_container_end(&elem.kind, &mut state);
+            if after_list_item && elem.kind == ElementKind::ListEnd && state.list_depth() == 0 {
+                push_with_bq(&mut out, "\n", state.blockquote_depth());
+                after_list_item = false;
+            }
             continue;
         }
 
         state.pop_to_depth(elem.depth);
 
         let bq_depth = state.blockquote_depth();
+
+        if after_list_item && starts_a_block(elem.kind) {
+            push_with_bq(&mut out, "\n", bq_depth);
+            after_list_item = false;
+        }
 
         match elem.kind {
             ElementKind::Title => {
@@ -267,6 +279,10 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
             ElementKind::GroupEnd => {}
         }
 
+        if matches!(elem.kind, ElementKind::ListItem { .. }) {
+            after_list_item = true;
+        }
+
         inline_block_end = match elem.kind {
             ElementKind::Title
             | ElementKind::Heading { .. }
@@ -338,6 +354,22 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     }
 
     finalize_output(out)
+}
+
+/// Whether `kind` writes a block of its own, as opposed to a list item, a container start or
+/// nothing in the flow.
+fn starts_a_block(kind: ElementKind) -> bool {
+    !matches!(
+        kind,
+        ElementKind::ListItem { .. }
+            | ElementKind::ListStart { .. }
+            | ElementKind::FootnoteRef
+            | ElementKind::FootnoteDefinition
+            | ElementKind::CommentRef
+            | ElementKind::CommentDefinition
+            | ElementKind::Citation
+            | ElementKind::PageBreak
+    )
 }
 
 /// Render the document-level PDF annotations (issue #63) as a Djot section:
@@ -579,11 +611,12 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
     }
 }
 
-/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
-/// with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
-/// its code spans, where a script is not written either; a backslash that already escapes ASCII
-/// punctuation stays as it is unless a marker falls between the two. A cell without scripts keeps
-/// its text as it is. At one offset a closing marker comes before an opening one; a wider span
+/// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text, an
+/// underline as `[x]{.underline}` and a strikethrough as `{-x-}`. A cell with scripts escapes its
+/// own `^`, `~`, `\\`, the `-` of `-}` and the `{` of `{-` so they cannot pair with the markers,
+/// outside its code spans, where a script is not written either; a backslash that already escapes
+/// ASCII punctuation stays as it is unless a marker falls between the two. A cell without scripts
+/// keeps its text as it is. At one offset a closing marker comes before an opening one; a wider span
 /// opens first and closes last, and of two spans with equal bounds the one recorded last (the
 /// outer, as the inner closes first) opens first and closes last. ~keep
 fn cells_with_djot_scripts(
@@ -596,19 +629,21 @@ fn cells_with_djot_scripts(
             continue;
         };
         let code = code_span_ranges(cell);
-        let mut markers: Vec<(usize, bool, u32, usize, char)> = Vec::with_capacity(annotations.len() * 2);
+        let mut markers: Vec<(usize, bool, u32, usize, &str)> = Vec::with_capacity(annotations.len() * 2);
         for (index, annotation) in annotations.iter().enumerate() {
-            let marker = match annotation.kind {
-                AnnotationKind::Superscript => '^',
-                AnnotationKind::Subscript => '~',
+            let (open, close) = match annotation.kind {
+                AnnotationKind::Superscript => ("^", "^"),
+                AnnotationKind::Subscript => ("~", "~"),
+                AnnotationKind::Underline => ("[", "]{.underline}"),
+                AnnotationKind::Strikethrough => ("{-", "-}"),
                 _ => continue,
             };
             let (start, end) = (annotation.start as usize, annotation.end as usize);
             if code.iter().any(|range| range.start < end && start < range.end) {
                 continue;
             }
-            markers.push((end, false, u32::MAX - annotation.start, index, marker));
-            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, marker));
+            markers.push((end, false, u32::MAX - annotation.start, index, close));
+            markers.push((start, true, u32::MAX - annotation.end, usize::MAX - index, open));
         }
         if markers.is_empty() {
             continue;
@@ -620,7 +655,7 @@ fn cells_with_djot_scripts(
 }
 
 /// One cell's text with `markers` inserted at their offsets and its own Djot markers escaped.
-fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code: &[std::ops::Range<usize>]) -> String {
+fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, &str)], code: &[std::ops::Range<usize>]) -> String {
     let in_code = |offset: usize| code.iter().any(|range| range.start <= offset && offset < range.end);
     let mut text = String::with_capacity(cell.len() + markers.len() * 2);
     let mut pending = markers.iter().peekable();
@@ -628,7 +663,7 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code
     let mut escaped = false;
     while let Some((offset, ch)) = chars.next() {
         while let Some(&(.., marker)) = pending.next_if(|marker| marker.0 == offset) {
-            text.push(marker);
+            text.push_str(marker);
         }
         if std::mem::take(&mut escaped) || in_code(offset) {
             text.push(ch);
@@ -641,13 +676,17 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code
             })
         {
             escaped = true;
-        } else if matches!(ch, '^' | '~' | '\\') {
+        } else if matches!(ch, '^' | '~' | '\\')
+            // A literal `-}` or `{-` would close or open a strikethrough. ~keep
+            || (ch == '-' && chars.peek().is_some_and(|&(_, next)| next == '}'))
+            || (ch == '{' && chars.peek().is_some_and(|&(_, next)| next == '-'))
+        {
             text.push('\\');
         }
         text.push(ch);
     }
     for &(.., marker) in pending {
-        text.push(marker);
+        text.push_str(marker);
     }
     text
 }

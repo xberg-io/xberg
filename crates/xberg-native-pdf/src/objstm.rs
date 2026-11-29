@@ -35,6 +35,13 @@ use std::sync::Arc;
 const MAX_OBJECT_STREAM_OBJECTS: i64 = 1_000_000;
 const MAX_OBJECT_STREAM_FIRST_OFFSET: i64 = 10_000_000;
 
+// Bytes this thread handed to `parse_object` for embedded members, so a test can bound the parse work without
+// timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static EMBEDDED_BYTES_OFFERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct ObjectStreamParseOutcome {
     /// Shared handles, so the caches that keep a member hold one allocation between them.
     pub(crate) objects: HashMap<u32, Arc<Object>>,
@@ -230,6 +237,8 @@ fn parse_embedded_objects(objects_data: &[u8], pairs: Vec<(u32, usize)>) -> Obje
         let next_start = starts.partition_point(|&start| start <= offset_in_data);
         let end = starts.get(next_start).copied().unwrap_or(objects_data.len());
         let obj_data = &objects_data[offset_in_data..end];
+        #[cfg(test)]
+        EMBEDDED_BYTES_OFFERED.set(EMBEDDED_BYTES_OFFERED.get() + obj_data.len());
         match parse_object(obj_data) {
             Ok((remaining, obj)) => {
                 parsed_bytes = parsed_bytes.saturating_add(obj_data.len() - remaining.len());
@@ -362,11 +371,14 @@ mod tests {
         objects_data.extend_from_slice(b">>");
         let pairs: Vec<(u32, usize)> = (0..5_000usize).map(|offset| (offset as u32 + 1, offset)).collect();
 
-        let started = std::time::Instant::now();
+        EMBEDDED_BYTES_OFFERED.set(0);
         let outcome = parse_embedded_objects(&objects_data, pairs);
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
+        // Each pair's slice ends where the next member starts, so the slices tile the data once;
+        // handing each failed parse the whole tail would offer ~60 million bytes.
+        assert_eq!(
+            EMBEDDED_BYTES_OFFERED.get(),
+            objects_data.len(),
             "failed parses rescanned the tail"
         );
         assert!(outcome.objects.is_empty());
@@ -407,11 +419,12 @@ mod tests {
         objects_data.push(b']');
         let pairs: Vec<(u32, usize)> = (1..=50_000u32).map(|n| (n, 0usize)).collect();
 
-        let started = std::time::Instant::now();
+        EMBEDDED_BYTES_OFFERED.set(0);
         let outcome = parse_embedded_objects(&objects_data, pairs);
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
+        assert_eq!(
+            EMBEDDED_BYTES_OFFERED.get(),
+            objects_data.len(),
             "aliased pairs re-parsed the object"
         );
         assert_eq!(outcome.objects.len(), 1);

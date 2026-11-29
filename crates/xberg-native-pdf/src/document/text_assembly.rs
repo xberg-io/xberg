@@ -1474,6 +1474,19 @@ fn take_one(work: &mut std::collections::HashMap<&str, usize>, tok: &str, allow_
     }
     true
 }
+
+// How many times this thread entered `take_concatenation`'s cover search, so a test can bound the search
+// without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static COVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// The search is exponential when several budget tokens tile the same text
+// ({"a": 40, "aa": 40} against "aaaa...z"), so it is capped: past the cap
+// the span is not a concatenation and stays in flow. ~keep
+const COVER_STEP_LIMIT: usize = 10_000;
+
 // The mirror of `take_one`'s containment case: one span token
 // may be the concatenation of several budget tokens. Word
 // clustering and the flow assembler split at different
@@ -1485,12 +1498,9 @@ fn take_concatenation(work: &mut std::collections::HashMap<&str, usize>, tok: &s
     // Longest available prefix first, ties by text: HashMap
     // iteration order is not stable and this decides what the
     // page emits. ~keep
-    //
-    // The search is exponential when several budget tokens tile the same text
-    // ({"a": 40, "aa": 40} against "aaaa...z"), so it is capped: past the cap
-    // the span is not a concatenation and stays in flow. ~keep
-    const COVER_STEP_LIMIT: usize = 10_000;
     fn cover<'a>(work: &mut std::collections::HashMap<&'a str, usize>, rest: &str, steps: &mut usize) -> bool {
+        #[cfg(test)]
+        COVER_CALLS.set(COVER_CALLS.get() + 1);
         if rest.is_empty() {
             return true;
         }
@@ -1608,12 +1618,14 @@ mod cell_budget_tests {
     fn concatenation_search_is_bounded_on_a_token_that_cannot_be_covered() {
         let tok = format!("{}z", "a".repeat(34));
         let mut work: HashMap<&str, usize> = HashMap::from([("a", 40), ("aa", 40)]);
-        let started = std::time::Instant::now();
+        COVER_CALLS.set(0);
         assert!(!take_concatenation(&mut work, &tok));
+        // Each counted step tries at most the two candidates, so the capped search makes at most
+        // 2 * cap + 1 calls; uncapped it walks all ~9 million tilings of 34 `a`s by "a" and "aa".
+        let calls = COVER_CALLS.get();
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "uncoverable token took {:?}",
-            started.elapsed()
+            (COVER_STEP_LIMIT..=2 * COVER_STEP_LIMIT + 1).contains(&calls),
+            "uncoverable token made {calls} cover calls"
         );
         assert_eq!((work["a"], work["aa"]), (40, 40));
     }

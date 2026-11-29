@@ -2951,12 +2951,15 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
         && advance_gap.abs() <= font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
 }
 
-/// Whether the paragraph's last run continues the word of the run before it in another size.
+/// Whether the paragraph ends in a word that changes size: the trailing runs that each continue
+/// the word of the run before them on its baseline include a size change, however many runs the
+/// smaller part is drawn as (`SU`, `BWO`, `RD`; #3548).
 fn continues_word_in_another_size(current_lines: &[&SegmentData]) -> bool {
-    let [.., previous, last] = current_lines else {
-        return false;
-    };
-    (last.font_size - previous.font_size).abs() > 1.5 && continues_word_on_baseline(previous, last)
+    current_lines
+        .windows(2)
+        .rev()
+        .take_while(|pair| continues_word_on_baseline(pair[0], pair[1]))
+        .any(|pair| (pair[1].font_size - pair[0].font_size).abs() > 1.5)
 }
 
 /// Largest difference between two font sizes, in points, read as one size by
@@ -4034,6 +4037,20 @@ impl PendingParagraph {
     }
 }
 
+/// Whether the paragraph opens with a bare marker on a line of its own that starts right of
+/// where the next line's first run ends. A list marker hangs at or left of its body; an
+/// equation number set at the right margin (`(96)` on a NACA report page) is followed by the
+/// next line of the display far to its left, and read as `(96)\nat =_ ...` it became an item.
+fn is_marker_past_next_line(lines: &[&SegmentData]) -> bool {
+    let [marker, next, ..] = lines else {
+        return false;
+    };
+    is_bare_list_marker(&marker.text)
+        && next.has_same_rotation(marker)
+        && (next.upright_baseline() - marker.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
+        && marker.upright_advance_extent().0 >= next.upright_advance_extent().1
+}
+
 fn finalize_paragraph(
     lines: &[&SegmentData],
     heading_map: &[(f32, Option<u8>)],
@@ -4069,6 +4086,7 @@ fn finalize_paragraph(
     // body: the touching runs `(0)` `i` of an arXiv 2302.00681 page 3 axis label read as an item
     // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
     let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
+        && !is_marker_past_next_line(lines)
         && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
@@ -4445,12 +4463,15 @@ const CAPTION_LABELS: &[&str] = &["table", "figure", "fig.", "fig", "chart", "ex
 /// folio or a figure, and a caption label opens a caption: 2026-13845 set its five-digit
 /// page numbers in 11pt bold and its table titles (`TABLE 1—SAN JOAQUIN VALLEY ...`) at
 /// 10pt over a 9pt body, so both became H1s, and the dozen false headings then outnumbered
-/// the bold body-size section titles enough to block their promotion.
+/// the bold body-size section titles enough to block their promotion. A piece of a display
+/// formula ([`super::classify::reads_as_math_fragment`]) names none either.
 fn names_a_section(text: &str) -> bool {
-    text.chars().any(char::is_alphabetic) && !opens_with_caption_label(text)
+    text.chars().any(char::is_alphabetic)
+        && !opens_with_caption_label(text)
+        && !super::classify::reads_as_math_fragment(text)
 }
 
-fn opens_with_caption_label(text: &str) -> bool {
+pub(super) fn opens_with_caption_label(text: &str) -> bool {
     let lower = text.trim_start().to_lowercase();
     CAPTION_LABELS.iter().any(|label| {
         lower
@@ -6714,6 +6735,9 @@ struct TableCoverage {
     /// For each run, every place a cell has it: the cell in `cell_runs` and the position in it, so a
     /// piece is tested only where its first run occurs instead of in every cell.
     run_index: ahash::AHashMap<String, Vec<(u32, u32)>>,
+    /// Each cell's ASCII glyph runs at its row and column, for a formula stacked over several
+    /// rows: [`TableCoverage::holds_more_than`].
+    grid: Vec<Vec<Vec<String>>>,
 }
 
 /// Normalized length, in characters, at which [`TableCoverage::carries_with`] stops matching a segment against the
@@ -6730,7 +6754,9 @@ impl TableCoverage {
         let mut row_words = Vec::new();
         let mut words = ahash::AHashSet::new();
         let mut cell_runs = Vec::new();
+        let mut grid = Vec::new();
         for row in rows {
+            grid.push(row.iter().map(|cell| ascii_runs(&alphanumeric_runs(cell))).collect());
             cell_runs.extend(
                 row.iter()
                     .map(|cell| alphanumeric_runs(cell))
@@ -6774,7 +6800,53 @@ impl TableCoverage {
             cell_runs,
             word_rows,
             run_index,
+            grid,
         }
+    }
+
+    /// Whether the smallest block of cells that holds every glyph run of a formula also holds
+    /// runs the formula lacks: the formula rebuilt from part of what the grid prints. Gutenberg
+    /// 38769 p. 458's Ex. 34 integral lost its integral sign (`Z`) and 33283 p. 265's lines their
+    /// `1` numerators; a fraction the grid holds whole (36670 p. 177's `(x+2)/y = 1/2`) is
+    /// complete and is not this grid's copy to drop. `None` when no block holds the formula.
+    fn holds_more_than(&self, formula: &[String]) -> Option<bool> {
+        if formula.iter().any(|run| !self.run_index.contains_key(run)) {
+            return None;
+        }
+        let mut wanted: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
+        for run in formula {
+            *wanted.entry(run.as_str()).or_default() += 1;
+        }
+        let columns = self.grid.iter().map(Vec::len).max().unwrap_or(0);
+        let mut best: Option<(usize, bool)> = None;
+        for top in 0..self.grid.len() {
+            for left in 0..columns {
+                for right in left..columns {
+                    let mut held: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
+                    let mut total = 0usize;
+                    for (row_offset, row) in self.grid[top..].iter().enumerate() {
+                        let area = (row_offset + 1) * (right - left + 1);
+                        if best.is_some_and(|(best_area, _)| area >= best_area) {
+                            break;
+                        }
+                        for cell in row.iter().take(right + 1).skip(left) {
+                            for run in cell {
+                                *held.entry(run.as_str()).or_default() += 1;
+                                total += 1;
+                            }
+                        }
+                        if wanted
+                            .iter()
+                            .all(|(run, count)| held.get(run).is_some_and(|held| held >= count))
+                        {
+                            best = Some((area, total > formula.len()));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(_, more)| more)
     }
 
     /// Whether the grid represents `text`. A run shorter than [`MIN_CROSS_CELL_RUN_GLYPHS`] is
@@ -6814,6 +6886,32 @@ impl TableCoverage {
             places.iter().any(|&(cell, position)| {
                 let cell = &self.cell_runs[cell as usize][position as usize..];
                 cell.len() >= piece.len() && runs_match(cell, piece)
+            })
+        })
+    }
+
+    /// [`Self::cell_spells`] with the spaces of each separator ignored and the separator before
+    /// the first run compared too: TeX sets no space around a relation (`x2=5.`) where the cell
+    /// prints one (`x2 = 5 .`), and a leading sign (`-x2`) must be the cell's.
+    fn cell_spells_spaced_apart(&self, piece: &[TextRun]) -> bool {
+        let Some(first) = piece.first() else {
+            return false;
+        };
+        // A cell prints a minus as `−` where TeX source has `-`.
+        let bare = |separator: &str| {
+            separator
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| if c == '−' { '-' } else { c })
+                .collect::<String>()
+        };
+        self.run_index.get(&first.run).is_some_and(|places| {
+            places.iter().any(|&(cell, position)| {
+                let cell = &self.cell_runs[cell as usize][position as usize..];
+                cell.len() >= piece.len()
+                    && cell.iter().zip(piece).all(|(cell_run, piece_run)| {
+                        cell_run.run == piece_run.run && bare(&cell_run.separator) == bare(&piece_run.separator)
+                    })
             })
         })
     }
@@ -7102,15 +7200,83 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     #[cfg(test)]
     CARRY_CHECKS.with(|checks| checks.set(checks.get() + 1));
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
-    // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
+    // can carry. Every one must be there, so a formula in a column the grid omitted is kept. A formula of
+    // several glyph runs that one cell prints in order is that cell's text, emitted once, by the table.
+    // A fraction's parts are stacked, so a grid over it puts them in rows of their own. A fraction
+    // rebuilt from only part of the cells that hold it is a broken copy of what the grid prints and is
+    // dropped; a whole one is kept ([`TableCoverage::holds_more_than`]).
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
-        let spelled = tex_as_cell_text(seg_text);
-        return table.carries_with(&spelled, |normalized| {
+        let spelled = tex_as_cell_text(seg_text, false);
+        let runs = alphanumeric_runs(&spelled);
+        let formula_runs = ascii_runs(&runs);
+        let incomplete_copy = seg_text.contains("\\frac")
+            && formula_runs.len() >= MIN_FORMULA_CELL_RUNS
+            && table.holds_more_than(&formula_runs) == Some(true);
+        let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
+        // Joined, a formula must match one cell's runs with their separators, from its first
+        // operator to its last: its words alone drop the operators (`x2+y3` against a cell
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints, and a
+        // formula of one glyph run (`x^{2}`) occurs inside many cells by accident.
+        let joined = tex_as_cell_text(seg_text, true);
+        let joined_runs = alphanumeric_runs(&joined);
+        let joined_carried = joined_runs.len() >= MIN_FORMULA_CELL_RUNS
+            && !drops_a_command(seg_text)
+            && ends_in_sentence_punctuation_only(&joined)
+            && table.cell_spells_spaced_apart(&joined_runs);
+        return incomplete_copy || carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
 }
+
+/// The runs of ASCII letters and digits: TeX spells a Greek letter as a command, which a cell
+/// prints as the letter itself, so only these compare between a formula and the cells.
+fn ascii_runs(runs: &[TextRun]) -> Vec<String> {
+    runs.iter()
+        .filter(|run| run.run.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|run| run.run.clone())
+        .collect()
+}
+
+/// Glyph runs a formula needs before one cell holding them in order makes it that cell's text: a run
+/// or two (`x`, `x^{2}`) occur inside many cells by accident.
+const MIN_FORMULA_CELL_RUNS: usize = 3;
+
+/// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
+/// its spelling then leaves out what the command prints.
+fn drops_a_command(text: &str) -> bool {
+    text.split('\\').skip(1).any(|rest| {
+        let name: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+        !name.is_empty()
+            && !TEX_FUNCTION_NAMES.contains(&name.as_str())
+            && !TEX_OPERATOR_GLYPHS.iter().any(|(command, _)| *command == name)
+    })
+}
+
+/// Whether `spelled` ends with its last letter or digit, or with sentence punctuation after it
+/// (`x2=5.`), not with an operator a cell may not print (`x2!`).
+fn ends_in_sentence_punctuation_only(spelled: &str) -> bool {
+    spelled.rsplit(char::is_alphanumeric).next().is_none_or(|tail| {
+        tail.chars().all(|c| {
+            c.is_whitespace()
+                || matches!(c, '.' | ',' | ';')
+                || crate::pdf::native::math_latex::sentinels::is_sentinel(c)
+        })
+    })
+}
+
+/// Operators a TeX command stands for, kept as the glyph a cell prints.
+const TEX_OPERATOR_GLYPHS: [(&str, char); 8] = [
+    ("times", '×'),
+    ("div", '÷'),
+    ("cdot", '·'),
+    ("pm", '±'),
+    ("mp", '∓'),
+    ("leq", '≤'),
+    ("geq", '≥'),
+    ("neq", '≠'),
+];
 
 /// Function names a TeX command stands for in printed text, kept when commands are stripped.
 const TEX_FUNCTION_NAMES: [&str; 11] = [
@@ -7118,11 +7284,37 @@ const TEX_FUNCTION_NAMES: [&str; 11] = [
 ];
 
 /// A segment holding math as the words a table cell would spell: sentinels, TeX commands (but
-/// not the function names they print) and the script and group marks removed.
-fn tex_as_cell_text(text: &str) -> String {
+/// not the function names they print) and the script and group marks removed. With
+/// `join_scripts` a script joins its base (`60x^{2}` spells `60x2`); otherwise, and for any other
+/// group, it is a word apart.
+fn tex_as_cell_text(text: &str, join_scripts: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    // For each open group, whether it is a script's, whose braces print nothing.
+    let mut groups: Vec<bool> = Vec::new();
+    let mut after_script_mark = false;
     while let Some(ch) = chars.next() {
+        let opens_script = std::mem::take(&mut after_script_mark);
+        if ch == '{' {
+            groups.push(opens_script);
+            if !opens_script {
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '}' {
+            if !groups.pop().unwrap_or(false) {
+                out.push(' ');
+            }
+            continue;
+        }
+        if matches!(ch, '^' | '_') {
+            after_script_mark = join_scripts;
+            if !join_scripts {
+                out.push(' ');
+            }
+            continue;
+        }
         if crate::pdf::native::math_latex::sentinels::is_sentinel(ch) {
             out.push(' ');
         } else if ch == '\\' {
@@ -7136,9 +7328,10 @@ fn tex_as_cell_text(text: &str) -> String {
             }
             if TEX_FUNCTION_NAMES.contains(&name.as_str()) {
                 out.push_str(&name);
+            } else if let Some(&(_, glyph)) = TEX_OPERATOR_GLYPHS.iter().find(|(command, _)| *command == name) {
+                out.push(' ');
+                out.push(glyph);
             }
-            out.push(' ');
-        } else if matches!(ch, '{' | '}' | '^' | '_') {
             out.push(' ');
         } else {
             out.push(ch);

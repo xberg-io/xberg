@@ -739,6 +739,13 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
+// Base candidates this thread examined for script snapping, so a test can bound the search without timing it.
+// ~keep
+#[cfg(test)]
+thread_local! {
+    pub(super) static SNAP_CANDIDATES_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Base-line Y each span would snap to, by `(x, y, width, font_size)` snapshot, or `None`
 /// when the span is not a raised mark. Shared by the extractor's own sort and by the
 /// script-preserving row sort, so both agree on which marks stay inside their line.
@@ -860,6 +867,8 @@ impl SnapBaseSearch<'_> {
         let lo = self.ys_sorted.partition_point(|&y| y < sy - self.max_half_em);
         let hi = self.ys_sorted.partition_point(|&y| y <= sy);
         for &j in &self.by_order[lo..hi] {
+            #[cfg(test)]
+            SNAP_CANDIDATES_EXAMINED.set(SNAP_CANDIDATES_EXAMINED.get() + 1);
             if i == j {
                 continue;
             }

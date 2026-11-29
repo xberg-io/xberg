@@ -70,6 +70,13 @@ impl HeadingMap {
     }
 }
 
+// Heading entries this thread visited while resolving contexts, so a test can bound resolution work without
+// timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static HEADING_ENTRIES_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Resolve the heading context for a chunk at the given byte offset.
 ///
 /// Finds the headings that precede `byte_start` and builds a proper hierarchy stack
@@ -96,6 +103,8 @@ pub(crate) fn resolve_heading_context(
     let mut cursor = preceding.checked_sub(1);
     let mut stack: Vec<HeadingLevel> = Vec::new();
     while let Some(index) = cursor {
+        #[cfg(test)]
+        HEADING_ENTRIES_VISITED.set(HEADING_ENTRIES_VISITED.get() + 1);
         let (offset, level, ref text) = entries[index];
         if page_start.is_some_and(|page_start| offset < page_start) {
             break;
@@ -374,20 +383,22 @@ mod tests {
         assert_eq!(ctx.headings[0].text, "H999");
     }
 
-    /// Replaying every earlier heading per chunk was quadratic: 50k same-level headings
-    /// resolved at 50k offsets is ~1.25e9 replay steps, minutes in debug; linked lookup is instant.
+    /// Replaying every earlier heading per chunk was quadratic: N same-level headings resolved
+    /// at N offsets is ~N²/2 replay steps. Following parent links visits only the open stack,
+    /// one heading here, so the visits equal the resolutions.
     #[test]
     fn test_resolve_heading_context_scales_linearly_in_heading_count() {
-        let map = HeadingMap::new((0..50_000).map(|i| (i * 10, 2, format!("H{i}"))).collect());
-        let started = std::time::Instant::now();
-        for i in 0..50_000 {
+        const HEADINGS: usize = 5_000;
+        let map = HeadingMap::new((0..HEADINGS).map(|i| (i * 10, 2, format!("H{i}"))).collect());
+        HEADING_ENTRIES_VISITED.set(0);
+        for i in 0..HEADINGS {
             let ctx = resolve(i * 10 + 5, &map, None).unwrap();
             assert_eq!(ctx.headings.len(), 1);
         }
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "heading resolution took {:?}",
-            started.elapsed()
+        assert_eq!(
+            HEADING_ENTRIES_VISITED.get(),
+            HEADINGS,
+            "resolving {HEADINGS} offsets visited more headings than their open stacks"
         );
     }
 

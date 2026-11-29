@@ -11,6 +11,7 @@
 //! math-font span and at least one formula is rewritten; text fonts alone (CMR included)
 //! never start a formula.
 
+mod binding;
 mod evidence;
 mod glyphs;
 mod layout;
@@ -19,16 +20,17 @@ pub(crate) mod sentinels;
 #[cfg(test)]
 mod tests;
 
+use binding::{RowBinding, Runs, scripted_base, stacked_across_operator};
 use evidence::{
-    has_math_evidence, has_structure, is_trailing_note_mark, missing_closers, only_operator_glyphs,
-    reads_as_numeric_row,
+    has_math_evidence, has_structure, is_operator_line, is_trailing_note_mark, missing_closers, missing_openers,
+    only_operator_glyphs, reads_as_numeric_row,
 };
 use glyphs::{
-    MathFont, accent_command, is_mark, is_operator, is_radical_glyph, is_relation, is_tall_radical_slot, is_unmapped,
-    math_font,
+    MathFont, accent_command, is_extension_font, is_mark, is_operator, is_radical_glyph, is_relation,
+    is_tall_radical_slot, is_unmapped, math_font,
 };
-use layout::group_tex;
-use reliability::tex_is_reliable;
+use layout::{group_tex, split_stray_rows};
+use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, tex_is_reliable};
 use xberg_native_pdf::layout::TextSpan;
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
@@ -63,6 +65,11 @@ const FRACTION_LEFT_GAP_EM: f32 = 0.08;
 const LIMIT_OFFSET_EM: f32 = 0.8;
 /// Largest gap, in ems, between the pieces of one script or fraction part.
 const CLUSTER_GAP_EM: f32 = 0.35;
+/// Smallest gap, in ems, between a problem label and its formula: most of a word space.
+const LABEL_GAP_EM: f32 = 0.15;
+/// Gap, in ems, wider than any space TeX sets between two glyphs of one formula row: a quad
+/// apart, or two array columns (`2\arraycolsep`, about one em) apart.
+const WORD_GAP_EM: f32 = 2.0;
 /// Largest gap, in ems, between a script and its base.
 const SCRIPT_REACH_EM: f32 = 0.6;
 /// How far, in ems, a script may start left of its base's left edge.
@@ -245,18 +252,38 @@ fn rewrite_with_baselines(
         .enumerate()
         .filter_map(|(i, span)| Piece::new(i, span, baselines.of(span)))
         .collect();
-    let (pieces, overdraws) = without_overdraws(all);
+    let (mut pieces, overdraws) = without_overdraws(all);
+    take_text_scripts(&mut pieces);
     let (mut formulas, refused) = find_formulas(&pieces);
-    if formulas.is_empty() && refused.is_empty() {
+    let has_radical_sign = spans.iter().any(|span| is_radical_glyph(&span.font_name, &span.text));
+    if formulas.is_empty() && refused.is_empty() && !has_radical_sign {
         return None;
     }
     let mut replacement: Vec<Option<TextSpan>> = vec![None; spans.len()];
     let mut removed = vec![false; spans.len()];
+    // A prose span can lend a closing bracket to the formula before it and an opening bracket to
+    // the one after it (`) and (`): each trim applies to what the previous one left.
+    let lender = |replacement: &[Option<TextSpan>], removed: &[bool], index: usize| {
+        replacement[index]
+            .clone()
+            .or_else(|| (!removed[index]).then(|| spans[index].clone()))
+    };
     for formula in &mut formulas {
-        if let Some((index, count)) = formula.closers
-            && let Some(trimmed) = trim_leading_chars(&spans[index], count)
+        if let Some((index, count)) = formula.openers
+            && let Some(source) = lender(&replacement, &removed, index)
+            && let Some(trimmed) = trim_trailing_chars(&source, count)
         {
-            formula.tex.extend(spans[index].text.chars().take(count));
+            let opening: String = source.text.trim_end().chars().rev().take(count).collect();
+            formula.tex.insert_str(0, &opening.chars().rev().collect::<String>());
+            formula.x0 = formula.x0.min(trimmed.bbox.x + trimmed.bbox.width);
+            replacement[index] = (!trimmed.text.trim().is_empty()).then_some(trimmed);
+            removed[index] = true;
+        }
+        if let Some((index, count)) = formula.closers
+            && let Some(source) = lender(&replacement, &removed, index)
+            && let Some(trimmed) = trim_leading_chars(&source, count)
+        {
+            formula.tex.extend(source.text.chars().take(count));
             formula.x1 = formula.x1.max(trimmed.bbox.x);
             replacement[index] = (!trimmed.text.trim().is_empty()).then_some(trimmed);
             removed[index] = true;
@@ -279,6 +306,7 @@ fn rewrite_with_baselines(
             replacement[index] = set_apart(&spans[index], piece, &pieces);
         }
     }
+    name_kept_radicals(spans, &removed, &mut replacement);
     if formulas.is_empty() && replacement.iter().all(Option::is_none) {
         return None;
     }
@@ -301,10 +329,14 @@ fn rewrite_with_baselines(
 /// `span` with a space on each side where prose reaches it, so a math glyph kept as source
 /// text is never read as part of the word beside it; `None` when no side needs one. Prose
 /// runs under the glyph on its line: a span that covers it, as a line of prose does a sum sign
-/// drawn between two lines.
+/// drawn between two lines. A smaller prose glyph off the glyph's baseline is its script, not a
+/// word beside it (the `þ` under `R` in `R_þ`).
 fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option<TextSpan> {
-    let same_line =
-        |other: &&Piece<'_>| other.class == Class::Prose && (other.base - piece.base).abs() <= piece.size * SAME_ROW_EM;
+    let same_line = |other: &&Piece<'_>| {
+        let rise = (other.base - piece.base).abs();
+        let scripts_it = other.size <= piece.size * SCRIPT_SIZE_RATIO && rise > piece.size * ROW_TOLERANCE_EM;
+        other.class == Class::Prose && rise <= piece.size * SAME_ROW_EM && !scripts_it
+    };
     let prose_before = pieces
         .iter()
         .filter(same_line)
@@ -328,6 +360,63 @@ fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option
     apart.char_widths.clear();
     apart.char_x_offsets.clear();
     Some(apart)
+}
+
+/// Each radical sign no formula took, read as `√` rather than the letter of its slot; the
+/// whitespace around it stays.
+fn name_kept_radicals(spans: &[TextSpan], removed: &[bool], replacement: &mut [Option<TextSpan>]) {
+    for (index, span) in spans.iter().enumerate() {
+        if !removed[index] && is_radical_glyph(&span.font_name, &span.text) {
+            let mut kept = replacement[index].take().unwrap_or_else(|| span.clone());
+            kept.text = kept.text.replacen(kept.text.trim(), RADICAL, 1);
+            replacement[index] = Some(kept);
+        }
+    }
+}
+
+/// `span` without its last `count` characters (after its trailing whitespace), its right edge
+/// moved to the end of the glyph before them; `None` when the glyph positions are unknown.
+fn trim_trailing_chars(span: &TextSpan, count: usize) -> Option<TextSpan> {
+    let kept = span.text.trim_end().chars().count().checked_sub(count)?;
+    let mut trimmed = span.clone();
+    trimmed.text = span.text.chars().take(kept).collect();
+    if kept == 0 {
+        trimmed.bbox.width = 0.0;
+        trimmed.char_widths.clear();
+        trimmed.char_x_offsets.clear();
+        return Some(trimmed);
+    }
+    let chars = span.to_chars();
+    let last = chars.get(kept - 1)?;
+    trimmed.bbox.width = (last.bbox.x + last.bbox.width - span.bbox.x).max(0.0);
+    let char_count = span.text.chars().count();
+    for positions in [&mut trimmed.char_widths, &mut trimmed.char_x_offsets] {
+        if positions.len() == char_count {
+            positions.truncate(kept);
+        } else {
+            positions.clear();
+        }
+    }
+    Some(trimmed)
+}
+
+/// `tex` with a space after a leading problem label (`14.`), which would otherwise read as part
+/// of the formula (`14.16c^{2}` as the decimal `14.16`).
+fn apart_from_label(tex: String, members: &[&Piece<'_>]) -> String {
+    let (Some(first), Some(next)) = (members.first(), members.get(1)) else {
+        return tex;
+    };
+    let label = first.text.trim();
+    // A label stands a space before its formula; `3.` touching `14` is one decimal.
+    let is_label = next.x0 - first.x1 >= first.size * LABEL_GAP_EM
+        && label
+            .strip_suffix('.')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    if is_label && tex.len() > label.len() && tex.starts_with(label) {
+        format!("{label}\\ {}", &tex[label.len()..])
+    } else {
+        tex
+    }
 }
 
 /// `span` without its first `count` characters, its left edge moved to the next glyph;
@@ -376,6 +465,8 @@ struct Piece<'a> {
     /// The text of the span as read, before a radical sign was named; its class.
     source_text: &'a str,
     source_class: Class,
+    /// Drawn in a TeX extension font: a big delimiter, radical, sum or integral.
+    extension: bool,
 }
 
 impl<'a> Piece<'a> {
@@ -404,6 +495,7 @@ impl<'a> Piece<'a> {
             tall: radical && is_tall_radical_slot(&source.text),
             source_text: source.text.as_str(),
             source_class: classify(source.text.as_str(), &source.font_name),
+            extension: is_extension_font(&source.font_name),
         })
     }
 
@@ -489,20 +581,88 @@ fn classify(text: &str, font_name: &str) -> Class {
 
 /// Text-font content that reads as math: no word except an operator name.
 fn is_neutral(text: &str) -> bool {
-    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
-    let allowed = |c: char| {
-        c.is_ascii_digit()
-            || c.is_whitespace()
-            || c.is_ascii_alphabetic()
-            || PUNCTUATION.contains(c)
-            || glyphs::greek_command(c).is_some()
-    };
-    if !text.chars().all(allowed) {
+    if !spells_in_math(text) {
         return false;
     }
     text.split(|c: char| !c.is_ascii_alphabetic())
         .filter(|word| word.len() > 1)
         .all(|word| glyphs::OPERATOR_NAMES.contains(&word) || glyphs::ROMAN_MATH_WORDS.contains(&word))
+}
+
+/// Text-font content a formula can spell: digits, ASCII words (`\mathrm{des}`), Greek letters,
+/// brackets, operators and punctuation.
+fn spells_in_math(text: &str) -> bool {
+    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
+    text.chars().all(|c: char| {
+        c.is_ascii_digit()
+            || c.is_whitespace()
+            || c.is_ascii_alphabetic()
+            || PUNCTUATION.contains(c)
+            || glyphs::greek_command(c).is_some()
+    })
+}
+
+/// Each prose piece set as a script of a math glyph taken into the math (`des` of
+/// `H^{(g),\mathrm{des}}`, set in a text font): script-size, raised or lowered off the math
+/// glyph's baseline, and after it: touching a chain of math script pieces that starts there, or
+/// within script reach of a glyph that stands in a formula row ([`in_math_row`]). A lone letter
+/// of prose keeps its text script as markup. Only text a formula can spell is taken; any other
+/// stays prose, and a formula that leaves it in its extent is refused
+/// ([`reliability::holds_every_glyph_inside`]).
+fn take_text_scripts(pieces: &mut [Piece<'_>]) {
+    let scripts_of = |piece: &Piece<'_>, base: &Piece<'_>| {
+        let rise = (piece.base - base.base).abs();
+        piece.size <= base.size * SCRIPT_SIZE_RATIO
+            && rise > base.size * ROW_TOLERANCE_EM
+            && rise <= base.size * SAME_ROW_EM
+            && piece.x0 >= base.x0
+    };
+    let mut taken = Vec::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        if piece.class != Class::Prose || !spells_in_math(piece.text) {
+            continue;
+        }
+        let reached = pieces
+            .iter()
+            .filter(|base| base.is_math() && !base.is_blank())
+            .any(|base| {
+                if !scripts_of(piece, base) {
+                    return false;
+                }
+                let mut chain: Vec<&Piece<'_>> = pieces
+                    .iter()
+                    .filter(|other| other.class != Class::Prose && other.x0 < piece.x0 && scripts_of(other, base))
+                    .collect();
+                chain.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+                let mut frontier = base.x1 + base.size * (SCRIPT_REACH_EM - CLUSTER_GAP_EM);
+                let mut linked = false;
+                for link in chain {
+                    if link.x0 - frontier <= base.size * CLUSTER_GAP_EM {
+                        frontier = frontier.max(link.x1);
+                        linked = true;
+                    }
+                }
+                piece.x0 - frontier <= base.size * CLUSTER_GAP_EM && (linked || in_math_row(base, pieces))
+            });
+        if reached {
+            taken.push(index);
+        }
+    }
+    for index in taken {
+        pieces[index].class = Class::Neutral;
+    }
+}
+
+/// Whether another math or neutral glyph stands on `base`'s baseline within a row gap of it: a
+/// formula row, not a lone letter in prose (`m` of `the m<sup>th</sup> degree`).
+fn in_math_row(base: &Piece<'_>, pieces: &[Piece<'_>]) -> bool {
+    pieces.iter().any(|other| {
+        other.span != base.span
+            && other.class != Class::Prose
+            && !other.is_blank()
+            && (other.base - base.base).abs() <= base.size * ROW_TOLERANCE_EM
+            && other.gap(base) <= base.size * ROW_GAP_EM
+    })
 }
 
 /// `(4)`, `(2.13)`, `(A.1)`, `(3b)`: a display equation's number, kept outside the math.
@@ -522,6 +682,15 @@ fn is_equation_number(text: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// `(15)`, `14.`, `(2.13)`: a problem or equation label, no part of the formula it stands by.
+fn is_problem_label(text: &str) -> bool {
+    let text = text.trim();
+    is_equation_number(text)
+        || text
+            .strip_suffix('.')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// One rewritten formula: the spans it replaces and the span it is written in place of.
 struct Formula<'a> {
     members: Vec<Piece<'a>>,
@@ -534,6 +703,8 @@ struct Formula<'a> {
     size: f32,
     /// A prose span starting with the closing brackets this formula lacks: (span, count).
     closers: Option<(usize, usize)>,
+    /// A prose span ending with the opening brackets this formula lacks: (span, count).
+    openers: Option<(usize, usize)>,
 }
 
 impl Formula<'_> {
@@ -563,15 +734,27 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut formulas = Vec::new();
     let mut refused = Vec::new();
     for component in connected_components(&candidates, &prose) {
-        for unit in split_rows(component) {
+        let mut units = split_rows(component);
+        while let Some(unit) = units.pop() {
+            let unit = match split_stray_rows(unit) {
+                Ok(parts) => {
+                    units.extend(parts);
+                    continue;
+                }
+                Err(unit) => unit,
+            };
             let math_spans: Vec<usize> = unit
                 .iter()
                 .filter(|piece| piece.is_math())
                 .map(|piece| piece.span)
                 .collect();
             match build_formula(unit, &prose) {
-                Built::Formula(formula) => formulas.push(*formula),
-                Built::Refused => refused.extend(math_spans),
+                Built::Formula(formula)
+                    if holds_every_glyph_inside(&formula, pieces) && !juxtaposes_apart_glyphs(&formula) =>
+                {
+                    formulas.push(*formula);
+                }
+                Built::Formula(_) | Built::Refused => refused.extend(math_spans),
                 Built::NotMath => {}
             }
         }
@@ -590,7 +773,18 @@ enum Built<'a> {
 /// Group candidate pieces that sit on one formula row or stack into one formula. A component
 /// of more than [`MAX_COMPONENT_PIECES`] is left out.
 fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a>]) -> Vec<Vec<&'p Piece<'a>>> {
+    let mut by_base = candidates.to_vec();
+    by_base.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let largest = candidates
+        .iter()
+        .map(|piece| piece.size)
+        .chain(prose.iter().map(|piece| piece.size))
+        .fold(0.0_f32, f32::max);
     let adjacent: Vec<bool> = candidates.iter().map(|piece| is_prose_adjacent(piece, prose)).collect();
+    let bindings: Vec<Option<RowBinding>> = candidates
+        .iter()
+        .map(|piece| RowBinding::of(piece, &by_base, prose, largest))
+        .collect();
     let mut parent: Vec<usize> = (0..candidates.len()).collect();
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by(|&a, &b| candidates[a].base.total_cmp(&candidates[b].base));
@@ -607,7 +801,15 @@ fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a
             if candidates[j].base - candidates[i].base > reach {
                 break;
             }
-            if linked(candidates[i], candidates[j], adjacent[i] || adjacent[j], prose) {
+            let row_bound = || {
+                adjacent[i]
+                    || adjacent[j]
+                    || bindings[i].is_some_and(|binding| !binding.reaches(candidates[j], &by_base, prose))
+                    || bindings[j].is_some_and(|binding| !binding.reaches(candidates[i], &by_base, prose))
+            };
+            if linked(candidates[i], candidates[j], row_bound, prose)
+                || stacked_across_operator(candidates[i], candidates[j], &by_base)
+            {
                 let (root_i, root_j) = (find(&mut parent, i), find(&mut parent, j));
                 parent[root_i] = root_j;
             }
@@ -655,16 +857,19 @@ fn is_prose_adjacent(piece: &Piece<'_>, prose: &[&Piece<'_>]) -> bool {
         })
 }
 
-fn linked(a: &Piece<'_>, b: &Piece<'_>, prose_adjacent: bool, prose: &[&Piece<'_>]) -> bool {
+/// `row_bound`: one of the two belongs to its own row, the line of prose beside it or the
+/// row it scripts ([`RowBinding`]) where that row does not reach the other, so it links
+/// only to pieces of that row.
+fn linked(a: &Piece<'_>, b: &Piece<'_>, row_bound: impl FnOnce() -> bool, prose: &[&Piece<'_>]) -> bool {
     let size = a.size.max(b.size);
     let rise = (a.base - b.base).abs();
     let gap = a.gap(b);
     if rise <= size * SAME_ROW_EM {
         gap <= size * ROW_GAP_EM && !prose_between(a, b, prose)
     } else if rise <= size * STACK_EM {
-        gap <= size * ROW_GAP_EM && !prose_adjacent
+        gap <= size * ROW_GAP_EM && !row_bound()
     } else if rise <= size * LIMIT_EM && a.size.min(b.size) <= size * SCRIPT_SIZE_RATIO {
-        gap <= size * STACK_GAP_EM && !prose_adjacent
+        gap <= size * STACK_GAP_EM && !row_bound()
     } else {
         false
     }
@@ -687,8 +892,22 @@ fn prose_between(a: &Piece<'_>, b: &Piece<'_>, prose: &[&Piece<'_>]) -> bool {
 }
 
 /// Split a component into formulas: an axis row and the scripts and stacked parts that hang
-/// off it. A piece covering an axis glyph belongs to another row and starts its own formula.
+/// off it. A piece covering an axis glyph belongs to another row and starts its own formula,
+/// and a script joins only the formula of the glyph it scripts: a stack of fractions read
+/// around its numerator row would otherwise take the denominator's exponent (`a_{2}^{2}`). An
+/// extension-font glyph (an integral drawn as `Z`) joins only through its limits, so its
+/// limits do not wait for it.
 fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> {
+    let mut by_base = component.clone();
+    by_base.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let largest = component.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
+    let own_base: std::collections::HashMap<usize, usize> = component
+        .iter()
+        .filter_map(|piece| scripted_base(piece, &by_base, &[], largest).map(|base| (piece.span, base)))
+        .filter(|(_, base)| !base.extension)
+        .map(|(span, base)| (span, base.span))
+        .collect();
+    let runs = Runs::of(&component);
     let mut units = Vec::new();
     let mut remaining = component;
     while remaining.iter().any(|piece| piece.is_math() && !piece.is_blank()) {
@@ -705,10 +924,28 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         };
         let mut changed = true;
         let mut members: std::collections::HashSet<usize> = unit.iter().map(|piece| piece.span).collect();
+        let pending: std::collections::HashSet<usize> = remaining.iter().map(|piece| piece.span).collect();
+        let by_span: std::collections::HashMap<usize, &Piece<'_>> =
+            remaining.iter().map(|piece| (piece.span, *piece)).collect();
         while changed {
             changed = false;
+            let others = scripts_of_other_rows(&remaining, &members, size);
             for &piece in &remaining {
-                if members.contains(&piece.span) || covers_axis(piece) || !hangs_off(piece, &unit, base, size) {
+                let elsewhere = |other: Option<&usize>| {
+                    other.is_some_and(|other| pending.contains(other) && !members.contains(other))
+                };
+                if members.contains(&piece.span)
+                    || covers_axis(piece)
+                    || elsewhere(own_base.get(&piece.span))
+                    || runs.holds(
+                        piece,
+                        &by_span,
+                        |span| members.contains(&span),
+                        |other| covers_axis(other) || elsewhere(own_base.get(&other.span)),
+                    )
+                    || others.contains(&piece.span)
+                    || !hangs_off(piece, &unit, base, size)
+                {
                     continue;
                 }
                 members.insert(piece.span);
@@ -724,6 +961,88 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
 
 fn contains(group: &[&Piece<'_>], piece: &Piece<'_>) -> bool {
     group.iter().any(|member| std::ptr::eq(*member, piece))
+}
+
+/// Whether script-size `piece`, off this unit's axis, is a script of a full-size glyph of
+/// another row instead: on that glyph's baseline and right after it, as the exponent of the
+/// line below is when exercises are set one per line (`(a-5b)^2` under `(a+3b)^2`).
+fn scripts_another_row(
+    piece: &Piece<'_>,
+    remaining: &[&Piece<'_>],
+    members: &std::collections::HashSet<usize>,
+    size: f32,
+) -> bool {
+    piece.size <= size * SCRIPT_SIZE_RATIO
+        && remaining.iter().any(|other| {
+            !members.contains(&other.span)
+                && !other.is_blank()
+                && other.size >= size * SCRIPT_SIZE_RATIO
+                && piece.base > other.base + size * STRUCTURE_OFFSET_EM
+                && piece.base - other.base <= other.size * SAME_ROW_EM
+                && piece.x0 >= other.x0
+                && piece.x0 - other.x1 <= size * SCRIPT_REACH_EM
+        })
+}
+
+/// The script-size pieces that script a full-size glyph of another row ([`scripts_another_row`]),
+/// with every script-size piece chained after one of them on its baseline: the `.3` after the
+/// `+0` of an exponent `+0.3` belongs to the same row as the `+0`. A piece, seed or chained,
+/// that scripts a member of the unit being built more closely than it touches the other row stays
+/// with the unit.
+fn scripts_of_other_rows(
+    remaining: &[&Piece<'_>],
+    members: &std::collections::HashSet<usize>,
+    size: f32,
+) -> std::collections::HashSet<usize> {
+    let script = |piece: &Piece<'_>| piece.size <= size * SCRIPT_SIZE_RATIO && !members.contains(&piece.span);
+    let unit_reach = |piece: &Piece<'_>| {
+        remaining
+            .iter()
+            .filter(|member| members.contains(&member.span) && !member.is_blank())
+            .filter(|member| (piece.base - member.base).abs() <= member.size * SAME_ROW_EM)
+            .map(|member| piece.gap(member))
+            .fold(f32::INFINITY, f32::min)
+    };
+    // How far a seed stands from the glyph of the other row it scripts.
+    let seed_gap = |piece: &Piece<'_>| {
+        remaining
+            .iter()
+            .filter(|other| {
+                !members.contains(&other.span)
+                    && !other.is_blank()
+                    && other.size >= size * SCRIPT_SIZE_RATIO
+                    && piece.base > other.base + size * STRUCTURE_OFFSET_EM
+                    && piece.base - other.base <= other.size * SAME_ROW_EM
+                    && piece.x0 >= other.x0
+            })
+            .map(|other| piece.gap(other))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let mut queue: Vec<&Piece<'_>> = remaining
+        .iter()
+        .copied()
+        .filter(|piece| {
+            script(piece)
+                && scripts_another_row(piece, remaining, members, size)
+                && unit_reach(piece) >= seed_gap(piece)
+        })
+        .collect();
+    let mut found: std::collections::HashSet<usize> = queue.iter().map(|piece| piece.span).collect();
+    while let Some(anchor) = queue.pop() {
+        for &piece in remaining {
+            if script(piece)
+                && !found.contains(&piece.span)
+                && piece.x0 >= anchor.x0
+                && (piece.base - anchor.base).abs() <= size * ROW_TOLERANCE_EM
+                && piece.gap(anchor) <= size * CLUSTER_GAP_EM
+                && unit_reach(piece) >= piece.gap(anchor)
+            {
+                found.insert(piece.span);
+                queue.push(piece);
+            }
+        }
+    }
+    found
 }
 
 /// Whether `piece` attaches to a formula whose axis is at `base`.
@@ -788,12 +1107,52 @@ fn row_rank(lines: &[Vec<&Piece<'_>>], index: usize, size: f32) -> (bool, bool, 
                 && other.iter().any(|piece| piece.overlap(x0, x1) > 0.0)
         })
     };
-    let joins_fractions = row
+    let operator_line = row
         .iter()
-        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')))
-        && neighbour(index.checked_sub(1).and_then(|below| lines.get(below)))
-        && neighbour(lines.get(index + 1));
+        .any(|piece| !piece.text.trim().is_empty() && piece.text.trim().chars().all(|c| matches!(c, '×' | '÷')));
+    let below = index.checked_sub(1).and_then(|below| lines.get(below));
+    let above = lines.get(index + 1);
+    let label_axis = is_label_line(row)
+        && below
+            .zip(above)
+            .is_some_and(|(below, above)| stacks_beside(row, below, above));
+    let joins_fractions =
+        (operator_line || is_operator_line(row) || label_axis) && neighbour(below) && neighbour(above);
     (relation, joins_fractions, row.iter().map(|piece| piece.width()).sum())
+}
+
+/// A row of only a problem label (`(15)`, `9.`) and closing punctuation: set level with the
+/// fraction bar of the exercise beside it, it is that fraction's axis, not a script of a part.
+fn is_label_line(row: &[&Piece<'_>]) -> bool {
+    row.iter().any(|piece| is_problem_label(piece.text))
+        && row.iter().all(|piece| {
+            let text = piece.text.trim();
+            piece.class == Class::Neutral && (is_problem_label(text) || matches!(text, "." | "," | ";"))
+        })
+}
+
+/// Whether `above` and `below` stand as one fraction's parts beside the label of `row`: both
+/// right of the label, overlapping across half the narrower part, and centred on each other,
+/// as a numerator over its denominator is; two lines of a display beside a centred equation
+/// number are not.
+fn stacks_beside(row: &[&Piece<'_>], below: &[&Piece<'_>], above: &[&Piece<'_>]) -> bool {
+    let extent = |pieces: &[&Piece<'_>]| {
+        (
+            pieces.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min),
+            pieces.iter().map(|piece| piece.x1).fold(f32::NEG_INFINITY, f32::max),
+        )
+    };
+    let label_end = row.iter().map(|piece| piece.x1).fold(f32::INFINITY, f32::min);
+    stacks_beside_label(label_end, extent(below), extent(above))
+}
+
+/// [`stacks_beside`] for the extents of the two parts and the right edge of the label.
+fn stacks_beside_label(label_end: f32, below: (f32, f32), above: (f32, f32)) -> bool {
+    let narrower = (below.1 - below.0).min(above.1 - above.0);
+    let overlap = below.1.min(above.1) - below.0.max(above.0);
+    below.0.min(above.0) >= label_end
+        && overlap >= narrower * STACK_SHARE
+        && ((below.0 + below.1) / 2.0 - (above.0 + above.1) / 2.0).abs() <= narrower * STACK_SHARE
 }
 
 /// Group pieces into rows of one baseline, bottom to top.
@@ -899,7 +1258,7 @@ fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) 
     let Some(axis) = axis_row(members) else {
         return Ok(None);
     };
-    let Some(tex) = group_tex(members, 0) else {
+    let Some(tex) = group_tex(members, 0).map(|tex| apart_from_label(tex, members)) else {
         return Err(());
     };
     if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
@@ -917,8 +1276,12 @@ fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) 
     let closers = (!display)
         .then(|| missing_closers(members, prose, x1, anchor.base, size))
         .flatten();
+    let openers = (!display)
+        .then(|| missing_openers(members, prose, x0, anchor.base, size))
+        .flatten();
     Ok(Some(Formula {
         closers,
+        openers,
         anchor_span: anchor.span,
         base: anchor.base,
         members: members.iter().map(|piece| **piece).collect(),

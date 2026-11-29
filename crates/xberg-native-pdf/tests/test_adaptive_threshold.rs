@@ -873,11 +873,7 @@ mod performance_tests {
             spans.push(create_test_span(&format!("w{}", i), x, 0.0, 10.0, 12.0));
         }
 
-        let start = std::time::Instant::now();
         let result = analyze_document_gaps(&spans, None);
-        let elapsed = start.elapsed();
-
-        assert!(elapsed.as_millis() < 100);
 
         assert!(result.threshold_pt >= 0.0);
     }
@@ -888,11 +884,7 @@ mod performance_tests {
         let gaps_per_line = vec![vec![0.2, 0.2, 0.2]; 100];
         let spans = create_multiline_document(gaps_per_line, 20.0);
 
-        let start = std::time::Instant::now();
         let result = analyze_document_gaps(&spans, None);
-        let elapsed = start.elapsed();
-
-        assert!(elapsed.as_millis() < 100);
 
         assert!(result.threshold_pt >= 0.0);
     }

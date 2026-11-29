@@ -171,15 +171,19 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 /// counts, including a two-letter word (`x = ab y = cd`) that the inline tokenizer reads
 /// as prose: [`relations_join_operands`] already accepts it as an operand of a standalone
 /// line. Punctuation alone or after a term (`x = a : b = c`, `x = a: b = c`) and an operator
-/// written against its operand (`a = b +c = d`) join the relations; inside a bracketed group
-/// they join only the group's own terms.
+/// written against its operand (`a = b +c = d`, `a = b +( c ) = d`) join the relations;
+/// inside a bracketed group they join only the group's own terms.
 ///
 /// A bracketed group is one operand (`α = ( 1 ) β = ( 2 )`, `a = ( 2 x ) = b`), and none
-/// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). The left side of a
-/// compact relation is the operand before it (`x = 1 y=2`), unless it follows a membership
-/// relation and is more than a plain or indexed identifier or number, as a big operator's range does
-/// (`∑ x∈ S f(x)≤∞`). The right side of a compact relation is never counted, so
-/// `x=1 y = 2` reads as one equation while `x = 1 y=2` does not.
+/// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). A spaced operand right
+/// after a group that holds more than numbers and arithmetic multiplies it (`a = ( b ) c = d`,
+/// while `x = ( 1 + 2 ) y = 3` stays side by side). The left
+/// side of a compact relation is the operand before it (`x = 1 y=2`), unless it follows a
+/// membership relation and is more than a plain or indexed identifier or number. A big
+/// operator's summand after its membership range is not a second operand (`∑ x∈ S x_1≤∞`,
+/// `∑ x∈ S x_1 ≤ ∞`) unless a group around the operator closed first (`( ∑ z ) ∈ S y_1=2`).
+/// The right side of a compact relation is never counted, so `x=1 y = 2` reads as one
+/// equation while `x = 1 y=2` does not.
 pub(super) fn relations_side_by_side(text: &str) -> bool {
     text.lines().any(|line| {
         let mut terms = SideBySideTerms::default();
@@ -191,13 +195,21 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
                 let prefix = &body[..relation];
                 let follows_membership = matches!(previous_relation, Some('\u{2208}' | '\u{2209}'));
                 if !prefix.is_empty() && (!follows_membership || is_bare_identifier(prefix)) {
-                    terms.count(prefix);
+                    terms.count_left_side(prefix);
+                } else {
+                    // ~keep An uncounted prefix still opens and closes groups (`x)=`).
+                    terms.track_brackets(prefix);
+                    terms.close_group();
                 }
-                if after_relation && !terms.operator && terms.operands >= 2 {
+                // ~keep After a big operator's range (`∑ x∈ S`) comes its summand, not the
+                // operand of an independent relation.
+                let summand = follows_membership && terms.bound_big_operator.is_some();
+                if after_relation && !summand && !terms.operator && terms.operands >= 2 {
                     return true;
                 }
                 after_relation = true;
                 previous_relation = body[relation..].chars().next();
+                terms.bound_big_operator = terms.big_operator.take();
                 terms.start_relation(&body[relation..]);
             } else {
                 terms.count(body);
@@ -219,14 +231,32 @@ struct SideBySideTerms {
     /// operand before it.
     group_counted: bool,
     previous_operand: bool,
+    /// Whether the open or last bracketed group opened a term and applies to no operand before
+    /// it, so it can be a whole operand (`( b )`, not `f( x )`, `f ( x )` or `(x)+f(x)`).
+    group_whole: bool,
+    /// Whether the open or last bracketed group holds only numbers and arithmetic, as an equation
+    /// label or a numeric value does.
+    group_numeric: bool,
+    /// Whether the last term closed a group that holds more than numbers and arithmetic, so a
+    /// spaced operand right after it is a factor of the group (`a = ( b ) c = d`), not an
+    /// operand of its own.
+    factor_group: bool,
+    /// The depth of the last big operator (`∑`) since the relation, until a group around it closes.
+    big_operator: Option<usize>,
+    /// The depth of the big operator the last relation bounds, until a group around it closes.
+    bound_big_operator: Option<usize>,
 }
 
 impl SideBySideTerms {
     /// Counts `term` as an operand or a joining operator; a term of brackets alone opens or
     /// closes a group.
     fn count(&mut self, term: &str) {
+        let factor = std::mem::take(&mut self.factor_group);
         let before = self.depth;
-        self.track_brackets(term);
+        let (joins, joins_group) = self.track_brackets(term);
+        // ~keep Only a group that is the whole operand; a call such as `sin(x)` is not one.
+        let closes_group = self.depth == 0 && term.ends_with([')', ']', '}']) && self.group_whole;
+        self.factor_group = closes_group && !self.group_numeric;
         if !term.is_empty() && term.chars().all(is_bracket) {
             if before == 0 && self.depth > 0 {
                 self.group_counted = self.previous_operand;
@@ -239,16 +269,24 @@ impl SideBySideTerms {
             || term.starts_with(is_binary_operator)
             || term.ends_with(is_binary_operator)
         {
-            self.operator |= before == 0 && self.depth == 0;
+            self.operator |= joins;
             self.previous_operand = false;
         } else {
-            if before == 0 || !self.group_counted {
+            if (before == 0 && !factor) || (before > 0 && !self.group_counted) {
                 self.operands += 1;
             }
+            self.operator |= joins_group;
             self.group_counted |= self.depth > 0;
             self.previous_operand = true;
         }
         self.close_group();
+    }
+
+    /// Counts `term` as the left side of a compact relation (`y=3`), which belongs to that
+    /// relation even right after a group.
+    fn count_left_side(&mut self, term: &str) {
+        self.factor_group = false;
+        self.count(term);
     }
 
     /// Starts the terms after a relation, keeping only the brackets the relation token leaves open.
@@ -257,18 +295,76 @@ impl SideBySideTerms {
         self.operator = false;
         self.group_counted = false;
         self.previous_operand = false;
-        self.track_brackets(relation);
+        self.factor_group = false;
+        // ~keep A group right after the relation opens its right side (`=( b )`).
+        self.track_brackets(relation.trim_start_matches(is_math_relation));
         self.close_group();
     }
 
-    fn track_brackets(&mut self, text: &str) {
-        for ch in text.chars() {
+    /// Tracks the brackets of `text`, whether its group holds only numbers and arithmetic and the
+    /// big operators a group still holds open. Returns whether `text` holds a joining character (an operator or
+    /// punctuation) outside every group, each character judged at its own depth (`+(`, `)+`), and
+    /// whether a binary operator there is written against a group another term opens or closes
+    /// (`)+c`, `c+(`), unlike one inside a compact operand (`f(x)+1`).
+    fn track_brackets(&mut self, text: &str) -> (bool, bool) {
+        let mut joins = false;
+        let mut joins_group = false;
+        let mut previous = None;
+        // ~keep Brackets opened in `text` and still open, the level of one opened right after an
+        // operator, and whether the last character closed a group another term opened.
+        let mut open_here = 0usize;
+        let mut opened_after_operator: Option<usize> = None;
+        let mut closed_elsewhere = false;
+        for (index, ch) in text.chars().enumerate() {
+            if self.depth == 0 {
+                joins_group |= is_binary_operator(ch) && closed_elsewhere;
+                if matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator) {
+                    opened_after_operator = Some(open_here + 1);
+                }
+            }
+            previous = Some(ch);
+            closed_elsewhere = false;
             match ch {
-                '(' | '[' | '{' => self.depth += 1,
-                ')' | ']' | '}' => self.depth = self.depth.saturating_sub(1),
-                _ => {}
+                '(' | '[' | '{' => {
+                    if self.depth == 0 {
+                        self.group_numeric = true;
+                        self.group_whole = index == 0 && !self.previous_operand;
+                    }
+                    self.depth += 1;
+                    open_here += 1;
+                }
+                ')' | ']' | '}' => {
+                    if open_here > 0 {
+                        open_here -= 1;
+                        if opened_after_operator.is_some_and(|level| open_here < level) {
+                            opened_after_operator = None;
+                        }
+                    } else {
+                        closed_elsewhere = true;
+                    }
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.big_operator.is_some_and(|depth| self.depth < depth) {
+                        self.big_operator = None;
+                    }
+                    if self.bound_big_operator.is_some_and(|depth| self.depth < depth) {
+                        self.bound_big_operator = None;
+                    }
+                }
+                _ if is_big_operator(ch) => {
+                    self.big_operator = Some(self.depth);
+                    if self.depth > 0 {
+                        self.group_numeric = false;
+                    } else {
+                        joins = true;
+                    }
+                }
+                _ if self.depth > 0 => {
+                    self.group_numeric &= ch.is_ascii_digit() || matches!(ch, '.' | '^') || is_binary_operator(ch)
+                }
+                _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
+        (joins, joins_group || opened_after_operator.is_some())
     }
 
     fn close_group(&mut self) {
@@ -282,6 +378,14 @@ impl SideBySideTerms {
 fn is_bare_identifier(term: &str) -> bool {
     term.chars()
         .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '\'' | '\u{2032}'))
+}
+
+/// N-ary operators whose range a membership relation can bound (`∑ x∈ S`).
+fn is_big_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2211}' | '\u{220F}' | '\u{2210}' | '\u{22C0}' | '\u{22C1}' | '\u{22C2}' | '\u{22C3}' | '\u{222B}'
+    )
 }
 
 fn is_bracket(ch: char) -> bool {
@@ -376,7 +480,7 @@ fn classify_token(raw: &str, start: usize, end: usize) -> Option<Token> {
     let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
     let separator = raw[body.len()..].contains([',', ';']);
     let end = end - (raw.len() - body.len());
-    if body.is_empty() {
+    if body.is_empty() || has_stray_underscore(body) || has_compound_assignment(body) {
         return None;
     }
 
@@ -440,6 +544,38 @@ fn classify_token(raw: &str, start: usize, end: usize) -> Option<Token> {
         superscript,
         separator,
     })
+}
+
+/// Whether an underscore in `body` scripts nothing: a subscript (`x_1`, `a)_n`, `y_{i}`) follows
+/// an operand and opens its script. A garbled OCR text layer is full of loose underscores
+/// (`[_`, `_+!`, `=L(_`, `)_,-_` on NACA report 1135 p. 8), which read as operators had
+/// the line written as one `$...$` run.
+fn has_stray_underscore(body: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    chars.iter().enumerate().any(|(index, &ch)| {
+        let after_operand = index
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .is_some_and(|&before| before.is_alphanumeric() || matches!(before, ')' | ']' | '}'));
+        let opens_script = chars
+            .get(index + 1)
+            .is_some_and(|&next| next.is_alphanumeric() || next == '{');
+        ch == '_' && !(after_operand && opens_script)
+    })
+}
+
+/// Whether a relation in `body` follows an arithmetic operator glued to it (`-=`, `+=`, `*=`,
+/// `/=`): a compound assignment of source code, never an equation of prose. NACA report 1135
+/// p. 34's garbled OCR line `.1092 -= .2602` was written as `$.1092 -= .2602$`.
+fn has_compound_assignment(body: &str) -> bool {
+    let mut previous = None;
+    for ch in body.chars() {
+        if is_math_relation(ch) && previous.is_some_and(|before| matches!(before, '+' | '-' | '\u{2212}' | '*' | '/')) {
+            return true;
+        }
+        previous = Some(ch);
+    }
+    false
 }
 
 /// Letters in the longest unbroken run of `body`: `f(x)` holds single-letter variables
@@ -635,6 +771,19 @@ mod tests {
             "L = 4 L = 200",
             "x \u{2208} S y_1=2",
             "x = ( 1 + 2 ) y=3",
+            "x = ( 1 + 2 ) y = 3",
+            "x = ( 2^3 ) y = 4",
+            "u = sin(x) v = cos(x)",
+            "y = f(x) z = g(x)",
+            "x = 2(a+b) y = 3",
+            "y = f(x)+1 z = 2",
+            "y = (x)+f(x) z = 2",
+            "y = f( x ) z = 2",
+            "y = f ( x ) z = 2",
+            "x \u{2208} S y_1 = 2",
+            "( \u{2211} z ) \u{2208} S y_1=2",
+            "a = ( \u{2211} x\u{2208} S x ) y=2",
+            "a = ( \u{2211} x\u{2208} S x)= 1 y=2",
         ]
         .into_iter()
         .filter(|text| !relations_side_by_side(text))
@@ -658,6 +807,15 @@ mod tests {
             "y = f ( x ) = g ( x )",
             "a = ( 2 x ) = b",
             "A = B \u{222A}C=D",
+            "a = ( b ) c = d",
+            "\u{2211} x\u{2208} S x_1\u{2264}\u{221E}",
+            "a = b +( c ) = d",
+            "a = ( b )+ c = d",
+            "\u{2211} x\u{2208} S x_1 \u{2264} \u{221E}",
+            "a = (b) c = d",
+            "a =( b ) c = d",
+            "a = ( b +c) d = e",
+            "a = ( b )+c d = e",
         ]
         .into_iter()
         .filter(|text| relations_side_by_side(text))
@@ -685,6 +843,27 @@ mod tests {
             spans("The area of a circle is A = pi r^2 for a radius r."),
             ["A = pi r^2"]
         );
+    }
+
+    /// NACA report 1135 p. 8: lines of its garbled OCR text layer read as one `$...$` run
+    /// each, through loose underscores taken as operators.
+    #[test]
+    fn should_leave_garbled_ocr_text_with_loose_underscores_out_of_math() {
+        for garbled in [
+            "T,,= T, 2.1 [- (5\"+ 1) M, * -- [_ _+! .T -1 =L(_ i-)_,-_ 2]'-' L2,_M,'-(5\"- l)j [adiab, perf] (88b)",
+            "1 u2+ _ p_=l 2 , 7 P2 [adiab, perf] (86b)",
+        ] {
+            assert_eq!(spans(garbled), Vec::<&str>::new(), "{garbled}");
+        }
+        assert_eq!(spans("so x_1 = y_{i} holds"), ["x_1 = y_{i}"]);
+    }
+
+    /// NACA report 1135 p. 34: `-=` glued together is a compound assignment, not a relation.
+    #[test]
+    fn should_leave_a_compound_assignment_out_of_math() {
+        assert_eq!(spans("-_ .1092 -= .2602"), Vec::<&str>::new());
+        assert_eq!(spans("then a - b = c holds"), ["a - b = c"]);
+        assert_eq!(spans("so x=-1 holds"), ["x=-1"]);
     }
 
     #[test]

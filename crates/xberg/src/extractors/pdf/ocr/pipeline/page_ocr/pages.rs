@@ -911,6 +911,7 @@ impl PageOcrContext<'_> {
                     tesseract_psm: _,
                     failure_causes: _,
                     warnings: _,
+                    document: _,
                 } = recovery;
                 let recovered_tables = !tables.is_empty();
                 let recovered_payload = !text.trim().is_empty() || recovered_tables || !formulas.is_empty();

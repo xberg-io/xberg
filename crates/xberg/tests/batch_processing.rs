@@ -275,9 +275,7 @@ async fn test_batch_extract_concurrent() {
         })
         .collect();
 
-    let start = std::time::Instant::now();
     let results = extract_uri_documents(paths, &config).await;
-    let duration = start.elapsed();
 
     assert!(results.is_ok(), "Concurrent batch should succeed");
     let results = results.expect("Operation failed");
@@ -294,8 +292,10 @@ async fn test_batch_extract_concurrent() {
         !results[0].content.is_empty(),
         "Should have extracted actual text content"
     );
-
-    assert!(duration.as_secs() < 5, "Batch processing took too long: {:?}", duration);
+    assert!(
+        results.iter().all(|result| result.content == results[0].content),
+        "every copy of one file must extract the same text"
+    );
 }
 
 /// Test large batch (50+ files).

@@ -37,7 +37,7 @@ impl OcrBackend for CannedVlmBackend {
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
-        let structure = matches!(config.output_format, Some(OutputFormat::Markdown));
+        let structure = crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
         crate::llm::vlm_ocr::build_vlm_result(
             self.response.to_string(),
             None,
@@ -110,6 +110,8 @@ async fn render(response: &'static str, format: OutputFormat, escape_markdown: b
     document.escape_markdown = escape_markdown;
     match format {
         OutputFormat::Markdown => crate::rendering::render_markdown(&document),
+        OutputFormat::Djot => crate::rendering::render_djot(&document),
+        OutputFormat::Html => crate::rendering::render_html(&document),
         _ => crate::rendering::render_plain(&document),
     }
 }
@@ -158,6 +160,21 @@ async fn vlm_task_list_keeps_one_item_per_line_unescaped() {
             "escape_markdown={escape_markdown}"
         );
     }
+}
+
+/// #3494: Djot and HTML output get the parsed structure too, not the escaped response text.
+#[tokio::test]
+#[serial_test::serial]
+async fn vlm_markdown_renders_as_structure_for_djot_and_html_output() {
+    let page = "# MINUTES\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- one\n- two";
+    assert_eq!(
+        render(page, OutputFormat::Djot, true).await,
+        "# MINUTES\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- one\n- two\n"
+    );
+    assert_eq!(
+        render(page, OutputFormat::Html, true).await,
+        "<h1>MINUTES</h1>\n<table>\n<tbody>\n<tr>\n<td>A</td>\n<td>B</td>\n</tr>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
+    );
 }
 
 #[tokio::test]
