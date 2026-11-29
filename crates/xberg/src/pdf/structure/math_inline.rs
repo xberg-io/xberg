@@ -171,35 +171,47 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 /// counts, including a two-letter word (`x = ab y = cd`) that the inline tokenizer reads
 /// as prose: [`relations_join_operands`] already accepts it as an operand of a standalone
 /// line. Punctuation alone or after a term (`x = a : b = c`, `x = a: b = c`) and an operator
-/// written against its operand (`a = b +c = d`) join the relations; inside a bracketed group
-/// they join only the group's own terms.
+/// written against its operand (`a = b +c = d`, `a = b +( c ) = d`) join the relations;
+/// inside a bracketed group they join only the group's own terms.
 ///
 /// A bracketed group is one operand (`α = ( 1 ) β = ( 2 )`, `a = ( 2 x ) = b`), and none
-/// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). The left side of a
-/// compact relation is the operand before it (`x = 1 y=2`), unless it follows a membership
-/// relation and is more than a plain or indexed identifier or number, as a big operator's range does
-/// (`∑ x∈ S f(x)≤∞`). The right side of a compact relation is never counted, so
-/// `x=1 y = 2` reads as one equation while `x = 1 y=2` does not.
+/// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). A spaced operand right
+/// after a group that holds more than a number multiplies it (`a = ( b ) c = d`). The left
+/// side of a compact relation is the operand before it (`x = 1 y=2`), unless it follows a
+/// membership relation and is more than a plain or indexed identifier or number, or follows
+/// the membership that bounds a big operator's range (`∑ x∈ S x_1≤∞`). The right side of a
+/// compact relation is never counted, so `x=1 y = 2` reads as one equation while
+/// `x = 1 y=2` does not.
 pub(super) fn relations_side_by_side(text: &str) -> bool {
     text.lines().any(|line| {
         let mut terms = SideBySideTerms::default();
         let mut after_relation = false;
         let mut previous_relation = None;
+        let mut big_operator = false;
+        let mut bounds_big_operator = false;
         for raw in line.split_whitespace() {
             let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
             if let Some(relation) = body.find(is_math_relation) {
                 let prefix = &body[..relation];
                 let follows_membership = matches!(previous_relation, Some('\u{2208}' | '\u{2209}'));
-                if !prefix.is_empty() && (!follows_membership || is_bare_identifier(prefix)) {
-                    terms.count(prefix);
+                // ~keep After a big operator's range (`∑ x∈ S`) comes its summand, not the left
+                // side of an independent relation.
+                if !prefix.is_empty()
+                    && !(follows_membership && bounds_big_operator)
+                    && (!follows_membership || is_bare_identifier(prefix))
+                {
+                    terms.count_left_side(prefix);
                 }
                 if after_relation && !terms.operator && terms.operands >= 2 {
                     return true;
                 }
                 after_relation = true;
                 previous_relation = body[relation..].chars().next();
+                bounds_big_operator = big_operator || prefix.contains(is_big_operator);
+                big_operator = false;
                 terms.start_relation(&body[relation..]);
             } else {
+                big_operator |= body.contains(is_big_operator);
                 terms.count(body);
             }
             terms.operator |= terms.depth == 0 && raw[body.len()..].contains([',', ';', ':']);
@@ -219,19 +231,27 @@ struct SideBySideTerms {
     /// operand before it.
     group_counted: bool,
     previous_operand: bool,
+    /// Whether the open or last bracketed group holds only a number, as an equation label does.
+    group_numeric: bool,
+    /// Whether the last term closed a group that holds more than a number, so a spaced operand
+    /// right after it is a factor of the group (`a = ( b ) c = d`), not an operand of its own.
+    factor_group: bool,
 }
 
 impl SideBySideTerms {
     /// Counts `term` as an operand or a joining operator; a term of brackets alone opens or
     /// closes a group.
     fn count(&mut self, term: &str) {
+        let factor = std::mem::take(&mut self.factor_group);
         let before = self.depth;
-        self.track_brackets(term);
+        let joins = self.track_brackets(term);
+        let closes_group = before > 0 && self.depth == 0;
         if !term.is_empty() && term.chars().all(is_bracket) {
             if before == 0 && self.depth > 0 {
                 self.group_counted = self.previous_operand;
             }
             self.previous_operand |= self.depth == 0;
+            self.factor_group = closes_group && !self.group_numeric;
             self.close_group();
             return;
         }
@@ -239,16 +259,24 @@ impl SideBySideTerms {
             || term.starts_with(is_binary_operator)
             || term.ends_with(is_binary_operator)
         {
-            self.operator |= before == 0 && self.depth == 0;
+            self.operator |= joins;
             self.previous_operand = false;
         } else {
-            if before == 0 || !self.group_counted {
+            if (before == 0 && !factor) || (before > 0 && !self.group_counted) {
                 self.operands += 1;
             }
             self.group_counted |= self.depth > 0;
             self.previous_operand = true;
+            self.factor_group = closes_group && !self.group_numeric;
         }
         self.close_group();
+    }
+
+    /// Counts `term` as the left side of a compact relation (`y=3`), which belongs to that
+    /// relation even right after a group.
+    fn count_left_side(&mut self, term: &str) {
+        self.factor_group = false;
+        self.count(term);
     }
 
     /// Starts the terms after a relation, keeping only the brackets the relation token leaves open.
@@ -257,18 +285,30 @@ impl SideBySideTerms {
         self.operator = false;
         self.group_counted = false;
         self.previous_operand = false;
+        self.factor_group = false;
         self.track_brackets(relation);
         self.close_group();
     }
 
-    fn track_brackets(&mut self, text: &str) {
+    /// Tracks the brackets of `text` and whether its group holds only a number; returns whether
+    /// `text` holds a joining character (an operator or punctuation) outside every group, each
+    /// character judged at its own depth (`+(`, `)+`).
+    fn track_brackets(&mut self, text: &str) -> bool {
+        let mut joins = false;
         for ch in text.chars() {
             match ch {
-                '(' | '[' | '{' => self.depth += 1,
+                '(' | '[' | '{' => {
+                    if self.depth == 0 {
+                        self.group_numeric = true;
+                    }
+                    self.depth += 1;
+                }
                 ')' | ']' | '}' => self.depth = self.depth.saturating_sub(1),
-                _ => {}
+                _ if self.depth > 0 => self.group_numeric &= ch.is_ascii_digit() || ch == '.',
+                _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
+        joins
     }
 
     fn close_group(&mut self) {
@@ -282,6 +322,14 @@ impl SideBySideTerms {
 fn is_bare_identifier(term: &str) -> bool {
     term.chars()
         .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '\'' | '\u{2032}'))
+}
+
+/// N-ary operators whose range a membership relation can bound (`∑ x∈ S`).
+fn is_big_operator(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2211}' | '\u{220F}' | '\u{2210}' | '\u{22C0}' | '\u{22C1}' | '\u{22C2}' | '\u{22C3}' | '\u{222B}'
+    )
 }
 
 fn is_bracket(ch: char) -> bool {
@@ -658,6 +706,10 @@ mod tests {
             "y = f ( x ) = g ( x )",
             "a = ( 2 x ) = b",
             "A = B \u{222A}C=D",
+            "a = ( b ) c = d",
+            "\u{2211} x\u{2208} S x_1\u{2264}\u{221E}",
+            "a = b +( c ) = d",
+            "a = ( b )+ c = d",
         ]
         .into_iter()
         .filter(|text| relations_side_by_side(text))
