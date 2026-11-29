@@ -183,11 +183,11 @@ async fn should_preserve_image_representation_outside_list_text_buffers() {
     for (source, expected) in [
         (
             "- alpha\n\n  # ![Logo](https://example.com/i.png)\n\n  omega",
-            "alpha\n  [Image: https://example.com/i.png]\n\n  Logo\nomega",
+            "alpha\n  [Image: https://example.com/i.png]\n\n  Logo\n  omega",
         ),
         (
             "- alpha\n\n  | name |\n  | --- |\n  | ![Logo](https://example.com/i.png) |\n\n  omega",
-            "alpha\n  [Image: Logo (https://example.com/i.png)]\n\nname\n\n\nomega",
+            "alpha\n  [Image: Logo (https://example.com/i.png)]\n\nname\n\n\n  omega",
         ),
         (
             "- alpha\n\n[^a]: ![Logo](https://example.com/i.png)\n\n  omega",
