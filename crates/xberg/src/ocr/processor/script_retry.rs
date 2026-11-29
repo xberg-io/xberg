@@ -954,6 +954,11 @@ impl Outcome {
     pub(super) fn replaces_primary(&self) -> bool {
         self.model != KHMER_MODEL && self.khmer_supplement.is_none()
     }
+
+    /// Whether the retry read the page with a model that lays text out in vertical columns.
+    pub(super) fn is_vertical(&self) -> bool {
+        self.model == VERTICAL_JAPANESE_MODEL
+    }
 }
 
 /// The models and settings of the page's first read, which the second read repeats.

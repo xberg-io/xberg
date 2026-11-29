@@ -137,6 +137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a `jpn_vert` (or any `*_vert`) read no longer rebuilds a vertical page's text columns as a table grid: table detection declines a vertical-script read, including a page a script retry read with the vertical Japanese model, and the columns stay text. On the Meiji vertical scans this replaces a table grid at character error rate 0.92-1.12 with the text read, at the table-detection-off rate. OCR result cache entries written before the upgrade are not reused. (#3607)
 - **pdf:** small caps set in a monospace font with `TJ` letter spacing under half a character cell read as one word (`ROTWORD()`) instead of being split at every gap (`RO TWO R D()`). (#3550)
 - **pdf:** a small-caps word ending a line whose smaller letters are drawn as several runs no longer splits the full-size line after it into a new paragraph. (#3548)
 - **pdf:** a region VLM table answer's tables now take the place of the native tables they replace in `tables`, or come before the tables of later pages, instead of being listed last; an answer no larger than the tables it replaces is accepted under a `security_limits.max_table_cells` the document's tables already exceed, and a fence closed by a longer run of backticks or tildes is removed from the answer. (#3549, #3551)
