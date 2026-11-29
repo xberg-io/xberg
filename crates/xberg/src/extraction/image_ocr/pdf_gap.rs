@@ -32,18 +32,45 @@ const MAX_RESAMPLED_PIXELS: u64 = 8 * 1024 * 1024;
 /// target: with no binarization the grey ink reads as "Relsy" at 0.758 line confidence, and
 /// even with contrast enhancement and Otsu the right words read at 0.839, under the 0.85
 /// line-confidence gate `occurrences::read` enforces, so the recovery adds nothing. 320 DPI
-/// (4.4x the 72 DPI panel of #2327) reads the line at 0.938 and 340 DPI at 0.918. Rendering
-/// larger than 4096 px is refused by the DPI clamp and the placement is dropped, so this stays
-/// inside that bound. ~keep
+/// (4.4x the 72 DPI panel of #2327) reads the line at 0.938 and 340 DPI at 0.918. A picture
+/// whose raster would exceed the 4096 px maximum at this density is refused by
+/// [`recovery_scaled_dimensions`] rather than read below the floor. ~keep
 const RECOVERY_DPI: i32 = 320;
 
 /// The DPI plan every recovery render must use: [`Placement`] sizes the retry raster with it
 /// and `retry` asks the OCR preprocessor for the same target, so the two never disagree.
+///
+/// Auto-adjust is off so the plan can never dilute the density to fit `max_image_dimension`:
+/// the preprocessor's own auto-adjust would do exactly that, reading the retry below the
+/// measured floor while reporting an unclamped raster. A picture that does not fit is refused
+/// by [`recovery_scaled_dimensions`] instead.
 fn recovery_dpi_config() -> ImageDpiConfig {
     ImageDpiConfig {
         target_dpi: RECOVERY_DPI,
+        auto_adjust_dpi: false,
         ..Default::default()
     }
+}
+
+/// The raster the recovery read renders a picture at, or `None` when [`RECOVERY_DPI`] would
+/// need more than the configured maximum dimension.
+///
+/// Such a picture is not recovered at a lower density: the OCR preprocessor's auto-adjust (it
+/// always runs with its own default plan, which the retry cannot override) would lower the
+/// target to the clamp, and a read below the measured floor cannot clear the 0.85 proof gate.
+fn recovery_scaled_dimensions(dimensions: (u32, u32), dpi: f64) -> Option<(u32, u32)> {
+    let config = recovery_dpi_config();
+    let scale = f64::from(RECOVERY_DPI) / dpi;
+    let longest = f64::from(dimensions.0.max(dimensions.1)) * scale;
+    if longest.round() > f64::from(config.max_image_dimension) {
+        return None;
+    }
+    Some(crate::image::preprocessing::normalized_image_dimensions(
+        dimensions.0,
+        dimensions.1,
+        &config,
+        Some(dpi),
+    ))
 }
 
 pub(crate) struct Placement {
@@ -62,12 +89,7 @@ impl Placement {
         dpi: f64,
         limits: &SecurityLimits,
     ) -> Option<Self> {
-        let scaled = crate::image::preprocessing::normalized_image_dimensions(
-            dimensions.0,
-            dimensions.1,
-            &recovery_dpi_config(),
-            Some(dpi),
-        );
+        let scaled = recovery_scaled_dimensions(dimensions, dpi)?;
         let pixels = u64::from(scaled.0) * u64::from(scaled.1);
         if scaled.0 <= dimensions.0 || scaled.1 <= dimensions.1 || pixels > MAX_RESAMPLED_PIXELS {
             return None;
@@ -330,10 +352,18 @@ mod tests {
     /// lift its 8 px line to the effective density measured in [`RECOVERY_DPI`].
     #[test]
     fn recovery_render_scales_the_panel_to_the_measured_density() {
-        assert_eq!(
-            crate::image::preprocessing::normalized_image_dimensions(612, 396, &recovery_dpi_config(), Some(72.0)),
-            (2720, 1760)
-        );
+        assert_eq!(recovery_scaled_dimensions((612, 396), 72.0), Some((2720, 1760)));
+    }
+
+    /// A picture whose [`RECOVERY_DPI`] raster is wider than the 4096 px limit is skipped, not
+    /// silently read at whatever density auto-adjust lowers it to; the same width at a higher
+    /// source density still fits and is recovered.
+    #[test]
+    fn recovery_is_refused_when_the_measured_density_would_be_clamped() {
+        // 950 pt at 72 DPI needs 4222 px at 320 DPI.
+        assert_eq!(recovery_scaled_dimensions((950, 396), 72.0), None);
+        // The same width at 100 DPI needs 3040 px and is read at the full 320 DPI.
+        assert_eq!(recovery_scaled_dimensions((950, 396), 100.0), Some((3040, 1267)));
     }
 
     #[tokio::test]
