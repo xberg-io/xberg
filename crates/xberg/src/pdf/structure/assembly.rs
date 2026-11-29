@@ -1103,9 +1103,14 @@ fn vertical_insertion_slot<'a>(
         .unwrap_or(end_slot)
 }
 
+/// How far below a table's top, in ems of a line's font, the line lies when a table row (its
+/// heading) is drawn above it.
+const TABLE_ROW_ABOVE_EM: f32 = 1.5;
+
 /// [`paragraph_vertical_anchor`], except for a paragraph whose block straddles the table's top
-/// while its own first line is drawn over the table's columns: that line decides, so a formula
-/// set in the table's first row and grouped with the lines above it follows the table.
+/// while its own first line is drawn over the table's columns, below a row of the table: that
+/// line decides, so a formula set under a table's heading and grouped with the lines above the
+/// table follows the table. A line level with the table's top row keeps the block's place.
 fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_x: Option<(f32, f32)>) -> Option<f32> {
     let anchor = paragraph_vertical_anchor(paragraph)?;
     let straddles = paragraph
@@ -1126,6 +1131,7 @@ fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_
             .fold(f32::NEG_INFINITY, f32::max);
         line.baseline_y
             .filter(|baseline| baseline.is_finite())
+            .filter(|baseline| *baseline < table_y - line.dominant_font_size * TABLE_ROW_ABOVE_EM)
             .filter(|_| horizontal_ranges_overlap(left, right, table_left, table_right))
     };
     Some(if straddles {
@@ -3418,6 +3424,27 @@ mod tests {
         let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
 
         assert_eq!(page_element_labels(&document), ["Answer 28", "<table>", "Exercise 11"]);
+    }
+
+    /// Gutenberg 33283 p59: a formula level with a table's top row, grouped with the lines above
+    /// the table, keeps its block's place before the table.
+    #[test]
+    fn test_paragraph_level_with_a_tables_top_row_keeps_its_blocks_place() {
+        let mut paragraph = make_paragraph_at("Third row formula", None, 315.0);
+        for segment in &mut paragraph.lines[0].segments {
+            segment.x = 185.0;
+            segment.width = 50.0;
+        }
+        paragraph.block_bbox = Some((18.0, 315.0, 315.0, 378.0));
+        let pages = vec![vec![make_paragraph_in_box("Answer 28", 360.0, 18.0, 315.0), paragraph]];
+        let tables = vec![make_table_in_box("| Fourth row |", 24.0, 331.0, 321.0)];
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(
+            page_element_labels(&document),
+            ["Answer 28", "Third row formula", "<table>"]
+        );
     }
 
     #[test]
