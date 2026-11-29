@@ -195,6 +195,7 @@ fn fixture_page(relative: &str, page: usize) -> Option<(Vec<TextSpan>, Option<Ve
 }
 
 #[test]
+#[ignore = "arXiv 1509.07624 is not in the test_documents corpus lock, so CI cannot fetch it"]
 fn should_rewrite_the_definition_on_an_arxiv_page() {
     // Page 6 of arXiv 1509.07624 sets `z ≡ 2r² − 1, (4)` as a display equation in CMMI/CMSY.
     let Some((spans, rewritten)) = fixture_page(".corpus-cache/pdf/1509.07624.pdf", 5) else {
