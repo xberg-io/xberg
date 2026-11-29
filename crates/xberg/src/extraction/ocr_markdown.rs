@@ -186,6 +186,8 @@ fn lift_nested_html_tables<'a>(
             lifted.push(event);
             continue;
         }
+        // A table that opens an item gets an empty item of its own, or it would join the item before. ~keep
+        let opens_item = matches!(lifted.last(), Some(Event::Start(Tag::Item)));
         let mut block = vec![event];
         let mut html = String::new();
         for event in events.by_ref() {
@@ -209,6 +211,9 @@ fn lift_nested_html_tables<'a>(
         match parsed {
             Some(document) => {
                 tables.push(document);
+                if opens_item {
+                    lifted.push(Event::Text(marker_text(NESTED_TABLE)));
+                }
                 lifted.extend([
                     Event::Start(Tag::Table(vec![Alignment::None])),
                     Event::Start(Tag::TableHead),
@@ -226,11 +231,17 @@ fn lift_nested_html_tables<'a>(
 }
 
 /// Put each table [`lift_nested_html_tables`] parsed in place of its stand-in, with the attributes
-/// (header roles, merged cells) and links the HTML parse gave it.
+/// (header roles, merged cells) and links the HTML parse gave it, and empty the stand-in text of the
+/// item a table opens.
 fn splice_nested_tables(document: &mut InternalDocument, nested: Vec<InternalDocument>) {
     let mut nested = nested.into_iter();
     for index in 0..document.elements.len() {
-        let ElementKind::Table { table_index } = document.elements[index].kind else {
+        let element = &mut document.elements[index];
+        if matches!(element.kind, ElementKind::ListItem { .. }) && element.text.chars().eq([NESTED_TABLE]) {
+            element.text.clear();
+            continue;
+        }
+        let ElementKind::Table { table_index } = element.kind else {
             continue;
         };
         let Some(table) = document.tables.get_mut(table_index as usize) else {
@@ -920,6 +931,7 @@ mod tests {
             kinds,
             [
                 ElementKind::ListStart { ordered: false },
+                ElementKind::ListItem { ordered: false },
                 ElementKind::Table { table_index: 0 },
                 ElementKind::ListItem { ordered: false },
                 ElementKind::ListEnd,
@@ -927,7 +939,33 @@ mod tests {
         );
         assert_eq!(document.tables.len(), 1);
         assert_eq!(document.tables[0].cells, [["H"], ["v"]]);
-        assert_eq!(document.elements[2].text, "after");
+        assert_eq!(document.elements[1].text, "");
+        assert_eq!(document.elements[3].text, "after");
+    }
+
+    /// A table that opens a later list item stays its own item, not part of the item before it.
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_html_table_opening_a_later_list_item_is_its_own_item() {
+        let document = markdown_ocr_document("- before\n- <table><tr><td>x</td></tr></table>", None)
+            .unwrap()
+            .expect("structure");
+        let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ElementKind::ListStart { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::Table { table_index: 0 },
+                ElementKind::ListEnd,
+            ]
+        );
+        assert_eq!(document.elements[2].text, "");
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "- before\n\n- \n  \n  | x |\n  | --- |\n"
+        );
     }
 
     /// A nested table keeps what the HTML parse records for it, merged cells included, as a table at
