@@ -24,17 +24,32 @@ fn extract(html: &[u8], config: &ExtractionConfig) -> String {
 }
 
 #[test]
-fn should_keep_html_scripts_in_markdown_without_conversion_options() {
+fn should_write_html_scripts_as_tags_in_markdown_without_conversion_options() {
     assert_eq!(
         extract(SCRIPT_HTML, &config(OutputFormat::Markdown)),
-        "7,2 x 10^9^/l; H~2~O\n"
+        "7,2 x 10<sup>9</sup>/l; H<sub>2</sub>O\n"
     );
 }
 
 #[test]
-fn should_keep_default_script_markers_with_a_content_filter() {
+fn should_keep_default_script_tags_with_a_content_filter() {
     let mut config = config(OutputFormat::Markdown);
     config.content_filter = Some(ContentFilterConfig::default());
+
+    assert_eq!(
+        extract(SCRIPT_HTML, &config),
+        "7,2 x 10<sup>9</sup>/l; H<sub>2</sub>O\n"
+    );
+}
+
+#[test]
+fn should_preserve_supplied_caret_and_tilde_script_symbols() {
+    let mut config = config(OutputFormat::Markdown);
+    config.html_options = Some(ConversionOptions {
+        sup_symbol: "^".to_string(),
+        sub_symbol: "~".to_string(),
+        ..Default::default()
+    });
 
     assert_eq!(extract(SCRIPT_HTML, &config), "7,2 x 10^9^/l; H~2~O\n");
 }

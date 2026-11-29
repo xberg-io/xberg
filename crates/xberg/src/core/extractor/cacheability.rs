@@ -66,10 +66,29 @@ struct Operation {
         all(feature = "ocr", not(target_arch = "wasm32"))
     ))]
     revisions: Mutex<HashMap<ModelObservation, blake3::Hash>>,
-    /// Per `+`-joined primary language list, the directories the key resolved it to and those
-    /// the engine read it from.
+    /// Per tessdata selection and `+`-joined primary language list, the directories the key
+    /// resolved it to and those the engine read it from.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    primary_directories: Mutex<HashMap<String, PrimaryDirectories>>,
+    primary_directories: Mutex<HashMap<PrimaryKey, PrimaryDirectories>>,
+}
+
+/// A primary language list as one tessdata selection (model set and configured directory)
+/// resolves it, so a list two selections key to different directories is checked per selection.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[derive(Eq, Hash, PartialEq)]
+struct PrimaryKey {
+    languages: String,
+    model: crate::core::config::TessdataModel,
+    directory: Option<PathBuf>,
+}
+
+/// The tessdata selection a primary language list is keyed or read under. A wildcard list
+/// (`all` or `*`) is recorded under the `*` sentinel.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) struct PrimarySelection<'a> {
+    pub(crate) model: crate::core::config::TessdataModel,
+    pub(crate) directory: Option<&'a Path>,
+    pub(crate) languages: &'a [&'a str],
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -380,16 +399,16 @@ pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identi
     }
 }
 
-/// Record that the outer key resolved the primary packs of `languages` to `directory`.
+/// Record that the outer key resolved the primary packs of `selection` to `directory`.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn bind_primary_directory(directory: &Path, languages: &[&str]) {
-    record_primary_directory(directory, languages, PrimarySide::Key);
+pub(crate) fn bind_primary_directory(selection: &PrimarySelection<'_>, directory: &Path) {
+    record_primary_directory(selection, directory, PrimarySide::Key);
 }
 
-/// Record that the engine read the primary packs of `languages` from `directory`.
+/// Record that the engine read the primary packs of `selection` from `directory`.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn read_primary_directory(directory: &Path, languages: &[&str]) {
-    record_primary_directory(directory, languages, PrimarySide::Engine);
+pub(crate) fn read_primary_directory(selection: &PrimarySelection<'_>, directory: &Path) {
+    record_primary_directory(selection, directory, PrimarySide::Engine);
 }
 
 /// Block the outer write once the engine read a language list from a directory the key never
@@ -397,8 +416,12 @@ pub(crate) fn read_primary_directory(directory: &Path, languages: &[&str]) {
 /// served them again before the publish check, would otherwise store text read from the fallback
 /// directory under its key. The pack observations cannot tell, since each directory is keyed on
 /// its own packs. Either side may come first, as the key is computed again before the write.
+///
+/// A read is checked against the directories its own selection keyed, so it cannot pass on the
+/// directory another selection keyed the same list to; a read under a selection the key never
+/// bound is checked against every directory the list was keyed to.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimarySide) {
+fn record_primary_directory(selection: &PrimarySelection<'_>, directory: &Path, side: PrimarySide) {
     let Some(context) = current() else {
         return;
     };
@@ -407,14 +430,24 @@ fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimaryS
         tracing::warn!("Model observation state was poisoned; bypassing operation caches");
         return;
     };
-    let list = languages.join("+");
-    if !directories.contains_key(&list) && directories.len() >= MAX_MODEL_ROOTS {
+    let wildcard = matches!(selection.languages, [all] if *all == "*" || all.eq_ignore_ascii_case("all"));
+    let key = PrimaryKey {
+        languages: if wildcard {
+            "*".to_owned()
+        } else {
+            selection.languages.join("+")
+        },
+        model: selection.model,
+        directory: selection.directory.map(Path::to_path_buf),
+    };
+    if !directories.contains_key(&key) && directories.len() >= MAX_MODEL_ROOTS {
         drop(directories);
         context.invalidate();
         tracing::warn!("Model observation bound reached; bypassing operation caches");
         return;
     }
-    let entry = directories.entry(list).or_default();
+    let list = key.languages.clone();
+    let entry = directories.entry(key).or_default();
     let seen = match side {
         PrimarySide::Key => &mut entry.keyed,
         PrimarySide::Engine => &mut entry.read,
@@ -428,11 +461,46 @@ fn record_primary_directory(directory: &Path, languages: &[&str], side: PrimaryS
         }
         seen.push(directory.to_path_buf());
     }
-    let unkeyed_read = !entry.keyed.is_empty() && entry.read.iter().any(|read| !entry.keyed.contains(read));
+    let unkeyed = unkeyed_read(&directories, &list);
     drop(directories);
-    if unkeyed_read {
+    if unkeyed {
         block_outer_result_publication();
     }
+}
+
+/// Whether a selection read `list` from a directory it is not keyed to: its own keyed
+/// directories when the key bound that selection, else any directory the list was keyed to.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn unkeyed_read(directories: &HashMap<PrimaryKey, PrimaryDirectories>, list: &str) -> bool {
+    let mut entries = directories.iter().filter(|(key, _)| key.languages == list);
+    let keyed_anywhere: Vec<&PathBuf> = entries.clone().flat_map(|(_, entry)| &entry.keyed).collect();
+    !keyed_anywhere.is_empty()
+        && entries.any(|(_, entry)| {
+            entry.read.iter().any(|read| {
+                if entry.keyed.is_empty() {
+                    !keyed_anywhere.contains(&read)
+                } else {
+                    !entry.keyed.contains(read)
+                }
+            })
+        })
+}
+
+/// The `+`-joined lists (`*` for a wildcard) the engine has read under in this operation, sorted.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn primary_read_lists_for_tests() -> Vec<String> {
+    let Some(context) = current() else {
+        return Vec::new();
+    };
+    let directories = context.0.primary_directories.lock().unwrap();
+    let mut lists: Vec<String> = directories
+        .iter()
+        .filter(|(_, entry)| !entry.read.is_empty())
+        .map(|(key, _)| key.languages.clone())
+        .collect();
+    lists.sort();
+    lists.dedup();
+    lists
 }
 
 #[cfg(all(test, feature = "ocr", unix))]

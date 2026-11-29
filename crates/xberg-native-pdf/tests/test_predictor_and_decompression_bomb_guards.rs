@@ -50,46 +50,160 @@ fn decode_parms_dict(predictor: i64, columns: i64, colors: i64, bits_per_compone
 }
 
 // ---------------------------------------------------------------------------
-// Defect 1, Panic A: /Colors wider than the row implies an out-of-bounds index.
+// Defect 1, Panic A: /Colors wider than one byte of a sub-byte row.
 // ---------------------------------------------------------------------------
 
-/// Direct reproduction: `/Predictor 2 /Colors 4 /BitsPerComponent 1 /Columns 1` makes
-/// `bytes_per_row == 1` but the TIFF-predictor loop unconditionally copies `colors` (4)
-/// leading bytes out of a 1-byte row. Before the fix this indexed `row_data[1]` on a
-/// 1-byte slice and panicked; it must now return `Err`.
+/// `/Predictor 2 /Colors 4 /BitsPerComponent 1 /Columns 1` once panicked because the
+/// TIFF loop stepped by `colors` bytes through a 1-byte row. It is a valid declaration
+/// (ISO 32000-1 §7.4.4.4, TIFF 6.0 §14): one pixel of four 1-bit samples is 4 bits,
+/// padded to a 1-byte row. A row's first pixel has no left neighbour, so the row decodes
+/// unchanged: samples 1,0,1,1 and the padding bits 0110 are kept.
 ///
-/// Fails if: `decode_predictor` panics (test process aborts), or returns `Ok` (silently
-/// accepting a declaration it cannot honor).
+/// Fails if: `decode_predictor` panics, errors, or alters the single-pixel row.
 #[test]
-fn tiff_predictor_colors_wider_than_row_returns_err_not_panic() {
+fn tiff_predictor_one_bit_four_color_single_pixel_row_decodes_unchanged() {
     let params = DecodeParams {
         predictor: 2,
         columns: 1,
         colors: 4,
         bits_per_component: 1,
     };
-    let data = vec![0u8]; // exactly one row per the (correct) 1-byte row size
-    let result = decode_predictor(&data, &params);
+    let decoded = decode_predictor(&[0b1011_0110], &params).expect("4-bit pixel in a 1-byte row is valid");
+    assert_eq!(decoded, vec![0b1011_0110]);
+}
+
+/// Two 1-bit, 4-colour pixels share one byte, so each component of pixel 1 adds the same
+/// component of pixel 0 modulo 2: pixel 0 = 1,0,1,1, deltas 0,1,1,0 -> 1,1,0,1.
+///
+/// Fails if: the call errors, or steps by bytes instead of by samples.
+#[test]
+fn tiff_predictor_one_bit_four_color_steps_by_component_within_a_byte() {
+    let params = DecodeParams {
+        predictor: 2,
+        columns: 2,
+        colors: 4,
+        bits_per_component: 1,
+    };
+    let decoded = decode_predictor(&[0b1011_0110], &params).expect("two 4-bit pixels fill a 1-byte row");
+    assert_eq!(decoded, vec![0b1011_1101]);
+}
+
+/// Two 1-bit, 4-colour pixels in one byte through the full production path:
+/// `Object::decode_stream_data` -> `decoders::decode_stream_with_params` ->
+/// `decode_predictor`, with the DecodeParms dictionary parsed by
+/// `object.rs::extract_decode_params` exactly as a real PDF stream would supply it.
+/// Pixel 0 = 1,0,1,1, deltas 0,1,1,0 -> 1,1,0,1.
+///
+/// Fails if: the call panics, errors, or the Object path drops `/Columns` or steps by bytes.
+#[test]
+fn object_stream_one_bit_four_color_steps_by_component_within_a_byte() {
+    let stream = stream_with_filter_and_decode_parms(b"B6", "ASCIIHexDecode", Some(decode_parms_dict(2, 2, 4, 1)));
+    let decoded = stream
+        .decode_stream_data()
+        .expect("two 4-bit pixels in a 1-byte row are valid via Object path");
+    assert_eq!(decoded, vec![0xBD]);
+}
+
+// ---------------------------------------------------------------------------
+// Malformed TIFF predictor declarations must still return Err, never panic.
+// ---------------------------------------------------------------------------
+
+/// `/Columns 2 /Colors 4 /BitsPerComponent 2` is a 16-bit, 2-byte row; one byte of data
+/// is less than a row.
+///
+/// Fails if: `decode_predictor` panics reading past the short row, or returns `Ok`.
+#[test]
+fn tiff_predictor_data_shorter_than_one_row_returns_err_not_panic() {
+    let params = DecodeParams {
+        predictor: 2,
+        columns: 2,
+        colors: 4,
+        bits_per_component: 2,
+    };
+    let result = decode_predictor(&[0xB6], &params);
+    assert!(result.is_err(), "1 byte is shorter than the 2-byte row, got {result:?}");
+}
+
+/// Fails if: the call panics, or returns `Ok` for data shorter than one row.
+#[test]
+fn object_stream_with_data_shorter_than_one_row_returns_err_not_panic() {
+    let stream = stream_with_filter_and_decode_parms(b"B6", "ASCIIHexDecode", Some(decode_parms_dict(2, 2, 4, 2)));
+    let result = stream.decode_stream_data();
+    assert!(result.is_err(), "data shorter than one row must error, got {result:?}");
+}
+
+/// `/BitsPerComponent 3` is not one of 1, 2, 4, 8 or 16 (ISO 32000-1 Table 8), even
+/// though the row (8 * 3 bits = 3 bytes) is exactly filled.
+///
+/// Fails if: `decode_predictor` panics, or returns `Ok`.
+#[test]
+fn tiff_predictor_unsupported_bits_per_component_returns_err_not_panic() {
+    let params = DecodeParams {
+        predictor: 2,
+        columns: 8,
+        colors: 1,
+        bits_per_component: 3,
+    };
+    let result = decode_predictor(&[0u8; 3], &params);
+    assert!(result.is_err(), "BitsPerComponent=3 must be rejected, got {result:?}");
+}
+
+/// Fails if: the call panics, or returns `Ok` for `/BitsPerComponent 3`.
+#[test]
+fn object_stream_with_unsupported_bits_per_component_returns_err_not_panic() {
+    let stream = stream_with_filter_and_decode_parms(b"000000", "ASCIIHexDecode", Some(decode_parms_dict(2, 8, 1, 3)));
+    let result = stream.decode_stream_data();
+    assert!(result.is_err(), "BitsPerComponent=3 must error, got {result:?}");
+}
+
+/// `/Colors 0` gives a zero-byte row; it must be rejected before any chunking.
+///
+/// Fails if: `decode_predictor` panics, or returns `Ok`.
+#[test]
+fn tiff_predictor_zero_colors_returns_err_not_panic() {
+    let params = DecodeParams {
+        predictor: 2,
+        columns: 1,
+        colors: 0,
+        bits_per_component: 8,
+    };
+    let result = decode_predictor(&[0u8], &params);
+    assert!(result.is_err(), "Colors=0 must be rejected, got {result:?}");
+}
+
+/// Fails if: the call panics, or returns `Ok` for `/Colors 0`.
+#[test]
+fn object_stream_with_zero_colors_returns_err_not_panic() {
+    let stream = stream_with_filter_and_decode_parms(b"00", "ASCIIHexDecode", Some(decode_parms_dict(2, 1, 0, 8)));
+    let result = stream.decode_stream_data();
+    assert!(result.is_err(), "Colors=0 must error, got {result:?}");
+}
+
+/// A declared `/Colors -1` becomes `usize::MAX`; `Columns * Colors` overflows and must be
+/// rejected rather than wrap to a small row size.
+///
+/// Fails if: `decode_predictor` panics, wraps silently, or returns `Ok`.
+#[test]
+fn tiff_predictor_colors_row_size_overflow_returns_err_not_panic() {
+    let params = DecodeParams {
+        predictor: 2,
+        columns: 2,
+        colors: -1i64 as usize,
+        bits_per_component: 8,
+    };
+    let result = decode_predictor(&[0u8], &params);
     assert!(
         result.is_err(),
-        "Colors=4 cannot fit in a 1-byte row (Columns=1, BitsPerComponent=1); expected Err, got {result:?}"
+        "usize::MAX Colors must overflow-reject, got {result:?}"
     );
 }
 
-/// Same defect, exercised through the full production path: `Object::decode_stream_data`
-/// -> `decoders::decode_stream_with_params` -> `decode_predictor`, with the DecodeParms
-/// dictionary parsed by `object.rs::extract_decode_params` exactly as a real PDF stream
-/// would supply it.
-///
-/// Fails if: the call panics, or returns `Ok` instead of a decode error.
+/// Fails if: the call panics, or returns `Ok` for `/Colors -1`.
 #[test]
-fn object_stream_with_colors_wider_than_row_returns_err_not_panic() {
-    let stream = stream_with_filter_and_decode_parms(b"00", "ASCIIHexDecode", Some(decode_parms_dict(2, 1, 4, 1)));
+fn object_stream_with_negative_colors_returns_err_not_panic() {
+    let stream = stream_with_filter_and_decode_parms(b"00", "ASCIIHexDecode", Some(decode_parms_dict(2, 2, -1, 8)));
     let result = stream.decode_stream_data();
-    assert!(
-        result.is_err(),
-        "malformed /Colors vs row width must error out through the Object path, got {result:?}"
-    );
+    assert!(result.is_err(), "negative /Colors must be rejected, got {result:?}");
 }
 
 // ---------------------------------------------------------------------------

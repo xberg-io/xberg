@@ -33,6 +33,7 @@ fn apply_answer(document: &mut InternalDocument, class_name: LayoutHintClass, an
                 top: 600.0,
             },
         }],
+        None,
     );
 }
 

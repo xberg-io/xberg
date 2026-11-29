@@ -226,16 +226,31 @@ fn inline_context(
         .with(|pending| pending.replace(outer))
         .unwrap_or_default();
     if result.is_some() {
-        for (directory, languages) in bindings {
-            let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
-            bind_primary_directory(&directory, &languages);
+        for binding in bindings {
+            let languages: Vec<&str> = binding.languages.iter().map(String::as_str).collect();
+            let selection = super::cacheability::PrimarySelection {
+                model: binding.model,
+                directory: binding.selected.as_deref(),
+                languages: &languages,
+            };
+            bind_primary_directory(&selection, &binding.directory);
         }
     }
     result
 }
 
+/// A binding held for an inline attempt: the selection's model set, configured directory and
+/// languages, and the directory the key resolved them to.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-type PendingBindings = Option<Vec<(std::path::PathBuf, Vec<String>)>>;
+struct PendingBinding {
+    model: crate::core::config::TessdataModel,
+    selected: Option<std::path::PathBuf>,
+    languages: Vec<String>,
+    directory: std::path::PathBuf,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+type PendingBindings = Option<Vec<PendingBinding>>;
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 std::thread_local! {
@@ -243,20 +258,26 @@ std::thread_local! {
     static PENDING_BINDINGS: std::cell::RefCell<PendingBindings> = const { std::cell::RefCell::new(None) };
 }
 
-/// Record that the key resolved `languages` to `directory`, or hold it for the inline attempt
+/// Record that the key resolved `selection` to `directory`, or hold it for the inline attempt
 /// running on this thread.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn bind_primary_directory(directory: &std::path::Path, languages: &[&str]) {
+fn bind_primary_directory(selection: &super::cacheability::PrimarySelection<'_>, directory: &std::path::Path) {
     let held = PENDING_BINDINGS.with(|pending| {
         pending.borrow_mut().as_mut().map(|bindings| {
-            bindings.push((
-                directory.to_path_buf(),
-                languages.iter().map(|language| (*language).to_owned()).collect(),
-            ));
+            bindings.push(PendingBinding {
+                model: selection.model,
+                selected: selection.directory.map(std::path::Path::to_path_buf),
+                languages: selection
+                    .languages
+                    .iter()
+                    .map(|language| (*language).to_owned())
+                    .collect(),
+                directory: directory.to_path_buf(),
+            });
         })
     });
     if held.is_none() {
-        super::cacheability::bind_primary_directory(directory, languages);
+        super::cacheability::bind_primary_directory(selection, directory);
     }
 }
 
@@ -386,12 +407,7 @@ fn hash_tessdata_selection(
     selection: &ModelSelection,
     env: &crate::ocr::processor::validation::TessdataEnv,
 ) -> bool {
-    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for, tessdata_search_dirs};
-
-    fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
-        hash.update(&(bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    }
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, existing_tessdata_dir_for};
 
     frame(hash, selection.tessdata_model.as_str().as_bytes());
     let languages: Vec<&str> = selection
@@ -422,34 +438,18 @@ fn hash_tessdata_selection(
     }
     let override_path = selection.directory.as_deref();
     let Some(directory) = existing_tessdata_dir_for(&required, override_path, env) else {
-        hash.update(&[0]);
-        let mut identified = true;
-        for candidate in tessdata_search_dirs(override_path, env) {
-            frame(hash, candidate.as_bytes());
-            // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
-            // here but is read as given, so its identity has to follow the file.
-            let candidate = canonical_tessdata_dir(&candidate);
-            let mut names = required.clone();
-            if wildcard {
-                names.extend(installed_packs(&candidate));
-                names.sort();
-                names.dedup();
-            }
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            identified &= hash_observed_packs(hash, &candidate, &names);
-        }
-        for language in &languages {
-            frame(hash, language.as_bytes());
-        }
-        return identified;
+        return hash_unserved_selection(hash, &required, &languages, wildcard, override_path, env);
     };
     let directory = canonical_tessdata_dir(&directory);
     hash.update(&[1]);
     frame(hash, directory.as_os_str().as_encoded_bytes());
-    // ~keep The engine expands a wildcard before it reads, so its list never matches this one.
-    if !wildcard {
-        bind_primary_directory(&directory, &languages);
-    }
+    // ~keep A wildcard is bound under the `*` sentinel, which the engine also reads under.
+    let primary = super::cacheability::PrimarySelection {
+        model: selection.tessdata_model,
+        directory: override_path,
+        languages: &languages,
+    };
+    bind_primary_directory(&primary, &directory);
     if wildcard {
         let installed = installed_packs(&directory);
         hash_observed_packs(
@@ -460,6 +460,50 @@ fn hash_tessdata_selection(
     } else {
         hash_observed_packs(hash, &directory, &languages)
     }
+}
+
+/// Write `bytes` to `hash` behind their length, so adjacent fields cannot run together.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
+    hash.update(&(bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+/// [`hash_tessdata_selection`] of a selection no directory serves yet: its candidate directories
+/// and the identity of the packs already in them, then its languages. Returns false when a model
+/// file cannot be identified.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[must_use]
+fn hash_unserved_selection(
+    hash: &mut blake3::Hasher,
+    required: &[String],
+    languages: &[&str],
+    wildcard: bool,
+    override_path: Option<&std::path::Path>,
+    env: &crate::ocr::processor::validation::TessdataEnv,
+) -> bool {
+    use crate::ocr::processor::validation::{canonical_tessdata_dir, tessdata_search_dirs};
+
+    hash.update(&[0]);
+    let mut identified = true;
+    for candidate in tessdata_search_dirs(override_path, env) {
+        frame(hash, candidate.as_bytes());
+        // ~keep A wrong pack in a verified directory that cannot be moved aside serves no key
+        // here but is read as given, so its identity has to follow the file.
+        let candidate = canonical_tessdata_dir(&candidate);
+        let mut names = required.to_vec();
+        if wildcard {
+            names.extend(installed_packs(&candidate));
+            names.sort();
+            names.dedup();
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        identified &= hash_observed_packs(hash, &candidate, &names);
+    }
+    for language in languages {
+        frame(hash, language.as_bytes());
+    }
+    identified
 }
 
 /// The key side of a request that names `directory`, for tests of the engine side.

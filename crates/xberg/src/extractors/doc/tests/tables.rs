@@ -292,6 +292,8 @@ fn should_preserve_doc_table_scripts_without_changing_plain_cells_gh2275() {
     assert!(markdown.contains("7,2 x 10<sup>9</sup>/l"), "{markdown}");
     let html = crate::rendering::render_html(&doc);
     assert!(html.contains("7,2 x 10<sup>9</sup>/l"), "{html}");
+    let djot = crate::rendering::render_djot(&doc);
+    assert!(djot.contains("| 7,2 x 10^9^/l |"), "{djot}");
     let plain = crate::rendering::render_plain(&doc);
     assert!(plain.contains("7,2 x 109/l"), "{plain}");
     assert!(!plain.contains('^'), "{plain}");

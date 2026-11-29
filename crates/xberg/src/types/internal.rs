@@ -494,8 +494,13 @@ impl InternalDocument {
     }
 
     /// Remove the tables whose elements were dropped, renumbering the `Table` elements that remain.
-    #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
-    fn drop_orphaned_tables(&mut self, dropped: &[u32]) {
+    #[cfg(any(
+        feature = "office",
+        feature = "hwpx",
+        feature = "wordperfect",
+        all(feature = "liter-llm", feature = "layout-detection")
+    ))]
+    pub(crate) fn drop_orphaned_tables(&mut self, dropped: &[u32]) {
         if dropped.is_empty() {
             return;
         }

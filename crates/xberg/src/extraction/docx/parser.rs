@@ -21,12 +21,17 @@ use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
+use crate::types::TextAnnotation;
+
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 /// Byte range of one equation in rendered Markdown, `$` delimiters included, and whether it is
 /// display math.
 pub(crate) type MathSpan = (Range<usize>, bool);
+
+/// A table cell's Markdown text, its equations and its script annotations.
+pub(crate) type CellMarkdown = (String, Vec<MathSpan>, Vec<TextAnnotation>);
 
 /// Tracks document element ordering (paragraphs, tables, and drawings interleaved).
 #[cfg_attr(alef, alef(skip))]
@@ -1481,17 +1486,27 @@ impl Paragraph {
         text
     }
 
-    /// Render inline runs as markdown (no paragraph-level wrapping).
+    /// Render inline runs as markdown (no paragraph-level wrapping), writing a script run as
+    /// `<sup>`/`<sub>`, as the Markdown renderer writes a script annotation.
     ///
     /// Uses a two-level grouping strategy to avoid spurious marker sequences like `****`:
     /// 1. Groups consecutive runs that share the same bold/italic/hyperlink properties.
     /// 2. Within each group, opens bold/italic once and toggles underline/strikethrough per run.
     pub(crate) fn runs_to_markdown(&self) -> String {
-        self.runs_to_markdown_with_math().0
+        self.write_runs(None).0
     }
 
-    /// [`Self::runs_to_markdown`], with the span of each equation it writes.
-    pub(crate) fn runs_to_markdown_with_math(&self) -> (String, Vec<MathSpan>) {
+    /// [`Self::runs_to_markdown`] without the script tags, with the span of each equation it
+    /// writes and a script annotation for each script run. Text the renderer escapes cannot
+    /// carry a tag the renderer owns, so element and cell text takes scripts as annotations.
+    pub(crate) fn runs_to_markdown_with_annotations(&self) -> (String, Vec<MathSpan>, Vec<TextAnnotation>) {
+        let mut scripts = Vec::new();
+        let (text, math) = self.write_runs(Some(&mut scripts));
+        (text, math, scripts)
+    }
+
+    /// Write the runs, as script tags when `scripts` is `None`, otherwise as script annotations.
+    fn write_runs(&self, mut scripts: Option<&mut Vec<TextAnnotation>>) -> (String, Vec<MathSpan>) {
         let mut text = String::new();
         let mut math = Vec::new();
         let mut i = 0;
@@ -1527,9 +1542,7 @@ impl Paragraph {
             let group_end = j;
 
             let all_same_inner = self.runs[group_start..group_end].iter().all(|r| {
-                r.underline == run.underline
-                    && r.strikethrough == run.strikethrough
-                    && r.script_marker() == run.script_marker()
+                r.underline == run.underline && r.strikethrough == run.strikethrough && r.script() == run.script()
             });
 
             if all_same_inner {
@@ -1548,7 +1561,7 @@ impl Paragraph {
                     hyperlink_url: run.hyperlink_url.clone(),
                     ..Default::default()
                 };
-                text.push_str(&merged_run.to_markdown());
+                merged_run.write_markdown(&mut text, scripts.as_deref_mut());
             } else {
                 if run.hyperlink_url.is_some() {
                     text.push('[');
@@ -1561,17 +1574,18 @@ impl Paragraph {
                     text.push('*');
                 }
 
-                let mut script_marker = None;
+                let mut script = None;
+                let mut script_start = text.len();
                 for r in &self.runs[group_start..group_end] {
-                    let next_marker = r.script_marker();
-                    if next_marker != script_marker {
-                        if let Some(marker) = script_marker {
-                            text.push(marker);
+                    let next_script = r.script();
+                    if next_script != script {
+                        if let Some(open) = script {
+                            open.close(&mut text, script_start, scripts.as_deref_mut());
                         }
-                        if let Some(marker) = next_marker {
-                            text.push(marker);
+                        if let Some(next) = next_script {
+                            script_start = next.open(&mut text, scripts.is_some());
                         }
-                        script_marker = next_marker;
+                        script = next_script;
                     }
                     if r.underline {
                         text.push_str("<u>");
@@ -1588,8 +1602,8 @@ impl Paragraph {
                     }
                 }
 
-                if let Some(marker) = script_marker {
-                    text.push(marker);
+                if let Some(open) = script {
+                    open.close(&mut text, script_start, scripts.as_deref_mut());
                 }
                 if run.bold && run.italic {
                     text.push_str("***");
@@ -1671,11 +1685,11 @@ impl Run {
         }
     }
 
-    fn script_marker(&self) -> Option<char> {
+    fn script(&self) -> Option<Script> {
         if self.superscript {
-            Some('^')
+            Some(Script::Superscript)
         } else if self.subscript {
-            Some('~')
+            Some(Script::Subscript)
         } else {
             None
         }
@@ -1693,9 +1707,16 @@ impl Run {
                 format!("${}$", latex)
             };
         }
+        let mut out = String::new();
+        self.write_markdown(&mut out, None);
+        out
+    }
 
+    /// Append this text run's markdown to `out`, its script as tags when `scripts` is `None`,
+    /// otherwise as an annotation over its text in `out`.
+    fn write_markdown(&self, out: &mut String, scripts: Option<&mut Vec<TextAnnotation>>) {
         if self.text.is_empty() {
-            return String::new();
+            return;
         }
 
         let extra = (if self.bold && self.italic {
@@ -1706,9 +1727,9 @@ impl Run {
             0
         }) + (if self.strikethrough { 4 } else { 0 })
             + (if self.underline { 7 } else { 0 })
-            + (if self.script_marker().is_some() { 2 } else { 0 })
+            + (if self.script().is_some() { 11 } else { 0 })
             + self.hyperlink_url.as_ref().map_or(0, |u| u.len() + 4);
-        let mut out = String::with_capacity(self.text.len() + extra);
+        out.reserve(self.text.len() + extra);
 
         if self.hyperlink_url.is_some() {
             out.push('[');
@@ -1727,12 +1748,11 @@ impl Run {
             out.push('*');
         }
 
-        if let Some(marker) = self.script_marker() {
-            out.push(marker);
-        }
+        let script = self.script();
+        let script_start = script.map_or(out.len(), |script| script.open(out, scripts.is_some()));
         out.push_str(&self.text);
-        if let Some(marker) = self.script_marker() {
-            out.push(marker);
+        if let Some(script) = script {
+            script.close(out, script_start, scripts);
         }
 
         if self.bold && self.italic {
@@ -1753,36 +1773,86 @@ impl Run {
             out.push_str(url);
             out.push(')');
         }
+    }
+}
 
-        out
+/// A run's vertical alignment off the baseline.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Superscript,
+    Subscript,
+}
+
+impl Script {
+    /// Open the script in `out` and return where its text starts. An annotated script writes no tag.
+    fn open(self, out: &mut String, annotated: bool) -> usize {
+        if !annotated {
+            out.push_str(match self {
+                Self::Superscript => "<sup>",
+                Self::Subscript => "<sub>",
+            });
+        }
+        out.len()
+    }
+
+    /// Close the script opened at `start`: a closing tag, or an annotation over its text.
+    fn close(self, out: &mut String, start: usize, scripts: Option<&mut Vec<TextAnnotation>>) {
+        let Some(scripts) = scripts else {
+            out.push_str(match self {
+                Self::Superscript => "</sup>",
+                Self::Subscript => "</sub>",
+            });
+            return;
+        };
+        if start < out.len() {
+            let (start, end) = (start as u32, out.len() as u32);
+            scripts.push(match self {
+                Self::Superscript => crate::types::builder::superscript(start, end),
+                Self::Subscript => crate::types::builder::subscript(start, end),
+            });
+        }
     }
 }
 
 impl TableCell {
     /// The cell's Markdown text as [`Table::to_cell_grid`] writes it, with the span of each
-    /// equation in that text.
-    fn markdown_with_math(&self) -> (String, Vec<MathSpan>) {
+    /// equation in that text and its scripts as annotations instead of tags.
+    fn markdown_with_annotations(&self) -> CellMarkdown {
         let mut text = String::new();
         let mut math = Vec::new();
+        let mut scripts = Vec::new();
         for (index, paragraph) in self.paragraphs.iter().enumerate() {
             if index > 0 {
                 text.push(' ');
             }
             let offset = text.len();
-            let (paragraph_text, spans) = paragraph.runs_to_markdown_with_math();
+            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
             text.push_str(&paragraph_text);
             math.extend(
                 spans
                     .into_iter()
                     .map(|(range, display)| (range.start + offset..range.end + offset, display)),
             );
+            scripts.extend(paragraph_scripts.into_iter().map(|mut annotation| {
+                annotation.start += offset as u32;
+                annotation.end += offset as u32;
+                annotation
+            }));
         }
         // A span opens and closes with `$`, so trimming never cuts one; it only moves.
         let leading = text.len() - text.trim_start().len();
         for (range, _) in &mut math {
             *range = range.start - leading..range.end - leading;
         }
-        (text.trim().to_string(), math)
+        let trimmed = text.trim();
+        // A script's own leading or trailing whitespace can be trimmed; the script keeps the rest.
+        let kept = |offset: u32| (offset as usize).saturating_sub(leading).min(trimmed.len()) as u32;
+        scripts.retain_mut(|annotation| {
+            annotation.start = kept(annotation.start);
+            annotation.end = kept(annotation.end);
+            annotation.start < annotation.end
+        });
+        (trimmed.to_string(), math, scripts)
     }
 
     /// An empty cell spanning `columns` grid columns. It stands for the columns a row leaves
@@ -1824,10 +1894,11 @@ impl Table {
         })
     }
 
-    /// `to_cell_grid(Paragraph::runs_to_markdown)`, with the span of each equation in its cell's
-    /// text. Equations are located while the text is written, never found by scanning it.
-    pub(crate) fn to_markdown_cell_grid_with_math(&self) -> Vec<Vec<(String, Vec<MathSpan>)>> {
-        self.layout_cells(TableCell::markdown_with_math)
+    /// `to_cell_grid(Paragraph::runs_to_markdown)` without script tags, with the span of each
+    /// equation and a script annotation for each script in its cell's text. Both are located
+    /// while the text is written, never found by scanning it.
+    pub(crate) fn to_markdown_cell_grid_with_annotations(&self) -> Vec<Vec<CellMarkdown>> {
+        self.layout_cells(TableCell::markdown_with_annotations)
     }
 
     /// Lay out one value per grid position: a cell's at its origin, the default in every column
@@ -9430,13 +9501,13 @@ mod tests {
         }
         table.rows.push(row);
 
-        let grid = table.to_markdown_cell_grid_with_math();
+        let grid = table.to_markdown_cell_grid_with_annotations();
         let texts: Vec<Vec<String>> = grid
             .iter()
-            .map(|row| row.iter().map(|(text, _)| text.clone()).collect())
+            .map(|row| row.iter().map(|(text, _, _)| text.clone()).collect())
             .collect();
         assert_eq!(texts, table.to_cell_grid(Paragraph::runs_to_markdown));
-        for ((text, math), (_, expected)) in grid[0].iter().zip(&cells) {
+        for ((text, math, _), (_, expected)) in grid[0].iter().zip(&cells) {
             let spans: Vec<(&str, bool)> = math
                 .iter()
                 .map(|(range, display)| (&text[range.clone()], *display))
