@@ -38,4 +38,4 @@ $$
 (r-1)s=a(r_{n}^{n}-1).
 $$
 
-a(r − 1) ∴ s = . Formula (3) r − 1
+∴ $s = a(r − 1) r − 1$ . Formula (3)
