@@ -5610,6 +5610,23 @@ fn small_caps_word_ending_a_line_keeps_the_next_line_in_its_paragraph() {
     );
 }
 
+/// The same word with its small-caps tail drawn as two runs (`BWO`, `RD`): the full-size line is
+/// still compared against the paragraph's size, not against the tail (#3548).
+#[test]
+fn small_caps_tail_drawn_as_several_runs_keeps_the_next_line_in_its_paragraph() {
+    let segments = vec![
+        sized_seg("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
+        sized_seg("SU", 242.41, 133.31, 11.36, 9.96),
+        sized_seg("BWO", 253.77, 133.31, 16.73, 7.97),
+        sized_seg("RD", 270.5, 133.31, 11.15, 7.97),
+        sized_seg("Rcon with After", 230.0, 123.07, 80.0, 9.96),
+    ];
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(texts_of(&paragraphs), ["After XOR with Rcon SU BWO RD Rcon with After"]);
+}
+
 /// A run ending in a space ends its word, so a size change after it stays a boundary: the
 /// small-caps `BY` that starts where `ACRE), ` ends (fr-2025-04604-nofa page 5).
 #[test]
