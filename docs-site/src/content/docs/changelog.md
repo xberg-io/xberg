@@ -149,6 +149,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a JPEG, PNG or TIFF with no resolution metadata whose full-size raster, or its resize to `max_image_dimension`, needs more than `security_limits.max_content_size` is shrunk to the largest size that fits and read, instead of failing with "The image exceeds security_limits.max_content_size" or "OCR image DPI resize workspace … exceeds"; 4000-5200 px scan pages were refused under the default limit. (#3586)
 - **pdf:** an equation whose operand is two adjacent bracketed groups (`x = (a+b)(c+d) y = z`, `a = (b)+(c) d = e`) reads as one formula instead of side-by-side equations. (#3582)
 - **llm:** two configs in one process may name the same custom provider with different endpoints or keys, and each now reaches its own endpoint with its own key. Providers are registered under a name scoped to the provider's name, base URL, auth header and model prefixes, and each request carries that scoped prefix, which the provider strips, so the model the server receives is unchanged. A custom provider with an empty `model_prefixes` list, or an empty prefix, is rejected. (#3589)
 - **pdf:** small caps set in a monospace font with `TJ` letter spacing under half a character cell read as one word (`ROTWORD()`) instead of being split at every gap (`RO TWO R D()`). (#3550)
