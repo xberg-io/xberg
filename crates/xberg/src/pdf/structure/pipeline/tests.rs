@@ -8760,6 +8760,27 @@ fn finalize_paragraph_keeps_a_rotated_label_out_of_lists() {
     assert!(!rotated.is_list_item);
 }
 
+/// A landscape page's list turned a quarter keeps its items: whitespace sets the marker apart.
+#[test]
+fn finalize_paragraph_keeps_a_spaced_rotated_list_item() {
+    let heading_map = vec![(9.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let item = SegmentData {
+        rotation_degrees: 90.0,
+        ..seg_at(
+            "\u{2022} Rotate the drawing before you print it",
+            346.0,
+            684.0,
+            9.0,
+            false,
+        )
+    };
+
+    let item = finalize_paragraph(&[&item], &heading_map, &gap_info).expect("paragraph");
+
+    assert!(item.is_list_item);
+}
+
 /// #712: a fragment whose text starts lowercase must not be promoted to a
 /// heading even when its font size matches a heading centroid exactly. This is
 /// the fabrication signature the OCR mid-line `font_change` break produces --
