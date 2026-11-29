@@ -390,9 +390,7 @@
     },
     {
       "markdown": "Outer <table><tr><td><table><tr><td>in</td></tr></table></td></tr></table> end",
-      "expected": [
-        "<table><tr><td><table><tr><td>in</td></tr></table></td></tr></table>"
-      ]
+      "expected": ["<table><tr><td><table><tr><td>in</td></tr></table></td></tr></table>"]
     },
     {
       "markdown": "```markdown\n| q | r |\n|---|---|\n| s | t |\n```",
@@ -404,9 +402,7 @@
   "page_tables": [
     {
       "name": "unmatched_ground_truth_scores_zero",
-      "pred": [
-        "<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"
-      ],
+      "pred": ["<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"],
       "gt": [
         "<table><tr><td>City</td><td>Population</td><td>Area</td></tr><tr><td>Oslo</td><td>700</td><td>454</td></tr></table>",
         "<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"
@@ -421,9 +417,7 @@
         "<table><tr><td>x</td></tr></table>",
         "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"
       ],
-      "gt": [
-        "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"
-      ],
+      "gt": ["<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"],
       "teds": 1.0,
       "teds_structure": 1.0,
       "table_count": 1
@@ -431,9 +425,7 @@
     {
       "name": "no_prediction",
       "pred": [],
-      "gt": [
-        "<table><tr><td>a</td><td>b</td></tr></table>"
-      ],
+      "gt": ["<table><tr><td>a</td><td>b</td></tr></table>"],
       "teds": 0.0,
       "teds_structure": 0.0,
       "table_count": 1
