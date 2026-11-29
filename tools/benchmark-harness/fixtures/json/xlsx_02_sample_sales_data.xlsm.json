@@ -1,19 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/docling/json/xlsx_02_sample_sales_data.xlsm.json",
-	"file_type": "json",
-	"file_size": 71193,
-	"expected_frameworks": [
-		"xberg",
-		"markitdown",
-		"tika"
-	],
-	"metadata": {
-		"description": "Document from docling test suite",
-		"source": "docling",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/json/xlsx_02_sample_sales_data.xlsm.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/docling/json/xlsx_02_sample_sales_data.xlsm.json",
+  "file_type": "json",
+  "file_size": 71193,
+  "expected_frameworks": ["xberg", "markitdown", "tika"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from docling test suite",
+    "source": "docling",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/json/xlsx_02_sample_sales_data.xlsm.txt",
+    "source": "vision"
+  }
 }

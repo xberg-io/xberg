@@ -1,15 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/unstructured/eml/email-equals-attachment-filename.eml",
-	"file_type": "eml",
-	"file_size": 3297,
-	"expected_frameworks": ["xberg", "tika", "unstructured"],
-	"metadata": {
-		"description": "Document from unstructured test suite",
-		"source": "unstructured",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/eml/email-equals-attachment-filename.txt",
-		"source": "python_email"
-	}
+  "document": "../../../../test_documents/vendored/unstructured/eml/email-equals-attachment-filename.eml",
+  "file_type": "eml",
+  "file_size": 3297,
+  "expected_frameworks": ["xberg", "tika", "unstructured"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from unstructured test suite",
+    "source": "unstructured",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/eml/email-equals-attachment-filename.txt",
+    "source": "python_email"
+  }
 }

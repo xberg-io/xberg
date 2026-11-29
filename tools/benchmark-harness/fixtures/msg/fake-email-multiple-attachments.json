@@ -1,15 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/unstructured/msg/fake-email-multiple-attachments.msg",
-	"file_type": "msg",
-	"file_size": 4319232,
-	"expected_frameworks": ["xberg", "markitdown", "tika", "unstructured"],
-	"metadata": {
-		"description": "Document from unstructured test suite",
-		"source": "unstructured",
-		"size_category": "medium"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/msg/fake-email-multiple-attachments.txt",
-		"source": "olefile"
-	}
+  "document": "../../../../test_documents/vendored/unstructured/msg/fake-email-multiple-attachments.msg",
+  "file_type": "msg",
+  "file_size": 4319232,
+  "expected_frameworks": ["xberg", "markitdown", "tika", "unstructured"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from unstructured test suite",
+    "source": "unstructured",
+    "size_category": "medium"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/msg/fake-email-multiple-attachments.txt",
+    "source": "olefile"
+  }
 }

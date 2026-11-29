@@ -511,6 +511,17 @@ Markdown-only single-file tools; Tika and Unstructured are plaintext-only single
 MinerU's canonical output is Markdown, so only its
 single-file entries are included as optional cells in the native, OCR, and image cohorts.
 
+A fixture a framework cannot process is unsupported, not a zero. Each adapter routes a fixture only
+when its declared format table (`get_supported_formats` in `src/adapters/external.rs`) lists the
+extension and its OCR-language policy accepts `metadata.ocr_language`; anything else is filtered
+before execution, absent from the framework's eligible count in `provenance.json`, listed under the
+aggregate's `format_support.unsupported`, and left out of the shared-corpus quality ranking. A
+routed fixture that fails or returns nothing is an accountable framework failure, and a format
+bucket with no successes ranks at 0. The declared table therefore lists only formats a framework
+turns into text: MarkItDown declares no image
+formats because its image converter returns EXIF metadata and LLM captions, never OCR text.
+`expected_frameworks` in a fixture descriptor is documentation; routing never reads it.
+
 Local profile runs also write `benchmark-profile.json`. Its `run_identity_sha256` binds the
 selected binary, profile configuration, and recursive Git worktree state at execution time,
 including executable modes, untracked files, and submodules. Untracked-file selection follows
@@ -604,13 +615,41 @@ benchmark-harness pipeline-benchmark \
 | ----------------- | -------------------------------------------------------------------------------------------- | ------------------- |
 | `--paths`         | Comma-separated pipeline names                                                               | all 6 default paths |
 | `--doc`           | Filter by document name substrings                                                           | none                |
-| `--group`         | Named benchmark group (`tables`, `structure`, `multicolumn`, `text-quality`, `ocr-fallback`) | none                |
+| `--group`         | Named benchmark group (see below)                                                            | none                |
 | `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`                                                            | `sf1`               |
 | `--bottom-n`      | Show only the N worst-performing documents                                                   | none                |
 | `--triage-blocks` | Print per-block-type F1 breakdown                                                            | `false`             |
 | `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`                                                  | `false`             |
 | `--json-output`   | Write JSON results to file                                                                   | none                |
 | `--profile-dir`   | Generate per-pipeline flamegraph SVGs                                                        | none                |
+
+Groups (`src/groups.rs`): `hotspot` and `pdf-regressions` are exact PDF lists, `smoke` and
+`promotion` are the fast PDF gates (both exclude `metadata.role=eval`), and `tables`, `structure`
+and `lists` select PDFs by `metadata.cohorts` tag. `holdout` selects `metadata.role=eval` fixtures
+of every format and resolves to fixture paths such as `docx/report.json`, since stems repeat across
+formats. The thematic groups stay PDF-only because only the generated PDF fixtures carry
+`metadata.cohorts` tags.
+
+#### Holdout fixtures
+
+A hand-written fixture (one without `metadata.size_tier`) is `metadata.role: "eval"` exactly when
+it is eligible and its holdout key hashes into the held-out fifth:
+
+- Eligible: a `ground_truth.text_file` whose `ground_truth.source` is set and is not `pandoc`
+  (pandoc output is not independent of the formats it converts), not `metadata.opt_in`, and its
+  stem is not named by a group's exact `docs` list (`hotspot`, `pdf-regressions`, the frozen
+  `promotion` set), which are tuned against.
+- Holdout key: `family:<metadata.family>` when the fixture has a family, so every rendering of one
+  content shares a role; otherwise the fixture path relative to `fixtures/` without `.json`, with
+  `/` separators (e.g. `docx/report`).
+- Held out: the first 8 bytes of SHA-256(`holdout-v1:` + key), read big-endian, are below
+  `u64::MAX / 5`.
+
+Every other hand-written fixture carries no role. `groups::tests::hand_written_fixtures_follow_the_hashed_holdout_rule`
+fails on any fixture that breaks the rule, so a new fixture with independent ground truth must take
+the role the rule gives it. The generated PDF fixtures (`metadata.size_tier` set) take their role from
+`scripts/build_corpus.py` instead. Role does not change cohort membership: a held-out fixture named
+by a cohort manifest still runs in that cohort; `smoke` and `promotion` exclude it.
 
 ### `validate-gt` -- Ground truth validation
 

@@ -1,21 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/docling/md/xlsx_06_edge_cases_.xlsx.md",
-	"file_type": "md",
-	"file_size": 2861,
-	"expected_frameworks": [
-		"xberg",
-		"docling",
-		"pandoc",
-		"tika",
-		"unstructured"
-	],
-	"metadata": {
-		"description": "Document from docling test suite",
-		"source": "docling",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/md/xlsx_06_edge_cases_.xlsx.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/docling/md/xlsx_06_edge_cases_.xlsx.md",
+  "file_type": "md",
+  "file_size": 2861,
+  "expected_frameworks": ["xberg", "docling", "pandoc", "tika", "unstructured"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from docling test suite",
+    "source": "docling",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/md/xlsx_06_edge_cases_.xlsx.txt",
+    "source": "vision"
+  }
 }
