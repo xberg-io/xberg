@@ -231,6 +231,9 @@ struct SideBySideTerms {
     /// operand before it.
     group_counted: bool,
     previous_operand: bool,
+    /// Whether the open or last bracketed group opened a term and applies to no operand before
+    /// it, so it can be a whole operand (`( b )`, not `f( x )`, `f ( x )` or `(x)+f(x)`).
+    group_whole: bool,
     /// Whether the open or last bracketed group holds only numbers and arithmetic, as an equation
     /// label or a numeric value does.
     group_numeric: bool,
@@ -252,8 +255,7 @@ impl SideBySideTerms {
         let before = self.depth;
         let (joins, joins_group) = self.track_brackets(term);
         // ~keep Only a group that is the whole operand; a call such as `sin(x)` is not one.
-        let closes_group =
-            self.depth == 0 && term.ends_with([')', ']', '}']) && (before > 0 || term.starts_with(['(', '[', '{']));
+        let closes_group = self.depth == 0 && term.ends_with([')', ']', '}']) && self.group_whole;
         self.factor_group = closes_group && !self.group_numeric;
         if !term.is_empty() && term.chars().all(is_bracket) {
             if before == 0 && self.depth > 0 {
@@ -312,7 +314,7 @@ impl SideBySideTerms {
         let mut open_here = 0usize;
         let mut opened_after_operator: Option<usize> = None;
         let mut closed_elsewhere = false;
-        for ch in text.chars() {
+        for (index, ch) in text.chars().enumerate() {
             if self.depth == 0 {
                 joins_group |= is_binary_operator(ch) && closed_elsewhere;
                 if matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator) {
@@ -325,6 +327,7 @@ impl SideBySideTerms {
                 '(' | '[' | '{' => {
                     if self.depth == 0 {
                         self.group_numeric = true;
+                        self.group_whole = index == 0 && !self.previous_operand;
                     }
                     self.depth += 1;
                     open_here += 1;
@@ -741,6 +744,9 @@ mod tests {
             "y = f(x) z = g(x)",
             "x = 2(a+b) y = 3",
             "y = f(x)+1 z = 2",
+            "y = (x)+f(x) z = 2",
+            "y = f( x ) z = 2",
+            "y = f ( x ) z = 2",
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
             "a = ( \u{2211} x\u{2208} S x ) y=2",
