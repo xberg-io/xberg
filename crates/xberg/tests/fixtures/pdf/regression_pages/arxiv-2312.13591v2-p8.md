@@ -58,7 +58,7 @@ $\Sigma_{c}K^{&#42;}&#91;3345.5&#93;\frac{3344.8_{-2.5}^{+0.6}}{-}^{V^{\dagger}}
 
 1
 
-$$3409.5_{-1}^{+0.6}{}&#95;{.}{}&#95;{.}{}&#95;{3}{}&#95;{2}\frac{\dagger}{V}&#95;{\dagger}$$
+$$3409.5_{-1.2}^{+0.6}\frac{\dagger}{V}&#95;{\dagger}$$
 
 $$
 D^{(*)}N,\Lambda_{c}K
@@ -70,22 +70,20 @@ $$
 
 1
 
-3409.2<sup>+0</sup>
+$$3409.2_{-1.0}^{+0.3}{}&#95;{V}$$
 
 $$
-D_{s_{)}}^{{}^{s}*}N,\Lambda_{c}K^{*}
+D_{s}^{{}^{s}*}N,\Lambda_{c}K^{*}
 $$
 
-−1.0
-
-2 V
+2
 
 **Ä**<sup>2</sup> **ä** ${}&#95;{5}-$
 
 1
 
 $$
-D_{s}^{(*}N,\Lambda_{c}K^{(*)}
+D_{s}^{(*)}N,\Lambda_{c}K^{(*)}
 $$
 
 2
@@ -120,23 +118,9 @@ $\Sigma_{c}^{&#42;}K^{&#42;}&#91;3410.1&#93;\frac{3409.0_{-3.6}^{+0.7}}{-}^{V^{\
 
 0
 
-$$3359.7_{-6}^{+1.3}{}&#95;{.}{}&#95;{.}{}&#95;{7}{}&#95;{6}{}&#95;{V}{}&#95;{\dagger}D_{s}^{(&#42;)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K\pi$$
+$$3359.7_{-6.6}^{+1.3}{}&#95;{V}{}&#95;{\dagger}D_{s}^{(&#42;)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K\pi$$
 
-**Ä**<sup>2</sup> **ä** ${}&#95;{3}-$
-
-∗
-
-0 3356.0<sup>+3</sup> D<sub>s</sub>Λ, Λ<sub>c</sub>ϕ, Ξ<sub>c</sub>Kπ ∗ −7.6
-
-V
-
-**Ä**<sup>2</sup> **ä**
-
-Ξ<sub>c</sub>K [3361.1]
-
-${}&#95;{1}-$
-
-1 − − **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 1 − − 2
+**Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 0 ${}&#95;{\Xi_{c}K^{&#42;}&#91;3361.1&#93;}3356.0_{-7.6}^{+3.7}{}&#95;{V}D_{s}^{&#42;}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi$ **Ä**<sup>2</sup> **ä** ${}&#95;{1}-$ 1 − − **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 1 − − 2
 
 ## **Ä ä** <sub>{}_{1}-</sub>
 
@@ -242,11 +226,11 @@ $D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi\pi$ − − − − ¯
 
 $$&#91;3536.5,3536.8&#93;&#95;{B}^{\dagger}$$
 
-$D^{(&#42;)}{}&#95;{)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\omega$¯$\Xi_{c}^{&#42;}K^{&#42;}$ ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\omega$¯$\Xi_{c}^{&#42;}K^{&#42;}$ ¯
 
 $$&#91;3514.2,3537.1&#93;&#95;{V}$$
 
-$D^{(&#42;}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi$ ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi$ ¯
 
 $$&#91;\sim3473.8&#93;&#95;{V}^{\sharp}$$
 
@@ -256,7 +240,7 @@ models [110, 118, 124], QCD sum rule [125], and chiral quark model [126], have b
 
 1
 
-which are present in the isospin-<sub>2</sub> channels. Among them, the ¯<sup>(</sup>∗) three states in ΣD can be considered near-threshold bound ¯ (or virtual) states, while the molecules in $\Sigma^{&#42;}D^{(&#42;)}$ correspond to shallow bound states. Similarly, we derived seven hadronic ¯ molecules in the isoscalar $\Xi^{(&#42;}D^{(&#42;}$ systems, with most of them being virtual states. In the${}^{)}\Sigma^{(&#42;^{)}}{}^{)}D^{(&#42;)}$ and $\Xi_{1}^{(&#42;)}D_{-}^{(&#42;)}$ sys-
+which are present in the isospin-<sub>2</sub> channels. Among them, the ¯<sup>(</sup>∗) three states in ΣD can be considered near-threshold bound ¯ (or virtual) states, while the molecules in $\Sigma^{&#42;}D^{(&#42;)}$ correspond to shallow bound states. Similarly, we derived seven hadronic ¯ molecules in the isoscalar $\Xi^{(&#42;)}D^{(&#42;)}$ systems, with most of them being virtual states. In the $\Sigma^{(&#42;)}D^{(&#42;)}$ and $\Xi_{1}^{(&#42;)}D_{-}^{(&#42;)}$ sys-
 
 3
 
