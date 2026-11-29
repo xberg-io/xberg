@@ -849,7 +849,8 @@ impl RetryModels {
 /// The list the Han retry reads with: the Han model alone. Tesseract picks each word's language
 /// from a `+`-joined list by its worst word's certainty, so with the configured `eng` in the list
 /// a Han line keeps its Latin noise whenever that read is marginally more certain. Lines the
-/// retry does not read mostly in Han keep the first read, so no Latin text is lost. ~keep
+/// retry does not read mostly in Han keep the first read, and a Latin token in a retried line
+/// stays unless the retry reads its box as Han letters only. ~keep
 fn han_retry_languages() -> Vec<String> {
     vec![HAN_MODEL.to_string()]
 }

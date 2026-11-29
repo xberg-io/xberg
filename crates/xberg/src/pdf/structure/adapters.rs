@@ -148,9 +148,9 @@ const MAX_CAPTION_LINE_DRIFT: f32 = 0.5;
 
 /// The box of a lone OCR line that opens a figure or table caption (`Figure 4: ...`).
 ///
-/// A sparse Tesseract read (PSM 11) gives every line its own block, so nothing else joins a
-/// caption's wrapped lines into one paragraph. A block that already holds several lines keeps its
-/// own grouping. ~keep
+/// A read that gives each line its own block (a sparse Tesseract read, PSM 11, does so for every
+/// line) has nothing else to join a caption's wrapped lines into one paragraph, so this applies to
+/// any lone-line block. A block that already holds several lines keeps its own grouping. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn opens_ocr_caption(paragraph: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     (!paragraph.text.contains('\n')
