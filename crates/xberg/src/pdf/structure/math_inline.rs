@@ -336,7 +336,9 @@ impl SideBySideTerms {
                         joins = true;
                     }
                 }
-                _ if self.depth > 0 => self.group_numeric &= ch.is_ascii_digit() || ch == '.' || is_binary_operator(ch),
+                _ if self.depth > 0 => {
+                    self.group_numeric &= ch.is_ascii_digit() || matches!(ch, '.' | '^') || is_binary_operator(ch)
+                }
                 _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
@@ -716,6 +718,7 @@ mod tests {
             "x \u{2208} S y_1=2",
             "x = ( 1 + 2 ) y=3",
             "x = ( 1 + 2 ) y = 3",
+            "x = ( 2^3 ) y = 4",
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
             "a = ( \u{2211} x\u{2208} S x ) y=2",
