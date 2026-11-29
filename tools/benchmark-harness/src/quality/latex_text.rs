@@ -7,13 +7,15 @@
 //! One piece is not a port: upstream converts inline LaTeX to text with pylatexenc's
 //! `LatexNodes2Text`. [`latex_to_text`] reproduces what survives `clean_string`, which keeps only
 //! word characters: a macro with a letter or name equivalent (Greek letters, `\ell`, `\sin`, ...)
-//! becomes it, any other macro disappears while its braced arguments stay, and braces go. Both
+//! becomes it, an accent macro (`\hat`, `\'`, ...) composes its mark onto each argument character
+//! as pylatexenc does, any other macro disappears while its braced arguments stay, and braces go. Both
 //! sides of every comparison pass through the same function, so a symbol pylatexenc renders as a
 //! non-word character cannot change a match.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
 
 static INLINE_MATH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$(.*?)\$|\\\((.*?)\\\)").expect("invalid inline math regex"));
@@ -164,6 +166,37 @@ const WORD_MACROS: [(&str, &str); 75] = [
     ("sin", "sin"),
     ("sinh", "sinh"),
     ("tan", "tan"),
+];
+
+/// pylatexenc 2.10's `unicode_accents_list`: accent macros and the combining mark each puts on
+/// every character of its argument.
+const ACCENT_MACROS: [(&str, char); 26] = [
+    ("'", '\u{301}'),
+    ("`", '\u{300}'),
+    ("\"", '\u{308}'),
+    ("c", '\u{327}'),
+    ("^", '\u{302}'),
+    ("~", '\u{303}'),
+    ("H", '\u{30b}'),
+    ("k", '\u{328}'),
+    ("=", '\u{304}'),
+    ("b", '\u{331}'),
+    (".", '\u{307}'),
+    ("d", '\u{323}'),
+    ("r", '\u{30a}'),
+    ("u", '\u{306}'),
+    ("v", '\u{30c}'),
+    ("vec", '\u{20d7}'),
+    ("dot", '\u{307}'),
+    ("hat", '\u{302}'),
+    ("check", '\u{30c}'),
+    ("breve", '\u{306}'),
+    ("acute", '\u{301}'),
+    ("grave", '\u{300}'),
+    ("tilde", '\u{303}'),
+    ("bar", '\u{305}'),
+    ("ddot", '\u{308}'),
+    ("not", '\u{338}'),
 ];
 
 /// `replace_textcircle`: `\textcircled{x}` and circled digits/letters become their inner character.
@@ -319,7 +352,19 @@ pub fn latex_to_text(latex: &str) -> String {
                 while name_end < chars.len() && chars[name_end].is_ascii_alphabetic() {
                     name_end += 1;
                 }
-                if name_end == name_start {
+                let name_end = if name_end == name_start {
+                    (name_start + 1).min(chars.len())
+                } else {
+                    name_end
+                };
+                let name: String = chars[name_start..name_end].iter().collect();
+                if let Some((_, combining)) = ACCENT_MACROS.iter().find(|(macro_name, _)| *macro_name == name) {
+                    let (argument, next) = accent_argument(&chars, name_end);
+                    out.push_str(&accented(&argument, *combining));
+                    index = next;
+                    continue;
+                }
+                if !chars.get(name_start).is_some_and(char::is_ascii_alphabetic) {
                     match chars.get(name_start) {
                         Some('\\') => out.push('\n'),
                         Some(',' | ';' | ':' | '!' | ' ') => out.push(' '),
@@ -329,7 +374,6 @@ pub fn latex_to_text(latex: &str) -> String {
                     index = name_start + 1;
                     continue;
                 }
-                let name: String = chars[name_start..name_end].iter().collect();
                 if let Some((_, text)) = WORD_MACROS.iter().find(|(macro_name, _)| *macro_name == name) {
                     out.push_str(text);
                 }
@@ -352,6 +396,59 @@ pub fn latex_to_text(latex: &str) -> String {
         }
     }
     out
+}
+
+/// The text of the argument an accent macro takes at `start`, and where it ends: after optional
+/// whitespace, a braced group, one macro token or one character (pylatexenc's
+/// `get_latex_expression`).
+fn accent_argument(chars: &[char], start: usize) -> (String, usize) {
+    let mut index = start;
+    while index < chars.len() && chars[index].is_whitespace() {
+        index += 1;
+    }
+    match chars.get(index) {
+        None | Some('}') => (String::new(), index),
+        Some('{') => match balanced_group_end(chars, index) {
+            Some(end) => (
+                latex_to_text(&chars[index + 1..end - 1].iter().collect::<String>()),
+                end,
+            ),
+            None => (
+                latex_to_text(&chars[index + 1..].iter().collect::<String>()),
+                chars.len(),
+            ),
+        },
+        Some('\\') => {
+            let mut end = index + 1;
+            while end < chars.len() && chars[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            let end = if end == index + 1 {
+                (end + 1).min(chars.len())
+            } else {
+                end
+            };
+            (latex_to_text(&chars[index..end].iter().collect::<String>()), end)
+        }
+        Some(character) => (latex_to_text(&character.to_string()), index + 1),
+    }
+}
+
+/// pylatexenc's `make_accented_char`: the combining mark follows every character of the stripped
+/// argument (dotless i and j regain their dot first), each pair NFC-composed.
+fn accented(argument: &str, combining: char) -> String {
+    argument
+        .trim()
+        .chars()
+        .flat_map(|character| {
+            let base = match character {
+                'ı' => 'i',
+                'ȷ' => 'j',
+                other => other,
+            };
+            [base, combining].into_iter().nfc()
+        })
+        .collect()
 }
 
 /// `safe_latex_to_text(latex, fallback=latex, latex_type='formula')`.

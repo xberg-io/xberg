@@ -66,3 +66,23 @@ fn strips_balanced_commands_and_tags() {
     assert_eq!(strip_formula_tags("x \\tag*{2} \\notag"), "x  ");
     assert_eq!(strip_formula_delimiters("$$ $x$ $$"), "x");
 }
+
+#[test]
+fn accent_macros_compose_onto_each_argument_character() {
+    assert_eq!(latex_to_text("\\hat{xy}"), "x\u{302}ŷ");
+    assert_eq!(latex_to_text("\\hat \\alpha"), "α\u{302}");
+    assert_eq!(latex_to_text("\\hat{} x"), " x");
+    assert_eq!(normalized_text("$ \\frac{1}{2} \\sqrt{x} \\hat{y} \\ell $"), "12xŷℓ");
+    assert_eq!(
+        normalized_text(
+            "$\\hat{y}\\bar{a}\\tilde{n}\\dot{x}\\ddot{u}\\vec{v}\\acute{e}\\grave{a}\\breve{g}\\check{c}$"
+        ),
+        "ŷañẋüvéàğč"
+    );
+    assert_eq!(normalized_text("$\\hat{\\alpha}\\hat{xy}\\hat y\\hat{q}$"), "αxŷŷq");
+    assert_eq!(
+        normalized_text("$\\'e \\\"o \\c{c} \\v{s} \\hat{\\i} \\~n \\u{g}$"),
+        "éöçšîñğ"
+    );
+    assert_eq!(normalized_text("$\\vec{F}=m\\vec{a}$"), "Fma");
+}
