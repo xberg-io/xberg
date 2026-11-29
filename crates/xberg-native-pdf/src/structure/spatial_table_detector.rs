@@ -3888,32 +3888,39 @@ fn frame_near_rule_end(rule: &Edge, v_edges: &[Edge], left_side: bool) -> Option
 /// some of whose rules end far short of a frame line draws non-touching corners on purpose and
 /// keeps its line-cluster reading (the `pdf_mixed_ruled_tiers` header fixtures). ~keep
 fn run_inset_rules_on_to_crossed_frame(h_edges: &mut [Edge], v_edges: &[Edge]) {
-    let mut frames: Vec<(usize, usize)> = h_edges
+    let crosses = |rule: &Edge, v: &Edge| {
+        v.coord >= rule.start - SNAP_TOL
+            && v.coord <= rule.end + SNAP_TOL
+            && rule.coord >= v.start - SNAP_TOL
+            && rule.coord <= v.end + SNAP_TOL
+    };
+    // Each frame pair with the inset rules that reach it.
+    let mut frames: Vec<((usize, usize), usize)> = h_edges
         .iter()
-        .filter_map(|rule| {
+        .enumerate()
+        .filter_map(|(index, rule)| {
             let (left, left_inset) = frame_near_rule_end(rule, v_edges, true)?;
             let (right, right_inset) = frame_near_rule_end(rule, v_edges, false)?;
-            (left_inset > SNAP_TOL || right_inset > SNAP_TOL).then_some((left, right))
+            (left_inset > SNAP_TOL || right_inset > SNAP_TOL).then_some(((left, right), index))
         })
         .collect();
-    frames.sort_unstable();
-    frames.dedup();
+    frames.sort_unstable_by_key(|&(pair, _)| pair);
     let mut extensions: Vec<(usize, f32, f32)> = Vec::new();
-    for (left, right) in frames {
+    for inset in frames.chunk_by(|a, b| a.0 == b.0) {
+        let (left, right) = inset[0].0;
         let (left_frame, right_frame) = (&v_edges[left], &v_edges[right]);
+        // The table's column rules are the segments its inset rules cross, so a segment elsewhere
+        // on the page at a column's x is no evidence that a rule of this table crosses the frame.
         let columns: Vec<Edge> = v_edges
             .iter()
-            .filter(|v| v.coord > left_frame.coord + SNAP_TOL && v.coord < right_frame.coord - SNAP_TOL)
+            .filter(|v| {
+                v.coord > left_frame.coord + SNAP_TOL
+                    && v.coord < right_frame.coord - SNAP_TOL
+                    && inset.iter().any(|&(_, index)| crosses(&h_edges[index], v))
+            })
             .copied()
             .collect();
-        let crosses_column = |rule: &Edge| {
-            columns.iter().any(|v| {
-                v.coord >= rule.start - SNAP_TOL
-                    && v.coord <= rule.end + SNAP_TOL
-                    && rule.coord >= v.start - SNAP_TOL
-                    && rule.coord <= v.end + SNAP_TOL
-            })
-        };
+        let crosses_column = |rule: &Edge| columns.iter().any(|v| crosses(rule, v));
         let (bottom, top) = (
             left_frame.start.max(right_frame.start),
             left_frame.end.min(right_frame.end),
@@ -6716,6 +6723,37 @@ mod tests {
         assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
         assert_eq!(groups[0].2, [300., 340., 380., 400.]);
         assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// A page border 10pt outside a table whose rules stop short of it is crossed by a border rule
+    /// that crosses only a segment elsewhere on the page at a column's x, never by the table's own
+    /// rules, so the rules are not run on to the border and the grid keeps the rule ends.
+    #[test]
+    fn a_page_border_crossed_only_beside_a_column_x_is_not_a_crossed_frame() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 300.]
+            .iter()
+            .map(|&y| PathContent::line(45., y, 567., y))
+            .collect();
+        lines.extend(
+            [389., 464., 500., 535.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        lines.extend([
+            PathContent::line(35., 20., 35., 780.),
+            PathContent::line(577., 20., 577., 780.),
+            PathContent::line(35., 780., 577., 780.),
+            PathContent::line(389., 700., 389., 780.),
+        ]);
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.first().copied(), Some(45.));
+        assert_eq!(groups[0].1.last().copied(), Some(567.));
     }
 
     /// The `pdf_mixed_ruled_tiers` header fixtures: the lower body rules end 75pt short of the
