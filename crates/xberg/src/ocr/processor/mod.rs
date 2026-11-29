@@ -10,7 +10,7 @@ mod config;
 mod dictionary;
 mod execution;
 mod model_context;
-#[cfg(all(test, feature = "pdf", unix))]
+#[cfg(all(test, feature = "pdf", any(unix, windows)))]
 pub(crate) use model_context::model_context_for_tests;
 pub(crate) mod script_retry;
 #[cfg(test)]

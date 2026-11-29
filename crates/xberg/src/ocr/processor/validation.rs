@@ -400,7 +400,10 @@ fn windows_identity(file: &std::fs::File) -> Option<WindowsIdentity> {
                 u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?,
             ) != 0
     };
-    read.then_some(WindowsIdentity {
+    // ~keep All zeros means the file system has no 128-bit IDs and all ones that none could be
+    // established; Microsoft documents both as no usable ID, so the stamp carries no identity.
+    let usable = ![[0; 16], [0xFF; 16]].contains(&id.FileId.Identifier);
+    (read && usable).then_some(WindowsIdentity {
         volume: id.VolumeSerialNumber,
         file_id: id.FileId.Identifier,
         changed: basic.ChangeTime,
