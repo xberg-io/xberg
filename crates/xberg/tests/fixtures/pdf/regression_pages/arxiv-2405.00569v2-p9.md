@@ -48,17 +48,11 @@ $$
 
 - Tenth-order penta-diagonal TDCCS
 
-$\frac{\partial E}{\partial a}=0,\frac{\partial E}{\partial b}=0,\frac{\partial E}{\partial c}=0,$
+$\frac{\partial E}{\partial a}=0,\frac{\partial E}{\partial b}=0,\frac{\partial E}{\partial c}=0,$ 1 + 2α + 2β = a + b + c, 
 
-$$
-1+2\alpha+2\beta=a+b+c,
-$$
+a 13b 29c
 
-$$
-\alpha+2^{2}\beta=\frac{a}{16}+\frac{13b}{80}+\frac{29c}{80}.
-$$
-
-Note that we denote TDCCS with the least squares-based coefficients as TDCCS-LS.
+α + 2<sup>2</sup>β = + + . 16 80 80 Note that we denote TDCCS with the least squares-based coefficients as TDCCS-LS.
 
 4. Fourier analysis of the errors
 

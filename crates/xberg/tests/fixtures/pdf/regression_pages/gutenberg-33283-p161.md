@@ -9,18 +9,18 @@ $$
 1
 
 $$
-\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log^{2}}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
+\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
 $$
 
-x
+2 x
 
 ϵ
 
-√
+p
 
 1 1 3
 
-- (11) y = log<sub>ϵ</sub>x = (log<sub>ϵ</sub>x)<sup>3</sup>. Let z = log<sub>ϵ</sub>x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = √ .
+- (11) y = log<sub>ϵ</sub>x = (log<sub>ϵ</sub>x)<sup>3</sup>. Let z = log<sub>ϵ</sub>x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = p .
 
 3 2
 

@@ -17,11 +17,11 @@ $$
 $$
 
 $$
-3x^{2}=48.
+3x_{2}^{2}=48.
 $$
 
 $$
-x^{2}=16.
+x=16.
 $$
 
 $$
@@ -34,7 +34,7 @@ The sign ± before the 4, read plus or minus, shows that the root is either + or
 
 required. 4 means the third root of 4 is required; the small figure placed over the radical sign is called the **index** of the root, and shows the root required.
 
-2. Solve the equation 3$x^{2}-15=0.$
+2. Solve the equation 3$x^{2}-15=0.$ $$3x_{2}^{2}=15,$$
 
 | We have | 3x2 = 15, |
 | --- | --- |

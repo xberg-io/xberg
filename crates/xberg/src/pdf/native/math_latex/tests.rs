@@ -1,4 +1,4 @@
-use super::glyphs::{MathFont, math_font, spell_glyph};
+use super::glyphs::{MathFont, is_extension_font, math_font, spell_glyph};
 use super::{Delimiters, is_equation_number, rewrite_math_spans_with, tex_is_reliable};
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
@@ -369,6 +369,585 @@ fn should_restore_each_row_its_own_script_baseline() {
         super::rewrite_with_baselines(&spans, Delimiters::Dollars, &super::RawBaselines::new(&recorded))
             .expect("both rows are rewritten");
     assert_eq!(texts(&rewritten), ["$$a=r^{2}$$", "$$a=r^{2}$$"]);
+}
+
+/// Two worked lines of Gutenberg 36670 p. 24, their geometry as drawn (page height 504): each
+/// row's exponent hugs its own base, and sits 13.2pt under the row above, inside a lower
+/// limit's reach. Linked as one, the first row read `10c_{2}^{2}` and the second lost both.
+#[test]
+fn should_keep_each_worked_line_its_own_exponents() {
+    let row = |left: &str, letter: &str, number: &str, total: &str, baseline: f32| {
+        let raised = baseline + 4.5;
+        let left_x = if left == "10" { 90.04 } else { 95.54 };
+        let left_width = 100.72 - left_x;
+        let right_x = if left == "10" { 183.59 } else { 189.04 };
+        [
+            span(left, "FQBHCU+CMR12", 10.91, left_x, left_width, baseline),
+            span(letter, "PDPVDU+CMMI12", 10.91, 100.72, 4.95, baseline),
+            span("2", "GFCZPI+CMR8", 7.97, 105.67, 4.23, raised),
+            span("stands for", "FQBHCU+CMR12", 10.91, 114.04, 47.12, baseline),
+            span(left, "FQBHCU+CMR12", 10.91, right_x, 194.5 - right_x, baseline),
+            span("×", "LKAHCF+CMSY10", 10.91, 196.92, 8.49, baseline),
+            span(number, "FQBHCU+CMR12", 10.91, 207.83, 5.45, baseline),
+            span("2", "GFCZPI+CMR8", 7.97, 213.29, 4.23, raised),
+            span("=", "FQBHCU+CMR12", 10.91, 221.05, 8.49, baseline),
+            span(total, "FQBHCU+CMR12", 10.91, 238.02, 13.94, baseline),
+        ]
+    };
+    let spans: Vec<TextSpan> = row("10", "c", "3", "90;", 227.26)
+        .into_iter()
+        .chain(row("5", "b", "4", "80.", 209.57))
+        .collect();
+    let rewritten = rewrite_math_spans(&spans).expect("both rows are rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        [
+            "$10c^{2}$",
+            "stands for",
+            "$$10\\times3^{2}=90;$$",
+            "$5b^{2}$",
+            "stands for",
+            "$$5\\times4^{2}=80.$$",
+        ]
+    );
+}
+
+/// The page itself, read with its recorded script baselines: only the worked lines raise a 3
+/// or a 4.
+#[test]
+fn should_keep_worked_line_exponents_on_the_gutenberg_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-36670-p24.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    assert!(!texts.iter().any(|text| text.contains("_{2}^{2}")), "{texts:?}");
+    for exponent in ["3^{2}", "4^{2}"] {
+        assert!(
+            texts.iter().any(|text| text.contains(exponent)),
+            "{exponent}: {texts:?}"
+        );
+    }
+}
+
+/// `(10) y = 1/log_ϵ x` of Gutenberg 33283 p. 161 as drawn (page height 576): the numerator
+/// sits 1.36 em over the denominator, past a stacked part's reach, and joins the formula only
+/// as the subscript ϵ's upper neighbour. The `=` on the axis between the two rows makes them a
+/// fraction's parts, which a script bound to its own row may still reach.
+#[test]
+fn should_stack_a_numerator_reached_through_the_denominator_subscript() {
+    let spans = vec![
+        span("(10)", "CMR12", 11.96, 33.56, 20.82, 505.95),
+        span("y", "CMMI12", 11.96, 57.6, 6.37, 505.95),
+        span("=", "CMR12", 11.96, 67.73, 9.11, 505.95),
+        span("1", "CMR12", 11.96, 92.27, 5.86, 514.03),
+        span("log", "CMR12", 11.96, 81.35, 14.97, 497.74),
+        span("ϵ", "CMMI8", 7.97, 96.47, 3.43, 494.92),
+        span("x", "CMMI12", 11.96, 102.38, 6.65, 497.74),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the definition is rewritten");
+    let texts = texts(&rewritten);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("=\\frac{1}{\\log_{\\epsilon}x}"), "{texts:?}");
+}
+
+/// Fractions of the regression pages whose parts link only through a script of one part:
+/// a denominator's exponent reaching its numerator (Gutenberg 33283 p. 135, arXiv 2405.00569
+/// p. 11) or a numerator reaching the denominator's subscript (p. 161).
+#[test]
+fn should_keep_fractions_linked_through_their_scripts_on_the_regression_pages() {
+    for (page, fraction) in [
+        ("gutenberg-33283-p135", "\\frac{A}{(x+1)^{2}}"),
+        (
+            "arxiv-2405.00569v2-p11",
+            "\\frac{\\omega'''(\\omega)-\\omega^{3}}{\\omega^{3}}",
+        ),
+        ("gutenberg-33283-p161", "\\frac{1}{\\log_{\\epsilon}x}"),
+    ] {
+        let Some((_, rewritten)) = fixture_page(&format!("pdf/regression_pages/{page}.pdf"), 0) else {
+            return;
+        };
+        let rewritten = rewritten.expect("a TeX math page has formulas");
+        let texts = texts(&rewritten);
+        assert!(
+            texts.iter().any(|text| text.contains(fraction)),
+            "{page}: {fraction} in {texts:?}"
+        );
+    }
+}
+
+/// Gutenberg 38769 p. 458 sets `∫₀^∞ f(½(ax + b/x))` with the integral as an extension-font
+/// glyph its limits hug: the limits stay with the integrand, not in a formula of their own.
+#[test]
+fn should_keep_an_integral_with_its_limits_on_the_gutenberg_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-38769-p458.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    let integrand = texts
+        .iter()
+        .position(|text| text.contains("\\frac{b}{x}"))
+        .unwrap_or_else(|| panic!("no integrand in {texts:?}"));
+    assert!(texts[integrand].contains("\\infty"), "{texts:?}");
+    // Example 31's own integral and limits, read just before its integrand. The page's later
+    // integrals, whose integrands are not rebuilt as math, are left as they are.
+    assert!(
+        !texts[..integrand]
+            .iter()
+            .rev()
+            .take_while(|text| text.starts_with("$$"))
+            .any(|text| text.trim() == "$$Z_{\\infty}$$"),
+        "{texts:?}"
+    );
+}
+
+/// arXiv 2405.00569 p. 9's (3.9) opens with `∫^{rπ}`, the integral drawn as `Z`: its limit is
+/// written over it in the integrand's formula, `{}^{Z}{}^{r\pi}2a[...`, not as `Z_{r\pi}` alone.
+#[test]
+fn should_keep_an_integral_limit_with_its_integrand_on_the_arxiv_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/arxiv-2405.00569v2-p9.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    assert!(
+        texts.iter().any(|text| text.contains("{}^{r\\pi}2a[8\\sin")),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|text| text.trim() == "$$Z_{r\\pi}$$"), "{texts:?}");
+}
+
+/// arXiv 2403.01333 p. 5 defines `C_z := W_z [1 0; 0 1]^{-1} [0; 0], D_d := [0; 0]`: the
+/// matrix entries stack beside big brackets and stay in the one definition.
+#[test]
+fn should_keep_matrix_entries_in_their_definition_on_the_arxiv_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/arxiv-2403.01333v1-p5.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    let definition = texts
+        .iter()
+        .find(|text| text.contains("C_{z}:=W_{z}"))
+        .unwrap_or_else(|| panic!("no C_z definition in {texts:?}"));
+    assert!(
+        definition.contains("^{-1}") && definition.contains("D_{d}:="),
+        "{definition}"
+    );
+}
+
+/// Exercise 15 of Gutenberg 36670 p. 140 as drawn (page height 504): `15. (a² + 3a + 2)/(a² +
+/// 5a + 6) ×`, the numerator 1.36 em over the denominator, whose exponent stacks with the
+/// numerator's `a`. The numerator row is the widest and is read first; it took that exponent,
+/// wrote `a_{2}^{2}`, and left the denominator `a+5a+6`.
+#[test]
+fn should_leave_a_denominator_its_exponent_when_the_numerator_is_read_first() {
+    let row = |baseline: f32, first: &str, second: &str| {
+        vec![
+            span("a", "CMMI12", 11.96, 43.36, 6.15, baseline),
+            span("2", "CMR8", 7.97, 49.51, 4.23, baseline + 3.46),
+            span(first, "CMR12", 11.96, 56.90, 17.62, baseline),
+            span("a", "CMMI12", 11.96, 74.52, 6.14, baseline),
+            span(second, "CMR12", 11.96, 80.66, 20.29, baseline),
+        ]
+    };
+    let mut spans = row(222.53, "+ 3", "+ 2");
+    spans.extend([
+        span("15.", "CMBX12", 11.96, 17.18, 17.20, 214.44),
+        span("×", "CMSY10", 11.96, 104.78, 9.30, 214.44),
+    ]);
+    spans.extend(row(206.24, "+ 5", "+ 6"));
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    let texts = texts(&rewritten);
+    assert!(!texts.iter().any(|text| text.contains("_{2}^{2}")), "{texts:?}");
+    assert_eq!(texts, ["$$15.\\ \\frac{a^{2}+3a+2}{a^{2}+5a+6}\\times$$"]);
+}
+
+/// The page itself: no numerator takes a denominator's exponent.
+#[test]
+fn should_keep_denominator_exponents_on_the_gutenberg_exercise_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-36670-p140.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    assert!(!texts.iter().any(|text| text.contains("_{2}^{2}")), "{texts:?}");
+}
+
+/// Exercise 46.1 of Gutenberg 36670 p. 133 as drawn (page height 504): `1. (x+1)/2 + (x−3)/5 +
+/// (x+5)/10.`, the label, the plus signs and the full stop on the bar line. Read around the
+/// wider numerator row, those wrote `{}_{1.}x+1_{+}x-3_{+}x+5_{.}` and dropped the denominators.
+#[test]
+fn should_read_a_line_of_plus_signs_between_fractions_as_their_axis() {
+    let spans = vec![
+        span("x", "CMMI12", 11.96, 43.36, 6.65, 77.60),
+        span("+ 1", "CMR12", 11.96, 52.66, 17.63, 77.60),
+        span("x", "CMMI12", 11.96, 87.09, 6.65, 77.60),
+        span("−", "CMSY10", 11.96, 96.40, 9.30, 77.60),
+        span("3", "CMR12", 11.96, 108.35, 5.86, 77.60),
+        span("x", "CMMI12", 11.96, 131.02, 6.65, 77.60),
+        span("+ 5", "CMR12", 11.96, 140.32, 17.62, 77.60),
+        span("1.", "CMBX12", 11.96, 23.90, 10.47, 69.52),
+        span("+", "CMR12", 11.96, 74.14, 9.11, 69.52),
+        span("+", "CMR12", 11.96, 118.06, 9.11, 69.52),
+        span(".", "CMR12", 11.96, 159.14, 3.25, 69.52),
+        span("2", "CMR12", 11.96, 53.90, 5.86, 61.32),
+        span("5", "CMR12", 11.96, 97.73, 5.85, 61.32),
+        span("10", "CMR12", 11.96, 138.63, 11.72, 61.32),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the exercise is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$1.\\ \\frac{x+1}{2}+\\frac{x-3}{5}+\\frac{x+5}{10}.$$"]
+    );
+}
+
+/// The same bar line without an exercise label is left to the widest row: a worked solution set
+/// in a grid of the same shape (Gutenberg 36670 p. 133, 33283 p. 135) sits in a table the
+/// reconstruction keeps, and the formula rebuilt around its bar line was printed again below it.
+#[test]
+fn should_leave_an_unlabelled_line_of_plus_signs_to_the_widest_row() {
+    let spans = vec![
+        span("x", "CMMI12", 11.96, 43.36, 6.65, 77.60),
+        span("+ 1", "CMR12", 11.96, 52.66, 17.63, 77.60),
+        span("x", "CMMI12", 11.96, 87.09, 6.65, 77.60),
+        span("−", "CMSY10", 11.96, 96.40, 9.30, 77.60),
+        span("3", "CMR12", 11.96, 108.35, 5.86, 77.60),
+        span("x", "CMMI12", 11.96, 131.02, 6.65, 77.60),
+        span("+ 5", "CMR12", 11.96, 140.32, 17.62, 77.60),
+        span("+", "CMR12", 11.96, 74.14, 9.11, 69.52),
+        span("+", "CMR12", 11.96, 118.06, 9.11, 69.52),
+        span("2", "CMR12", 11.96, 53.90, 5.86, 61.32),
+        span("5", "CMR12", 11.96, 97.73, 5.85, 61.32),
+        span("10", "CMR12", 11.96, 138.63, 11.72, 61.32),
+    ];
+    let fractions = rewrite_math_spans(&spans).map_or(0, |rewritten| {
+        texts(&rewritten).iter().filter(|text| text.contains("\\frac")).count()
+    });
+    assert_eq!(fractions, 0);
+}
+
+/// The page itself: both exercises of Exercise 46 read as sums of fractions, the label and the
+/// full stop on the bar line kept in place. (The worked solution above them, a grid the table
+/// reconstruction keeps, is still read around its numerator row and is not asserted here.)
+#[test]
+fn should_read_the_gutenberg_sum_of_fractions_exercises_as_fractions() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-36670-p133.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    for exercise in [
+        "$$1.\\ \\frac{x+1}{2}+\\frac{x-3}{5}+\\frac{x+5}{10}.$$",
+        "$$2.\\ \\frac{2x-1}{3}+\\frac{x+5}{4}+\\frac{x-4}{6}.$$",
+    ] {
+        assert!(texts.contains(&exercise), "{exercise} in {texts:?}");
+    }
+}
+
+/// Two table cells a row apart, the system `K* [3361]` and the value `3356⁺³₋₇` beside it: written
+/// as one formula, the value became a script of nothing (arXiv 2312.13591 p. 8 wrote
+/// `\Xi_{c}K^{*}[3361.1]{}^{3356.0_{-7.6}^{+3.7}}`). The value is read apart, as a formula of its
+/// own, and the system stays whole. A script-size run in the same place is a script, and an
+/// exercise label beside its formula stays where it was read.
+#[test]
+fn should_read_a_full_size_row_written_as_a_script_of_nothing_apart() {
+    let spans = vec![
+        span("K", "CMMI9", 8.97, 100.0, 7.8, 507.84),
+        span("∗", "CMSY6", 5.98, 107.8, 3.8, 511.5),
+        span("[3361]", "CMR9", 8.97, 112.0, 18.0, 507.84),
+        span("3356", "CMR9", 8.97, 140.0, 18.43, 514.11),
+        span("+3", "CMR6", 5.98, 158.43, 9.24, 518.03),
+        span("−", "CMSY6", 5.98, 158.43, 5.75, 511.83),
+        span("7", "CMR6", 5.98, 164.18, 3.65, 511.83),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the cells are rewritten");
+    assert_eq!(texts(&rewritten), ["$$K^{*}[3361]$$", "$$3356_{-7}^{+3}$$"]);
+    let cells = |value_size: f32, value_x: f32| {
+        vec![
+            span("K", "CMMI9", 8.97, 100.0, 7.8, 507.84),
+            span("3356", "CMR9", value_size, value_x, 18.43, 514.11),
+        ]
+    };
+    let script = rewrite_math_spans(&cells(6.0, 118.0)).expect("the script is rewritten");
+    assert_eq!(texts(&script), ["$$K{}^{3356}$$"]);
+    // An exercise label beside its formula (Gutenberg 33283 p. 139) is no script of it: the
+    // group keeps its source text rather than hang a full-size label on `x` as `{}_{(16)}`.
+    let labelled = vec![
+        span("(16)", "CMR10", 10.0, 40.0, 20.0, 96.0),
+        span("x", "CMMI10", 10.0, 70.0, 5.7, 100.0),
+        span("+", "CMR10", 10.0, 78.0, 7.8, 100.0),
+        span("12", "CMR10", 10.0, 88.0, 10.0, 100.0),
+    ];
+    assert!(rewrite_math_spans(&labelled).is_none(), "the label refuses the group");
+}
+
+/// A lone dash under a number is another row's empty cell, never a denominator: arXiv
+/// 2312.13591 p. 8 wrote a table value over the next row's `−` as `\frac{3356.0}{-}`. The same
+/// stack over a digit is a fraction.
+#[test]
+fn should_not_read_a_lone_dash_as_a_denominator() {
+    let stack = |lower: &str| {
+        vec![
+            span("y", "CMMI10", 10.0, 50.0, 5.5, 100.0),
+            span("=", "CMR10", 10.0, 58.0, 7.8, 100.0),
+            span("12", "CMR10", 10.0, 68.0, 10.0, 106.8),
+            span(lower, "CMSY10", 10.0, 70.0, 7.8, 93.2),
+        ]
+    };
+    let fraction = rewrite_math_spans(&stack("5")).expect("the fraction is rewritten");
+    assert_eq!(texts(&fraction), ["$$y=\\frac{12}{5}$$"]);
+    assert!(rewrite_math_spans(&stack("−")).is_none());
+}
+
+/// Table V of arXiv 2312.13591 p. 8 (page height 792): `[3359.7₋₆.₆]_V` over `[3356.0⁺³·⁷₋₇.₆]†_V`.
+/// Each script arrives split at font changes, `+3`, a math-font `.` and `7`, and only `+3`
+/// hugs `3356.0`. The `.` and `7`, bound to nothing, joined the row above through the `†`
+/// beside them, which left `3356.0^{+3}`.
+#[test]
+fn should_keep_the_whole_script_run_with_its_base() {
+    let row = |baseline: f32, digits: &str, last: &str| {
+        vec![
+            span(digits, "CMR9", 8.97, 160.70, 18.43, baseline),
+            span(".", "CMMI9", 8.97, 179.13, 2.56, baseline),
+            span(last, "CMR9", 8.97, 181.69, 4.61, baseline),
+        ]
+    };
+    let script = |baseline: f32, sign: &str, first: &str, second: &str| {
+        vec![
+            span(sign, "CMSY6", 5.98, 186.30, 5.75, baseline),
+            span(first, "CMR6", 5.98, 192.05, 3.65, baseline),
+            span(".", "CMMI6", 5.98, 195.70, 2.28, baseline),
+            span(second, "CMR6", 5.98, 197.97, 3.66, baseline),
+        ]
+    };
+    let mut spans = vec![span("(", "CMR9", 8.97, 156.0, 3.5, 528.97)];
+    spans.extend(row(528.97, "3359", "7"));
+    spans.extend(script(526.70, "−", "6", "6"));
+    spans.push(span("V", "CMMI6", 5.98, 205.86, 4.36, 525.37));
+    spans.push(span("†", "CMSY6", 5.98, 205.86, 3.43, 519.41));
+    spans.extend(row(514.11, "3356", "0"));
+    spans.extend([
+        span("+3", "CMR6", 5.98, 186.30, 9.24, 518.03),
+        span(".", "CMMI6", 5.98, 195.54, 2.27, 518.03),
+        span("7", "CMR6", 5.98, 197.81, 3.65, 518.03),
+    ]);
+    spans.extend(script(511.83, "−", "7", "6"));
+    spans.push(span("V", "CMMI6", 5.98, 205.86, 4.36, 510.50));
+    let rewritten = rewrite_math_spans(&spans).expect("the table values are rewritten");
+    let texts = texts(&rewritten);
+    assert!(
+        texts.iter().any(|text| text.contains("3356.0_{-7.6}^{+3.7}")),
+        "{texts:?}"
+    );
+}
+
+/// arXiv 2405.00569 p. 9 (page height 792): `α + 2²β = a/16 + 13b/80 + 29c/80.` under the line
+/// `1 + 2α + 2β = a + b + c,`, its numerators a line pitch below that line. `29` covers the
+/// line's `c,` and stays out of it, but the math-font `c` of `29c` reaches past the comma by
+/// less than the cover margin: it joined that line, the trailing `.` with it, and the line was
+/// refused, which left `\frac{29}{80}` and a loose `c` and `.`.
+#[test]
+fn should_keep_a_numerator_run_out_of_the_line_above() {
+    let upper = 394.38;
+    let mut spans = vec![
+        span("1", "CMR10", 9.96, 250.61, 4.98, upper),
+        span("+", "CMR10", 9.96, 257.80, 7.75, upper),
+        span("2", "CMR10", 9.96, 267.76, 4.98, upper),
+        span("α", "CMMI10", 9.96, 272.75, 6.37, upper),
+        span("+", "CMR10", 9.96, 281.37, 7.75, upper),
+        span("2", "CMR10", 9.96, 291.33, 4.98, upper),
+        span("β", "CMMI10", 9.96, 296.31, 5.64, upper),
+        span("=", "CMR10", 9.96, 305.24, 7.75, upper),
+        span("a", "CMMI10", 9.96, 315.76, 5.27, upper),
+        span("+", "CMR10", 9.96, 323.24, 7.75, upper),
+        span("b", "CMMI10", 9.96, 333.20, 4.27, upper),
+        span("+", "CMR10", 9.96, 339.69, 7.75, upper),
+        span("c,", "CMMI10", 9.96, 349.65, 7.09, upper),
+    ];
+    let axis = 380.04;
+    spans.extend([
+        span("α", "CMMI10", 9.96, 250.61, 6.37, axis),
+        span("+", "CMR10", 9.96, 259.23, 7.75, axis),
+        span("2", "CMR10", 9.96, 269.19, 4.98, axis),
+        span("2", "CMR7", 6.97, 274.17, 3.98, 383.65),
+        span("β", "CMMI10", 9.96, 278.64, 5.64, axis),
+        span("=", "CMR10", 9.96, 287.57, 7.75, axis),
+        span("+", "CMR10", 9.96, 310.63, 7.75, axis),
+        span("+", "CMR10", 9.96, 336.65, 7.75, axis),
+        span(".", "CMMI10", 9.96, 360.50, 2.77, axis),
+    ]);
+    let (numerators, denominators) = (383.96, 376.60);
+    spans.extend([
+        span("a", "CMMI7", 6.97, 301.09, 4.33, numerators),
+        span("13", "CMR7", 6.97, 321.79, 7.95, numerators),
+        span("b", "CMMI7", 6.97, 329.73, 3.51, numerators),
+        span("29", "CMR7", 6.97, 347.81, 7.95, numerators),
+        span("c", "CMMI7", 6.97, 355.75, 3.56, numerators),
+        span("16", "CMR7", 6.97, 299.28, 7.95, denominators),
+        span("80", "CMR7", 6.97, 323.54, 7.95, denominators),
+        span("80", "CMR7", 6.97, 349.59, 7.95, denominators),
+    ]);
+    let rewritten = rewrite_math_spans(&spans).expect("the system is rewritten");
+    let texts = texts(&rewritten);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("=\\frac{a}{16}+\\frac{13b}{80}+\\frac{29c}{80}.")),
+        "{texts:?}"
+    );
+}
+
+/// Table 7 of arXiv 2405.00569 p. 12 (page height 792): the F-8 numerator `(1−2α_F)` sits under
+/// the column head `a₃`, its `−` and `2` over the `a`. Its `(1` passed as a limit of `a` and
+/// wrote `{}_{(1}a_{3}`, and the rest came out alone as `-2\alpha_{F})`. A run whose piece
+/// covers the head stays out of it whole.
+#[test]
+fn should_keep_a_run_out_of_a_column_head_it_covers() {
+    let spans = vec![
+        span("a", "CMMI10", 9.96, 315.10, 5.27, 168.64),
+        span("3", "CMR7", 6.97, 320.37, 3.97, 167.15),
+        span("(", "CMR7", 6.97, 304.34, 3.11, 154.82),
+        span("1", "CMR7", 6.97, 307.45, 3.97, 154.82),
+        span("−", "CMSY7", 6.97, 311.42, 6.23, 154.82),
+        span("2", "CMR7", 6.97, 317.65, 3.98, 154.82),
+        span("α", "CMMI7", 6.97, 321.62, 5.18, 154.82),
+        span("F", "CMMI5", 4.98, 326.80, 4.32, 153.82),
+        span(")", "CMR7", 6.97, 332.48, 3.12, 154.82),
+        span("16", "CMR7", 6.97, 316.00, 7.95, 146.56),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the head and the numerator are rewritten");
+    assert_eq!(texts(&rewritten), ["$$a_{3}$$", "$$(1-2\\alpha_{F})$$", "16"]);
+}
+
+/// A numerator left of its relation joins the formula from the relation outward, right to left:
+/// `b` is near the `=`, the rest only near `b`. Made to wait for the pieces of its run before
+/// it, `b` never joined, nor did they, and arXiv 2405.00569 p. 11's `|ω'''(ω) − ω³|/ω³ ≤ ε_t`
+/// came apart into three formulas.
+#[test]
+fn should_let_a_numerator_join_its_relation_from_the_right() {
+    let spans = vec![
+        span("(", "CMR10", 10.0, 60.0, 3.9, 106.8),
+        span("a", "CMMI10", 10.0, 63.9, 5.3, 106.8),
+        span(")", "CMR10", 10.0, 69.2, 3.9, 106.8),
+        span("−", "CMSY10", 10.0, 75.3, 7.8, 106.8),
+        span("b", "CMMI10", 10.0, 85.3, 4.3, 106.8),
+        span("c", "CMMI10", 10.0, 76.0, 6.0, 93.2),
+        span("=", "CMR10", 10.0, 100.0, 7.8, 100.0),
+        span("y", "CMMI10", 10.0, 110.0, 5.0, 100.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$\\frac{(a)-b}{c}=y$$"]);
+}
+
+/// `(−1)ⁿ xⁿ/n!` of Gutenberg 38769 p. 490 as drawn (page height 576): the numerator `x`
+/// starts right after the exponent of `1)`, a little above it, and was read into that
+/// exponent as `(-1)^{{}_{n}x}`, which left the fraction without its numerator.
+#[test]
+fn should_start_a_numerator_after_the_exponent_before_it() {
+    let spans = vec![
+        span("(", "CMR10", 10.91, 232.94, 4.25, 91.62),
+        span("−", "CMSY10", 10.91, 237.19, 8.48, 91.62),
+        span("1)", "CMR10", 10.91, 245.67, 9.70, 91.62),
+        span("n", "CMMI8", 7.97, 255.37, 5.14, 95.58),
+        span("x", "CMMI10", 10.91, 262.20, 6.24, 99.00),
+        span("n", "CMMI8", 7.97, 268.43, 5.14, 102.96),
+        span("n", "CMMI10", 10.91, 263.35, 6.54, 84.13),
+        span("!", "CMR10", 10.91, 269.89, 3.03, 84.13),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the term is rewritten");
+    assert_eq!(texts(&rewritten), ["$$(-1)^{n}\\frac{x^{n}}{n!}$$"]);
+}
+
+/// The `{...}` groups of each `\frac` in `text`, as (numerator, denominator).
+fn fractions(text: &str) -> Vec<(String, String)> {
+    let group = |rest: &str| -> Option<(String, usize)> {
+        let mut depth = 0usize;
+        for (at, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some((rest[1..at].to_owned(), at + 1));
+                    }
+                }
+                _ if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        None
+    };
+    text.match_indices("\\frac")
+        .filter_map(|(at, command)| {
+            let rest = &text[at + command.len()..];
+            let (numerator, used) = group(rest)?;
+            let (denominator, _) = group(&rest[used..])?;
+            Some((numerator, denominator))
+        })
+        .collect()
+}
+
+/// The page itself: exercise 13's last term `(−1)ⁿ xⁿ/n!` keeps its fraction, an `x` and its
+/// exponent over `n!`, after the exponent of `(−1)`.
+#[test]
+fn should_keep_the_alternating_term_a_fraction_on_the_gutenberg_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-38769-p490.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    let term = texts
+        .iter()
+        .find(|text| text.contains("-(-1)^{n}\\frac"))
+        .unwrap_or_else(|| panic!("no (-1)^n term in {texts:?}"));
+    let after_sign = &term[term.find("-(-1)^{n}").expect("found above")..];
+    let (numerator, denominator) = fractions(after_sign)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no fraction in {term}"));
+    assert!(numerator.contains('x') && numerator.contains('n'), "{term}");
+    assert_eq!(denominator, "n!", "{term}");
+}
+
+#[test]
+fn fractions_reads_balanced_numerators_and_denominators() {
+    assert_eq!(
+        fractions("a\\frac{x^{n}}{n!}+\\frac{1}{2}"),
+        [("x^{n}".to_owned(), "n!".to_owned()), ("1".to_owned(), "2".to_owned())]
+    );
+}
+
+/// arXiv 2405.00569 p. 12's `T(ω) = ∑_{n=0}^{N} a_n cos(nω) / (1 + 2α_F cos ω)`: the sum's
+/// limit opens the numerator's run, which keeps `a_n cos(nω)` over the denominator.
+#[test]
+fn should_keep_a_sum_and_its_summand_in_the_numerator_on_the_arxiv_page() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/arxiv-2405.00569v2-p12.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("a TeX math page has formulas");
+    let texts = texts(&rewritten);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("\\frac{{}_{n=0}a_{n}\\cos(n\\omega)}{1+2\\alpha_{F}\\cos(\\omega)}")),
+        "{texts:?}"
+    );
+}
+
+/// Gutenberg 33283 p. 84 sets the numerators `1` and `3a²` of two fractions on one row, a wide
+/// gap apart, and the rebuild wrote them as `$$13a^{2}$$`, thirteen. The gap keeps them two.
+#[test]
+fn should_keep_two_numbers_a_wide_gap_apart_as_two() {
+    let spans = vec![
+        span("1", "CMR12", 11.96, 100.0, 5.86, 82.18),
+        span("3", "CMR12", 11.96, 117.0, 5.86, 82.18),
+        span("a", "CMMI12", 11.96, 122.86, 6.14, 82.18),
+        span("2", "CMR8", 7.97, 129.0, 4.23, 86.51),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the row is rewritten");
+    assert_eq!(texts(&rewritten), ["$$1\\;3a^{2}$$"]);
 }
 
 #[test]
@@ -790,6 +1369,14 @@ fn should_count_the_degree_pieces_over_a_sign_from_its_members() {
     assert!(!radical_tex_is_sound("3^{3}\\sqrt{x}", &members));
 }
 
+#[test]
+fn latin_modern_math_extension_is_an_extension_font_like_cmex() {
+    assert!(is_extension_font("ABCDEF+CMEX10"));
+    assert!(is_extension_font("ABCDEF+LMMathExtension10-Regular"));
+    assert!(!is_extension_font("ABCDEF+LMMathItalic10-Regular"));
+    assert!(!is_extension_font("ABCDEF+LMRoman10-Regular"));
+}
+
 /// Gutenberg 33283 p139, exercise (15): the problem label and the full stop after the fraction
 /// sit level with its bar, so that line is the axis and the rows above and below it are the
 /// numerator and denominator, not a line hung on the numerator as a subscript (`{}_{(15)}`).
@@ -967,8 +1554,15 @@ fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
         span("for all values", TI, 11.96, 318.64, 68.35, 145.26),
     ];
     let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
-    for text in texts(&rewritten) {
-        assert!(!(text.contains("\\xi") && text.contains(">0")), "{text}");
+    let prose = spans
+        .iter()
+        .find(|span| span.text == "if")
+        .expect("the prose word of the row");
+    let (prose_x0, prose_x1) = (prose.bbox.x, prose.bbox.x + prose.bbox.width);
+    for formula in rewritten.iter().filter(|span| span.text.contains('$')) {
+        let on_its_row = (formula.bbox.y - prose.bbox.y).abs() <= formula.font_size.max(prose.font_size);
+        let covers = formula.bbox.x < prose_x1 && formula.bbox.x + formula.bbox.width > prose_x0;
+        assert!(!(on_its_row && covers), "{:?} spans the prose word", formula.text);
     }
 }
 

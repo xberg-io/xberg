@@ -2,7 +2,7 @@ a continuously differentiable function *N* (*ζ* ) : [0 *,* ∞) → This approa
 
 \+ −
 
-truncated forms, $N (ζ ) = max\\{0 ,N (ζ$ )} and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
+truncated forms, $N (ζ ) = max{0 ,N (ζ$ )} and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
 
 \+ −
 
@@ -52,9 +52,7 @@ $$
 
 $ψ ˆ(t ) = −Γ$ (*αkΨ* (*t* )k<sup>2</sup> *φ*(*x*) + *σψ* ˆ(*t* ))*.* (11)
 
-*T*
-
-∞*,* (5) with *α* and *φ* are positive control constants, and $Γ = Γ > 0$.
+∞*,* (5) with *α* and *φ* are positive control constants, and Γ = Γ<sup>*T*</sup> *\>* 0.
 
 In this work, we choose $N (ζ ) = ζ^{2}$ cos(*ζ* ) with the ∞*.* (6) property of $N (0) = 0$ as our Nussbaum function. The updating law for *ζ* is given by A function that satisfies these conditions is utilized for
 
@@ -62,11 +60,11 @@ In this work, we choose $N (ζ ) = ζ^{2}$ cos(*ζ* ) with the ∞*.* (6) proper
 
 managing the uncertainty in control direction, offering ˙ $ζ (t ) = Ψ (t$ ) (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* ))Ψ (*t* )*.* (12) a robust approach to control system design. The above control framework, enhanced by adaptive *Lemma 2:* [16], [17] Let *V* (*t* ) and *ζ* (*t* ) be smooth laws based on the low complexity Nussbaum function functions defined over the interval [0 *,t*<sub>*f*</sub>) with $V (t ) > 0$ PID control, provides us with an effective approach for all $t ∈ &#91;0$ *,t*<sub>*f*</sub>). Given *N* (*ζ* (*t* )) as a Nussbaum-type to robotic manipulator control, as formalized in the function, if for any $t ∈ &#91;0$ *,t*<sub>*f*</sub>), the following condition forthcoming theorem. is met: Z *Theorem 1:* Consider the robot manipulator system *t* ˙ described by (1) with the Properties 1-3, satisfying to
 
-*V* (*t* ) *\< c* + *e* <sup>−</sup><sup>*c*</sup><sub>1</sub><sup>*t*</sup>
+*V* (*t* ) *\< c*<sub>0</sub>+ *e*<sup>−</sup><sup>*c*</sup><sub>1</sub><sup>*t*</sup>
 
 (*gN* (*ζ* (*τ* )) + 1) *ζ* (*τ* )*e*<sup>*c*</sup><sub>1</sub><sup>*τ*</sup>*dτ,* (7)
 
-0 0
+0
 
 Assumptions 1 and 2. If the Nussbaum function-based where $c_{0} > 0$ and $c_{1} > 0$ are positive constants, and *g* PID-like control law (9), with the adaptive updating laws is a control parameter within closed intervals *L* = [*l*<sub>−</sub>*,l*<sub>+</sub>] (11), and (12), and and Lemmas 1, and 2 is implemented, excluding zero $(0 < L)$, then *V* (*t* ), *ζ* (*t* ), and the integral then, with the design parameters are properly chosen, R<sub>*t*</sub> ˙ the closed-loop system remains stable, and all signals *gN* (*ζ* (*τ* ))*ζ* (*τ* )*e*<sup>*c*</sup><sub>1</sub><sup>*τ*</sup>*dτ* are guaranteed to be bounded on
 
@@ -78,13 +76,13 @@ III. Nussbaum Function-based Control Design and
 
 trajectory *q*<sub>*d*</sub>(*t* ), with the tracking error converging to a Stability Analysis small neighborhood around zero. We propose a Nussbaum function based PID-like con- Proof: Consider the Lyapunov candidate as trol input for robot manipulator control, delineated as: 1 1 Z
 
-*T* −1
+*T*
 
 ˜ ˜
 
 *t*
 
-*V* (*t* ) = Ψ (*t* ) *M* (*q*(*t* ))Ψ (*t* ) + *ψ* (*t* )<sup>*T*</sup> Γ *ψ* (*t* )*,* (13)
+*V* (*t* ) = Ψ (*t* ) *M* (*q*(*t* ))Ψ (*t* ) + *ψ* (*t* )<sup>*T*</sup> Γ<sup>−1</sup> *ψ* (*t* )*,* (13)
 
 2 2 *u* (*t* ) =(*k*<sub>*π*</sub>+ *κ*<sub>*π*</sub>(*t* )) *K*<sub>*N*</sub>(*ζ* )*e*(*t* ) + (*k*<sub>*ι*</sub>+ *κ*<sub>*ι*</sub>(*t* )) *K*<sub>*N*</sub>(*ζ* ) *e*(*ρ*) *dρ*
 
@@ -92,7 +90,7 @@ trajectory *q*<sub>*d*</sub>(*t* ), with the tracking error converging to a Stab
 
 where *ψ* ˜(*t* ) = *ψ* ˆ(*t* ) − *ψ* with *ψ* (*t* ) is the ideal constant *d* weight vector of neural network approximation. + (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* )) *K*<sub>*N*</sub>(*ζ* ) *e*(*t* )*, dt* The time derivative of the Lyapunov function *V* (*t* ) can (8) be bounded as with *K*<sub>*N*</sub>(*ζ* ) = −*N* (*ζ* ) is the related Nussbaum function 1
 
-gain. In (8) we employed constant gains *k* , *k* , and *k* ˙ *T* ˙ ˙ ˜ −1 ˆ˙ *π ι* ∆ *V* (*t* ) = Ψ (*t* ) *M* (*t* )Ψ (*t* ) + Ψ (*t* )<sup>*T*</sup> *M* (*t* )Ψ (*t* ) + *ψ* (*t* )<sup>*T*</sup> Γ *ψ* (*t* )*.* 2 alongside their time-varying analogs *κ*<sub>*π*</sub>(*t* ), *κ*<sub>*ι*</sub>(*t* ), and (14) *κ*<sub>∆</sub>(*t* ). This strategy enhances traditional PID controls Considering dynamics (1) and the definition by integrating adaptive gains that adjust in real-time of the generalized error Ψ (*t* ), one can obtain to the system's state. To further simplify parameter ˙ $M (t )Ψ (t ) = C (t )q$ ˙( *t* ) + *G*(*t* ) − *τ* (*t* ) + *M* (*t* )*e* ¯(·), where *k*<sub>*π*</sub> *k*<sub>*ι*</sub>
+gain. In (8) we employed constant gains *k*<sub>*π*</sub>, *k*<sub>*ι*</sub>, and *k* ˙ *T* ˙ ˙ ˜ ˆ˙ ∆ *V* (*t* ) = Ψ (*t* ) *M* (*t* )Ψ (*t* ) + Ψ (*t* )<sup>*T*</sup> *M* (*t* )Ψ (*t* ) + *ψ* (*t* )<sup>*T*</sup> Γ<sup>−1</sup> *ψ* (*t* )*.* 2 alongside their time-varying analogs *κ*<sub>*π*</sub>(*t* ), *κ*<sub>*ι*</sub>(*t* ), and (14) *κ*<sub>∆</sub>(*t* ). This strategy enhances traditional PID controls Considering dynamics (1) and the definition by integrating adaptive gains that adjust in real-time of the generalized error Ψ (*t* ), one can obtain to the system's state. To further simplify parameter ˙ $M (t )Ψ (t ) = C (t )q$ ˙( *t* ) + *G*(*t* ) − *τ* (*t* ) + *M* (*t* )*e* ¯(·), where *k*<sub>*π*</sub> *k*<sub>*ι*</sub>
 
 tuning, we establish the relationships *k* = = and
 
@@ -132,16 +130,16 @@ $Z α > 0$ is a design parameter. Accordingly, taking into
 
 *t d*
 
-*u* (*t* ) =(*k* + *κ* (*t* )) *K* (*ζ* ) 2*γe*(*t* ) + *γ*<sup>2</sup> *e*(*ρ*) *dρ* + *e*(*t* ) account equation (14) and applying the aforementioned ∆ ∆ *N dt*
+$u (t ) =(k + κ (t$ )) *K*<sub>*N*</sub>(*ζ* ) 2*γe*(*t* ) + *γ*<sup>2</sup> *e*(*ρ*) *dρ* + *e*(*t* ) account equation (14) and applying the aforementioned ∆ ∆ *dt*
 
 0
 
 inequalities, one has, = − (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* )) *N* (*ζ* )Ψ *.* 1
 
-−1 ˙
+˙
 
 ˙ ˜ ˆ
 
-*V* (*t* ) ≤ *αkΨ* (*t* )k<sup>2</sup>Λ(*t* )−Ψ (*t* )<sup>*T*</sup> *κu* (*t* )+ +Γ *ψ* (*t* )<sup>*T*</sup> *ψ* (*t* )*,* (15)
+*V* (*t* ) ≤ *αkΨ* (*t* )k<sup>2</sup>Λ(*t* )−Ψ (*t* )<sup>*T*</sup> *κu* (*t* )+ +Γ<sup>−1</sup> *ψ* (*t* )<sup>*T*</sup> *ψ* (*t* )*,* (15)
 
 - (9) *α*
