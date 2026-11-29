@@ -60,6 +60,14 @@ fn should_spell_glyphs_as_latex() {
     assert_eq!(spell('\u{FFFD}', Some(MathFont::Italic)), "");
 }
 
+/// The CMMI `grave` slot draws `ℓ`; a text font's backtick stays a backtick.
+#[test]
+fn should_spell_the_cmmi_grave_slot_as_ell() {
+    assert_eq!(spell_glyph('`', Some(MathFont::Italic)).tex, "\\ell");
+    assert!(spell_glyph('`', Some(MathFont::Italic)).command);
+    assert_eq!(spell_glyph('`', None).tex, "`");
+}
+
 #[test]
 fn should_recognize_equation_numbers() {
     for number in ["(4)", "(2.13)", "(A.1)", "(3b)"] {
