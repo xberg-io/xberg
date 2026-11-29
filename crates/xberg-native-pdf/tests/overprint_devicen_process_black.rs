@@ -91,15 +91,27 @@ fn an_rgb_image_under_overprint_keeps_its_pixels_after_a_process_devicen_fill() 
 
 #[test]
 fn an_overprinted_stencil_mask_keeps_the_cyan_backdrop_its_black_devicen_does_not_name() {
-    // Half Black over full Cyan: painted plainly the mask is grey, overprinted it keeps the Cyan
-    // plate and reads dark teal. A stencil mask paints with the current colour (§8.9.6.2). ~keep
-    let teal = |rgb: &[u8]| rgb[0] < 64 && rgb[1] > 64 && rgb[2] > 64;
+    // Half Black over full Cyan: overprinted, the stencil keeps the Cyan plate and adds its Black,
+    // a darkened cyan like a DeviceCMYK fill of Cyan with half Black. Full Cyan alone is too light
+    // and the plain grey mask too red. A stencil mask paints with the current colour (§8.9.6.2). ~keep
+    let cyan_and_black = |rgb: &[u8]| rgb[0] < 32 && rgb[1] < 130 && rgb[2] > 64 && rgb[2] > rgb[1];
     let backdrop = "1 0 0 0 k 0 0 100 100 re f";
     let mask = "/CsK cs .5 scn q 100 0 0 100 0 0 cm /Im2 Do Q";
-    let plain = count_pixels(&format!("{backdrop} {mask}"), teal);
-    let overprinted = count_pixels(&format!("{backdrop} /OP1 gs {mask}"), teal);
-    assert_eq!(plain, 0, "painted plainly the mask hides the Cyan");
-    assert_eq!(overprinted, 100 * 100);
+    assert_eq!(count_pixels("1 0 0 .5 k 0 0 100 100 re f", cyan_and_black), 100 * 100);
+    assert_eq!(
+        count_pixels(backdrop, cyan_and_black),
+        0,
+        "the Cyan backdrop alone lacks the Black"
+    );
+    assert_eq!(
+        count_pixels(&format!("{backdrop} {mask}"), cyan_and_black),
+        0,
+        "painted plainly the mask hides the Cyan"
+    );
+    assert_eq!(
+        count_pixels(&format!("{backdrop} /OP1 gs {mask}"), cyan_and_black),
+        100 * 100
+    );
 }
 
 #[test]
