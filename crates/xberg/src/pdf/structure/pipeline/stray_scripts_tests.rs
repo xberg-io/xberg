@@ -27,6 +27,14 @@ fn paragraphs_of(segments: Vec<SegmentData>, body_size: f32) -> Vec<PdfParagraph
     segments_to_paragraphs(segments, &[(body_size, None)], &gaps, &TextRepairWitnesses::default())
 }
 
+/// The one paragraph the grouper builds from one run.
+fn paragraph_of(run: SegmentData) -> PdfParagraph {
+    let size = run.font_size;
+    blocks_to_paragraphs(vec![run], &[(size, None)], &[])
+        .pop()
+        .expect("a run makes a paragraph")
+}
+
 fn texts(paragraph: &PdfParagraph) -> Vec<&str> {
     paragraph
         .lines
@@ -1016,4 +1024,51 @@ fn a_run_covering_the_scripts_start_beside_its_base_refuses_the_script() {
     let covered = [base, segment("kg", 103.4, 10.0, 300.0, 10.0), script];
     let segments: Vec<&SegmentData> = covered.iter().collect();
     assert_eq!(script_parents(&segments), [None, None, None]);
+}
+
+/// A minus that abuts two runs of its size is no piece of one script: neither successor can be told
+/// from the other, so the minus and both of them stay where they are. The first of them touches the
+/// base's edge and would be moved on its own.
+#[test]
+fn a_minus_abutting_two_runs_takes_neither_as_its_script() {
+    let page = [
+        segment("x", 100.0, 10.0, 300.0, 16.0),
+        segment("−", 110.0, 4.0, 306.4, 10.0),
+        segment("1", 114.0, 4.0, 306.4, 10.0),
+        segment("2", 114.5, 2.5, 306.4, 10.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None, None]);
+}
+
+/// A raised exponent `0.08` and a lowered index `m−1` of one base start at the same place, so their
+/// runs interleave in x order. Each script's runs stay consecutive, or the markup pass reads the
+/// raised runs after the lowered one as no script.
+#[test]
+fn a_raised_and_a_lowered_script_of_one_base_keep_their_runs_apart() {
+    let page = [
+        segment("Re", 90.0, 11.0, 400.0, 12.0),
+        segment("0", 101.0, 4.0, 406.0, 7.0),
+        segment("m", 101.0, 6.0, 396.4, 7.0),
+        segment(".", 105.0, 2.0, 406.0, 7.0),
+        segment("08", 107.0, 7.0, 406.0, 7.0),
+        segment("−", 107.0, 3.8, 396.4, 7.0),
+        segment("1", 110.8, 3.5, 396.4, 7.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    let parents = script_parents(&segments);
+    assert_eq!(parents, [None, Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)]);
+    assert_eq!(ordered_children(&segments, &parents)[0], [1, 3, 4, 2, 5, 6]);
+}
+
+/// A row's second half is set right after the first, as a script that stood between them left it.
+/// The next column starts well past the row's end and is no continuation of it.
+#[test]
+fn a_row_continues_only_across_the_gap_a_script_leaves() {
+    let size = 10.0;
+    let first = paragraph_of(segment("the first half of the row", 100.0, 90.0, 400.0, size));
+    let rejoined = paragraph_of(segment("its other half", 215.0, 70.0, 400.0, size));
+    let column = paragraph_of(segment("the second column", 300.0, 80.0, 400.0, size));
+    assert!(continues_row(&first, &rejoined), "2.5 ems on continues the row");
+    assert!(!continues_row(&first, &column), "11 ems on is another row");
 }
