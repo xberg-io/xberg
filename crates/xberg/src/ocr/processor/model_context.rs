@@ -58,7 +58,7 @@ fn identify_packs(directory: &str, languages: &[String]) -> (blake3::Hash, bool)
 
 /// Open the engine's model context for `language` in `directory`, as an OCR read does, for tests
 /// of the outer key outside this module.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "pdf", unix))]
 pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &str) {
     ModelContext::for_config(directory.to_str().unwrap().to_owned(), 3, vec![language.to_owned()]).unwrap();
 }

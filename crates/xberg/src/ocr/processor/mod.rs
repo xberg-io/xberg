@@ -10,7 +10,7 @@ mod config;
 mod dictionary;
 mod execution;
 mod model_context;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "pdf", unix))]
 pub(crate) use model_context::model_context_for_tests;
 pub(crate) mod script_retry;
 #[cfg(test)]
