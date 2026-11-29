@@ -1,0 +1,454 @@
+//! Overprinted paints that lost process, registration or spot ink from the RGB raster or the
+//! plates (#3530). ISO 32000-2 §8.6.7 and §11.7.4.3, Table 149: a Separation or DeviceN source
+//! writes the process plates it names and preserves the rest, `/All` names every plate, and an
+//! image, shading or coloured pattern paints its own colours, not the current fill colour.
+//!
+//! Plate tests paint with `/ca 0.5`, which routes `render_separations` through the CMYK sidecar
+//! composite; an opaque page stays on the per-plate walker, which never reaches this code.
+
+use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::rendering::{ImageFormat, RenderOptions, SeparationPlate, render_page, render_separations};
+
+const SPOT_RED: &str = "[/Separation /SpotRed /DeviceCMYK \
+    << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>]";
+const BLACK: &str = "[/Separation /Black /DeviceCMYK \
+    << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>]";
+
+/// A 100 pt page with every colour space, pattern, image and graphics state the tests use.
+/// `/Im1` is a 2x2 opaque red DeviceRGB image, `/Im2` an 8x8 stencil mask that paints every
+/// sample, `/Im3` a 1x1 white DeviceRGB image, `/Sh1` a flat red DeviceRGB axial shading and `/ShP`
+/// a shading pattern of it. `/ShSpot` is a SpotRed shading through a stitching function. `/TileP`
+/// is an uncoloured tiling pattern whose cell fills its whole box. `/Masked` is a soft mask that
+/// hides everything painted under it.
+fn page(content: &str, output_intent: bool) -> Vec<u8> {
+    let resources = format!(
+        "/ColorSpace << /CsSpot {SPOT_RED} /CsK {BLACK} \
+            /CsAll [/Separation /All /DeviceCMYK \
+                << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 1 1 1] /N 1 >>] \
+            /CsN [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R] \
+            /CsCM [/DeviceN [/Cyan /Magenta] /DeviceCMYK 9 0 R \
+                << /Process << /ColorSpace /DeviceCMYK /Components [/Cyan /Magenta] >> >>] \
+            /PatK [/Pattern {BLACK}] /PatSpot [/Pattern {SPOT_RED}] \
+            /PatN [/Pattern [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R]] >> \
+        /Pattern << /TileP 8 0 R /ShP << /PatternType 2 /Shading 10 0 R >> >> \
+        /ExtGState << /OP1 << /Type /ExtGState /OP true /op true /OPM 1 >> \
+            /OPh << /Type /ExtGState /OP true /op true /OPM 1 /ca 0.5 >> \
+            /Half << /Type /ExtGState /ca 0.5 >> /Mul << /Type /ExtGState /BM /Multiply >> \
+            /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R >> \
+        /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
+            /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
+                /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
+        /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>"
+    );
+    let identity = "{}";
+    let cyan_magenta = "{0 0}";
+    let red = "FF0000FF0000FF0000FF0000";
+    let stencil = "0000000000000000";
+    let cell = "0 0 10 10 re f";
+    let catalog = if output_intent {
+        "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
+         /OutputCondition (Constant) /DestOutputProfile 13 0 R >>] >>"
+    } else {
+        "<< /Type /Catalog /Pages 2 0 R >>"
+    };
+    let mut bodies: Vec<Vec<u8>> = vec![
+        catalog.as_bytes().to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R >>")
+            .into_bytes(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()).into_bytes(),
+        format!(
+            "<< /FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1] /Length {} >>\nstream\n{identity}\nendstream",
+            identity.len()
+        )
+        .into_bytes(),
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+             /Filter /ASCIIHexDecode /Length {} >>\nstream\n{red}>\nendstream",
+            red.len() + 1
+        )
+        .into_bytes(),
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ImageMask true /BitsPerComponent 1 \
+             /Filter /ASCIIHexDecode /Length {} >>\nstream\n{stencil}>\nendstream",
+            stencil.len() + 1
+        )
+        .into_bytes(),
+        format!(
+            "<< /Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+             /Resources << >> /Length {} >>\nstream\n{cell}\nendstream",
+            cell.len()
+        )
+        .into_bytes(),
+        format!(
+            "<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1] /Length {} >>\nstream\n{cyan_magenta}\nendstream",
+            cyan_magenta.len()
+        )
+        .into_bytes(),
+        b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true true] \
+          /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> >>"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 7 >>\nstream\nFFFFFF>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >> \
+          /Resources << >> /Length 18 >>\nstream\n0 g 0 0 100 100 re f\nendstream"
+            .to_vec(),
+    ];
+    if output_intent {
+        let icc = constant_cmyk_icc(135);
+        let mut body = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
+        body.extend_from_slice(&icc);
+        body.extend_from_slice(b"\nendstream");
+        bodies.push(body);
+    }
+    let mut buf: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(buf.len());
+        buf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        buf.extend_from_slice(body);
+        buf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = buf.len();
+    buf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1).as_bytes());
+    for offset in offsets {
+        buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    buf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            bodies.len() + 1
+        )
+        .as_bytes(),
+    );
+    buf
+}
+
+/// A CMYK-to-Lab LUT profile mapping every colour to the same lightness, so every pixel the
+/// CMYK compose writes renders as one grey (the shape of `test_46_round5`'s helper).
+fn constant_cmyk_icc(l_byte: u8) -> Vec<u8> {
+    let (in_chan, out_chan, grid) = (4u8, 3u8, 2u8);
+    let mut lut = Vec::new();
+    lut.extend_from_slice(&0x6d66_7431u32.to_be_bytes());
+    lut.extend_from_slice(&0u32.to_be_bytes());
+    lut.extend_from_slice(&[in_chan, out_chan, grid, 0]);
+    for v in [0x0001_0000i32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x0001_0000] {
+        lut.extend_from_slice(&(v as u32).to_be_bytes());
+    }
+    for _ in 0..in_chan {
+        lut.extend(0..=255u8);
+    }
+    for _ in 0..(grid as usize).pow(u32::from(in_chan)) {
+        lut.extend_from_slice(&[l_byte, 128, 128]);
+    }
+    for _ in 0..out_chan {
+        lut.extend(0..=255u8);
+    }
+    let mut profile = vec![0u8; 128];
+    let total_size = 128 + 4 + 12 + lut.len() as u32;
+    profile[0..4].copy_from_slice(&total_size.to_be_bytes());
+    profile[8..12].copy_from_slice(&0x0240_0000u32.to_be_bytes());
+    profile[12..16].copy_from_slice(b"prtr");
+    profile[16..20].copy_from_slice(b"CMYK");
+    profile[20..24].copy_from_slice(b"Lab ");
+    profile[36..40].copy_from_slice(b"acsp");
+    profile[68..72].copy_from_slice(&0x0000_F6D6u32.to_be_bytes());
+    profile[72..76].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    profile[76..80].copy_from_slice(&0x0000_D32Du32.to_be_bytes());
+    profile.extend_from_slice(&1u32.to_be_bytes());
+    profile.extend_from_slice(&0x4132_4230u32.to_be_bytes());
+    profile.extend_from_slice(&144u32.to_be_bytes());
+    profile.extend_from_slice(&(lut.len() as u32).to_be_bytes());
+    profile.extend_from_slice(&lut);
+    profile
+}
+
+fn count_pixels_with(content: &str, output_intent: bool, keep: impl Fn(&[u8]) -> bool) -> usize {
+    let doc = PdfDocument::from_bytes(page(content, output_intent)).expect("parse");
+    let mut options = RenderOptions::with_dpi(72);
+    options.format = ImageFormat::RawRgba8;
+    let image = render_page(&doc, 0, &options).expect("render");
+    image.data.as_chunks::<4>().0.iter().filter(|px| keep(&px[..3])).count()
+}
+
+/// Pixels of a render on a transparent page, by straight (unpremultiplied) RGBA.
+fn count_transparent_page_pixels(content: &str, keep: impl Fn(&[u8]) -> bool) -> usize {
+    let doc = PdfDocument::from_bytes(page(content, false)).expect("parse");
+    let mut options = RenderOptions::with_dpi(72);
+    options.format = ImageFormat::RawRgba8;
+    options.background = None;
+    let image = render_page(&doc, 0, &options).expect("render");
+    image.data.as_chunks::<4>().0.iter().filter(|px| keep(&px[..])).count()
+}
+
+fn count_pixels(content: &str, keep: impl Fn(&[u8]) -> bool) -> usize {
+    count_pixels_with(content, false, keep)
+}
+
+fn red(rgb: &[u8]) -> bool {
+    rgb[0] > 200 && rgb[1] < 80 && rgb[2] < 80
+}
+
+fn dark(rgb: &[u8]) -> bool {
+    rgb.iter().all(|&v| v < 96)
+}
+
+/// The centre byte of each named plate, in the order given.
+fn centre_plates<const N: usize>(content: &str, inks: [&str; N]) -> [u8; N] {
+    let doc = PdfDocument::from_bytes(page(content, false)).expect("parse");
+    let plates = render_separations(&doc, 0, 72).expect("render");
+    inks.map(|ink| {
+        let plate: &SeparationPlate = plates
+            .iter()
+            .find(|plate| plate.ink_name == ink)
+            .unwrap_or_else(|| panic!("no {ink} plate"));
+        plate.data[((plate.height / 2) * plate.width + plate.width / 2) as usize]
+    })
+}
+
+const CMYK: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
+const TEXT: &str = "BT /F1 40 Tf 8 35 Td (HIH) Tj ET";
+
+#[test]
+fn spot_only_overprinted_text_keeps_its_alternate_colour_on_the_raster() {
+    let color = "/CsSpot cs 1 scn";
+    let plain = count_pixels(&format!("{color} {TEXT}"), red);
+    let overprinted = count_pixels(&format!("/OP1 gs {color} {TEXT}"), red);
+    assert!(plain > 200, "the control text must render: {plain} red pixels");
+    assert!(overprinted * 10 >= plain * 9, "{overprinted} of {plain} red pixels");
+}
+
+#[test]
+fn spot_only_overprinted_text_darkens_a_cyan_backdrop_instead_of_knocking_it_out() {
+    // Overprinted, the spot ink lies on the Cyan: the simulated inks multiply to a near black. ~keep
+    let backdrop = "1 0 0 0 k 0 0 100 100 re f";
+    let color = "/CsSpot cs 1 scn";
+    let knocked_out = count_pixels(&format!("{backdrop} {color} {TEXT}"), red);
+    let overprinted = count_pixels(&format!("{backdrop} /OP1 gs {color} {TEXT}"), dark);
+    assert!(
+        knocked_out > 200,
+        "the control text must render: {knocked_out} red pixels"
+    );
+    assert_eq!(count_pixels(backdrop, dark), 0, "the Cyan backdrop alone is not dark");
+    assert!(
+        overprinted * 10 >= knocked_out * 9,
+        "{overprinted} of {knocked_out} dark pixels"
+    );
+}
+
+#[test]
+fn spot_only_overprint_leaves_the_process_plates_to_the_backdrop() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /OPh gs /CsSpot cs 1 scn 0 0 100 100 re f",
+        ["Cyan", "Magenta", "Yellow", "Black", "SpotRed"],
+    );
+    assert_eq!(plates, [255, 0, 0, 0, 128], "C, M, Y, K and SpotRed plates");
+}
+
+#[test]
+fn an_overprinted_all_separation_paints_every_process_plate() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /CsSpot cs 1 scn 0 0 1 1 re f /OPh gs /CsAll cs 1 scn 0 0 100 100 re f",
+        ["Cyan", "Magenta", "Yellow", "Black", "SpotRed"],
+    );
+    assert_eq!(plates, [255, 128, 128, 128, 128], "C, M, Y, K and SpotRed plates");
+}
+
+#[test]
+fn an_overprinted_all_registration_mark_reaches_the_raster() {
+    let mark = "/CsAll cs 1 scn 10 10 80 80 re f";
+    let plain = count_pixels(mark, dark);
+    assert_eq!(plain, 80 * 80, "the control mark must render");
+    assert_eq!(count_pixels(&format!("/OP1 gs {mark}"), dark), plain);
+}
+
+#[test]
+fn overprinted_text_in_an_uncoloured_pattern_over_a_black_separation_paints_its_glyphs() {
+    let color = "/PatK cs 1 /TileP scn";
+    let plain = count_pixels(&format!("{color} {TEXT}"), dark);
+    let overprinted = count_pixels(&format!("/OP1 gs {color} {TEXT}"), dark);
+    assert!(plain > 200, "the control text must render: {plain} dark pixels");
+    assert!(overprinted * 10 >= plain * 9, "{overprinted} of {plain} dark pixels");
+}
+
+#[test]
+fn overprinted_text_in_an_uncoloured_pattern_over_a_process_devicen_paints_its_glyphs() {
+    let color = "/PatN cs .75 .68 .67 .9 /TileP scn";
+    let plain = count_pixels(&format!("{color} {TEXT}"), dark);
+    let overprinted = count_pixels(&format!("/OP1 gs {color} {TEXT}"), dark);
+    assert!(plain > 200, "the control text must render: {plain} dark pixels");
+    assert!(overprinted * 10 >= plain * 9, "{overprinted} of {plain} dark pixels");
+}
+
+#[test]
+fn an_overprinted_image_keeps_its_colour_under_a_white_rgb_fill() {
+    let image = "q 100 0 0 100 0 0 cm /Im1 Do Q";
+    let plain = count_pixels(image, red);
+    assert_eq!(plain, 100 * 100, "the control image must cover the page");
+    assert_eq!(count_pixels(&format!("1 1 1 rg /OP1 gs {image}"), red), plain);
+}
+
+#[test]
+fn an_overprinted_shading_keeps_its_colour_under_a_white_rgb_fill() {
+    let plain = count_pixels("/Sh1 sh", red);
+    assert_eq!(plain, 100 * 100, "the control shading must cover the page");
+    assert_eq!(count_pixels("1 1 1 rg /OP1 gs /Sh1 sh", red), plain);
+}
+
+#[test]
+fn an_image_writes_its_own_process_colour_into_the_plates() {
+    // A zero-ink OPM 1 overprint keeps every plate (Table 149 row 1), so the plates show what the
+    // image left there: its red, not the Cyan it covered. ~keep
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f q 100 0 0 100 0 0 cm /Im1 Do Q /OPh gs 0 0 0 0 k 0 0 100 100 re f",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 255, 255, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_shading_writes_its_own_process_colour_into_the_plates() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Sh1 sh /OPh gs 0 0 0 0 k 0 0 100 100 re f",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 255, 255, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn an_image_does_not_write_the_fill_spot_ink_into_its_footprint() {
+    let plates = centre_plates("/CsSpot cs 1 scn /Half gs q 100 0 0 100 0 0 cm /Im1 Do Q", ["SpotRed"]);
+    assert_eq!(plates, [0], "SpotRed plate");
+}
+
+#[test]
+fn a_translucent_image_composes_its_own_colour_not_the_cmyk_fill() {
+    // Half red over white is pink; composing the Cyan fill instead renders the profile's grey. ~keep
+    let pink = |rgb: &[u8]| rgb[0] > 200 && (100..160).contains(&rgb[1]) && (100..160).contains(&rgb[2]);
+    let image = "q 100 0 0 100 0 0 cm /Im1 Do Q";
+    assert_eq!(count_pixels_with(&format!("/Half gs {image}"), true, pink), 100 * 100);
+    assert_eq!(
+        count_pixels_with(&format!("1 0 0 0 k /Half gs {image}"), true, pink),
+        100 * 100
+    );
+}
+
+#[test]
+fn a_translucent_shading_composes_its_own_colour_not_the_cmyk_fill() {
+    let pink = |rgb: &[u8]| rgb[0] > 200 && (100..160).contains(&rgb[1]) && (100..160).contains(&rgb[2]);
+    assert_eq!(count_pixels_with("/Half gs /Sh1 sh", true, pink), 100 * 100);
+    assert_eq!(count_pixels_with("1 0 0 0 k /Half gs /Sh1 sh", true, pink), 100 * 100);
+}
+
+#[test]
+fn an_overprinted_stencil_mask_filled_with_a_shading_pattern_keeps_the_shading_colour() {
+    let mask = "/Pattern cs /ShP scn q 100 0 0 100 0 0 cm /Im2 Do Q";
+    let plain = count_pixels(mask, red);
+    assert_eq!(plain, 100 * 100, "the control mask must paint the shading");
+    assert_eq!(count_pixels(&format!("/OP1 gs {mask}"), red), plain);
+}
+
+#[test]
+fn an_overprinted_inline_stencil_mask_keeps_the_cyan_backdrop_its_black_separation_does_not_name() {
+    // Half Black over full Cyan, as `overprint_devicen_process_black` checks for an XObject mask. ~keep
+    let cyan_and_black = |rgb: &[u8]| rgb[0] < 32 && rgb[1] < 130 && rgb[2] > 64 && rgb[2] > rgb[1];
+    let backdrop = "1 0 0 0 k 0 0 100 100 re f";
+    let mask = "/CsK cs .5 scn q 100 0 0 100 0 0 cm BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q";
+    assert_eq!(count_pixels("1 0 0 .5 k 0 0 100 100 re f", cyan_and_black), 100 * 100);
+    assert_eq!(
+        count_pixels(backdrop, cyan_and_black),
+        0,
+        "the Cyan backdrop alone lacks the Black"
+    );
+    assert_eq!(
+        count_pixels(&format!("{backdrop} {mask}"), cyan_and_black),
+        0,
+        "painted plainly the mask hides the Cyan"
+    );
+    assert_eq!(
+        count_pixels(&format!("{backdrop} /OP1 gs {mask}"), cyan_and_black),
+        100 * 100
+    );
+}
+
+#[test]
+fn a_partial_process_devicen_keeps_the_process_plates_it_does_not_name() {
+    let plates = centre_plates(
+        "0 0 0 1 k 0 0 100 100 re f /OPh gs /CsCM cs 1 1 scn 0 0 100 100 re f",
+        CMYK,
+    );
+    assert_eq!(plates, [128, 128, 0, 255], "C, M, Y, K plates");
+}
+
+#[test]
+fn spot_only_overprinted_text_on_a_transparent_page_keeps_its_alternate_colour() {
+    let opaque_red = |rgba: &[u8]| rgba[3] > 200 && red(&rgba[..3]);
+    let color = "/CsSpot cs 1 scn";
+    let plain = count_transparent_page_pixels(&format!("{color} {TEXT}"), opaque_red);
+    let overprinted = count_transparent_page_pixels(&format!("/OP1 gs {color} {TEXT}"), opaque_red);
+    assert!(plain > 200, "the control text must render: {plain} red pixels");
+    assert!(overprinted * 10 >= plain * 9, "{overprinted} of {plain} red pixels");
+}
+
+#[test]
+fn an_overprinted_spot_shading_without_a_c0_endpoint_keeps_the_process_plates() {
+    // A stitching function has no top-level /C0, so its inks cannot be read from the function;
+    // the shading is still in a Separation space and must keep the Cyan plate (Table 149). ~keep
+    let plates = centre_plates("1 0 0 0 k 0 0 100 100 re f /OPh gs /ShSpot sh", CMYK);
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn overprinted_text_in_an_uncoloured_pattern_over_a_spot_separation_keeps_the_cyan_backdrop() {
+    let backdrop = "1 0 0 0 k 0 0 100 100 re f";
+    let color = "/PatSpot cs 1 /TileP scn";
+    let knocked_out = count_pixels(&format!("{backdrop} {color} {TEXT}"), red);
+    let overprinted = count_pixels(&format!("{backdrop} /OP1 gs {color} {TEXT}"), dark);
+    assert!(
+        knocked_out > 200,
+        "the control text must render: {knocked_out} red pixels"
+    );
+    assert!(
+        overprinted * 10 >= knocked_out * 9,
+        "{overprinted} of {knocked_out} dark pixels"
+    );
+}
+
+#[test]
+fn a_translucent_white_image_over_a_spot_fill_writes_no_process_ink() {
+    // The overprinted spot fill leaves the process plates empty but shows red on the raster; the
+    // image's own white, not the pink composite, is what reaches the plates. The corner fill only
+    // references the process plates, which `render_separations` leaves blank otherwise. ~keep
+    let plates = centre_plates(
+        "0 0 0 0 k 0 0 1 1 re f /OP1 gs /CsSpot cs 1 scn 0 0 100 100 re f /Half gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_masked_out_image_leaves_the_process_plates_to_the_backdrop() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Masked gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_white_image_under_multiply_leaves_the_process_plates_to_the_backdrop() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Mul gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_masked_out_inline_stencil_mask_paints_nothing() {
+    let mask = "1 0 0 rg q 100 0 0 100 0 0 cm BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q";
+    assert_eq!(count_pixels(mask, red), 100 * 100, "the control mask must paint");
+    assert_eq!(count_pixels(&format!("/Masked gs {mask}"), red), 0);
+}

@@ -982,12 +982,34 @@ impl PageRenderer {
             // (ISO 32000-1 8.7.3.3). ~keep
             "Pattern" if arr.len() > 1 => {
                 let base = doc.resolve_object(&arr[1]).unwrap_or_else(|_| arr[1].clone());
-                match components_to_rgb_in_space(&base, components, doc) {
+                match components_to_rgb_in_space(&base, components, doc)
+                    .or_else(|| self.colorant_space_rgb(&base, components, doc))
+                {
                     Some((r, g, b)) => ScnColorSpaceResolution::Rgb(r, g, b),
                     None => ScnColorSpaceResolution::Unhandled,
                 }
             }
             _ => ScnColorSpaceResolution::Unhandled,
+        }
+    }
+
+    /// The RGB of a Separation or DeviceN colour through its tint transform, for the underlying
+    /// space of an uncoloured pattern (§8.7.3.3), which the paint-time pipeline does not resolve.
+    fn colorant_space_rgb(&self, space: &Object, components: &[f32], doc: &PdfDocument) -> Option<(f32, f32, f32)> {
+        let family = space.as_array()?.first()?.as_name()?;
+        if !matches!(family, "Separation" | "DeviceN") || components.is_empty() {
+            return None;
+        }
+        let spaces = HashMap::new();
+        let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(Some(&self.icc_transform_cache));
+        let logical = LogicalColor::Spaced {
+            space,
+            components: smallvec::SmallVec::from_slice(components),
+        };
+        match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
+            Ok(ResolvedColor::Rgba { r, g, b, .. }) => Some((r, g, b)),
+            Ok(ResolvedColor::Cmyk { c, m, y, k, .. }) => Some(cmyk_to_rgb(c, m, y, k)),
+            _ => None,
         }
     }
 
@@ -2103,6 +2125,35 @@ impl PageRenderer {
         }
 
         Ok(())
+    }
+
+    /// Whether the named image XObject's samples are in a Separation or DeviceN space, directly or
+    /// as the base of an Indexed space, so that they paint spot colorants (§8.6.6).
+    pub(super) fn xobject_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
+        let lookup = || -> Option<bool> {
+            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
+            let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
+            Some(space_paints_spot_colours(
+                xobj.as_dict()?.get("ColorSpace")?,
+                resources,
+                doc,
+            ))
+        };
+        lookup().unwrap_or(false)
+    }
+
+    /// [`Self::xobject_paints_spot_colours`] for the named shading's `/ColorSpace` (§8.7.4.5.1).
+    pub(super) fn shading_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
+        let lookup = || -> Option<bool> {
+            let shadings = doc.resolve_object(resources.as_dict()?.get("Shading")?).ok()?;
+            let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
+            Some(space_paints_spot_colours(
+                shading.as_dict()?.get("ColorSpace")?,
+                resources,
+                doc,
+            ))
+        };
+        lookup().unwrap_or(false)
     }
 
     /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
@@ -4528,6 +4579,23 @@ impl PageRenderer {
         clip_mask: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Vec<u8>> {
+        self.rasterise_image_xobject_paint(name, transform, gs, resources, doc, clip_mask, shape_only)
+            .map(|scratch| Self::extract_alpha_as_coverage(&scratch))
+    }
+
+    /// The paint behind [`Self::rasterise_image_xobject_coverage`]: the image alone on a transparent
+    /// scratch pixmap, its premultiplied colour and its coverage. ~keep
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rasterise_image_xobject_paint(
+        &mut self,
+        name: &str,
+        transform: Transform,
+        gs: &GraphicsState,
+        resources: &Object,
+        doc: &PdfDocument,
+        clip_mask: Option<&tiny_skia::Mask>,
+        shape_only: bool,
+    ) -> Option<Pixmap> {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
@@ -4598,7 +4666,7 @@ impl PageRenderer {
                 }
             }
         }
-        Some(Self::extract_alpha_as_coverage(&scratch))
+        Some(scratch)
     }
 
     /// Resolve the shading dict's spot-ink list. Returns
@@ -4663,16 +4731,15 @@ impl PageRenderer {
         if inks.is_empty() { None } else { Some(inks) }
     }
 
-    /// Rasterise the coverage for a shading paint (`sh` operator) by
-    /// re-running `render_shading` into a fresh transparent scratch
-    /// pixmap with [`Self::coverage_only_gs`] (fill_alpha = 1, /Normal
-    /// BM). The shading interpolator paints its gradient colour into
-    /// the scratch, and the alpha channel records per-pixel coverage
-    /// of the gradient geometry intersected with the active clip
-    /// (§8.7.4).
+    /// Rasterise a shading paint (`sh` operator) alone by re-running
+    /// `render_shading` into a fresh transparent scratch pixmap with
+    /// [`Self::coverage_only_gs`] (fill_alpha = 1, /Normal BM). The
+    /// scratch holds the gradient's own premultiplied colour, and its
+    /// alpha channel the per-pixel coverage of the gradient geometry
+    /// intersected with the active clip (§8.7.4).
     ///
     /// Returns `None` when the sidecar is detection-OFF.
-    fn rasterise_shading_coverage(
+    pub(super) fn rasterise_shading_paint(
         &self,
         name: &str,
         transform: Transform,
@@ -4680,12 +4747,12 @@ impl PageRenderer {
         resources: &Object,
         doc: &PdfDocument,
         clip_mask: Option<&tiny_skia::Mask>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Pixmap> {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
         let _ = self.render_shading(&mut scratch, name, transform, &cov_gs, resources, doc, clip_mask);
-        Some(Self::extract_alpha_as_coverage(&scratch))
+        Some(scratch)
     }
 
     /// Coverage-aware compose-first that takes a pre-rasterised path
@@ -4946,58 +5013,43 @@ impl PageRenderer {
         }
     }
 
-    fn overprint_source(&self, gs: &GraphicsState, fill_side: bool) -> Option<OverprintSource> {
+    fn overprint_source(&self, gs: &GraphicsState, doc: &PdfDocument, fill_side: bool) -> Option<OverprintSource> {
         let source = source_for_overprint(gs, fill_side)?;
-        if source.class != SourceCsClass::SeparationOrDeviceN {
-            return Some(source);
-        }
-        let (name, inks) = if fill_side {
-            (&gs.fill_color_space, &gs.fill_spot_inks)
+        let (name, components, process_cmyk) = if fill_side {
+            (&gs.fill_color_space, &gs.fill_color_components, gs.fill_color_cmyk)
         } else {
-            (&gs.stroke_color_space, &gs.stroke_spot_inks)
+            (
+                &gs.stroke_color_space,
+                &gs.stroke_color_components,
+                gs.stroke_color_cmyk,
+            )
         };
-        let family = self
-            .color_spaces
-            .get(name)
-            .and_then(Object::as_array)
-            .and_then(|space| space.first())
-            .and_then(Object::as_name);
-        if !matches!(family, Some("Separation" | "DeviceN")) {
+        let mut space = self.color_spaces.get(name).cloned();
+        if self.is_pattern_space(name) {
+            // A coloured pattern paints the colours of its own cells or shading (§8.7.3.2, §8.7.4.1),
+            // so the current colour is no source. An uncoloured one paints its underlying space. ~keep
+            let underlying = space
+                .as_ref()
+                .and_then(Object::as_array)
+                .and_then(|array| array.get(1))?;
+            space = Some(doc.resolve_object(underlying).unwrap_or_else(|_| underlying.clone()));
+        }
+        if source.class == SourceCsClass::DeviceCmykDirect {
             return Some(source);
         }
-        // Table 149 row 3: a Separation or DeviceN colorant named Cyan, Magenta, Yellow or Black
-        // is a process colorant (§8.6.6.4), so its tint writes that plate. ~keep
-        let mut named = ProcessPlates::default();
-        let mut tints = [0.0_f32; 4];
-        for (ink, tint) in inks {
-            let channel = match ink.as_str() {
-                "Cyan" => ProcessChannel::C,
-                "Magenta" => ProcessChannel::M,
-                "Yellow" => ProcessChannel::Y,
-                "Black" => ProcessChannel::K,
-                _ => continue,
-            };
-            named.0[channel as usize] = true;
-            tints[channel as usize] = tint.clamp(0.0, 1.0);
-        }
-        if named == ProcessPlates::default() {
+        let Some((named, tints)) = space.and_then(|space| named_process_plates(&space, components, doc)) else {
             return Some(source);
-        }
+        };
+        // Table 149 row 3: a Separation or DeviceN writes the process plates its colorants name
+        // (§8.6.6.4), with the /Process values when it declares them (§8.6.6.5). ~keep
+        let cmyk = match (source.class, process_cmyk) {
+            (SourceCsClass::OtherProcess, Some(cmyk)) => cmyk,
+            _ => (tints[0], tints[1], tints[2], tints[3]),
+        };
         Some(OverprintSource {
             class: SourceCsClass::NamedProcess(named),
-            cmyk: (tints[0], tints[1], tints[2], tints[3]),
+            cmyk,
         })
-    }
-
-    /// [`Self::overprint_snapshot`] for a paint whose colours come from its own data, an image or a
-    /// shading, not from the current colour. The plates a process Separation or DeviceN fill names
-    /// are not the plates such a paint writes, so that fill gives it no overprint source. ~keep
-    fn own_colour_overprint_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState, fill_side: bool) -> Option<Vec<u8>> {
-        let source = self.overprint_source(gs, fill_side)?;
-        if matches!(source.class, SourceCsClass::NamedProcess(_)) {
-            return None;
-        }
-        Some(pixmap.data().to_vec())
     }
 
     /// Take a snapshot of `pixmap` when the graphics state has the
@@ -5012,8 +5064,14 @@ impl PageRenderer {
     /// Separation/DeviceN. The per-channel blend function dispatches
     /// on the source class; without the snapshot the painted region
     /// could not be identified for compositing.
-    fn overprint_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState, fill_side: bool) -> Option<Vec<u8>> {
-        if self.overprint_source(gs, fill_side).is_some() {
+    fn overprint_snapshot(
+        &self,
+        pixmap: &Pixmap,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        fill_side: bool,
+    ) -> Option<Vec<u8>> {
+        if self.overprint_source(gs, doc, fill_side).is_some() {
             Some(pixmap.data().to_vec())
         } else {
             None
@@ -5056,13 +5114,14 @@ impl PageRenderer {
             return;
         }
 
-        let Some(source) = self.overprint_source(gs, fill_side) else {
+        let Some(source) = self.overprint_source(gs, doc, fill_side) else {
             return;
         };
         let opm = gs.overprint_mode;
         let alpha_g = if fill_side { gs.fill_alpha } else { gs.stroke_alpha };
         let (sc, sm, sy, sk) = source.cmyk;
         let coverage = coverage.expect("checked above");
+        let spot_ink = self.spot_overprint_ink(source, gs, doc, fill_side);
 
         let icc_path = doc.output_intent_cmyk_profile().is_some();
         let icc_profile = if icc_path {
@@ -5089,6 +5148,10 @@ impl PageRenderer {
             }
             // Effective alpha for this pixel — §11.3.3's α'. ~keep
             let c_alpha = ((cov as f32 / 255.0) * alpha_g).clamp(0.0, 1.0);
+            if let Some(ink) = spot_ink {
+                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
+                continue;
+            }
 
             let plane = self.cmyk_sidecar.as_ref().expect("checked above").cmyk();
             let dc = plane[off] as f32 / 255.0;
@@ -5128,7 +5191,32 @@ impl PageRenderer {
             plane[off + 2] = (my.clamp(0.0, 1.0) * 255.0).round() as u8;
             plane[off + 3] = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
-        let _ = snapshot;
+    }
+
+    /// The alternate colour a spot-only overprint lays on the composite, or `None` for a source
+    /// that writes process plates. Table 149 row 3 keeps every process plate, so the plates alone
+    /// would leave the paint invisible on the RGB raster; a composite device simulates the spot
+    /// ink over the backdrop instead (§11.7.4.1), as an overprint preview does. ~keep
+    fn spot_overprint_ink(
+        &self,
+        source: OverprintSource,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        fill_side: bool,
+    ) -> Option<[f32; 3]> {
+        if source.class != SourceCsClass::SeparationOrDeviceN {
+            return None;
+        }
+        let side = if fill_side { PaintSide::Fill } else { PaintSide::Stroke };
+        let (r, g, b) = self.pipeline_resolve_rgba(doc, gs, side).map_or(
+            if fill_side {
+                gs.fill_color_rgb
+            } else {
+                gs.stroke_color_rgb
+            },
+            |(r, g, b, _)| (r, g, b),
+        );
+        Some([r, g, b])
     }
 
     /// Snapshot the pixmap when the sidecar is active AND the current
@@ -5177,19 +5265,37 @@ impl PageRenderer {
         doc: &PdfDocument,
         fill_side: bool,
     ) -> (f32, f32, f32, f32) {
-        let (r, g, b) = if fill_side {
+        let rgb = if fill_side {
             gs.fill_color_rgb
         } else {
             gs.stroke_color_rgb
         };
-        let r = r.clamp(0.0, 1.0);
-        let g = g.clamp(0.0, 1.0);
-        let b = b.clamp(0.0, 1.0);
+        self.rgb_to_process(rgb, gs, doc)
+    }
+
+    /// [`Self::resolve_rgb_paint_to_cmyk`] for an explicit RGB colour.
+    fn rgb_to_process(
+        &mut self,
+        (r, g, b): (f32, f32, f32),
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+    ) -> (f32, f32, f32, f32) {
+        let transform = self.rgb_to_process_transform(gs, doc);
+        convert_rgb_to_process(transform.as_deref(), (r, g, b))
+    }
+
+    /// The sRGB to OutputIntent CMYK transform [`Self::rgb_to_process`] converts through, or
+    /// `None` for the K=0 inverse. Looking it up hashes the whole profile, so a loop over many
+    /// colours resolves it once and converts with [`convert_rgb_to_process`]. ~keep
+    fn rgb_to_process_transform(
+        &mut self,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+    ) -> Option<Arc<crate::color::SrgbToCmykTransform>> {
         if let Some(profile) = doc.output_intent_cmyk_profile() {
             let intent = crate::color::RenderingIntent::from_pdf_name(&gs.rendering_intent);
             if let Some(transform) = self.icc_transform_cache.get_or_build_srgb_to_cmyk(&profile, intent) {
-                let cmyk = transform.convert_pixel([r, g, b]);
-                return (cmyk[0], cmyk[1], cmyk[2], cmyk[3]);
+                return Some(transform);
             }
         }
         // Process-ink separation for the qcms / no-CMM backends: the inverse of
@@ -5220,7 +5326,76 @@ impl PageRenderer {
             );
             self.k_zero_warning_emitted = true;
         }
-        crate::color::rgb_to_cmyk(r, g, b)
+        None
+    }
+
+    /// Compose the process colour of an image or shading into the CMYK sidecar. Such a paint takes
+    /// its colours from its own samples, not the current colour, so no colour-driven mirror records
+    /// it, and a later overprint would compose against the colour it covered (§11.7.4.3). `paint` is
+    /// the paint alone on a transparent scratch pixmap ([`Self::rasterise_image_xobject_paint`]),
+    /// so the source colour is the paint's own, not the composite over a backdrop the plates may
+    /// not hold (a spot ink's simulation). Its RGB maps to process values as RGB paints do, and
+    /// composes with the plates at its coverage times the fill alpha in the paint's blend mode
+    /// (§11.3.3), against `backdrop_alpha`, the canvas alpha before the paint, which a blend mode
+    /// other than Normal needs. Only for paints in a process colour space without a soft mask: a
+    /// spot paint keeps the process plates, and so does a masked one, whose mask the scratch lacks.
+    pub(super) fn mirror_own_colour_paint_into_sidecar(
+        &mut self,
+        paint: &Pixmap,
+        backdrop_alpha: Option<&[u8]>,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+    ) {
+        // The sidecar is taken out so the plane is written in place while `rgb_to_process` borrows
+        // `self`; nothing is buffered per pixel. ~keep
+        let Some(mut sidecar) = self.cmyk_sidecar.take() else {
+            return;
+        };
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let transform = self.rgb_to_process_transform(gs, doc);
+        let mut converted: HashMap<[u8; 3], [f32; 4]> = HashMap::new();
+        let painted = paint.data().as_chunks::<4>().0.iter();
+        for (index, (source, pixel)) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0).enumerate() {
+            if source[3] == 0 {
+                continue;
+            }
+            let coverage = f32::from(source[3]) / 255.0;
+            let rgb = [0, 1, 2].map(|channel| (f32::from(source[channel]) / coverage).round().min(255.0) as u8);
+            let process = match converted.get(&rgb) {
+                Some(&process) => process,
+                None => {
+                    let (c, m, y, k) = convert_rgb_to_process(
+                        transform.as_deref(),
+                        (
+                            f32::from(rgb[0]) / 255.0,
+                            f32::from(rgb[1]) / 255.0,
+                            f32::from(rgb[2]) / 255.0,
+                        ),
+                    );
+                    let process = [c, m, y, k].map(|ink| ink.clamp(0.0, 1.0));
+                    if converted.len() < OWN_COLOUR_CACHE_ENTRIES {
+                        converted.insert(rgb, process);
+                    }
+                    process
+                }
+            };
+            let process = match backdrop_alpha {
+                Some(alpha) => group_compositing::process_blend(
+                    &gs.blend_mode,
+                    pixel,
+                    f32::from(alpha.get(index).copied().unwrap_or(255)) / 255.0,
+                    process,
+                ),
+                None => process,
+            };
+            let effective = coverage * opacity;
+            for (ink, source) in pixel.iter_mut().zip(process) {
+                *ink = (effective * source * 255.0 + (1.0 - effective) * f32::from(*ink))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
+        self.cmyk_sidecar = Some(sidecar);
     }
 
     /// Mirror an RGB-source paint into the CMYK sidecar via §11.3.4 +
@@ -5524,7 +5699,8 @@ impl PageRenderer {
         if inks.is_empty() {
             return false;
         }
-        inks.iter().any(|(name, _)| sidecar.spot_index(name).is_some())
+        inks.iter()
+            .any(|(name, _)| sidecar.spot_index(name).is_some() || (name == "All" && !sidecar.spot_names().is_empty()))
     }
 
     /// Apply per-pixel spot lane composition for the most recent paint.
@@ -5642,13 +5818,22 @@ impl PageRenderer {
             None => return,
         };
 
-        for (name, tint) in source_inks {
-            // §8.6.6.3: ink not in the device's plate set → no spot
-            // lane to write. The composite RGB pixmap already carries
-            // the alternate-CS approximation. ~keep
-            let Some(idx) = sidecar.spot_index(&name) else {
-                continue;
-            };
+        // §8.6.6.4: the colorant /All paints every spot lane too. ~keep
+        let lanes: Vec<(usize, f32)> = source_inks
+            .iter()
+            .flat_map(|(name, tint)| {
+                let lanes: Vec<usize> = if name == "All" {
+                    (0..sidecar.spot_names().len()).collect()
+                } else {
+                    // §8.6.6.3: ink not in the device's plate set → no spot
+                    // lane to write. The composite RGB pixmap already carries
+                    // the alternate-CS approximation. ~keep
+                    sidecar.spot_index(name).into_iter().collect()
+                };
+                lanes.into_iter().map(move |lane| (lane, *tint))
+            })
+            .collect();
+        for (idx, tint) in lanes {
             let Some((plane, painted)) = sidecar.spot_lane_mut(idx) else {
                 continue;
             };
@@ -5725,7 +5910,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         fill_side: bool,
     ) {
-        let Some(source) = self.overprint_source(gs, fill_side) else {
+        let Some(source) = self.overprint_source(gs, doc, fill_side) else {
             return;
         };
         let opm = gs.overprint_mode;
@@ -5756,7 +5941,10 @@ impl PageRenderer {
         // and recover effective coverage·alpha per pixel. Mirrors the
         // `apply_cmyk_compose_after_paint` recovery for byte-identity
         // with the compose-first path. ~keep
-        let src_rgb_ic = if matches!(source.class, SourceCsClass::NamedProcess(_)) {
+        let src_rgb_ic = if matches!(
+            source.class,
+            SourceCsClass::NamedProcess(_) | SourceCsClass::SeparationOrDeviceN
+        ) {
             // Coverage must be recovered from the alternate RGB the paint actually used. ~keep
             let side = if fill_side { PaintSide::Fill } else { PaintSide::Stroke };
             let (r, g, b) = self.pipeline_resolve_rgba(doc, gs, side).map_or(
@@ -5780,6 +5968,7 @@ impl PageRenderer {
             [r, g, b]
         };
 
+        let spot_ink = self.spot_overprint_ink(source, gs, doc, fill_side);
         let dest = pixmap.data_mut();
         debug_assert_eq!(dest.len(), snapshot.len());
 
@@ -5819,6 +6008,10 @@ impl PageRenderer {
             } else {
                 alpha_g
             };
+            if let Some(ink) = spot_ink {
+                lay_spot_ink(&mut dest[off..off + 3], &snapshot[off..off + 4], ink, c_alpha);
+                continue;
+            }
 
             // Backdrop CMYK from sidecar; additive-clamp fallback when
             // the sidecar is None. ~keep
@@ -6536,6 +6729,19 @@ impl PageRenderer {
             PaintSide::Stroke => (gs.stroke_color_space.as_str(), &gs.stroke_color_components),
         };
         let resolved_space_obj = self.color_spaces.get(space_name);
+        // An uncoloured pattern paints its components in the underlying space (§8.7.3.3). ~keep
+        let underlying = resolved_space_obj
+            .filter(|_| self.is_pattern_space(space_name))
+            .and_then(Object::as_array)
+            .and_then(|array| array.get(1));
+        if let Some(underlying) = underlying {
+            let underlying = doc.resolve_object(underlying).unwrap_or_else(|_| underlying.clone());
+            let logical = match underlying.as_name() {
+                Some(name) => build_logical_color(name, components, None),
+                None => build_logical_color("", components, Some(&underlying)),
+            };
+            return self.run_pipeline_for_logical(doc, &self.color_spaces, logical, gs, side);
+        }
         let logical = build_logical_color(space_name, components, resolved_space_obj);
         self.run_pipeline_for_logical(doc, &self.color_spaces, logical, gs, side)
     }
@@ -8477,6 +8683,43 @@ enum ProcessChannel {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ProcessPlates([bool; 4]);
 
+/// The process plates a Separation or DeviceN colour space names, with the tint `components`
+/// gives each (§8.6.6.4): a colorant Cyan, Magenta, Yellow or Black names its plate and the
+/// Separation colorant /All names all four. `None` for any other space or when no process plate
+/// is named.
+fn named_process_plates(space: &Object, components: &[f32], doc: &PdfDocument) -> Option<(ProcessPlates, [f32; 4])> {
+    let array = space.as_array()?;
+    let deref = |object: &Object| doc.resolve_object(object).unwrap_or_else(|_| object.clone());
+    let colorants = match array.first()?.as_name()? {
+        "Separation" => vec![deref(array.get(1)?)],
+        "DeviceN" => deref(array.get(1)?).as_array()?.clone(),
+        _ => return None,
+    };
+    let mut named = ProcessPlates::default();
+    let mut tints = [0.0_f32; 4];
+    for (index, colorant) in colorants.iter().enumerate() {
+        let channels: &[ProcessChannel] = match colorant.as_name() {
+            Some("Cyan") => &[ProcessChannel::C],
+            Some("Magenta") => &[ProcessChannel::M],
+            Some("Yellow") => &[ProcessChannel::Y],
+            Some("Black") => &[ProcessChannel::K],
+            Some("All") if colorants.len() == 1 => &[
+                ProcessChannel::C,
+                ProcessChannel::M,
+                ProcessChannel::Y,
+                ProcessChannel::K,
+            ],
+            _ => continue,
+        };
+        let tint = components.get(index).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        for &channel in channels {
+            named.0[channel as usize] = true;
+            tints[channel as usize] = tint;
+        }
+    }
+    (named != ProcessPlates::default()).then_some((named, tints))
+}
+
 /// Resolved source colour for the §11.7.4.3 CompatibleOverprint path.
 ///
 /// The CMYK quadruple is the source colour expressed in DeviceCMYK
@@ -8629,6 +8872,72 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
                 })
             }
         }
+    }
+}
+
+/// Whether `space`, a colour space entry of `resources`' content, is Separation or DeviceN, directly,
+/// through a `/ColorSpace` resource name or as the base of an Indexed space (§8.6.6).
+fn space_paints_spot_colours(space: &Object, resources: &Object, doc: &PdfDocument) -> bool {
+    let named = |space: &Object| -> Object {
+        let space = doc.resolve_object(space).unwrap_or_else(|_| space.clone());
+        let Some(space_name) = space.as_name() else {
+            return space;
+        };
+        resources
+            .as_dict()
+            .and_then(|dict| dict.get("ColorSpace"))
+            .and_then(|spaces| doc.resolve_object(spaces).ok())
+            .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
+            .and_then(|entry| doc.resolve_object(&entry).ok())
+            .unwrap_or(space)
+    };
+    let family = |space: &Object| {
+        space
+            .as_array()
+            .and_then(|array| array.first())
+            .and_then(Object::as_name)
+            .map(str::to_string)
+    };
+    let space = named(space);
+    let base = match (
+        family(&space).as_deref(),
+        space.as_array().and_then(|array| array.get(1)),
+    ) {
+        (Some("Indexed"), Some(base)) => named(base),
+        _ => space,
+    };
+    matches!(family(&base).as_deref(), Some("Separation" | "DeviceN"))
+}
+
+/// An RGB colour as process ink through `transform`, or the K=0 inverse of
+/// [`crate::color::cmyk_to_rgb`] without one (see [`PageRenderer::rgb_to_process_transform`]).
+fn convert_rgb_to_process(
+    transform: Option<&crate::color::SrgbToCmykTransform>,
+    (r, g, b): (f32, f32, f32),
+) -> (f32, f32, f32, f32) {
+    let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+    match transform {
+        Some(transform) => {
+            let cmyk = transform.convert_pixel([r, g, b]);
+            (cmyk[0], cmyk[1], cmyk[2], cmyk[3])
+        }
+        None => crate::color::rgb_to_cmyk(r, g, b),
+    }
+}
+
+/// Distinct colours [`PageRenderer::mirror_own_colour_paint_into_sidecar`] keeps converted, so a
+/// photograph's colour cache stays a fixed size; further colours are converted each time.
+const OWN_COLOUR_CACHE_ENTRIES: usize = 4096;
+
+/// Lays a spot ink of alternate colour `ink` over the premultiplied `backdrop` RGBA at coverage
+/// `alpha`, as subtractive inks combine: Multiply composed per §11.3.6, where the backdrop is
+/// transparent the ink itself shows. Writes premultiplied RGB; the rasteriser set the alpha.
+fn lay_spot_ink(dest: &mut [u8], backdrop: &[u8], ink: [f32; 3], alpha: f32) {
+    let backdrop_alpha = f32::from(backdrop[3]) / 255.0;
+    for ((out, &under), ink) in dest.iter_mut().zip(&backdrop[..3]).zip(ink) {
+        let ink = ink.clamp(0.0, 1.0);
+        let composed = f32::from(under) * (1.0 - alpha + alpha * ink) + alpha * (1.0 - backdrop_alpha) * ink * 255.0;
+        *out = composed.round().clamp(0.0, 255.0) as u8;
     }
 }
 
@@ -10503,6 +10812,10 @@ mod sampled_function_tests;
 #[cfg(test)]
 #[path = "spot_mirror_tests.rs"]
 mod spot_mirror_tests;
+
+#[cfg(test)]
+#[path = "own_colour_mirror_tests.rs"]
+mod own_colour_mirror_tests;
 
 #[cfg(test)]
 #[path = "zero_dimension_image_tests.rs"]
