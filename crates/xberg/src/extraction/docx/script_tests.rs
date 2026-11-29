@@ -485,6 +485,10 @@ async fn should_write_issue_3541_docx_table_underline_and_strikethrough_unescape
     }
     let (_, rows) = table_markdown_rows(&table_body(&formatted_runs()), OutputFormat::Djot).await;
     assert_eq!(rows[2], "| a [u]{.underline} {-s-} [v]{.underline}^[2]{.underline}^ |");
+    let struck = r#"<w:r><w:rPr><w:strike/></w:rPr><w:t>a-}b{-c</w:t></w:r>"#;
+    let (cells, rows) = table_markdown_rows(&table_body(struck), OutputFormat::Djot).await;
+    assert_eq!(cells[1], ["a-}b{-c"]);
+    assert_eq!(rows[2], "| {-a\\-}b\\{-c-} |");
 }
 
 #[cfg(feature = "tokio-runtime")]

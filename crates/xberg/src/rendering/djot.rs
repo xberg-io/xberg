@@ -580,10 +580,11 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
 }
 
 /// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text, an
-/// underline as `[x]{.underline}` and a strikethrough as `{-x-}`. A cell with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
-/// its code spans, where a script is not written either; a backslash that already escapes ASCII
-/// punctuation stays as it is unless a marker falls between the two. A cell without scripts keeps
-/// its text as it is. At one offset a closing marker comes before an opening one; a wider span
+/// underline as `[x]{.underline}` and a strikethrough as `{-x-}`. A cell with scripts escapes its
+/// own `^`, `~`, `\\`, the `-` of `-}` and the `{` of `{-` so they cannot pair with the markers,
+/// outside its code spans, where a script is not written either; a backslash that already escapes
+/// ASCII punctuation stays as it is unless a marker falls between the two. A cell without scripts
+/// keeps its text as it is. At one offset a closing marker comes before an opening one; a wider span
 /// opens first and closes last, and of two spans with equal bounds the one recorded last (the
 /// outer, as the inner closes first) opens first and closes last. ~keep
 fn cells_with_djot_scripts(
@@ -643,7 +644,11 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, &str)], code
             })
         {
             escaped = true;
-        } else if matches!(ch, '^' | '~' | '\\') {
+        } else if matches!(ch, '^' | '~' | '\\')
+            // A literal `-}` or `{-` would close or open a strikethrough. ~keep
+            || (ch == '-' && chars.peek().is_some_and(|&(_, next)| next == '}'))
+            || (ch == '{' && chars.peek().is_some_and(|&(_, next)| next == '-'))
+        {
             text.push('\\');
         }
         text.push(ch);
