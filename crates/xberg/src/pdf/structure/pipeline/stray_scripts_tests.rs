@@ -398,3 +398,195 @@ fn a_script_stack_is_left_to_the_stack_rules_while_an_edge_script_beside_it_join
         "y's exponent is marked once: {raised:?}"
     );
 }
+
+fn tall(text: &str, x: f32, width: f32, baseline: f32, font_size: f32, height: f32) -> SegmentData {
+    let mut segment = segment(text, x, width, baseline, font_size);
+    segment.height = height;
+    segment
+}
+
+/// Every superscript and subscript slice of the page's elements, in order.
+fn all_scripts(paragraphs: Vec<PdfParagraph>, kind: &AnnotationKind) -> Vec<String> {
+    let document = crate::pdf::structure::assembly::assemble_internal_document(
+        vec![paragraphs],
+        &[],
+        None,
+        &[],
+        &Default::default(),
+    );
+    document
+        .elements
+        .iter()
+        .flat_map(|element| {
+            element
+                .annotations
+                .iter()
+                .filter(|annotation| &annotation.kind == kind)
+                .map(|annotation| element.text[annotation.start as usize..annotation.end as usize].to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// arXiv 2403.02894 p. 4 sets `Ent(X̂)` with brackets 20.8 pt tall beside 13 pt text, and NIST SP
+/// 800-22 p. 33 `(1 − 0.2888·2)` with a 15.8 pt bracket over a 13.3 pt digit: the text after a
+/// bracket is not its script. A word is not a script either, nor a lone comma.
+#[test]
+fn a_bracket_a_word_and_a_comma_take_no_part_in_edge_scripts() {
+    let bracket = tall("(", 156.33, 3.30, 465.0, 13.0, 20.80);
+    let text = segment("X", 160.46, 7.24, 467.4, 9.0);
+    assert!(!is_edge_script_of(&bracket, &text), "a stretched bracket is no base");
+    let open = segment("(", 162.46, 5.27, 288.0, 16.0);
+    assert!(!is_edge_script_of(&open, &segment("1", 164.89, 6.0, 290.0, 12.0)));
+    let x = segment("x", 100.0, 5.0, 500.0, 12.0);
+    assert!(
+        !is_edge_script_of(&x, &segment("Mean", 105.0, 20.0, 505.0, 8.0)),
+        "a word"
+    );
+    assert!(!is_edge_script_of(&x, &segment(",", 105.0, 2.0, 498.0, 8.0)), "a comma");
+    assert!(
+        is_edge_script_of(&x, &segment("nd", 105.0, 6.0, 505.0, 8.0)),
+        "a two-letter suffix"
+    );
+}
+
+/// NIST SP 811 p. 18's units column: each row's exponent starts where the `m` of its own row ends,
+/// and the row above, 1.05 em up, has an `m` ending at the same x. An exponent sits at most a third
+/// of an em below a base, so it hangs on its own row's `m`.
+#[test]
+fn an_exponent_in_a_column_of_units_hangs_on_its_own_row() {
+    let page = vec![
+        segment("m", 383.40, 7.80, 513.1, 10.9),
+        segment("−1", 391.14, 6.90, 517.4, 7.0),
+        segment("m", 383.40, 7.80, 501.6, 10.9),
+        segment("2", 391.14, 3.24, 505.9, 7.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, Some(0), None, Some(2)]);
+}
+
+/// arXiv 2403.02894 p. 2's `πτ²`: the exponent starts at `τ`'s right edge, past the end of the
+/// italic `jk` before it. The nearest edge decides the base.
+#[test]
+fn a_script_hangs_on_the_run_whose_edge_it_touches() {
+    let page = vec![
+        segment("jk", 222.26, 19.0, 210.6, 11.0),
+        segment("τ", 238.87, 4.34, 210.6, 11.0),
+        segment("2", 243.30, 2.85, 215.4, 7.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, Some(1)]);
+    let crowded = vec![
+        segment("k", 222.26, 20.5, 210.6, 11.0),
+        segment("τ", 238.87, 4.34, 210.6, 11.0),
+        segment("2", 243.30, 2.85, 215.4, 7.0),
+    ];
+    let segments: Vec<&SegmentData> = crowded.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None], "two edges equally near");
+}
+
+/// NIST SP 800-22 p. 67's exponent `2^{r(Q+M−r)−MQ}` runs past the pieces a script may carry; it
+/// is refused whole, neither moved nor marked in part.
+#[test]
+fn an_exponent_longer_than_the_piece_cap_is_refused_whole() {
+    let mut page = vec![segment("2", 100.0, 5.0, 300.0, 10.0)];
+    for (text, x, width) in [
+        ("r", 105.0, 3.5),
+        ("(Q", 108.5, 7.0),
+        ("+M", 115.5, 8.0),
+        ("−r)", 123.5, 7.5),
+        ("−MQ", 131.0, 12.0),
+    ] {
+        page.push(segment(text, x, width, 304.5, 7.0));
+    }
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert!(script_parents(&segments).iter().all(Option::is_none));
+    let paragraphs = paragraphs_of(page, 10.0);
+    assert!(all_scripts(paragraphs, &AnnotationKind::Superscript).is_empty());
+}
+
+/// NIST SP 800-22 p. 74 marks the `m` after a tall bracket as an exponent; the comma and the `n`
+/// after it are text of the line and take no markup from it.
+#[test]
+fn markup_on_a_brackets_script_does_not_spread_to_the_text_after_it() {
+    let page = vec![
+        tall("(", 100.0, 3.3, 100.0, 10.0, 20.7),
+        segment("m", 103.4, 5.0, 103.0, 7.0),
+        segment(",", 108.5, 1.8, 103.0, 7.0),
+        segment("n", 110.4, 3.5, 103.0, 7.0),
+        tall(")", 114.0, 3.3, 100.0, 10.0, 20.7),
+    ];
+    let raised = all_scripts(paragraphs_of(page, 10.0), &AnnotationKind::Superscript);
+    assert!(
+        raised
+            .iter()
+            .all(|script| !script.contains(',') && !script.contains('n')),
+        "{raised:?}"
+    );
+}
+
+/// NIST SP 800-22 p. 49's `v_{i₁…iₘ}`: the scripts of `v` already sit on its line in x order, with a
+/// run that is no script of `v` between them. The line is left as the grouper built it.
+#[test]
+fn scripts_already_on_their_bases_line_keep_its_order() {
+    let page = vec![
+        segment("v", 100.0, 5.0, 100.0, 10.0),
+        segment("i", 105.1, 2.0, 98.0, 7.0),
+        segment("1", 107.1, 1.5, 102.4, 4.5),
+        segment("m", 108.7, 5.0, 98.0, 7.0),
+    ];
+    let mut paragraphs = blocks_to_paragraphs(page, &[(10.0, None)], &[]);
+    let before = line_texts(&paragraphs);
+    assert_eq!(before, [[["v", "i", "1", "m"]]], "one line in x order");
+    join_stray_scripts(&mut paragraphs);
+    assert_eq!(line_texts(&paragraphs), before);
+}
+
+/// NTRS 20040081236 p. 13: display equation (1) ends in its number, without a full stop, and the
+/// exponent of `10⁶`, raised 0.45 em, was a paragraph of its own between it and "per degree.". The
+/// exponent joins the equation, and the equation still does not run into the prose after it.
+#[test]
+fn a_display_equation_stays_apart_from_the_prose_its_stray_exponent_stood_before() {
+    let page = vec![
+        segment(
+            "the lift-curve slope for this airfoil should be expressed as",
+            315.0,
+            135.26,
+            467.0,
+            10.0,
+        ),
+        segment("βC = 0.1025 + 0.00485 Log(Re/10", 354.87, 146.32, 447.5, 10.0),
+        segment(")", 506.47, 3.33, 447.5, 10.0),
+        segment("(1)", 537.0, 11.66, 447.5, 10.0),
+        segment("6", 501.72, 3.5, 452.0, 7.0),
+        segment(
+            "per degree. For the drag-coefficient data obtained with a",
+            315.0,
+            227.71,
+            425.5,
+            10.0,
+        ),
+    ];
+    let paragraphs = paragraphs_of(page, 10.0);
+    let equation = holding(&paragraphs, &["βC = 0.1025 + 0.00485 Log(Re/10", "6"]).expect("the exponent joins 10");
+    assert!(
+        !texts(equation).contains(&"per degree. For the drag-coefficient data obtained with a"),
+        "{:?}",
+        line_texts(&paragraphs)
+    );
+}
+
+#[test]
+fn inline_math_never_crosses_an_emphasis_boundary() {
+    use crate::types::document_structure::TextAnnotation;
+    let italic = |start: u32, end: u32| TextAnnotation {
+        start,
+        end,
+        kind: AnnotationKind::Italic,
+    };
+    // `*cn n* =1 *N*`: a span from the second `n` to `N` would open inside the first italic run.
+    let annotations = [italic(0, 4), italic(8, 9)];
+    assert!(crate::pdf::structure::assembly::crosses_emphasis(&annotations, 3, 9));
+    assert!(!crate::pdf::structure::assembly::crosses_emphasis(&annotations, 5, 7));
+    assert!(!crate::pdf::structure::assembly::crosses_emphasis(&annotations, 0, 9));
+}

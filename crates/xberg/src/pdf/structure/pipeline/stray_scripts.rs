@@ -15,12 +15,17 @@ use crate::pdf::hierarchy::SegmentData;
 use crate::pdf::structure::types::PdfParagraph;
 
 use super::{
-    INLINE_STYLE_BASELINE_TOLERANCE, INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR, continues_script_run, is_edge_script_of,
+    INLINE_STYLE_BASELINE_TOLERANCE, INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR, is_edge_script_of, is_script_piece_of,
+    is_script_sign_text,
 };
 
 /// Two halves of a row cut apart by a script differ in size by at most this many points, the
 /// paragraph grouper's own font-change threshold.
 const ROW_FONT_TOLERANCE_PT: f32 = 1.5;
+
+/// Two runs whose right edges lie within this many ems of the base of each other are equally near
+/// a script's start, and the script is left where it is.
+const NEAREST_BASE_TIE_EM: f32 = 0.1;
 
 /// A segment's place on the page: paragraph, line and position in the line.
 type Position = (usize, usize, usize);
@@ -34,7 +39,10 @@ type Position = (usize, usize, usize);
 /// where it is, so a line the grouper kept whole is never changed. A footnote mark opens its own
 /// line and hangs on no run's right edge, so it stays too. A page with a rotated run, or with a
 /// formula `math_latex` rebuilt, is left as is.
-pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
+///
+/// Returns where a dropped paragraph stood between two that were not rejoined: the stray kept them
+/// apart before, and [`keeps_apart`] keeps the continuation merge from joining them now.
+pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) -> Vec<RowBreak> {
     let positions: Vec<Position> = paragraphs
         .iter()
         .enumerate()
@@ -54,7 +62,7 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
             !segment.is_unrotated() || crate::pdf::native::math_latex::sentinels::contains_sentinel(&segment.text)
         })
     {
-        return;
+        return Vec::new();
     }
     let parents = script_parents(&segments);
     let children = ordered_children(&segments, &parents);
@@ -64,7 +72,10 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
         let mut order = Vec::new();
         visit(root, &children, &mut order);
         let same_paragraph = order.iter().all(|&member| positions[member].0 == positions[root].0);
-        if same_paragraph && order.windows(2).all(|pair| pair[1] == pair[0] + 1) {
+        let on_base_line = order
+            .iter()
+            .all(|&member| positions[member].0 == positions[root].0 && positions[member].1 == positions[root].1);
+        if on_base_line || (same_paragraph && order.windows(2).all(|pair| pair[1] == pair[0] + 1)) {
             continue;
         }
         for &member in &order[1..] {
@@ -76,7 +87,7 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
         );
     }
     if inserted.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut touched = vec![false; paragraphs.len()];
     for (flat, &(paragraph, _, _)) in positions.iter().enumerate() {
@@ -84,7 +95,37 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) {
             touched[paragraph] = true;
         }
     }
-    rebuild(paragraphs, &moved, inserted, &touched);
+    rebuild(paragraphs, &moved, inserted, &touched)
+}
+
+/// Where a paragraph the move emptied stood: the last segment of the paragraph before it and the
+/// first of the one after, by position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RowBreak {
+    before: [u32; 4],
+    after: [u32; 4],
+}
+
+fn position_key(segment: &SegmentData) -> [u32; 4] {
+    [segment.x, segment.baseline_y, segment.width, segment.font_size].map(f32::to_bits)
+}
+
+fn row_break(previous: &PdfParagraph, next: &PdfParagraph) -> Option<RowBreak> {
+    let last = previous.lines.last()?.segments.last()?;
+    let first = next.lines.first()?.segments.first()?;
+    Some(RowBreak {
+        before: position_key(last),
+        after: position_key(first),
+    })
+}
+
+/// Whether a stray script paragraph stood between `current` and `next` until it was moved out.
+///
+/// The stray, set smaller than either neighbour, kept the continuation merge from joining them, so
+/// they stay apart: NTRS 20040081236 p. 13 would otherwise run display equation (1) into "per
+/// degree.", and NASA TP 2002-211556 p. 10 equation (1) into the paragraph after it.
+pub(super) fn keeps_apart(breaks: &[RowBreak], current: &PdfParagraph, next: &PdfParagraph) -> bool {
+    !breaks.is_empty() && row_break(current, next).is_some_and(|key| breaks.contains(&key))
 }
 
 /// Which segments belong to a nested script stack, as its base or a member. Stack placement has set
@@ -103,8 +144,8 @@ fn stack_segments(segments: &[&SegmentData]) -> Vec<bool> {
     stacked
 }
 
-/// For each segment, the one run it hangs on as a script, if exactly one does; a later piece of a
-/// script hangs on that script's base. Members and bases of a script stack take no part.
+/// For each segment, the run it hangs on as a script; a later piece of a script hangs on that
+/// script's base. Members and bases of a script stack take no part.
 fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
     let stacked = stack_segments(segments);
     let max_font = segments
@@ -120,52 +161,119 @@ fn script_parents(segments: &[&SegmentData]) -> Vec<Option<usize>> {
         .filter(|(right, _)| right.is_finite())
         .collect();
     edges.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let reach = max_font * super::EDGE_SCRIPT_MAX_EDGE_OFFSET_EM;
-    let mut parents: Vec<Option<usize>> = segments
-        .iter()
-        .enumerate()
-        .map(|(index, script)| {
-            let start = script.upright_advance_extent().0;
-            if stacked[index] || !super::is_compact_script_text(&script.text) || !start.is_finite() {
-                return None;
-            }
-            let first = edges.partition_point(|(right, _)| *right < start - reach);
-            let mut bases = edges[first..]
-                .iter()
-                .take_while(|(right, _)| *right <= start + reach)
-                .map(|&(_, base)| base)
-                .filter(|&base| {
-                    base != index
-                        && is_edge_script_of(segments[base], script)
-                        && !segments
-                            .get(index + 1)
-                            .is_some_and(|next| super::opens_script_stack(segments[base], script, next))
-                });
-            let base = bases.next()?;
-            bases.next().is_none().then_some(base)
-        })
+    let edges = RightEdges {
+        edges,
+        reach: max_font * super::EDGE_SCRIPT_MAX_EDGE_OFFSET_EM,
+    };
+    let mut parents: Vec<Option<usize>> = (0..segments.len())
+        .map(|index| edge_base(segments, &stacked, &edges, index))
         .collect();
-    let mut frontier: Vec<usize> = (0..segments.len()).filter(|&index| parents[index].is_some()).collect();
-    for _ in 0..super::MAX_SCRIPT_PIECES {
-        let mut pieces = Vec::new();
-        for next in 0..segments.len() {
-            if stacked[next] || parents[next].is_some() {
-                continue;
+    let heads: Vec<usize> = (0..segments.len()).filter(|&index| parents[index].is_some()).collect();
+    let mut claimed = vec![false; segments.len()];
+    for head in heads {
+        let Some(base) = parents[head] else { continue };
+        let free = |candidate: usize| {
+            !stacked[candidate] && parents[candidate].is_none() && !claimed[candidate] && candidate != base
+        };
+        match piece_chain(segments, free, base, head) {
+            Some(chain) => {
+                for piece in chain {
+                    parents[piece] = Some(base);
+                    claimed[piece] = true;
+                }
             }
-            let mut owners = frontier
-                .iter()
-                .filter(|&&script| continues_script_run(segments[script], segments[next]));
-            if let (Some(&script), None) = (owners.next(), owners.next()) {
-                parents[next] = parents[script];
-                pieces.push(next);
-            }
+            None => parents[head] = None,
         }
-        if pieces.is_empty() {
-            break;
-        }
-        frontier = pieces;
     }
     parents
+}
+
+/// The right edges of a page's runs, sorted, with the reach a script may start from one.
+struct RightEdges {
+    edges: Vec<(f32, usize)>,
+    reach: f32,
+}
+
+/// The run `segments[index]` hangs on as an edge script: of the runs it is sized and shifted to be a
+/// script of, the one whose right edge lies nearest its start. Nothing when that run does not carry
+/// it, when another run's edge lies about as near, or when a run of the base's line spans across the
+/// script's start, so a script is never moved onto a base it does not touch.
+fn edge_base(segments: &[&SegmentData], stacked: &[bool], edges: &RightEdges, index: usize) -> Option<usize> {
+    let script = segments[index];
+    let start = script.upright_advance_extent().0;
+    if stacked[index] || !super::is_compact_script_text(&script.text) || !start.is_finite() {
+        return None;
+    }
+    let first = edges.edges.partition_point(|(right, _)| *right < start - edges.reach);
+    let mut near: Vec<(f32, usize)> = edges.edges[first..]
+        .iter()
+        .take_while(|(right, _)| *right <= start + edges.reach)
+        .filter(|&&(_, base)| {
+            base != index
+                && segments[base].font_size > script.font_size
+                && super::is_sized_and_shifted_script_of(segments[base], script)
+        })
+        .map(|&(right, base)| ((start - right).abs(), base))
+        .collect();
+    near.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let &(distance, base) = near.first()?;
+    let carrier = segments[base];
+    let tie = carrier.font_size * NEAREST_BASE_TIE_EM;
+    if near.get(1).is_some_and(|&(other, _)| other - distance <= tie) {
+        return None;
+    }
+    let overlap = carrier.font_size * super::EDGE_SCRIPT_MAX_EDGE_OFFSET_EM;
+    let line_tolerance = carrier.font_size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
+    let spanned = segments.iter().enumerate().any(|(other, run)| {
+        let (left, right) = run.upright_advance_extent();
+        other != base
+            && other != index
+            && run.font_size > script.font_size
+            && (run.upright_baseline() - carrier.upright_baseline()).abs() <= line_tolerance
+            && left < start - overlap
+            && right > start + overlap
+    });
+    let opens_stack = segments
+        .get(index + 1)
+        .is_some_and(|next| super::opens_script_stack(carrier, script, next));
+    (!spanned && !opens_stack && is_edge_script_of(carrier, script)).then_some(base)
+}
+
+/// The later pieces of the script `head` of `base`, in order: each the one free run that continues
+/// the piece before as a script of `base`. A chain longer than [`super::MAX_SCRIPT_PIECES`] is
+/// refused whole, and trailing signs with no piece after them are dropped.
+fn piece_chain(
+    segments: &[&SegmentData],
+    free: impl Fn(usize) -> bool,
+    base: usize,
+    head: usize,
+) -> Option<Vec<usize>> {
+    let carrier = segments[base];
+    let mut chain: Vec<usize> = Vec::new();
+    let mut last = head;
+    loop {
+        let mut next = (0..segments.len()).filter(|&candidate| {
+            candidate != last
+                && candidate != head
+                && free(candidate)
+                && is_script_piece_of(carrier, segments[last], segments[candidate])
+        });
+        let (Some(piece), None) = (next.next(), next.next()) else {
+            break;
+        };
+        if chain.len() == super::MAX_SCRIPT_PIECES || chain.contains(&piece) {
+            return None;
+        }
+        chain.push(piece);
+        last = piece;
+    }
+    while chain
+        .last()
+        .is_some_and(|&piece| is_script_sign_text(&segments[piece].text))
+    {
+        chain.pop();
+    }
+    Some(chain)
 }
 
 /// The scripts of each segment, in the order they read: by where they start, a raised script before
@@ -203,7 +311,8 @@ fn rebuild(
     moved: &[bool],
     mut inserted: HashMap<usize, Vec<SegmentData>>,
     touched: &[bool],
-) {
+) -> Vec<RowBreak> {
+    let mut breaks = Vec::new();
     let mut joined: Vec<PdfParagraph> = Vec::with_capacity(paragraphs.len());
     let mut emptied_since_kept = false;
     let mut first_flat = 0;
@@ -221,11 +330,16 @@ fn rebuild(
             Some(previous) if emptied_since_kept && continues_row(previous, &paragraph) => {
                 append_row(previous, paragraph);
             }
+            Some(previous) if emptied_since_kept => {
+                breaks.extend(row_break(previous, &paragraph));
+                joined.push(paragraph);
+            }
             _ => joined.push(paragraph),
         }
         emptied_since_kept = false;
     }
     *paragraphs = joined;
+    breaks
 }
 
 /// Takes the moved scripts out of `paragraph`, whose segments are numbered on from `first_flat`, and

@@ -1408,7 +1408,9 @@ fn push_text_with_inline_math(
     let spans: Vec<(usize, usize)> = spans
         .into_iter()
         .map(|(start, end)| (start as usize, end as usize))
-        .filter(|&(start, end)| math_span_holds_its_scripts(text, &scripts, start, end))
+        .filter(|&(start, end)| {
+            math_span_holds_its_scripts(text, &scripts, start, end) && !crosses_emphasis(&annotations, start, end)
+        })
         .collect();
     if spans.is_empty() {
         return builder.push_paragraph(text, annotations, page, bbox);
@@ -1454,6 +1456,19 @@ fn push_text_with_inline_math(
     let index = builder.push_paragraph(&marked, annotations, page, bbox);
     builder.merge_attribute(index, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, text);
     index
+}
+
+/// Whether a bold or italic run starts or ends strictly inside `start..end` while the other end lies
+/// outside it. Delimiters written there would interleave with the emphasis markers (`*cn $n* =1 *N$*`
+/// on arXiv 2403.02894 p. 2), so such a span is not set as math.
+pub(super) fn crosses_emphasis(annotations: &[TextAnnotation], start: usize, end: usize) -> bool {
+    annotations
+        .iter()
+        .filter(|annotation| matches!(annotation.kind, AnnotationKind::Bold | AnnotationKind::Italic))
+        .any(|annotation| {
+            let (a, b) = (annotation.start as usize, annotation.end as usize);
+            (a < start && start < b && b < end) || (start < a && a < end && end < b)
+        })
 }
 
 /// Resolve the native math sentinels in `text`: each formula becomes `$..$` (`$$..$$` for a
@@ -1740,38 +1755,83 @@ pub(super) fn segment_script_kind(
 }
 
 pub(super) fn segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
-    based_segment_script(segments, index).or_else(|| continued_segment_script(segments, index))
+    based_segment_script(segments, index)
+        .map(|(script, _)| script)
+        .or_else(|| continued_segment_script(segments, index))
 }
 
 /// The script a later piece of a script reads in: `−` and `1` of `x_{m−1}` follow `m` at its size
 /// on its line, but start too far from `x` to be scripts of it.
+///
+/// Each piece must itself be sized and shifted as a script of the base the first piece hangs on,
+/// and that base must carry scripts, so markup set on a bracket's exponent does not spread onto the
+/// text after it. A chain longer than [`super::pipeline::MAX_SCRIPT_PIECES`] is refused whole, and a
+/// trailing sign with no piece after it is not a piece.
 fn continued_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
-    let mut piece = index;
-    for _ in 0..super::pipeline::MAX_SCRIPT_PIECES {
-        let previous = piece.checked_sub(1)?;
-        if !super::pipeline::continues_script_run(segments[previous], segments[piece]) {
+    use super::pipeline::{MAX_SCRIPT_PIECES, is_script_piece_of, is_script_sign_text};
+
+    let mut head = index;
+    let (script, base) = loop {
+        let previous = head.checked_sub(1)?;
+        if index - previous > MAX_SCRIPT_PIECES {
             return None;
         }
-        if let Some(script) = based_segment_script(segments, previous) {
-            return Some(script);
+        head = previous;
+        if let Some((script, base)) = based_segment_script(segments, head) {
+            break (script, base?);
         }
-        piece = previous;
+    };
+    let base = segments[base];
+    let is_piece = |at: usize| is_script_piece_of(base, segments[at - 1], segments[at]);
+    if !(head + 1..=index).all(is_piece) {
+        return None;
     }
-    None
+    let mut end = index;
+    while end + 1 < segments.len() && is_piece(end + 1) {
+        end += 1;
+        if end - head > MAX_SCRIPT_PIECES {
+            return None;
+        }
+    }
+    while end > head && is_script_sign_text(&segments[end].text) {
+        end -= 1;
+    }
+    (index <= end).then_some(script)
+}
+
+/// Whether more than [`super::pipeline::MAX_SCRIPT_PIECES`] pieces follow the script at `index` of
+/// `base`. Such a chain (`2^{r(Q+M−r)−MQ}`) is refused whole rather than marked in part.
+fn piece_chain_overflows(
+    segments: &[&crate::pdf::hierarchy::SegmentData],
+    base: &crate::pdf::hierarchy::SegmentData,
+    index: usize,
+) -> bool {
+    (index + 1..segments.len())
+        .take(super::pipeline::MAX_SCRIPT_PIECES + 1)
+        .take_while(|&at| super::pipeline::is_script_piece_of(base, segments[at - 1], segments[at]))
+        .count()
+        > super::pipeline::MAX_SCRIPT_PIECES
 }
 
 /// The script `segments[index]` reads in from the base it hangs on.
-fn based_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
+///
+/// With it comes the index of that base, when the script hangs on a run of `segments` rather than
+/// on the parent sign of a stack.
+fn based_segment_script(
+    segments: &[&crate::pdf::hierarchy::SegmentData],
+    index: usize,
+) -> Option<(SegmentScript, Option<usize>)> {
     let script = segments[index];
     if let Some(parent) = super::pipeline::adjacent_outer_sign_parent(segments, index) {
-        return Some(SegmentScript {
+        let script = SegmentScript {
             kind: if script.upright_baseline() > parent.upright_baseline() {
                 AnnotationKind::Superscript
             } else {
                 AnnotationKind::Subscript
             },
             annotate: true,
-        });
+        };
+        return Some((script, None));
     }
     segments[..index]
         .iter()
@@ -1787,7 +1847,8 @@ fn based_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index:
                         || (super::pipeline::is_edge_script_of(base, script)
                             && !segments
                                 .get(index + 1)
-                                .is_some_and(|next| super::pipeline::opens_script_stack(base, script, next)))))
+                                .is_some_and(|next| super::pipeline::opens_script_stack(base, script, next))
+                            && !piece_chain_overflows(segments, base, index))))
                     || super::pipeline::script_stack_members(segments, index - 1 - back).contains(&index))
             {
                 return None;
@@ -1799,14 +1860,18 @@ fn based_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index:
                 && base.height.is_finite()
                 && base.height > 0.0
                 && base.height.to_bits() == script.height.to_bits();
-            Some(SegmentScript {
-                kind: if shift > 0.0 {
-                    AnnotationKind::Superscript
-                } else {
-                    AnnotationKind::Subscript
+            let kind = if shift > 0.0 {
+                AnnotationKind::Superscript
+            } else {
+                AnnotationKind::Subscript
+            };
+            Some((
+                SegmentScript {
+                    kind,
+                    annotate: !same_row_style,
                 },
-                annotate: !same_row_style,
-            })
+                Some(index - 1 - back),
+            ))
         })
 }
 
