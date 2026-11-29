@@ -355,8 +355,8 @@ fn build_internal_document(
                     }
                     None => table,
                 };
-                let grid = grid_table.to_markdown_cell_grid_with_math();
-                let (cells, math) = crate::rendering::table_math::split_cell_grid(grid);
+                let grid = grid_table.to_markdown_cell_grid_with_annotations();
+                let (cells, math, scripts) = crate::rendering::table_math::split_cell_grid(grid);
                 if !cells.is_empty() {
                     let cell_styles = resolve_table_cell_styles(doc, table);
                     let element_index =
@@ -370,9 +370,7 @@ fn build_internal_document(
                                 .to_cell_grid(crate::extraction::docx::parser::Paragraph::to_text_with_math_delimiters),
                         ),
                     );
-                    if let Some(encoded) = math {
-                        builder.set_table_math_annotations(element_index, encoded);
-                    }
+                    builder.set_table_cell_annotations(element_index, math, scripts);
                 }
                 push_note_refs(&mut builder, table_note_refs, current_page);
             }
@@ -500,30 +498,20 @@ fn build_internal_document(
     }
 
     for note in doc.footnotes.iter().chain(doc.endnotes.iter()) {
-        let text: String = note
-            .paragraphs
-            .iter()
-            .map(|p| p.runs_to_markdown())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let (text, annotations) = paragraphs_markdown(&note.paragraphs, " ");
         if !text.is_empty() {
             let key = note_key(note.note_type, &note.id);
-            let idx = builder.push_footnote_definition(&text, &key, None);
+            let idx = builder.push_footnote_definition_with_annotations(&text, annotations, &key, None);
             builder.set_layer(idx, ContentLayer::Footnote);
         }
     }
 
     // Comment definitions (#82, #300) — see the comment-reference scan above.
     for comment in &doc.comments {
-        let text: String = comment
-            .paragraphs
-            .iter()
-            .map(|p| p.runs_to_markdown())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let (text, annotations) = paragraphs_markdown(&comment.paragraphs, " ");
         if !text.is_empty() {
             let key = format!("cmt{}", comment.id);
-            let idx = builder.push_comment_definition(&text, &key, None);
+            let idx = builder.push_comment_definition_with_annotations(&text, annotations, &key, None);
             builder.set_layer(idx, ContentLayer::Footnote);
         }
     }
@@ -592,16 +580,11 @@ fn push_header_footer_content(
     layer: crate::types::document_structure::ContentLayer,
     seen: &mut ahash::AHashSet<String>,
 ) {
-    let text: String = hf
-        .paragraphs
-        .iter()
-        .map(|p| p.runs_to_markdown())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let (text, annotations) = paragraphs_markdown(&hf.paragraphs, "\n");
     // ~keep Keys carry a kind prefix so a paragraph whose text happens to spell a table's cell
     // grid cannot suppress that table.
-    if !text.is_empty() && seen.insert(format!("p:{text}")) {
-        let idx = builder.push_paragraph(&text, vec![], None, None);
+    if !text.is_empty() && seen.insert(format!("p:{text}:{annotations:?}")) {
+        let idx = builder.push_paragraph(&text, annotations, None, None);
         builder.set_layer(idx, layer);
     }
 
@@ -609,12 +592,37 @@ fn push_header_footer_content(
         // Previously read no span at all, so a merged header/footer cell shifted every
         // following cell left; now shares the same origin-once grid as body tables
         // (xberg-io/xberg#1549). ~keep
-        let cells = table.to_cell_grid(crate::extraction::docx::parser::Paragraph::runs_to_markdown);
-        if !cells.is_empty() && seen.insert(format!("t:{cells:?}")) {
+        let (cells, _, scripts) =
+            crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
+        if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{scripts:?}")) {
             let idx = builder.push_table_from_cells(&cells, None, None);
+            builder.set_table_cell_annotations(idx, None, scripts);
             builder.set_layer(idx, layer);
         }
     }
+}
+
+/// Join paragraphs' Markdown with `separator`, their scripts as annotations on the joined text.
+fn paragraphs_markdown(
+    paragraphs: &[crate::extraction::docx::parser::Paragraph],
+    separator: &str,
+) -> (String, Vec<crate::types::TextAnnotation>) {
+    let mut text = String::new();
+    let mut annotations = Vec::new();
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        if index > 0 {
+            text.push_str(separator);
+        }
+        let offset = text.len() as u32;
+        let (paragraph_text, _, scripts) = paragraph.runs_to_markdown_with_annotations();
+        text.push_str(&paragraph_text);
+        annotations.extend(scripts.into_iter().map(|mut annotation| {
+            annotation.start += offset;
+            annotation.end += offset;
+            annotation
+        }));
+    }
+    (text, annotations)
 }
 
 /// Push a paragraph's display equations as formula elements, returning the first one's index. A paragraph
@@ -1018,8 +1026,9 @@ fn convert_docx_table_to_table(
     // Same grid as the element builder's Table arm above, and the same reason: a
     // gridSpan/vMerge cell must appear once, not cloned per covered column/row
     // (xberg-io/xberg#1549). ~keep
-    let (cells, math) = crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_math());
-    let markdown = crate::rendering::table_math::render_table_markdown(&cells, math.as_deref());
+    let (cells, math, scripts) =
+        crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_annotations());
+    let markdown = crate::rendering::table_math::render_table_markdown(&cells, math.as_deref(), scripts.as_deref());
 
     Table {
         cells,
@@ -2440,6 +2449,68 @@ mod tests {
         );
         assert_eq!(result.tables.len(), 1, "{:?}", result.tables);
         assert_eq!(result.tables[0].cells, vec![vec!["X".to_string()]]);
+    }
+
+    #[tokio::test]
+    async fn header_footer_and_comment_scripts_render_as_the_body_writes_them_gh3505() {
+        use crate::core::config::ContentFilterConfig;
+        const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let runs = concat!(
+            r#"<w:r><w:t xml:space="preserve">10</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>9</w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> H</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>"#,
+            r#"<w:r><w:t>O</w:t></w:r>"#,
+        );
+        let header = format!(
+            r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Head</w:t></w:r></w:p><w:p>{runs}</w:p><w:tbl><w:tr><w:tc><w:p>{runs}</w:p></w:tc></w:tr></w:tbl></w:hdr>"#
+        );
+        let footer = format!(r#"<w:ftr xmlns:w="{W}"><w:p>{runs}</w:p></w:ftr>"#);
+        let comments = format!(
+            r#"<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="A"><w:p>{runs}</w:p></w:comment></w:comments>"#
+        );
+        let body = format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body></w:document>"#
+        );
+        let data = build_hf_docx(
+            &body,
+            DEFAULT_HF_SECT,
+            &[
+                ("word/header1.xml", header.as_str()),
+                ("word/footer1.xml", footer.as_str()),
+                ("word/comments.xml", comments.as_str()),
+            ],
+        );
+        for escape_markdown in [false, true] {
+            let config = ExtractionConfig {
+                escape_markdown,
+                content_filter: Some(ContentFilterConfig {
+                    include_headers: true,
+                    include_footers: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut internal = DocxExtractor::new()
+                .extract_content(&data, DOCX_MIME, &config)
+                .await
+                .unwrap();
+            internal.escape_markdown = escape_markdown;
+            let content = crate::rendering::render_markdown(&internal);
+            let scripts = "10<sup>9</sup> H<sub>2</sub>O";
+            let lines: Vec<_> = content.lines().filter(|line| line.contains("<sup>")).collect();
+            assert_eq!(
+                lines,
+                [
+                    format!("Head {scripts}"),
+                    format!("| {scripts} |"),
+                    scripts.to_string(),
+                    format!("    {scripts}"),
+                ],
+                "escape {escape_markdown}: {content}"
+            );
+            assert!(!content.contains('~'), "{content}");
+        }
     }
 
     #[tokio::test]

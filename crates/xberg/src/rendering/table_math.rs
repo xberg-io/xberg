@@ -14,7 +14,7 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 pub(crate) const TABLE_CELL_MATH_ATTRIBUTE: &str = "xberg:internal:table-cell-math";
 
 #[cfg(any(feature = "office", test))]
-type MathCell = (String, Vec<(Range<usize>, bool)>);
+type MathCell = (String, Vec<(Range<usize>, bool)>, Vec<TextAnnotation>);
 type CellAnnotations = AHashMap<(usize, usize), Vec<TextAnnotation>>;
 
 #[derive(Serialize, Deserialize)]
@@ -24,9 +24,12 @@ struct CellMathAnnotation {
     annotation: TextAnnotation,
 }
 
+/// Split a cell grid into its texts, the encoded equation provenance and the encoded script
+/// annotations, each `None` when the grid holds none.
 #[cfg(any(feature = "office", test))]
-pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, Option<String>) {
+pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, Option<String>, Option<String>) {
     let mut annotations = Vec::new();
+    let mut scripts = Vec::new();
     let cells = grid
         .into_iter()
         .enumerate()
@@ -34,7 +37,7 @@ pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, Op
             values
                 .into_iter()
                 .enumerate()
-                .map(|(col, (text, spans))| {
+                .map(|(col, (text, spans, cell_scripts))| {
                     annotations.extend(spans.into_iter().map(|(range, display)| CellMathAnnotation {
                         row,
                         col,
@@ -44,6 +47,11 @@ pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, Op
                             kind: AnnotationKind::math(display),
                         },
                     }));
+                    scripts.extend(
+                        cell_scripts
+                            .into_iter()
+                            .map(|annotation| super::table_scripts::CellScriptAnnotation { row, col, annotation }),
+                    );
                     text
                 })
                 .collect()
@@ -51,7 +59,9 @@ pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, Op
         .collect();
     let encoded = (!annotations.is_empty())
         .then(|| serde_json::to_string(&annotations).expect("table math annotations contain only serializable values"));
-    (cells, encoded)
+    let scripts = (!scripts.is_empty())
+        .then(|| serde_json::to_string(&scripts).expect("table script annotations contain only serializable values"));
+    (cells, encoded, scripts)
 }
 
 pub(crate) fn read_annotations(
@@ -81,13 +91,23 @@ pub(crate) fn read_annotations(
     annotations
 }
 
-pub(crate) fn render_table_markdown(cells: &[Vec<String>], encoded: Option<&str>) -> String {
-    let Some(encoded) = encoded else {
+/// A table's Markdown with the cells' encoded equations and scripts, as the renderer writes them.
+pub(crate) fn render_table_markdown(cells: &[Vec<String>], math: Option<&str>, scripts: Option<&str>) -> String {
+    if math.is_none() && scripts.is_none() {
         return super::common::render_table_markdown(cells);
-    };
+    }
     let mut builder = InternalDocumentBuilder::new("docx");
     let element_index = builder.push_table_from_cells(cells, None, None);
-    builder.merge_attribute(element_index, TABLE_CELL_MATH_ATTRIBUTE, encoded);
+    if let Some(math) = math {
+        builder.merge_attribute(element_index, TABLE_CELL_MATH_ATTRIBUTE, math);
+    }
+    if let Some(scripts) = scripts {
+        builder.merge_attribute(
+            element_index,
+            super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE,
+            scripts,
+        );
+    }
     super::render_markdown(&builder.build())
 }
 
@@ -96,7 +116,9 @@ mod tests {
     use super::*;
 
     fn encoded_inline_cell(text: &str, range: Range<usize>) -> (Vec<Vec<String>>, String) {
-        let (cells, encoded) = split_cell_grid(vec![vec![(text.to_string(), vec![(range, false)])]]);
+        let (cells, encoded, scripts) =
+            split_cell_grid(vec![vec![(text.to_string(), vec![(range, false)], Vec::new())]]);
+        assert_eq!(scripts, None);
         (cells, encoded.unwrap())
     }
 
@@ -107,7 +129,7 @@ mod tests {
         let (cells, encoded) = encoded_inline_cell(text, start..text.len());
         let mut builder = InternalDocumentBuilder::new("docx");
         let element = builder.push_table_from_cells(&cells, None, None);
-        builder.set_table_math_annotations(element, encoded);
+        builder.set_table_cell_annotations(element, Some(encoded), None);
         let document = builder.build();
         let arena = comrak::Arena::new();
         let ast = super::super::comrak_bridge::build_comrak_ast(&document, &arena);
@@ -151,7 +173,7 @@ mod tests {
             None,
             None,
         );
-        builder.set_table_math_annotations(element, encoded);
+        builder.set_table_cell_annotations(element, Some(encoded), None);
         let rendered = super::super::render_markdown(&builder.build());
         let arena = comrak::Arena::new();
         let parsed = comrak::parse_document(&arena, &rendered, &super::super::markdown::comrak_options());
@@ -199,7 +221,7 @@ mod tests {
         let cells = vec![vec!["$\\alpha$ and $5".to_string()]];
         assert!(read_annotations(None, &cells).is_empty());
         assert_eq!(
-            render_table_markdown(&cells, None),
+            render_table_markdown(&cells, None, None),
             super::super::common::render_table_markdown(&cells)
         );
     }

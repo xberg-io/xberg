@@ -275,19 +275,38 @@ impl InternalDocumentBuilder {
         self.push_table(table, page, bbox)
     }
 
-    pub(crate) fn set_table_math_annotations(&mut self, element_index: u32, encoded: String) {
+    /// Attach a table's encoded cell equations and scripts and write its Markdown with them.
+    pub(crate) fn set_table_cell_annotations(
+        &mut self,
+        element_index: u32,
+        math: Option<String>,
+        scripts: Option<String>,
+    ) {
+        if math.is_none() && scripts.is_none() {
+            return;
+        }
         let Some(ElementKind::Table { table_index }) = self.doc.elements.get(element_index as usize).map(|e| e.kind)
         else {
             return;
         };
         if let Some(table) = self.doc.tables.get_mut(table_index as usize) {
-            table.markdown = crate::rendering::table_math::render_table_markdown(&table.cells, Some(&encoded));
+            table.markdown =
+                crate::rendering::table_math::render_table_markdown(&table.cells, math.as_deref(), scripts.as_deref());
         }
-        self.merge_attribute(
-            element_index,
-            crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE,
-            encoded,
-        );
+        if let Some(math) = math {
+            self.merge_attribute(
+                element_index,
+                crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE,
+                math,
+            );
+        }
+        if let Some(scripts) = scripts {
+            self.merge_attribute(
+                element_index,
+                crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE,
+                scripts,
+            );
+        }
     }
 
     /// Push an image element. The image data is stored separately in
@@ -370,12 +389,23 @@ impl InternalDocumentBuilder {
     /// collect definitions. On the body layer the plain-text renderer wrote the
     /// reference's `[^n]` marker but never the definition it points at.
     pub fn push_footnote_definition(&mut self, text: &str, key: &str, page: Option<u32>) -> u32 {
+        self.push_footnote_definition_with_annotations(text, Vec::new(), key, page)
+    }
+
+    /// [`Self::push_footnote_definition`] with formatting annotations on `text`.
+    pub(crate) fn push_footnote_definition_with_annotations(
+        &mut self,
+        text: &str,
+        annotations: Vec<TextAnnotation>,
+        key: &str,
+        page: Option<u32>,
+    ) -> u32 {
         let idx = self.push_simple(
             ElementKind::FootnoteDefinition,
             text,
             page,
             None,
-            Vec::new(),
+            annotations,
             None,
             Some(key),
         );
@@ -404,12 +434,23 @@ impl InternalDocumentBuilder {
     ///
     /// Mirrors [`Self::push_footnote_definition`]; see [`Self::push_comment_ref`].
     pub fn push_comment_definition(&mut self, text: &str, key: &str, page: Option<u32>) -> u32 {
+        self.push_comment_definition_with_annotations(text, Vec::new(), key, page)
+    }
+
+    /// [`Self::push_comment_definition`] with formatting annotations on `text`.
+    pub(crate) fn push_comment_definition_with_annotations(
+        &mut self,
+        text: &str,
+        annotations: Vec<TextAnnotation>,
+        key: &str,
+        page: Option<u32>,
+    ) -> u32 {
         self.push_simple(
             ElementKind::CommentDefinition,
             text,
             page,
             None,
-            Vec::new(),
+            annotations,
             None,
             Some(key),
         )
