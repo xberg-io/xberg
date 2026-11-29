@@ -356,7 +356,7 @@ fn source_table_scripts(html: &str) -> Option<Vec<TableScripts>> {
         let mut groups = Vec::new();
         let mut child = table + 1;
         while child < table_end {
-            let rank = match name(&nodes[child]).as_deref() {
+            let rank: u8 = match name(&nodes[child]).as_deref() {
                 Some("thead") => 1,
                 Some("tfoot") => 3,
                 _ => 2,
@@ -364,18 +364,21 @@ fn source_table_scripts(html: &str) -> Option<Vec<TableScripts>> {
             groups.push((child..end(child), rank));
             child = end(child);
         }
-        let rank = |index: usize| {
-            groups
-                .iter()
-                .find(|(range, _)| range.contains(&index))
-                .map_or(2, |(_, rank)| *rank)
-        };
+        // Cells come in document order, so the group holding each one is found by moving forward. ~keep
+        let mut group = 0;
         let (mut cells, mut index) = (Some(Vec::new()), table + 1);
         while index < table_end {
             if matches!(name(&nodes[index]).as_deref(), Some("td" | "th")) {
                 let cell_end = end(index);
+                while groups.get(group).is_some_and(|(range, _)| range.end <= index) {
+                    group += 1;
+                }
+                let rank = groups
+                    .get(group)
+                    .filter(|(range, _)| range.contains(&index))
+                    .map_or(2, |(_, rank)| *rank);
                 if let Some(cells) = cells.as_mut() {
-                    cells.push((rank(index), cell_scripts(index, cell_end)));
+                    cells.push((rank, cell_scripts(index, cell_end)));
                 }
                 index = cell_end;
                 continue;
