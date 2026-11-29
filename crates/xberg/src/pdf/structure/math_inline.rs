@@ -170,13 +170,14 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 /// between its relations, so it is several assignments, not one equation. Every term
 /// counts, including a two-letter word (`x = ab y = cd`) that the inline tokenizer reads
 /// as prose: [`relations_join_operands`] already accepts it as an operand of a standalone
-/// line. A term that is punctuation alone (`x = a : b = c`) or an operator written against
-/// its operand (`a = b +c = d`) joins the relations.
+/// line. Punctuation alone or after a term (`x = a : b = c`, `x = a: b = c`) and an operator
+/// written against its operand (`a = b +c = d`) join the relations; inside a bracketed group
+/// they join only the group's own terms.
 ///
 /// A bracketed group is one operand (`α = ( 1 ) β = ( 2 )`, `a = ( 2 x ) = b`), and none
 /// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). The left side of a
 /// compact relation is the operand before it (`x = 1 y=2`), unless it follows a membership
-/// relation and is more than a bare identifier or number, as a big operator's range does
+/// relation and is more than a plain or indexed identifier or number, as a big operator's range does
 /// (`∑ x∈ S f(x)≤∞`). The right side of a compact relation is never counted, so
 /// `x=1 y = 2` reads as one equation while `x = 1 y=2` does not.
 pub(super) fn relations_side_by_side(text: &str) -> bool {
@@ -189,7 +190,7 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
             if let Some(relation) = body.find(is_math_relation) {
                 let prefix = &body[..relation];
                 let follows_membership = matches!(previous_relation, Some('\u{2208}' | '\u{2209}'));
-                if !prefix.is_empty() && (!follows_membership || prefix.chars().all(char::is_alphanumeric)) {
+                if !prefix.is_empty() && (!follows_membership || is_bare_identifier(prefix)) {
                     terms.count(prefix);
                 }
                 if after_relation && !terms.operator && terms.operands >= 2 {
@@ -201,7 +202,7 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
             } else {
                 terms.count(body);
             }
-            terms.operator |= raw[body.len()..].contains([',', ';']);
+            terms.operator |= terms.depth == 0 && raw[body.len()..].contains([',', ';', ':']);
         }
         false
     })
@@ -238,7 +239,7 @@ impl SideBySideTerms {
             || term.starts_with(is_binary_operator)
             || term.ends_with(is_binary_operator)
         {
-            self.operator = true;
+            self.operator |= before == 0 && self.depth == 0;
             self.previous_operand = false;
         } else {
             if before == 0 || !self.group_counted {
@@ -275,6 +276,12 @@ impl SideBySideTerms {
             self.group_counted = false;
         }
     }
+}
+
+/// A plain or indexed identifier or number (`y`, `y_1`, `x'`, `12`).
+fn is_bare_identifier(term: &str) -> bool {
+    term.chars()
+        .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '\'' | '\u{2032}'))
 }
 
 fn is_bracket(ch: char) -> bool {
@@ -622,10 +629,17 @@ mod tests {
 
     #[test]
     fn should_read_relations_without_a_joining_operator_as_side_by_side() {
-        for text in ["w0 = 2b7e1516 w1 = 28aed2a6", "x = ab y = cd", "L = 4 L = 200"] {
-            assert!(relations_side_by_side(text), "{text} sets its relations side by side");
-        }
-        for text in [
+        let missed: Vec<&str> = [
+            "w0 = 2b7e1516 w1 = 28aed2a6",
+            "x = ab y = cd",
+            "L = 4 L = 200",
+            "x \u{2208} S y_1=2",
+            "x = ( 1 + 2 ) y=3",
+        ]
+        .into_iter()
+        .filter(|text| !relations_side_by_side(text))
+        .collect();
+        let joined: Vec<&str> = [
             "a = b = c",
             "x = 1, y = 2",
             "a = b + c = d",
@@ -640,15 +654,19 @@ mod tests {
             "\u{2211} x\u{2208} S f(x)\u{2264}\u{221E}",
             "{ x \u{2208} \u{211D} : x > 0 }",
             "x = a : b = c",
+            "x = a: b = c",
             "y = f ( x ) = g ( x )",
             "a = ( 2 x ) = b",
             "A = B \u{222A}C=D",
-        ] {
-            assert!(
-                !relations_side_by_side(text),
-                "{text} chains or separates its relations"
-            );
-        }
+        ]
+        .into_iter()
+        .filter(|text| relations_side_by_side(text))
+        .collect();
+        assert_eq!(
+            (missed, joined),
+            (Vec::new(), Vec::new()),
+            "(missed side-by-side rows, chained or separated relations read as side by side)"
+        );
     }
 
     #[test]
