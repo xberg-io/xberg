@@ -5280,14 +5280,22 @@ impl PageRenderer {
         gs: &GraphicsState,
         doc: &PdfDocument,
     ) -> (f32, f32, f32, f32) {
-        let r = r.clamp(0.0, 1.0);
-        let g = g.clamp(0.0, 1.0);
-        let b = b.clamp(0.0, 1.0);
+        let transform = self.rgb_to_process_transform(gs, doc);
+        convert_rgb_to_process(transform.as_deref(), (r, g, b))
+    }
+
+    /// The sRGB to OutputIntent CMYK transform [`Self::rgb_to_process`] converts through, or
+    /// `None` for the K=0 inverse. Looking it up hashes the whole profile, so a loop over many
+    /// colours resolves it once and converts with [`convert_rgb_to_process`]. ~keep
+    fn rgb_to_process_transform(
+        &mut self,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+    ) -> Option<Arc<crate::color::SrgbToCmykTransform>> {
         if let Some(profile) = doc.output_intent_cmyk_profile() {
             let intent = crate::color::RenderingIntent::from_pdf_name(&gs.rendering_intent);
             if let Some(transform) = self.icc_transform_cache.get_or_build_srgb_to_cmyk(&profile, intent) {
-                let cmyk = transform.convert_pixel([r, g, b]);
-                return (cmyk[0], cmyk[1], cmyk[2], cmyk[3]);
+                return Some(transform);
             }
         }
         // Process-ink separation for the qcms / no-CMM backends: the inverse of
@@ -5318,7 +5326,7 @@ impl PageRenderer {
             );
             self.k_zero_warning_emitted = true;
         }
-        crate::color::rgb_to_cmyk(r, g, b)
+        None
     }
 
     /// Compose the process colour of an image or shading into the CMYK sidecar. Such a paint takes
@@ -5344,6 +5352,7 @@ impl PageRenderer {
             return;
         };
         let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let transform = self.rgb_to_process_transform(gs, doc);
         let mut converted: HashMap<[u8; 3], [f32; 4]> = HashMap::new();
         let painted = paint.data().as_chunks::<4>().0.iter();
         for (index, (source, pixel)) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0).enumerate() {
@@ -5355,14 +5364,13 @@ impl PageRenderer {
             let process = match converted.get(&rgb) {
                 Some(&process) => process,
                 None => {
-                    let (c, m, y, k) = self.rgb_to_process(
+                    let (c, m, y, k) = convert_rgb_to_process(
+                        transform.as_deref(),
                         (
                             f32::from(rgb[0]) / 255.0,
                             f32::from(rgb[1]) / 255.0,
                             f32::from(rgb[2]) / 255.0,
                         ),
-                        gs,
-                        doc,
                     );
                     let process = [c, m, y, k].map(|ink| ink.clamp(0.0, 1.0));
                     if converted.len() < OWN_COLOUR_CACHE_ENTRIES {
@@ -8897,6 +8905,22 @@ fn space_paints_spot_colours(space: &Object, resources: &Object, doc: &PdfDocume
     matches!(family(&base).as_deref(), Some("Separation" | "DeviceN"))
 }
 
+/// An RGB colour as process ink through `transform`, or the K=0 inverse of
+/// [`crate::color::cmyk_to_rgb`] without one (see [`PageRenderer::rgb_to_process_transform`]).
+fn convert_rgb_to_process(
+    transform: Option<&crate::color::SrgbToCmykTransform>,
+    (r, g, b): (f32, f32, f32),
+) -> (f32, f32, f32, f32) {
+    let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+    match transform {
+        Some(transform) => {
+            let cmyk = transform.convert_pixel([r, g, b]);
+            (cmyk[0], cmyk[1], cmyk[2], cmyk[3])
+        }
+        None => crate::color::rgb_to_cmyk(r, g, b),
+    }
+}
+
 /// Distinct colours [`PageRenderer::mirror_own_colour_paint_into_sidecar`] keeps converted, so a
 /// photograph's colour cache stays a fixed size; further colours are converted each time.
 const OWN_COLOUR_CACHE_ENTRIES: usize = 4096;
@@ -10772,6 +10796,10 @@ mod sampled_function_tests;
 #[cfg(test)]
 #[path = "spot_mirror_tests.rs"]
 mod spot_mirror_tests;
+
+#[cfg(test)]
+#[path = "own_colour_mirror_tests.rs"]
+mod own_colour_mirror_tests;
 
 #[cfg(test)]
 #[path = "zero_dimension_image_tests.rs"]
