@@ -67,7 +67,7 @@ fn log_table_title_lines_stay_out_of_the_header_row() {
     let cells = &tables[0].cells;
     assert_eq!(trimmed(&cells[0]), ["Number", "log ϵ", "Number", "log ϵ"]);
     assert_eq!(trimmed(&cells[1]), ["1", "0.0000", "6", "1.7918"]);
-    assert_eq!(cells.len(), 22, "{stem}: header and 21 value rows");
+    assert_eq!(cells.len(), 16, "{stem}: header and the 15 value rows the page prints");
 }
 
 #[test]
