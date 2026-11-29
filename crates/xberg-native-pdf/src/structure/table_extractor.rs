@@ -99,6 +99,14 @@ impl Table {
     ///   `| Single label, all other slots empty | | | |`.
     pub fn is_real_grid(&self) -> bool {
         if self.col_count < 2 || self.rows.len() < 2 {
+            tracing::debug!(
+                check = "is_real_grid",
+                reason = "too_small",
+                rows = self.rows.len(),
+                cols = self.col_count,
+                bbox = ?self.bbox,
+                "table candidate rejected"
+            );
             return false;
         }
         let rows_with_two_or_more_filled_cells = self
@@ -134,9 +142,37 @@ impl Table {
                 return true;
             }
             let min_absolute_dense = (self.col_count / 2).max(3);
-            return dense_rows >= min_absolute_dense && dense_row_ratio >= 0.40;
+            let accepted = dense_rows >= min_absolute_dense && dense_row_ratio >= 0.40;
+            if !accepted {
+                tracing::debug!(
+                    check = "is_real_grid",
+                    reason = "wide_dense_rows",
+                    dense_rows,
+                    min_dense_rows = min_absolute_dense,
+                    dense_row_ratio,
+                    limit = 0.40,
+                    filled_row_ratio = ratio,
+                    rows = self.rows.len(),
+                    cols = self.col_count,
+                    bbox = ?self.bbox,
+                    "table candidate rejected"
+                );
+            }
+            return accepted;
         }
 
+        if ratio < 0.5 {
+            tracing::debug!(
+                check = "is_real_grid",
+                reason = "filled_row_ratio",
+                filled_row_ratio = ratio,
+                limit = 0.5,
+                rows = self.rows.len(),
+                cols = self.col_count,
+                bbox = ?self.bbox,
+                "table candidate rejected"
+            );
+        }
         ratio >= 0.5
     }
 

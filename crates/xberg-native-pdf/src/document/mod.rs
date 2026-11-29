@@ -1706,7 +1706,24 @@ pub(crate) fn looks_like_prose_table(table: &crate::structure::Table) -> bool {
     let tail_ratio = sentence_tails as f32 / total as f32;
     let lower_ratio = lower_starts as f32 / total as f32;
     let leader_ratio = leader_dots as f32 / total as f32;
-    tail_ratio > 0.12 || lower_ratio > 0.25 || leader_ratio > 0.10
+    let prose = tail_ratio > 0.12 || lower_ratio > 0.25 || leader_ratio > 0.10;
+    if prose {
+        tracing::debug!(
+            check = "looks_like_prose_table",
+            tail_ratio,
+            tail_limit = 0.12,
+            lower_ratio,
+            lower_limit = 0.25,
+            leader_ratio,
+            leader_limit = 0.10,
+            cells = total,
+            rows = table.rows.len(),
+            cols = table.col_count,
+            bbox = ?table.bbox,
+            "table candidate rejected"
+        );
+    }
+    prose
 }
 
 /// Check whether the object at the xref offset for `obj_ref` looks like a valid header.
