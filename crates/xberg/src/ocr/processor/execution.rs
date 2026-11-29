@@ -7163,10 +7163,35 @@ mod tests {
         assert!(text.contains("子宮") && text.contains("出血"), "{text:?}");
     }
 
+    /// The source text of the Meiji vertical page, from the corpus ground truth.
+    fn vertical_japanese_ground_truth() -> Option<String> {
+        let bytes = crate::utils::read_test_fixture("ground_truth/jpg/ndl_meiji_vertical_03.txt");
+        if std::env::var_os("XBERG_REQUIRE_VERTICAL_JAPANESE_FIXTURES").is_some() {
+            assert!(bytes.is_some(), "qualification requires the ndl_meiji_vertical_03 ground truth");
+        }
+        bytes.map(|bytes| String::from_utf8(bytes).expect("ground truth is UTF-8"))
+    }
+
+    /// Character error rate of `read` against `truth`, both with whitespace removed.
+    // Bounded rather than matched word by word: jpn_vert misreads single glyphs of this 1880s page
+    // differently across Tesseract releases (of the page's six 出血, 5.5.4 reads one and 5.5.5 none,
+    // reading 出自; the ground truth spells 流產, not 流産). The default-language read without the
+    // retry has a CER near 1.0; jpn_vert reads about 0.76 on 5.5.4 and 5.5.5 alike. ~keep
+    fn vertical_japanese_cer(read: &str, truth: &str) -> f64 {
+        let strip = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let truth = strip(truth);
+        strsim::levenshtein(&strip(read), &truth) as f64 / truth.chars().count() as f64
+    }
+
+    const VERTICAL_JAPANESE_MAX_CER: f64 = 0.85;
+
     #[test]
     #[serial]
     fn default_image_ocr_recovers_vertical_japanese_without_replacing_english() {
         let Some(vertical) = vertical_japanese_fixture("images/ndl_meiji_vertical_03.jpg") else {
+            return;
+        };
+        let Some(truth) = vertical_japanese_ground_truth() else {
             return;
         };
         let Some(english) = vertical_japanese_fixture("images/english.png") else {
@@ -7204,15 +7229,17 @@ mod tests {
         assert_eq!(retry_english.content, plain_english.content);
         assert!(plain_english.content.contains("Thoroughly cook meat and eggs"));
         assert_eq!(han_letters(&primary.content), 0, "{:?}", primary.content);
-        let explicit_text: String = explicit.content.chars().filter(|c| !c.is_whitespace()).collect();
+        let explicit_cer = vertical_japanese_cer(&explicit.content, &truth);
+        eprintln!("explicit jpn_vert PSM 5 CER: {explicit_cer:.4}");
         assert!(
-            explicit_text.contains("流産") && explicit_text.contains("出血"),
-            "{explicit_text:?}"
+            explicit_cer <= VERTICAL_JAPANESE_MAX_CER,
+            "CER {explicit_cer}: {:?}",
+            explicit.content
         );
-        let recovered_text: String = recovered.content.chars().filter(|c| !c.is_whitespace()).collect();
+        let recovered_cer = vertical_japanese_cer(&recovered.content, &truth);
         assert!(
-            recovered_text.contains("流産") && recovered_text.contains("出血"),
-            "expected Japanese source words, got {:?}; retry: {:?}",
+            recovered_cer <= VERTICAL_JAPANESE_MAX_CER,
+            "CER {recovered_cer}, got {:?}; retry: {:?}",
             recovered.content,
             recovered.metadata.get(script_retry::METADATA_KEY),
         );
@@ -7223,6 +7250,9 @@ mod tests {
     #[serial]
     async fn public_image_extraction_reads_vertical_japanese_with_default_language() {
         let Some(image) = vertical_japanese_fixture("images/ndl_meiji_vertical_03.jpg") else {
+            return;
+        };
+        let Some(truth) = vertical_japanese_ground_truth() else {
             return;
         };
         let config = crate::ExtractionConfig {
@@ -7236,8 +7266,8 @@ mod tests {
         let result = crate::core::extractor::extract_bytes(&image, "image/jpeg", &config)
             .await
             .expect("public image extraction must succeed");
-        let text: String = result.content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(text.contains("流産") && text.contains("出血"), "{text:?}");
+        let cer = vertical_japanese_cer(&result.content, &truth);
+        assert!(cer <= VERTICAL_JAPANESE_MAX_CER, "CER {cer}: {:?}", result.content);
     }
 
     /// A Han image read with `eng` alone is noise. With the retry settings, and `osd` and `chi_sim`
