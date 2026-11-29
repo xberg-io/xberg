@@ -27,13 +27,14 @@ use image::{ExtendedColorType, ImageEncoder};
 
 use crate::RegionKind;
 use crate::core::config::{ExtractionConfig, LlmConfig, VlmFallbackPolicy};
+use crate::extractors::security::SecurityLimits;
 use crate::layout::{DetectionResult, LayoutDetection};
 use crate::llm::region_extractor::extract_region_with_vlm;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, RelationshipKind,
+    ElementKind, InternalDocument, InternalElement, Relationship, RelationshipKind, RelationshipTarget,
 };
 
 /// Minimum confidence threshold for a layout hint to trigger VLM region extraction.
@@ -304,8 +305,6 @@ fn find_insertion_index(elements: &[crate::types::internal::InternalElement], pa
 /// anchor — must shift those already-recorded indices in lockstep, or the
 /// relationship silently starts pointing at the wrong element.
 fn shift_relationship_indices(document: &mut crate::types::internal::InternalDocument, from_index: usize) {
-    use crate::types::internal::RelationshipTarget;
-
     let Ok(from_index) = u32::try_from(from_index) else {
         return;
     };
@@ -505,8 +504,6 @@ fn drop_emptied_page_breaks(elements: &[InternalElement], drop: &mut [bool]) {
 /// one of them; the remaining indices are remapped. Not the OCR path's `remap_relationships`: it also drops
 /// `Key` links that never resolved, which `resolve_relationships` reports in a warning later.
 fn remove_elements(document: &mut InternalDocument, drop: &[bool]) {
-    use crate::types::internal::RelationshipTarget;
-
     let mut next = 0u32;
     let new_index: Vec<Option<u32>> = drop
         .iter()
@@ -546,6 +543,7 @@ fn remove_region_content(
     page_num: u32,
     hint: &LayoutHint,
     answer: &str,
+    replaced_tables: &mut Vec<u32>,
 ) -> Option<(usize, u16)> {
     let captions: ahash::AHashSet<u32> = document
         .relationships
@@ -570,6 +568,16 @@ fn remove_region_content(
         drop[index] = take_if_carried(document, &document.elements[index], &mut answer_words);
     }
     let first = &document.elements[drop.iter().position(|dropped| *dropped)?];
+    replaced_tables.extend(
+        document
+            .elements
+            .iter()
+            .zip(&drop)
+            .filter_map(|(element, dropped)| match element.kind {
+                ElementKind::Table { table_index } if *dropped => Some(table_index),
+                _ => None,
+            }),
+    );
     let (depth, paged) = (first.depth, first.page == Some(page_num));
     drop_emptied_containers(&document.elements, &mut drop);
     drop_emptied_page_breaks(&document.elements, &mut drop);
@@ -588,26 +596,116 @@ fn remove_region_content(
 /// geometry instead would land it inside a list or group that follows the table, since container
 /// starts carry no box. Existing `Relationship` indices are remapped so caption/link relationships
 /// recorded before the splice keep pointing at the correct element.
-pub(crate) fn inject_region_results(document: &mut InternalDocument, results: Vec<RegionVlmResult>) {
+///
+/// A table region's answer that holds a table is parsed like a VLM OCR page ([`parse_table_answer`]);
+/// `limits` are the caller's security limits for that parse. Any other answer is one paragraph.
+pub(crate) fn inject_region_results(
+    document: &mut InternalDocument,
+    results: Vec<RegionVlmResult>,
+    limits: Option<&SecurityLimits>,
+) {
     for result in results {
         let page_num = (result.page_index + 1) as u32;
+        let parsed = (result.hint.class_name == LayoutHintClass::Table)
+            .then(|| parse_table_answer(&result.markdown, limits))
+            .flatten();
+        let mut replaced_tables = Vec::new();
         let replaced = answer_replaces_native(result.hint.class_name)
-            .then(|| remove_region_content(document, page_num, &result.hint, &result.markdown))
+            .then(|| remove_region_content(document, page_num, &result.hint, &result.markdown, &mut replaced_tables))
             .flatten();
         let (insert_at, depth) =
             replaced.unwrap_or_else(|| (find_insertion_index(&document.elements, page_num, result.hint.top), 0));
-        let mut answer = InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
-        if result.hint.class_name == LayoutHintClass::Table {
-            answer
-                .attributes
-                .get_or_insert_with(Default::default)
-                .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
-        }
-        let inserted_at = splice_element(document, insert_at, answer);
+        let inserted_at = match parsed {
+            Some(answer) => {
+                // The answer's own tables stand in for the native ones it replaced, so `tables` lists each once. ~keep
+                document.drop_orphaned_tables(&replaced_tables);
+                splice_parsed_answer(document, insert_at, depth, page_num, &result.hint, answer)
+            }
+            None => {
+                let answer = InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
+                splice_element(document, insert_at, answer)
+            }
+        };
         tracing::debug!(page = page_num, inserted_at, "injected VLM region result into document");
     }
 }
 
+/// A table region's answer parsed into headings, lists, tables and paragraphs by the parser the VLM OCR
+/// route uses, so its tables are tables: in `tables`, in the document structure and in every output format.
+/// `None` when the answer holds no table, and when the parse fails: a table over the cell limit stays the
+/// paragraph of text it was before. An answer without a table is not spliced as structure, since a
+/// degenerate one (`* * * ---`) parses into empty list items. ~keep
+fn parse_table_answer(answer: &str, limits: Option<&SecurityLimits>) -> Option<InternalDocument> {
+    crate::extraction::ocr_markdown::markdown_ocr_document(answer, limits)
+        .inspect_err(|error| tracing::warn!(%error, "keeping a VLM table region answer as text"))
+        .ok()
+        .flatten()
+        .filter(|document| !document.tables.is_empty())
+}
+
+/// Splices the elements of a parsed answer in order from `at`, each on `page_num` inside the region's box and
+/// nested at `depth`, with its tables appended to the document's. Returns the index of the first element.
+fn splice_parsed_answer(
+    document: &mut InternalDocument,
+    at: usize,
+    depth: u16,
+    page_num: u32,
+    hint: &LayoutHint,
+    answer: InternalDocument,
+) -> usize {
+    let region_box = BoundingBox {
+        x0: f64::from(hint.left),
+        y0: f64::from(hint.bottom),
+        x1: f64::from(hint.right),
+        y1: f64::from(hint.top),
+    };
+    let table_base = document.tables.len() as u32;
+    document.tables.extend(answer.tables.into_iter().map(|mut table| {
+        table.page_number = page_num;
+        table.bounding_box = Some(region_box);
+        table
+    }));
+    for uri in answer.uris {
+        document.push_uri(uri);
+    }
+    document.uris_dropped += answer.uris_dropped;
+    let mut first = None;
+    let mut next = at;
+    for mut element in answer.elements {
+        if let ElementKind::Table { table_index } = &mut element.kind {
+            *table_index += table_base;
+        }
+        element.depth += depth;
+        element.page = Some(page_num);
+        element.bbox = Some(region_box);
+        next = match first {
+            None => splice_element(document, next, element),
+            Some(_) => {
+                insert_element(document, next + 1, element);
+                next + 1
+            }
+        };
+        first.get_or_insert(next);
+    }
+    let Some(first) = first else {
+        return at;
+    };
+    let base = first as u32;
+    for relationship in answer.relationships {
+        document.push_relationship(Relationship {
+            source: relationship.source + base,
+            target: match relationship.target {
+                RelationshipTarget::Index(target) => RelationshipTarget::Index(target + base),
+                key @ RelationshipTarget::Key(_) => key,
+            },
+            kind: relationship.kind,
+        });
+    }
+    first
+}
+
+#[cfg(test)]
+mod parsed_table_tests;
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]

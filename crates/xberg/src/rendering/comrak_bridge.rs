@@ -17,8 +17,8 @@ use comrak::nodes::{
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE,
-    is_record_group, list_item_source_label_from_attributes,
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, is_record_group,
+    list_item_source_label_from_attributes,
 };
 
 use super::common::{
@@ -1518,30 +1518,6 @@ fn build_comrak_ast_with_table_mode<'a>(
                     }
                     continue;
                 }
-                // A table's rows must stay on their own lines and a blank line ends a paragraph. Trim after the
-                // clean-up: a dropped control character can uncover whitespace that would indent a row out of its
-                // table. Each line is still escaped as text. ~keep
-                if table_mode == TableRenderMode::Markdown
-                    && elem_annotations.is_empty()
-                    && elem_attributes.is_some_and(|attrs| attrs.contains_key(MARKDOWN_LINE_BREAKS_ATTRIBUTE))
-                {
-                    let mut para = None;
-                    for line in unix_lines(elem_text).lines() {
-                        let text = normalize_text(line).trim().to_owned();
-                        if text.is_empty() {
-                            para = None;
-                            continue;
-                        }
-                        let open = *para.get_or_insert_with(|| mk(arena, NodeValue::Paragraph));
-                        if open.first_child().is_some() {
-                            open.append(mk(arena, NodeValue::SoftBreak));
-                        } else {
-                            parent.append(open);
-                        }
-                        open.append(mk(arena, NodeValue::Text(Cow::Owned(text))));
-                    }
-                    continue;
-                }
                 let para = mk(arena, NodeValue::Paragraph);
                 if has_hard_line_breaks(elem_attributes) {
                     build_inlines_with_breaks(arena, para, elem_text, elem_annotations, || NodeValue::LineBreak);
@@ -2222,62 +2198,6 @@ mod tests {
             crate::rendering::render_html(&doc),
             "<p>Fees &lt;net&gt; 12</p>\n<p>A &amp; B 7</p>\n"
         );
-    }
-
-    fn line_breaks_paragraph(text: &str, depth: u16, marked: bool) -> InternalElement {
-        let mut para = InternalElement::text(ElementKind::Paragraph, text, depth);
-        if marked {
-            para.attributes
-                .get_or_insert_with(Default::default)
-                .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.into(), String::new());
-        }
-        para
-    }
-
-    #[test]
-    fn line_breaks_paragraph_keeps_its_lines_in_markdown_and_leaves_html_unchanged() {
-        let document = |marked: bool| {
-            let text = "\n first row\n\n\n  second row  \r   third\r\nfourth\n\u{1}\nfifth\n\
-                \u{1}\t\t\t\tsixth\n\u{1} \u{1}\nseventh\n \n";
-            let mut doc = InternalDocument::new("pdf");
-            doc.escape_markdown = true;
-            doc.push_element(line_breaks_paragraph(text, 0, marked));
-            doc
-        };
-        assert_eq!(
-            crate::rendering::render_markdown(&document(true)),
-            "first row\n\nsecond row\nthird\nfourth\n\nfifth\nsixth\n\nseventh\n"
-        );
-        assert_eq!(
-            crate::rendering::render_html(&document(true)),
-            crate::rendering::render_html(&document(false))
-        );
-        let mut bold = line_breaks_paragraph("Fees\nnet", 0, true);
-        bold.annotations = vec![TextAnnotation {
-            start: 0,
-            end: 4,
-            kind: AnnotationKind::Bold,
-        }];
-        let mut doc = InternalDocument::new("pdf");
-        doc.push_element(bold);
-        assert_eq!(crate::rendering::render_markdown(&doc), "**Fees** net\n");
-    }
-
-    #[test]
-    fn line_breaks_paragraph_of_control_characters_adds_nothing_to_a_list_item() {
-        let document = |marked: bool| {
-            let mut b = InternalDocumentBuilder::new("pdf");
-            b.push_list(false);
-            b.push_list_item("one", false, vec![], None, None);
-            b.push_element(line_breaks_paragraph("\u{1}\n\u{2}", 1, marked));
-            b.push_list_item("two", false, vec![], None, None);
-            b.end_list();
-            let mut doc = b.build();
-            doc.escape_markdown = true;
-            doc
-        };
-        assert_eq!(crate::rendering::render_markdown(&document(false)), "- one\n- two\n");
-        assert_eq!(crate::rendering::render_markdown(&document(true)), "- one\n- two\n");
     }
 
     #[test]

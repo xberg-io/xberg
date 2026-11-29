@@ -483,7 +483,7 @@ pub(super) async fn inject_vlm_region_results(
                 count = region_results.len(),
                 "injecting VLM region results into document"
             );
-            region_vlm::inject_region_results(doc, region_results);
+            region_vlm::inject_region_results(doc, region_results, config.security_limits.as_ref());
         }
     }
 }

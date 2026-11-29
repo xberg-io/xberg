@@ -3,7 +3,7 @@ use super::*;
 use crate::layout::{BBox, LayoutClass};
 use crate::pdf::structure::types::LayoutHintClass;
 
-fn region_hint(class_name: LayoutHintClass, bottom: f32, top: f32) -> LayoutHint {
+pub(super) fn region_hint(class_name: LayoutHintClass, bottom: f32, top: f32) -> LayoutHint {
     LayoutHint {
         class_name,
         confidence: 0.9,
@@ -23,13 +23,13 @@ fn page_box(bottom: f64, top: f64) -> BoundingBox {
     }
 }
 
-fn paragraph_at(page: u32, text: &str, bottom: f64, top: f64) -> InternalElement {
+pub(super) fn paragraph_at(page: u32, text: &str, bottom: f64, top: f64) -> InternalElement {
     let mut element = InternalElement::text(ElementKind::Paragraph, text, 0).with_page(page);
     element.bbox = Some(page_box(bottom, top));
     element
 }
 
-fn table_at(document: &mut InternalDocument, page: u32, id: &str, bottom: f64, top: f64) -> InternalElement {
+pub(super) fn table_at(document: &mut InternalDocument, page: u32, id: &str, bottom: f64, top: f64) -> InternalElement {
     let table_index = document.push_table(crate::types::Table {
         cells: vec![vec![id.to_string()]],
         markdown: format!("| {id} |"),
@@ -42,7 +42,7 @@ fn table_at(document: &mut InternalDocument, page: u32, id: &str, bottom: f64, t
     element
 }
 
-fn region_result(page_index: usize, markdown: &str, hint: LayoutHint) -> RegionVlmResult {
+pub(super) fn region_result(page_index: usize, markdown: &str, hint: LayoutHint) -> RegionVlmResult {
     RegionVlmResult {
         page_index,
         markdown: markdown.to_string(),
@@ -50,7 +50,7 @@ fn region_result(page_index: usize, markdown: &str, hint: LayoutHint) -> RegionV
     }
 }
 
-fn texts(document: &InternalDocument) -> Vec<String> {
+pub(super) fn texts(document: &InternalDocument) -> Vec<String> {
     document
         .elements
         .iter()
@@ -107,6 +107,7 @@ fn should_replace_native_content_inside_table_and_other_regions_with_the_answer(
                 "VLM native-1 row read as text",
                 region_hint(class_name, 300.0, 600.0),
             )],
+            None,
         );
 
         assert_eq!(
@@ -143,6 +144,7 @@ fn should_keep_native_content_beside_a_picture_answer() {
             "VLM FIGURE",
             region_hint(LayoutHintClass::Picture, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -176,6 +178,7 @@ fn should_keep_elements_and_tables_mostly_outside_the_region() {
             "straddling half inside mostly inside",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -209,6 +212,7 @@ fn should_replace_a_paragraph_whose_box_has_inverted_corners() {
             "VLM inverted",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(texts(&document), ["VLM inverted", "below"]);
@@ -227,6 +231,7 @@ fn should_nest_a_replacing_answer_at_the_depth_of_what_it_replaced() {
             region_result(0, "VLM nested", region_hint(LayoutHintClass::Table, 300.0, 600.0)),
             region_result(0, "VLM FIGURE", region_hint(LayoutHintClass::Picture, 300.0, 600.0)),
         ],
+        None,
     );
 
     let depths: Vec<(&str, u16)> = document
@@ -277,6 +282,7 @@ fn should_put_a_replacing_answer_before_a_list_that_follows_the_table() {
             "VLM native",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -311,6 +317,7 @@ fn should_put_a_replacing_answer_before_a_group_that_follows_the_table() {
             "VLM native",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -323,71 +330,6 @@ fn should_put_a_replacing_answer_before_a_group_that_follows_the_table() {
             "group_end:",
             "paragraph:below"
         ]
-    );
-}
-
-/// Markdown of a paragraph above a `class_name` region answered with `answer`, then `after`.
-fn markdown_with_answer(class_name: LayoutHintClass, answer: &str, after: Vec<InternalElement>) -> String {
-    let mut document = InternalDocument {
-        escape_markdown: true,
-        ..Default::default()
-    };
-    document.elements.push(paragraph_at(1, "above", 650.0, 700.0));
-    document.elements.extend(after);
-    inject_region_results(
-        &mut document,
-        vec![region_result(0, answer, region_hint(class_name, 300.0, 600.0))],
-    );
-    crate::rendering::render_markdown(&document)
-}
-
-#[test]
-fn should_keep_a_table_answer_on_its_own_lines_with_its_html_escaped() {
-    let answer = "| Name | Note |\n| --- | --- |\n| **Bold** | one<br>two |\n| Tag | <script>x</script> |";
-    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
-
-    assert_eq!(
-        markdown_with_answer(LayoutHintClass::Table, answer, below),
-        "above\n\n| Name | Note |\n| --- | --- |\n| **Bold** | one\\<br\\>two |\n| Tag | \\<script\\>x\\</script\\> |\n\nbelow\n"
-    );
-}
-
-#[test]
-fn should_keep_a_blank_line_in_a_table_answer_as_a_paragraph_break() {
-    let answer = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote: values in USD\n\n| C | D |\n| --- | --- |\n| 3 | 4 |";
-    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
-
-    assert_eq!(
-        markdown_with_answer(LayoutHintClass::Table, answer, below),
-        "above\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nNote: values in USD\n\n| C | D |\n| --- | --- |\n| 3 | 4 |\n\nbelow\n"
-    );
-}
-
-#[test]
-fn should_keep_what_follows_a_table_answer_with_an_unterminated_fence() {
-    let answer = "```\n| A | B |\n| --- | --- |\n| 1 | 2 |";
-    let markdown = markdown_with_answer(
-        LayoutHintClass::Table,
-        answer,
-        vec![
-            paragraph_at(1, "after", 100.0, 150.0),
-            element_at(ElementKind::Heading { level: 2 }, 1, "Next", 50.0, 90.0),
-        ],
-    );
-
-    assert_eq!(
-        markdown,
-        "above\n\n\\`\\`\\`\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nafter\n\n## Next\n"
-    );
-}
-
-#[test]
-fn should_fold_a_multi_line_answer_of_any_other_region_onto_one_line() {
-    let below = vec![paragraph_at(1, "below", 100.0, 150.0)];
-
-    assert_eq!(
-        markdown_with_answer(LayoutHintClass::Other, "line one\nline two", below),
-        "above\n\nline one line two\n\nbelow\n"
     );
 }
 
@@ -418,6 +360,7 @@ fn should_keep_a_table_split_evenly_between_two_regions() {
             region_result(0, "UPPER split", region_hint(LayoutHintClass::Table, 460.0, 600.0)),
             region_result(0, "LOWER split", region_hint(LayoutHintClass::Table, 300.0, 460.0)),
         ],
+        None,
     );
     assert_eq!(
         texts(&document),
@@ -447,6 +390,7 @@ fn should_find_a_flat_table_element_by_its_table_page_and_box() {
             "VLM flat",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(texts(&document), ["VLM flat"]);
@@ -478,6 +422,7 @@ fn should_place_an_answer_replacing_an_unpaged_table_element_after_its_page() {
             "VLM flat",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -508,11 +453,16 @@ fn should_replace_only_the_paragraphs_whose_words_the_answer_carries() {
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
         texts(&document),
-        [answer, "Item Total units", "Source: Statistics Office"],
+        [
+            "table:| Item | Total |\n| --- | --- |\n| North | 42 |\n| native |  |\n",
+            "Item Total units",
+            "Source: Statistics Office"
+        ],
         "a paragraph of under ten words goes only when the answer carries every one of them"
     );
 }
@@ -530,6 +480,7 @@ fn should_let_each_answer_word_stand_in_for_one_paragraph_only() {
             "| Total | 42 |",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(texts(&document), ["| Total | 42 |", "total 42"]);
@@ -550,11 +501,12 @@ fn should_keep_a_title_whose_words_are_only_the_tables_cells() {
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
         texts(&document),
-        ["Revenue", answer],
+        ["Revenue", "table:| Revenue |\n| --- |\n"],
         "the table's cells spend the answer's words first"
     );
 }
@@ -573,6 +525,7 @@ fn should_keep_a_native_table_beside_a_degenerate_answer() {
             "| 0000000000 |",
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(texts(&document), ["| 0000000000 |", "table:| native |", "below"]);
@@ -597,6 +550,7 @@ fn should_keep_a_native_table_the_answer_misses_and_replace_a_paragraph_it_carri
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -625,6 +579,7 @@ fn should_replace_a_native_table_only_when_the_answer_carries_nine_tenths_of_its
                 &answer,
                 region_hint(LayoutHintClass::Table, 300.0, 600.0),
             )],
+            None,
         );
 
         let kept = (!replaced).then(|| "table:| ten |".to_string());
@@ -650,6 +605,7 @@ fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<Str
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
     texts(&document)
 }
@@ -663,7 +619,12 @@ fn should_replace_a_native_table_with_a_compact_pipe_table_answer() {
     ];
     let answer = "|Item|Q1|Q2|Q3|\n|---|---|---|---|\n|North|10|20|30|\n|South|11|21|31|";
 
-    assert_eq!(texts_after_answer_over_table(cells, answer), [answer]);
+    assert_eq!(
+        texts_after_answer_over_table(cells, answer),
+        [
+            "table:| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North | 10 | 20 | 30 |\n| South | 11 | 21 | 31 |\n"
+        ]
+    );
 }
 
 #[test]
@@ -675,7 +636,12 @@ fn should_replace_a_native_table_with_an_answer_that_breaks_cells_with_br_tags()
     ];
     let answer = "| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North<br>America | 10 | 20 | 30 |\n| South<BR/>America | 11 | 21 | 31 |";
 
-    assert_eq!(texts_after_answer_over_table(cells, answer), [answer]);
+    assert_eq!(
+        texts_after_answer_over_table(cells, answer),
+        [
+            "table:| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North<br>America | 10 | 20 | 30 |\n| South<br>America | 11 | 21 | 31 |\n"
+        ]
+    );
 }
 
 #[test]
@@ -687,7 +653,13 @@ fn should_replace_a_native_table_with_an_html_table_answer() {
     ];
     let answer = "<table><tr><td>Item</td> <td>Q1</td> <td>Q2</td> <td>Q3</td></tr>\n<tr><td>North</td> <td>10</td> <td>20</td> <td>30</td></tr>\n<tr><td>South</td> <td>11</td> <td>21</td> <td>31</td></tr></table>";
 
-    assert_eq!(texts_after_answer_over_table(cells, answer), [answer]);
+    // Without the HTML parser the answer holds no table and stays a paragraph.
+    let expected = if cfg!(feature = "html") {
+        "table:| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North | 10 | 20 | 30 |\n| South | 11 | 21 | 31 |\n"
+    } else {
+        answer
+    };
+    assert_eq!(texts_after_answer_over_table(cells, answer), [expected]);
 }
 
 /// PaddleOCR-VL answers a "Table Recognition:" prompt in OTSL, with no space between cells.
@@ -737,6 +709,7 @@ fn should_replace_a_paragraph_missing_one_word_only_when_it_has_ten_or_more() {
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -760,13 +733,14 @@ fn should_keep_images_inside_an_other_region() {
             "VLM LAYOUT",
             region_hint(LayoutHintClass::Other, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(document.elements.len(), 2);
     assert!(matches!(document.elements[1].kind, ElementKind::Image { .. }));
 }
 
-fn element_at(kind: ElementKind, page: u32, text: &str, bottom: f64, top: f64) -> InternalElement {
+pub(super) fn element_at(kind: ElementKind, page: u32, text: &str, bottom: f64, top: f64) -> InternalElement {
     let mut element = InternalElement::text(kind, text, 0).with_page(page);
     element.bbox = Some(page_box(bottom, top));
     element
@@ -819,6 +793,7 @@ fn should_replace_only_tables_and_body_paragraphs_inside_the_region() {
             answer,
             region_hint(LayoutHintClass::Table, 300.0, 600.0),
         )],
+        None,
     );
 
     assert_eq!(
@@ -844,7 +819,7 @@ fn should_drop_groups_the_answer_empties_and_break_around_it() {
     emptied.elements.push(group_end());
     emptied.elements.push(page_break());
     emptied.elements.push(paragraph_at(3, "third", 100.0, 200.0));
-    inject_region_results(&mut emptied, vec![region_result(1, "VLM cell text", hint())]);
+    inject_region_results(&mut emptied, vec![region_result(1, "VLM cell text", hint())], None);
     assert_eq!(texts(&emptied), ["first", "break", "VLM cell text", "break", "third"]);
 
     let mut kept = InternalDocument::default();
@@ -858,7 +833,7 @@ fn should_drop_groups_the_answer_empties_and_break_around_it() {
     ));
     kept.elements.push(paragraph_at(2, "cell text", 340.0, 540.0));
     kept.elements.push(group_end());
-    inject_region_results(&mut kept, vec![region_result(1, "VLM cell text", hint())]);
+    inject_region_results(&mut kept, vec![region_result(1, "VLM cell text", hint())], None);
     let kinds: Vec<_> = kept.elements.iter().map(|element| element.kind).collect();
     assert_eq!(
         kinds,
@@ -883,7 +858,7 @@ fn should_keep_one_break_on_each_side_of_a_page_the_answer_empties() {
     middle.elements.push(table);
     middle.elements.push(page_break());
     middle.elements.push(paragraph_at(3, "third", 100.0, 200.0));
-    inject_region_results(&mut middle, vec![region_result(1, "VLM middle", hint())]);
+    inject_region_results(&mut middle, vec![region_result(1, "VLM middle", hint())], None);
     assert_eq!(texts(&middle), ["first", "break", "VLM middle", "break", "third"]);
     assert_eq!(middle.elements[2].page, Some(2));
 
@@ -892,7 +867,7 @@ fn should_keep_one_break_on_each_side_of_a_page_the_answer_empties() {
     leading.elements.push(table);
     leading.elements.push(page_break());
     leading.elements.push(paragraph_at(2, "second", 100.0, 200.0));
-    inject_region_results(&mut leading, vec![region_result(0, "VLM leading", hint())]);
+    inject_region_results(&mut leading, vec![region_result(0, "VLM leading", hint())], None);
     assert_eq!(texts(&leading), ["VLM leading", "break", "second"]);
 
     let mut trailing = InternalDocument::default();
@@ -900,7 +875,7 @@ fn should_keep_one_break_on_each_side_of_a_page_the_answer_empties() {
     trailing.elements.push(paragraph_at(1, "first", 100.0, 200.0));
     trailing.elements.push(page_break());
     trailing.elements.push(table);
-    inject_region_results(&mut trailing, vec![region_result(1, "VLM trailing", hint())]);
+    inject_region_results(&mut trailing, vec![region_result(1, "VLM trailing", hint())], None);
     assert_eq!(texts(&trailing), ["first", "break", "VLM trailing"]);
 }
 
@@ -959,7 +934,7 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
         .await;
         let mut document = table_region_document();
         let before = texts(&document);
-        inject_region_results(&mut document, results);
+        inject_region_results(&mut document, results, None);
 
         assert_eq!(
             server.received_requests().await.map(|requests| requests.len()),
