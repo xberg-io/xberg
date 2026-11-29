@@ -125,9 +125,9 @@ async fn fingerprint_with_reader(
     // ~keep Once the pack digests and the vertical model's revision are memoized, the tessdata and
     // script-retry contexts are stat calls and skip the blocking-pool hop. A request with an
     // orientation or Paddle model keeps the blocking pool (the orientation model is memoized too,
-    // but its fingerprint is not tried inline), and off Unix every pack is read, since no memo is
-    // kept.
-    if cfg!(unix)
+    // but its fingerprint is not tried inline), and elsewhere every pack is read, since no memo is
+    // kept there.
+    if cfg!(any(unix, windows))
         && (has_tessdata || has_script_retry)
         && !(has_orientation_models || has_paddle_fallback)
         && let Some(result) = inline_context(dependencies, cancel)
@@ -395,7 +395,7 @@ fn unidentified_model() -> Option<String> {
 /// be trusted.
 ///
 /// Stats files: it never creates a directory or downloads, and reads a model only to identify it
-/// (a pinned-size pack against its pin, and off Unix any other pack by its bytes), on Unix once
+/// (a pinned-size pack against its pin, and any other pack by its bytes), on Unix and Windows once
 /// per file version, since it runs for requests that may not reach OCR at all. A selection that
 /// no directory serves yet (the engine would download its packs) is keyed on its set, languages,
 /// candidate directories and the identity of the packs already in them instead; once the packs
@@ -826,9 +826,9 @@ impl ModelSelection {
     /// Empty when OCR cannot run for the request. Read from the config alone.
     ///
     /// The backend is not asked: other backends still read with Tesseract for orientation and
-    /// recovery probes. A selection whose models are never used costs a `stat` per file on Unix;
-    /// off Unix every pack is read in full per request (no digest memo), as a container's
-    /// children make a selection for inputs that may hold no scan at all.
+    /// recovery probes. A selection whose models are never used costs a `stat` per file on Unix
+    /// and Windows; elsewhere every pack is read in full per request (no digest memo), as a
+    /// container's children make a selection for inputs that may hold no scan at all.
     fn for_tessdata(config: &ExtractionConfig, mime: Option<&str>) -> Vec<Self> {
         if !config.use_cache || config.effective_disable_ocr() {
             return Vec::new();
@@ -972,7 +972,7 @@ fn model_fingerprint_with_reader(
     let env = TessdataEnv::from_process().for_model(model.tessdata_model);
     // ~keep The primary packs enter the key by identity, the way the tessdata context hashes them:
     // a pack that is not installed yet is keyed by its candidate directories, so a request is not
-    // uncacheable until some OCR downloads it, and a read costs a `stat` per file on Unix.
+    // uncacheable until some OCR downloads it, and a read costs a `stat` per file on Unix and Windows.
     let Some(directory) = existing_tessdata_dir_for(&model.languages, model.directory.as_deref(), &env) else {
         hash.update(b"primary-language-unavailable");
         if !hash_tessdata_selection(&mut hash, model, &env) {
@@ -1345,7 +1345,7 @@ mod tests {
         .await;
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_second_fingerprint_of_settled_models_reads_no_pack() {
         use crate::core::extractor::cacheability;
@@ -1820,8 +1820,8 @@ mod tests {
             "a new snapshot must re-read changed model bytes"
         );
     }
-    // ~keep Off Unix no pack digest is memoized, so a pack that exists is always read on the pool.
-    #[cfg(unix)]
+    // ~keep Elsewhere no pack digest is memoized, so a pack that exists is always read on the pool.
+    #[cfg(any(unix, windows))]
     #[test]
     fn tessdata_identities_alone_do_not_wait_for_the_blocking_pool() {
         use std::future::Future;
@@ -1869,8 +1869,8 @@ mod tests {
         assert!(context.unwrap().unwrap().starts_with(":tessdata-v1:"));
     }
 
-    // ~keep Off Unix no pack digest is memoized, so a pack that exists is always read on the pool.
-    #[cfg(unix)]
+    // ~keep Elsewhere no pack digest is memoized, so a pack that exists is always read on the pool.
+    #[cfg(any(unix, windows))]
     #[test]
     fn an_ordinary_request_does_not_wait_for_the_blocking_pool_once_its_models_were_read() {
         use crate::ocr::tessdata_download::without_reading_packs;
@@ -1953,8 +1953,8 @@ mod tests {
         );
     }
 
-    // ~keep Off Unix no memo is kept and nothing is tried inline.
-    #[cfg(unix)]
+    // ~keep Elsewhere no memo is kept and nothing is tried inline.
+    #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn a_directory_bound_by_a_discarded_inline_attempt_does_not_let_its_text_publish() {
         use crate::core::extractor::cacheability;
