@@ -19,7 +19,7 @@
       "complex-span-table"
     ],
     "size_tier": "core",
-    "role": "tune"
+    "role": "eval"
   },
   "ground_truth": {
     "text_file": "../../../../test_documents/.corpus-cache/ground_truth/pdf/pb_AZ_LIC_Rate_Tables_2.0.v2_page48.txt",

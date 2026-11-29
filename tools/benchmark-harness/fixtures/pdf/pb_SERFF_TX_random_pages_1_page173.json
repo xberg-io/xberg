@@ -20,7 +20,7 @@
       "complex-span-table"
     ],
     "size_tier": "core",
-    "role": "tune"
+    "role": "eval"
   },
   "ground_truth": {
     "text_file": "../../../../test_documents/.corpus-cache/ground_truth/pdf/pb_SERFF_TX_random_pages_1_page173.txt",

@@ -418,6 +418,11 @@ fixtures, and a manifest fixture count that is not divisible by its batch size. 
 filters unsupported fixtures; its final native batch may therefore contain fewer documents than
 the configured batch size. Sharding cannot be combined with exact cohorts or fixed batch sizing.
 
+A cohort manifest has no performance-only field. `cohorts/native-pdf-long-perf-v1.json` is
+performance-only by design: none of its fixtures has ground truth, so it runs without
+`--measure-quality` and its rows carry no quality block. That is the intended result, not missing
+ground truth; `--measure-quality` rejects the run instead (see its cohort README).
+
 `--min-success-rate` counts successful results over successful results plus framework-accountable
 failures (`FrameworkError`, `Timeout`, `EmptyContent`, and `ZeroOverlap`). Unsupported fixtures are filtered before
 execution. Infrastructure failures are reported separately and do not enter this rate; a framework
@@ -647,8 +652,25 @@ it is eligible and its holdout key hashes into the held-out fifth:
 
 Every other hand-written fixture carries no role. `groups::tests::hand_written_fixtures_follow_the_hashed_holdout_rule`
 fails on any fixture that breaks the rule, so a new fixture with independent ground truth must take
-the role the rule gives it. The generated PDF fixtures (`metadata.size_tier` set) take their role from
-`scripts/build_corpus.py` instead. Role does not change cohort membership: a held-out fixture named
+the role the rule gives it.
+
+The generated PDF fixtures (`metadata.size_tier` set, `ground_truth.source` one of `readoc`,
+`parsebench`, `fintabnet`, `federal_register`) follow a separate rule that `scripts/build_corpus.py`
+owns, and every one carries a role:
+
+- Gate documents: an id named by a group's exact `docs` list is `tune`. The generator reads those
+  lists from `src/groups.rs`, so both rules exclude the same documents.
+- Otherwise `eval` when SHA-256(`pdf-role-v1:` + id), read as a fraction of 2^256, is at least 0.70,
+  else `tune`: about 30% held out. Tiers are chosen by the unsalted hash of the id, so the salt keeps
+  the role independent of the tier.
+- `python3 tools/benchmark-harness/scripts/build_corpus.py --stage roles` rewrites the roles of the
+  committed generated fixtures and of every accepted document in `test_documents/ground_truth/corpus_manifest.json`
+  (and its hash) in place with the function `--stage curate` uses; it needs no staging ledger
+  (`--dry-run` prints the changes) and fails before writing when the manifest is missing or lacks a
+  generated fixture's document.
+
+`groups::tests::no_gate_document_is_held_out` fails when any fixture, generated or hand-written,
+named by a `docs` list is `role=eval`. Role does not change cohort membership: a held-out fixture named
 by a cohort manifest still runs in that cohort; `smoke` and `promotion` exclude it.
 
 ### `validate-gt` -- Ground truth validation

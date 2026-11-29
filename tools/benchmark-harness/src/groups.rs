@@ -371,9 +371,9 @@ mod tests {
     #[test]
     fn maintained_pdf_corpus_resolves_frozen_fast_gates() {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-        assert_maintained_group_size(&fixtures, "smoke", 10);
-        assert_maintained_group_size(&fixtures, "promotion", 26);
-        assert_maintained_group_size(&fixtures, "holdout", 98);
+        assert_maintained_group_size(&fixtures, "smoke", 9);
+        assert_maintained_group_size(&fixtures, "promotion", 25);
+        assert_maintained_group_size(&fixtures, "holdout", 136);
 
         let smoke: BTreeSet<String> = resolve_maintained_group(&fixtures, "smoke").into_iter().collect();
         let promotion: BTreeSet<String> = resolve_maintained_group(&fixtures, "promotion").into_iter().collect();
@@ -468,6 +468,31 @@ mod tests {
             mismatches.is_empty(),
             "fixtures violating the holdout rule: {mismatches:#?}"
         );
+    }
+
+    /// Covers the generated PDF fixtures too: `build_corpus.py` parses these `docs` lists to keep them tune.
+    #[test]
+    fn no_gate_document_is_held_out() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let gate_docs: BTreeSet<&str> = GROUPS.iter().flat_map(|group| group.docs.iter().copied()).collect();
+        let mut descriptors = Vec::new();
+        collect_descriptors(&root, &mut descriptors);
+
+        let (mut gated, mut held_out) = (0, Vec::new());
+        for path in descriptors {
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            if !gate_docs.contains(stem.as_str()) {
+                continue;
+            }
+            gated += 1;
+            let descriptor: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if descriptor["metadata"]["role"].as_str() == Some("eval") {
+                held_out.push(path.strip_prefix(&root).unwrap().display().to_string());
+            }
+        }
+
+        assert!(gated >= gate_docs.len(), "examined {gated} gate fixtures");
+        assert!(held_out.is_empty(), "gate documents marked role=eval: {held_out:#?}");
     }
 
     #[test]
