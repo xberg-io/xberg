@@ -46,11 +46,14 @@ fn sparse_glyph_noise(words: &[TsvWord]) -> bool {
     if readable * 10 >= words.len() {
         return false;
     }
+    // A cluster that spans two or three stacked glyphs is taller than square; on a dense page a
+    // third of them are, so two thirds of the clusters being near square marks the column field
+    // (#3587). ~keep
     let near_square = glyphs
         .iter()
         .filter(|word| word.height > 0 && 3 * word.height <= 5 * word.width && 5 * word.width <= 9 * word.height)
         .count();
-    near_square * 4 >= glyphs.len() * 3
+    near_square * 3 >= glyphs.len() * 2
 }
 
 fn stroke_shaped(word: &TsvWord) -> bool {
@@ -115,18 +118,35 @@ fn preserve_readable_lines(first: &[TsvWord], merged: &mut Merged) -> bool {
     let next_block = merged.words().map(|word| word.line_key.0).max().unwrap_or(0) + 1;
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut inside = Vec::new();
     for line in &mut protected {
         let target = if line.bottom <= top {
             &mut before
         } else if line.top >= bottom {
             &mut after
-        } else {
+        } else if line.words.iter().filter(|word| readable(word)).count() >= 3 {
+            // Readable horizontal text crossing the retry's columns: the page is not vertical
+            // Japanese and the first read stands. ~keep
             return false;
+        } else {
+            // A fragment inside the columns is a leftover of the first read's misread of them,
+            // not horizontal text; it keeps its place in the column order instead of refusing
+            // the whole read (ruled Meiji pages, #3587). ~keep
+            &mut inside
         };
         for word in &mut line.words {
             word.line_key.0 += next_block;
         }
         target.push(std::mem::take(&mut line.words));
+    }
+    for mut line in inside {
+        let left = line.iter().map(|word| word.left).min().unwrap_or(0);
+        let index = merged
+            .lines
+            .iter()
+            .position(|column| column.first().is_some_and(|word| word.left < left))
+            .unwrap_or(merged.lines.len());
+        merged.lines.insert(index, std::mem::take(&mut line));
     }
     before.append(&mut merged.lines);
     before.append(&mut after);
@@ -142,6 +162,24 @@ fn kana(c: char) -> bool {
     matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}')
 }
 
+/// A line supports the vertical read when it carries [`SUPPORTED_LINE_MIN_JAPANESE`] Han or kana
+/// characters, at least [`SUPPORTED_LINE_MIN_KANA`] of them kana, a Japanese majority, and this
+/// much mean word confidence; [`SUPPORTED_LINES`] such lines carry the page. Fixed, never tuned
+/// per page. ~keep
+const SUPPORTED_LINE_MIN_JAPANESE: usize = 6;
+const SUPPORTED_LINE_MIN_KANA: usize = 2;
+const SUPPORTED_LINE_MIN_CONF: f64 = 40.0;
+const SUPPORTED_LINES: usize = 3;
+
+/// A page without three confident lines still reads as Japanese when its characters are this
+/// overwhelmingly Han or kana, this many of them come from words the engine is confident about,
+/// and it carries kana at all: dense Meiji columns are read word by word at low confidence, while
+/// shapes read as glyphs on a page of noise gather no confident characters and a Chinese page has
+/// no kana. Ten lines of the six-character minimum. ~keep
+const CONFIDENT_PAGE_JAPANESE: usize = 60;
+const JAPANESE_SHARE_TO_LETTERS: usize = 4;
+const LETTERS_PER_JAPANESE_SHARE: usize = 3;
+
 fn accept(words: Vec<TsvWord>) -> Option<Merged> {
     let mut groups = BTreeMap::new();
     for word in words {
@@ -150,20 +188,37 @@ fn accept(words: Vec<TsvWord>) -> Option<Merged> {
     // The level-5 TSV keys preserve Tesseract's right-to-left column order. ~keep
     let lines: Vec<_> = groups.into_values().collect();
     let mut supported = 0;
+    let mut confident_japanese = 0;
     let mut japanese = 0;
+    let mut kana_count = 0;
     let mut letters = 0;
     for line in &lines {
         let chars = line.iter().flat_map(|word| word.text.chars());
         let count = chars.clone().filter(|c| kana(*c) || script_letter("Han", *c)).count();
-        let kana_count = chars.clone().filter(|c| kana(*c)).count();
+        let line_kana = chars.clone().filter(|c| kana(*c)).count();
         let alphabetic = chars.filter(|c| c.is_alphabetic()).count();
-        if count >= 6 && kana_count >= 2 && count * 2 > alphabetic && mean_conf(line) >= 40.0 {
+        if count >= SUPPORTED_LINE_MIN_JAPANESE
+            && line_kana >= SUPPORTED_LINE_MIN_KANA
+            && count * 2 > alphabetic
+            && mean_conf(line) >= SUPPORTED_LINE_MIN_CONF
+        {
             supported += 1;
         }
+        confident_japanese += line
+            .iter()
+            .filter(|word| word.conf >= SUPPORTED_LINE_MIN_CONF)
+            .flat_map(|word| word.text.chars())
+            .filter(|c| kana(*c) || script_letter("Han", *c))
+            .count();
         japanese += count;
+        kana_count += line_kana;
         letters += alphabetic;
     }
-    (supported >= 3 && japanese * 4 >= letters * 3).then_some(Merged {
+    let japanese_page = japanese * JAPANESE_SHARE_TO_LETTERS >= letters * LETTERS_PER_JAPANESE_SHARE;
+    let certain = japanese_page
+        && (supported >= SUPPORTED_LINES
+            || (confident_japanese >= CONFIDENT_PAGE_JAPANESE && kana_count >= SUPPORTED_LINE_MIN_KANA));
+    certain.then_some(Merged {
         admitted: lines.len(),
         lines,
         ..Default::default()
@@ -234,7 +289,12 @@ mod tests {
         words.extend((31..=37).map(|line| rule(line, 8, 120)));
         words.extend((38..=42).map(|line| rule(line, 48, 4)));
         assert!(first_read_candidate(&words, 11));
+        // A dense page merges glyphs into taller boxes; a third of the clusters may miss square
+        // and the column field still stands (#3587). ~keep
         words.extend((43..=53).map(|line| rule(line, 20, 8)));
+        assert!(first_read_candidate(&words, 11));
+        // Past a third, the page is boxes wider than glyphs, not a column field. ~keep
+        words.extend((54..=69).map(|line| rule(line, 20, 8)));
         assert!(!first_read_candidate(&words, 11));
     }
 
@@ -266,5 +326,83 @@ mod tests {
         words[2].text = "おわりに出血".into();
         let merged = accept(words).unwrap();
         assert_eq!(merged.text(), "はじめに流産\n流産における出血\nおわりに出血");
+    }
+
+    #[test]
+    fn admits_a_dense_column_field_through_its_confident_characters() {
+        // Eight columns of eight kana read at low confidence on most of their rows: no line clears
+        // the per-line confidence, but the page itself is overwhelmingly Japanese (#3587). ~keep
+        let dense = |confidence| {
+            let mut words = Vec::new();
+            for line in 1..=8 {
+                let mut lead = word(line, "流産における出血", confidence);
+                lead.left = 0;
+                words.push(lead);
+                for stroke in 1..=20 {
+                    let mut noise = word(line, "|", 10.0);
+                    noise.left = i64::from(stroke) * 10;
+                    words.push(noise);
+                }
+            }
+            words
+        };
+        let merged = accept(dense(60.0)).expect("a dense Japanese column field is admitted");
+        assert_eq!(merged.lines.len(), 8);
+        // The same page without a confident character is a field of shapes read as glyphs. ~keep
+        assert!(accept(dense(30.0)).is_none());
+        // All Han with no kana is a Chinese page the Japanese model must not claim. ~keep
+        let chinese: Vec<_> = (1..=8).map(|line| word(line, "中國產業技術論考", 95.0)).collect();
+        assert!(accept(chinese).is_none());
+    }
+
+    #[test]
+    fn keeps_a_fragment_inside_the_columns_and_refuses_a_readable_horizontal_line() {
+        let column = |line, left, text: &str| TsvWord {
+            line_key: (1, 1, line),
+            left,
+            top: 100,
+            width: 40,
+            height: 40,
+            conf: 30.0,
+            text: text.into(),
+        };
+        let fragment = TsvWord {
+            line_key: (2, 1, 1),
+            left: 30,
+            top: 120,
+            width: 60,
+            height: 20,
+            conf: 95.0,
+            text: "RR".into(),
+        };
+        let mut merged = Merged {
+            lines: vec![vec![column(1, 0, "流産に")], vec![column(2, 200, "出血")]],
+            admitted: 2,
+            ..Default::default()
+        };
+        assert!(preserve_readable_lines(&[fragment], &mut merged));
+        assert!(merged.text().contains("RR"), "{:?}", merged.text());
+        assert!(merged.text().contains("出血"), "{:?}", merged.text());
+
+        // Three readable words inside the columns are real horizontal text, not a fragment. ~keep
+        let heading: Vec<_> = ["Payment", "received", "today"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| TsvWord {
+                line_key: (3, 1, 1),
+                left: 30 + index as i64 * 40,
+                top: 120,
+                width: 36,
+                height: 12,
+                conf: 95.0,
+                text: text.into(),
+            })
+            .collect();
+        let mut merged = Merged {
+            lines: vec![vec![column(1, 200, "出血")]],
+            admitted: 1,
+            ..Default::default()
+        };
+        assert!(!preserve_readable_lines(&heading, &mut merged));
     }
 }
