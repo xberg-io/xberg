@@ -364,7 +364,7 @@ impl DeepseekOcrBackend {
             source: None,
         })??;
 
-        Ok(super::ocr_result::build_ocr_document(
+        super::ocr_result::build_ocr_document(
             content,
             Vec::new(),
             &image_bytes,
@@ -375,7 +375,7 @@ impl DeepseekOcrBackend {
                 // DeepSeek-OCR has no task selection; every call is plain-text OCR. ~keep
                 plain_text_task: true,
             },
-        ))
+        )
     }
 }
 

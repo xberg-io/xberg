@@ -13,7 +13,8 @@
 //! feature, a separate feature domain from `candle-*`, and pulling it in here
 //! (or pulling this in there) would make VLM-only builds depend on candle-ocr
 //! or vice versa. `vlm_ocr::process_image` builds its own (smaller) metadata
-//! inline for that reason.
+//! inline for that reason. The Markdown parse both use lives in
+//! `extraction::ocr_markdown`, outside either feature domain (#3493).
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -21,7 +22,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
-use crate::core::config::OcrConfig;
+use crate::core::config::{OcrConfig, OutputFormat};
 use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning, Table};
 
 // Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
@@ -99,21 +100,45 @@ pub(crate) struct OcrDocumentContext {
 /// The tables and detected languages below are derived from the content
 /// [`filter_implausible_lines`] filtered, not the raw model output, so a dropped line
 /// cannot surface as a stray table row or corrupt an otherwise-clean GFM table (GH#1676).
+///
+/// Markdown content read for Markdown output (`config.output_format`) is parsed into the page
+/// document, tables included, the way the VLM backend's response is: the tables then travel in
+/// that document and not in `tables`, which would print each of them a second time (#3493). Fails
+/// with a security error when the parsed tables exceed `max_table_cells`.
 pub(crate) fn build_ocr_document(
     content: String,
     formulas: Vec<Formula>,
     image_bytes: &[u8],
     config: &OcrConfig,
     context: OcrDocumentContext,
-) -> ExtractedDocument {
+) -> crate::Result<ExtractedDocument> {
     let OcrDocumentContext {
         mime_type,
         backend_name,
         plain_text_task,
     } = context;
     let (content, line_filter) = filter_implausible_lines(&content, config, plain_text_task);
-    let tables = extract_gfm_tables(&content);
-    let metadata = build_metadata(image_bytes, tables.len() as u32);
+    let structure = mime_type == "text/markdown" && matches!(config.output_format, Some(OutputFormat::Markdown));
+    let mut ocr_internal_document = structure
+        .then(|| crate::extraction::ocr_markdown::markdown_ocr_document(&content, config.security_limits.as_ref()))
+        .transpose()?
+        .flatten();
+    // One image is one page, so every table it parsed sits on page 1. ~keep
+    for table in ocr_internal_document
+        .iter_mut()
+        .flat_map(|document| document.tables.iter_mut())
+    {
+        table.page_number = 1;
+    }
+    let tables = if ocr_internal_document.is_some() {
+        Vec::new()
+    } else {
+        extract_gfm_tables(&content)
+    };
+    let table_count = ocr_internal_document
+        .as_ref()
+        .map_or(tables.len(), |document| document.tables.len());
+    let metadata = build_metadata(image_bytes, table_count as u32);
 
     let mut processing_warnings = Vec::new();
     if let Some(warning) = auto_rotate_unsupported_warning(config, backend_name) {
@@ -123,7 +148,7 @@ pub(crate) fn build_ocr_document(
         processing_warnings.push(warning);
     }
 
-    ExtractedDocument {
+    Ok(ExtractedDocument {
         content,
         formulas,
         mime_type,
@@ -131,8 +156,9 @@ pub(crate) fn build_ocr_document(
         tables,
         detected_languages: Some(effective_languages(config)),
         processing_warnings,
+        ocr_internal_document,
         ..Default::default()
-    }
+    })
 }
 
 /// Warn once per extraction when `auto_rotate` was requested of a candle
@@ -566,7 +592,8 @@ mod tests {
                 backend_name: "candle-trocr",
                 plain_text_task: true,
             },
-        );
+        )
+        .unwrap();
 
         assert_eq!(doc.content, content);
         assert!(doc.metadata.ocr_used);
@@ -616,7 +643,8 @@ mod tests {
                 backend_name: "candle-trocr",
                 plain_text_task: true,
             },
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             doc.processing_warnings.len(),
@@ -653,7 +681,8 @@ mod tests {
                 backend_name: "candle-glm-ocr",
                 plain_text_task: true,
             },
-        );
+        )
+        .unwrap();
 
         assert!(
             doc.processing_warnings.is_empty(),
@@ -870,7 +899,8 @@ mod tests {
                 backend_name: "candle-paddleocr-vl",
                 plain_text_task: true,
             },
-        );
+        )
+        .unwrap();
 
         assert_eq!(doc.tables.len(), 1, "expected only the real table to survive filtering");
         assert_eq!(
@@ -885,3 +915,6 @@ mod tests {
         assert_eq!(ocr_metadata.table_count, 1);
     }
 }
+
+#[cfg(test)]
+mod markdown_tests;

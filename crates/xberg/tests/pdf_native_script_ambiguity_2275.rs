@@ -140,6 +140,32 @@ fn should_not_omit_a_decimal_point_from_a_new_exponent_annotation() {
     }
 }
 
+/// Sorted non-whitespace characters of every node, without the `$` delimiters that inline
+/// math writes around its source text: they are markup, not glyphs the page draws.
+fn source_glyph_inventory(result: &xberg::ExtractedDocument) -> String {
+    let document = result.document.as_ref().expect("requested document structure");
+    let mut glyphs = Vec::new();
+    for node in &document.nodes {
+        let Some(text) = node.content.text() else {
+            continue;
+        };
+        let delimiters: Vec<usize> = node
+            .annotations
+            .iter()
+            .filter(|annotation| annotation.kind.math_display() == Some(false))
+            .flat_map(|annotation| [annotation.start as usize, (annotation.end as usize).saturating_sub(1)])
+            .collect();
+        for (offset, character) in text.char_indices() {
+            let delimiter = character == '$' && delimiters.contains(&offset);
+            if !delimiter && !character.is_whitespace() {
+                glyphs.push(character);
+            }
+        }
+    }
+    glyphs.sort_unstable();
+    glyphs.into_iter().collect()
+}
+
 fn assert_complete_power(result: &xberg::ExtractedDocument, power: &str, base: &str) {
     let document = result.document.as_ref().expect("requested formula structure");
     let matches = document
@@ -173,18 +199,7 @@ fn should_preserve_both_complete_signed_decimal_powers_on_their_actual_bases() {
         "ntrs-20040081236-p13.pdf",
         "71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308",
     );
-    let mut glyphs = result
-        .document
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .filter_map(|node| node.content.text())
-        .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
-        .collect::<Vec<_>>();
-    glyphs.sort_unstable();
-    let inventory: String = glyphs.into_iter().collect();
+    let inventory = source_glyph_inventory(&result);
     assert_eq!(
         inventory.chars().count(),
         2048,
@@ -207,18 +222,7 @@ fn should_preserve_complete_decimal_powers_in_the_actual_drag_denominators() {
         "ntrs-20040081236-p36.pdf",
         "4002b2651dc5f7a49dcf4c5107a4192974a15817af0df141c91e4a881c096b99",
     );
-    let mut glyphs = result
-        .document
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .filter_map(|node| node.content.text())
-        .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
-        .collect::<Vec<_>>();
-    glyphs.sort_unstable();
-    let inventory: String = glyphs.into_iter().collect();
+    let inventory = source_glyph_inventory(&result);
     assert_eq!(
         inventory.chars().count(),
         2297,

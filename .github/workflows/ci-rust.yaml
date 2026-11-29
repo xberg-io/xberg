@@ -201,6 +201,13 @@ jobs:
         run: mise run rust:test:vlm-auto-gate
         shell: bash
 
+      # Homebrew's libheif links x265, so the macOS leg can require the HEIF encode path; the
+      # Linux libheif is decode-only and keeps the EncoderUnavailable assertions. ~keep
+      - name: Require the HEIF encoder on macOS
+        if: runner.os == 'macOS'
+        run: echo "XBERG_TEST_HEIC_ENCODER=1" >> "$GITHUB_ENV"
+        shell: bash
+
       - name: Run tests
         # ~keep `mise run rust:test:ci` is gated on its exit code alone, which cannot distinguish a
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire

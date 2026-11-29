@@ -1,24 +1,61 @@
-//! Document structure for VLM OCR output that is already Markdown.
+//! Document structure for OCR output that is already Markdown: the VLM backend's response and
+//! the candle backends' (GLM-OCR, PaddleOCR-VL, DeepSeek-OCR) output.
 //!
 //! Modern OCR VLMs answer in Markdown, with HTML `<table>` for merged cells. Handing that text to
 //! the renderers as plain paragraphs escapes it (`\#`, `\<table\>`) and joins its lines, so the
 //! page is parsed here with the Markdown and HTML extractors into the elements the renderers
 //! understand: headings, list items, tables and paragraphs. Only `<table>` blocks are structure;
 //! any other block-level HTML stays escaped text, since a model's output is not trusted markup.
+//! Inline, only `<br>` (a line break) and a balanced `<sup>`/`<sub>` pair without attributes (a
+//! superscript or subscript annotation) become structure; every other inline tag stays escaped text.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use pulldown_cmark::Event;
+use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
 use regex::Regex;
 
 use crate::extractors::MarkdownExtractor;
 use crate::extractors::security::{SecurityLimits, TableValidator};
-use crate::types::internal::{ElementKind, InternalDocument, Relationship, RelationshipTarget};
+use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+use crate::types::document_structure::{AnnotationKind, TextAnnotation};
+use crate::types::internal::{
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,
+};
+
+mod markers;
+use markers::resolve_markers;
 
 /// `<table ...>` and `</table>` tags, to pair a table's own tags across nested tables.
 static TABLE_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?)table(?:[\s>/]|$)").expect("table tag regex is valid"));
+
+/// Stand-ins for the inline tags that become structure where the parsers would otherwise drop or
+/// escape them: table cells are plain strings, and the HTML table parser flattens inline tags.
+/// Private-use code points, removed from the raw response, from the text the Markdown parser decodes
+/// (`&#xE000;`) and from numeric character references in an HTML table, so only a lifted tag can
+/// make one. ~keep
+const SUP_OPEN: char = '\u{E000}';
+const SUP_CLOSE: char = '\u{E001}';
+const SUB_OPEN: char = '\u{E002}';
+const SUB_CLOSE: char = '\u{E003}';
+const LINE_BREAK: char = '\u{E004}';
+const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK];
+
+/// A numeric character reference to a marker (`&#xE000;`, `&#57344`), which the HTML parser would
+/// decode into one. Without its `;` a reference ends at the first character that cannot continue it,
+/// which the replacement keeps; that character can open the next reference, so the replacement runs
+/// until nothing matches.
+#[cfg(feature = "html")]
+static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)&#x0*e00[0-4](?:;|([^0-9a-f;]|$))|&#0*5734[4-8](?:;|([^0-9;]|$))")
+        .expect("marker reference regex is valid")
+});
+
+/// The inline tags lifted from an HTML table: `<br>`, `<br/>`, and `<sup>`/`<sub>` without attributes.
+#[cfg(feature = "html")]
+static LIFTED_HTML_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br ?/?>").expect("lifted tag regex is valid"));
 
 /// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
@@ -38,21 +75,23 @@ enum Segment<'a> {
 /// page keeps the unstructured route it always took, and when a segment fails to parse. Fails
 /// with a security error when a table, or the tables of the whole page together, exceed
 /// `max_table_cells`.
-pub(super) fn markdown_ocr_document(
+pub(crate) fn markdown_ocr_document(
     text: &str,
     limits: Option<&SecurityLimits>,
 ) -> crate::Result<Option<InternalDocument>> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.replace("\r\n", "\n").replace('\r', "\n").replace(MARKERS, "");
     let mut document = InternalDocument::new("markdown");
+    let mut lifted = false;
     for segment in split_html_tables(&text) {
         let part = match segment {
-            Segment::Markdown(markdown) => parse_markdown(markdown),
-            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html)),
+            Segment::Markdown(markdown) => parse_markdown(markdown, &mut lifted),
+            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html, &mut lifted)),
             Segment::Text(text) => Some(text_paragraph(text)),
         };
-        let Some(part) = part else {
+        let Some(mut part) = part else {
             return Ok(None);
         };
+        lifted |= resolve_markers(&mut part);
         append(&mut document, part);
     }
     // Each table parse counts its own cells, so the page's total is checked here. ~keep
@@ -61,10 +100,11 @@ pub(super) fn markdown_ocr_document(
     for table in &document.tables {
         cells.add_cells(table.cells.iter().map(Vec::len).sum())?;
     }
-    let structured = document
-        .elements
-        .iter()
-        .any(|element| !matches!(element.kind, ElementKind::Paragraph));
+    let structured = lifted
+        || document
+            .elements
+            .iter()
+            .any(|element| !matches!(element.kind, ElementKind::Paragraph));
     Ok(structured.then(|| {
         document.metadata.additional.insert(
             crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
@@ -87,7 +127,8 @@ fn demote_raw_html(document: &mut InternalDocument) {
     }
 }
 
-/// The text after a table's closing tag as one paragraph, which the renderers escape.
+/// The text after a table's closing tag as one paragraph, which the renderers escape. Its inline tags,
+/// `<br>` included, are not lifted: the line is model text outside any Markdown block.
 fn text_paragraph(text: &str) -> InternalDocument {
     let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
     if !text.trim().is_empty() {
@@ -96,14 +137,159 @@ fn text_paragraph(text: &str) -> InternalDocument {
     builder.build()
 }
 
-fn parse_markdown(markdown: &str) -> Option<InternalDocument> {
+/// `lifted` is set when an inline tag became structure.
+fn parse_markdown(markdown: &str, lifted: &mut bool) -> Option<InternalDocument> {
     if markdown.trim().is_empty() {
         return Some(InternalDocument::new("markdown"));
     }
-    let events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
+    let mut events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
+    // The parser decodes `&#xE000;` into a marker; only a lifted tag may make one. ~keep
+    for event in &mut events {
+        if let Event::Text(text) | Event::Code(text) = event
+            && text.contains(MARKERS)
+        {
+            *text = CowStr::from(text.replace(MARKERS, ""));
+        }
+    }
+    *lifted |= lift_inline_html(&mut events);
     let mut document = MarkdownExtractor::build_internal_document(&events, &None);
     demote_raw_html(&mut document);
     document.images.is_empty().then_some(document)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Super,
+    Sub,
+}
+
+enum LiftedTag {
+    Open(Script),
+    Close(Script),
+    Break,
+}
+
+fn lifted_tag(html: &str) -> Option<LiftedTag> {
+    Some(match html.to_ascii_lowercase().as_str() {
+        "<sup>" => LiftedTag::Open(Script::Super),
+        "</sup>" => LiftedTag::Close(Script::Super),
+        "<sub>" => LiftedTag::Open(Script::Sub),
+        "</sub>" => LiftedTag::Close(Script::Sub),
+        "<br>" | "<br/>" | "<br />" => LiftedTag::Break,
+        _ => return None,
+    })
+}
+
+fn is_inline_tag(tag: &Tag<'_>) -> bool {
+    matches!(
+        tag,
+        Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::Link { .. }
+            | Tag::Image { .. }
+    )
+}
+
+fn is_inline_tag_end(tag: &TagEnd) -> bool {
+    matches!(
+        tag,
+        TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link
+            | TagEnd::Image
+    )
+}
+
+fn marker_text(marker: char) -> CowStr<'static> {
+    CowStr::from(marker.to_string())
+}
+
+/// Lift the inline tags that are structure out of the raw inline HTML the Markdown parser reports.
+/// A `<sup>`/`<sub>` pair must open and close inside the same block and inline span, so a stray tag
+/// stays escaped text, and so does every tag of a crossed group (`<sup>a<sub>b</sup>c</sub>`); tags in
+/// code spans and entity-escaped tags are text events and never reach here. Outside a table cell a
+/// pair becomes the parser's own script tags; inside one, and for every `<br>` (a heading takes a
+/// space instead), a marker [`resolve_markers`] turns into
+/// annotations and line breaks. Returns whether anything was lifted.
+fn lift_inline_html(events: &mut [Event<'_>]) -> bool {
+    // A tag must close inside the inline span it opened in. ~keep
+    let mut open: Vec<OpenTag> = Vec::new();
+    let mut pairs = Vec::new();
+    let (mut in_heading, mut in_cell, mut lifted) = (false, false, false);
+    for (index, event) in events.iter_mut().enumerate() {
+        match event {
+            Event::Start(tag) if is_inline_tag(tag) => open.push(None),
+            Event::End(tag) if is_inline_tag_end(tag) => while let Some(Some(_)) = open.pop() {},
+            Event::Start(tag) => {
+                open.clear();
+                in_heading |= matches!(tag, Tag::Heading { .. });
+                in_cell |= matches!(tag, Tag::TableCell);
+            }
+            Event::End(tag) => {
+                open.clear();
+                in_heading &= !matches!(tag, TagEnd::Heading(_));
+                in_cell &= !matches!(tag, TagEnd::TableCell);
+            }
+            Event::InlineHtml(html) => match lifted_tag(html) {
+                Some(LiftedTag::Break) => {
+                    *event = Event::Text(if in_heading {
+                        CowStr::Borrowed(" ")
+                    } else {
+                        marker_text(LINE_BREAK)
+                    });
+                    lifted = true;
+                }
+                Some(LiftedTag::Open(script)) => open.push(Some((index, script, in_cell))),
+                Some(LiftedTag::Close(script)) => match open.last().copied() {
+                    Some(Some((start, open_script, cell))) if open_script == script => {
+                        open.pop();
+                        pairs.push((start, index, script, cell));
+                    }
+                    _ => drop_crossed_group(&mut open, &mut pairs, script),
+                },
+                None => {}
+            },
+            _ => {}
+        }
+    }
+    for (start, end, script, cell) in pairs {
+        lifted = true;
+        let (opening, closing) = match (script, cell) {
+            (Script::Super, false) => (Event::Start(Tag::Superscript), Event::End(TagEnd::Superscript)),
+            (Script::Sub, false) => (Event::Start(Tag::Subscript), Event::End(TagEnd::Subscript)),
+            (Script::Super, true) => (Event::Text(marker_text(SUP_OPEN)), Event::Text(marker_text(SUP_CLOSE))),
+            (Script::Sub, true) => (Event::Text(marker_text(SUB_OPEN)), Event::Text(marker_text(SUB_CLOSE))),
+        };
+        events[start] = opening;
+        events[end] = closing;
+    }
+    lifted
+}
+
+/// An open tag, as [`lift_inline_html`] tracks it: its event index, its script and whether it sits in a
+/// table cell; `None` marks the start of an inline span.
+type OpenTag = Option<(usize, Script, bool)>;
+
+/// A close that matches an open tag below the innermost one crosses it: every tag of the group from
+/// that open tag on stays text, including pairs already made inside it.
+fn drop_crossed_group(open: &mut Vec<OpenTag>, pairs: &mut Vec<(usize, usize, Script, bool)>, script: Script) {
+    let span = open.iter().rposition(Option::is_none).map_or(0, |barrier| barrier + 1);
+    let Some(at) = open[span..]
+        .iter()
+        .rposition(|entry| entry.is_some_and(|(_, open_script, _)| open_script == script))
+    else {
+        return;
+    };
+    if let Some(Some((from, _, _))) = open.get(span + at).copied() {
+        open.truncate(span + at);
+        pairs.retain(|(start, ..)| *start < from);
+    }
 }
 
 #[cfg(feature = "html")]
@@ -114,6 +300,22 @@ fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Resul
         security_limits: limits.cloned(),
         ..Default::default()
     };
+    let mut html = std::borrow::Cow::Borrowed(html);
+    // Each pass removes at least one reference, so the loop ends. ~keep
+    while MARKER_REFERENCE.is_match(&html) {
+        html = std::borrow::Cow::Owned(MARKER_REFERENCE.replace_all(&html, "${1}${2}").into_owned());
+    }
+    let html = LIFTED_HTML_TAG.replace_all(&html, |caps: &regex::Captures<'_>| {
+        let closing = caps.get(1).is_some_and(|slash| !slash.as_str().is_empty());
+        match caps.get(2).map(|name| name.as_str().to_ascii_lowercase()).as_deref() {
+            Some("sup") if closing => SUP_CLOSE,
+            Some("sup") => SUP_OPEN,
+            Some(_) if closing => SUB_CLOSE,
+            Some(_) => SUB_OPEN,
+            None => LINE_BREAK,
+        }
+        .to_string()
+    });
     // A limit breach fails the page; any other parse error falls back to Markdown. ~keep
     let mut document = match HtmlExtractor::new().extract_sync(html.as_bytes(), "text/html", &config) {
         Ok(document) => document,
@@ -617,3 +819,6 @@ mod tests {
         assert!(matches!(segments.as_slice(), [Segment::Markdown(_)]));
     }
 }
+
+#[cfg(test)]
+mod inline_html_tests;
