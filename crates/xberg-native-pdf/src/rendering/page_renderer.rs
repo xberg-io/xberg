@@ -2203,11 +2203,21 @@ impl PageRenderer {
         let Some(plan) = SpotImagePlan::new(&space, resources, doc) else {
             return;
         };
-        let lanes: Vec<(usize, usize)> = plan
+        // A colorant named Cyan, Magenta, Yellow or Black writes its process plate (§8.6.6.4). ~keep
+        let targets: Vec<(usize, TintTarget)> = plan
             .colorants
             .iter()
             .enumerate()
-            .filter_map(|(colorant, name)| sidecar.spot_index(name).map(|lane| (colorant, lane)))
+            .filter_map(|(colorant, name)| {
+                let target = match name.as_str() {
+                    "Cyan" => TintTarget::Process(0),
+                    "Magenta" => TintTarget::Process(1),
+                    "Yellow" => TintTarget::Process(2),
+                    "Black" => TintTarget::Process(3),
+                    _ => TintTarget::Lane(sidecar.spot_index(name)?),
+                };
+                Some((colorant, target))
+            })
             .collect();
         let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
         let mode = match class.spot_dispatch() {
@@ -2215,8 +2225,10 @@ impl PageRenderer {
             crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal".to_string(),
         };
         let opacity = gs.fill_alpha.clamp(0.0, 1.0);
-        for (colorant, lane) in lanes {
-            let Some((single, single_ref)) = plan.single_colorant_image(image, image_ref, doc, colorant) else {
+        for (colorant, target) in targets {
+            let budgeted = self.source_image_budget.is_some();
+            let Some((single, single_ref)) = plan.single_colorant_image(image, image_ref, doc, colorant, budgeted)
+            else {
                 return;
             };
             let Some(paint) =
@@ -2225,31 +2237,125 @@ impl PageRenderer {
                 return;
             };
             // A knockout group takes the image's geometry, not its opacity, as the lane's shape. ~keep
-            if let Some(shape) = shape {
+            if let (Some(shape), TintTarget::Lane(_)) = (shape, target) {
                 let mut shape_gs = gs.clone();
                 shape_gs.fill_spot_inks = vec![(plan.colorants[colorant].clone(), 0.0)];
                 self.record_knockout_shape(Some(shape), &shape_gs, true);
             }
-            let Some((plane, painted)) = self
-                .cmyk_sidecar
-                .as_mut()
-                .and_then(|sidecar| sidecar.spot_lane_mut(lane))
-            else {
+            let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
                 return;
             };
-            let pixels = paint.data().as_chunks::<4>().0.iter();
-            for ((source, tint), backdrop) in pixels.zip(plane.iter_mut()).zip(painted.iter_mut()) {
-                if source[3] == 0 {
-                    continue;
+            match target {
+                TintTarget::Process(channel) => {
+                    let tints = sidecar.cmyk_mut().iter_mut().skip(channel).step_by(4);
+                    compose_tint_paint(&paint, tints, None, &mode, opacity);
                 }
-                let coverage = f32::from(source[3]) / 255.0;
-                let t_s = (f32::from(source[0]) / 255.0 / coverage).clamp(0.0, 1.0);
-                let alpha = (coverage * opacity).clamp(0.0, 1.0);
-                let t_b = f32::from(*tint) / 255.0;
-                let a_b = f32::from(*backdrop) / 255.0;
-                let blended = crate::rendering::sidecar::blend_subtractive_tint(&mode, t_b, a_b, t_s);
-                *tint = (((1.0 - alpha) * t_b + alpha * blended).clamp(0.0, 1.0) * 255.0).round() as u8;
-                *backdrop = ((a_b + alpha - a_b * alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+                TintTarget::Lane(lane) => {
+                    let Some((plane, painted)) = sidecar.spot_lane_mut(lane) else {
+                        return;
+                    };
+                    compose_tint_paint(&paint, plane.iter_mut(), Some(painted), &mode, opacity);
+                }
+            }
+        }
+    }
+
+    /// The named shading and its one colorant when it is in a Separation space, directly or as a
+    /// one-colorant DeviceN, so [`Self::mirror_spot_shading_into_sidecar`] can write its tints.
+    /// A multi-colorant shading's function returns all tints at once and keeps the endpoint tints
+    /// of [`Self::resolve_shading_spot_inks`]. ~keep
+    pub(super) fn single_colorant_shading(
+        &self,
+        name: &str,
+        resources: &Object,
+        doc: &PdfDocument,
+    ) -> Option<(Object, String)> {
+        let shadings = doc.resolve_object(resources.as_dict()?.get("Shading")?).ok()?;
+        let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
+        let space = resolve_named_space(shading.as_dict()?.get("ColorSpace")?, resources, doc);
+        let plan = SpotImagePlan::new(&space, resources, doc)?;
+        match (plan.indexed, plan.colorants.as_slice()) {
+            (None, [colorant]) => Some((shading, colorant.clone())),
+            _ => None,
+        }
+    }
+
+    /// Write a one-colorant spot shading's tints into that colorant's spot lane, or its process
+    /// plate when it names Cyan, Magenta, Yellow or Black: the shading repainted as DeviceGray, so
+    /// its function's tint is the gray at every pixel, composes as
+    /// [`Self::mirror_spot_image_into_sidecar`] composes an image's (§8.7.4.5, §11.7.3). ~keep
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn mirror_spot_shading_into_sidecar(
+        &mut self,
+        shading: &Object,
+        colorant: &str,
+        transform: Transform,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+        clip_mask: Option<&tiny_skia::Mask>,
+    ) {
+        let target = match colorant {
+            "Cyan" => TintTarget::Process(0),
+            "Magenta" => TintTarget::Process(1),
+            "Yellow" => TintTarget::Process(2),
+            "Black" => TintTarget::Process(3),
+            _ => match self
+                .cmyk_sidecar
+                .as_ref()
+                .and_then(|sidecar| sidecar.spot_index(colorant))
+            {
+                Some(lane) => TintTarget::Lane(lane),
+                None => return,
+            },
+        };
+        let gray_shading = match shading {
+            Object::Stream { dict, data } => {
+                let mut dict = dict.clone();
+                dict.insert("ColorSpace".to_string(), Object::Name("DeviceGray".to_string()));
+                Object::Stream {
+                    dict,
+                    data: data.clone(),
+                }
+            }
+            Object::Dictionary(dict) => {
+                let mut dict = dict.clone();
+                dict.insert("ColorSpace".to_string(), Object::Name("DeviceGray".to_string()));
+                Object::Dictionary(dict)
+            }
+            _ => return,
+        };
+        let Some((w, h)) = self.coverage_dimensions() else {
+            return;
+        };
+        let Some(mut paint) = Pixmap::new(w, h) else {
+            return;
+        };
+        let cov_gs = Self::coverage_only_gs(gs);
+        let _ = self.render_shading_object(&mut paint, &gray_shading, transform, &cov_gs, doc, clip_mask);
+        if let (Some(_), TintTarget::Lane(_)) = (self.knockout_shape.as_ref(), target) {
+            let coverage = Self::extract_alpha_as_coverage(&paint);
+            let mut shape_gs = gs.clone();
+            shape_gs.fill_spot_inks = vec![(colorant.to_string(), 0.0)];
+            self.record_knockout_shape(Some(&coverage), &shape_gs, true);
+        }
+        let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
+        let mode = match class.spot_dispatch() {
+            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.as_str(),
+            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal",
+        };
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
+            return;
+        };
+        match target {
+            TintTarget::Process(channel) => {
+                let tints = sidecar.cmyk_mut().iter_mut().skip(channel).step_by(4);
+                compose_tint_paint(&paint, tints, None, mode, opacity);
+            }
+            TintTarget::Lane(lane) => {
+                if let Some((plane, painted)) = sidecar.spot_lane_mut(lane) {
+                    compose_tint_paint(&paint, plane.iter_mut(), Some(painted), mode, opacity);
+                }
             }
         }
     }
@@ -4757,6 +4863,8 @@ impl PageRenderer {
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
         let dict = image.as_dict()?;
+        // A replay is not a placement: an image selection counts only the visible draw. ~keep
+        let placements = self.image_selection_matches;
         if dict.get("ImageMask").and_then(Object::as_bool) == Some(true) {
             let _ = self.render_image_mask(
                 &mut scratch,
@@ -4784,6 +4892,7 @@ impl PageRenderer {
                 &cov_gs,
             );
         }
+        self.image_selection_matches = placements;
         Some(scratch)
     }
 
@@ -9094,6 +9203,42 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
     }
 }
 
+/// Where [`PageRenderer::mirror_spot_image_into_sidecar`] writes one colorant's tints: a process
+/// channel of the CMYK plane or a spot lane.
+#[derive(Clone, Copy)]
+enum TintTarget {
+    Process(usize),
+    Lane(usize),
+}
+
+/// Composes the per-pixel tints of `paint`, a DeviceGray repaint whose gray is the tint, into
+/// `tints` at coverage times `opacity` in `mode` (§11.3.3, §11.7.4.2). `painted` is a spot lane's
+/// alpha, joined with the paint's; a process plate has none and blends as opaque.
+fn compose_tint_paint<'a>(
+    paint: &Pixmap,
+    tints: impl Iterator<Item = &'a mut u8>,
+    mut painted: Option<&mut [u8]>,
+    mode: &str,
+    opacity: f32,
+) {
+    for (index, (source, tint)) in paint.data().as_chunks::<4>().0.iter().zip(tints).enumerate() {
+        if source[3] == 0 {
+            continue;
+        }
+        let coverage = f32::from(source[3]) / 255.0;
+        let t_s = (f32::from(source[0]) / 255.0 / coverage).clamp(0.0, 1.0);
+        let alpha = (coverage * opacity).clamp(0.0, 1.0);
+        let t_b = f32::from(*tint) / 255.0;
+        let backdrop = painted.as_deref_mut().and_then(|painted| painted.get_mut(index));
+        let a_b = backdrop.as_deref().map_or(1.0, |alpha| f32::from(*alpha) / 255.0);
+        let blended = crate::rendering::sidecar::blend_subtractive_tint(mode, t_b, a_b, t_s);
+        *tint = (((1.0 - alpha) * t_b + alpha * blended).clamp(0.0, 1.0) * 255.0).round() as u8;
+        if let Some(backdrop) = backdrop {
+            *backdrop = ((a_b + alpha - a_b * alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+}
+
 /// `space` resolved, through a `/ColorSpace` resource name of `resources` when it is one.
 fn resolve_named_space(space: &Object, resources: &Object, doc: &PdfDocument) -> Object {
     let space = doc.resolve_object(space).unwrap_or_else(|_| space.clone());
@@ -9149,23 +9294,25 @@ impl SpotImagePlan {
     }
 
     /// `image` repainted as DeviceGray with colorant `index`'s tint as its gray, so the gray it
-    /// paints is that tint. An Indexed image keeps its indices over a one-component lookup; a
-    /// direct image keeps its samples when it has one colorant and takes that colorant's 8-bit
-    /// samples otherwise, decoded, so without the reference its data no longer needs. `None` for a
-    /// multi-colorant image at another bit depth. ~keep
+    /// paints is that tint. An Indexed image keeps its indices over a one-component lookup and a
+    /// one-colorant image keeps its samples. A multi-colorant image takes that colorant's samples,
+    /// unpacked to 8 bits and decoded, so without the reference its data no longer needs; its
+    /// colour key, which tests every colorant (§8.9.6.4), becomes a soft mask of the same pixels.
+    /// `None` for a multi-colorant image on a budgeted render, whose full decode the source-image
+    /// budget does not admit, or at a bit depth PDF does not define. ~keep
     fn single_colorant_image(
         &self,
         image: &Object,
         image_ref: Option<ObjectRef>,
         doc: &PdfDocument,
         index: usize,
+        budgeted: bool,
     ) -> Option<(Object, Option<ObjectRef>)> {
         let Object::Stream { dict, data } = image else {
             return None;
         };
         let count = self.colorants.len();
         let mut dict = dict.clone();
-        let mut data = data.clone();
         let gray = Object::Name("DeviceGray".to_string());
         if let Some((hival, lookup)) = &self.indexed {
             let single: Vec<u8> = lookup.iter().skip(index).step_by(count).copied().collect();
@@ -9176,30 +9323,103 @@ impl SpotImagePlan {
                 Object::String(single),
             ];
             dict.insert("ColorSpace".to_string(), Object::Array(space));
-            return Some((Object::Stream { dict, data }, image_ref));
+            return Some((
+                Object::Stream {
+                    dict,
+                    data: data.clone(),
+                },
+                image_ref,
+            ));
         }
         dict.insert("ColorSpace".to_string(), gray);
-        if count > 1 {
-            if dict.get("BitsPerComponent").and_then(Object::as_integer) != Some(8) {
-                return None;
-            }
-            let samples = match image_ref {
-                Some(reference) => doc.decode_stream_with_encryption(image, reference).ok()?,
-                None => image.decode_stream_data().ok()?,
-            };
-            data = bytes::Bytes::from(samples.iter().skip(index).step_by(count).copied().collect::<Vec<u8>>());
-            dict.remove("Filter");
-            dict.remove("DecodeParms");
-            if let Some(Object::Array(decode)) = dict.get("Decode").cloned() {
-                let pair = decode.get(index * 2..index * 2 + 2)?.to_vec();
-                dict.insert("Decode".to_string(), Object::Array(pair));
-            }
-        }
         if count == 1 {
-            return Some((Object::Stream { dict, data }, image_ref));
+            return Some((
+                Object::Stream {
+                    dict,
+                    data: data.clone(),
+                },
+                image_ref,
+            ));
         }
-        dict.insert("Length".to_string(), Object::Integer(data.len() as i64));
-        Some((Object::Stream { dict, data }, None))
+        if budgeted {
+            return None;
+        }
+        let bits = dict.get("BitsPerComponent").and_then(Object::as_integer)?;
+        let width = usize::try_from(dict.get("Width").and_then(Object::as_integer)?).ok()?;
+        let height = usize::try_from(dict.get("Height").and_then(Object::as_integer)?).ok()?;
+        let bits = match bits {
+            1 | 2 | 4 | 8 | 16 => bits as usize,
+            _ => return None,
+        };
+        let samples = match image_ref {
+            Some(reference) => doc.decode_stream_with_encryption(image, reference).ok()?,
+            None => image.decode_stream_data().ok()?,
+        };
+        let key: Option<Vec<i64>> = match dict.get("Mask") {
+            Some(Object::Array(bounds)) if bounds.len() == count * 2 => bounds.iter().map(Object::as_integer).collect(),
+            _ => None,
+        };
+        let row_bytes = (width * count * bits).div_ceil(8);
+        let max = (1u32 << bits.min(16)) - 1;
+        let read = |row: &[u8], sample: usize| -> u32 {
+            let bit = sample * bits;
+            match bits {
+                16 => {
+                    u32::from(row.get(bit / 8).copied().unwrap_or(0)) << 8
+                        | u32::from(row.get(bit / 8 + 1).copied().unwrap_or(0))
+                }
+                8 => u32::from(row.get(bit / 8).copied().unwrap_or(0)),
+                _ => u32::from(row.get(bit / 8).copied().unwrap_or(0) >> (8 - bits - bit % 8)) & max,
+            }
+        };
+        let mut plane = Vec::with_capacity(width.checked_mul(height)?);
+        let mut keyed = key.as_ref().map(|_| Vec::with_capacity(width * height));
+        for y in 0..height {
+            let row = samples.get(y * row_bytes..).unwrap_or_default();
+            for x in 0..width {
+                let raw = read(row, x * count + index);
+                plane.push((raw * 255 / max) as u8);
+                if let (Some(bounds), Some(keyed)) = (key.as_ref(), keyed.as_mut()) {
+                    let hidden = (0..count).all(|colorant| {
+                        let value = i64::from(read(row, x * count + colorant));
+                        bounds[colorant * 2] <= value && value <= bounds[colorant * 2 + 1]
+                    });
+                    keyed.push(if hidden { 0 } else { 255 });
+                }
+            }
+        }
+        for key in ["Filter", "DecodeParms", "Mask"] {
+            dict.remove(key);
+        }
+        dict.insert("BitsPerComponent".to_string(), Object::Integer(8));
+        dict.insert("Length".to_string(), Object::Integer(plane.len() as i64));
+        if let Some(Object::Array(decode)) = dict.get("Decode").cloned() {
+            let pair = decode.get(index * 2..index * 2 + 2)?.to_vec();
+            dict.insert("Decode".to_string(), Object::Array(pair));
+        }
+        if let (Some(keyed), false) = (keyed, dict.contains_key("SMask")) {
+            let mask = HashMap::from([
+                ("Type".to_string(), Object::Name("XObject".to_string())),
+                ("Subtype".to_string(), Object::Name("Image".to_string())),
+                ("Width".to_string(), Object::Integer(width as i64)),
+                ("Height".to_string(), Object::Integer(height as i64)),
+                ("ColorSpace".to_string(), Object::Name("DeviceGray".to_string())),
+                ("BitsPerComponent".to_string(), Object::Integer(8)),
+                ("Length".to_string(), Object::Integer(keyed.len() as i64)),
+            ]);
+            let mask = Object::Stream {
+                dict: mask,
+                data: bytes::Bytes::from(keyed),
+            };
+            dict.insert("SMask".to_string(), mask);
+        }
+        Some((
+            Object::Stream {
+                dict,
+                data: bytes::Bytes::from(plane),
+            },
+            None,
+        ))
     }
 }
 

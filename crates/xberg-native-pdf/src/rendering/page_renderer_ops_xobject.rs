@@ -149,14 +149,14 @@ impl PageRenderer {
             if is_image_mask {
                 self.paint_inline_image_mask(pixmap, &synthetic, transform, clip, &gs_clone, env)?;
             } else {
-                self.paint_inline_image(pixmap, &synthetic, transform, clip, &gs_clone, env);
+                self.paint_inline_image(pixmap, &synthetic, transform, clip, &gs_clone, env)?;
             }
         }
         Ok(())
     }
 
-    /// Paints an inline image that is not a mask. Like an image XObject, a process-colour one
-    /// writes its own colour into the sidecar (#3557). ~keep
+    /// Paints an inline image that is not a mask. Like an image XObject, it writes its own colour
+    /// into the sidecar and takes the graphics state's soft mask (#3557). ~keep
     fn paint_inline_image(
         &mut self,
         pixmap: &mut Pixmap,
@@ -165,13 +165,20 @@ impl PageRenderer {
         clip: Option<&tiny_skia::Mask>,
         gs_clone: &GraphicsState,
         env: OpEnv<'_>,
-    ) {
-        let OpEnv { doc, resources, .. } = env;
+    ) -> Result<()> {
+        let OpEnv {
+            base_transform,
+            doc,
+            page_num,
+            resources,
+        } = env;
+        let mut smask = self.paint_mask_snapshots(pixmap, gs_clone)?;
         let spot_image = synthetic
             .as_dict()
             .and_then(|dict| dict.get("ColorSpace"))
             .is_some_and(|space| space_paints_spot_colours(space, resources, doc));
         let own_colour = !spot_image && self.cmyk_sidecar.is_some();
+        self.keep_process_for_mask(&mut smask, own_colour);
         let paint = own_colour
             .then(|| self.rasterise_image_object_paint(synthetic, None, transform, gs_clone, doc, clip, false))
             .flatten();
@@ -189,6 +196,19 @@ impl PageRenderer {
         if spot_image {
             self.mirror_spot_image_into_sidecar(synthetic, None, transform, gs_clone, resources, doc, clip, None);
         }
+        let Some(smask) = smask else {
+            return Ok(());
+        };
+        let ctx = PaintModulatorContext {
+            gs: gs_clone,
+            doc,
+            page_num,
+            resources,
+            base_transform,
+            fill_side: true,
+            knockout_coverage: None,
+        };
+        self.apply_paint_mask(pixmap, smask, ctx)
     }
 
     /// Paints an inline stencil mask. It paints the current colour (§8.9.6.2), so it takes the
@@ -271,6 +291,15 @@ impl PageRenderer {
         if st.excluded_layer_depth == 0 {
             let mut gs_clone = st.gs_stack.current().clone();
             self.seed_shading_spot_inks(&mut gs_clone, name, resources, doc);
+            // A one-colorant spot shading writes its own tint per pixel, not an endpoint tint. ~keep
+            let spot_shading = self
+                .cmyk_sidecar
+                .is_some()
+                .then(|| self.single_colorant_shading(name, resources, doc))
+                .flatten();
+            if spot_shading.is_some() {
+                gs_clone.fill_spot_inks.clear();
+            }
             let transform = combine_transforms(base_transform, &gs_clone.ctm);
             let clip = st.clip_stack.last().and_then(|c| c.as_deref());
             // §11.4.7 + §11.7.4 + §11.4 cycle: shading is a fill-side paint, so the snapshot/apply
@@ -297,6 +326,8 @@ impl PageRenderer {
             self.render_shading(pixmap, name, transform, &gs_clone, resources, doc, clip)?;
             if let Some(paint) = shading_paint.filter(|_| own_colour) {
                 self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), &gs_clone, doc);
+            } else if let Some((shading, colorant)) = spot_shading {
+                self.mirror_spot_shading_into_sidecar(&shading, &colorant, transform, &gs_clone, doc, clip);
             }
             self.apply_paint_modulators(
                 pixmap,
