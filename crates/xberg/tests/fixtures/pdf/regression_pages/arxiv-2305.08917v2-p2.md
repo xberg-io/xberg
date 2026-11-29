@@ -6,9 +6,11 @@ $$
 
 (1) Here ⟨xy⟩ are the nearest neighbor site pairs, $c^{\dagger},c$ are the creation and annihilation operators respectively, and the repulsive interaction V is given in terms of the number operator $n=c^{\dagger}c$. It is simulable by meron clusters for V ≥ 2t [45, 48]. In this Letter, we extend the meron cluster method to physically interesting Hamiltonians involving gauge fields, which are lower-dimensional versions of quantum electrodynamics (QED) [60, 61]. The $\mathbb{Z}&#95;{2}$- and U(1)-gauge symmetric families are given by:
 
-des
+$$
+H_{N_{f}}^{(g)}=-\frac{XY^{N_{f}}}{\langle xy\rangle f=1}H_{\langle xy\rangle,f}^{(g)}+H_{\langle xy\rangle,f}^{(g),\mathrm{des}}
+$$
 
-$H_{N_{f}}^{(g)}=-\frac{XY^{N_{f}}}{\langle xy\rangle f=1}H_{\langle xy\rangle,f}^{(g)}+H_{\langle xy\rangle,f}^{(g),}$ (2) The label $g\in\\{U(1),\mathbb{Z}&#95;{2}\\}$ is the gauge symmetry, with
+(2) The label $g\in\\{U(1),\mathbb{Z}&#95;{2}\\}$ is the gauge symmetry, with
 
 $$
 H_{\langle xy\rangle,f}^{\mathbb{Z}_{2}}=tc_{x,f}^{\dagger}s_{xy,f}^{1}c_{y,f}+c_{y,f}^{\dagger}s_{xy,f}^{1}c_{x,f}
@@ -20,21 +22,25 @@ $$
 H_{\langle xy\rangle,f}^{U(1)}=tc_{x,f}^{\dagger}s_{xy,f}^{+}c_{y,f}+c_{y,f}^{\dagger}s_{xy,f}^{-}c_{x,f}.
 $$
 
-The hopping of spinless fermions between the nearest neighbors ⟨xy⟩ are now governed by the presence of gauge fields, represented by spin-1/2 operators, $s_{xy}^{k}$, on the bond. Fig. 1 illustrates the model degrees of freedom.
-
-des
-
-Then $H_{\langle xy\rangle,f}^{(g),}$ is a designer term [62] that makes the mod-
+The hopping of spinless fermions between the nearest neighbors ⟨xy⟩ are now governed by the presence of gauge fields, represented by spin-1/2 operators, $s_{xy}^{k}$, on the bond. Fig. 1 illustrates the model degrees of freedom. Then $H_{\langle xy\rangle,f}^{(g),\mathrm{des}}$ is a designer term [62] that makes the mod-
 
 2
 
-fermion hole spin-1/2 up spin-1/2 down FIG. 1: Example fermion occupations and bond variables for the theories on a square spatial lattice with $N_{f}=1.$ els simulable by the meron algorithm, des$H_{\langle xy\rangle,f}^{\mathbb{Z}&#95;{2},}=-2tn_{x,f}-\frac{1}{2}$
+fermion hole spin-1/2 up spin-1/2 down FIG. 1: Example fermion occupations and bond variables for the theories on a square spatial lattice with $N_{f}=1.$ els simulable by the meron algorithm,
+
+$$
+H_{\langle xy\rangle,f}^{\mathbb{Z}_{2},\mathrm{des}}=-2tn_{x,f}-\frac{1}{2}
+$$
 
 $$
 n_{y,f}-\frac{1}{2}+\frac{t}{2}
 $$
 
-des (4)$H_{\langle xy\rangle,f}^{U(1),}$ $=-tn_{x,f}-\frac{1}{2}$
+(4)
+
+$$
+H_{\langle xy\rangle,f}^{U(1),\mathrm{des}}=-tn_{x,f}-\frac{1}{2}
+$$
 
 $$
 n_{y,f}-\frac{1}{2}

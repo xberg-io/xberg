@@ -250,7 +250,8 @@ fn rewrite_with_baselines(
         .enumerate()
         .filter_map(|(i, span)| Piece::new(i, span, baselines.of(span)))
         .collect();
-    let (pieces, overdraws) = without_overdraws(all);
+    let (mut pieces, overdraws) = without_overdraws(all);
+    take_text_scripts(&mut pieces);
     let (mut formulas, refused) = find_formulas(&pieces);
     let has_radical_sign = spans.iter().any(|span| is_radical_glyph(&span.font_name, &span.text));
     if formulas.is_empty() && refused.is_empty() && !has_radical_sign {
@@ -326,10 +327,14 @@ fn rewrite_with_baselines(
 /// `span` with a space on each side where prose reaches it, so a math glyph kept as source
 /// text is never read as part of the word beside it; `None` when no side needs one. Prose
 /// runs under the glyph on its line: a span that covers it, as a line of prose does a sum sign
-/// drawn between two lines.
+/// drawn between two lines. A smaller prose glyph off the glyph's baseline is its script, not a
+/// word beside it (the `þ` under `R` in `R_þ`).
 fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option<TextSpan> {
-    let same_line =
-        |other: &&Piece<'_>| other.class == Class::Prose && (other.base - piece.base).abs() <= piece.size * SAME_ROW_EM;
+    let same_line = |other: &&Piece<'_>| {
+        let rise = (other.base - piece.base).abs();
+        let scripts_it = other.size <= piece.size * SCRIPT_SIZE_RATIO && rise > piece.size * ROW_TOLERANCE_EM;
+        other.class == Class::Prose && rise <= piece.size * SAME_ROW_EM && !scripts_it
+    };
     let prose_before = pieces
         .iter()
         .filter(same_line)
@@ -571,20 +576,88 @@ fn classify(text: &str, font_name: &str) -> Class {
 
 /// Text-font content that reads as math: no word except an operator name.
 fn is_neutral(text: &str) -> bool {
-    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
-    let allowed = |c: char| {
-        c.is_ascii_digit()
-            || c.is_whitespace()
-            || c.is_ascii_alphabetic()
-            || PUNCTUATION.contains(c)
-            || glyphs::greek_command(c).is_some()
-    };
-    if !text.chars().all(allowed) {
+    if !spells_in_math(text) {
         return false;
     }
     text.split(|c: char| !c.is_ascii_alphabetic())
         .filter(|word| word.len() > 1)
         .all(|word| glyphs::OPERATOR_NAMES.contains(&word) || glyphs::ROMAN_MATH_WORDS.contains(&word))
+}
+
+/// Text-font content a formula can spell: digits, ASCII words (`\mathrm{des}`), Greek letters,
+/// brackets, operators and punctuation.
+fn spells_in_math(text: &str) -> bool {
+    const PUNCTUATION: &str = "()[]{}+−-=<>,.;:!/|'′″*·×÷±∓≤≥…⋯⟨⟩∗";
+    text.chars().all(|c: char| {
+        c.is_ascii_digit()
+            || c.is_whitespace()
+            || c.is_ascii_alphabetic()
+            || PUNCTUATION.contains(c)
+            || glyphs::greek_command(c).is_some()
+    })
+}
+
+/// Each prose piece set as a script of a math glyph taken into the math (`des` of
+/// `H^{(g),\mathrm{des}}`, set in a text font): script-size, raised or lowered off the math
+/// glyph's baseline, and after it: touching a chain of math script pieces that starts there, or
+/// within script reach of a glyph that stands in a formula row ([`in_math_row`]). A lone letter
+/// of prose keeps its text script as markup. Only text a formula can spell is taken; any other
+/// stays prose, and a formula that leaves it in its extent is refused
+/// ([`reliability::holds_every_glyph_inside`]).
+fn take_text_scripts(pieces: &mut [Piece<'_>]) {
+    let scripts_of = |piece: &Piece<'_>, base: &Piece<'_>| {
+        let rise = (piece.base - base.base).abs();
+        piece.size <= base.size * SCRIPT_SIZE_RATIO
+            && rise > base.size * ROW_TOLERANCE_EM
+            && rise <= base.size * SAME_ROW_EM
+            && piece.x0 >= base.x0
+    };
+    let mut taken = Vec::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        if piece.class != Class::Prose || !spells_in_math(piece.text) {
+            continue;
+        }
+        let reached = pieces
+            .iter()
+            .filter(|base| base.is_math() && !base.is_blank())
+            .any(|base| {
+                if !scripts_of(piece, base) {
+                    return false;
+                }
+                let mut chain: Vec<&Piece<'_>> = pieces
+                    .iter()
+                    .filter(|other| other.class != Class::Prose && other.x0 < piece.x0 && scripts_of(other, base))
+                    .collect();
+                chain.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+                let mut frontier = base.x1 + base.size * (SCRIPT_REACH_EM - CLUSTER_GAP_EM);
+                let mut linked = false;
+                for link in chain {
+                    if link.x0 - frontier <= base.size * CLUSTER_GAP_EM {
+                        frontier = frontier.max(link.x1);
+                        linked = true;
+                    }
+                }
+                piece.x0 - frontier <= base.size * CLUSTER_GAP_EM && (linked || in_math_row(base, pieces))
+            });
+        if reached {
+            taken.push(index);
+        }
+    }
+    for index in taken {
+        pieces[index].class = Class::Neutral;
+    }
+}
+
+/// Whether another math or neutral glyph stands on `base`'s baseline within a row gap of it: a
+/// formula row, not a lone letter in prose (`m` of `the m<sup>th</sup> degree`).
+fn in_math_row(base: &Piece<'_>, pieces: &[Piece<'_>]) -> bool {
+    pieces.iter().any(|other| {
+        other.span != base.span
+            && other.class != Class::Prose
+            && !other.is_blank()
+            && (other.base - base.base).abs() <= base.size * ROW_TOLERANCE_EM
+            && other.gap(base) <= base.size * ROW_GAP_EM
+    })
 }
 
 /// `(4)`, `(2.13)`, `(A.1)`, `(3b)`: a display equation's number, kept outside the math.

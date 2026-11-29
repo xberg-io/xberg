@@ -1,7 +1,7 @@
 //! Whether rebuilt TeX is fit to publish in place of the plain reading of its source spans.
 
 use super::glyphs::{is_operator, is_relation};
-use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SCRIPT_SIZE_RATIO, WORD_GAP_EM};
+use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SAME_ROW_EM, SCRIPT_SIZE_RATIO, WORD_GAP_EM};
 
 /// Whether rebuilt TeX is well formed enough to publish. Wrong math is worse than the plain prose
 /// reading, so a formula the layout pass could not structure is left as its source spans: an
@@ -46,7 +46,8 @@ pub(super) fn tex_is_reliable(tex: &str) -> bool {
 /// `^{+0}`), no script-size math glyph touching a script-size member on its row as the next
 /// glyph of that script or fraction part (the `c` of a numerator `29c` left on a line of its
 /// own), and no prose word set between its leftmost and rightmost glyph on its axis (`x=\xi`
-/// and `\phi'(\xi)=0` read as one formula across `if`). Each means the rebuild spliced across or
+/// and `\phi'(\xi)=0` read as one formula across `if`), and no text-font script of a member left
+/// out ([`drops_a_text_script`]). Each means the rebuild spliced across or
 /// dropped part of the source, so its TeX would misstate it. An accent drawn as its own glyph
 /// (`¯` over `D`) is not counted. Only the number test judges a formula that already hangs a
 /// script on no base (`{}_{3}`): its other pieces are scattered either way, and its source
@@ -62,15 +63,19 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
             (low.min(member.base), high.max(member.base))
         });
     !pieces.iter().any(|piece| {
-        if piece.base < low - tolerance
-            || piece.base > high + tolerance
-            || piece.is_blank()
+        if piece.is_blank()
             || piece.accent().is_some()
             || formula.members.iter().any(|member| member.span == piece.span)
         {
             return false;
         }
         let centre = (piece.x0 + piece.x1) / 2.0;
+        if drops_a_text_script(formula, piece, centre) {
+            return true;
+        }
+        if piece.base < low - tolerance || piece.base > high + tolerance {
+            return false;
+        }
         let row: Vec<&Piece<'_>> = formula
             .members
             .iter()
@@ -92,6 +97,25 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
             });
         !row.is_empty() && (inside || continues_a_part)
     })
+}
+
+/// Whether `piece` is a script-size text-font glyph raised or lowered off `formula`'s axis inside
+/// its extent, against one of its members: a script of that member the rebuild could not take
+/// (the `þ` that a text font draws as the `+` of `R_+^{n_x}`). The TeX would print the formula
+/// without it and leave the glyph to land elsewhere in the prose.
+fn drops_a_text_script(formula: &Formula<'_>, piece: &Piece<'_>, centre: f32) -> bool {
+    let rise = (piece.base - formula.base).abs();
+    piece.class == Class::Prose
+        && !formula.tex.contains("{}")
+        && piece.size <= formula.size * SCRIPT_SIZE_RATIO
+        && rise > formula.size * ROW_TOLERANCE_EM
+        && rise <= formula.size * SAME_ROW_EM
+        && centre > formula.x0
+        && centre < formula.x1
+        && formula
+            .members
+            .iter()
+            .any(|member| piece.gap(member) <= formula.size * CLUSTER_GAP_EM)
 }
 
 /// Whether text-font `next` goes on with the number `member` ends with (`+0` then `.3`, or
