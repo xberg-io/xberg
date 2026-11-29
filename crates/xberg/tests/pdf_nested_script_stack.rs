@@ -84,7 +84,10 @@ fn should_keep_a_series_term_exponent_with_its_base_in_gutenberg_38769_exercise_
     // whole on its `n`.
     assert_markup(
         "gutenberg-38769-p412",
-        "(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n^{s_{k}})/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}",
+        concat!(
+            "(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n^{s_{k}})",
+            "/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}+\\cdot\\cdot\\cdot+b_{l}n^{t_{l}}),",
+        ),
     );
 }
 
