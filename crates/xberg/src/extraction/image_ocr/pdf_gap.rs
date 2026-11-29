@@ -26,6 +26,26 @@ enum Capture {
 const MAX_NATIVE_TEXT_BYTES: usize = 64 * 1024;
 const MAX_RESAMPLED_PIXELS: u64 = 8 * 1024 * 1024;
 
+/// Effective resolution the private recovery read renders the embedded picture at.
+///
+/// Tesseract 5.5.5 loses the panel's 8 px mid-grey line at the 300 DPI OCR normalization
+/// target: with no binarization the grey ink reads as "Relsy" at 0.758 line confidence, and
+/// even with contrast enhancement and Otsu the right words read at 0.839, under the 0.85
+/// line-confidence gate `occurrences::read` enforces, so the recovery adds nothing. 320 DPI
+/// (4.4x the 72 DPI panel of #2327) reads the line at 0.938 and 340 DPI at 0.918. Rendering
+/// larger than 4096 px is refused by the DPI clamp and the placement is dropped, so this stays
+/// inside that bound. ~keep
+const RECOVERY_DPI: i32 = 320;
+
+/// The DPI plan every recovery render must use: [`Placement`] sizes the retry raster with it
+/// and `retry` asks the OCR preprocessor for the same target, so the two never disagree.
+fn recovery_dpi_config() -> ImageDpiConfig {
+    ImageDpiConfig {
+        target_dpi: RECOVERY_DPI,
+        ..Default::default()
+    }
+}
+
 pub(crate) struct Placement {
     page: u32,
     bytes: bytes::Bytes,
@@ -45,7 +65,7 @@ impl Placement {
         let scaled = crate::image::preprocessing::normalized_image_dimensions(
             dimensions.0,
             dimensions.1,
-            &ImageDpiConfig::default(),
+            &recovery_dpi_config(),
             Some(dpi),
         );
         let pixels = u64::from(scaled.0) * u64::from(scaled.1);
@@ -238,12 +258,18 @@ async fn retry(
         return Ok(None);
     }
     config.backend_options = Some(serde_json::json!({"source_dpi": placement.dpi, "use_cache": false}));
+    // The panel's faint line survives at a size Tesseract can lay out only with a local
+    // threshold: at the 300 DPI default the exact words read at 0.839 line confidence, and
+    // with no binarization the grey ink reads as "Relsy" at 0.758. Contrast enhancement
+    // (background normalization and sharpening) plus Otsu at the recovery density reads the
+    // line exactly at 0.938. ~keep
     config
         .tesseract_config
         .get_or_insert_with(TesseractConfig::default)
         .preprocessing = Some(ImagePreprocessingConfig {
+        target_dpi: RECOVERY_DPI,
         deskew: false,
-        binarization_method: "none".into(),
+        contrast_enhance: true,
         ..Default::default()
     });
     let result = backend.process_image(&placement.bytes, &config).await;
@@ -298,6 +324,16 @@ mod tests {
             scaled: (2, 2),
             dpi: 72.0,
         }
+    }
+
+    /// The #2327 panel is 612x396 px painted at 612x396 pt, so 72 DPI: the recovery render must
+    /// lift its 8 px line to the effective density measured in [`RECOVERY_DPI`].
+    #[test]
+    fn recovery_render_scales_the_panel_to_the_measured_density() {
+        assert_eq!(
+            crate::image::preprocessing::normalized_image_dimensions(612, 396, &recovery_dpi_config(), Some(72.0)),
+            (2720, 1760)
+        );
     }
 
     #[tokio::test]
