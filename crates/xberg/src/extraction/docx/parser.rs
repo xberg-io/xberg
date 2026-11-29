@@ -920,7 +920,11 @@ fn heading_level_from_style_name(style: &str) -> Option<u8> {
     }
 }
 
-/// The relationship ids of the header and footer parts the sections show, each once, in section order.
+/// One active header or footer reference: the part's relationship id and the page type it shows on.
+type ActiveReference<'a> = (&'a str, HeaderFooterType);
+
+/// The header and footer parts the sections show, each once, in section order, with the type
+/// of the reference that first shows each.
 ///
 /// A section shows its default-type reference, plus its first-page reference when it sets
 /// `w:titlePg` and its even-page reference when `evenAndOddHeaders` is on. A type a section
@@ -928,7 +932,12 @@ fn heading_level_from_style_name(style: &str) -> Option<u8> {
 fn active_reference_ids(
     sections: &[super::section::SectionProperties],
     even_and_odd_headers: bool,
-) -> (Vec<&str>, Vec<&str>) {
+) -> (Vec<ActiveReference<'_>>, Vec<ActiveReference<'_>>) {
+    const SLOT_TYPES: [HeaderFooterType; 3] = [
+        HeaderFooterType::First,
+        HeaderFooterType::Default,
+        HeaderFooterType::Even,
+    ];
     fn slot(kind: HeaderFooterType) -> usize {
         match kind {
             HeaderFooterType::First => 0,
@@ -940,16 +949,16 @@ fn active_reference_ids(
         inherited: &mut [Option<&'a str>; 3],
         refs: &'a [(HeaderFooterType, String)],
         wanted: [bool; 3],
-        out: &mut Vec<&'a str>,
+        out: &mut Vec<ActiveReference<'a>>,
     ) {
         for (kind, id) in refs {
             inherited[slot(*kind)] = Some(id.as_str());
         }
         for (index, active) in wanted.into_iter().enumerate() {
             if let Some(id) = inherited[index].filter(|_| active)
-                && !out.contains(&id)
+                && !out.iter().any(|(seen, _)| *seen == id)
             {
-                out.push(id);
+                out.push((id, SLOT_TYPES[index]));
             }
         }
     }
@@ -976,9 +985,13 @@ impl Document {
     /// `w:evenAndOddHeaders`. A type a section gives no reference for is inherited from the
     /// previous section; a part no section reaches is not returned.
     pub(crate) fn active_headers_footers(&self) -> (Vec<&HeaderFooter>, Vec<&HeaderFooter>) {
-        fn parts<'a>(parts: &'a [HeaderFooter], rel_ids: &[String], ids: Vec<&str>) -> Vec<&'a HeaderFooter> {
+        fn parts<'a>(
+            parts: &'a [HeaderFooter],
+            rel_ids: &[String],
+            ids: Vec<ActiveReference<'_>>,
+        ) -> Vec<&'a HeaderFooter> {
             ids.into_iter()
-                .filter_map(|id| {
+                .filter_map(|(id, _)| {
                     let at = rel_ids.iter().position(|rel_id| rel_id == id)?;
                     parts.get(at)
                 })
@@ -4433,20 +4446,25 @@ impl<R: Read + Seek> DocxParser<R> {
         }
 
         let (active_headers, active_footers) = active_reference_ids(&document.sections, document.even_and_odd_headers);
-        let active: ahash::AHashSet<String> = active_headers
-            .into_iter()
-            .chain(active_footers)
-            .map(str::to_string)
-            .collect();
+        let mut active: AHashMap<String, HeaderFooterType> = AHashMap::new();
+        for (id, kind) in active_headers.into_iter().chain(active_footers) {
+            active.entry(id.to_string()).or_insert(kind);
+        }
         let targets: Vec<_> = targets
             .into_iter()
-            .filter(|(_, _, rel_id)| active.contains(rel_id))
+            .filter_map(|(is_header, path, rel_id)| {
+                let kind = *active.get(&rel_id)?;
+                Some((is_header, path, rel_id, kind))
+            })
             .collect();
 
-        for (is_header, path, rel_id) in targets {
+        for (is_header, path, rel_id, header_type) in targets {
             match self.read_file(&path) {
                 Ok(xml) => {
-                    let mut header_footer = HeaderFooter::default();
+                    let mut header_footer = HeaderFooter {
+                        header_type,
+                        ..HeaderFooter::default()
+                    };
                     self.parse_header_footer_content(&xml, &mut header_footer, budget, &mut document.warnings)?;
                     if is_header {
                         document.headers.push(header_footer);
@@ -8787,6 +8805,16 @@ mod tests {
         headers: &[&str],
         settings: Option<&str>,
     ) -> Vec<String> {
+        sectioned_document(lead, sects, headers, settings)
+            .active_headers_footers()
+            .0
+            .iter()
+            .map(|header| header.paragraphs[0].runs_to_markdown())
+            .collect()
+    }
+
+    /// The document [`active_header_texts_after`] reads its headers from.
+    fn sectioned_document(lead: &str, sects: &[(&str, &str)], headers: &[&str], settings: Option<&str>) -> Document {
         const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         let wml = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let mut body = String::from(lead);
@@ -8817,15 +8845,31 @@ mod tests {
             parts.push(("word/settings.xml".into(), settings.into()));
         }
         let extra: Vec<(&str, &str)> = parts.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
-        let doc = parse_bytes(&docx_with_list_style(&body, &extra));
-        doc.active_headers_footers()
-            .0
-            .iter()
-            .map(|header| header.paragraphs[0].runs_to_markdown())
-            .collect()
+        parse_bytes(&docx_with_list_style(&body, &extra))
     }
 
     const HDR_DEFAULT_1: &str = r#"<w:headerReference w:type="default" r:id="rId1"/>"#;
+
+    #[test]
+    fn each_header_part_carries_the_type_of_the_section_reference_that_shows_it() {
+        let refs = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/><w:headerReference w:type="even" r:id="rId3"/><w:titlePg/>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:evenAndOddHeaders/></w:settings>"#;
+        let doc = sectioned_document("", &[("", refs)], &["Default", "First", "Even"], Some(settings));
+        let types: Vec<(String, HeaderFooterType)> = doc
+            .active_headers_footers()
+            .0
+            .iter()
+            .map(|header| (header.paragraphs[0].runs_to_markdown(), header.header_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("First".to_string(), HeaderFooterType::First),
+                ("Default".to_string(), HeaderFooterType::Default),
+                ("Even".to_string(), HeaderFooterType::Even),
+            ]
+        );
+    }
 
     #[test]
     fn a_second_title_pg_section_adds_no_duplicate_of_the_parts_it_inherits() {
