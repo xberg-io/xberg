@@ -195,14 +195,6 @@ impl TableDetectionConfig {
 ///   values (e.g. "Fax: ", "N/A" rows) are NOT rejected by this rule.
 fn is_valid_table(table: &Table) -> bool {
     if table.rows.is_empty() || table.col_count == 0 {
-        tracing::debug!(
-            check = "is_valid_table",
-            reason = "empty",
-            rows = table.rows.len(),
-            cols = table.col_count,
-            bbox = ?table.bbox,
-            "table candidate rejected"
-        );
         return false;
     }
 
@@ -216,32 +208,15 @@ fn is_valid_table(table: &Table) -> bool {
     let empty_ratio = empty_cells as f32 / total_cells.max(1) as f32;
 
     if empty_ratio > 0.6 {
-        tracing::debug!(
-            check = "is_valid_table",
-            reason = "empty_ratio",
-            empty_ratio,
-            limit = 0.6,
-            rows = table.rows.len(),
-            cols = table.col_count,
-            bbox = ?table.bbox,
-            "table candidate rejected"
-        );
         return false;
     }
 
     if table.col_count == 2 {
-        let continuation_row = table.rows.iter().position(|r| {
-            r.cells.len() == 2 && r.cells[0].text.trim().is_empty() && !r.cells[1].text.trim().is_empty()
-        });
-        if let Some(row) = continuation_row {
-            tracing::debug!(
-                check = "is_valid_table",
-                reason = "two_column_continuation_row",
-                row,
-                rows = table.rows.len(),
-                bbox = ?table.bbox,
-                "table candidate rejected"
-            );
+        let has_continuation_row = table
+            .rows
+            .iter()
+            .any(|r| r.cells.len() == 2 && r.cells[0].text.trim().is_empty() && !r.cells[1].text.trim().is_empty());
+        if has_continuation_row {
             return false;
         }
     }
@@ -1972,16 +1947,6 @@ fn detect_tables_in_cluster(
     let num_rows = row_ys.len() - 1;
     let num_cols = col_xs.len() - 1;
     if num_cols < config.min_table_columns || num_cols > config.max_table_columns {
-        tracing::debug!(
-            check = "detect_tables_in_cluster",
-            reason = "column_count",
-            cols = num_cols,
-            min_cols = config.min_table_columns,
-            max_cols = config.max_table_columns,
-            rows = num_rows,
-            bbox = ?cluster.bbox,
-            "table candidate rejected"
-        );
         return Vec::new();
     }
     let mut cells: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); num_cols]; num_rows];
@@ -3731,17 +3696,6 @@ fn table_groups_from_cells(
         }
 
         if num_cols < config.min_table_columns || num_cols > config.max_table_columns {
-            tracing::debug!(
-                check = "table_groups_from_cells",
-                reason = "column_count",
-                cols = num_cols,
-                min_cols = config.min_table_columns,
-                max_cols = config.max_table_columns,
-                rows = ys.len() - 1,
-                x = ?(xs.first(), xs.last()),
-                y = ?(ys.first(), ys.last()),
-                "table candidate rejected"
-            );
             continue;
         }
 

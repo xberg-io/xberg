@@ -22,7 +22,7 @@ the substitution value would be determined by the intersection of the row with i
 
 0
 
-column with index '3' in Table 4, so that s<sub>r,c</sub> = {ed}.
+column with index '3' in Table 4, so that s<sub>r,</sub>c = {ed}.
 
 **5.1.2 SHIFTROWS()**
 

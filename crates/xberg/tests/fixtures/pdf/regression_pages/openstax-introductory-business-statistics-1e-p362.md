@@ -16,7 +16,9 @@ Let *p′* represent the sample proportion, *x/n*, where *x* represents the numb
 
 Sometimes researchers know in advance that they want to estimate a population mean within a specific margin of error for a given level of confidence. In that case, solve the relevant confidence interval formula for *n* to discover the size of the sample that is needed to achieve this goal:
 
-*Z*<sub>*α*</sub> <sup>2</sup> *σ*<sup>2</sup> *n* =
+2
+
+*Z*<sub>*α*</sub>*σ*<sup>2</sup> *n* =
 
 ⎛- ⎞2
 
@@ -24,11 +26,7 @@ Sometimes researchers know in advance that they want to estimate a population me
 
 ⎝ ⎠
 
-with a specific tolerance level is given by
-
-*Z*<sub>*α*</sub> <sup>2</sup>pq *n* =
-
-*e*<sup>2</sup>
+with a specific tolerance level is given by 2 *Z*<sub>*α*</sub>pq $n = e^{2}$
 
 # FORMULA REVIEW
 

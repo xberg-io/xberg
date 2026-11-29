@@ -16,15 +16,17 @@ For the example in this section, the rank of the first matrix is $2 (R_{1} = 2)$
 
 *F*<sub>*M-1*</sub> = the number of matrices with *R*<sub></sub>= *M-1* (full rank - 1), *N – F*<sub>*M*</sub> *- F*<sub>*M-1*</sub> = the number of matrices remaining.
 
-For the example in this section, *F*<sub>*M*</sub> *= F*<sub>*3*</sub> *= 1* (*R*<sub>*2*</sub> has the full rank of 3 *), F*<sub>*M-1*</sub> *= F*<sub>*2*</sub> *= 1* (*R*<sub>*1*</sub> has rank 2), and no matrix has any lower rank.
+For the example in this section, *F*<sub>*M*</sub> *= $F_{*3} *= 1* (*R_{*2}$ has the full rank of 3 *), F*<sub>*M-1*</sub> *= F*<sub>*2*</sub> *= 1* (*R*<sub>*1*</sub> has rank 2), and no matrix has any lower rank.
 
 - (4) Compute
 
 2 2
 
-( *F*<sub>*M*</sub> − 0.2888 *N* ) ( *F*<sub>*M*</sub> <sub>−1</sub> − 0.5776 *N* ) ( *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> − 0.1336 *N* )<sup>2</sup>
+( *F* − 0.2888 *N* ) ( *F* − 0.5776 *N* ) ( *N* − *F* − *F* − 0.1336 *N* )<sup>2</sup>
 
-χ<sup>2</sup> (*obs* ) = + + .
+2 *M M* −1 *M M* −1
+
+χ (*obs* ) = + + .
 
 0.2888 *N* 0.5776 *N* 0.1336 *N*
 
@@ -34,15 +36,19 @@ For the example in this section,
 
 (<sub>1</sub>− 0.2888· 2) (<sub>1</sub>− 0.5776 · 2) (<sub>2</sub> −1−1− 0.1336 · 2)
 
-χ<sup>2</sup>(*obs* ) = + + *= 0.596953.*
+2
+
+χ (*obs* ) = + + *= 0.596953.*
 
 0.2888· 2 0.5776 · 2 0.1336 · 2
 
-( *obs* ) / 2
+2 ( *obs* ) / 2
 
-- (5) Compute *P* − *value* = *e*<sup>−χ2</sup> . Since there are 3 classes in the example, the *P-value* for the
+- (5) Compute *P* − *value* = *e*<sup>−χ</sup> . Since there are 3 classes in the example, the *P-value* for the
 
- χ<sup>2</sup>(*obs* )  example is equal to *igamc* 1,  .   2 
+2
+
+ χ (*obs* )  example is equal to *igamc* 1,  .   2 
 
 For the example in this section, *P-value = e*
 

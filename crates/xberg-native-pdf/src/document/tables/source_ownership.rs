@@ -138,12 +138,6 @@ impl PdfDocument {
             .collect()
     }
 
-    #[tracing::instrument(
-        name = "xberg_native_pdf::detect_ruled_tables",
-        level = "debug",
-        skip_all,
-        fields(page_index = page_index)
-    )]
     fn detect_ruled_source_tables<const N: usize>(
         &self,
         page_index: usize,
@@ -171,12 +165,6 @@ impl PdfDocument {
         let page_bounds = || *visible_bounds.get_or_init(|| visible_paint::plain_page_bounds(self, page_index));
         let shared = SharedLineGeometry::default();
         let mut results = configs.map(|config| {
-            let _config_span = tracing::debug_span!(
-                "xberg_native_pdf::detect_ruled_tables_config",
-                min_cols = config.min_table_columns,
-                max_cols = config.max_table_columns
-            )
-            .entered();
             let (mut tables, ownership) = detect_tables_with_line_ownership(spans, lines, config, &shared);
             let mut wide_ownership = None;
             tables.retain(|table| {

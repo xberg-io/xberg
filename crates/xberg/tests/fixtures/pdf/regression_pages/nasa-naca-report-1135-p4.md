@@ -74,4 +74,4 @@ equation **of** state *dh---du+p dv+v dp=dq+v dp*
 
 ***P=RT*** **[therm perfl (26) p**
 
-i_p _p Dynamic equation *dh=(c,+R)dT=c,dT* [therm perf] (19b) 1 *dp-_VdV=O* (27) *h=(c,-t-R)T-t-u,=c,T+u,* [peril (20) *p*
+i_p _p Dynamic equation *dh=(c,+R)dT=c,dT* [therm perf] (19b) 1 *dp-_VdV=O* $(27) h=(c,-t-R)T-t-u,=c,T+u$, [peril (20) *p*

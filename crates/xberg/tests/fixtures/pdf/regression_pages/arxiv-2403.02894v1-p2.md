@@ -28,7 +28,7 @@ exp(<sup>*j*</sup>
 
 ## (<sup>*C*</sup> )
 
-wbi<sub>sm</sub>
+wbi
 
 #### ∑ n
 
@@ -40,9 +40,7 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 *N*
 
-$$
-n =1
-$$
+sm $n =1$
 
  (4) *J* sin ππ *f t* + 2 *mf t*
 
@@ -102,9 +100,9 @@ wbi<sub>cm</sub>
 
 ## ∑ n
 
-*cn n* =1 *N*
+*cn n* =1 *N* 2
 
-*s D* exp ππ *ft* + *j k t*<sup>2</sup> (5)
+*s D* exp ππ *ft* + *j k t* (5)
 
 ( <sup>*t*</sup>)<sup>=</sup>
 
