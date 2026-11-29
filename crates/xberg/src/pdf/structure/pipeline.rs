@@ -4026,11 +4026,6 @@ pub(super) fn is_bare_list_marker(text: &str) -> bool {
     super::list_marker::parse_ordered_list_marker(t).is_some_and(|marker| !marker.has_content)
 }
 
-/// Check if text starts with a common list marker.
-///
-/// Also consulted by the OCR+layout paragraph route (`extractors::pdf::ocr`), which has
-/// no list classification of its own: reusing this predicate keeps the two routes from
-/// drifting into two different notions of what a list marker is.
 /// Whether whitespace follows the list marker that opens `text`.
 fn list_marker_is_spaced(text: &str) -> bool {
     let text = text.trim_start();
@@ -4041,6 +4036,11 @@ fn list_marker_is_spaced(text: &str) -> bool {
     chars.next().is_some_and(super::list_marker::is_bullet_glyph) && chars.next().is_some_and(char::is_whitespace)
 }
 
+/// Check if text starts with a common list marker.
+///
+/// Also consulted by the OCR+layout paragraph route (`extractors::pdf::ocr`), which has
+/// no list classification of its own: reusing this predicate keeps the two routes from
+/// drifting into two different notions of what a list marker is.
 pub(crate) fn looks_like_list_item(text: &str) -> bool {
     let t = text.trim_start();
 
