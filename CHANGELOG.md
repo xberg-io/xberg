@@ -132,6 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **djot:** a list in Djot output is now followed by a blank line, so a table or paragraph after it is no longer read as part of the list's last item. (#3577)
 - **pdf:** a panic caught while loading a PDF object no longer leaves that object marked as being resolved on the worker thread, so a later document there no longer fails with a false circular-reference error or climbs toward the recursion limit. (#3526)
 - **pdf:** fills and strokes in an overprinted DeviceN colour space that names process colorants (`[/DeviceN [/Cyan /Magenta /Yellow /Black] ...]`, common for rich black body text, and mixed process and spot DeviceN) paint their process plates instead of vanishing, and images and shadings painted while such a colour is current no longer vanish, so automatic OCR of such a page reads its body instead of replacing the native text with the few words in other colours. Every cached extraction result is invalidated. (#3522)
 - **ocr:** a caller-set `ocr.output_format` now reaches the VLM backend (and the candle GLM-OCR, PaddleOCR-VL and DeepSeek-OCR backends) on standalone images, embedded images and PDF inline-image OCR, as it already did for scanned PDF pages, so `ocr.output_format = "plain"` keeps the unstructured answer instead of having it parsed into Markdown structure. Other backends still receive the extraction's output format. (#3503)

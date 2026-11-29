@@ -22,6 +22,9 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     // Where the text of the last block written ends, while that block can take an inline
     // footnote marker. A `FootnoteRef` follows the block that cites it.
     let mut inline_block_end: Option<usize> = None;
+    // A list item is written as one line ending in a single newline. A block written right
+    // after it would continue the item's paragraph lazily, so it gets a blank line first.
+    let mut after_list_item = false;
 
     for (i, elem) in doc.elements.iter().enumerate() {
         if !is_body_element(elem) {
@@ -30,12 +33,21 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
 
         if is_container_end(elem) {
             handle_container_end(&elem.kind, &mut state);
+            if after_list_item && elem.kind == ElementKind::ListEnd && state.list_depth() == 0 {
+                push_with_bq(&mut out, "\n", state.blockquote_depth());
+                after_list_item = false;
+            }
             continue;
         }
 
         state.pop_to_depth(elem.depth);
 
         let bq_depth = state.blockquote_depth();
+
+        if after_list_item && starts_a_block(elem.kind) {
+            push_with_bq(&mut out, "\n", bq_depth);
+            after_list_item = false;
+        }
 
         match elem.kind {
             ElementKind::Title => {
@@ -267,6 +279,10 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
             ElementKind::GroupEnd => {}
         }
 
+        if matches!(elem.kind, ElementKind::ListItem { .. }) {
+            after_list_item = true;
+        }
+
         inline_block_end = match elem.kind {
             ElementKind::Title
             | ElementKind::Heading { .. }
@@ -338,6 +354,22 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     }
 
     finalize_output(out)
+}
+
+/// Whether `kind` writes a block of its own, as opposed to a list item, a container start or
+/// nothing in the flow.
+fn starts_a_block(kind: ElementKind) -> bool {
+    !matches!(
+        kind,
+        ElementKind::ListItem { .. }
+            | ElementKind::ListStart { .. }
+            | ElementKind::FootnoteRef
+            | ElementKind::FootnoteDefinition
+            | ElementKind::CommentRef
+            | ElementKind::CommentDefinition
+            | ElementKind::Citation
+            | ElementKind::PageBreak
+    )
 }
 
 /// Render the document-level PDF annotations (issue #63) as a Djot section:
