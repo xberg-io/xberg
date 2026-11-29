@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
-## [Unreleased]
+## [1.5.5] - 2026-11-29
 
 ### Added
 
@@ -147,6 +147,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** with the default OCR language, the vertical-Japanese script retry reaches the Meiji scans' dense column fields and is admitted on what it reads: the sparse gate counts a column field at two thirds of its clusters near square (column rules and long reads stay ignored), a page without three confident lines is admitted on at least 60 confident Han or kana characters when the page is three quarters Japanese and carries kana, and a stray first-read fragment inside the columns keeps its place in the column order instead of refusing the read. Pages 01, 05, 08, 10, 15 and 17 read Japanese instead of the first read's Latin noise (character error rate 1.21 → 0.74, 1.00 → 0.89, 1.00 → 0.92, 2.37 → 1.23, 1.00 → 0.66, 2.57 → 0.82). (#3587)
+- **pdf:** a sign TeX draws at the axis baseline as the script of a lowered index stays in that index (`u_{k^{-}}`, `c_{K^{+}}`), and no longer reads as an operator after the index (`u_{k}-`, `c_{K}+`), so the algebra page 1555 formulas read whole; a raised sign is not taken across a smaller glyph on the base row. A grave slot in a math-italic font is written `\ell` instead of a backtick. (#3574)
+- **pdf:** rebuilt TeX math is refused where its geometry cannot support it: punctuation-only scripts with no base, base-less chains of number or label fragments (`{}_{4}{}_{.}{}_{.}{}_{1}`), a full-size label line hung as a script, and script-size fragment columns with no operand in their axis. Formulas these rules used to refuse are kept (`K^{\times}`, `f^{(3)}`, `-\frac{2}{4}=-\frac{13}{26}.`), and a page whose two prose sizes tie picks the same body size every run. (#3487)
 - **pdf:** an embedded picture's faint prose line is recovered again under Tesseract 5.5.5: the private retry renders the picture at a measured 320 DPI (4.4x the 72 DPI panel) with contrast enhancement and Otsu, where the normal 300 DPI target read the exact words at 0.839 confidence, under the 0.85 gate, and the default read kept only the first and last lines. The primary pass is unchanged. (#2327)
 - **pdf:** a ruled table column whose values share unruled gutters is split at those gutters, so a two-column ruled grid that held `$577 $1,036 $0.00 10% $577` in one cell reads one figure per cell (IRS `p15t--2025` p57/p58/p60); a heading cell that reads across the gutters keeps its width. A ruled label block of up to four rows that heads a record table attaches as its header, so the Federal Register wrapped-record tables (`fr-2026-08190-hcbs` p10/p11/p12/p15) are read instead of rejected as `parallel_column_wraps`. (#3603)
 - **ocr:** the PSM 11 gate that admits the vertical-Japanese script retry ignores stroke-shaped words (aspect ratio 3 or more, such as column rules) when it counts near-square glyph clusters, so ruled Meiji scans take the retry instead of keeping an empty default read. (#3605)
