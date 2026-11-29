@@ -4,7 +4,7 @@ mod helpers;
 
 use helpers::{extract_bytes_document_blocking, get_test_documents_dir};
 use sha2::{Digest, Sha256};
-use xberg::types::document_structure::AnnotationKind;
+use xberg::types::document_structure::{AnnotationKind, NodeContent};
 use xberg::{ExtractionConfig, OutputFormat};
 
 fn ambiguity_page(name: &str, hash: &str) -> xberg::ExtractedDocument {
@@ -58,25 +58,42 @@ fn superscripts<'a>(result: &'a xberg::ExtractedDocument, context: &str) -> Vec<
         .collect()
 }
 
+/// The page sets its formulas in TeX math fonts, so the native math pass writes them as TeX:
+/// each `ω/2`, `3ω/2` and `5ω/2` inside a sine is a fraction, as the page draws it, and no
+/// numerator is an exponent.
 #[test]
 fn should_not_annotate_sine_fraction_numerators_as_exponents() {
     let result = ambiguity_page(
         "arxiv-2405.00569v2-p9.pdf",
         "92339e619eb9397ffe4550f1b1342cafe7b2b70f90ba13e8b07b048d8216ae64",
     );
-    assert_eq!(result.content.matches('ω').count(), 27, "retain every source omega");
-    let scripts = superscripts(&result, "2a[8 sin(");
-    assert!(
-        !scripts.iter().any(|text| text.contains('ω')),
-        "a fraction numerator must have no exponent annotation"
-    );
-    assert_eq!(result.content.matches("2a[8 sin( ) − 4 sin(ω)]").count(), 2);
-    assert!(result.content.contains("rπ ω 2b 3ω 2c 5ω 2"));
-    assert!(
+    let omegas = result.content.matches('ω').count() + result.content.matches("\\omega").count();
+    assert_eq!(omegas, 27, "retain every source omega");
+    let document = result.document.as_ref().expect("requested actual document structure");
+    for node in &document.nodes {
+        let Some(text) = node.content.text() else {
+            continue;
+        };
+        for annotation in &node.annotations {
+            if matches!(annotation.kind, AnnotationKind::Superscript) {
+                let script = &text[annotation.start as usize..annotation.end as usize];
+                assert!(
+                    !script.contains('ω'),
+                    "a fraction numerator must have no exponent annotation: {script:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(
         result
             .content
-            .contains("\n\nω 2b 3ω 2c 5ω\n\n2a[8 sin( ) − 4 sin(ω)] + [12 sin(ω)")
+            .matches("2a[8\\sin(\\frac{\\omega}{2})-4\\sin(\\omega)]")
+            .count(),
+        2
     );
+    for fraction in ["\\sin(\\frac{3\\omega}{2})", "\\sin(\\frac{5\\omega}{2})"] {
+        assert_eq!(result.content.matches(fraction).count(), 2, "{fraction}");
+    }
 }
 
 #[test]
@@ -141,7 +158,8 @@ fn should_not_omit_a_decimal_point_from_a_new_exponent_annotation() {
 }
 
 /// Sorted non-whitespace characters of every node, without the `$` delimiters that inline
-/// math writes around its source text: they are markup, not glyphs the page draws.
+/// math writes around its source text and the `^{..}` and `_{..}` a display formula writes
+/// around its scripts: they are markup, not glyphs the page draws.
 fn source_glyph_inventory(result: &xberg::ExtractedDocument) -> String {
     let document = result.document.as_ref().expect("requested document structure");
     let mut glyphs = Vec::new();
@@ -155,8 +173,22 @@ fn source_glyph_inventory(result: &xberg::ExtractedDocument) -> String {
             .filter(|annotation| annotation.kind.math_display() == Some(false))
             .flat_map(|annotation| [annotation.start as usize, (annotation.end as usize).saturating_sub(1)])
             .collect();
-        for (offset, character) in text.char_indices() {
+        let formula = matches!(node.content, NodeContent::Formula { .. });
+        let mut groups = Vec::new();
+        let mut characters = text.char_indices().peekable();
+        while let Some((offset, character)) = characters.next() {
             let delimiter = character == '$' && delimiters.contains(&offset);
+            if formula && matches!(character, '^' | '_') && characters.peek().is_some_and(|&(_, next)| next == '{') {
+                characters.next();
+                groups.push(true);
+                continue;
+            }
+            if formula && character == '{' {
+                groups.push(false);
+            }
+            if formula && character == '}' && groups.pop() == Some(true) {
+                continue;
+            }
             if !delimiter && !character.is_whitespace() {
                 glyphs.push(character);
             }
@@ -166,19 +198,30 @@ fn source_glyph_inventory(result: &xberg::ExtractedDocument) -> String {
     glyphs.into_iter().collect()
 }
 
+/// `power` annotated as a superscript, or written `^{power}` in a display formula's TeX, exactly
+/// once in the document, right after `base`.
 fn assert_complete_power(result: &xberg::ExtractedDocument, power: &str, base: &str) {
     let document = result.document.as_ref().expect("requested formula structure");
+    let tex = format!("^{{{power}}}");
     let matches = document
         .nodes
         .iter()
         .filter_map(|node| node.content.text().map(|text| (node, text)))
         .flat_map(|(node, text)| {
-            node.annotations.iter().filter_map(move |annotation| {
+            let annotated = node.annotations.iter().filter_map(move |annotation| {
                 let start = annotation.start as usize;
                 let end = annotation.end as usize;
                 (matches!(annotation.kind, AnnotationKind::Superscript) && text.get(start..end) == Some(power))
                     .then_some(&text[..start])
-            })
+            });
+            let written = matches!(node.content, NodeContent::Formula { .. })
+                .then(|| {
+                    text.match_indices(tex.as_str())
+                        .map(|(at, _)| &text[..at])
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            annotated.chain(written)
         })
         .collect::<Vec<_>>();
     assert_eq!(
