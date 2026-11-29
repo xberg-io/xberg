@@ -57,8 +57,9 @@ fn timed_config() -> ExtractionConfig {
 }
 
 /// The grace is a hard timeout on the extraction future, so a result that arrives at all arrived
-/// inside it; a stage after the loop that ignores the stop holds the extraction past the grace
-/// and ends in `Timeout`, the failure this asserts against. The elapsed time is only reported.
+/// inside it; a stage after the loop that ignores the stop for longer than the grace ends in
+/// `Timeout`, which this rejects. A shorter one is caught by [`assert_post_loop_pass_skipped`]
+/// instead of by an elapsed-time margin. The elapsed time is only reported.
 async fn extract_held(held_page: usize, config: &ExtractionConfig) -> ExtractedDocument {
     let started = Instant::now();
     let outcome = extract_bytes(&held_pdf(held_page), "application/pdf", config).await;
@@ -72,7 +73,23 @@ async fn extract_held(held_page: usize, config: &ExtractionConfig) -> ExtractedD
     }
 }
 
+/// The scan grade, published as `scanned_confidence` and `scanned_pages`, is the page pass that runs
+/// after the text loop and reads every page again (it also decides which pages OCR reworks). A
+/// stopped loop skips it, so both stay `None`; a grade on a cut-short result means that pass ignored
+/// the stop. [`native_pdf_read_to_the_end_is_scan_graded`] is the control that a finished loop grades.
+fn assert_post_loop_pass_skipped(result: &ExtractedDocument) {
+    let Some(crate::types::FormatMetadata::Pdf(pdf)) = &result.metadata.format else {
+        panic!("a PDF result carries PDF metadata: {:?}", result.metadata.format);
+    };
+    assert_eq!(
+        (pdf.scanned_confidence, pdf.scanned_pages.as_deref()),
+        (None, None),
+        "the page pass after the text loop ran on a cut-short result"
+    );
+}
+
 fn assert_cut_short_after_the_first_page(result: &ExtractedDocument) {
+    assert_post_loop_pass_skipped(result);
     assert!(
         result
             .processing_warnings
@@ -92,6 +109,27 @@ fn assert_cut_short_after_the_first_page(result: &ExtractedDocument) {
     assert!(result.content.contains(HOLD_PAGE_LOOP_MARKER));
 }
 
+/// Control for [`assert_post_loop_pass_skipped`]: the same document read to its end, with no page
+/// holding the loop, is scan graded.
+#[tokio::test(flavor = "multi_thread")]
+async fn native_pdf_read_to_the_end_is_scan_graded() {
+    let pdf = build_paged_text_pdf(PAGE_COUNT, 10);
+    let config = ExtractionConfig {
+        extraction_timeout_secs: None,
+        ..timed_config()
+    };
+
+    let result = extract_bytes(&pdf, "application/pdf", &config)
+        .await
+        .expect("an unlimited extraction succeeds");
+
+    let Some(crate::types::FormatMetadata::Pdf(pdf)) = &result.metadata.format else {
+        panic!("a PDF result carries PDF metadata: {:?}", result.metadata.format);
+    };
+    assert!(pdf.scanned_confidence.is_some(), "a finished text loop is scan graded");
+    assert!(pdf.scanned_pages.is_some(), "a finished text loop is scan graded");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn native_pdf_cut_short_in_the_text_loop_returns_its_pages_without_waiting_out_the_grace() {
     let result = extract_held(1, &timed_config()).await;
@@ -107,6 +145,7 @@ async fn native_pdf_cut_short_after_several_pages_keeps_every_page_it_read() {
 
     let result = extract_held(HELD_PAGE, &timed_config()).await;
 
+    assert_post_loop_pass_skipped(&result);
     assert!(
         result
             .processing_warnings
