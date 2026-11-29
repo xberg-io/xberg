@@ -326,41 +326,51 @@ raw {code}
         )
 
 
-def _word97_streams(paragraphs: list[tuple[str, int, bytes]]) -> tuple[bytes, bytes]:
-    """A minimal WordDocument and table stream: one compressed piece and one PAPX page.
+def _word97_streams(
+    paragraphs: list[tuple[str, int, bytes]],
+    compressed: bool = True,
+    extra: list[tuple[int | None, bytes]] | None = None,
+) -> tuple[bytes, bytes]:
+    """A minimal WordDocument and table stream: one text piece and one PAPX page.
 
-    Each paragraph is (text with its end mark, istd, grpprl).
+    Each paragraph is (text with its end mark, istd, grpprl). `extra` appends more table-stream regions in
+    order: a FibRgFcLcb97 index and its bytes, or None for bytes no FIB entry points at.
     """
     text_fc, page_number = 0x600, 4
-    text = "".join(chunk for chunk, _, _ in paragraphs).encode("cp1252")
+    text = "".join(chunk for chunk, _, _ in paragraphs)
+    data = text.encode("cp1252") if compressed else text.encode("utf-16-le")
+    cps = len(data) // (1 if compressed else 2)
     word = bytearray(0xA00)
     struct.pack_into("<HH", word, 0, 0xA5EC, 0xC1)
     struct.pack_into("<H", word, 0x20, 14)
     struct.pack_into("<H", word, 0x3E, 22)
-    struct.pack_into("<II", word, 0x40 + 12, len(text), 0)
+    struct.pack_into("<II", word, 0x40 + 12, cps, 0)
     struct.pack_into("<H", word, 0x98, 93)
-    word[text_fc : text_fc + len(text)] = text
+    word[text_fc : text_fc + len(data)] = data
     page = bytearray(512)
     fc, papx_offset = text_fc, 0x100
     for index, (chunk, istd, grpprl) in enumerate(paragraphs):
         struct.pack_into("<I", page, 4 * index, fc)
-        fc += len(chunk)
-        data = struct.pack("<H", istd) + grpprl
-        data += b"\0" * (1 - len(data) % 2)
+        fc += len(chunk) if compressed else len(chunk.encode("utf-16-le"))
+        papx = struct.pack("<H", istd) + grpprl
+        papx += b"\0" * (1 - len(papx) % 2)
         page[4 * (len(paragraphs) + 1) + 13 * index] = papx_offset // 2
-        page[papx_offset : papx_offset + 1 + len(data)] = bytes([(len(data) + 1) // 2]) + data
-        papx_offset += 2 + len(data) + len(data) % 2
+        page[papx_offset : papx_offset + 1 + len(papx)] = bytes([(len(papx) + 1) // 2]) + papx
+        papx_offset += 2 + len(papx) + len(papx) % 2
     struct.pack_into("<I", page, 4 * len(paragraphs), fc)
     page[511] = len(paragraphs)
     word[page_number * 512 : page_number * 512 + 512] = page
     stshi = struct.pack("<H", 2) + b"\0" * 16
     stsh = struct.pack("<H", len(stshi)) + stshi + struct.pack("<HH", 2, 0) + struct.pack("<HH", 2, 1)
-    plc_pcd = struct.pack("<II", 0, len(text)) + struct.pack("<HIH", 0, (text_fc * 2) | 0x40000000, 0)
+    fc_pcd = (text_fc * 2) | 0x40000000 if compressed else text_fc
+    plc_pcd = struct.pack("<II", 0, cps) + struct.pack("<HIH", 0, fc_pcd, 0)
     clx = b"\x02" + struct.pack("<I", len(plc_pcd)) + plc_pcd
     bte = struct.pack("<III", text_fc, fc, page_number)
-    table = stsh + clx + bte
-    for index, (offset, size) in {1: (0, len(stsh)), 33: (len(stsh), len(clx)), 13: (len(stsh) + len(clx), 12)}.items():
-        struct.pack_into("<II", word, 0x9A + 8 * index, offset, size)
+    table = b""
+    for index, blob in [(1, stsh), (33, clx), (13, bte), *(extra or [])]:
+        if index is not None:
+            struct.pack_into("<II", word, 0x9A + 8 * index, len(table), len(blob))
+        table += blob
     return bytes(word), table
 
 
@@ -385,6 +395,33 @@ class DocTests(_RenderCase):
             "# Title\n\nBody link\n\n![](image)\n\n| A | B |\n| --- | --- |\n\nAfter\n",
             "Title\nBody link\nA B\nAfter\n",
         )
+
+    def test_should_read_paragraph_marks_by_their_utf16_code_unit_position(self):
+        import office_gt_text_doc as doc
+
+        emoji = "\U0001f600" * 8
+        word, table = _word97_streams([(f"{emoji}\r", 1, b""), ("Plain\r", 0, b"")], compressed=False)
+
+        self.assert_renders(doc.stream_blocks(word, table), f"# {emoji}\n\nPlain\n", f"{emoji}\nPlain\n")
+
+    def test_should_apply_a_list_level_start_override_from_the_lfo_data(self):
+        import office_gt_text_doc as doc
+
+        def lvl(start: int, template: str) -> bytes:
+            lvlf = bytearray(28)
+            struct.pack_into("<i", lvlf, 0, start)
+            return bytes(lvlf) + struct.pack("<H", len(template)) + template.encode("utf-16-le")
+
+        lstf = struct.pack("<i", 100) + b"\0" * 24
+        plf_lst = struct.pack("<H", 1) + lstf
+        levels = lvl(1, "\0.") * 9
+        lfo = struct.pack("<i", 100) + b"\0" * 8 + bytes([1, 0, 0, 0])
+        # LFOLVL for ilvl 0 with fStartAt set and iStartAt 5, after the LFOData cp.
+        plf_lfo = struct.pack("<I", 1) + lfo + struct.pack("<IiI", 0xFFFFFFFF, 5, 0x10)
+        grpprl = struct.pack("<HH", 0x460B, 1) + struct.pack("<HB", 0x260A, 0)
+        word, table = _word97_streams([("Item\r", 0, grpprl)], extra=[(73, plf_lst), (None, levels), (74, plf_lfo)])
+
+        self.assert_renders(doc.stream_blocks(word, table), "5. Item\n", "5. Item\n")
 
 
 class DelimitedTests(_RenderCase):

@@ -107,7 +107,7 @@ class _DocFile:
         return pieces
 
     def text(self, start: int, end: int) -> list[tuple[str, int]]:
-        """(character, fc) for each cp in [start, end)."""
+        """(character, fc) for each cp in [start, end); fc advances by the source code units consumed."""
         out: list[tuple[str, int]] = []
         for cp_start, cp_end, fc, compressed in self.pieces:
             lo, hi = max(start, cp_start), min(end, cp_end)
@@ -116,8 +116,16 @@ class _DocFile:
             width = 1 if compressed else 2
             begin = fc + (lo - cp_start) * width
             raw = self.word[begin : begin + (hi - lo) * width]
-            chars = raw.decode("cp1252", errors="replace") if compressed else raw.decode("utf-16-le", errors="replace")
-            out += [(char, begin + index * width) for index, char in enumerate(chars)]
+            if compressed:
+                chars = raw.decode("cp1252", errors="replace")
+                out += [(char, begin + index) for index, char in enumerate(chars)]
+                continue
+            # A supplementary character is two UTF-16 code units, so it moves the FC by four bytes. ~keep
+            chars = raw.decode("utf-16-le", errors="replace")
+            offset = begin
+            for char in chars:
+                out.append((char, offset))
+                offset += len(char.encode("utf-16-le"))
         return out
 
     def papx_runs(self) -> list[tuple[int, int, int, dict[int, bytes]]]:
@@ -179,6 +187,15 @@ class _DocFile:
             pos += 2 + size
         return levels
 
+    @staticmethod
+    def _lvl(table: bytes, pos: int) -> tuple[int, int, str, int]:
+        """(nfc, start, number template, bytes consumed) of the LVL at `pos`."""
+        start, nfc = struct.unpack_from("<i", table, pos)[0], table[pos + 4]
+        template = pos + 28 + table[pos + 24] + table[pos + 25]
+        length = _u16(table, template)
+        text = table[template + 2 : template + 2 + 2 * length].decode("utf-16-le", errors="replace")
+        return nfc, start, text, template + 2 + 2 * length - pos
+
     def list_levels(self) -> dict[int, dict[int, tuple[int, int, str]]]:
         """Map ilfo to {ilvl: (nfc, start, number template)} from the list and override tables."""
         fc, lcb = self.fc_lcb(_FC_PLF_LST)
@@ -194,18 +211,29 @@ class _DocFile:
         for lsid, simple in lists:
             levels = {}
             for level in range(1 if simple else 9):
-                start, nfc = struct.unpack_from("<i", table, pos)[0], table[pos + 4]
-                pos += 28 + table[pos + 25] + table[pos + 24]
-                length = _u16(table, pos)
-                levels[level] = (
-                    nfc,
-                    start,
-                    table[pos + 2 : pos + 2 + 2 * length].decode("utf-16-le", errors="replace"),
-                )
-                pos += 2 + 2 * length
+                nfc, start, template, size = self._lvl(table, pos)
+                levels[level] = (nfc, start, template)
+                pos += size
             by_lsid[lsid] = levels
         count = _u32(table, fc_lfo)
-        return {k + 1: by_lsid.get(struct.unpack_from("<i", table, fc_lfo + 4 + 16 * k)[0], {}) for k in range(count)}
+        out, data = {}, fc_lfo + 4 + 16 * count
+        for k in range(count):
+            lfo = fc_lfo + 4 + 16 * k
+            levels = dict(by_lsid.get(struct.unpack_from("<i", table, lfo)[0], {}))
+            # PlfLfo.rgLfoData: one LFOData per LFO, in order, each a cp then its cLfolvl LFOLVLs. ~keep
+            data += 4
+            for _ in range(table[lfo + 12]):
+                start, flags = struct.unpack_from("<iI", table, data)
+                data += 8
+                level = flags & 0xF
+                # LFOLVL overrides iStartAt only with fStartAt set and fFormatting clear (MS-DOC 2.9.123). ~keep
+                if flags & 0x10 and not flags & 0x20 and level in levels:
+                    nfc, _, template = levels[level]
+                    levels[level] = (nfc, start, template)
+                if flags & 0x20:
+                    data += self._lvl(table, data)[3]
+            out[k + 1] = levels
+        return out
 
     def paragraphs(self, start: int, end: int) -> list[_Paragraph]:
         out: list[_Paragraph] = []
