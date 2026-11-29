@@ -94,6 +94,9 @@ const CLEANED_TAGS: [&str; 11] = [
     "<spandata-span-identity=\"\">",
 ];
 
+/// The characters BeautifulSoup's `endData` counts as whitespace (`ASCII_SPACES`).
+const BS4_ASCII_SPACES: &str = " \n\t\x0c\r";
+
 static TABLE_INNER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<table\b[^>]*>(.*)</table>").expect("invalid table regex"));
 static PRESENTATION_ATTR_RES: LazyLock<[Regex; 5]> = LazyLock::new(|| {
@@ -199,6 +202,23 @@ fn push_text(out: &mut Vec<Node>, text: &str) {
     }
 }
 
+/// BeautifulSoup's parse-time whitespace rule (`endData`), applied once per parse upstream makes: a
+/// text run of only ASCII whitespace becomes `"\n"` when it holds a newline and `" "` otherwise,
+/// except inside `pre` and `textarea`. The newline is later deleted, so blank runs spanning lines
+/// vanish while same-line ones survive as one space.
+fn collapse_blank_text(nodes: &mut [Node]) {
+    for node in nodes {
+        match node {
+            Node::Text(text) if !text.is_empty() && text.chars().all(|c| BS4_ASCII_SPACES.contains(c)) => {
+                *text = if text.contains('\n') { "\n" } else { " " }.to_string();
+            }
+            Node::Text(_) => {}
+            Node::Element(element) if matches!(element.tag.as_str(), "pre" | "textarea") => {}
+            Node::Element(element) => collapse_blank_text(&mut element.children),
+        }
+    }
+}
+
 /// `normalize_table_html_cell_text`: every text run inside a cell is normalized on its own.
 fn normalize_cells(nodes: &mut [Node], in_cell: bool) {
     for node in nodes {
@@ -219,7 +239,10 @@ pub fn normalized_html_table(html: &str) -> String {
     if !html.replace(' ', "").replace('\'', "\"").contains("<table") {
         return String::new();
     }
-    let mut nodes = process_dom(html_tree::parse(html));
+    let mut nodes = html_tree::parse(html);
+    collapse_blank_text(&mut nodes);
+    let mut nodes = process_dom(nodes);
+    collapse_blank_text(&mut nodes);
     normalize_cells(&mut nodes, false);
     let serialized = html_tree::serialize(&nodes).replace('\n', "");
     let serialized: String = serialized.nfkc().collect();

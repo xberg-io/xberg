@@ -44,3 +44,27 @@ fn cell_text_is_normalized_as_upstream() {
     assert_eq!(normalize_cell_text(r"50\%"), "50%");
     assert_eq!(normalize_cell_text("$a$ and $b$"), "$a$ and $b$");
 }
+
+#[test]
+fn blank_runs_spanning_lines_vanish_and_same_line_ones_keep_one_space() {
+    assert_eq!(
+        normalized_html_table("<table>\n  <tr>\n    <td> A &amp; B </td>\n    <td>&lt;5</td>\n  </tr>\n</table>"),
+        r#"<html><body><table border="1" ><tr><td>A & B</td><td><5</td></tr></table></body></html>"#
+    );
+    assert_eq!(
+        normalized_html_table("<table> <tr>\t<td>a</td>  </tr> </table>"),
+        r#"<html><body><table border="1" > <tr> <td>a</td> </tr> </table></body></html>"#
+    );
+    assert_eq!(
+        normalized_html_table("<table>\n\t<tr><td>a</td></tr>\r\n</table>"),
+        r#"<html><body><table border="1" ><tr><td>a</td></tr></table></body></html>"#
+    );
+}
+
+#[test]
+fn blank_runs_merged_by_unwrapping_collapse_again() {
+    assert_eq!(
+        normalized_html_table("<table><thead><tr><td>a</td></tr></thead> <tbody>\n<tr><td>b</td></tr></tbody></table>"),
+        r#"<html><body><table border="1" ><tr><td>a</td></tr><tr><td>b</td></tr></table></body></html>"#
+    );
+}
