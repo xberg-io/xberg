@@ -34,8 +34,13 @@ fn value_runs() -> String {
 }
 
 fn docx_package(body: &str, notes: bool) -> Vec<u8> {
+    docx_package_with_notes(body, notes.then(value_runs).as_deref())
+}
+
+fn docx_package_with_notes(body: &str, note_runs: Option<&str>) -> Vec<u8> {
+    let notes = note_runs.is_some();
     let document = format!(r#"<w:document xmlns:w="{WORD_NS}"><w:body>{body}<w:sectPr/></w:body></w:document>"#);
-    let note_body = format!("<w:p>{}</w:p>", value_runs());
+    let note_body = format!("<w:p>{}</w:p>", note_runs.unwrap_or_default());
     let footnotes =
         format!(r#"<w:footnotes xmlns:w="{WORD_NS}"><w:footnote w:id="2">{note_body}</w:footnote></w:footnotes>"#);
     let endnotes =
@@ -160,10 +165,17 @@ fn should_keep_issue_2275_scripts_when_inner_formatting_changes() {
     }
     assert_eq!(paragraph.runs_to_markdown(), "**10<sup>1<u>2</u>~~3~~</sup>/l**");
     let (text, math, scripts) = paragraph.runs_to_markdown_with_annotations();
-    assert_eq!(text, "**101<u>2</u>~~3~~/l**");
+    assert_eq!(text, "**10123/l**");
     assert!(math.is_empty());
-    assert_eq!(scripts, [crate::types::builder::superscript(4, 18)]);
-    assert_eq!(&text[4..18], "1<u>2</u>~~3~~");
+    assert_eq!(
+        scripts,
+        [
+            crate::types::builder::underline(5, 6),
+            crate::types::builder::strikethrough(6, 7),
+            crate::types::builder::superscript(4, 7)
+        ]
+    );
+    assert_eq!(&text[4..7], "123");
 }
 
 #[test]
@@ -434,4 +446,65 @@ async fn should_escape_issue_3505_literal_djot_markers_beside_cell_scripts() {
     );
     let (_, rows) = table_markdown_rows(&table_body(&runs), OutputFormat::Djot).await;
     assert_eq!(rows[2], "| \\~5 mg H~2~O \\^ \\\\ `a~b` |");
+}
+
+#[cfg(feature = "tokio-runtime")]
+fn formatted_runs() -> String {
+    let run = |properties: &str, text: &str| {
+        format!(r#"<w:r><w:rPr>{properties}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    };
+    [
+        run("", "a "),
+        run(r#"<w:u w:val="single"/>"#, "u"),
+        run("", " "),
+        run("<w:strike/>", "s"),
+        run("", " "),
+        run(r#"<w:u w:val="single"/>"#, "v"),
+        run(r#"<w:u w:val="single"/><w:vertAlign w:val="superscript"/>"#, "2"),
+    ]
+    .concat()
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_write_issue_3541_docx_table_underline_and_strikethrough_unescaped() {
+    let package = docx_package(&table_body(&formatted_runs()), false);
+    for escape_markdown in [false, true] {
+        let result = extract_configured(&package, OutputFormat::Markdown, escape_markdown).await;
+        assert_eq!(result.tables[0].cells[1], ["a u s v2"], "escape {escape_markdown}");
+        let rows: Vec<_> = result.content.lines().filter(|line| line.starts_with('|')).collect();
+        assert_eq!(
+            rows[2], "| a <u>u</u> ~~s~~ <u>v</u><u><sup>2</sup></u> |",
+            "escape {escape_markdown}"
+        );
+        assert_eq!(
+            result.tables[0].markdown.lines().nth(2),
+            Some("| a <u>u</u> ~~s~~ <u>v</u><u><sup>2</sup></u> |"),
+            "escape {escape_markdown}"
+        );
+    }
+    let (_, rows) = table_markdown_rows(&table_body(&formatted_runs()), OutputFormat::Djot).await;
+    assert_eq!(rows[2], "| a [u]{.underline} {-s-} [v]{.underline}^[2]{.underline}^ |");
+    let struck = r#"<w:r><w:rPr><w:strike/></w:rPr><w:t>a-}b{-c</w:t></w:r>"#;
+    let (cells, rows) = table_markdown_rows(&table_body(struck), OutputFormat::Djot).await;
+    assert_eq!(cells[1], ["a-}b{-c"]);
+    assert_eq!(rows[2], "| {-a\\-}b\\{-c-} |");
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_write_issue_3541_docx_note_underline_and_strikethrough_unescaped() {
+    let package = docx_package_with_notes(
+        "<w:p><w:r><w:t>See</w:t></w:r><w:r><w:footnoteReference w:id=\"2\"/></w:r></w:p>",
+        Some(&formatted_runs()),
+    );
+    for escape_markdown in [false, true] {
+        let result = extract_configured(&package, OutputFormat::Markdown, escape_markdown).await;
+        let definition = "a <u>u</u> ~~s~~ <u>v</u><u><sup>2</sup></u>";
+        assert_eq!(
+            result.content.trim(),
+            format!("See[^1]\n\n[^1]:\n    {definition}\n\n[^2]:\n    {definition}"),
+            "escape {escape_markdown}"
+        );
+    }
 }
