@@ -10,6 +10,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/rst/cli_quickstart_tutorial.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/rst/cli_quickstart_tutorial.md",
-		"source": "pandoc"
+		"source": "docutils"
 	}
 }

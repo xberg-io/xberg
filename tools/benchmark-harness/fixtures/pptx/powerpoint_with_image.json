@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/pptx/powerpoint_with_image.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/pptx/powerpoint_with_image.md",
-		"source": "pandoc"
+		"source": "python-pptx"
 	}
 }
