@@ -332,7 +332,9 @@ impl SideBySideTerms {
             match ch {
                 '(' | '[' | '{' => {
                     if self.depth == 0 {
-                        self.group_numeric = true;
+                        // ~keep A group continuing a whole operand keeps that operand's numeric
+                        // status, so `(a)(2)` reads like `(a)(b)`.
+                        self.group_numeric |= !after_whole_group;
                         self.group_whole = (index == 0 && !self.previous_operand) || after_whole_group;
                     }
                     self.depth += 1;
@@ -755,6 +757,7 @@ mod tests {
             "y = f(x) z = g(x)",
             "x = 2(a+b) y = 3",
             "y = f(x)+1 z = 2",
+            "x = (2)(3) y = 4",
             "y = (x)+f(x) z = 2",
             "y = f( x ) z = 2",
             "y = f ( x ) z = 2",
@@ -798,6 +801,7 @@ mod tests {
             "x = (a)(b) c = d",
             "x = (a+b) (c+d) y = z",
             "a = (b)+(c) d = e",
+            "x = (a)(2) y = z",
         ]
         .into_iter()
         .filter(|text| relations_side_by_side(text))
