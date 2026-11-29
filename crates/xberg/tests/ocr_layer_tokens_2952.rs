@@ -122,10 +122,19 @@ async fn the_structured_markdown_page_keeps_the_same_layer_tokens_in_reading_ord
         .filter(|t| !t.is_empty())
         .collect();
     let at = |token: &str| tokens.iter().position(|candidate| *candidate == token).unwrap();
+    // The layer keeps every token (#2952); what this pins is that the chart block stays after the
+    // identifier table and the footer after the chart. The chart's own order is the OCR boxes'
+    // geometry: Tesseract 5.5.4 returned its values right to left (100, 80, 60), 5.5.5 returns them
+    // top to bottom (120, 80, 150, 60, 100), and both keep every label and value.
+    let last_identifier = IDENTIFIERS.iter().map(|token| at(token)).max().unwrap();
+    let chart: Vec<&str> = LABELS.iter().chain(&VALUES).copied().collect();
+    let first_chart = chart.iter().map(|token| at(token)).min().unwrap();
+    let last_chart = chart.iter().map(|token| at(token)).max().unwrap();
     assert!(
-        at("100") < at("80") && at("80") < at("60") && at("60") < at("7"),
-        "{text}"
+        last_identifier < first_chart,
+        "the chart stays after the identifier table:\n{text}"
     );
+    assert!(last_chart < at("7"), "the footer stays after the chart:\n{text}");
 }
 
 // The implicit fallback routes mixed OCR through the per-page stage that consumes the decision layer. ~keep
