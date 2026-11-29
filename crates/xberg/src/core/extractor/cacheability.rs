@@ -44,6 +44,19 @@ enum ModelObservation {
     Osd(PathBuf),
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     VerticalJapanese(Vec<String>),
+    /// The candidate directories and the `+`-joined list the Han retry reads with.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    HanRetry(Vec<String>, String),
+    /// The orientation model of a directory as the outer key saw it; the engine's own reading is
+    /// observed under [`Self::Osd`].
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    OsdIdentity(PathBuf),
+    /// The canonical directory and the `+`-joined languages of the primary model files.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    PrimaryPacks(PathBuf, String),
+    /// The canonical directory a wildcard (`all`/`*`) was listed in; its revision is the list.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    WildcardLanguages(PathBuf),
 }
 
 #[derive(Default)]
@@ -56,6 +69,42 @@ struct Operation {
         all(feature = "ocr", not(target_arch = "wasm32"))
     ))]
     revisions: Mutex<HashMap<ModelObservation, blake3::Hash>>,
+    /// Per tessdata selection and `+`-joined primary language list, the directories the key
+    /// resolved it to and those the engine read it from.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    primary_directories: Mutex<HashMap<PrimaryKey, PrimaryDirectories>>,
+}
+
+/// A primary language list as one tessdata selection (model set and configured directory)
+/// resolves it, so a list two selections key to different directories is checked per selection.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[derive(Eq, Hash, PartialEq)]
+struct PrimaryKey {
+    languages: String,
+    model: crate::core::config::TessdataModel,
+    directory: Option<PathBuf>,
+}
+
+/// The tessdata selection a primary language list is keyed or read under. A wildcard list
+/// (`all` or `*`) is recorded under the `*` sentinel.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) struct PrimarySelection<'a> {
+    pub(crate) model: crate::core::config::TessdataModel,
+    pub(crate) directory: Option<&'a Path>,
+    pub(crate) languages: &'a [&'a str],
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct PrimaryDirectories {
+    keyed: Vec<PathBuf>,
+    read: Vec<PathBuf>,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+enum PrimarySide {
+    Key,
+    Engine,
 }
 
 #[cfg(feature = "tokio-runtime")]
@@ -306,6 +355,20 @@ pub(crate) fn defer_ocr_cache_write(write: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Like [`defer_ocr_cache_write`], for a whole-extraction write: it runs after the request's
+/// OCR writes and is never displaced by them.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn defer_outer_cache_write(write: impl FnOnce() + Send + 'static) {
+    if ocr_stop_requested() {
+        return;
+    }
+    if let Some(models) = current().and_then(|context| context.2) {
+        models.defer_outer(write);
+    } else {
+        write();
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn observe_vertical_model(directories: &[String], revision: Option<blake3::Hash>) {
     if let Some(context) = current() {
@@ -317,8 +380,171 @@ pub(crate) fn observe_vertical_model(directories: &[String], revision: Option<bl
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_han_retry_models(directories: &[String], languages: &str, revision: Option<blake3::Hash>) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::HanRetry(directories.to_vec(), languages.to_owned()),
+            revision.unwrap_or_else(|| blake3::hash(b"missing-han-retry")),
+        );
+    }
+}
+
+/// Record the identity of the primary packs of `languages` in `directory` as the request's key and
+/// engine saw them, so a pack swapped and swapped back between the two cannot publish text read
+/// from the other one under the key of the first.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identity: blake3::Hash) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::PrimaryPacks(directory.to_path_buf(), languages.join("+")),
+            identity,
+        );
+    }
+}
+
+/// Record the `+`-joined list a wildcard was expanded to in `directory`, as the key listed it and
+/// as the engine read it: text read with a pack added or removed in between would otherwise be
+/// published under a key that never saw it, since each side observes its packs under its own list.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_wildcard_languages(directory: &Path, languages: &str) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::WildcardLanguages(directory.to_path_buf()),
+            blake3::hash(languages.as_bytes()),
+        );
+    }
+}
+
+/// Record that the outer key resolved the primary packs of `selection` to `directory`.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn bind_primary_directory(selection: &PrimarySelection<'_>, directory: &Path) {
+    record_primary_directory(selection, directory, PrimarySide::Key);
+}
+
+/// Record that the engine read the primary packs of `selection` from `directory`.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn read_primary_directory(selection: &PrimarySelection<'_>, directory: &Path) {
+    record_primary_directory(selection, directory, PrimarySide::Engine);
+}
+
+/// Block the outer write once the engine read a language list from a directory the key never
+/// resolved it to: a directory that stopped serving the packs between the key and the read, and
+/// served them again before the publish check, would otherwise store text read from the fallback
+/// directory under its key. The pack observations cannot tell, since each directory is keyed on
+/// its own packs. Either side may come first, as the key is computed again before the write.
+///
+/// A read is checked against the directories its own selection keyed, so it cannot pass on the
+/// directory another selection keyed the same list to; a read under a selection the key never
+/// bound is checked against every directory the list was keyed to.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn record_primary_directory(selection: &PrimarySelection<'_>, directory: &Path, side: PrimarySide) {
+    let Some(context) = current() else {
+        return;
+    };
+    let Ok(mut directories) = context.0.primary_directories.lock() else {
+        context.invalidate();
+        tracing::warn!("Model observation state was poisoned; bypassing operation caches");
+        return;
+    };
+    let wildcard = matches!(selection.languages, [all] if *all == "*" || all.eq_ignore_ascii_case("all"));
+    let key = PrimaryKey {
+        languages: if wildcard {
+            "*".to_owned()
+        } else {
+            selection.languages.join("+")
+        },
+        model: selection.model,
+        directory: selection.directory.map(Path::to_path_buf),
+    };
+    if !directories.contains_key(&key) && directories.len() >= MAX_MODEL_ROOTS {
+        drop(directories);
+        context.invalidate();
+        tracing::warn!("Model observation bound reached; bypassing operation caches");
+        return;
+    }
+    let list = key.languages.clone();
+    let entry = directories.entry(key).or_default();
+    let seen = match side {
+        PrimarySide::Key => &mut entry.keyed,
+        PrimarySide::Engine => &mut entry.read,
+    };
+    if !seen.iter().any(|seen| seen == directory) {
+        if seen.len() >= MAX_MODEL_ROOTS {
+            drop(directories);
+            context.invalidate();
+            tracing::warn!("Model observation bound reached; bypassing operation caches");
+            return;
+        }
+        seen.push(directory.to_path_buf());
+    }
+    let unkeyed = unkeyed_read(&directories, &list);
+    drop(directories);
+    if unkeyed {
+        block_outer_result_publication();
+    }
+}
+
+/// Whether a selection read `list` from a directory it is not keyed to: its own keyed
+/// directories when the key bound that selection, else any directory the list was keyed to.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn unkeyed_read(directories: &HashMap<PrimaryKey, PrimaryDirectories>, list: &str) -> bool {
+    let mut entries = directories.iter().filter(|(key, _)| key.languages == list);
+    let keyed_anywhere: Vec<&PathBuf> = entries.clone().flat_map(|(_, entry)| &entry.keyed).collect();
+    !keyed_anywhere.is_empty()
+        && entries.any(|(_, entry)| {
+            entry.read.iter().any(|read| {
+                if entry.keyed.is_empty() {
+                    !keyed_anywhere.contains(&read)
+                } else {
+                    !entry.keyed.contains(read)
+                }
+            })
+        })
+}
+
+/// The `+`-joined lists (`*` for a wildcard) the engine has read under in this operation, sorted.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn primary_read_lists_for_tests() -> Vec<String> {
+    let Some(context) = current() else {
+        return Vec::new();
+    };
+    let directories = context.0.primary_directories.lock().unwrap();
+    let mut lists: Vec<String> = directories
+        .iter()
+        .filter(|(_, entry)| !entry.read.is_empty())
+        .map(|(key, _)| key.languages.clone())
+        .collect();
+    lists.sort();
+    lists.dedup();
+    lists
+}
+
+#[cfg(all(test, feature = "ocr", unix))]
 pub(crate) fn osd_revision(directory: &Path) -> crate::Result<blake3::Hash> {
     osd_revision_with(directory, crate::cache::blake3_hash_file)
+}
+
+/// What the outer key sees of the orientation model in `directory`: its content digest through
+/// the per-file memo ([`content_sha256`](crate::ocr::tessdata_download::content_sha256)), so on
+/// Unix a file already read costs a `stat`. Observed like [`osd_revision`], but under its own key
+/// (`OsdIdentity`); the engine calls it too, beside its own reading, so a swap between the key and
+/// the engine meets here. A file the memo cannot answer for (cold, under a run that may not read)
+/// is an error that also invalidates the operation, which such a run discards.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn osd_identity(directory: &Path) -> crate::Result<blake3::Hash> {
+    let result = read_osd_revision(directory, |path| {
+        crate::ocr::tessdata_download::content_sha256(path)
+            .ok_or_else(|| crate::XbergError::cache(format!("Cannot identify '{}'", path.display())))
+    });
+    match &result {
+        Ok((root, revision)) => {
+            if let Some(context) = current() {
+                context.observe_model(ModelObservation::OsdIdentity(root.clone()), *revision);
+            }
+        }
+        Err(_) => invalidate_current(),
+    }
+    result.map(|(_, revision)| revision)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

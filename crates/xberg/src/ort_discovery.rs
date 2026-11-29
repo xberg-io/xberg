@@ -474,6 +474,26 @@ pub(crate) fn apply_execution_providers(
     Ok(builder)
 }
 
+#[cfg(all(test, ort_session_providers))]
+thread_local! {
+    pub(crate) static SPINNING_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turn off intra-op spinning: idle ONNX Runtime workers otherwise busy-wait between operators
+/// and take CPU from xberg's own rayon and tokio workers. Scheduling only, results are unchanged.
+/// Inter-op spinning is left alone because sequential execution creates no inter-op pool.
+#[cfg(ort_session_providers)]
+pub(crate) fn without_spinning(
+    builder: ort::session::builder::SessionBuilder,
+) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
+    let builder = builder
+        .with_intra_op_spinning(false)
+        .map_err(|e| ort::Error::new(e.message()))?;
+    #[cfg(test)]
+    SPINNING_DISABLED.with(|cell| cell.set(true));
+    Ok(builder)
+}
+
 /// Whether `auto` can register a GPU execution provider in this build: CoreML on macOS, CUDA on
 /// Linux builds with the `cuda` feature. Elsewhere `auto` is the CPU provider alone.
 /// `register_auto_providers` makes the same choice with `cfg` blocks; keep the two in step.

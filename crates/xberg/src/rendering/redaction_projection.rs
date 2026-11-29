@@ -180,6 +180,8 @@ impl VisibleMarkdown {
                 self.block_boundary();
                 self.definition_label(node);
             }
+            // An empty definition shows nothing; its label is source text the matches still read. ~keep
+            NodeValue::FootnoteDefinition(_) if node.first_child().is_none() => {}
             NodeValue::FootnoteDefinition(_) => {
                 node.first_child().filter(|child| match &child.data.borrow().value {
                     NodeValue::Paragraph => true,
@@ -307,8 +309,32 @@ impl VisibleMarkdown {
         }
         let raw = markdown.get(source.clone())?;
         let mut offset = 0;
-        for character in visible.chars() {
+        let mut at = 0;
+        while let Some(character) = visible.get(at..)?.chars().next() {
             let start = offset;
+            // Text decodes every character reference that is not escaped, so one reads as the text
+            // it decodes to, mapped to the whole reference as one span: a term spelled with one is
+            // still found and covered. ~keep
+            if escapes
+                && raw.get(offset..)?.starts_with('&')
+                && let Some((decoded, length)) = character_reference(raw.get(offset..)?)
+                && visible.get(at..)?.starts_with(decoded.as_str())
+            {
+                offset += length;
+                for decoded_character in decoded.chars() {
+                    self.push(
+                        decoded_character,
+                        Some(source.start + start..source.start + offset),
+                        false,
+                    );
+                }
+                at += decoded.len();
+                if self.budget.failed {
+                    return None;
+                }
+                continue;
+            }
+            at += character.len_utf8();
             if escapes
                 && raw.as_bytes().get(offset) == Some(&b'\\')
                 && character.is_ascii_punctuation()
@@ -622,6 +648,28 @@ fn structural(value: &NodeValue) -> Option<bool> {
         | NodeValue::ThematicBreak(..) => Some(false),
         _ => None,
     }
+}
+
+/// The text a character reference at the start of `raw` decodes to, as CommonMark reads it, and
+/// the reference's length. `None` when `raw` does not start with a reference that decodes. ~keep
+fn character_reference(raw: &str) -> Option<(String, usize)> {
+    let body = raw.strip_prefix('&')?;
+    let end = body.bytes().take(33).position(|byte| byte == b';')?;
+    let name = body.get(..end)?;
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'#') {
+        return None;
+    }
+    let reference = raw.get(..end + 2)?;
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, reference, &comrak::Options::default());
+    let decoded: String = root
+        .descendants()
+        .filter_map(|node| match &node.data.borrow().value {
+            NodeValue::Text(text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    (!decoded.is_empty() && decoded != reference).then_some((decoded, reference.len()))
 }
 
 fn source_range(node: &AstNode<'_>, markdown: &str, lines: &[usize]) -> Option<Range<usize>> {

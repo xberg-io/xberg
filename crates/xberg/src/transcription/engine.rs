@@ -329,6 +329,7 @@ fn build_session(path: &std::path::Path) -> Result<Session, TranscriptionError> 
     builder = builder
         .with_inter_threads(1)
         .map_err(|e| ort::Error::new(e.message()))?;
+    builder = crate::ort_discovery::without_spinning(builder)?;
     builder = crate::ort_discovery::apply_execution_providers(builder, None)?;
     let session = builder.commit_from_file(path)?;
     Ok(session)

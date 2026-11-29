@@ -114,7 +114,7 @@ async fn should_apply_compact_prm_scripts_by_logical_piece_gh2275() {
                 builder::superscript(start + 2, start + 3),
                 builder::subscript(start + 8, start + 9),
             ],
-            &format!("{prefix}10<sup>9</sup>/l; H~2~O"),
+            &format!("{prefix}10<sup>9</sup>/l; H<sub>2</sub>O"),
         )
         .await;
     }
@@ -156,7 +156,7 @@ async fn should_keep_distinct_compact_prms_for_reused_physical_bytes_gh2275() {
             bytes,
             "999",
             vec![builder::superscript(1, 2), builder::subscript(2, 3)],
-            "9<sup>9</sup>~9~",
+            "9<sup>9</sup><sub>9</sub>",
         )
         .await;
     }

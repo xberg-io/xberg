@@ -212,6 +212,48 @@ merges `file_type: "wp"` (3 fixtures) and `file_type: "wpd"` (4 fixtures).
 
 **Total:** 419 fixtures with markdown ground truth across 32 formats.
 
+### Independent office, ebook and HTML ground truth
+
+A benchmarked framework must not grade itself, so ground truth for a format it competes in comes from a reader
+that is not one: `scripts/office_gt.py` walks docx (`python-docx`), pptx (`python-pptx`), xlsx (`openpyxl`),
+odt/ods/odp (`odfpy`), epub (`epub_spine`: the OPF spine, each document walked as HTML) and html
+(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. The text and
+legacy formats follow the same rules: csv/tsv (`csv_module`), rtf (`rtf_tokenizer`, an own RTF tokenizer), xls
+(`xlrd`), ipynb (`nbformat_json`), markdown (`markdown_it`), rst (`docutils`), opml, DocBook, JATS and FictionBook
+(`opml_xml`, `docbook_xml`, `jats_xml`, `fb2_xml`), org (`org_parser`), LaTeX (`pylatexenc`) and Word 97-2003
+(`olefile_piece_table`). Typst has no independent reader: no permissive Python parser exists and the Typst
+compiler rejects most fixtures, so those keep their current ground truth. Its readers
+live in the `bench-gt` dependency group (`mise run benchmark:validate:office-gt` runs their tests).
+
+What the ground truth keeps is what a reader of the document sees:
+
+- Body content, then footnotes and endnotes (docx, odt). Page headers and footers, speaker notes,
+  comments, hidden text (direct or by style), deleted revisions and image alt text are dropped.
+- List items and numbered headings carry the number the application displays (Word `w:numbering`
+  with start overrides and continuation, ODF list and outline styles, PowerPoint `a:buAutoNum`,
+  HTML `ol start/type` and `li value`); markdown writes the numeric value, plaintext the label.
+- Equations become LaTeX (`$...$` inline, `$$...$$` when a paragraph holds only math), converted
+  from Office Math (OMML) and MathML by `scripts/office_gt_math.py`; plaintext keeps the visible
+  symbols.
+- Spreadsheet cells show cached values rendered with their number format (`scripts/office_gt_numfmt.py`,
+  en-US for locale-dependent built-ins); hidden sheets are dropped.
+- Charts contribute their title, axis titles, category labels and series names; SmartArt its node
+  text as a nested list.
+- HTML pages with a `<main>` (or `role="main"`) region keep only that region, which matches the
+  existing HTML ground truth (the article, without site navigation); pages without one keep the body.
+- EPUB keeps every `linear` spine item in spine order, including a navigation document the spine
+  lists as linear content.
+
+```bash
+uv run --frozen --only-group bench-gt python tools/benchmark-harness/scripts/office_gt.py \
+  --fixtures 'tools/benchmark-harness/fixtures/**/*.json' --diff   # report, write nothing
+```
+
+Without `--diff` it rewrites the `.md`/`.txt` files of fixtures whose `ground_truth.source` names a framework
+from any fixture's `expected_frameworks` (plus `xberg`) and sets `source` to the reader; `--also-source NAME`
+widens that set, `--add-markdown` adds a `.md` for fixtures that only declare a `.txt`, and
+`--test-documents DIR` resolves corpus paths into another checkout.
+
 ## Frameworks
 
 ### Xberg CLI Pipelines
@@ -469,6 +511,17 @@ Markdown-only single-file tools; Tika and Unstructured are plaintext-only single
 MinerU's canonical output is Markdown, so only its
 single-file entries are included as optional cells in the native, OCR, and image cohorts.
 
+A fixture a framework cannot process is unsupported, not a zero. Each adapter routes a fixture only
+when its declared format table (`get_supported_formats` in `src/adapters/external.rs`) lists the
+extension and its OCR-language policy accepts `metadata.ocr_language`; anything else is filtered
+before execution, absent from the framework's eligible count in `provenance.json`, listed under the
+aggregate's `format_support.unsupported`, and left out of the shared-corpus quality ranking. A
+routed fixture that fails or returns nothing is an accountable framework failure, and a format
+bucket with no successes ranks at 0. The declared table therefore lists only formats a framework
+turns into text: MarkItDown declares no image
+formats because its image converter returns EXIF metadata and LLM captions, never OCR text.
+`expected_frameworks` in a fixture descriptor is documentation; routing never reads it.
+
 Local profile runs also write `benchmark-profile.json`. Its `run_identity_sha256` binds the
 selected binary, profile configuration, and recursive Git worktree state at execution time,
 including executable modes, untracked files, and submodules. Untracked-file selection follows
@@ -562,13 +615,41 @@ benchmark-harness pipeline-benchmark \
 | ----------------- | -------------------------------------------------------------------------------------------- | ------------------- |
 | `--paths`         | Comma-separated pipeline names                                                               | all 6 default paths |
 | `--doc`           | Filter by document name substrings                                                           | none                |
-| `--group`         | Named benchmark group (`tables`, `structure`, `multicolumn`, `text-quality`, `ocr-fallback`) | none                |
+| `--group`         | Named benchmark group (see below)                                                            | none                |
 | `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`                                                            | `sf1`               |
 | `--bottom-n`      | Show only the N worst-performing documents                                                   | none                |
 | `--triage-blocks` | Print per-block-type F1 breakdown                                                            | `false`             |
 | `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`                                                  | `false`             |
 | `--json-output`   | Write JSON results to file                                                                   | none                |
 | `--profile-dir`   | Generate per-pipeline flamegraph SVGs                                                        | none                |
+
+Groups (`src/groups.rs`): `hotspot` and `pdf-regressions` are exact PDF lists, `smoke` and
+`promotion` are the fast PDF gates (both exclude `metadata.role=eval`), and `tables`, `structure`
+and `lists` select PDFs by `metadata.cohorts` tag. `holdout` selects `metadata.role=eval` fixtures
+of every format and resolves to fixture paths such as `docx/report.json`, since stems repeat across
+formats. The thematic groups stay PDF-only because only the generated PDF fixtures carry
+`metadata.cohorts` tags.
+
+#### Holdout fixtures
+
+A hand-written fixture (one without `metadata.size_tier`) is `metadata.role: "eval"` exactly when
+it is eligible and its holdout key hashes into the held-out fifth:
+
+- Eligible: a `ground_truth.text_file` whose `ground_truth.source` is set and is not `pandoc`
+  (pandoc output is not independent of the formats it converts), not `metadata.opt_in`, and its
+  stem is not named by a group's exact `docs` list (`hotspot`, `pdf-regressions`, the frozen
+  `promotion` set), which are tuned against.
+- Holdout key: `family:<metadata.family>` when the fixture has a family, so every rendering of one
+  content shares a role; otherwise the fixture path relative to `fixtures/` without `.json`, with
+  `/` separators (e.g. `docx/report`).
+- Held out: the first 8 bytes of SHA-256(`holdout-v1:` + key), read big-endian, are below
+  `u64::MAX / 5`.
+
+Every other hand-written fixture carries no role. `groups::tests::hand_written_fixtures_follow_the_hashed_holdout_rule`
+fails on any fixture that breaks the rule, so a new fixture with independent ground truth must take
+the role the rule gives it. The generated PDF fixtures (`metadata.size_tier` set) take their role from
+`scripts/build_corpus.py` instead. Role does not change cohort membership: a held-out fixture named
+by a cohort manifest still runs in that cohort; `smoke` and `promotion` exclude it.
 
 ### `validate-gt` -- Ground truth validation
 

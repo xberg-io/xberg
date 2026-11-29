@@ -1,28 +1,29 @@
 {
-	"document": "../../../test_documents/pdf/large.pdf",
-	"file_type": "pdf",
-	"file_size": 2636957,
-	"expected_frameworks": [
-		"xberg",
-		"docling",
-		"markitdown",
-		"mineru",
-		"pdfminer",
-		"pdfplumber",
-		"pdftotext",
-		"pymupdf4llm",
-		"pypdf",
-		"tika",
-		"unstructured"
-	],
-	"metadata": {
-		"description": "Large PDF with extensive tables - 2.5MB comprehensive document",
-		"category": "pdf-tables",
-		"size_class": "large"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/pdf/pdf_large_tables.txt",
-		"source": "pdf_text_layer",
-		"markdown_file": "../../../test_documents/ground_truth/pdf/pdf_large_tables.md"
-	}
+  "document": "../../../test_documents/pdf/large.pdf",
+  "file_type": "pdf",
+  "file_size": 2636957,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "role": "eval",
+    "description": "Large PDF with extensive tables - 2.5MB comprehensive document",
+    "category": "pdf-tables",
+    "size_class": "large"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/pdf/pdf_large_tables.txt",
+    "source": "pdf_text_layer",
+    "markdown_file": "../../../test_documents/ground_truth/pdf/pdf_large_tables.md"
+  }
 }

@@ -753,12 +753,12 @@ fn qa_image_mask_negative_dimension_field_no_panic() {
 // resolved colour already matches the GS field. ~keep
 // ===========================================================================
 
-/// Per-paint allocation pressure sanity. A 1000-paint pipeline render
-/// with a Device-family fill must complete inside a generous wall-clock
-/// budget. Coarse guard against an O(N) per-paint allocation spiral
-/// (e.g. a clone slipping into the short-circuit path).
+/// 1000 ImageMask paints in a Device-family fill cover their grid cells
+/// and stop after the thousandth. The "no clone in the short-circuit
+/// path" guard is counted in the unit test
+/// `rendering::pipeline_work_tests::image_mask_paints_resolve_once_per_paint_without_a_clone`.
 #[test]
-fn qa_image_mask_perf_thousand_paints_completes_within_budget() {
+fn qa_image_mask_thousand_paints_cover_their_grid() {
     let mask = solid_image_mask_bytes(2, 2);
     let mut content = String::from("0 0 1 rg\n");
     let mut painted = 0;
@@ -776,12 +776,17 @@ fn qa_image_mask_perf_thousand_paints_completes_within_budget() {
     }
     let bytes = build_pdf_image_mask(&content, "", 2, 2, &mask);
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
-    let t = Instant::now();
-    let _ = render_with_pipeline(&doc, true);
-    let dt = t.elapsed();
+    let on = render_with_pipeline(&doc, true);
+    // Cell (5, 5) spans x 15-17 and y 15-17: pixel (16, 83).
+    let (r, g, b, _) = pixel_at(&on, 16, 83);
     assert!(
-        dt.as_secs_f64() < 30.0,
-        "1000-ImageMask pipeline render must complete within 30s, took {:.3}s",
-        dt.as_secs_f64()
+        b > 200 && r < 50 && g < 50,
+        "a painted cell must be blue; got ({r}, {g}, {b})"
+    );
+    // Row 31 holds only paints 992-999 (columns 0-7); column 20 of it stays white.
+    let (r, g, b, _) = pixel_at(&on, 61, 6);
+    assert!(
+        r > 225 && g > 225 && b > 225,
+        "a cell past the 1000th paint must stay white; got ({r}, {g}, {b})"
     );
 }

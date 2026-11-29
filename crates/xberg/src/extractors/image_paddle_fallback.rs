@@ -347,6 +347,11 @@ async fn models_ready(config: &OcrConfig) -> bool {
 /// The OCR configuration whose PaddleOCR model state an extraction of `mime` under `config`
 /// depends on, or `None` when the fallback cannot run for it. Decided from the request alone
 /// (an unknown MIME type counts as a possible photo), before the image is read.
+///
+/// A container whose children are extracted with the request's config (the set the Tesseract
+/// selectors' `may_run_ocr` admits through `extracts_children`) can hand a child photo to the
+/// image extractor, so it is keyed too. A PDF, a non-camera image and an embedded image read by
+/// `process_images_with_ocr` never reach the fallback.
 pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Option<OcrConfig> {
     if !config.use_cache || config.effective_disable_ocr() {
         return None;
@@ -354,8 +359,11 @@ pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Op
     let mime = mime
         .map(|mime| mime.split(';').next().unwrap_or_default().trim())
         .unwrap_or_default();
+    let reaches_image_extractor = mime.is_empty()
+        || is_camera_type(mime)
+        || crate::core::extractor::cache_context::extracts_children(config, mime);
     let ocr = config.ocr_or_default().into_owned();
-    ((mime.is_empty() || is_camera_type(mime)) && eligible(config, &ocr, mime)).then_some(ocr)
+    (reaches_image_extractor && eligible(config, &ocr, mime)).then_some(ocr)
 }
 
 /// The identity of the PaddleOCR model files a fallback for `ocr` would read: the resolved cache

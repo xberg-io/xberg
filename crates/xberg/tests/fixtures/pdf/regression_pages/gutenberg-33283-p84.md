@@ -20,7 +20,7 @@ dy 168x<sup>3</sup> 28 = − √ = − √ . dx (2 1 + v)z<sup>3</sup> 3x<sup>5<
 
 - (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ
 
-dv 7x(5x − 6) dt $1 = p$ ;
+dv 7x(5x − 6) dt 1 = √ ;
 
 $$
 \frac{dx}{dt}=3t^{2}+\frac{1}{2};
@@ -34,19 +34,15 @@ dx 3 (x − 1)<sup>4</sup> dθ 10 θ<sup>3</sup>
 
 1
 
-dv 7x
-
-$$
-(5x{}^{2}+
-$$
-
-− 6)(3t )2 Hence = − p √ , dθ
+dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − √ √ , dθ
 
 3
 
-30 (x − 1)<sup>4</sup> θ<sup>3</sup> an expression in which x must be replaced by its value, and t by its value in terms of θ. √ √ 3a 1 $d\phi_{.}$
+30 (x − 1)<sup>4</sup> θ<sup>3</sup> an expression in which x must be replaced by its value, and t by its value in terms of θ. √
 
-- (3) If $\theta=\sqrt{x^{3}{}^{2}x};\omega=\frac{1-\theta^{2}}{1+\theta};$ and ϕ = 3 − √ , find ω 2 dx We get
+√ 3a<sup>2</sup> 1 $d\phi_{.}$
+
+- (3) If $\theta=\sqrt{x^{3}x};\omega=\frac{1-\theta^{2}}{1+\theta};$ and ϕ = 3 − √ , find ω 2 dx We get
 
 $$
 {}^{r}1-\theta
@@ -60,12 +56,16 @@ $$
 \theta=3a^{2}x^{-\frac{1}{2}};\omega=
 $$
 
-and ϕ = 3 −√ ω . $1+\theta^{;}$ 2
+and ϕ = 3 −√ ω . $1+\theta^{;}$ 2 dθ
 
-dθ 3a<sup>2</sup> dω 1 = − √ ; = − √ dx 2 x<sup>3</sup> dθ (1 + θ) 1 − θ<sup>2</sup> (see example 5, p. 68); and
+$$
+3a^{2}
+$$
+
+dω 1 = − √ ; = − √ dx 2 x<sup>3</sup> dθ (1 + θ) 1 − θ<sup>2</sup> (see example 5, p. 68); and
 
 $$
 \frac{d\phi}{d\omega}=\sqrt{2\omega^{2}1}.
 $$
 
-1 3a So that $\frac{d\theta}{dx}=\sqrt{2\times\omega^{2}}{}^{1}\times_{(1+\theta)}\sqrt{1-\theta^{2}}\times_{2}\sqrt{x^{3}2}.$ Replace now first ω, then θ by its value.
+1 3a<sup>2</sup> So that $\frac{d\theta}{dx}=\sqrt{2\times\omega^{2}}{}^{1}\times_{(1+\theta)}\sqrt{1-\theta^{2}}\times_{2}\sqrt{x^{3}}.$ Replace now first ω, then θ by its value.

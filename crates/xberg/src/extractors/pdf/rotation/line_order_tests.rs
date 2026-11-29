@@ -338,7 +338,9 @@ fn should_read_three_columns_one_after_another() {
     );
 }
 
-/// 5,000 spans in 500 lines with no band to find must not cost a re-sort per line.
+/// 5,000 spans in 500 lines with no band to find must not cost a re-sort per line. Each cut level
+/// sorts the spans it holds once, so the spans sorted stay within one pass per level; re-sorting
+/// the lines below each candidate band sorts ~1.25 million.
 #[test]
 fn should_order_a_large_table_without_a_band_quickly() {
     let (lines, cells) = (500, 10);
@@ -349,13 +351,14 @@ fn should_order_a_large_table_without_a_band_quickly() {
             wide("x", 50.0 * column as f32, 5000.0 - 20.0 * row as f32, 30.0)
         })
         .collect();
-    let started = std::time::Instant::now();
+    SPANS_SORTED_BY_START.set(0);
     let text = repair_rotated_page_text(&spans).expect("rotated page is repaired");
     assert_eq!(text.lines().count(), lines);
+    let sorted = SPANS_SORTED_BY_START.get();
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(1),
-        "{:?}",
-        started.elapsed()
+        (spans.len()..=(MAX_CUT_DEPTH + 1) * spans.len()).contains(&sorted),
+        "ordering {} spans sorted {sorted}",
+        spans.len()
     );
 }
 

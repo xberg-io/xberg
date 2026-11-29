@@ -211,7 +211,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox)
+        self.push_table_from_cells_with_roles(cells, cell_styles, None, page, bbox, None)
     }
 
     /// Push a table whose source also declares its column labels.
@@ -227,7 +227,7 @@ impl InternalDocumentBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
-        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox)
+        self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox, None)
     }
 
     fn push_table_from_cells_with_roles(
@@ -237,6 +237,7 @@ impl InternalDocumentBuilder {
         columns: Option<Vec<String>>,
         page: Option<u32>,
         bbox: Option<BoundingBox>,
+        markdown: Option<String>,
     ) -> u32 {
         // A cell keeps its equation in the cell, so the equation cannot also be
         // an element without emptying the cell or repeating it beside the table.
@@ -262,7 +263,7 @@ impl InternalDocumentBuilder {
             }
         }
 
-        let markdown = crate::rendering::common::render_table_markdown(cells);
+        let markdown = markdown.unwrap_or_else(|| crate::rendering::common::render_table_markdown(cells));
         let table = Table {
             cells: cells.to_vec(),
             markdown,
@@ -275,19 +276,22 @@ impl InternalDocumentBuilder {
         self.push_table(table, page, bbox)
     }
 
-    pub(crate) fn set_table_math_annotations(&mut self, element_index: u32, encoded: String) {
-        let Some(ElementKind::Table { table_index }) = self.doc.elements.get(element_index as usize).map(|e| e.kind)
-        else {
-            return;
-        };
-        if let Some(table) = self.doc.tables.get_mut(table_index as usize) {
-            table.markdown = crate::rendering::table_math::render_table_markdown(&table.cells, Some(&encoded));
-        }
-        self.merge_attribute(
-            element_index,
-            crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE,
-            encoded,
-        );
+    /// Push a table whose cells carry encoded equations and scripts. `markdown` is the table's
+    /// Markdown when the caller already rendered it; otherwise it is rendered here, once.
+    pub(crate) fn push_annotated_table(
+        &mut self,
+        cells: &[Vec<String>],
+        annotations: crate::rendering::table_math::EncodedCellAnnotations,
+        cell_styles: &[crate::types::TableCellStyle],
+        columns: Option<Vec<String>>,
+        page: Option<u32>,
+        markdown: Option<String>,
+    ) -> u32 {
+        let markdown = markdown.unwrap_or_else(|| annotations.render_markdown(cells));
+        let element_index =
+            self.push_table_from_cells_with_roles(cells, cell_styles, columns, page, None, Some(markdown));
+        annotations.attach(self, element_index);
+        element_index
     }
 
     /// Push an image element. The image data is stored separately in
@@ -370,12 +374,23 @@ impl InternalDocumentBuilder {
     /// collect definitions. On the body layer the plain-text renderer wrote the
     /// reference's `[^n]` marker but never the definition it points at.
     pub fn push_footnote_definition(&mut self, text: &str, key: &str, page: Option<u32>) -> u32 {
+        self.push_footnote_definition_with_annotations(text, Vec::new(), key, page)
+    }
+
+    /// [`Self::push_footnote_definition`] with formatting annotations on `text`.
+    pub(crate) fn push_footnote_definition_with_annotations(
+        &mut self,
+        text: &str,
+        annotations: Vec<TextAnnotation>,
+        key: &str,
+        page: Option<u32>,
+    ) -> u32 {
         let idx = self.push_simple(
             ElementKind::FootnoteDefinition,
             text,
             page,
             None,
-            Vec::new(),
+            annotations,
             None,
             Some(key),
         );
@@ -404,12 +419,23 @@ impl InternalDocumentBuilder {
     ///
     /// Mirrors [`Self::push_footnote_definition`]; see [`Self::push_comment_ref`].
     pub fn push_comment_definition(&mut self, text: &str, key: &str, page: Option<u32>) -> u32 {
+        self.push_comment_definition_with_annotations(text, Vec::new(), key, page)
+    }
+
+    /// [`Self::push_comment_definition`] with formatting annotations on `text`.
+    pub(crate) fn push_comment_definition_with_annotations(
+        &mut self,
+        text: &str,
+        annotations: Vec<TextAnnotation>,
+        key: &str,
+        page: Option<u32>,
+    ) -> u32 {
         self.push_simple(
             ElementKind::CommentDefinition,
             text,
             page,
             None,
-            Vec::new(),
+            annotations,
             None,
             Some(key),
         )

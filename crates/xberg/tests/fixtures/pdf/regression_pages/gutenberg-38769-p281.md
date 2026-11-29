@@ -1,12 +1,12 @@
 [VI : 122] DERIVATIVES AND INTEGRALS 265
 
-when $ξ − δ < x < ξ$ and when $ξ < x < ξ + δ$; and we define a minimum in a similar manner. Thus in the figure the points A correspond to maxima, the points B to minima of the function whose graph is there shown. It is A~1~ A~2~
+when $ξ − δ < x < ξ$ and when $ξ < x < ξ + δ$; and we define a minimum in a similar manner. Thus in the figure the points A correspond to maxima, the points B to minima of the function whose graph is there shown. It is A<sub>1</sub> A<sub>2</sub>
 
-# C A~3~ B~1~
+# C A<sub>3</sub> B<sub>1</sub>
 
-# B~3~
+# B<sub>3</sub>
 
-# B~2~
+# B<sub>2</sub>
 
 Fig. 39. to be observed that the fact that $A_{3}$ corresponds to a maximum and $B_{1}$ to a minimum is in no way inconsistent with the fact that the value of the function is greater at $B_{1}$ than at $A_{3}.$
 
@@ -18,11 +18,7 @@ value of ϕ(x) at x = ξ is that $\phi'(\xi)=0.$ This follows at once from Theor
 
 ′ ′
 
-But there will certainly be a maximum at $x = ξ$ if $ϕ (ξ) = 0, ϕ (x) > 0$
-
-′
-
-for all values of x less than but near to ξ, and $ϕ (x) < 0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
+But there will certainly be a maximum at x = ξ if ϕ (ξ) = 0, ϕ (x) \> 0 for all values of x less than but near to ξ, and $\phi'(x)<0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
 
 ?
 

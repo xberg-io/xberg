@@ -19,7 +19,13 @@ of fine print. The 64 MiB regression asserts that OCR succeeds and recovers
 the heading; it makes no assertion about the fine print at the reduced DPI.
 
 `raw-records.png` keeps the 30 source lines and recolors the background to
-RGB (236, 228, 210), below the automatic preprocessing brightness threshold.
-It has no PNG physical-density chunk and exercises the raw downscale path
-reported in #2618. The encoded SHA-256 is
-`42fffe5932bddc2d0df54e5daff437c749fe11a49ff3ea61cd2ce3afe3393c08`.
+RGB (196, 188, 170), below the 80% paper-luminance floor of the automatic
+preprocessing gate, so the engine leaves it unpreprocessed. The first version
+used RGB (236, 228, 210), which stopped exercising that path once the gate
+measured a tinted page's own paper level (#3358). The new image scales every
+channel of the original by the background ratio, so the text keeps its shape
+and its contrast ratio. It has no PNG physical-density chunk and exercises the
+raw downscale path reported in #2618. The decoded RGB SHA-256 is
+`54c8201cc2d8bc9a61dd30a160534fc4a32a3a0a7b62e7e55317a41582b981e3` and the
+encoded SHA-256 is
+`1a1cc7a47a84a6a5d24fbd708abc8f62d3c1cd5680f9c0a17247f20862921058`.

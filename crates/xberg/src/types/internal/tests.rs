@@ -445,9 +445,10 @@ fn should_hide_markdown_plain_projection_attributes_and_preserve_user_attributes
             "alpha Logo omega".to_string(),
         ),
         (MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE.to_string(), "true".to_string()),
+        (MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new()),
         ("class".to_string(), "retained".to_string()),
     ]));
-    assert_eq!(element.attributes.as_ref().expect("attributes were set").len(), 3);
+    assert_eq!(element.attributes.as_ref().expect("attributes were set").len(), 4);
     assert_eq!(
         element.public_attributes(),
         Some(std::collections::HashMap::from_iter([(

@@ -55,7 +55,7 @@ impl PageRenderer {
                 let transform = combine_transforms(base_transform, &gs_clone.ctm);
                 self.charge_path_work(pixmap, &path, transform, &gs_clone, op)?;
                 let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-                let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, false);
+                let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false);
                 let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false);
                 let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, false);
                 let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, false);
@@ -368,7 +368,7 @@ impl PageRenderer {
         // blend the backdrop (snapshot) with the
         // painted result. ~keep
         let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, true);
+        let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true);
         let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
         let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, true);
         let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, true);
@@ -415,7 +415,7 @@ impl PageRenderer {
             resources,
         } = env;
         let fill_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let fill_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, true);
+        let fill_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true);
         let fill_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
         let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, true)?;
         let fill_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
@@ -470,7 +470,7 @@ impl PageRenderer {
             resources,
         } = env;
         let stroke_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let stroke_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, false);
+        let stroke_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false);
         let stroke_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false);
         let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, false)?;
         let stroke_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, false);

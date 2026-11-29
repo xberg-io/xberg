@@ -10,22 +10,6 @@ But 32 is the number of oranges they together have.
 | and | x = 8 . |
 | Since x = 8, | 3x = 24 . |
 
-$$
-∴x+3x=32;
-$$
-
-$$
-4x=32,
-$$
-
-$$
-x=8.
-$$
-
-$$
-3x=24.
-$$
-
 Therefore James has 8 oranges, and John has 24 oranges. Note. Beginners in stating the preceding problem generally write: Let x = what James had.
 
 Now, we know what James had. He had oranges, and we are to discover simply the number of oranges he had.

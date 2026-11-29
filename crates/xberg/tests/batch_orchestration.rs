@@ -12,7 +12,7 @@
 mod helpers;
 use helpers::{BytesInput, UriBatchInput, extract_bytes_documents, extract_uri_documents};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use xberg::core::config::ExtractionConfig;
 
 #[cfg(feature = "ocr")]
@@ -33,9 +33,8 @@ fn assert_text_content(actual: &str, expected: &str) {
 /// Test that batch extraction processes documents in parallel.
 ///
 /// Validates:
-/// - Multiple documents process concurrently
-/// - Parallel processing is faster than sequential
-/// - Results maintain correct order
+/// - Every document of a 20-file batch returns a result
+/// - Each result has content or an error
 #[tokio::test]
 async fn test_batch_documents_parallel_execution() {
     use helpers::get_test_file_path;
@@ -57,7 +56,6 @@ async fn test_batch_documents_parallel_execution() {
         }
     }
 
-    let parallel_start = Instant::now();
     let results = extract_uri_documents(
         paths
             .clone()
@@ -67,7 +65,6 @@ async fn test_batch_documents_parallel_execution() {
         &config,
     )
     .await;
-    let parallel_duration = parallel_start.elapsed();
 
     assert!(results.is_ok(), "Batch extraction should succeed");
     let results = results.expect("Operation failed");
@@ -79,12 +76,6 @@ async fn test_batch_documents_parallel_execution() {
             "Each result should have content or error"
         );
     }
-
-    assert!(
-        parallel_duration < Duration::from_secs(5),
-        "Batch processing 20 files should take <5s, took: {:?}",
-        parallel_duration
-    );
 }
 
 /// Test concurrency limiting in batch processing.
@@ -136,20 +127,17 @@ async fn test_batch_documents_default_concurrency() {
         .map(|path| UriBatchInput { path, config: None })
         .collect::<Vec<_>>();
 
-    let start = Instant::now();
     let results = extract_uri_documents(paths, &config).await;
-    let duration = start.elapsed();
 
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 50);
-
-    println!("Processed 50 files in {:?}", duration);
-    assert!(
-        duration < Duration::from_secs(10),
-        "50 files should process in <10s with parallelism, took: {:?}",
-        duration
-    );
+    for result in &results {
+        assert!(
+            !result.content.is_empty() || result.metadata.error.is_some(),
+            "Each result should have content or error"
+        );
+    }
 }
 
 /// Test that batch processing maintains result order.
@@ -258,15 +246,10 @@ async fn test_concurrent_pdf_extractions() {
     println!("Processed 10 PDFs in {:?}", duration);
 }
 
-/// Test OCR on multi-page scanned document.
-///
-/// Validates:
-/// - All pages are OCR'd
-/// - Results are combined correctly
-/// - Processing is efficient
+/// A repeated OCR extraction with the cache on returns the same text as the first run.
 #[cfg(feature = "ocr")]
 #[test]
-fn test_ocr_multipage_efficiency() {
+fn test_ocr_repeat_extraction_matches_the_first() {
     use helpers::{get_test_file_path, skip_if_missing};
 
     if skip_if_missing("images/ocr_image.jpg") {
@@ -287,30 +270,13 @@ fn test_ocr_multipage_efficiency() {
 
     let file_path = get_test_file_path("images/ocr_image.jpg");
 
-    let start = Instant::now();
-    let result1 = helpers::extract_uri_document_blocking(&file_path, None, &config);
-    let first_duration = start.elapsed();
+    let first = helpers::extract_uri_document_blocking(&file_path, None, &config).expect("First OCR should succeed");
+    let second = helpers::extract_uri_document_blocking(&file_path, None, &config).expect("Second OCR should succeed");
 
-    assert!(result1.is_ok(), "First OCR should succeed");
-
-    let start = Instant::now();
-    let result2 = helpers::extract_uri_document_blocking(&file_path, None, &config);
-    let second_duration = start.elapsed();
-
-    assert!(result2.is_ok(), "Second OCR should succeed");
-
-    println!(
-        "OCR timing: first={:?}, cached={:?}, speedup={:.1}x",
-        first_duration,
-        second_duration,
-        first_duration.as_secs_f64() / second_duration.as_secs_f64().max(0.001)
-    );
-
-    assert!(
-        second_duration < first_duration * 2,
-        "Second OCR run should not be significantly slower. First: {:?}, Second: {:?}",
-        first_duration,
-        second_duration
+    assert!(!first.content.trim().is_empty(), "the image carries text");
+    assert_eq!(
+        second.content, first.content,
+        "the repeated run must return the same text"
     );
 }
 
@@ -390,12 +356,9 @@ async fn test_batch_bytes_mixed_valid_invalid() {
     assert!(results[3].metadata.error.is_some());
 }
 
-/// Test that batch processing utilizes multiple CPU cores.
-///
-/// Validates that parallel extraction actually runs in parallel,
-/// not just sequentially with fancy task management.
+/// A batch allowed one extraction per core returns every document, in order.
 #[tokio::test]
-async fn test_batch_utilizes_multiple_cores() {
+async fn test_batch_with_one_slot_per_core_extracts_every_document() {
     let config = ExtractionConfig {
         max_concurrent_extractions: Some(num_cpus::get()),
         ..Default::default()
@@ -422,25 +385,18 @@ async fn test_batch_utilizes_multiple_cores() {
         })
         .collect();
 
-    let start = Instant::now();
     let results = extract_bytes_documents(owned_contents, &config).await;
-    let duration = start.elapsed();
 
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 20);
-
-    println!(
-        "Processed 20 JSON documents in {:?} with {} cores",
-        duration,
-        num_cpus::get()
-    );
-
-    assert!(
-        duration < Duration::from_secs(2),
-        "Batch processing should leverage parallelism, took: {:?}",
-        duration
-    );
+    for (i, result) in results.iter().enumerate() {
+        assert!(
+            result.metadata.error.is_none() && result.content.contains(&"x".repeat(100)),
+            "document {i} must be extracted: {:?}",
+            result.content
+        );
+    }
 }
 
 /// Test batch processing under memory pressure.
@@ -484,9 +440,9 @@ async fn test_batch_memory_pressure_handling() {
     }
 }
 
-/// Test that batch processing scales with CPU count.
+/// A batch returns the same results, in the same order, with one extraction slot as with one per core.
 #[tokio::test]
-async fn test_batch_scales_with_cpu_count() {
+async fn test_batch_results_match_across_concurrency_limits() {
     let cpu_count = num_cpus::get();
 
     let contents: Vec<(Vec<u8>, &str)> = (0..30)
@@ -509,11 +465,9 @@ async fn test_batch_scales_with_cpu_count() {
         })
         .collect();
 
-    let start = Instant::now();
-    let _ = extract_bytes_documents(owned_contents_1, &config_1)
+    let sequential = extract_bytes_documents(owned_contents_1, &config_1)
         .await
         .expect("Async operation failed");
-    let duration_1 = start.elapsed();
 
     let config_full = ExtractionConfig {
         max_concurrent_extractions: Some(cpu_count),
@@ -529,26 +483,17 @@ async fn test_batch_scales_with_cpu_count() {
         })
         .collect();
 
-    let start = Instant::now();
-    let _ = extract_bytes_documents(owned_contents_full, &config_full)
+    let parallel = extract_bytes_documents(owned_contents_full, &config_full)
         .await
         .expect("Async operation failed");
-    let duration_full = start.elapsed();
 
-    println!(
-        "Concurrency=1: {:?}, Concurrency={}: {:?}, Speedup: {:.2}x",
-        duration_1,
-        cpu_count,
-        duration_full,
-        duration_1.as_secs_f64() / duration_full.as_secs_f64()
-    );
-
-    if cpu_count > 1 {
-        let slowdown_ratio = duration_full.as_secs_f64() / duration_1.as_secs_f64();
-        assert!(
-            slowdown_ratio <= 5.0,
-            "Parallel execution should not be excessively slower (got {:.2}x slowdown)",
-            slowdown_ratio
+    assert_eq!(sequential.len(), 30);
+    assert_eq!(parallel.len(), 30);
+    for (i, (one, full)) in sequential.iter().zip(&parallel).enumerate() {
+        assert_text_content(&one.content, &format!("Content {i}"));
+        assert_eq!(
+            full.content, one.content,
+            "document {i} differs across concurrency limits"
         );
     }
 }

@@ -17,7 +17,8 @@ use comrak::nodes::{
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, is_record_group, list_item_source_label_from_attributes,
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE,
+    is_record_group, list_item_source_label_from_attributes,
 };
 
 use super::common::{
@@ -639,9 +640,12 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                 "paragraph consolidation candidate"
             );
         }
+        // A merged paragraph carries no attributes, so a paragraph whose line breaks must be kept is
+        // never merged. ~keep
         if elem.kind == ElementKind::Paragraph
             && elem.layer == ContentLayer::Body
             && !elem.text.is_empty()
+            && !has_hard_line_breaks(elem.attributes.as_ref())
             && let Some(kind) = uniform_annotation_kind(elem)
         {
             let mut merged_text = elem.text.clone();
@@ -651,7 +655,11 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     break;
                 }
                 let next = &elements[j];
-                if next.kind != ElementKind::Paragraph || next.layer != ContentLayer::Body || next.text.is_empty() {
+                if next.kind != ElementKind::Paragraph
+                    || next.layer != ContentLayer::Body
+                    || next.text.is_empty()
+                    || has_hard_line_breaks(next.attributes.as_ref())
+                {
                     break;
                 }
                 if let Some(next_kind) = uniform_annotation_kind(next)
@@ -826,6 +834,51 @@ fn build_inlines<'a>(
         if !tail.is_empty() {
             parent.append(mk_text(arena, tail));
         }
+    }
+}
+
+/// Whether an element's `\n` are hard line breaks the source asked for ([`HARD_LINE_BREAKS_ATTRIBUTE`]).
+fn has_hard_line_breaks(attributes: Option<&ahash::AHashMap<String, String>>) -> bool {
+    attributes.is_some_and(|attributes| attributes.contains_key(HARD_LINE_BREAKS_ATTRIBUTE))
+}
+
+/// Build the inlines of `text` with each `\n` a `line_break` node: every line is built on its own with
+/// the annotations clipped to it, since a text node folds a newline into a space. Blank lines add no
+/// break. ~keep
+fn build_inlines_with_breaks<'a>(
+    arena: &'a comrak::Arena<'a>,
+    parent: &'a AstNode<'a>,
+    text: &str,
+    annotations: &[TextAnnotation],
+    line_break: impl Fn() -> NodeValue,
+) {
+    let mut first = true;
+    let mut offset = 0;
+    for line in text.split('\n') {
+        let line_start = offset;
+        offset += line.len() + 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let start = (line_start + line.len() - line.trim_start().len()) as u32;
+        let end = start + trimmed.len() as u32;
+        let clipped: Vec<TextAnnotation> = annotations
+            .iter()
+            .filter_map(|annotation| {
+                let (from, to) = (annotation.start.max(start), annotation.end.min(end));
+                (from < to).then(|| TextAnnotation {
+                    start: from - start,
+                    end: to - start,
+                    kind: annotation.kind.clone(),
+                })
+            })
+            .collect();
+        if !first {
+            parent.append(mk(arena, line_break()));
+        }
+        first = false;
+        build_inlines(arena, parent, trimmed, &clipped);
     }
 }
 
@@ -1008,6 +1061,7 @@ fn build_table<'a>(
         return None;
     }
     let synthetic_header_rows = usize::from(!has_header && mode == TableRenderMode::Markdown);
+    let line_breaks = has_hard_line_breaks(attributes);
     let mut annotations = super::table_math::read_annotations(attributes, cells);
     for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
         annotations.entry(cell).or_default().extend(scripts);
@@ -1042,7 +1096,15 @@ fn build_table<'a>(
             let content = row.get(col).map(|s| s.as_str()).unwrap_or("");
             if !content.is_empty() {
                 let cell_annotations = annotations.get(&(row_idx, col)).map(Vec::as_slice).unwrap_or(&[]);
-                build_inlines(arena, cell_node, content, cell_annotations);
+                if line_breaks {
+                    // A GFM cell cannot hold a newline and comrak allows no line break node in a cell, so
+                    // both Markdown and HTML write a cell's line break as `<br>`. ~keep
+                    build_inlines_with_breaks(arena, cell_node, content, cell_annotations, || {
+                        NodeValue::HtmlInline("<br>".into())
+                    });
+                } else {
+                    build_inlines(arena, cell_node, content, cell_annotations);
+                }
             }
             row_node.append(cell_node);
         }
@@ -1072,6 +1134,7 @@ fn build_retained_grid_html<'a>(
         occupied: &occupied,
         annotations: &annotations,
         options: &options,
+        line_breaks: has_hard_line_breaks(attributes),
     };
     let mut html = String::from("<table>\n");
     if header_rows > 0 {
@@ -1129,6 +1192,7 @@ struct GridHtmlRows<'a, 'o> {
     occupied: &'a [Vec<bool>],
     annotations: &'a ahash::AHashMap<(usize, usize), Vec<TextAnnotation>>,
     options: &'a comrak::Options<'o>,
+    line_breaks: bool,
 }
 
 impl GridHtmlRows<'_, '_> {
@@ -1142,7 +1206,7 @@ impl GridHtmlRows<'_, '_> {
                         .get(&(row as usize, col))
                         .map(Vec::as_slice)
                         .unwrap_or(&[]);
-                    append_grid_html_cell(arena, cell, inline, self.options, html);
+                    append_grid_html_cell(arena, cell, inline, self.options, self.line_breaks, html);
                 } else if !covered {
                     html.push_str("<td></td>");
                 }
@@ -1157,6 +1221,7 @@ fn append_grid_html_cell<'a>(
     cell: &crate::types::GridCell,
     annotations: &[TextAnnotation],
     options: &comrak::Options<'_>,
+    line_breaks: bool,
     html: &mut String,
 ) {
     use std::fmt::Write as _;
@@ -1171,7 +1236,13 @@ fn append_grid_html_cell<'a>(
     }
     html.push('>');
     let inline_parent = mk(arena, NodeValue::Paragraph);
-    build_inlines(arena, inline_parent, &cell.content, annotations);
+    if line_breaks {
+        build_inlines_with_breaks(arena, inline_parent, &cell.content, annotations, || {
+            NodeValue::LineBreak
+        });
+    } else {
+        build_inlines(arena, inline_parent, &cell.content, annotations);
+    }
     // The formatter escapes source text and URLs while retaining the existing math/script annotations. ~keep
     for child in inline_parent.children() {
         comrak::format_html(child, options, html).expect("String HTML formatting is infallible");
@@ -1447,8 +1518,36 @@ fn build_comrak_ast_with_table_mode<'a>(
                     }
                     continue;
                 }
+                // A table's rows must stay on their own lines and a blank line ends a paragraph. Trim after the
+                // clean-up: a dropped control character can uncover whitespace that would indent a row out of its
+                // table. Each line is still escaped as text. ~keep
+                if table_mode == TableRenderMode::Markdown
+                    && elem_annotations.is_empty()
+                    && elem_attributes.is_some_and(|attrs| attrs.contains_key(MARKDOWN_LINE_BREAKS_ATTRIBUTE))
+                {
+                    let mut para = None;
+                    for line in unix_lines(elem_text).lines() {
+                        let text = normalize_text(line).trim().to_owned();
+                        if text.is_empty() {
+                            para = None;
+                            continue;
+                        }
+                        let open = *para.get_or_insert_with(|| mk(arena, NodeValue::Paragraph));
+                        if open.first_child().is_some() {
+                            open.append(mk(arena, NodeValue::SoftBreak));
+                        } else {
+                            parent.append(open);
+                        }
+                        open.append(mk(arena, NodeValue::Text(Cow::Owned(text))));
+                    }
+                    continue;
+                }
                 let para = mk(arena, NodeValue::Paragraph);
-                build_inlines(arena, para, elem_text, elem_annotations);
+                if has_hard_line_breaks(elem_attributes) {
+                    build_inlines_with_breaks(arena, para, elem_text, elem_annotations, || NodeValue::LineBreak);
+                } else {
+                    build_inlines(arena, para, elem_text, elem_annotations);
+                }
                 parent.append(para);
             }
 
@@ -1482,7 +1581,13 @@ fn build_comrak_ast_with_table_mode<'a>(
                     item_para.append(mk_text(arena, &format!("{label} ")));
                 }
                 let (item_text, item_annotations) = strip_redundant_list_marker(elem_text, elem_annotations);
-                build_inlines(arena, item_para, item_text, item_annotations.as_ref());
+                if has_hard_line_breaks(elem_attributes) {
+                    build_inlines_with_breaks(arena, item_para, item_text, item_annotations.as_ref(), || {
+                        NodeValue::LineBreak
+                    });
+                } else {
+                    build_inlines(arena, item_para, item_text, item_annotations.as_ref());
+                }
                 if let (Some(item), Some(list_parent)) = (item, list_parent) {
                     item.append(item_para);
                     list_parent.append(item);
@@ -2117,6 +2222,62 @@ mod tests {
             crate::rendering::render_html(&doc),
             "<p>Fees &lt;net&gt; 12</p>\n<p>A &amp; B 7</p>\n"
         );
+    }
+
+    fn line_breaks_paragraph(text: &str, depth: u16, marked: bool) -> InternalElement {
+        let mut para = InternalElement::text(ElementKind::Paragraph, text, depth);
+        if marked {
+            para.attributes
+                .get_or_insert_with(Default::default)
+                .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.into(), String::new());
+        }
+        para
+    }
+
+    #[test]
+    fn line_breaks_paragraph_keeps_its_lines_in_markdown_and_leaves_html_unchanged() {
+        let document = |marked: bool| {
+            let text = "\n first row\n\n\n  second row  \r   third\r\nfourth\n\u{1}\nfifth\n\
+                \u{1}\t\t\t\tsixth\n\u{1} \u{1}\nseventh\n \n";
+            let mut doc = InternalDocument::new("pdf");
+            doc.escape_markdown = true;
+            doc.push_element(line_breaks_paragraph(text, 0, marked));
+            doc
+        };
+        assert_eq!(
+            crate::rendering::render_markdown(&document(true)),
+            "first row\n\nsecond row\nthird\nfourth\n\nfifth\nsixth\n\nseventh\n"
+        );
+        assert_eq!(
+            crate::rendering::render_html(&document(true)),
+            crate::rendering::render_html(&document(false))
+        );
+        let mut bold = line_breaks_paragraph("Fees\nnet", 0, true);
+        bold.annotations = vec![TextAnnotation {
+            start: 0,
+            end: 4,
+            kind: AnnotationKind::Bold,
+        }];
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(bold);
+        assert_eq!(crate::rendering::render_markdown(&doc), "**Fees** net\n");
+    }
+
+    #[test]
+    fn line_breaks_paragraph_of_control_characters_adds_nothing_to_a_list_item() {
+        let document = |marked: bool| {
+            let mut b = InternalDocumentBuilder::new("pdf");
+            b.push_list(false);
+            b.push_list_item("one", false, vec![], None, None);
+            b.push_element(line_breaks_paragraph("\u{1}\n\u{2}", 1, marked));
+            b.push_list_item("two", false, vec![], None, None);
+            b.end_list();
+            let mut doc = b.build();
+            doc.escape_markdown = true;
+            doc
+        };
+        assert_eq!(crate::rendering::render_markdown(&document(false)), "- one\n- two\n");
+        assert_eq!(crate::rendering::render_markdown(&document(true)), "- one\n- two\n");
     }
 
     #[test]

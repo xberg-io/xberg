@@ -36,7 +36,10 @@ async fn subprocess_timeout_kills_and_reaps_process_group() {
     assert!(execution.resource_stats.baseline_memory_bytes > 0);
     assert!(execution.resource_stats.peak_memory_bytes > 0);
     assert!(execution.resource_stats.sample_count > 0);
-    assert!(start.elapsed() < Duration::from_secs(2));
+    // The child's `sleep 30` runs until killed and `wait` holds `sh` until it exits, so a group
+    // that was not killed cannot return before 30 s; the bound sits below that, not at a guess of
+    // how fast a loaded machine kills.
+    assert!(start.elapsed() < Duration::from_secs(25));
 }
 
 #[cfg(unix)]

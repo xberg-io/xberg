@@ -42,6 +42,24 @@ dev = [
 # below it, and if this failure returns, compare jobkit's handled `PdfBackend` variants
 # against the default docling resolves to before assuming the adapter is at fault. ~keep
 bench-docling = ["docling-jobkit==3.10.0", "easyocr>=1.7.2", "transformers>=5.10.0"]
+# Readers for tools/benchmark-harness/scripts/office_gt.py, which generates ground truth with
+# readers that are not benchmarked frameworks. python-docx, python-pptx and openpyxl pin the versions
+# the lock already resolves for the other benchmark groups, so the group adds no competing resolution.
+# The text-format readers (office_gt_text*.py) add docutils (BSD-2-Clause/public domain),
+# markdown-it-py and mdit-py-plugins (MIT), olefile (BSD-2-Clause), pylatexenc (MIT) and xlrd
+# (BSD-3-Clause); markdown-it-py, olefile, pylatexenc and xlrd pin the versions the lock already resolves. ~keep
+bench-gt = [
+  "docutils==0.23",
+  "markdown-it-py==4.3.0",
+  "mdit-py-plugins==0.7.0",
+  "odfpy==1.4.1",
+  "olefile==0.47",
+  "openpyxl==3.1.5",
+  "pylatexenc==2.11",
+  "python-docx==1.2.0",
+  "python-pptx==1.0.2",
+  "xlrd==2.0.2",
+]
 bench-markitdown = ["markitdown[all]==0.1.9"]
 # Labels ground-truth languages independently of xberg (build_language_sidecar.py). Lingua
 # 2.2.0 publishes cp312-cp314 wheels and no sdist, so the group is empty below 3.12. ~keep

@@ -56,6 +56,100 @@ fn excerpt(wanted: &[u32]) -> Vec<u8> {
     bytes
 }
 
+/// The words of [`undecodable_glyph_page`]'s prose.
+const PROSE_WORDS: usize = 29;
+
+/// Five glyphs of a Type0 font whose `/ToUnicode` maps them to no character, set in invisible
+/// render mode at the foot of the page.
+const UNDECODABLE_GLYPHS: &str = "BT /LossProbe 10 Tf 3 Tr 40 20 Td <00440044004400440044> Tj ET\n";
+
+/// A ruled two-column table of four rows below the prose.
+fn native_table_contents() -> String {
+    const ROWS: [[&str; 2]; 4] = [
+        ["Office", "Revenue"],
+        ["North", "1,200"],
+        ["South", "1,350"],
+        ["East", "1,420"],
+    ];
+    let (left, top, width, height) = (72.0, 600.0, 160.0, 28.0);
+    let mut contents = String::from("0.5 w\n");
+    for row in 0..=ROWS.len() {
+        let y = top - row as f64 * height;
+        contents.push_str(&format!("{left} {y} m {} {y} l S\n", left + 2.0 * width));
+    }
+    for column in 0..=2 {
+        let x = left + f64::from(column) * width;
+        contents.push_str(&format!("{x} {top} m {x} {} l S\n", top - ROWS.len() as f64 * height));
+    }
+    for (row, cells) in ROWS.iter().enumerate() {
+        for (column, text) in cells.iter().enumerate() {
+            let (x, y) = (left + column as f64 * width + 10.0, top - row as f64 * height - 19.0);
+            contents.push_str(&format!("BT /F1 12 Tf {x} {y} Td ({text}) Tj ET\n"));
+        }
+    }
+    contents
+}
+
+/// A one-page English report whose text layer also holds five glyphs without a Unicode value.
+///
+/// Since 0bfe9981c2 reads SDM p815's tables row by row, that page passes the native-text gate and
+/// no longer reaches the whole-document route (#3532). Five undecodable glyphs fail the gate on
+/// this page for a stated reason, the text layer has characters it cannot decode, so automatic
+/// OCR reads the whole document; the glyphs paint no ink, so OCR reads back exactly the visible
+/// prose and table. ~keep
+fn undecodable_glyph_page(with_table: bool) -> Vec<u8> {
+    use lopdf::{Stream, dictionary};
+    let mut pdf = lopdf::Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let helvetica = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+    });
+    let cmap = b"begincmap /CMapName /LossProbe def /CMapType 2 def \
+        1 begincodespacerange <0000> <FFFF> endcodespacerange \
+        1 beginbfchar <0044> <0000> endbfchar endcmap";
+    let unicode = pdf.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+    let name = "ABCDEF+LossProbe";
+    let descriptor = pdf.add_object(dictionary! {
+        "Type" => "FontDescriptor", "FontName" => name, "Flags" => 4,
+        "FontBBox" => vec![0.into(), (-200).into(), 1000.into(), 800.into()],
+        "ItalicAngle" => 0, "Ascent" => 800, "Descent" => -200, "CapHeight" => 700, "StemV" => 80,
+    });
+    let descendant = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => name,
+        "CIDSystemInfo" => dictionary! {"Registry" => Object::string_literal("Adobe"),
+            "Ordering" => Object::string_literal("Identity"), "Supplement" => 0},
+        "FontDescriptor" => descriptor, "DW" => 600, "CIDToGIDMap" => "Identity",
+    });
+    let lossy = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type0", "BaseFont" => name,
+        "Encoding" => "Identity-H", "DescendantFonts" => vec![descendant.into()], "ToUnicode" => unicode,
+    });
+    let mut contents = String::from(
+        "BT /F1 12 Tf 72 700 Td 16 TL (The quarterly report summarises revenue, staffing and capital) Tj \
+         T* (spending for the regional offices over the past four quarters.) Tj \
+         T* (Every office met its budget and two exceeded their revenue targets.) Tj ET\n",
+    );
+    if with_table {
+        contents.push_str(&native_table_contents());
+    }
+    contents.push_str(UNDECODABLE_GLYPHS);
+    let stream = pdf.add_object(Stream::new(dictionary! {}, contents.into_bytes()));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Contents" => stream,
+        "Resources" => dictionary! {"Font" => dictionary! {"F1" => helvetica, "LossProbe" => lossy}},
+    });
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! {"Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1}),
+    );
+    let root = pdf.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+    pdf.trailer.set("Root", root);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("save the undecodable-glyph page");
+    bytes
+}
+
 fn pinned_config(tessdata: &std::path::Path) -> ExtractionConfig {
     let model = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
     assert_eq!(hex::encode(Sha256::digest(model)), MODEL_SHA256);

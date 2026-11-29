@@ -64,6 +64,10 @@ pub(crate) fn build_session<P: AsRef<Path>>(model_path: P, runtime: &RuntimeConf
         .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
         .with_inter_threads(1)
         .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
+        // Idle intra-op workers otherwise busy-wait between operators and take CPU from the
+        // host's own threads; results are unchanged. ~keep
+        .with_intra_op_spinning(false)
+        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
         .commit_from_file(model_path)?;
     Ok(session)
 }
