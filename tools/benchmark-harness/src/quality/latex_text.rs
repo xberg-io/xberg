@@ -303,7 +303,7 @@ fn likely_bad_latex(line: &str) -> bool {
         || LEFT_RE.find_iter(stripped).count() != RIGHT_RE.find_iter(stripped).count()
         || stripped.matches("\\(").count() != stripped.matches("\\)").count()
         || stripped.matches("\\[").count() != stripped.matches("\\]").count()
-        || unescaped_dollars(stripped) % 2 != 0
+        || !unescaped_dollars(stripped).is_multiple_of(2)
 }
 
 /// What pylatexenc's `LatexNodes2Text` leaves of `latex` once only word characters are kept.
@@ -465,12 +465,9 @@ fn strip_command_with_optional_star(text: &str, command: &str) -> String {
     let mut chars: Vec<char> = text.chars().collect();
     let command: Vec<char> = command.chars().collect();
     let mut search_from = 0;
-    loop {
-        let Some(start) =
-            (search_from..chars.len().saturating_sub(command.len() - 1)).find(|&at| chars[at..].starts_with(&command))
-        else {
-            break;
-        };
+    while let Some(start) =
+        (search_from..chars.len().saturating_sub(command.len() - 1)).find(|&at| chars[at..].starts_with(&command))
+    {
         let mut index = start + command.len();
         if index < chars.len() && chars[index].is_alphabetic() {
             search_from = index;
