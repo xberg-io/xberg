@@ -334,8 +334,10 @@ def _to_datetime(value: Any, epoch: dt.datetime) -> tuple[dt.datetime, float]:
         raise ValueError(f"serial {serial} is outside Excel's date range")
     if epoch == _EPOCH_1900 and serial < 61:
         # Excel's 1900 system counts a 29 February 1900 that does not exist, so serials 1-60 sit one day
-        # later than plain day arithmetic; serial 60 itself has no real date and renders as 28 February. ~keep
-        return _EPOCH_1900 + dt.timedelta(days=max(serial, 1) + (1 if serial < 60 else 0)), serial
+        # later than plain day arithmetic; serial 60 itself has no real date and renders as 28 February.
+        # The adjustment applies to the day number only: a time-only serial such as 0.75 is 18:00. ~keep
+        day = math.floor(serial)
+        return _EPOCH_1900 + dt.timedelta(days=max(day, 1) + (1 if day < 60 else 0) + serial - day), serial
     return epoch + dt.timedelta(days=serial), serial
 
 
