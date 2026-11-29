@@ -441,13 +441,17 @@ fn should_own_a_box_on_half_of_its_height_and_width() {
 }
 
 /// The row index bounds the matching work: with N layer lines and N OCR lines on N rows, each
-/// layer line meets its band only, and the merge of 2000 lines takes a small part of a second
-/// (67 s at the PR head). The band of a line on row 500 holds its row and its neighbours. ~keep
+/// layer line meets its band only (the merge of 2000 lines took 67 s at the PR head, when each
+/// met every OCR line). The band of a line on row 500 holds its row and its neighbours, so the
+/// OCR lines every band of the merge holds stay a small multiple of N; meeting every OCR line
+/// costs N per band, N² in all. ~keep
 #[test]
 fn should_bound_the_matching_work_to_the_band_of_each_layer_line() {
-    use super::super::document::{OcrRowIndex, layer_lines_to_put_first};
+    use super::super::document::{OCR_BAND_LINES, OcrRowIndex, layer_lines_to_put_first};
+    /// OCR lines a band holds (its row and two neighbours) times the bands one layer line may query.
+    const LINES_PER_LAYER_LINE: usize = 3 * 4;
     let thresholds = OcrQualityThresholds::default();
-    let mut ms_by_n = Vec::new();
+    let mut runs = 0;
     for n in [250usize, 2000] {
         for accepted in ["accepted", "accepled"] {
             let layer: Vec<String> = (1..=n)
@@ -466,7 +470,7 @@ fn should_bound_the_matching_work_to_the_band_of_each_layer_line() {
                 band.len() <= 3 && band.contains(&(n / 2)),
                 "the band holds the row and its neighbours: {band:?}"
             );
-            let start = std::time::Instant::now();
+            OCR_BAND_LINES.set(0);
             let first = layer_lines_to_put_first(
                 &layer.join("\n"),
                 &ocr_text,
@@ -476,16 +480,15 @@ fn should_bound_the_matching_work_to_the_band_of_each_layer_line() {
                 crate::extractors::pdf::ocr::document::PlainOcrRows::every(),
             )
             .expect("every layer line is missing");
-            let ms = start.elapsed().as_millis();
-            println!("SCALING n={n} missing={} ms={ms}", first.lines.lines().count());
+            let band_lines = OCR_BAND_LINES.get();
+            assert!(
+                (n..=n * LINES_PER_LAYER_LINE).contains(&band_lines),
+                "n={n} {accepted}: the bands held {band_lines} OCR lines"
+            );
             assert_eq!(first.lines.lines().count(), n, "every native row remains recoverable");
             assert!(super::super::document::text_with_layer_first(&ocr_text, &first).ends_with(&ocr_text));
-            ms_by_n.push(ms);
+            runs += 1;
         }
     }
-    assert_eq!(ms_by_n.len(), 4);
-    assert!(
-        ms_by_n.iter().all(|ms| *ms < 2000),
-        "bounded row fixtures: {ms_by_n:?} ms"
-    );
+    assert_eq!(runs, 4);
 }
