@@ -54,6 +54,9 @@ enum ModelObservation {
     /// The canonical directory and the `+`-joined languages of the primary model files.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     PrimaryPacks(PathBuf, String),
+    /// The canonical directory a wildcard (`all`/`*`) was listed in; its revision is the list.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    WildcardLanguages(PathBuf),
 }
 
 #[derive(Default)]
@@ -395,6 +398,19 @@ pub(crate) fn observe_primary_packs(directory: &Path, languages: &[&str], identi
         context.observe_model(
             ModelObservation::PrimaryPacks(directory.to_path_buf(), languages.join("+")),
             identity,
+        );
+    }
+}
+
+/// Record the `+`-joined list a wildcard was expanded to in `directory`, as the key listed it and
+/// as the engine read it: text read with a pack added or removed in between would otherwise be
+/// published under a key that never saw it, since each side observes its packs under its own list.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn observe_wildcard_languages(directory: &Path, languages: &str) {
+    if let Some(context) = current() {
+        context.observe_model(
+            ModelObservation::WildcardLanguages(directory.to_path_buf()),
+            blake3::hash(languages.as_bytes()),
         );
     }
 }

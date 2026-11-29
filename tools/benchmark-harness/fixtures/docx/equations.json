@@ -10,7 +10,7 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/docx/equations.md",
-		"source": "pandoc",
+		"source": "python-docx",
 		"text_file": "../../../../test_documents/ground_truth/docx/equations.txt"
 	}
 }

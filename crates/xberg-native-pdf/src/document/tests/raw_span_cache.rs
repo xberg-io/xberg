@@ -20,7 +20,7 @@ const ACTUAL_TEXT: &str =
 const LAYERED: &str = "BT /F1 12 Tf 72 700 Td (Visible words) Tj ET\n\
      /OC /L1 BDC BT /F1 12 Tf 72 680 Td (Layered words) Tj ET EMC\n";
 
-fn option_set_pdf() -> Vec<u8> {
+pub(super) fn option_set_pdf() -> Vec<u8> {
     build_pages_pdf(
         &[
             (FULL_PAGE, PROSE),
@@ -35,7 +35,12 @@ fn option_set_pdf() -> Vec<u8> {
     )
 }
 
-fn many_pages_pdf(count: usize) -> Vec<u8> {
+/// Page-pass caches that keep nothing: no main budget and no recent entries.
+pub(super) fn no_retention_caches() -> super::super::page_pass_cache::PagePassCaches {
+    super::super::page_pass_cache::PagePassCaches::new(0, 0).without_recent()
+}
+
+pub(super) fn many_pages_pdf(count: usize) -> Vec<u8> {
     let streams: Vec<String> = (0..count)
         .map(|page| format!("BT /F1 12 Tf 72 700 Td (Page {page} body) Tj 0 -14 Td (second line {page}) Tj ET\n"))
         .collect();
@@ -135,7 +140,7 @@ fn cached_reads_equal_uncached_reads_across_a_shared_form_in_either_order() {
 }
 
 /// The CMSY source-glyph fixture of the structure pass's inline-math evidence.
-fn cmsy_witness_pdf() -> Vec<u8> {
+pub(super) fn cmsy_witness_pdf() -> Vec<u8> {
     let content = "BT /F1 12 Tf 40 700 Td (V) Tj 0 -30 Td [(V)] TJ ET";
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
     build_catalog_test_pdf(
@@ -326,7 +331,10 @@ fn paired_preserved_entries_leave_the_flattened_entries_their_room() {
 
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(flattened_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(
+        flattened_bytes,
+        flattened_bytes,
+    ));
     doc.expect_preserved_script_geometry();
     for page in 0..PAGES {
         drop(doc.extract_spans_raw(page).unwrap());
@@ -352,7 +360,10 @@ fn a_flattened_read_skips_the_preserved_finish_the_budget_would_refuse() {
 
     let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(two_pages_bytes));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(super::super::page_pass_cache::PagePassCaches::new(
+        two_pages_bytes,
+        two_pages_bytes,
+    ));
     doc.expect_preserved_script_geometry();
     drop(doc.extract_spans_raw(0).unwrap());
     let before = super::super::extract_api::paired_finishes();
@@ -715,7 +726,7 @@ fn pages_past_the_budget_are_interpreted_each_read_and_stay_equal() {
     let pdf = many_pages_pdf(3);
     let doc = PdfDocument::from_bytes(pdf.clone()).expect("open document");
     doc.begin_page_passes();
-    *doc.raw_page_spans_cache.lock().unwrap() = Some(crate::cache::AdmissionBudgetCache::new(0));
+    *doc.raw_page_spans_cache.lock().unwrap() = Some(no_retention_caches());
     let before = page_span_interpretations();
     let first = format!("{:?}", doc.extract_spans_raw(2).unwrap());
     let second = format!("{:?}", doc.extract_spans_raw(2).unwrap());
@@ -729,7 +740,7 @@ fn pages_past_the_budget_are_interpreted_each_read_and_stay_equal() {
 
 /// A page drawn with a Type 3 font (a structured warning at font load) and with
 /// a font name its resources lack (a missing-font recovery per decode).
-fn warning_pdf() -> Vec<u8> {
+pub(super) fn warning_pdf() -> Vec<u8> {
     let content = "BT /F3 12 Tf 72 700 Td (A) Tj ET\nBT /F9 12 Tf 72 680 Td (Hello) Tj ET\n";
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
     build_catalog_test_pdf(
