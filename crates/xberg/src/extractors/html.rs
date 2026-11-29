@@ -2426,14 +2426,33 @@ mod tests {
 
     #[test]
     fn test_normalize_strips_trailing_whitespace() {
-        let input = "Line one   \nLine two\t\n".to_string();
+        let input = "Line one \nLine two\t\n".to_string();
         let output = normalize_html_markdown(input);
-        for line in output.lines() {
-            assert!(
-                !line.ends_with(' ') && !line.ends_with('\t'),
-                "line has trailing whitespace: {line:?}"
-            );
-        }
+        assert_eq!(output, "Line one\nLine two\n");
+    }
+
+    #[test]
+    fn should_keep_hard_line_break_before_a_continuation_line() {
+        let input = "line one  \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one  \nline two\n");
+    }
+
+    #[test]
+    fn should_normalize_hard_line_break_to_two_spaces() {
+        let input = "line one     \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one  \nline two\n");
+    }
+
+    #[test]
+    fn should_strip_hard_line_break_spaces_before_blank_line_or_end() {
+        let input = "line one  \n\nline two  \n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one\n\nline two\n");
+    }
+
+    #[test]
+    fn should_strip_trailing_spaces_on_whitespace_only_lines() {
+        let input = "line one\n   \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one\n\nline two\n");
     }
 
     #[test]
