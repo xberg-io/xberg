@@ -27,14 +27,100 @@ fn to_liter_llm_bedrock(bedrock: &BedrockConfig) -> liter_llm::client::BedrockCo
     }
 }
 
-/// Translate xberg's [`LlmProviderConfig`] into liter-llm's own `client::LlmProviderConfig`.
+/// Translate xberg's [`LlmProviderConfig`] into liter-llm's own `client::LlmProviderConfig`,
+/// scoped to this provider's routing identity (see [`scoped_provider_name`]).
+///
+/// liter-llm's `into_client_builder` ignores this list today (see [`to_liter_llm_config`]),
+/// but when it starts applying `LlmConfig::providers` per client (xberg-io/liter-llm#518)
+/// the scoped entry carried here is the one that can route the rewritten model.
 fn to_liter_llm_provider(provider: &LlmProviderConfig) -> liter_llm::client::LlmProviderConfig {
+    let name = scoped_provider_name(provider);
     liter_llm::client::LlmProviderConfig {
-        name: provider.name.clone(),
         base_url: provider.base_url.clone(),
         auth_header: provider.auth_header.clone(),
-        model_prefixes: provider.model_prefixes.clone(),
+        model_prefixes: scoped_model_prefixes(&name),
+        name,
     }
+}
+
+/// The name a custom provider is registered under: its configured name plus a digest of
+/// the fields that decide where its requests go and how they are authenticated.
+///
+/// liter-llm's custom-provider registry is process-global and keyed by name, and
+/// `register_custom_provider` replaces a same-named entry. Two xberg configs that both
+/// define a provider called, say, `acme` must therefore never share one entry: a client
+/// built for one config could otherwise resolve the other config's endpoint (and send its
+/// own key there). Scoping the name to `(name, base_url, auth_header, model_prefixes)`
+/// makes every distinct routing identity its own entry; identical identities still share
+/// one entry, which is correct because they route and authenticate the same way — the API
+/// key is not part of this data, it stays on each client's `ClientConfig`, so two configs
+/// that differ only by key already send their own key to the same endpoint.
+///
+/// The digest covers no secret (`api_key` is deliberately absent), and the first 16 hex
+/// characters (64 bits) are enough to keep distinct identities apart.
+fn scoped_provider_name(provider: &LlmProviderConfig) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hash_field(&mut hasher, &provider.name);
+    hash_field(&mut hasher, &provider.base_url);
+    hash_field(&mut hasher, provider.auth_header.as_deref().unwrap_or(""));
+    hasher.update(&(provider.model_prefixes.len() as u64).to_le_bytes());
+    for prefix in &provider.model_prefixes {
+        hash_field(&mut hasher, prefix);
+    }
+    let digest = hasher.finalize();
+    format!("{}--xb{}", provider.name, &digest.to_hex().as_str()[..16])
+}
+
+/// Feed one string into `hasher` length-prefixed, so `("ab", "c")` and `("a", "bc")` hash
+/// differently.
+fn hash_field(hasher: &mut blake3::Hasher, value: &str) {
+    hasher.update(&(value.len() as u64).to_le_bytes());
+    hasher.update(value.as_bytes());
+}
+
+/// The only model prefix a scoped registration needs: the request model is rewritten to
+/// start with `{scoped}/` (see [`request_model`]), so the original prefixes are matched
+/// before the rewrite and never reach the registry.
+fn scoped_model_prefixes(scoped_name: &str) -> Vec<String> {
+    vec![format!("{scoped_name}/")]
+}
+
+/// The model string a request built from `config` must carry.
+///
+/// liter-llm routes a request by its `model`, resolving custom providers from the
+/// process-global registry by model prefix. A config whose provider was registered under a
+/// [`scoped_provider_name`] must therefore send `{scoped}/{rest}`, where `rest` is what is
+/// left after removing a leading `{provider.name}/` exactly as liter-llm's default
+/// `strip_model_prefix` would. The provider then strips the scoped prefix, so the server
+/// receives the same model name it received before scoping existed.
+///
+/// The first provider in the config whose `model_prefixes` claims the model wins, matching
+/// liter-llm's registry order for one config. A model no provider claims is returned
+/// unchanged, as is every model on a config without `providers`.
+pub(crate) fn request_model(config: &LlmConfig) -> String {
+    request_model_for(&config.model, config)
+}
+
+/// [`request_model`] for a model that was normalized by the caller first (e.g.
+/// `llm::vlm_ocr` strips an `openai/` prefix for OpenAI's own endpoint).
+pub(crate) fn request_model_for(model: &str, config: &LlmConfig) -> String {
+    let Some(providers) = config.providers.as_ref() else {
+        return model.to_string();
+    };
+    let Some(provider) = providers.iter().find(|provider| {
+        provider
+            .model_prefixes
+            .iter()
+            .any(|prefix| model.starts_with(prefix.as_str()))
+    }) else {
+        return model.to_string();
+    };
+
+    let rest = model
+        .strip_prefix(provider.name.as_str())
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(model);
+    format!("{}/{rest}", scoped_provider_name(provider))
 }
 
 /// Convert xberg's flat `auth_header` header-name-or-default into liter-llm's richer
@@ -68,30 +154,48 @@ fn to_auth_header_format(auth_header: Option<&str>) -> liter_llm::AuthHeaderForm
 /// error, so registration failures are surfaced as [`crate::XbergError::Validation`]
 /// rather than swallowed.
 ///
-/// # Idempotency and cross-config collisions
+/// # Per-config scoping (GH#3589)
 ///
 /// The registry is process-global and keyed by provider `name`:
 /// `register_custom_provider` replaces an existing entry with the same name rather than
-/// erroring. Calling this repeatedly with the *same* [`LlmConfig`] is therefore
-/// idempotent — it re-registers identical data every time a client is built from that
-/// config. Calling it with *different* [`LlmConfig`]s that both define a provider under
-/// the same `name` is **not** conflict-free: the most recently built client's
-/// registration wins for every model lookup process-wide, including requests already in
-/// flight on a client built from the other config. liter-llm exposes no read API to
-/// detect this collision before overwriting (`detect_custom_provider` is crate-private
-/// to liter-llm), so it cannot be caught here — use distinct provider names across every
-/// `LlmConfig` used within one process to avoid it.
+/// erroring, and routing walks that registry. Registering the configured name verbatim
+/// made two configs that both define `acme` share one entry, so a client built for one
+/// config could resolve the other config's endpoint — the last registration won, and the
+/// register-then-build pair is not atomic when two clients are built concurrently.
+///
+/// Each provider is therefore registered as [`scoped_provider_name`] (configured name plus
+/// a digest of its base URL, auth header and model prefixes), and every request carries
+/// [`request_model`]'s matching `{scoped}/` prefix. Distinct configs therefore never share
+/// an entry; re-registering the same config is still idempotent, and an identical provider
+/// in two configs shares one entry safely because it routes and authenticates identically
+/// (the API key lives on each client, not in the registry).
 fn register_configured_providers(config: &LlmConfig) -> crate::Result<()> {
     let Some(providers) = config.providers.as_ref() else {
         return Ok(());
     };
 
     for provider in providers {
+        // The scoped registration replaces the configured prefixes with one scoped prefix,
+        // so liter-llm's own "no empty prefix" validation no longer sees them. Reject the
+        // same misconfigurations here instead of silently accepting a provider that can
+        // never be selected (empty list) or that claims every model (empty prefix).
+        if provider.model_prefixes.is_empty() || provider.model_prefixes.iter().any(String::is_empty) {
+            return Err(crate::XbergError::Validation {
+                message: format!(
+                    "Invalid custom LLM provider '{}': model_prefixes must be a non-empty list of \
+                     non-empty prefixes",
+                    provider.name
+                ),
+                source: None,
+            });
+        }
+
+        let name = scoped_provider_name(provider);
         let custom = liter_llm::CustomProviderConfig {
-            name: provider.name.clone(),
             base_url: provider.base_url.clone(),
             auth_header: to_auth_header_format(provider.auth_header.as_deref()),
-            model_prefixes: provider.model_prefixes.clone(),
+            model_prefixes: scoped_model_prefixes(&name),
+            name,
         };
 
         liter_llm::register_custom_provider(custom).map_err(|e| {
@@ -171,7 +275,9 @@ pub(crate) fn to_stop_sequence(config: &LlmConfig) -> Option<liter_llm::StopSequ
 /// and then silently never reached a provider.
 ///
 /// Deliberately leaves `request.model` and `request.messages` untouched — those come from
-/// the call site's own prompt/schema/messages, not from `config`.
+/// the call site's own prompt/schema/messages, not from `config`. The model must still be
+/// set from [`request_model`], never from `config.model` directly, or a configured custom
+/// provider will not route to this config's scoped registration (GH#3589).
 ///
 /// Every request builder in the crate calls this: `llm::text_completion::complete_text`,
 /// `llm::structured` (both builders), `llm::vlm_ocr` and `text::ner::llm`. Keep it that
@@ -220,10 +326,20 @@ fn to_liter_llm_cache(cache: &LlmCacheConfig) -> liter_llm::client::LlmCacheConf
 }
 
 /// Translate xberg's [`LlmBudgetConfig`] into liter-llm's own `client::LlmBudgetConfig`.
-fn to_liter_llm_budget(budget: &LlmBudgetConfig) -> liter_llm::client::LlmBudgetConfig {
+///
+/// `model_limits` is keyed by the model string liter-llm sees on the request, so each key
+/// is translated through [`request_model_for`]: a limit configured for `acme/m` must still
+/// apply now that the request carries the scoped provider prefix (GH#3589). Keys no
+/// provider claims pass through unchanged.
+fn to_liter_llm_budget(budget: &LlmBudgetConfig, config: &LlmConfig) -> liter_llm::client::LlmBudgetConfig {
     liter_llm::client::LlmBudgetConfig {
         global_limit: budget.global_limit,
-        model_limits: budget.model_limits.clone(),
+        model_limits: budget.model_limits.as_ref().map(|limits| {
+            limits
+                .iter()
+                .map(|(model, limit)| (request_model_for(model, config), *limit))
+                .collect()
+        }),
         enforcement: budget.enforcement.clone(),
     }
 }
@@ -398,11 +514,11 @@ fn validate_cache_backend(cache: &LlmCacheConfig) -> crate::Result<()> {
 /// this field is silently inert unless the client is built through [`ManagedClient`] (see
 /// [`create_client`]).
 ///
-/// `providers` is copied below purely for a lossless DTO-to-DTO conversion (see the
-/// dedicated test); liter-llm's own `into_client_builder` never reads it back off the
-/// value returned here — [`build_client_config`] instead registers each entry directly
-/// from xberg's [`LlmConfig::providers`] via [`register_configured_providers`], which is
-/// the mapping that actually takes effect.
+/// `providers` is copied below in its scoped form (see [`scoped_provider_name`]) — liter-llm's
+/// own `into_client_builder` never reads it back off the value returned here today, but the
+/// scoped entry is what [`build_client_config`] also registers from xberg's
+/// [`LlmConfig::providers`] via [`register_configured_providers`]. Keeping both in sync means
+/// the DTO is already correct if liter-llm starts applying `providers` per client.
 fn to_liter_llm_config(config: &LlmConfig) -> liter_llm::client::LlmConfig {
     liter_llm::client::LlmConfig {
         model: config.model.clone(),
@@ -424,7 +540,10 @@ fn to_liter_llm_config(config: &LlmConfig) -> liter_llm::client::LlmConfig {
             .as_ref()
             .map(|providers| providers.iter().map(to_liter_llm_provider).collect()),
         cache: config.cache.as_deref().map(to_liter_llm_cache),
-        budget: config.budget.as_deref().map(to_liter_llm_budget),
+        budget: config
+            .budget
+            .as_deref()
+            .map(|budget| to_liter_llm_budget(budget, config)),
         rate_limit: config.rate_limit.as_deref().map(to_liter_llm_rate_limit),
         in_flight_limit: config.max_concurrency.map(|max| LlmInFlightLimitConfig {
             max_in_flight: Some(max),
@@ -453,8 +572,8 @@ fn to_liter_llm_config(config: &LlmConfig) -> liter_llm::client::LlmConfig {
 /// [`to_liter_llm_config`]): neither has an equivalent on
 /// [`liter_llm::client::LlmConfig`], only on the builder returned by
 /// `into_client_builder()`. `providers` has no equivalent on [`ClientConfig`] at all;
-/// it is instead registered as a side effect via [`register_configured_providers`] —
-/// see that function's doc for the process-global registry semantics this implies.
+/// it is instead registered as a side effect via [`register_configured_providers`],
+/// under the per-config scoped names described there (GH#3589).
 ///
 /// Split out of [`create_client`] so the mapping is observable in tests without
 /// constructing a live HTTP client.
@@ -530,8 +649,15 @@ fn apply_credential_provider(
 /// [`to_liter_llm_config`]) actually take effect: `DefaultClient` has no Tower stack at
 /// all, so the same config field would be silently inert built the other way — see
 /// GH#1465.
+///
+/// The model hint is [`request_model`], not the configured model: the hint is what
+/// liter-llm resolves the construction-time provider from, so it has to name the same
+/// scoped registration the requests will carry (GH#3589). Otherwise a config whose
+/// provider name was replaced in the global registry by another config's registration
+/// would build a client pointed at that other endpoint.
 fn build_managed_client(config: &LlmConfig, client_config: ClientConfig) -> crate::Result<ManagedClient> {
-    ManagedClient::new(client_config, Some(&config.model)).map_err(|e| {
+    let model = request_model(config);
+    ManagedClient::new(client_config, Some(&model)).map_err(|e| {
         let msg = format!("Failed to build LLM client for model '{}': {e}", config.model);
         crate::XbergError::Validation {
             message: msg,

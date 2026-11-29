@@ -1138,15 +1138,27 @@ pub(crate) fn normalize_html_markdown(raw: String) -> String {
     format!("{front_matter}{normalized_body}")
 }
 
+/// Whether `line` ends with a CommonMark hard-break marker: content followed by two or more
+/// spaces. html-to-markdown writes every `<br>` this way, and trimming it turns the break into a
+/// soft break (#3588).
+fn ends_with_hard_break(line: &str) -> bool {
+    let content = line.trim_end_matches(' ');
+    !content.is_empty() && line.len() - content.len() >= 2
+}
+
 fn normalize_html_markdown_body(raw: &str) -> String {
     let lines: Vec<&str> = raw.lines().collect();
     let mut pass1: Vec<String> = Vec::with_capacity(lines.len());
+    // Aligned with `pass1`: whether the original line carried a hard-break marker. The marker
+    // is re-added after trimming only when the next line continues the same paragraph.
+    let mut hard_break_after: Vec<bool> = Vec::with_capacity(lines.len());
     let mut fence: Option<(char, usize)> = None;
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
         if advance_fence(&mut fence, line) {
             pass1.push(line.to_string());
+            hard_break_after.push(false);
             i += 1;
             continue;
         }
@@ -1163,18 +1175,21 @@ fn normalize_html_markdown_body(raw: &str) -> String {
             if is_setext_h1 {
                 let heading_text = line_trimmed.trim();
                 pass1.push(format!("# {heading_text}"));
+                hard_break_after.push(false);
                 i += 2;
                 continue;
             }
             if is_setext_h2 {
                 let heading_text = line_trimmed.trim();
                 pass1.push(format!("## {heading_text}"));
+                hard_break_after.push(false);
                 i += 2;
                 continue;
             }
         }
 
         pass1.push(line_trimmed.to_string());
+        hard_break_after.push(ends_with_hard_break(line));
         i += 1;
     }
 
@@ -1194,6 +1209,15 @@ fn normalize_html_markdown_body(raw: &str) -> String {
             }
         }
         result.push_str(line);
+        // A hard break only means something between two lines of one paragraph. Before a blank
+        // line (including the one inserted before an ATX heading) or at the end it would just be
+        // trailing whitespace.
+        let next_continues_paragraph = pass1
+            .get(idx + 1)
+            .is_some_and(|next| !next.is_empty() && !next.starts_with('#'));
+        if hard_break_after[idx] && next_continues_paragraph {
+            result.push_str("  ");
+        }
         result.push('\n');
     }
 
@@ -2426,14 +2450,39 @@ mod tests {
 
     #[test]
     fn test_normalize_strips_trailing_whitespace() {
-        let input = "Line one   \nLine two\t\n".to_string();
+        let input = "Line one \nLine two\t\n".to_string();
         let output = normalize_html_markdown(input);
-        for line in output.lines() {
-            assert!(
-                !line.ends_with(' ') && !line.ends_with('\t'),
-                "line has trailing whitespace: {line:?}"
-            );
-        }
+        assert_eq!(output, "Line one\nLine two\n");
+    }
+
+    #[test]
+    fn should_keep_hard_line_break_before_a_continuation_line() {
+        let input = "line one  \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one  \nline two\n");
+    }
+
+    #[test]
+    fn should_normalize_hard_line_break_to_two_spaces() {
+        let input = "line one     \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one  \nline two\n");
+    }
+
+    #[test]
+    fn should_strip_hard_line_break_spaces_before_blank_line_or_end() {
+        let input = "line one  \n\nline two  \n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one\n\nline two\n");
+    }
+
+    #[test]
+    fn should_strip_hard_line_break_spaces_before_an_inserted_heading_separator() {
+        let input = "line one  \n# Heading\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one\n\n# Heading\n");
+    }
+
+    #[test]
+    fn should_strip_trailing_spaces_on_whitespace_only_lines() {
+        let input = "line one\n   \nline two\n".to_string();
+        assert_eq!(normalize_html_markdown(input), "line one\n\nline two\n");
     }
 
     #[test]
