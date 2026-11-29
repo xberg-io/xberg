@@ -1052,6 +1052,7 @@ fn table_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], table: &crate::ty
                 .enumerate()
                 .map(|(slot, &(_, paragraph))| (slot, paragraph)),
             table_y,
+            table.bounding_box.map(|bbox| (bbox.x0 as f32, bbox.x1 as f32)),
             paragraphs.len(),
         )
     };
@@ -1080,22 +1081,58 @@ fn table_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], table: &crate::ty
     vertical_insertion_slot(
         overlapping.iter().map(|(slot, paragraph)| (*slot, *paragraph)),
         table_y,
+        Some((table_bbox.x0 as f32, table_bbox.x1 as f32)),
         end_slot,
     )
 }
 
+/// The first slot whose paragraph lies below `table_y`; `table_x` (the table's left and right)
+/// lets a paragraph's own first line decide where its block straddles the table's top.
 fn vertical_insertion_slot<'a>(
     mut paragraphs: impl Iterator<Item = (usize, &'a PdfParagraph)>,
     table_y: f32,
+    table_x: Option<(f32, f32)>,
     end_slot: usize,
 ) -> usize {
     paragraphs
         .find_map(|(slot, paragraph)| {
-            paragraph_vertical_anchor(paragraph)
+            paragraph_anchor_against_table(paragraph, table_y, table_x)
                 .is_some_and(|paragraph_y| paragraph_y < table_y)
                 .then_some(slot)
         })
         .unwrap_or(end_slot)
+}
+
+/// [`paragraph_vertical_anchor`], except for a paragraph whose block straddles the table's top
+/// while its own first line is drawn over the table's columns: that line decides, so a formula
+/// set in the table's first row and grouped with the lines above it follows the table.
+fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_x: Option<(f32, f32)>) -> Option<f32> {
+    let anchor = paragraph_vertical_anchor(paragraph)?;
+    let straddles = paragraph
+        .block_bbox
+        .is_some_and(|(_, bottom, _, top)| bottom < table_y && top >= table_y);
+    let own_line = || {
+        let (table_left, table_right) = table_x?;
+        let line = paragraph.lines.first()?;
+        let left = line
+            .segments
+            .iter()
+            .map(|segment| segment.x)
+            .fold(f32::INFINITY, f32::min);
+        let right = line
+            .segments
+            .iter()
+            .map(|segment| segment.x + segment.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        line.baseline_y
+            .filter(|baseline| baseline.is_finite())
+            .filter(|_| horizontal_ranges_overlap(left, right, table_left, table_right))
+    };
+    Some(if straddles {
+        own_line().unwrap_or(anchor)
+    } else {
+        anchor
+    })
 }
 
 fn paragraph_horizontal_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32)> {
@@ -3359,6 +3396,28 @@ mod tests {
             page_element_labels(&document),
             ["Left top", "<table>", "Left bottom", "Right top", "Right bottom"]
         );
+    }
+
+    /// Gutenberg 36670 p251: the formula of a table's first row was grouped into one block with
+    /// the answers above the table, so the block's top put it before the table; its own line,
+    /// drawn over the table, puts it after.
+    #[test]
+    fn test_paragraph_drawn_in_a_table_row_follows_the_table_though_its_block_starts_above() {
+        let in_block = |text: &str, baseline_y: f32| {
+            let mut paragraph = make_paragraph_at(text, None, baseline_y);
+            for segment in &mut paragraph.lines[0].segments {
+                segment.x = 185.0;
+                segment.width = 50.0;
+            }
+            paragraph.block_bbox = Some((18.0, 288.0, 315.0, 378.0));
+            paragraph
+        };
+        let pages = vec![vec![in_block("Answer 28", 343.0), in_block("Exercise 11", 288.0)]];
+        let tables = vec![make_table_in_box("| Exercise 42 |", 24.0, 331.0, 321.0)];
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["Answer 28", "<table>", "Exercise 11"]);
     }
 
     #[test]
