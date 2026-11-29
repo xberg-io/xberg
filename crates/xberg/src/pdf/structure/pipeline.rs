@@ -6540,6 +6540,29 @@ impl TableCoverage {
         })
     }
 
+    /// [`Self::cell_spells`] with the spaces of each separator ignored: TeX sets no space around
+    /// a relation (`x2=5.`) where the cell prints one (`x2 = 5 .`).
+    fn cell_spells_spaced_apart(&self, piece: &[TextRun]) -> bool {
+        let Some(first) = piece.first() else {
+            return false;
+        };
+        let bare = |separator: &str| separator.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        self.run_index.get(&first.run).is_some_and(|places| {
+            places.iter().any(|&(cell, position)| {
+                let cell = &self.cell_runs[cell as usize][position as usize..];
+                cell.len() >= piece.len()
+                    && cell
+                        .iter()
+                        .zip(piece)
+                        .enumerate()
+                        .all(|(index, (cell_run, piece_run))| {
+                            cell_run.run == piece_run.run
+                                && (index == 0 || bare(&cell_run.separator) == bare(&piece_run.separator))
+                        })
+            })
+        })
+    }
+
     /// Whether one row holds every word, read through the shortest list of rows that hold one.
     fn row_holds_every_word(&self, words: &[String]) -> bool {
         let mut shortest: Option<&Vec<u32>> = None;
@@ -6826,9 +6849,12 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
     // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
-        let spelled = tex_as_cell_text(seg_text);
-        return table.carries_with(&spelled, |normalized| {
-            table.rows.iter().any(|row| row.contains(normalized))
+        // A cell prints a script after its base with no space (`60x2`) or apart from it.
+        return [false, true].into_iter().any(|join_scripts| {
+            let spelled = tex_as_cell_text(seg_text, join_scripts);
+            table.carries_with(&spelled, |normalized| {
+                table.rows.iter().any(|row| row.contains(normalized))
+            }) || (join_scripts && table.cell_spells_spaced_apart(&alphanumeric_runs(&spelled)))
         });
     }
     table.carries_with(seg_text, row_holds)
@@ -6840,11 +6866,37 @@ const TEX_FUNCTION_NAMES: [&str; 11] = [
 ];
 
 /// A segment holding math as the words a table cell would spell: sentinels, TeX commands (but
-/// not the function names they print) and the script and group marks removed.
-fn tex_as_cell_text(text: &str) -> String {
+/// not the function names they print) and the script and group marks removed. With
+/// `join_scripts` a script joins its base (`60x^{2}` spells `60x2`); otherwise, and for any other
+/// group, it is a word apart.
+fn tex_as_cell_text(text: &str, join_scripts: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    // For each open group, whether it is a script's, whose braces print nothing.
+    let mut groups: Vec<bool> = Vec::new();
+    let mut after_script_mark = false;
     while let Some(ch) = chars.next() {
+        let opens_script = std::mem::take(&mut after_script_mark);
+        if ch == '{' {
+            groups.push(opens_script);
+            if !opens_script {
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '}' {
+            if !groups.pop().unwrap_or(false) {
+                out.push(' ');
+            }
+            continue;
+        }
+        if matches!(ch, '^' | '_') {
+            after_script_mark = join_scripts;
+            if !join_scripts {
+                out.push(' ');
+            }
+            continue;
+        }
         if crate::pdf::native::math_latex::sentinels::is_sentinel(ch) {
             out.push(' ');
         } else if ch == '\\' {
@@ -6859,8 +6911,6 @@ fn tex_as_cell_text(text: &str) -> String {
             if TEX_FUNCTION_NAMES.contains(&name.as_str()) {
                 out.push_str(&name);
             }
-            out.push(' ');
-        } else if matches!(ch, '{' | '}' | '^' | '_') {
             out.push(' ');
         } else {
             out.push(ch);
