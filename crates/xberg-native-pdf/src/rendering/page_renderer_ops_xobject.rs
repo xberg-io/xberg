@@ -29,7 +29,8 @@ impl PageRenderer {
             let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
             let stencil = image_mask && self.stencil_writes_process(&gs_clone, doc);
             let ink = ImageInk::of(own_colour, spot_image, stencil);
-            self.keep_process_for_mask(&mut snapshots.smask, ink.is_some());
+            // Overprint and compose-first also write a stencil's process plates. ~keep
+            self.keep_process_for_mask(&mut snapshots.smask, ink.is_some() || image_mask);
             // §8.9.5 + §8.9.6.2 + §11.7.3: the Image / ImageMask paint alone gives the spot mirror a
             // geometry-true coverage and an own-colour image its colour for the sidecar. Forms run
             // their own per-paint mirrors (round 3's P0 fix). ~keep
@@ -135,9 +136,13 @@ impl PageRenderer {
     }
 
     /// Whether a stencil mask's current colour reaches the process plates here: with a sidecar,
-    /// unless overprint or the compose-first correction writes them instead. ~keep
+    /// unless overprint or the compose-first correction writes them instead. A pattern fill paints
+    /// the pattern's colours, which a uniform write would misstate, so it leaves the plates. ~keep
     fn stencil_writes_process(&self, gs: &GraphicsState, doc: &PdfDocument) -> bool {
-        self.cmyk_sidecar.is_some() && !gs.fill_overprint && !self.cmyk_compose_active(gs, doc, true)
+        self.cmyk_sidecar.is_some()
+            && !gs.fill_overprint
+            && !self.cmyk_compose_active(gs, doc, true)
+            && !self.is_pattern_space(&gs.fill_color_space)
     }
 
     pub(super) fn op_inline_image(
@@ -257,7 +262,8 @@ impl PageRenderer {
             smask: self.paint_mask_snapshots(pixmap, gs_clone)?,
         };
         let stencil = self.stencil_writes_process(gs_clone, doc);
-        self.keep_process_for_mask(&mut snapshots.smask, stencil);
+        // Overprint and compose-first also write a stencil's process plates. ~keep
+        self.keep_process_for_mask(&mut snapshots.smask, true);
         // The stencil's own coverage, as an image-mask XObject's: a diff misses a stencil whose colour
         // matches its backdrop. A knockout group collects the inline shape itself. ~keep
         let spot_coverage = snapshots.spot.is_some() && self.knockout_shape.is_none();
@@ -384,10 +390,10 @@ impl PageRenderer {
         Ok(())
     }
 
-    /// An own-colour paint writes the sidecar before its soft mask applies, so the mask attenuates
-    /// the write against the plates as they were before the paint (§11.6.5.2). ~keep
-    fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, own_colour: bool) {
-        if let (true, Some(mask)) = (own_colour, mask.as_mut()) {
+    /// A paint that writes the process plates before its soft mask applies keeps their pre-paint
+    /// state, so the mask attenuates the write against it (§11.6.5.2). ~keep
+    fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, writes_process: bool) {
+        if let (true, Some(mask)) = (writes_process, mask.as_mut()) {
             if mask.process.is_none() {
                 mask.process = self.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec());
             }

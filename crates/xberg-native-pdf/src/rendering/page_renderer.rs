@@ -2268,12 +2268,14 @@ impl PageRenderer {
     }
 
     /// Composes `paint`'s tints, or `fixed` at its coverage, into `target` with the paint's blend
-    /// mode (§11.7.4.2 dispatch) and fill alpha. ~keep
+    /// mode and fill alpha. ~keep
     fn compose_tint_target(&mut self, paint: &Pixmap, target: TintTarget, gs: &GraphicsState, fixed: Option<f32>) {
+        // Only spot lanes substitute /Normal for some modes; process plates take the requested
+        // mode (§11.7.4.2). ~keep
         let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
-        let mode = match class.spot_dispatch() {
-            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.as_str(),
-            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal",
+        let mode = match (target, class.spot_dispatch()) {
+            (TintTarget::Lane(_), crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal) => "Normal",
+            _ => gs.blend_mode.as_str(),
         };
         let opacity = gs.fill_alpha.clamp(0.0, 1.0);
         let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
@@ -5434,10 +5436,11 @@ impl PageRenderer {
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
             if let Some(ink) = spot_part {
-                // `dest` is premultiplied; the composed process colour is straight. ~keep
+                // `dest` is premultiplied and its alpha already holds the paint, so the spot part
+                // multiplies the premultiplied process colour within that alpha. ~keep
                 let alpha = dest[off + 3];
                 let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
-                let process = [process[0], process[1], process[2], alpha];
+                let process = [process[0], process[1], process[2], 255];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
             }
 
@@ -6455,10 +6458,11 @@ impl PageRenderer {
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
             if let Some(ink) = spot_part {
-                // `dest` is premultiplied; the composed process colour is straight. ~keep
+                // `dest` is premultiplied and its alpha already holds the paint, so the spot part
+                // multiplies the premultiplied process colour within that alpha. ~keep
                 let alpha = dest[off + 3];
                 let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
-                let process = [process[0], process[1], process[2], alpha];
+                let process = [process[0], process[1], process[2], 255];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
             }
 
@@ -9451,7 +9455,14 @@ impl SpotImagePlan {
             Some(Object::Array(bounds)) if bounds.len() == count * 2 => bounds.iter().map(Object::as_integer).collect(),
             _ => None,
         };
-        let row_bytes = (width * count * bits).div_ceil(8);
+        // The document's geometry is untrusted: bound the planes before decoding (the 256 MiB cap
+        // of the image decoders) and skip the replay when they do not fit. ~keep
+        const MAX_PLANE_BYTES: usize = 256 * 1024 * 1024;
+        let pixels = width.checked_mul(height).filter(|&pixels| pixels <= MAX_PLANE_BYTES)?;
+        let row_bytes = width.checked_mul(count)?.checked_mul(bits)?.div_ceil(8);
+        row_bytes
+            .checked_mul(height)
+            .filter(|&bytes| bytes <= MAX_PLANE_BYTES)?;
         let max = (1u32 << bits.min(16)) - 1;
         let read = |row: &[u8], sample: usize| -> u32 {
             let bit = sample * bits;
@@ -9464,8 +9475,16 @@ impl SpotImagePlan {
                 _ => u32::from(row.get(bit / 8).copied().unwrap_or(0) >> (8 - bits - bit % 8)) & max,
             }
         };
-        let mut plane = Vec::with_capacity(width.checked_mul(height)?);
-        let mut keyed = key.as_ref().map(|_| Vec::with_capacity(width * height));
+        let mut plane = Vec::new();
+        plane.try_reserve_exact(pixels).ok()?;
+        let mut keyed = match key {
+            Some(_) => {
+                let mut keyed = Vec::new();
+                keyed.try_reserve_exact(pixels).ok()?;
+                Some(keyed)
+            }
+            None => None,
+        };
         for y in 0..height {
             let row = samples.get(y * row_bytes..).unwrap_or_default();
             for x in 0..width {
