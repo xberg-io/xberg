@@ -368,15 +368,8 @@ fn next_page_content_generation() -> u64 {
 }
 
 impl PageContentCache {
-    pub(crate) fn new(max_entries: usize) -> Self {
-        Self {
-            entries: BoundedEntryCache::new(max_entries),
-            generation: next_page_content_generation(),
-        }
-    }
-
     /// Bounded by `max_bytes` of decompressed content as well as `max_entries`, so a document of
-    /// large pages cannot hold the whole file decompressed. ~keep
+    /// large pages cannot hold the whole file decompressed.
     pub(crate) fn with_byte_budget(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             entries: BoundedEntryCache::with_byte_budget(max_entries, max_bytes, |data: &Arc<
