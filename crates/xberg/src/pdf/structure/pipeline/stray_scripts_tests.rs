@@ -827,3 +827,115 @@ fn a_minus_led_exponent_reads_as_one_superscript() {
     );
     assert_eq!(all_scripts(paragraphs, &AnnotationKind::Superscript), ["−2"]);
 }
+
+/// arXiv 2403.00970 p. 3 rows 5 and 6 at their measured geometry: each integral `Z` has a bracket
+/// piece `ï` touching it on its own baseline and the fraction `1/v` of its row beside it. The
+/// touching piece makes no line, so both integrals are displaced, and row 5's lower limit `0`,
+/// 0.58 em above row 6's integral at its right edge, stays with its row.
+#[test]
+fn a_bracket_piece_touching_an_integral_does_not_seat_it_on_a_line() {
+    let mut page = Vec::new();
+    for (shift, upper) in [(0.0, true), (-29.04, false)] {
+        let row =
+            |text: &str, x: f32, width: f32, baseline: f32, size: f32| segment(text, x, width, baseline + shift, size);
+        page.push(row("u p", 100.44, 11.85, 628.92, 9.96));
+        page.push(row("1", 114.72, 5.43, 635.64, 9.96));
+        page.push(row("v", 114.60, 4.89, 622.08, 9.96));
+        page.push(row("ï", 122.40, 4.98, 642.36, 9.96));
+        page.push(row("Z", 127.44, 6.22, 642.84, 9.96));
+        page.push(row("v", 137.64, 3.72, 639.96, 7.57));
+        if upper {
+            page.push(row("0", 133.92, 4.13, 619.56, 7.57));
+        }
+        page.push(row("N", 143.40, 7.69, 628.92, 9.96));
+    }
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    let zero = page
+        .iter()
+        .position(|segment| segment.text == "0")
+        .expect("the lower limit");
+    assert_eq!(script_parents(&segments)[zero], None, "{:?}", script_parents(&segments));
+}
+
+/// NIST SP 800-22 p. 74's `λ(e^t − 1)` at its measured geometry: the 12 pt `e` sits 2 pt above the
+/// 15 pt bracket, which the single-mark rule reads as a script, and carries the 7 pt exponent `t`.
+/// The `e` is the full-size base: only the `t` is marked.
+#[test]
+fn a_full_size_glyph_carrying_an_exponent_is_not_itself_marked() {
+    let page = vec![
+        segment("λ", 325.95, 8.38, 533.67, 12.0),
+        segment("(", 332.83, 4.0, 531.67, 15.0),
+        segment("e", 336.83, 5.33, 533.67, 12.0),
+        segment("t", 342.83, 1.95, 539.04, 7.0),
+        segment("−", 348.33, 6.59, 533.67, 12.0),
+        segment("1", 355.83, 6.0, 533.67, 12.0),
+        segment(")", 360.70, 4.0, 531.67, 15.0),
+    ];
+    assert_eq!(raised_texts(page, 12.0), ["t"]);
+}
+
+/// NIST SP 800-22 p. 74's `(M − m + 1)·2^{−m}`: the 12 pt `2` follows a larger closing bracket and
+/// carries the 7 pt `−m`. The bracket here is set at 14.5 pt, where the single-mark rule reads the
+/// `2` as its script; the `2` stays plain and only `−m` is raised.
+#[test]
+fn a_full_size_digit_after_a_bracket_keeps_its_own_exponent_apart() {
+    let page = vec![
+        segment("(M − m + 1", 100.02, 50.89, 481.17, 12.016),
+        segment(")", 150.91, 4.0, 480.17, 14.5),
+        segment("2", 154.79, 6.0, 481.17, 12.016),
+        segment("−", 160.79, 3.85, 486.56, 7.01),
+        segment("m", 165.29, 5.06, 486.56, 7.01),
+        segment("→ λ > 0", 174.30, 39.0, 481.17, 12.016),
+    ];
+    assert_eq!(raised_texts(page, 12.0), ["−m"]);
+}
+
+/// NIST SP 811 p. 18's `rad/s²` row at its measured geometry, read as one paragraph whose second
+/// line holds every exponent of the row: the symbol cell's `2` and the expression's `−1`, `−2`,
+/// `−2`. None of them is read as a script where it stands, so each moves onto its base.
+#[test]
+fn unmarked_exponents_on_a_later_line_of_their_bases_paragraph_join_their_bases() {
+    let base_row = vec![
+        segment("rad/s", 320.40, 19.50, 478.32, 10.02),
+        segment("m", 383.40, 7.80, 478.32, 10.02),
+        segment("·", 393.66, 2.79, 478.32, 10.02),
+        segment("m", 399.01, 7.79, 478.32, 10.02),
+        segment("·", 416.11, 2.78, 478.32, 10.02),
+        segment("s", 421.39, 3.90, 478.32, 10.02),
+        segment("=", 434.70, 5.65, 478.32, 10.02),
+        segment("s", 442.87, 3.90, 478.32, 10.02),
+    ];
+    let exponents = vec![
+        segment("2", 339.90, 3.24, 482.82, 6.48),
+        segment("−", 406.68, 3.65, 482.82, 6.48),
+        segment("1", 410.34, 3.24, 482.82, 6.48),
+        segment("−", 425.28, 3.65, 482.82, 6.48),
+        segment("2", 428.94, 3.24, 482.82, 6.48),
+        segment("−", 446.76, 3.65, 482.82, 6.48),
+        segment("2", 450.42, 3.24, 482.82, 6.48),
+    ];
+    let mut paragraphs = blocks_to_paragraphs(base_row, &[(10.02, None)], &[]);
+    assert_eq!(paragraphs.len(), 1, "{:?}", line_texts(&paragraphs));
+    paragraphs[0].lines.push(crate::pdf::structure::types::PdfLine {
+        segments: exponents,
+        native_scripts: Vec::new(),
+        baseline_y: Some(482.82),
+        dominant_font_size: 6.48,
+        is_bold: false,
+        is_monospace: false,
+    });
+    join_stray_scripts(&mut paragraphs);
+    assert_eq!(
+        line_texts(&paragraphs),
+        [[[
+            "rad/s", "2", "m", "·", "m", "−", "1", "·", "s", "−", "2", "=", "s", "−", "2"
+        ]]]
+    );
+    assert_eq!(
+        all_scripts(paragraphs, &AnnotationKind::Superscript)
+            .into_iter()
+            .map(|script| script.split_whitespace().collect::<String>())
+            .collect::<Vec<_>>(),
+        ["2", "−1", "−2", "−2"]
+    );
+}

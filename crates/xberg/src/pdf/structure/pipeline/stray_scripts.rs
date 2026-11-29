@@ -68,10 +68,15 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) -> Vec<RowB
     for root in (0..segments.len()).filter(|&root| parents[root].is_none() && !children[root].is_empty()) {
         let mut order = Vec::new();
         visit(root, &children, &mut order);
-        // A script already in its base's paragraph is the markup pass's to read: the grouper set it
-        // there, and moving it within the paragraph reordered `v_{i₁…iₘ}` (NIST SP 800-22 p. 49)
-        // and split `Re^{0.08}` (NTRS 20040081236 p. 36). ~keep
-        if order.iter().all(|&member| positions[member].0 == positions[root].0) {
+        // A script already in its base's paragraph and read there as a script is the markup pass's:
+        // moving it reordered `v_{i₁…iₘ}` (NIST SP 800-22 p. 49) and split `Re^{0.08}` (NTRS
+        // 20040081236 p. 36). One the paragraph holds on a later line, unmarked (the exponents of
+        // a units table read as one paragraph, NIST SP 811 p. 18), still moves. ~keep
+        if order.iter().all(|&member| positions[member].0 == positions[root].0)
+            && order[1..]
+                .iter()
+                .any(|&member| marked_in_place(paragraphs.as_slice(), &positions, member))
+        {
             continue;
         }
         for &member in &order[1..] {
@@ -174,6 +179,16 @@ fn stack_segments(segments: &[&SegmentData]) -> Vec<bool> {
         }
     }
     stacked
+}
+
+/// Whether the markup pass reads the segment at `flat` as a script where it stands in its
+/// paragraph.
+fn marked_in_place(paragraphs: &[PdfParagraph], positions: &[Position], flat: usize) -> bool {
+    let (paragraph, line, segment) = positions[flat];
+    let lines = &paragraphs[paragraph].lines;
+    let segments: Vec<&SegmentData> = lines.iter().flat_map(|line| &line.segments).collect();
+    let index = lines[..line].iter().map(|line| line.segments.len()).sum::<usize>() + segment;
+    super::super::assembly::segment_script_kind(&segments, index).is_some()
 }
 
 /// For each segment, the run it hangs on as a script. A script set in several runs (`0`, `.`, `08`
@@ -378,9 +393,11 @@ const BESIDE_GLYPH_GAP_EM: f32 = 1.0;
 /// a math extension font is, sunk below or hoisted above its row (`Z` on arXiv 2403.00970 p. 3).
 /// Its limits are not scripts: against the displaced glyph they read as raised or lowered.
 ///
-/// The glyph has no same-size text on its own baseline within an em of it, and same-size text
-/// beside it, clear of it to the left or right, sits a quarter em to two ems off its baseline. A
-/// line above or below lies over the glyph, not beside it, and does not count.
+/// The glyph has no same-size text on its own baseline within an em of it (a lone glyph touching it,
+/// such as the bracket piece set against an integral, is part of the same drawing and does not make
+/// a line; the `·` between units on NIST SP 811 p. 18 does), and same-size text beside it, clear
+/// of it to the left or right, sits a quarter em to two ems off its baseline. A line above or below
+/// lies over the glyph, not beside it, and does not count.
 fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool {
     let mut glyphs = carrier.text.chars().filter(|c| !c.is_whitespace());
     if glyphs.next().is_none() || glyphs.next().is_some() {
@@ -397,8 +414,12 @@ fn is_displaced_glyph(segments: &[&SegmentData], carrier: &SegmentData) -> bool 
             && run_left < right + reach
             && run_right > left - reach
     };
+    let touch = size * super::EDGE_SCRIPT_MIN_SHIFT_EM;
     let on_own_line = segments.iter().filter(same_size_near).any(|run| {
-        (run.upright_baseline() - carrier.upright_baseline()).abs() <= size * super::EDGE_SCRIPT_MIN_SHIFT_EM
+        let (run_left, run_right) = run.upright_advance_extent();
+        let lone = run.text.chars().filter(|c| !c.is_whitespace()).nth(1).is_none();
+        let touching = run_right > left - touch && run_left < right + touch;
+        !(lone && touching) && (run.upright_baseline() - carrier.upright_baseline()).abs() <= touch
     });
     !on_own_line
         && segments.iter().filter(same_size_near).any(|run| {
