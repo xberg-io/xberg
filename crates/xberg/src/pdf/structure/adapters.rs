@@ -90,11 +90,13 @@ pub(crate) fn ocr_doc_to_paragraphs(
     let page_h = page_height_px as f32;
     let mut result = Vec::new();
     let mut previous_block_id = None;
+    let mut caption_line = None;
     let block_font_sizes = ocr_block_median_font_sizes(doc, page_h, font_size_scale);
 
     for element in &doc.elements {
         if !matches!(element.kind, ElementKind::OcrText { .. }) || element.text.trim().is_empty() {
             previous_block_id = None;
+            caption_line = None;
             continue;
         }
         let block_id = hocr_block_id(element);
@@ -110,12 +112,19 @@ pub(crate) fn ocr_doc_to_paragraphs(
             .enumerate()
         {
             if segment_index == 0 && block_id.is_some() && block_id == previous_block_id {
+                caption_line = None;
                 if let Some(current) = result.last_mut() {
                     merge_ocr_block_paragraph(current, paragraph);
                 } else {
                     result.push(paragraph);
                 }
+            } else if let (Some(above), Some(current)) = (caption_line, result.last_mut())
+                && let Some(below) = caption_continuation(above, &paragraph)
+            {
+                caption_line = Some(below);
+                merge_ocr_block_paragraph(current, paragraph);
             } else {
+                caption_line = opens_ocr_caption(&paragraph);
                 result.push(paragraph);
             }
         }
@@ -124,6 +133,52 @@ pub(crate) fn ocr_doc_to_paragraphs(
 
     trace_conversion("ocr_doc_to_paragraphs", doc, &result);
     result
+}
+
+/// Largest gap between two lines of one caption, as a share of the upper line's height. A sparse
+/// read sets the lines of docling page 9's Figure 4 caption 0.18 line heights apart; a paragraph
+/// break is at least a blank line. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MAX_CAPTION_LINE_GAP: f32 = 0.6;
+
+/// Largest left-edge offset, and largest height difference, between two lines of one caption, as
+/// a share of the upper line's height.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MAX_CAPTION_LINE_DRIFT: f32 = 0.5;
+
+/// The box of a lone OCR line that opens a figure or table caption (`Figure 4: ...`).
+///
+/// A sparse Tesseract read (PSM 11) gives every line its own block, so nothing else joins a
+/// caption's wrapped lines into one paragraph. A block that already holds several lines keeps its
+/// own grouping. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn opens_ocr_caption(paragraph: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
+    (!paragraph.text.contains('\n')
+        && !paragraph.is_list_item
+        && super::pipeline::opens_with_caption_label(&paragraph.text))
+    .then_some(paragraph.block_bbox)
+    .flatten()
+}
+
+/// The box of `below` when it is the next wrapped line of the caption whose last line is `above`:
+/// a lone line set at the caption's left edge and size, directly beneath it, that opens no caption
+/// or list item of its own. A list block split into items leaves `is_list_item` unset, so the
+/// marker itself is checked.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
+    let line = below.block_bbox?;
+    let height = above.3 - above.1;
+    let gap = above.1 - line.3;
+    (height > 0.0
+        && !below.text.contains('\n')
+        && !below.is_list_item
+        && !super::pipeline::looks_like_list_item(&below.text)
+        && !super::pipeline::is_bare_list_marker(&below.text)
+        && !super::pipeline::opens_with_caption_label(&below.text)
+        && (0.0..=MAX_CAPTION_LINE_GAP * height).contains(&gap)
+        && (line.0 - above.0).abs() <= MAX_CAPTION_LINE_DRIFT * height
+        && ((line.3 - line.1) - height).abs() <= MAX_CAPTION_LINE_DRIFT * height)
+        .then_some(line)
 }
 
 /// hOCR `x_fsize` attribute key, mirroring `ocr::hocr_parser::HOCR_FONT_SIZE_ATTRIBUTE`
@@ -2018,6 +2073,106 @@ mod tests {
             "First soft-wrapped body line\ncontinues on the next visual line"
         );
         assert_eq!(paragraphs[0].lines.len(), 2);
+    }
+
+    fn sparse_line_document(lines: &[(&str, f64, f64)]) -> InternalDocument {
+        let mut doc = InternalDocument::new("test");
+        for (index, (text, left, top)) in lines.iter().enumerate() {
+            let mut element = InternalElement::text(
+                ElementKind::OcrText {
+                    level: OcrElementLevel::Block,
+                },
+                *text,
+                0,
+            );
+            element.bbox = Some(BoundingBox {
+                x0: *left,
+                y0: *top,
+                x1: 2128.0,
+                y1: top + 39.0,
+            });
+            let mut attributes = ahash::AHashMap::new();
+            attributes.insert("hocr_block_id".to_owned(), format!("block_1_{index}"));
+            element.attributes = Some(attributes);
+            doc.push_element(element);
+        }
+        doc
+    }
+
+    /// docling_scanned.pdf page 9: a sparse read puts each wrapped line of the Figure 4 caption in
+    /// its own block, and the caption is one paragraph.
+    #[test]
+    fn sparse_ocr_caption_lines_join_into_one_paragraph() {
+        let doc = sparse_line_document(&[
+            ("Body text above the figure.", 457.0, 2000.0),
+            ("Figure 4: Table 1 from the DocLayNet paper", 457.0, 2173.0),
+            ("and in JSON representation (C). Spanning table cells", 458.0, 2219.0),
+            ("grid coordinates in the table.", 458.0, 2264.0),
+            ("fields of each table cell (C).", 458.0, 2312.0),
+            ("Text after a paragraph break", 457.0, 2420.0),
+        ]);
+
+        let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
+
+        let texts: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Body text above the figure.",
+                "Figure 4: Table 1 from the DocLayNet paper\nand in JSON representation (C). Spanning table cells\n\
+                 grid coordinates in the table.\nfields of each table cell (C).",
+                "Text after a paragraph break",
+            ]
+        );
+        assert_eq!(paragraphs[1].lines.len(), 4);
+    }
+
+    #[test]
+    fn sparse_ocr_lines_without_a_caption_label_stay_separate() {
+        let doc = sparse_line_document(&[
+            (
+                "This technical report introduces Docling, an easy to use, self-contained, MIT-",
+                457.0,
+                2173.0,
+            ),
+            (
+                "licensed open-source package for PDF document conversion.",
+                458.0,
+                2219.0,
+            ),
+            ("Figure 4: A caption", 457.0, 2264.0),
+            ("Figure 5: The next caption", 457.0, 2310.0),
+            ("an indented line is no continuation", 600.0, 2356.0),
+        ]);
+
+        let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
+
+        assert_eq!(paragraphs.len(), 5);
+    }
+
+    #[test]
+    fn sparse_ocr_list_items_beneath_a_caption_stay_separate() {
+        let doc = sparse_line_document(&[
+            ("Figure 4: A caption", 457.0, 2173.0),
+            ("1. First listed step", 457.0, 2219.0),
+            ("2. Second listed step", 457.0, 2264.0),
+            ("Figure 5: Another caption", 457.0, 2400.0),
+            ("3.", 457.0, 2446.0),
+        ]);
+
+        let paragraphs = ocr_doc_to_paragraphs(&doc, 3346, OcrFontSizeScale::uniform(1.0));
+
+        let texts: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Figure 4: A caption",
+                "1. First listed step",
+                "2. Second listed step",
+                "Figure 5: Another caption",
+                "3.",
+            ]
+        );
     }
 
     /// #713: the non-layout OCR route (`ocr_doc_to_paragraphs`, used whenever

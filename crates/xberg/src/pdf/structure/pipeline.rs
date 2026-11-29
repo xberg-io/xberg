@@ -4262,7 +4262,7 @@ fn names_a_section(text: &str) -> bool {
     text.chars().any(char::is_alphabetic) && !opens_with_caption_label(text)
 }
 
-fn opens_with_caption_label(text: &str) -> bool {
+pub(super) fn opens_with_caption_label(text: &str) -> bool {
     let lower = text.trim_start().to_lowercase();
     CAPTION_LABELS.iter().any(|label| {
         lower
