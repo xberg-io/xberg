@@ -3705,7 +3705,7 @@ impl PdfExtractor {
             pdf_page_coordinate_frames,
             extraction_method,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_text_pages,
+            &ocr_text_pages,
         );
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3746,15 +3746,24 @@ impl PdfExtractor {
         );
 
         #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
-        native_finalize::inject_vlm_region_results(
+        if native_finalize::inject_vlm_region_results(
             &mut doc,
             config,
-            extraction_method,
             markdown_layout_images.as_deref(),
             markdown_layout_hints.as_deref(),
             markdown_layout_detections.as_deref(),
         )
-        .await;
+        .await
+        {
+            native_finalize::reconcile_region_answer_pages(
+                &mut doc,
+                extraction_method,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                &ocr_text_pages,
+                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+                &[],
+            );
+        }
 
         native_finalize::account_document_text(&doc, config)?;
 

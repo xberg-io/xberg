@@ -178,7 +178,11 @@ fn should_list_the_answers_table_on_its_prebuilt_page_in_place_of_the_native_one
         )],
         None,
     );
-    super::super::native_finalize::reconcile_region_answer_pages(&mut document);
+    super::super::native_finalize::reconcile_region_answer_pages(
+        &mut document,
+        crate::types::ExtractionMethod::Native,
+        &[],
+    );
 
     let pages = document.prebuilt_pages.as_ref().expect("pages");
     assert_eq!(pages[0].tables.len(), 1);
