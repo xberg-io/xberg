@@ -36,18 +36,18 @@ impl PageRenderer {
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
             let snapshots =
                 self.xobject_paint_snapshots(pixmap, &gs_clone, doc, group_boundary, image_mask, spot_image)?;
-            let own_snap = (!is_form && !image_mask && !spot_image).then(|| self.own_colour_sidecar_snapshot(pixmap));
-            // §8.9.5 + §8.9.6.2 + §11.7.3: rasterise the
-            // Image / ImageMask footprint + stencil-bit
-            // coverage so the spot mirror has a geometry-
-            // true per-pixel mask. Skipped for Form
-            // XObjects (their per-paint mirror runs
-            // inside the recursive content stream — the
-            // post-Do mirror for Forms is already
-            // suppressed by round 3's P0 fix). ~keep
-            let image_coverage = (!is_form && (snapshots.spot.is_some() || self.knockout_shape.is_some()))
-                .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, resources, doc, clip, false))
+            let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
+            // §8.9.5 + §8.9.6.2 + §11.7.3: the Image / ImageMask paint alone gives the spot mirror a
+            // geometry-true coverage and an own-colour image its colour for the sidecar. Forms run
+            // their own per-paint mirrors (round 3's P0 fix). ~keep
+            let coverage_wanted = !is_form && (snapshots.spot.is_some() || self.knockout_shape.is_some());
+            let image_paint = (coverage_wanted || own_colour)
+                .then(|| self.rasterise_image_xobject_paint(name, transform, &gs_clone, resources, doc, clip, false))
                 .flatten();
+            let image_coverage = image_paint
+                .as_ref()
+                .filter(|_| coverage_wanted)
+                .map(Self::extract_alpha_as_coverage);
             let image_geometry = (self.knockout_shape.is_some() && !is_form)
                 .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, resources, doc, clip, true))
                 .flatten();
@@ -76,8 +76,8 @@ impl PageRenderer {
                     knockout_coverage: image_geometry.as_deref(),
                 },
             )?;
-            if let Some(snapshot) = own_snap.flatten() {
-                self.mirror_own_colour_paint_into_sidecar(pixmap, &snapshot, &gs_clone, doc);
+            if let Some(paint) = image_paint.filter(|_| own_colour) {
+                self.mirror_own_colour_paint_into_sidecar(&paint, &gs_clone, doc);
             }
         }
         Ok(())
@@ -208,18 +208,18 @@ impl PageRenderer {
             // into the sidecar instead (#3530). ~keep
             let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
             let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
-            let own_colour_snap = if self.shading_paints_spot_colours(name, resources, doc) {
-                None
-            } else {
-                self.own_colour_sidecar_snapshot(pixmap)
-            };
+            let own_colour = self.cmyk_sidecar.is_some() && !self.shading_paints_spot_colours(name, resources, doc);
             // §8.7.4 + §11.7.3: rasterise the shading
             // geometry (intersected with the active clip)
             // so the spot mirror sees the geometry-true
             // per-pixel coverage of the gradient. ~keep
-            let shading_coverage = (spot_snap.is_some() || self.knockout_shape.is_some())
-                .then(|| self.rasterise_shading_coverage(name, transform, &gs_clone, resources, doc, clip))
+            let shading_paint = (spot_snap.is_some() || self.knockout_shape.is_some() || own_colour)
+                .then(|| self.rasterise_shading_paint(name, transform, &gs_clone, resources, doc, clip))
                 .flatten();
+            let shading_coverage = shading_paint
+                .as_ref()
+                .filter(|_| spot_snap.is_some() || self.knockout_shape.is_some())
+                .map(Self::extract_alpha_as_coverage);
             self.render_shading(pixmap, name, transform, &gs_clone, resources, doc, clip)?;
             self.apply_paint_modulators(
                 pixmap,
@@ -241,8 +241,8 @@ impl PageRenderer {
                     knockout_coverage: None,
                 },
             )?;
-            if let Some(snapshot) = own_colour_snap {
-                self.mirror_own_colour_paint_into_sidecar(pixmap, &snapshot, &gs_clone, doc);
+            if let Some(paint) = shading_paint.filter(|_| own_colour) {
+                self.mirror_own_colour_paint_into_sidecar(&paint, &gs_clone, doc);
             }
         }
         Ok(())

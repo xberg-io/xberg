@@ -16,7 +16,8 @@ const BLACK: &str = "[/Separation /Black /DeviceCMYK \
 
 /// A 100 pt page with every colour space, pattern, image and graphics state the tests use.
 /// `/Im1` is a 2x2 opaque red DeviceRGB image, `/Im2` an 8x8 stencil mask that paints every
-/// sample, `/Sh1` a flat red DeviceRGB axial shading and `/ShP` a shading pattern of it. `/TileP`
+/// sample, `/Im3` a 1x1 white DeviceRGB image, `/Sh1` a flat red DeviceRGB axial shading and `/ShP`
+/// a shading pattern of it. `/ShSpot` is a SpotRed shading through a stitching function. `/TileP`
 /// is an uncoloured tiling pattern whose cell fills its whole box.
 fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let resources = format!(
@@ -26,13 +27,13 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             /CsN [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R] \
             /CsCM [/DeviceN [/Cyan /Magenta] /DeviceCMYK 9 0 R \
                 << /Process << /ColorSpace /DeviceCMYK /Components [/Cyan /Magenta] >> >>] \
-            /PatK [/Pattern {BLACK}] \
+            /PatK [/Pattern {BLACK}] /PatSpot [/Pattern {SPOT_RED}] \
             /PatN [/Pattern [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R]] >> \
         /Pattern << /TileP 8 0 R /ShP << /PatternType 2 /Shading 10 0 R >> >> \
         /ExtGState << /OP1 << /Type /ExtGState /OP true /op true /OPM 1 >> \
             /OPh << /Type /ExtGState /OP true /op true /OPM 1 /ca 0.5 >> \
             /Half << /Type /ExtGState /ca 0.5 >> >> \
-        /XObject << /Im1 6 0 R /Im2 7 0 R >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
                 /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
@@ -45,7 +46,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let cell = "0 0 10 10 re f";
     let catalog = if output_intent {
         "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 11 0 R >>] >>"
+         /OutputCondition (Constant) /DestOutputProfile 12 0 R >>] >>"
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
@@ -85,6 +86,9 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
         .into_bytes(),
         b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true true] \
           /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> >>"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 7 >>\nstream\nFFFFFF>\nendstream"
             .to_vec(),
     ];
     if output_intent {
@@ -389,4 +393,32 @@ fn an_overprinted_spot_shading_without_a_c0_endpoint_keeps_the_process_plates() 
     // the shading is still in a Separation space and must keep the Cyan plate (Table 149). ~keep
     let plates = centre_plates("1 0 0 0 k 0 0 100 100 re f /OPh gs /ShSpot sh", CMYK);
     assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn overprinted_text_in_an_uncoloured_pattern_over_a_spot_separation_keeps_the_cyan_backdrop() {
+    let backdrop = "1 0 0 0 k 0 0 100 100 re f";
+    let color = "/PatSpot cs 1 /TileP scn";
+    let knocked_out = count_pixels(&format!("{backdrop} {color} {TEXT}"), red);
+    let overprinted = count_pixels(&format!("{backdrop} /OP1 gs {color} {TEXT}"), dark);
+    assert!(
+        knocked_out > 200,
+        "the control text must render: {knocked_out} red pixels"
+    );
+    assert!(
+        overprinted * 10 >= knocked_out * 9,
+        "{overprinted} of {knocked_out} dark pixels"
+    );
+}
+
+#[test]
+fn a_translucent_white_image_over_a_spot_fill_writes_no_process_ink() {
+    // The overprinted spot fill leaves the process plates empty but shows red on the raster; the
+    // image's own white, not the pink composite, is what reaches the plates. The corner fill only
+    // references the process plates, which `render_separations` leaves blank otherwise. ~keep
+    let plates = centre_plates(
+        "0 0 0 0 k 0 0 1 1 re f /OP1 gs /CsSpot cs 1 scn 0 0 100 100 re f /Half gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [0, 0, 0, 0], "C, M, Y, K plates");
 }

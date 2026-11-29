@@ -4579,6 +4579,23 @@ impl PageRenderer {
         clip_mask: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Vec<u8>> {
+        self.rasterise_image_xobject_paint(name, transform, gs, resources, doc, clip_mask, shape_only)
+            .map(|scratch| Self::extract_alpha_as_coverage(&scratch))
+    }
+
+    /// The paint behind [`Self::rasterise_image_xobject_coverage`]: the image alone on a transparent
+    /// scratch pixmap, its premultiplied colour and its coverage. ~keep
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rasterise_image_xobject_paint(
+        &mut self,
+        name: &str,
+        transform: Transform,
+        gs: &GraphicsState,
+        resources: &Object,
+        doc: &PdfDocument,
+        clip_mask: Option<&tiny_skia::Mask>,
+        shape_only: bool,
+    ) -> Option<Pixmap> {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
@@ -4649,7 +4666,7 @@ impl PageRenderer {
                 }
             }
         }
-        Some(Self::extract_alpha_as_coverage(&scratch))
+        Some(scratch)
     }
 
     /// Resolve the shading dict's spot-ink list. Returns
@@ -4714,16 +4731,15 @@ impl PageRenderer {
         if inks.is_empty() { None } else { Some(inks) }
     }
 
-    /// Rasterise the coverage for a shading paint (`sh` operator) by
-    /// re-running `render_shading` into a fresh transparent scratch
-    /// pixmap with [`Self::coverage_only_gs`] (fill_alpha = 1, /Normal
-    /// BM). The shading interpolator paints its gradient colour into
-    /// the scratch, and the alpha channel records per-pixel coverage
-    /// of the gradient geometry intersected with the active clip
-    /// (§8.7.4).
+    /// Rasterise a shading paint (`sh` operator) alone by re-running
+    /// `render_shading` into a fresh transparent scratch pixmap with
+    /// [`Self::coverage_only_gs`] (fill_alpha = 1, /Normal BM). The
+    /// scratch holds the gradient's own premultiplied colour, and its
+    /// alpha channel the per-pixel coverage of the gradient geometry
+    /// intersected with the active clip (§8.7.4).
     ///
     /// Returns `None` when the sidecar is detection-OFF.
-    fn rasterise_shading_coverage(
+    pub(super) fn rasterise_shading_paint(
         &self,
         name: &str,
         transform: Transform,
@@ -4731,12 +4747,12 @@ impl PageRenderer {
         resources: &Object,
         doc: &PdfDocument,
         clip_mask: Option<&tiny_skia::Mask>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Pixmap> {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
         let _ = self.render_shading(&mut scratch, name, transform, &cov_gs, resources, doc, clip_mask);
-        Some(Self::extract_alpha_as_coverage(&scratch))
+        Some(scratch)
     }
 
     /// Coverage-aware compose-first that takes a pre-rasterised path
@@ -5305,38 +5321,35 @@ impl PageRenderer {
         crate::color::rgb_to_cmyk(r, g, b)
     }
 
-    /// Snapshot for [`Self::mirror_own_colour_paint_into_sidecar`]: `None` without a sidecar.
-    pub(super) fn own_colour_sidecar_snapshot(&self, pixmap: &Pixmap) -> Option<Vec<u8>> {
-        self.cmyk_sidecar.as_ref()?;
-        Some(pixmap.data().to_vec())
-    }
-
-    /// Write the process colour of every pixel an image or shading painted into the CMYK sidecar.
-    /// Such a paint takes its colours from its own samples, not the current colour, so no
-    /// colour-driven mirror records it, and a later overprint would compose against the colour
-    /// it covered (§11.7.4.3). The painted RGB, unpremultiplied, maps to process values as RGB
-    /// paints do. Only for paints in a process colour space: a spot one keeps the process plates.
+    /// Compose the process colour of an image or shading into the CMYK sidecar. Such a paint takes
+    /// its colours from its own samples, not the current colour, so no colour-driven mirror records
+    /// it, and a later overprint would compose against the colour it covered (§11.7.4.3). `paint` is
+    /// the paint alone on a transparent scratch pixmap ([`Self::rasterise_image_xobject_paint`]),
+    /// so the source colour is the paint's own, not the composite over a backdrop the plates may
+    /// not hold (a spot ink's simulation). Its RGB maps to process values as RGB paints do, and
+    /// composes with the plates at its coverage times the fill alpha (§11.3.3). Only for paints in
+    /// a process colour space: a spot one keeps the process plates.
     pub(super) fn mirror_own_colour_paint_into_sidecar(
         &mut self,
-        pixmap: &Pixmap,
-        snapshot: &[u8],
+        paint: &Pixmap,
         gs: &GraphicsState,
         doc: &PdfDocument,
     ) {
         // The sidecar is taken out so the plane is written in place while `rgb_to_process` borrows
-        // `self`; nothing is buffered per pixel beyond the snapshot the reservation counts. ~keep
+        // `self`; nothing is buffered per pixel. ~keep
         let Some(mut sidecar) = self.cmyk_sidecar.take() else {
             return;
         };
-        let mut converted: HashMap<[u8; 3], [u8; 4]> = HashMap::new();
-        let painted = pixmap.data().as_chunks::<4>().0.iter().zip(snapshot.as_chunks::<4>().0);
-        for ((after, before), pixel) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0) {
-            if after == before || after[3] == 0 {
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let mut converted: HashMap<[u8; 3], [f32; 4]> = HashMap::new();
+        let painted = paint.data().as_chunks::<4>().0.iter();
+        for (source, pixel) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0) {
+            if source[3] == 0 {
                 continue;
             }
-            let alpha = f32::from(after[3]);
-            let rgb = [0, 1, 2].map(|channel| (f32::from(after[channel]) * 255.0 / alpha).round().min(255.0) as u8);
-            *pixel = match converted.get(&rgb) {
+            let coverage = f32::from(source[3]) / 255.0;
+            let rgb = [0, 1, 2].map(|channel| (f32::from(source[channel]) / coverage).round().min(255.0) as u8);
+            let process = match converted.get(&rgb) {
                 Some(&process) => process,
                 None => {
                     let (c, m, y, k) = self.rgb_to_process(
@@ -5348,13 +5361,19 @@ impl PageRenderer {
                         gs,
                         doc,
                     );
-                    let process = [c, m, y, k].map(|ink| (ink.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    let process = [c, m, y, k].map(|ink| ink.clamp(0.0, 1.0));
                     if converted.len() < OWN_COLOUR_CACHE_ENTRIES {
                         converted.insert(rgb, process);
                     }
                     process
                 }
             };
+            let effective = coverage * opacity;
+            for (ink, source) in pixel.iter_mut().zip(process) {
+                *ink = (effective * source * 255.0 + (1.0 - effective) * f32::from(*ink))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
         }
         self.cmyk_sidecar = Some(sidecar);
     }
