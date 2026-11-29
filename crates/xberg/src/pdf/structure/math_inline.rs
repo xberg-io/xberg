@@ -174,7 +174,9 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 /// Every other token counts, including a two-letter word (`x = ab y = cd`) that the
 /// inline tokenizer reads as prose: [`relations_join_operands`] already accepts it as an
 /// operand of a standalone line. An operator written against its operand (`a = b +c = d`)
-/// still joins the relations.
+/// still joins the relations. A compact relation's left side is the operand before it
+/// (`x = 1 y=2`), and a bracket standing alone (`α = ( 1 ) β = ( 2 )`) groups an operand
+/// rather than joining two.
 pub(super) fn relations_side_by_side(text: &str) -> bool {
     text.lines().any(|line| {
         let mut after_relation = false;
@@ -182,25 +184,37 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
         let mut operator = false;
         for raw in line.split_whitespace() {
             let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-            if body.contains(is_math_relation) {
+            if let Some(relation) = body.find(is_math_relation) {
+                count_side_by_side_term(&body[..relation], &mut operands, &mut operator);
                 if after_relation && !operator && operands >= 2 {
                     return true;
                 }
                 after_relation = true;
                 operands = 0;
                 operator = false;
-            } else if !body.chars().any(|ch| ch.is_alphanumeric() || is_operand_symbol(ch))
-                || body.starts_with(is_binary_operator)
-                || body.ends_with(is_binary_operator)
-            {
-                operator = true;
             } else {
-                operands += 1;
+                count_side_by_side_term(body, &mut operands, &mut operator);
             }
             operator |= raw[body.len()..].contains([',', ';']);
         }
         false
     })
+}
+
+/// Counts a term between relations as an operand or a joining operator; a term of
+/// brackets alone is neither.
+fn count_side_by_side_term(term: &str, operands: &mut usize, operator: &mut bool) {
+    if term.is_empty() || term.chars().all(|ch| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}')) {
+        return;
+    }
+    if !term.chars().any(|ch| ch.is_alphanumeric() || is_operand_symbol(ch))
+        || term.starts_with(is_binary_operator)
+        || term.ends_with(is_binary_operator)
+    {
+        *operator = true;
+    } else {
+        *operands += 1;
+    }
 }
 
 /// Arithmetic operators that join the operands on either side of them.
@@ -552,12 +566,26 @@ mod tests {
             "a = b+ c = d",
             "x = a \u{00B7} b = c",
             "x = a\ny = b",
+            "a = ( b ) = c",
+            "a = ( b + c ) = d",
+            "a = b +c=d",
+            "\u{2211} x\u{2208}S f(x) \u{2264} \u{221E}",
         ] {
             assert!(
                 !relations_side_by_side(text),
                 "{text} chains or separates its relations"
             );
         }
+    }
+
+    #[test]
+    fn should_count_the_left_side_of_a_compact_relation_as_an_operand() {
+        assert!(relations_side_by_side("x = 1 y=2"));
+    }
+
+    #[test]
+    fn should_not_read_a_standalone_bracket_as_a_joining_operator() {
+        assert!(relations_side_by_side("\u{03B1} = ( 1 ) \u{03B2} = ( 2 )"));
     }
 
     #[test]
