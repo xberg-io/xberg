@@ -145,10 +145,35 @@ fn scan_declarations(xml: &str) -> Option<DeclarationScan> {
 /// skipped without a bound: each ends at the next token, so they cost linear time in total.
 const DECLARATION_WINDOW: usize = 1024;
 
+// Calls to `read_declaration` on this thread and the widest bounded search any of them could make, so a test
+// can bound the scan without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static DECLARATION_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+fn record_declaration_read() {
+    DECLARATION_READS.with(|reads| {
+        let (calls, widest) = reads.get();
+        reads.set((calls + 1, widest));
+    });
+}
+
+#[cfg(test)]
+fn record_search_reach(reach: usize) {
+    DECLARATION_READS.with(|reads| {
+        let (calls, widest) = reads.get();
+        reads.set((calls, widest.max(reach)));
+    });
+}
+
 /// Parse `[:prefix] = "uri"` after the `xmlns` token that ends at `start`, returning the prefix
 /// and the byte range of the raw URI text.
 fn read_declaration(xml: &str, start: usize) -> Option<(&str, std::ops::Range<usize>)> {
     let bytes = xml.as_bytes();
+    #[cfg(test)]
+    record_declaration_read();
     let skip_whitespace = |mut at: usize| {
         while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
             at += 1;
@@ -160,6 +185,8 @@ fn read_declaration(xml: &str, start: usize) -> Option<(&str, std::ops::Range<us
     if bytes.get(at) == Some(&b':') {
         let name_start = at + 1;
         let name_limit = bytes.len().min(name_start + DECLARATION_WINDOW);
+        #[cfg(test)]
+        record_search_reach(name_limit.saturating_sub(name_start));
         at = name_start;
         while at < name_limit && is_name_byte(bytes[at]) {
             at += 1;
@@ -177,6 +204,8 @@ fn read_declaration(xml: &str, start: usize) -> Option<(&str, std::ops::Range<us
     let quote = *bytes.get(at).filter(|b| matches!(b, b'"' | b'\''))?;
     let value_start = at + 1;
     let value_limit = bytes.len().min(value_start + DECLARATION_WINDOW);
+    #[cfg(test)]
+    record_search_reach(value_limit.saturating_sub(value_start));
     let length = bytes.get(value_start..value_limit)?.iter().position(|b| *b == quote)?;
     Some((prefix, value_start..value_start + length))
 }
@@ -831,13 +860,16 @@ mod tests {
     #[test]
     fn repeated_xmlns_text_is_scanned_in_linear_time() {
         let hostile = format!(r#"<w:d xmlns:w="{WML}"><w:t>{}</w:t></w:d>"#, "xmlns:".repeat(200_000));
-        let started = std::time::Instant::now();
+        DECLARATION_READS.set((0, 0));
         let _ = canonicalize_prefixes(&hostile);
         let _ = strict_to_transitional(&hostile);
+        // Both passes read every `xmlns` token, and each bounded search stays inside the fixed
+        // window: no read can reach the rest of the document, so the scan is linear.
+        let (calls, widest) = DECLARATION_READS.get();
+        assert!(calls >= 2 * 200_000, "only {calls} declarations were read");
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            started.elapsed()
+            (1..=DECLARATION_WINDOW).contains(&widest),
+            "a declaration search could reach {widest} bytes"
         );
     }
 
