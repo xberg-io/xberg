@@ -171,6 +171,7 @@ impl From<TextContent> for TextSpan {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         }
     }
 }
@@ -346,6 +347,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
 
         let content: TextContent = span.into();

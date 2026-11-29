@@ -882,6 +882,7 @@ fn test_deduplicate_content_based() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -913,6 +914,7 @@ fn test_deduplicate_content_based() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 

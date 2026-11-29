@@ -46,6 +46,7 @@ fn test_adjacent_table_cell_values_not_concatenated() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -77,6 +78,7 @@ fn test_adjacent_table_cell_values_not_concatenated() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -127,6 +129,7 @@ fn test_adjacent_numeric_values_not_concatenated() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -158,6 +161,7 @@ fn test_adjacent_numeric_values_not_concatenated() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -208,6 +212,7 @@ fn test_word_fragments_zero_gap_no_space() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -239,6 +244,7 @@ fn test_word_fragments_zero_gap_no_space() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -291,6 +297,7 @@ fn test_merge_decimal_dollar_value_split_boxes() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -322,6 +329,7 @@ fn test_merge_decimal_dollar_value_split_boxes() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -374,6 +382,7 @@ fn test_merge_decimal_value_small_integer_part() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -405,6 +414,7 @@ fn test_merge_decimal_value_small_integer_part() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -449,6 +459,7 @@ fn test_no_decimal_merge_for_non_digit_spans() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -480,6 +491,7 @@ fn test_no_decimal_merge_for_non_digit_spans() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -529,6 +541,7 @@ fn test_no_decimal_merge_for_long_decimal_part() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -560,6 +573,7 @@ fn test_no_decimal_merge_for_long_decimal_part() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -604,6 +618,7 @@ fn digit_test_span(text: &str, bbox: Rect, font_size: f32) -> TextSpan {
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 
@@ -732,6 +747,7 @@ fn test_no_decimal_merge_for_wide_subscript_digits() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -763,6 +779,7 @@ fn test_no_decimal_merge_for_wide_subscript_digits() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -820,6 +837,7 @@ fn test_decimal_merge_just_under_ceiling_still_joins() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -851,6 +869,7 @@ fn test_decimal_merge_just_under_ceiling_still_joins() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 

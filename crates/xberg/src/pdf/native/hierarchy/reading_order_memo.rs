@@ -479,6 +479,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
         page_rotation_applied,
         provenance,
         ligature_glyph,
+        ink_extent: None,
     } = span;
     let Rect { x, y, width, height } = *bbox;
     let Color { r, g, b } = *color;
