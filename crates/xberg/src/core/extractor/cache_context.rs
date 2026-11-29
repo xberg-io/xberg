@@ -494,7 +494,13 @@ fn hash_unserved_selection(
         let candidate = canonical_tessdata_dir(&candidate);
         let mut names = required.to_vec();
         if wildcard {
-            names.extend(installed_packs(&candidate));
+            let installed = installed_packs(&candidate);
+            // ~keep The engine lists the directory once English appears in it; a list recorded
+            // here tells a pack added and removed again from a key that never saw it.
+            if candidate.is_dir() {
+                super::cacheability::observe_wildcard_languages(&candidate, &installed.join("+"));
+            }
+            names.extend(installed);
             names.sort();
             names.dedup();
         }
@@ -510,6 +516,18 @@ fn hash_unserved_selection(
 /// The key side of a request that names `directory`, for tests of the engine side.
 #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> bool {
+    let env = crate::ocr::processor::validation::TessdataEnv::from_process()
+        .for_model(crate::core::config::TessdataModel::Fast);
+    key_for_tests_in(directory, languages, &env)
+}
+
+/// [`key_for_tests`] with the tessdata environment given as an argument.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn key_for_tests_in(
+    directory: &std::path::Path,
+    languages: &[&str],
+    env: &crate::ocr::processor::validation::TessdataEnv,
+) -> bool {
     use crate::core::config::TessdataModel;
     let selection = ModelSelection {
         languages: languages.iter().map(|language| (*language).to_owned()).collect(),
@@ -518,8 +536,7 @@ pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> 
         mixed_pdf_khmer: false,
         vertical_japanese_retry: false,
     };
-    let env = crate::ocr::processor::validation::TessdataEnv::from_process().for_model(TessdataModel::Fast);
-    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
+    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, env)
 }
 
 /// The languages of the `.traineddata` files in `directory` that the wildcard expands to, sorted,

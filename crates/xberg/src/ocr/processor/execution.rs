@@ -6181,6 +6181,47 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn packs_added_and_removed_after_an_unserved_wildcard_key_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests_in, cacheability};
+
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        let added = ["eng", "fra"].map(|name| root.path().join(format!("{name}.traineddata")));
+        let cache = tempdir().unwrap();
+        let cache_dir = cache.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "XBERG_CACHE_DIR" => Some(cache_dir.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(root.path().to_path_buf()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep No directory serves English yet, so the key is the unserved one.
+            assert!(key_for_tests_in(root.path(), &["all"], &env));
+            for pack in &added {
+                std::fs::write(pack, b"a model added meanwhile").unwrap();
+            }
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng+fra");
+            for pack in &added {
+                std::fs::remove_file(pack).unwrap();
+            }
+            assert!(key_for_tests_in(root.path(), &["all"], &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read with packs the unserved key never listed must not be published under its key"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn a_wildcard_image_read_records_its_primary_read_under_the_wildcard() {
         use crate::core::extractor::cacheability;
 
