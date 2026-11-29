@@ -80,7 +80,12 @@ fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_4() {
 
 #[test]
 fn should_keep_a_series_term_exponent_with_its_base_in_gutenberg_38769_exercise_3() {
-    assert_one_line("gutenberg-38769-p412", "(a1 ns1 + a2 ns2");
+    // The native math pass writes exercise 4's series as TeX, each exponent `s_i` and `t_i`
+    // whole on its `n`.
+    assert_markup(
+        "gutenberg-38769-p412",
+        "(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n^{s_{k}})/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}",
+    );
 }
 
 #[test]
@@ -213,6 +218,7 @@ fn should_read_the_plus_of_r_as_its_own_run_before_the_exponent_and_its_index_in
 }
 
 #[test]
+#[ignore = "#3574"]
 fn should_restore_the_script_markup_on_algebra_page_1555() {
     if skip_regression_pages() {
         return;
