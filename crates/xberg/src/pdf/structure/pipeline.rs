@@ -4033,7 +4033,10 @@ fn list_marker_is_spaced(text: &str) -> bool {
         return marker.has_separator;
     }
     let mut chars = text.chars();
-    chars.next().is_some_and(super::list_marker::is_bullet_glyph) && chars.next().is_some_and(char::is_whitespace)
+    chars
+        .next()
+        .is_some_and(|c| super::list_marker::is_bullet_glyph(c) || matches!(c, '-' | '\u{2013}' | '\u{2014}'))
+        && chars.next().is_some_and(char::is_whitespace)
 }
 
 /// Check if text starts with a common list marker.
