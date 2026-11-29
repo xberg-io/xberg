@@ -8,7 +8,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 # ~keep: This script intentionally uses unittest so it can run without pytest.
-# ruff: noqa: D101, D102, PT009, DTZ001
+# ruff: noqa: D101, D102, PT009, PT027, DTZ001
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import office_gt_blocks as blocks_mod
@@ -552,6 +552,100 @@ class OdtListTests(unittest.TestCase):
         buffer.seek(0)
 
         self.assertEqual(blocks_mod.render_text(odf_mod.odf_blocks(buffer)), "0. A\n0. A1\nB\n1. C\n")
+
+    def test_should_resume_the_list_that_continue_list_names(self):
+        import office_gt_odf as odf_mod
+        from odf.opendocument import OpenDocumentText
+        from odf.text import List, ListItem, ListLevelStyleNumber, ListStyle, P
+
+        document = OpenDocumentText()
+        numbered = ListStyle(name="Numbered")
+        numbered.addElement(ListLevelStyleNumber(level=1, numformat="1", numsuffix=".", startvalue=1))
+        document.automaticstyles.addElement(numbered)
+
+        def add_list(list_id: str, texts: tuple[str, ...], **attributes: str) -> None:
+            entries = List(stylename="Numbered", id=list_id, **attributes)
+            for text in texts:
+                item = ListItem()
+                item.addElement(P(text=text))
+                entries.addElement(item)
+            document.text.addElement(entries)
+
+        add_list("A", ("One", "Two", "Three", "Four", "Five"))
+        add_list("B", ("Other",))
+        add_list("C", ("Six",), continuelist="A")
+        buffer = io.BytesIO()
+        document.save(buffer)
+        buffer.seek(0)
+
+        self.assertEqual(
+            blocks_mod.render_text(odf_mod.odf_blocks(buffer)),
+            "1. One\n2. Two\n3. Three\n4. Four\n5. Five\n1. Other\n6. Six\n",
+        )
+
+
+@unittest.skipUnless(_has("odf"), "odfpy is not installed (uv group bench-gt)")
+class OdsTests(unittest.TestCase):
+    def test_should_keep_repeated_cells_and_rows_at_their_positions(self):
+        import office_gt_odf as odf_mod
+        from odf.opendocument import OpenDocumentSpreadsheet
+        from odf.table import Table, TableCell, TableRow
+        from odf.text import P
+
+        def cell(text: str = "", repeated: int = 1) -> object:
+            result = TableCell(numbercolumnsrepeated=repeated, valuetype="string")
+            if text:
+                result.addElement(P(text=text))
+            return result
+
+        document = OpenDocumentSpreadsheet()
+        sheet = Table(name="Sheet1")
+        header = TableRow()
+        for text in ("a", "b", "c"):
+            header.addElement(cell(text))
+        sheet.addElement(header)
+        spaced = TableRow()
+        spaced.addElement(cell("A"))
+        spaced.addElement(cell(repeated=1025))
+        spaced.addElement(cell("B"))
+        sheet.addElement(spaced)
+        repeated = TableRow(numberrowsrepeated=2)
+        repeated.addElement(cell("R"))
+        sheet.addElement(repeated)
+        document.spreadsheet.addElement(sheet)
+        buffer = io.BytesIO()
+        document.save(buffer)
+        buffer.seek(0)
+
+        heading, table = odf_mod.odf_blocks(buffer)
+        self.assertEqual(heading[0], "heading")
+        self.assertEqual(table[0], "table")
+        self.assertEqual(table[1][0][:3], ["a", "b", "c"])
+        self.assertEqual(table[1][1][:2], ["A", ""])
+        self.assertEqual(table[1][1][-1], "B")
+        self.assertEqual(len(table[1][1]), 1027)
+        self.assertEqual(table[1][2:], [["R"] + [""] * 1026] * 2)
+
+    def test_should_report_a_table_that_repeats_past_the_render_limit(self):
+        import office_gt_odf as odf_mod
+        from odf.opendocument import OpenDocumentSpreadsheet
+        from odf.table import Table, TableCell, TableRow
+        from odf.text import P
+
+        document = OpenDocumentSpreadsheet()
+        sheet = Table(name="Sheet1")
+        row = TableRow(numberrowsrepeated=odf_mod._MAX_TABLE_ROWS + 1)
+        cell = TableCell(valuetype="string")
+        cell.addElement(P(text="R"))
+        row.addElement(cell)
+        sheet.addElement(row)
+        document.spreadsheet.addElement(sheet)
+        buffer = io.BytesIO()
+        document.save(buffer)
+        buffer.seek(0)
+
+        with self.assertRaisesRegex(ValueError, "repeats past"):
+            odf_mod.odf_blocks(buffer)
 
 
 if __name__ == "__main__":

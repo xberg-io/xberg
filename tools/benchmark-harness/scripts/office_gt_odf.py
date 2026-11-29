@@ -33,6 +33,20 @@ from office_gt_math import from_etree, mathml_to_latex
 
 _ODF_UNITS_MM = {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6, "px": 25.4 / 96, "": 1.0}
 _ODF_SKIPPED_CLASSES = {"page-number", "footer", "date-time", "header"}
+# Repeated rows and cells are expanded in full so later content keeps its position; a table past these
+# limits is reported rather than silently truncated into a different table. ~keep
+_MAX_TABLE_ROWS = 100_000
+_MAX_TABLE_CELLS = 2_000_000
+
+
+def _check_table_size(rows: int, count: int, width: int) -> None:
+    """Refuse a table that repeats past the sizes the renderer expands, rather than truncating it."""
+    if rows + count > _MAX_TABLE_ROWS:
+        raise ValueError(f"table repeats past {_MAX_TABLE_ROWS} rows")
+    if (rows + count) * width > _MAX_TABLE_CELLS:
+        raise ValueError(f"table repeats past {_MAX_TABLE_CELLS} cells")
+
+
 _XLINK = "http://www.w3.org/1999/xlink"
 
 
@@ -76,6 +90,7 @@ class _OdfNumbering:
         self.list_styles = list_styles
         self.outline = outline
         self.list_counters: dict[str, list[int | None]] = {}
+        self.list_counters_by_id: dict[str, list[int | None]] = {}
         self.heading_counters: list[int | None] = [None] * 11
 
     def heading(self, level: int, restart: bool, start: str | None) -> str:
@@ -103,11 +118,22 @@ class _OdfNumbering:
         defined = [lvl for lvl in levels if lvl <= level]
         return levels[max(defined)] if defined else None
 
-    def counters(self, style: str | None, resumes: bool) -> list[int | None]:
-        """The counters of a top-level list: its style's previous ones when it continues numbering."""
-        counters = self.list_counters.get(style or "") if resumes else None
-        counters = counters if counters is not None else [None] * 11
+    def counters(
+        self, style: str | None, resumes: bool, continued: str | None = None, list_id: str | None = None
+    ) -> list[int | None]:
+        """The counters of a top-level list: those of the list `text:continue-list` names, its style's
+        previous ones when it continues numbering implicitly, or fresh ones. The returned list is
+        recorded under the list's `xml:id` so a later `continue-list` can resume from where it ended.
+        """
+        if continued is not None and continued in self.list_counters_by_id:
+            counters = list(self.list_counters_by_id[continued])
+        elif resumes and style in self.list_counters:
+            counters = self.list_counters[style]
+        else:
+            counters = [None] * 11
         self.list_counters[style or ""] = counters
+        if list_id:
+            self.list_counters_by_id[list_id] = counters
         return counters
 
     def ordered(self, context: _ListContext) -> bool:
@@ -311,11 +337,10 @@ class _OdfReader:
         ns = self.ns
         if context is None:
             style = self._attr(node, ns.TEXTNS, "style-name")
-            resumes = bool(
-                self._attr(node, ns.TEXTNS, "continue-numbering") == "true"
-                or self._attr(node, ns.TEXTNS, "continue-list")
-            )
-            context = _ListContext(0, style, self.numbering.counters(style, resumes))
+            resumes = self._attr(node, ns.TEXTNS, "continue-numbering") == "true"
+            continued = self._attr(node, ns.TEXTNS, "continue-list")
+            counters = self.numbering.counters(style, resumes, continued, self._attr(node, ns.XMLNS, "id"))
+            context = _ListContext(0, style, counters)
         else:
             style = self._attr(node, ns.TEXTNS, "style-name") or context.style
             context = _ListContext(context.depth + 1, style, context.counters)
@@ -388,18 +413,19 @@ class _OdfReader:
             for cell in self._elements(row):
                 if cell.qname[1] not in {"table-cell", "covered-table-cell"}:
                     continue
-                count = min(_int(self._attr(cell, ns.TABLENS, "number-columns-repeated"), 1), 1024)
+                count = max(_int(self._attr(cell, ns.TABLENS, "number-columns-repeated"), 1), 1)
                 text = "" if cell.qname[1] == "covered-table-cell" else self._plain(cell)
                 cells += [text] * count
             while cells and not cells[-1]:
                 cells.pop()
-            count = _int(self._attr(row, ns.TABLENS, "number-rows-repeated"), 1)
+            count = max(_int(self._attr(row, ns.TABLENS, "number-rows-repeated"), 1), 1)
             if not cells:
                 pending_empty += count
                 continue
-            rows += [[] for _ in range(min(pending_empty, 10_000))]
+            _check_table_size(len(rows), pending_empty + count, len(cells))
+            rows += [[] for _ in range(pending_empty)]
             pending_empty = 0
-            rows += [list(cells) for _ in range(min(count, 10_000))]
+            rows += [list(cells) for _ in range(count)]
         return rows
 
     def block(self, node: Any, out: list[Block]) -> None:
