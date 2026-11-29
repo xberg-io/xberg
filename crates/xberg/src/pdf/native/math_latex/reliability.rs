@@ -9,6 +9,11 @@ use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SCRIPT_SIZE
 /// (`=_{2}`, a leading `^{`) or unbalanced braces mark a base or fraction part that landed in the
 /// wrong place.
 pub(super) fn tex_is_reliable(tex: &str) -> bool {
+    // Lone points or digits hung one after another on no base (`{}_{.}{}_{7}`) are the pieces of
+    // a number on another row.
+    if fragments_a_number(tex) {
+        return false;
+    }
     if tex
         .match_indices("{}")
         .any(|(at, group)| !tex[at + group.len()..].starts_with(['^', '_']))
@@ -37,7 +42,7 @@ pub(super) fn tex_is_reliable(tex: &str) -> bool {
 }
 
 /// Whether `formula` keeps every glyph of its rows that belongs with it: no text-font digit
-/// going on with a script-size number of its row (the `.3` of an exponent `+0.3` read as
+/// going on with, or going before, a script-size number of its row (the `.3` of an exponent `+0.3` read as
 /// `^{+0}`), no script-size math glyph touching a script-size member on its row as the next
 /// glyph of that script or fraction part (the `c` of a numerator `29c` left on a line of its
 /// own), and no prose word set between its leftmost and rightmost glyph on its axis (`x=\xi`
@@ -81,20 +86,23 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
             && row.iter().any(|member| {
                 member.size <= script
                     && piece.gap(member) <= formula.size * CLUSTER_GAP_EM
-                    && ((judges_glyphs && piece.is_math()) || continues_number(member.text, piece.text))
+                    && ((judges_glyphs && piece.is_math())
+                        || (piece.x0 >= member.x0 && continues_number(member.text, piece.text))
+                        || (piece.x1 <= member.x1 && continues_number(piece.text, member.text)))
             });
         !row.is_empty() && (inside || continues_a_part)
     })
 }
 
-/// Whether text-font `next` goes on with the number `member` ends with (`+0` then `.3`).
+/// Whether text-font `next` goes on with the number `member` ends with (`+0` then `.3`, or
+/// the point of `.3` drawn as a glyph of its own).
 fn continues_number(member: &str, next: &str) -> bool {
     let next = next.trim_start();
     member.trim_end().ends_with(|c: char| c.is_ascii_digit())
         && (next.starts_with(|c: char| c.is_ascii_digit())
             || next
                 .strip_prefix(['.', ','])
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit())))
 }
 
 /// Whether two glyphs on `formula`'s axis stand apart with nothing between them: a gap wider
@@ -122,4 +130,26 @@ pub(super) fn juxtaposes_apart_glyphs(formula: &Formula<'_>) -> bool {
             && !left.text.trim_end().chars().next_back().is_some_and(joins)
             && !right.text.trim_start().chars().next().is_some_and(joins)
     })
+}
+
+/// Whether `tex` hangs two lone points or digits on no base one right after the other.
+fn fragments_a_number(tex: &str) -> bool {
+    tex.match_indices("{}").any(|(at, _)| {
+        let rest = &tex[at + 2..];
+        rest.strip_prefix(['_', '^'])
+            .and_then(after_lone_group)
+            .and_then(|after| after.strip_prefix("{}"))
+            .and_then(|after| after.strip_prefix(['_', '^']))
+            .and_then(after_lone_group)
+            .is_some()
+    })
+}
+
+/// The text after a leading group holding one point or digit (`{.}`, `{7}`).
+fn after_lone_group(body: &str) -> Option<&str> {
+    let mut chars = body.chars();
+    match (chars.next(), chars.next(), chars.next()) {
+        (Some('{'), Some(c), Some('}')) if c == '.' || c.is_ascii_digit() => Some(&body[3..]),
+        _ => None,
+    }
 }

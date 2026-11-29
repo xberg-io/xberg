@@ -272,6 +272,7 @@ fn rewrite_with_baselines(
         {
             let opening: String = source.text.trim_end().chars().rev().take(count).collect();
             formula.tex.insert_str(0, &opening.chars().rev().collect::<String>());
+            formula.x0 = formula.x0.min(trimmed.bbox.x + trimmed.bbox.width);
             replacement[index] = (!trimmed.text.trim().is_empty()).then_some(trimmed);
             removed[index] = true;
         }
@@ -370,13 +371,20 @@ fn name_kept_radicals(spans: &[TextSpan], removed: &[bool], replacement: &mut [O
 /// moved to the end of the glyph before them; `None` when the glyph positions are unknown.
 fn trim_trailing_chars(span: &TextSpan, count: usize) -> Option<TextSpan> {
     let kept = span.text.trim_end().chars().count().checked_sub(count)?;
-    let chars = span.to_chars();
-    let last = chars.get(kept.checked_sub(1)?)?;
     let mut trimmed = span.clone();
     trimmed.text = span.text.chars().take(kept).collect();
+    if kept == 0 {
+        trimmed.bbox.width = 0.0;
+        trimmed.char_widths.clear();
+        trimmed.char_x_offsets.clear();
+        return Some(trimmed);
+    }
+    let chars = span.to_chars();
+    let last = chars.get(kept - 1)?;
     trimmed.bbox.width = (last.bbox.x + last.bbox.width - span.bbox.x).max(0.0);
+    let char_count = span.text.chars().count();
     for positions in [&mut trimmed.char_widths, &mut trimmed.char_x_offsets] {
-        if positions.len() >= kept {
+        if positions.len() == char_count {
             positions.truncate(kept);
         } else {
             positions.clear();
@@ -787,11 +795,12 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         let mut members: std::collections::HashSet<usize> = unit.iter().map(|piece| piece.span).collect();
         while changed {
             changed = false;
+            let others = scripts_of_other_rows(&remaining, &members, size);
             for &piece in &remaining {
                 if members.contains(&piece.span)
                     || covers_axis(piece)
                     || !hangs_off(piece, &unit, base, size)
-                    || scripts_another_row(piece, &remaining, &members, size)
+                    || others.contains(&piece.span)
                 {
                     continue;
                 }
@@ -829,6 +838,36 @@ fn scripts_another_row(
                 && piece.x0 >= other.x0
                 && piece.x0 - other.x1 <= size * SCRIPT_REACH_EM
         })
+}
+
+/// The script-size pieces that script a full-size glyph of another row ([`scripts_another_row`]),
+/// with every script-size piece chained to one of them on its baseline: the `.3` after the `+0`
+/// of an exponent `+0.3` belongs to the same row as the `+0`.
+fn scripts_of_other_rows(
+    remaining: &[&Piece<'_>],
+    members: &std::collections::HashSet<usize>,
+    size: f32,
+) -> std::collections::HashSet<usize> {
+    let script = |piece: &Piece<'_>| piece.size <= size * SCRIPT_SIZE_RATIO && !members.contains(&piece.span);
+    let mut found: Vec<&Piece<'_>> = remaining
+        .iter()
+        .copied()
+        .filter(|piece| script(piece) && scripts_another_row(piece, remaining, members, size))
+        .collect();
+    let mut index = 0;
+    while let Some(&anchor) = found.get(index) {
+        for &piece in remaining {
+            if script(piece)
+                && !found.iter().any(|known| known.span == piece.span)
+                && (piece.base - anchor.base).abs() <= size * ROW_TOLERANCE_EM
+                && piece.gap(anchor) <= size * CLUSTER_GAP_EM
+            {
+                found.push(piece);
+            }
+        }
+        index += 1;
+    }
+    found.into_iter().map(|piece| piece.span).collect()
 }
 
 /// Whether `piece` attaches to a formula whose axis is at `base`.

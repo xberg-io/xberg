@@ -372,6 +372,7 @@ fn rebuilt_tex_with_misplaced_scripts_is_not_published() {
         "^{x^{3}}",
         "a+_{3}b",
         "\\frac{dy}{dx",
+        "3359.7_{-6}^{+1.3}{}_{.}{}_{.}{}_{7}{}_{V}",
     ] {
         assert!(!tex_is_reliable(broken), "{broken}");
     }
@@ -380,6 +381,7 @@ fn rebuilt_tex_with_misplaced_scripts_is_not_published() {
         "e^{-ax}",
         "f_{j+1}'",
         "{}^{14}\\mathrm{C}",
+        "{}^{2}W(\\omega)d\\omega.",
         "x_{1}^{2}",
         "(a+b)^{2}",
     ] {
@@ -874,9 +876,8 @@ fn should_leave_the_exponent_of_the_line_below_to_that_line() {
 }
 
 /// arXiv 2405.00569 p9, `\alpha + 2^2\beta = \frac{a}{16} + \frac{13b}{80} + \frac{29c}{80}`: the `c` of
-/// the last numerator is taken by the line above, so the rebuilt formula would read
-/// `\frac{29}{80}` and drop it; a glyph left on one of a formula's rows inside its extent refuses
-/// the formula.
+/// the last numerator is never dropped from the formula: either the fraction holds it or, where
+/// the line above takes it, the formula is refused and the `c` stays as source text.
 #[test]
 fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
     const R7: &str = "AHUVMQ+CMR7";
@@ -914,7 +915,10 @@ fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
     let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
     let joined = texts(&rewritten).join(" ");
     assert!(!joined.contains("\\frac{29}{80}"), "{joined}");
-    assert!(texts(&rewritten).contains(&"c"), "{joined}");
+    assert!(
+        joined.contains("\\frac{29c}{80}") || texts(&rewritten).contains(&"c"),
+        "{joined}"
+    );
 }
 
 /// Gutenberg 38769 p281, `x = \xi` *if* `\phi'(\xi) = 0, \phi'(x) > 0`: the prose word between
@@ -1123,4 +1127,49 @@ fn should_not_set_apart_a_decimal_split_across_touching_spans() {
         .map(|rewritten| texts(&rewritten).concat())
         .unwrap_or_default();
     assert!(!joined.contains("\\ "), "{joined}");
+}
+
+/// arXiv 2312.13591 p8, two masses set one over the other, `3409.2^{+0.3}_{-1.0}` and
+/// `3409.0^{+0.7}_{-3.6}`: the `.3` after the `+0` of the upper exponent, drawn in another font,
+/// belongs to that exponent, not to the lower row, so each mass keeps both of its scripts whole.
+#[test]
+fn should_keep_each_stacked_mass_with_its_own_whole_scripts() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/arxiv-2312.13591v2-p8.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("the page sets math");
+    let formulas = texts(&rewritten);
+    for (mass, up, down) in [
+        ("3409.2", "^{+0.3}", "_{-1.0}"),
+        ("3409.0", "^{+0.7}", "_{-3.6}"),
+        ("3356.0", "^{+3.7}", "_{-7.6}"),
+        ("3359.7", "^{+1.3}", "_{-6.6}"),
+    ] {
+        assert!(
+            formulas
+                .iter()
+                .any(|text| text.contains(mass) && text.contains(up) && text.contains(down)),
+            "{mass}{down}{up} is not whole in {formulas:?}"
+        );
+    }
+}
+
+/// The other half of `+0.3`: a formula holding the `.3` of an exponent whose `+0`, to its left,
+/// it left out continues that number, so it is not published either way round.
+#[test]
+fn should_not_publish_an_exponent_whose_glyph_before_was_left_out() {
+    const R7: &str = "AHUVMQ+CMR7";
+    let spans = [
+        span("3409.2", MR, 9.96, 100.0, 27.0, 400.0),
+        span(".", "CMMI6", 6.97, 134.6, 2.27, 403.6),
+        span("3", R7, 6.97, 136.9, 3.65, 403.6),
+        span("+0", R7, 6.97, 127.5, 7.0, 403.6),
+    ];
+    let formula = formula_of(&spans[..3], "3409.2^{.3}");
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    assert!(!super::reliability::holds_every_glyph_inside(&formula, &pieces));
 }
