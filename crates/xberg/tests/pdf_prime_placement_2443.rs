@@ -4,7 +4,7 @@ mod helpers;
 
 use helpers::{extract_bytes_document_blocking, get_test_documents_dir};
 use sha2::{Digest, Sha256};
-use xberg::types::document_structure::AnnotationKind;
+use xberg::types::document_structure::{AnnotationKind, NodeContent};
 use xberg::{ExtractionConfig, OutputFormat};
 
 fn derivatives_and_integrals_page() -> xberg::ExtractedDocument {
@@ -47,6 +47,8 @@ fn derivatives_and_integrals_page() -> xberg::ExtractedDocument {
     result
 }
 
+/// The page's math is rebuilt as LaTeX (59f2f10760): the displayed equation is a formula
+/// node, each prime is a LaTeX `'` on its operand and the subscript zero is `_{0}`.
 #[test]
 fn should_keep_each_geometric_prime_with_its_operand_in_the_source_equation() {
     let result = derivatives_and_integrals_page();
@@ -56,16 +58,20 @@ fn should_keep_each_geometric_prime_with_its_operand_in_the_source_equation() {
         .iter()
         .filter_map(|node| {
             let compact = node.content.text()?.split_whitespace().collect::<String>();
-            (compact.contains("(PRP") && compact.contains("(ONPP0)")).then_some((node, compact))
+            (compact.contains("(PRP") && compact.contains("(ONPP_{0})")).then_some((node, compact))
         })
         .collect();
     assert_eq!(equations.len(), 1, "the actual displayed equation must survive");
     let (node, compact) = &equations[0];
     assert!(
-        compact.contains("(PRP′)+(NN′RP)=(NN′P′P)"),
+        matches!(node.content, NodeContent::Formula { .. }),
+        "the displayed equation is a formula node"
+    );
+    assert!(
+        compact.contains("(PRP')+(NN'RP)=(NN'P'P)"),
         "all four geometric primes must stay with their actual operands: {compact}",
     );
-    for (offset, glyph) in node.content.text().unwrap().match_indices('′') {
+    for (offset, glyph) in node.content.text().unwrap().match_indices('\'') {
         assert!(!node.annotations.iter().any(|annotation| {
             matches!(annotation.kind, AnnotationKind::Subscript | AnnotationKind::Superscript)
                 && (annotation.start as usize) < offset + glyph.len()
@@ -88,13 +94,14 @@ fn should_keep_prose_quotes_and_the_actual_area_subscript() {
         })
         .expect("original prose and ordinary quotes");
     let text = node.content.text().unwrap();
-    let position = text.find("P0").expect("actual P0 notation") + 1;
+    let math = "$ONPP_{0}$";
+    let position = text.find(math).expect("actual P0 notation as inline math");
     assert!(
         node.annotations.iter().any(|annotation| {
-            annotation.kind == AnnotationKind::Subscript
+            annotation.kind.math_display() == Some(false)
                 && annotation.start as usize == position
-                && annotation.end as usize == position + 1
+                && annotation.end as usize == position + math.len()
         }),
-        "retain the true subscript and its byte range",
+        "retain the true subscript as inline math and its byte range",
     );
 }

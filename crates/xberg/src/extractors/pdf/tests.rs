@@ -10503,6 +10503,9 @@ mod inline_vlm_tables {
     use crate::core::config::{OcrConfig, OutputFormat};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 
+    /// The `ocr.output_format` the canned backend last received.
+    static LAST_OUTPUT_FORMAT: std::sync::Mutex<Option<OutputFormat>> = std::sync::Mutex::new(None);
+
     struct CannedVlm;
 
     impl Plugin for CannedVlm {
@@ -10533,6 +10536,7 @@ mod inline_vlm_tables {
             image: &[u8],
             config: &OcrConfig,
         ) -> crate::Result<crate::types::ExtractedDocument> {
+            *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
             crate::llm::vlm_ocr::build_vlm_result(
                 "| H |\n|---|\n| v |".into(),
                 None,
@@ -10578,5 +10582,32 @@ mod inline_vlm_tables {
         assert_eq!(tables.len(), 1);
         assert_eq!(tables[0].cells, [["H"], ["v"]]);
         assert_eq!(tables[0].page_number, 1);
+    }
+
+    /// A caller-set `ocr.output_format` reaches the VLM backend on the inline-image route as it
+    /// does on the PDF page routes, so a plain answer is not parsed into a table (#3503).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_keeps_a_caller_set_plain_vlm_output_format() {
+        *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
+        let _ = crate::plugins::unregister_ocr_backend("vlm");
+        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
+        let _restore = RestoreBuiltin;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ocr: Some(OcrConfig {
+                backend: "vlm".into(),
+                output_format: Some(OutputFormat::Plain),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage::default()];
+        apply_inline_image_ocr(&mut images, &config)
+            .await
+            .expect("inline image OCR");
+        assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
+        let ocr_result = images[0].ocr_result.as_ref().expect("ocr result");
+        assert!(ocr_result.ocr_internal_document.is_none());
     }
 }

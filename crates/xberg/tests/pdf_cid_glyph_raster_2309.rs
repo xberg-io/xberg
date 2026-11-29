@@ -231,17 +231,25 @@ fn single_page_automatic_ocr_keeps_native_text_when_type0_ink_is_missing() {
     }
 }
 
-#[test]
-fn mixed_automatic_ocr_keeps_the_original_redp5110_page_after_type0_ink_loss() {
+fn redp5110_bytes() -> Vec<u8> {
     let path = helpers::get_test_file_path("vendored/docling/pdf/redp5110_sampled.pdf");
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required source {}: {error}", path.display()));
     assert_eq!(
         hex::encode(Sha256::digest(&bytes)),
         "2f6bc92861997d1434c069040dc63447c3e415e8e9eadbd1a8129ba2327ddba5"
     );
+    bytes
+}
+
+/// redp5110 p3 no longer loses Type0 ink: its CID-keyed CFF glyphs render since 34f4e26d19 and its
+/// overprinted process DeviceN body text renders since #3522, so the OCR read replaces the page
+/// and must keep every native word while adding the Highlights list the native layer cannot map. ~keep
+#[test]
+fn mixed_automatic_ocr_of_redp5110_page_3_keeps_every_native_word() {
+    let bytes = redp5110_bytes();
     let models = type0_fixture_models();
-    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
-        let config = type0_fallback_config(models.path(), format);
+    for (format, native_words) in [(OutputFormat::Plain, 185), (OutputFormat::Markdown, 188)] {
+        let config = type0_fallback_config(models.path(), format.clone());
         let native = helpers::extract_bytes_document_blocking(
             &bytes,
             "application/pdf",
@@ -255,32 +263,32 @@ fn mixed_automatic_ocr_keeps_the_original_redp5110_page_after_type0_ink_loss() {
         let pages = automatic.pages.unwrap();
         assert_eq!(pages.len(), 18);
         assert_eq!(pages[2].page_number, 3);
-        assert!(pages[2].content.split_whitespace().count() >= 185);
-        assert_eq!(native.pages.unwrap()[2].content, pages[2].content);
-        assert!(
-            automatic
-                .processing_warnings
-                .iter()
-                .any(|warning| { warning.message.contains("Page 3 retained native text") })
-        );
+        let native_page = &native.pages.unwrap()[2];
         assert_eq!(
-            automatic.extraction_method,
-            Some(xberg::types::ExtractionMethod::Native)
+            native_page.content.split_whitespace().count(),
+            native_words,
+            "{format:?}"
         );
+        let mut read = words(&pages[2].content);
+        for word in words(&native_page.content) {
+            let at = read
+                .iter()
+                .position(|candidate| *candidate == word)
+                .unwrap_or_else(|| panic!("{format:?} page 3 lost the native word {word:?}"));
+            read.swap_remove(at);
+        }
+        assert!(
+            pages[2].content.contains("Enhance the performance of your"),
+            "{format:?}"
+        );
+        assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Mixed), "{format:?}");
     }
 }
 
-/// The information-loss check keeps the marked page before the Type0 pass runs, and the page still
-/// reports why its native text stays: the warning names the page and the lost Type0 glyph ink. ~keep
+/// No redp5110 page loses Type0 glyph ink any more, so no page reports being kept for it. ~keep
 #[test]
-fn a_page_kept_by_the_loss_check_reports_the_lost_type0_glyph_ink() {
-    const WARNING: &str = "Page 3 retained native text after its OCR render lost Type0 glyph ink.";
-    let path = helpers::get_test_file_path("vendored/docling/pdf/redp5110_sampled.pdf");
-    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required source {}: {error}", path.display()));
-    assert_eq!(
-        hex::encode(Sha256::digest(&bytes)),
-        "2f6bc92861997d1434c069040dc63447c3e415e8e9eadbd1a8129ba2327ddba5"
-    );
+fn redp5110_reports_no_page_kept_for_lost_type0_glyph_ink() {
+    let bytes = redp5110_bytes();
     let models = type0_fixture_models();
     let config = type0_fallback_config(models.path(), OutputFormat::Plain);
     let automatic = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
@@ -290,8 +298,9 @@ fn a_page_kept_by_the_loss_check_reports_the_lost_type0_glyph_ink() {
         .map(|warning| warning.message.to_string())
         .collect();
     assert_eq!(
-        messages.iter().filter(|message| message.as_str() == WARNING).count(),
-        1,
-        "the warning of the kept page is printed once: {messages:#?}"
+        messages,
+        [
+            "Some glyphs in this PDF have no Unicode value, and their characters are missing from the text that OCR did not replace."
+        ]
     );
 }

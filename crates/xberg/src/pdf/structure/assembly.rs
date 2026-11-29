@@ -614,7 +614,7 @@ fn remove_recovered_table_lines(
     });
 }
 
-fn paragraph_segment_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32)> {
+pub(super) fn paragraph_segment_bounds(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     paragraph
         .lines
         .iter()

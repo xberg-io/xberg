@@ -32,15 +32,11 @@ w<sub>0</sub> = 8e73b0f7 w<sub>1</sub> = da0e6452 w<sub>2</sub> = c810f32b
 
 w<sub>3</sub> = 809079e5 w<sub>4</sub> = 62f8ead2 w<sub>5</sub> = 522c6b7b
 
-$w&#91;i&#93; = i$ (dec) temp RO After
+$w&#91;i&#93; = i$ (dec) temp After RO TWO R D() After SU
 
-TWO R D() SU
+BWO R D() Rcon[i/Nk]
 
-After
-
-BWO R D()
-
-Rcon[i/Nk] After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]
+After with XOR Rcon w[i−Nk] temp⊕ w[i−Nk]
 
 | 6 | 522c6b7b 2c6b7b52 717f2100 01000000 707f2100 | 8e73b0f7 | fe0c91f7 |
 | --- | --- | --- | --- |

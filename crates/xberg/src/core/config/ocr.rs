@@ -1278,6 +1278,15 @@ impl OcrConfig {
         (!selected.is_empty()).then_some(selected)
     }
 
+    /// Hands an image route's backend the extraction's `output_format`, except that a caller-set
+    /// `output_format` is kept for a backend that answers in Markdown, as on the PDF page routes (#3503).
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+    pub(crate) fn inherit_output_format(&mut self, output_format: &OutputFormat) {
+        if self.output_format.is_none() || !crate::plugins::registry::ocr_backend_answers_in_markdown(&self.backend) {
+            self.output_format = Some(output_format.clone());
+        }
+    }
+
     #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
     pub(crate) fn apply_public_element_policy(&self, document: &mut crate::types::ExtractedDocument) {
         document.ocr_elements = self.select_public_elements(document.ocr_elements.take());
