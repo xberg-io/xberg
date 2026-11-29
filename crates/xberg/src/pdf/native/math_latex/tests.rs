@@ -848,7 +848,7 @@ fn should_leave_the_exponent_of_the_line_below_to_that_line() {
     const SUP: &str = "GFCZPI+CMR8";
     let line = |label: &str, inner: &str, tail: &str, base: f32| {
         vec![
-            span(label, BX, 11.96, 184.16, 17.19, base),
+            span(label, BX, 11.96, 184.16, 13.19, base),
             span(" (", R12, 11.96, 201.34, 12.36, base),
             span("a", MMI, 11.96, 213.70, 6.14, base),
             span(inner, R12, 11.96, 219.85, 20.27, base),
@@ -1032,7 +1032,7 @@ fn should_not_read_two_glyphs_apart_on_a_row_as_one_formula() {
 #[test]
 fn should_keep_a_problem_label_apart_from_a_leading_coefficient() {
     let spans = vec![
-        span("14.", "XULGOR+CMBX12", 11.96, 184.16, 17.19, 400.0),
+        span("14.", "XULGOR+CMBX12", 11.96, 184.16, 13.19, 400.0),
         span(" 16", MR, 11.96, 201.34, 12.36, 400.0),
         span("c", MMI, 11.96, 213.70, 5.04, 400.0),
         span("2", "GFCZPI+CMR8", 7.97, 218.74, 4.23, 404.11),
@@ -1086,4 +1086,41 @@ fn should_not_read_a_display_beside_a_centred_equation_number_as_a_fraction() {
         .map(|rewritten| texts(&rewritten).join(" "))
         .unwrap_or_default();
     assert!(!joined.contains("\\frac"), "{joined}");
+}
+
+/// One prose span lends its `)` to the formula before it and its `(` to the one after it
+/// (`(x^2) and (y^3)`): each formula takes its own bracket once and the prose keeps ` and `.
+#[test]
+fn should_lend_each_bracket_of_one_prose_span_once() {
+    let spans = vec![
+        span("Take", MR, 11.96, 30.0, 25.0, 400.0),
+        span("(", MR, 11.96, 60.0, 4.55, 400.0),
+        span("x", MMI, 11.96, 64.6, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 71.3, 4.23, 404.11),
+        span(") and (", MR, 11.96, 75.9, 34.0, 400.0),
+        span("y", MMI, 11.96, 110.4, 5.85, 400.0),
+        span("3", "GFCZPI+CMR8", 7.97, 116.3, 4.23, 404.11),
+        span(")", MR, 11.96, 120.9, 4.55, 400.0),
+        span(" here", MR, 11.96, 126.0, 25.0, 400.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formulas are rewritten");
+    let text = texts(&rewritten).concat();
+    assert_eq!(text.matches('(').count(), 2, "{text}");
+    assert_eq!(text.matches(')').count(), 2, "{text}");
+    assert!(text.contains("$(x^{2})$") && text.contains("$(y^{3})$"), "{text}");
+}
+
+/// A decimal split across two touching spans (`3.` and `14`) is no label: it stays one number.
+#[test]
+fn should_not_set_apart_a_decimal_split_across_touching_spans() {
+    let spans = vec![
+        span("3.", MR, 11.96, 100.0, 9.0, 400.0),
+        span("14", MR, 11.96, 109.0, 11.7, 400.0),
+        span("x", MMI, 11.96, 120.7, 6.65, 400.0),
+        span("2", "GFCZPI+CMR8", 7.97, 127.4, 4.23, 404.11),
+    ];
+    let joined = rewrite_math_spans(&spans)
+        .map(|rewritten| texts(&rewritten).concat())
+        .unwrap_or_default();
+    assert!(!joined.contains("\\ "), "{joined}");
 }

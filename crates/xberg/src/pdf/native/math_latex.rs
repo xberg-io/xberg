@@ -63,6 +63,8 @@ const FRACTION_LEFT_GAP_EM: f32 = 0.08;
 const LIMIT_OFFSET_EM: f32 = 0.8;
 /// Largest gap, in ems, between the pieces of one script or fraction part.
 const CLUSTER_GAP_EM: f32 = 0.35;
+/// Smallest gap, in ems, between a problem label and its formula: most of a word space.
+const LABEL_GAP_EM: f32 = 0.15;
 /// Gap, in ems, wider than any space TeX sets between two glyphs of one formula row: a quad
 /// apart, or two array columns (`2\arraycolsep`, about one em) apart.
 const WORD_GAP_EM: f32 = 2.0;
@@ -256,19 +258,28 @@ fn rewrite_with_baselines(
     }
     let mut replacement: Vec<Option<TextSpan>> = vec![None; spans.len()];
     let mut removed = vec![false; spans.len()];
+    // A prose span can lend a closing bracket to the formula before it and an opening bracket to
+    // the one after it (`) and (`): each trim applies to what the previous one left.
+    let lender = |replacement: &[Option<TextSpan>], removed: &[bool], index: usize| {
+        replacement[index]
+            .clone()
+            .or_else(|| (!removed[index]).then(|| spans[index].clone()))
+    };
     for formula in &mut formulas {
         if let Some((index, count)) = formula.openers
-            && let Some(trimmed) = trim_trailing_chars(&spans[index], count)
+            && let Some(source) = lender(&replacement, &removed, index)
+            && let Some(trimmed) = trim_trailing_chars(&source, count)
         {
-            let opening: String = spans[index].text.trim_end().chars().rev().take(count).collect();
+            let opening: String = source.text.trim_end().chars().rev().take(count).collect();
             formula.tex.insert_str(0, &opening.chars().rev().collect::<String>());
             replacement[index] = (!trimmed.text.trim().is_empty()).then_some(trimmed);
             removed[index] = true;
         }
         if let Some((index, count)) = formula.closers
-            && let Some(trimmed) = trim_leading_chars(&spans[index], count)
+            && let Some(source) = lender(&replacement, &removed, index)
+            && let Some(trimmed) = trim_leading_chars(&source, count)
         {
-            formula.tex.extend(spans[index].text.chars().take(count));
+            formula.tex.extend(source.text.chars().take(count));
             formula.x1 = formula.x1.max(trimmed.bbox.x);
             replacement[index] = (!trimmed.text.trim().is_empty()).then_some(trimmed);
             removed[index] = true;
@@ -377,12 +388,15 @@ fn trim_trailing_chars(span: &TextSpan, count: usize) -> Option<TextSpan> {
 /// `tex` with a space after a leading problem label (`14.`), which would otherwise read as part
 /// of the formula (`14.16c^{2}` as the decimal `14.16`).
 fn apart_from_label(tex: String, members: &[&Piece<'_>]) -> String {
-    let Some(label) = members.first().map(|piece| piece.text.trim()) else {
+    let (Some(first), Some(next)) = (members.first(), members.get(1)) else {
         return tex;
     };
-    let is_label = label
-        .strip_suffix('.')
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    let label = first.text.trim();
+    // A label stands a space before its formula; `3.` touching `14` is one decimal.
+    let is_label = next.x0 - first.x1 >= first.size * LABEL_GAP_EM
+        && label
+            .strip_suffix('.')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
     if is_label && tex.len() > label.len() && tex.starts_with(label) {
         format!("{label}\\ {}", &tex[label.len()..])
     } else {
