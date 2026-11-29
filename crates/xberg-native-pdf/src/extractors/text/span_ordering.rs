@@ -739,9 +739,6 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
-/// Base-line Y each span would snap to, by `(x, y, width, font_size)` snapshot, or `None`
-/// when the span is not a raised mark. Shared by the extractor's own sort and by the
-/// script-preserving row sort, so both agree on which marks stay inside their line.
 // Base candidates this thread examined for script snapping, so a test can bound the search without timing it.
 // ~keep
 #[cfg(test)]
@@ -749,6 +746,9 @@ thread_local! {
     pub(super) static SNAP_CANDIDATES_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Base-line Y each span would snap to, by `(x, y, width, font_size)` snapshot, or `None`
+/// when the span is not a raised mark. Shared by the extractor's own sort and by the
+/// script-preserving row sort, so both agree on which marks stay inside their line.
 pub(crate) fn snapped_script_baselines(snapshot: &[(f32, f32, f32, f32)], reach: SnapReach) -> Vec<Option<f32>> {
     snapped_script_bases(snapshot, reach)
         .into_iter()
