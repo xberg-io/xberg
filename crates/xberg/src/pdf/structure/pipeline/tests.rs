@@ -5545,8 +5545,8 @@ fn touching_smaller_run_continues_its_word_in_a_wrapped_paragraph() {
     assert_eq!(texts_of(&paragraphs), ["After XOR with Rcon SU  BWO R D ()"]);
 }
 
-/// IRS p590b page 6: `59½` drawn as `59`, a raised `1`, `/` and a smaller `2`, inside a wrapped
-/// paragraph.
+/// The shape of IRS p590b page 6's `59½`, drawn as `59`, a raised `1`, `/` and a smaller `2`,
+/// inside a wrapped paragraph; synthetic geometry.
 #[test]
 fn fraction_drawn_in_two_sizes_stays_in_its_wrapped_paragraph() {
     let segments = vec![
@@ -5591,10 +5591,8 @@ fn small_caps_word_ending_a_line_keeps_the_next_line_in_its_paragraph() {
     );
 }
 
-/// fr-2025-04604-nofa page 5: the small-caps `BY` of a table title starts where `ACRE), ` ends,
-/// after a wrapped list item. Main already reads this page wrongly (the title is welded to the
-/// list item); this keeps the break that output has between the two, rather than marking a word
-/// boundary the page states.
+/// A run ending in a space ends its word, so a size change after it stays a boundary: the
+/// small-caps `BY` that starts where `ACRE), ` ends (fr-2025-04604-nofa page 5).
 #[test]
 fn smaller_run_after_a_run_ending_a_word_in_a_wrapped_paragraph_remains_a_boundary() {
     let mut segments = wrapped_paragraph_with_runs(253.77);
@@ -5630,6 +5628,23 @@ fn large_fragment_a_word_space_from_smaller_text_remains_a_boundary() {
     let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
 
     assert_eq!(texts_of(&paragraphs), ["A wrapped large Title", "body text"]);
+}
+
+#[test]
+fn dominant_size_counts_float_noise_as_one_size() {
+    let body = sized_seg("abcd", 0.0, 100.0, 20.0, 9.96);
+    let noisy_body = sized_seg("efgh", 20.0, 100.0, 20.0, 9.9599);
+    let small_caps = sized_seg("ABCDEF", 40.0, 100.0, 24.0, 7.97);
+
+    assert_eq!(dominant_font_size(&[&body, &noisy_body, &small_caps]), 9.96);
+}
+
+#[test]
+fn dominant_size_tie_goes_to_the_first_size() {
+    let body = sized_seg("abcd", 0.0, 100.0, 20.0, 9.96);
+    let small_caps = sized_seg("EFGH", 20.0, 100.0, 16.0, 7.97);
+
+    assert_eq!(dominant_font_size(&[&body, &small_caps]), 9.96);
 }
 
 #[test]

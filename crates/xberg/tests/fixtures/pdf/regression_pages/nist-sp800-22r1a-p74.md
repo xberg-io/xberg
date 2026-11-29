@@ -30,9 +30,9 @@ The corresponding probabilities can be expressed in terms of the confluent hyper
 
 *e*<sup>−η</sup>  *u* −1η ηe *P* ( *u*)<sup>=</sup>
 
-∑<sub></sub> 
+∑<sub></sub>
 
-= Φ( *U* = <sup>*u*</sup> +1,2,η)<sup>.</sup>
+ = Φ( *U* = <sup>*u*</sup> +1,2,η)<sup>.</sup>
 
 *u*
 

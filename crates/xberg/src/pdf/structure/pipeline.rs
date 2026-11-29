@@ -2939,14 +2939,19 @@ fn continues_word_in_another_size(current_lines: &[&SegmentData]) -> bool {
     (last.font_size - previous.font_size).abs() > 1.5 && continues_word_on_baseline(previous, last)
 }
 
-/// The font size that sets the most characters of the paragraph so far.
+/// Largest difference between two font sizes, in points, read as one size by
+/// [`dominant_font_size`]; a PDF repeats a size with float noise (9.96 and 9.9599).
+const DOMINANT_SIZE_TOLERANCE: f32 = 0.1;
+
+/// The font size that sets the most characters of the paragraph so far; a tie goes to the size
+/// that appears first.
 fn dominant_font_size(current_lines: &[&SegmentData]) -> f32 {
     let mut sizes: Vec<(f32, usize)> = Vec::new();
     for segment in current_lines {
         let characters = segment.text.chars().filter(|ch| !ch.is_whitespace()).count();
         match sizes
             .iter_mut()
-            .find(|(size, _)| (size - segment.font_size).abs() <= f32::EPSILON)
+            .find(|(size, _)| (*size - segment.font_size).abs() <= DOMINANT_SIZE_TOLERANCE)
         {
             Some((_, count)) => *count += characters,
             None => sizes.push((segment.font_size, characters)),
@@ -2954,7 +2959,10 @@ fn dominant_font_size(current_lines: &[&SegmentData]) -> f32 {
     }
     sizes
         .into_iter()
-        .max_by_key(|&(_, count)| count)
+        .fold(None, |best: Option<(f32, usize)>, (size, count)| match best {
+            Some((_, best_count)) if best_count >= count => best,
+            _ => Some((size, count)),
+        })
         .map_or(0.0, |(size, _)| size)
 }
 
