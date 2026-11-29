@@ -332,7 +332,7 @@ async fn models_ready(config: &OcrConfig) -> bool {
     let set = match crate::paddle_ocr::RequiredModelSet::resolve(&Default::default(), config) {
         Ok(set) => set,
         Err(error) => {
-            tracing::debug!(%error, "PaddleOCR image fallback skipped: model set unresolved");
+            tracing::debug!(target: "xberg::ocr", %error, "PaddleOCR image fallback skipped: model set unresolved");
             return false;
         }
     };
@@ -347,6 +347,11 @@ async fn models_ready(config: &OcrConfig) -> bool {
 /// The OCR configuration whose PaddleOCR model state an extraction of `mime` under `config`
 /// depends on, or `None` when the fallback cannot run for it. Decided from the request alone
 /// (an unknown MIME type counts as a possible photo), before the image is read.
+///
+/// A container whose children are extracted with the request's config (the set the Tesseract
+/// selectors' `may_run_ocr` admits through `extracts_children`) can hand a child photo to the
+/// image extractor, so it is keyed too. A PDF, a non-camera image and an embedded image read by
+/// `process_images_with_ocr` never reach the fallback.
 pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Option<OcrConfig> {
     if !config.use_cache || config.effective_disable_ocr() {
         return None;
@@ -354,8 +359,11 @@ pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Op
     let mime = mime
         .map(|mime| mime.split(';').next().unwrap_or_default().trim())
         .unwrap_or_default();
+    let reaches_image_extractor = mime.is_empty()
+        || is_camera_type(mime)
+        || crate::core::extractor::cache_context::extracts_children(config, mime);
     let ocr = config.ocr_or_default().into_owned();
-    ((mime.is_empty() || is_camera_type(mime)) && eligible(config, &ocr, mime)).then_some(ocr)
+    (reaches_image_extractor && eligible(config, &ocr, mime)).then_some(ocr)
 }
 
 /// The identity of the PaddleOCR model files a fallback for `ocr` would read: the resolved cache
@@ -424,21 +432,32 @@ async fn retry_with(
         return Ok((primary, None));
     };
     if !sparse_unreliable_read(&primary) {
+        tracing::debug!(
+            target: "xberg::ocr",
+            consulted = false,
+            "PaddleOCR image fallback not consulted: the Tesseract read is reliable"
+        );
         return Ok((primary, None));
     }
     let config = paddle_read_config(effective);
     if !ready(&config).await {
-        tracing::debug!("PaddleOCR image fallback skipped: models are not cached locally");
+        tracing::debug!(target: "xberg::ocr", "PaddleOCR image fallback skipped: models are not cached locally");
         return Ok((primary, None));
     }
     let thresholds = original.effective_thresholds();
-    let (selected, adopted) = read_if_better(
-        cancel,
-        async || paddle.process_image_owned(bytes, &config).await,
-        primary,
-        &thresholds,
+    let span =
+        tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::paddle_fallback", adopted = tracing::field::Empty);
+    let (selected, adopted) = tracing::Instrument::instrument(
+        read_if_better(
+            cancel,
+            async || paddle.process_image_owned(bytes, &config).await,
+            primary,
+            &thresholds,
+        ),
+        span.clone(),
     )
     .await?;
+    span.record("adopted", adopted);
     Ok((selected, adopted.then_some(paddle)))
 }
 
@@ -453,7 +472,7 @@ async fn read_if_better(
     check_cancelled(cancel)?;
     match result {
         Ok(mut candidate) if paddle_read_wins(&primary, &candidate, thresholds) => {
-            tracing::debug!("PaddleOCR image fallback adopted");
+            tracing::debug!(target: "xberg::ocr", "PaddleOCR image fallback adopted");
             candidate.metadata.additional.insert(
                 std::borrow::Cow::Borrowed(FALLBACK_BACKEND_METADATA_KEY),
                 serde_json::Value::String(PADDLE_BACKEND.to_string()),
@@ -461,7 +480,7 @@ async fn read_if_better(
             Ok((candidate, true))
         }
         Ok(_) => {
-            tracing::debug!("PaddleOCR image fallback rejected; keeping the Tesseract read");
+            tracing::debug!(target: "xberg::ocr", "PaddleOCR image fallback rejected; keeping the Tesseract read");
             Ok((primary, false))
         }
         Err(error @ crate::XbergError::Cancelled) => Err(error),

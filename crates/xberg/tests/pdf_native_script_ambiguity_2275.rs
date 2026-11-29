@@ -91,7 +91,7 @@ fn should_not_annotate_mixed_fraction_numerators_as_exponents() {
         "a mixed fraction numerator must have no exponent annotation"
     );
     assert_eq!(
-        result.content.matches("1\n\nat 4~2~%.").count(),
+        result.content.matches("1\n\nat 4<sub>2</sub>%.").count(),
         2,
         "retain both complete legacy mixed rates, including their numerator and denominator"
     );
@@ -112,7 +112,7 @@ fn should_not_annotate_parenthesized_fraction_numerators_as_exponents() {
     assert!(
         result
             .content
-            .contains("1 1 3 π\n\n2. Determine which of (~2~e) and ( 2)<sup>2</sup> is the greater."),
+            .contains("1 1 3 π\n\n2. Determine which of (<sub>2</sub>e) and ( 2)<sup>2</sup> is the greater."),
         "retain the complete legacy fraction context and the genuine existing exponent"
     );
 }
@@ -130,14 +130,40 @@ fn should_not_omit_a_decimal_point_from_a_new_exponent_annotation() {
     );
     if scripts.is_empty() {
         assert!(
-            result
-                .content
-                .contains("and for untripped data 091. *C*~*d*~ =+0 .0017 (3) 258.\n\n0\n\n( Log Re) In arriving"),
+            result.content.contains(
+                "and for untripped data 091. *C*<sub>*d*</sub> =+0 .0017 (3) 258.\n\n0\n\n( Log Re) In arriving"
+            ),
             "retain the complete unchanged source cohort when decimal ownership is unsupported"
         );
     } else {
         assert!(result.content.contains("( Log Re)<sup>2.58</sup>"));
     }
+}
+
+/// Sorted non-whitespace characters of every node, without the `$` delimiters that inline
+/// math writes around its source text: they are markup, not glyphs the page draws.
+fn source_glyph_inventory(result: &xberg::ExtractedDocument) -> String {
+    let document = result.document.as_ref().expect("requested document structure");
+    let mut glyphs = Vec::new();
+    for node in &document.nodes {
+        let Some(text) = node.content.text() else {
+            continue;
+        };
+        let delimiters: Vec<usize> = node
+            .annotations
+            .iter()
+            .filter(|annotation| annotation.kind.math_display() == Some(false))
+            .flat_map(|annotation| [annotation.start as usize, (annotation.end as usize).saturating_sub(1)])
+            .collect();
+        for (offset, character) in text.char_indices() {
+            let delimiter = character == '$' && delimiters.contains(&offset);
+            if !delimiter && !character.is_whitespace() {
+                glyphs.push(character);
+            }
+        }
+    }
+    glyphs.sort_unstable();
+    glyphs.into_iter().collect()
 }
 
 fn assert_complete_power(result: &xberg::ExtractedDocument, power: &str, base: &str) {
@@ -173,18 +199,7 @@ fn should_preserve_both_complete_signed_decimal_powers_on_their_actual_bases() {
         "ntrs-20040081236-p13.pdf",
         "71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308",
     );
-    let mut glyphs = result
-        .document
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .filter_map(|node| node.content.text())
-        .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
-        .collect::<Vec<_>>();
-    glyphs.sort_unstable();
-    let inventory: String = glyphs.into_iter().collect();
+    let inventory = source_glyph_inventory(&result);
     assert_eq!(
         inventory.chars().count(),
         2048,
@@ -207,18 +222,7 @@ fn should_preserve_complete_decimal_powers_in_the_actual_drag_denominators() {
         "ntrs-20040081236-p36.pdf",
         "4002b2651dc5f7a49dcf4c5107a4192974a15817af0df141c91e4a881c096b99",
     );
-    let mut glyphs = result
-        .document
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .filter_map(|node| node.content.text())
-        .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
-        .collect::<Vec<_>>();
-    glyphs.sort_unstable();
-    let inventory: String = glyphs.into_iter().collect();
+    let inventory = source_glyph_inventory(&result);
     assert_eq!(
         inventory.chars().count(),
         2297,

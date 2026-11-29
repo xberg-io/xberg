@@ -39,6 +39,11 @@ pub use element_id::InternalElementId;
 pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
 pub(crate) const MARKDOWN_PLAIN_TEXT_ATTRIBUTE: &str = "xberg:internal:markdown-plain-text";
 pub(crate) const MARKDOWN_ROW_LINES_ATTRIBUTE: &str = "xberg:internal:markdown-row-lines";
+/// Marks a paragraph, list item or table whose `\n` (in its text or its cells) are hard line
+/// breaks the source asked for, which renderers keep instead of folding into spaces.
+pub(crate) const HARD_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:hard-line-breaks";
+/// Marks a paragraph whose line breaks Markdown output keeps as soft breaks; a blank line ends the paragraph.
+pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown-line-breaks";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
 
@@ -73,6 +78,11 @@ const LIST_ITEM_SOURCE_LABEL_ATTRIBUTE: &str = "list_marker";
 /// `HOCR_FONT_SIZE_ATTRIBUTE` (`ocr::hocr_parser`), gated under `feature = "ocr"` and thus
 /// unusable from a bare `pdf` build.
 const MEASURED_FONT_SIZE_ATTRIBUTE: &str = "xberg:internal:font-size-pt";
+
+/// JSON `{table, row, col}` on a table a legacy `.doc` nests in a cell: the
+/// `InternalDocument::tables` index of the table holding it and the cell. The
+/// words are also in that cell's text.
+pub(crate) const DOC_NESTED_TABLE_PARENT_ATTRIBUTE: &str = "xberg:internal:doc-nested-table-parent";
 
 pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-table-grid";
 pub(crate) const NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE: &str = "xberg:internal:native-pdf-headerless-table";
@@ -458,6 +468,50 @@ impl From<InternalDocument> for crate::types::extraction::ExtractedDocument {
 }
 
 impl InternalDocument {
+    /// Apply the content filter to header and footer elements: drop the layers it excludes and opt the
+    /// retained ones into body rendering, which otherwise skips furniture layers.
+    #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
+    pub(crate) fn apply_furniture_filter(&mut self, filter: &crate::core::config::ContentFilterConfig) {
+        let mut dropped_tables = Vec::new();
+        self.elements.retain_mut(|element| {
+            let keep = match element.layer {
+                ContentLayer::Header => filter.include_headers,
+                ContentLayer::Footer => filter.include_footers,
+                _ => return true,
+            };
+            if !keep && let ElementKind::Table { table_index } = element.kind {
+                dropped_tables.push(table_index);
+            }
+            if keep {
+                element
+                    .attributes
+                    .get_or_insert_with(AHashMap::new)
+                    .insert(RETAINED_FURNITURE_RENDER_ATTRIBUTE.to_owned(), "true".to_owned());
+            }
+            keep
+        });
+        self.drop_orphaned_tables(&dropped_tables);
+    }
+
+    /// Remove the tables whose elements were dropped, renumbering the `Table` elements that remain.
+    #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
+    fn drop_orphaned_tables(&mut self, dropped: &[u32]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let mut index = 0u32;
+        self.tables.retain(|_| {
+            let keep = !dropped.contains(&index);
+            index += 1;
+            keep
+        });
+        for element in &mut self.elements {
+            if let ElementKind::Table { table_index } = &mut element.kind {
+                *table_index -= dropped.iter().filter(|d| **d < *table_index).count() as u32;
+            }
+        }
+    }
+
     /// Create a new empty document with the given source format.
     pub fn new(source_format: impl Into<String>) -> Self {
         Self {
@@ -713,7 +767,14 @@ impl InternalElement {
         feature = "archives",
         // The only bare-`ocr-pipeline` caller lives in `extractors::pdf::ocr`, so gate on
         // pdf+ocr-pipeline. `ocr-wasm` enables ocr-pipeline without pdf and has no caller. ~keep
-        all(feature = "pdf", feature = "ocr-pipeline")
+        all(feature = "pdf", feature = "ocr-pipeline"),
+        feature = "liter-llm",
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
     ))]
     pub(crate) fn with_index(mut self, index: u32) -> Self {
         self.id = InternalElementId::generate(self.kind.discriminant(), &self.text, self.page, index);
@@ -848,12 +909,15 @@ impl InternalElement {
 fn is_internal_only_attribute(key: &str) -> bool {
     key == MARKDOWN_PLAIN_TEXT_ATTRIBUTE
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
+        || key == HARD_LINE_BREAKS_ATTRIBUTE
+        || key == MARKDOWN_LINE_BREAKS_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE
         || key == IMAGE_OCR_TEXT_ANCHOR_ATTRIBUTE
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
+        || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
         || key == NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
         || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE

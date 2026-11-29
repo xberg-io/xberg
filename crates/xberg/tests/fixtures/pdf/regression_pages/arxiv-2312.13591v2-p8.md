@@ -114,7 +114,7 @@ $\Sigma_{c}^{&#42;}K^{&#42;}&#91;3410.1&#93;\frac{3409.0_{-3.6}^{+0.7}}{-}^{V^{\
 
 2 2
 
-## **Ä ä** ~{}_{1}-~
+## **Ä ä** <sub>{}_{1}-</sub>
 
 0
 
@@ -122,7 +122,7 @@ $$3359.7_{+3^{-}}^{+1.3}{}&#95;{6}{}&#95;{.}{}&#95;{.}{}&#95;{7}{}&#95;{6}{}&#95
 
 **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 0 ${}&#95;{\Xi_{c}K^{&#42;}&#91;3361.1&#93;}3356.0_{-7.6}{}&#95;{V}D_{s}^{&#42;}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi$ **Ä**<sup>2</sup> **ä** ${}&#95;{1}-$ 1 − − **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 1 − − 2
 
-## **Ä ä** ~{}_{1}-~
+## **Ä ä** <sub>{}_{1}-</sub>
 
 0
 
@@ -146,7 +146,7 @@ ${}&#95;{1}-$
 
 1 − **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 1 − − 2
 
-## **Ä ä** ~{}_{1}-~
+## **Ä ä** <sub>{}_{1}-</sub>
 
 0
 
@@ -178,19 +178,19 @@ ${}&#95;{1}-$
 
 1 − **Ä**<sup>2</sup> **ä** ${}&#95;{3}-$ 1 − − **Ä**<sup>2</sup> **ä** ${}&#95;{5}-$ 1 − − 2
 
-pentaquarks, Gignoux et al. [114] and Lipkin [115] had already investigated anti-charm strange pentaquarks with the configuration csqqq ¯ . It was denoted as the $P_{cs}$ in Ref. [115] ~¯~ ¯ and it corresponds to a bound state of the $D_{s}N$ system, de- ¯ spite that the residual strong interaction between $D_{s}$ and N should be too weak to form a bound state. Later, Hofmann et
+pentaquarks, Gignoux et al. [114] and Lipkin [115] had already investigated anti-charm strange pentaquarks with the configuration csqqq ¯ . It was denoted as the $P_{cs}$ in Ref. [115] <sub>¯</sub> ¯ and it corresponds to a bound state of the $D_{s}N$ system, de- ¯ spite that the residual strong interaction between $D_{s}$ and N should be too weak to form a bound state. Later, Hofmann et
 
 1
 
-al. predicted the existence of isospin- bound states in the ~2~ ¯ ¯ ¯ coupled systems of $D_{s}N-$DΛ-DΣ, as well as an isoscalar ¯ ¯ state in the coupled $D_{s}\Lambda-D\Xi$ systems [116]. More recently,
+al. predicted the existence of isospin- bound states in the <sub>2</sub> ¯ ¯ ¯ coupled systems of $D_{s}N-$DΛ-DΣ, as well as an isoscalar ¯ ¯ state in the coupled $D_{s}\Lambda-D\Xi$ systems [116]. More recently,
 
 1
 
-Yalikun et al. obtained three bound states with isospin-~2~ in the ¯<sup>(</sup>∗) ΣD systems through the OBE model [117], and they proposed to search for these states in the process $B_{s}^{0}\rightarrow nD_{s}^{-}p.$¯ Additionally, Yan et al. obtained a similar spectrum for the ¯<sup>(</sup>∗) ΣD systems based on the light-meson exchange saturation model [118]. Moreover, pentaquark systems with the quark configuration
+Yalikun et al. obtained three bound states with isospin-<sub>2</sub> in the ¯<sup>(</sup>∗) ΣD systems through the OBE model [117], and they proposed to search for these states in the process $B_{s}^{0}\rightarrow nD_{s}^{-}p.$¯ Additionally, Yan et al. obtained a similar spectrum for the ¯<sup>(</sup>∗) ΣD systems based on the light-meson exchange saturation model [118]. Moreover, pentaquark systems with the quark configuration
 
 (∗)
 
-cssqq¯, such as the ΞD , have been extensively studied in recent years to understand some of the excited Ω~c~ states observed by the LHCb [119]. Various theoretical approaches, including the chiral unitary approach [120–123], OBE related
+cssqq¯, such as the ΞD , have been extensively studied in recent years to understand some of the excited Ω<sub>c</sub> states observed by the LHCb [119]. Various theoretical approaches, including the chiral unitary approach [120–123], OBE related
 
 Systems
 
@@ -228,15 +228,15 @@ models [110, 118, 124], QCD sum rule [125], and chiral quark model [126], have b
 
 1
 
-which are present in the isospin-~2~ channels. Among them, the ¯<sup>(</sup>∗) three states in ΣD can be considered near-threshold bound ¯ (or virtual) states, while the molecules in $\Sigma^{&#42;}D^{(&#42;)}$ correspond to shallow bound states. Similarly, we derived seven hadronic ¯ molecules in the isoscalar $D^{(}$ systems, with most of them being virtual states. In the${}^{\Xi^{(&#42;)}}\Sigma^{{}&#95;{(&#42;}&#42;)}{}^{)}D^{(&#42;)}$ and $\Xi_{1}^{(&#42;)}D_{-}^{(&#42;)}$ sys-
+which are present in the isospin-<sub>2</sub> channels. Among them, the ¯<sup>(</sup>∗) three states in ΣD can be considered near-threshold bound ¯ (or virtual) states, while the molecules in $\Sigma^{&#42;}D^{(&#42;)}$ correspond to shallow bound states. Similarly, we derived seven hadronic ¯ molecules in the isoscalar $D^{(}$ systems, with most of them being virtual states. In the${}^{\Xi^{(&#42;)}}\Sigma^{{}&#95;{(&#42;}&#42;)}{}^{)}D^{(&#42;)}$ and $\Xi_{1}^{(&#42;)}D_{-}^{(&#42;)}$ sys-
 
 3
 
-tems, we identified several states, such as the ( ) and 2 ~2~
+tems, we identified several states, such as the ( ) and 2 <sub>2</sub>
 
 − ∗ 3 3
 
-$\frac{{}&#95;{1}-}{2})$ states in ΣD , the $\frac{1}{2}(\frac{{}&#95;{5}-}{2}),\frac{3}{2}(\frac{{}&#95;{1}-}{2})$, and ( ) states 2 ~2~
+$\frac{{}&#95;{1}-}{2})$ states in ΣD , the $\frac{1}{2}(\frac{{}&#95;{5}-}{2}),\frac{3}{2}(\frac{{}&#95;{1}-}{2})$, and ( ) states 2 <sub>2</sub>
 
 ∗
 

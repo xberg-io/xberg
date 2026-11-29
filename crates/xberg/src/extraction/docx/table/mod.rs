@@ -122,11 +122,13 @@ pub struct RowProperties {
 
 /// Grid columns a row leaves empty before its first cell (`w:gridBefore`) and after its
 /// last (`w:gridAfter`). Kept out of [`RowProperties`] so its public shape stays as is;
-/// the parser turns these into padding cells.
+/// the parser turns these into padding cells. Also carries the tracked-deletion mark
+/// (`w:trPr/w:del`), which makes the parser drop the row.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct RowGridSkips {
     pub(crate) before: u32,
     pub(crate) after: u32,
+    pub(crate) deleted: bool,
 }
 
 /// Cell-level properties from `<w:tcPr>`.
@@ -276,6 +278,22 @@ pub(crate) fn parse_table_properties(
     Ok(props)
 }
 
+/// Apply one direct child of `w:trPr` to the row's properties.
+fn apply_row_property(local_name: &str, e: &BytesStart, props: &mut RowProperties, skips: &mut RowGridSkips) {
+    match local_name {
+        "trHeight" => {
+            props.height = get_attribute_int(e, "val");
+            props.height_rule = get_attribute(e, "hRule");
+        }
+        "tblHeader" => props.is_header = is_toggle_on(e),
+        "cantSplit" => props.cant_split = is_toggle_on(e),
+        "gridBefore" => skips.before = validate_grid_span(get_attribute_u32(e, "val")).unwrap_or(0),
+        "gridAfter" => skips.after = validate_grid_span(get_attribute_u32(e, "val")).unwrap_or(0),
+        "del" => skips.deleted = true,
+        _ => {}
+    }
+}
+
 /// Parse row-level properties from streaming XML reader, with the row's grid skips.
 ///
 /// Expects the reader to be positioned just after the `<w:trPr>` start tag.
@@ -289,6 +307,9 @@ pub(crate) fn parse_row_properties(
     let mut props = RowProperties::default();
     let mut skips = RowGridSkips::default();
     let mut buf = Vec::new();
+    // Open elements inside `w:trPrChange`, which holds the row's previous properties
+    // (including a nested `w:trPr`); none of them describe the row as it is now.
+    let mut change_depth: usize = 0;
 
     loop {
         budget.step()?;
@@ -296,44 +317,35 @@ pub(crate) fn parse_row_properties(
             Ok(Event::Start(e)) => {
                 budget.enter()?;
                 let local_name = e.local_name();
-                match local_name.as_ref() {
-                    "trHeight" => {
-                        props.height = get_attribute_int(&e, "val");
-                        props.height_rule = get_attribute(&e, "hRule");
-                    }
-                    "tblHeader" => {
-                        props.is_header = is_toggle_on(&e);
-                    }
-                    "cantSplit" => {
-                        props.cant_split = is_toggle_on(&e);
-                    }
-                    "gridBefore" => skips.before = validate_grid_span(get_attribute_u32(&e, "val")).unwrap_or(0),
-                    "gridAfter" => skips.after = validate_grid_span(get_attribute_u32(&e, "val")).unwrap_or(0),
-                    _ => {}
+                if change_depth > 0 {
+                    change_depth += 1;
+                    buf.clear();
+                    continue;
                 }
+                if local_name.as_ref() == "trPrChange" {
+                    change_depth = 1;
+                    buf.clear();
+                    continue;
+                }
+                apply_row_property(local_name.as_ref(), &e, &mut props, &mut skips);
                 buf.clear();
             }
             Ok(Event::Empty(e)) => {
-                let local_name = e.local_name();
-                match local_name.as_ref() {
-                    "trHeight" => {
-                        props.height = get_attribute_int(&e, "val");
-                        props.height_rule = get_attribute(&e, "hRule");
-                    }
-                    "tblHeader" => {
-                        props.is_header = is_toggle_on(&e);
-                    }
-                    "cantSplit" => {
-                        props.cant_split = is_toggle_on(&e);
-                    }
-                    "gridBefore" => skips.before = validate_grid_span(get_attribute_u32(&e, "val")).unwrap_or(0),
-                    "gridAfter" => skips.after = validate_grid_span(get_attribute_u32(&e, "val")).unwrap_or(0),
-                    _ => {}
+                if change_depth > 0 {
+                    buf.clear();
+                    continue;
                 }
+                let local_name = e.local_name();
+                apply_row_property(local_name.as_ref(), &e, &mut props, &mut skips);
                 buf.clear();
             }
             Ok(Event::End(e)) => {
                 budget.leave();
+                if change_depth > 0 {
+                    change_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 if e.local_name().as_ref() == "trPr" {
                     break;
                 }
@@ -383,8 +395,9 @@ fn validate_grid_span(span: Option<u32>) -> Option<u32> {
 /// attributes -- handled identically whether the element arrives as `Event::Start` or
 /// `Event::Empty`. `tcBorders` and `tcMar` nest their own children instead and are handled
 /// by the caller.
-fn apply_simple_cell_property(props: &mut CellProperties, e: &BytesStart) {
+fn apply_simple_cell_property(props: &mut CellProperties, deleted: &mut bool, e: &BytesStart) {
     match e.local_name().as_ref() {
+        "cellDel" => *deleted = true,
         "tcW" => props.width = parse_width_element(e),
         "gridSpan" => props.grid_span = validate_grid_span(get_attribute_u32(e, "val")),
         "vMerge" => props.v_merge = Some(parse_vmerge(e)),
@@ -396,19 +409,30 @@ fn apply_simple_cell_property(props: &mut CellProperties, e: &BytesStart) {
     }
 }
 
+///
+/// Returns the properties and whether the cell carries `w:cellDel`, a tracked deletion of the
+/// cell. Nothing inside `w:tcPrChange` counts: it holds the cell's previous properties.
 pub(crate) fn parse_cell_properties(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
-) -> Result<CellProperties, SecurityError> {
+) -> Result<(CellProperties, bool), SecurityError> {
     let mut props = CellProperties::default();
+    let mut deleted = false;
     let mut buf = Vec::new();
+    let mut change_depth: usize = 0;
 
     loop {
         budget.step()?;
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 budget.enter()?;
+                if change_depth > 0 {
+                    change_depth += 1;
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
+                    "tcPrChange" => change_depth = 1,
                     "tcBorders" => {
                         props.borders = Some(parse_cell_borders(reader));
                         // `parse_cell_borders` reads through its own `</w:tcBorders>`
@@ -421,20 +445,29 @@ pub(crate) fn parse_cell_properties(
                         // `</w:tcMar>` without touching `budget`; refund the enter above.
                         budget.leave();
                     }
-                    _ => apply_simple_cell_property(&mut props, &e),
+                    _ => apply_simple_cell_property(&mut props, &mut deleted, &e),
                 }
                 buf.clear();
             }
             Ok(Event::Empty(e)) => {
+                if change_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
                     "tcBorders" => props.borders = Some(CellBorders::default()),
                     "tcMar" => props.margins = Some(CellMargins::default()),
-                    _ => apply_simple_cell_property(&mut props, &e),
+                    _ => apply_simple_cell_property(&mut props, &mut deleted, &e),
                 }
                 buf.clear();
             }
             Ok(Event::End(e)) => {
                 budget.leave();
+                if change_depth > 0 {
+                    change_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 if e.local_name().as_ref() == "tcPr" {
                     break;
                 }
@@ -447,7 +480,7 @@ pub(crate) fn parse_cell_properties(
         }
     }
 
-    Ok(props)
+    Ok((props, deleted))
 }
 
 /// Parse table grid (column widths) from streaming XML reader.

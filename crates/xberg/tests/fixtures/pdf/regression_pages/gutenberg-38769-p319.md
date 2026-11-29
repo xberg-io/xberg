@@ -14,11 +14,11 @@ P
 
 1
 
-P~0~
+P<sub>0</sub>
 
 ′
 
-O N~1~ N N Fig. 44.
+O N<sub>1</sub> N N Fig. 44.
 
 P R Fig. 44a.
 

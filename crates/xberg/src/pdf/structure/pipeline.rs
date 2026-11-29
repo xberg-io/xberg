@@ -3804,7 +3804,11 @@ fn finalize_paragraph(
             && (body.upright_baseline() - first.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             && !body.text.trim().is_empty()
     });
-    let is_list_candidate = looks_like_list_item(trimmed) || starts_with_split_list_marker;
+    // A rotated run reads as a list item only when whitespace sets its marker apart from the
+    // body: the touching runs `(0)` `i` of an arXiv 2302.00681 page 3 axis label read as an item
+    // numbered `(0)`, while a rotated item on a landscape page spaces its marker. ~keep
+    let is_list_candidate = (first.is_unrotated() || list_marker_is_spaced(trimmed))
+        && (looks_like_list_item(trimmed) || starts_with_split_list_marker);
 
     let structure_tree_role = most_frequent_level(lines.iter().filter_map(|l| l.assigned_role)).map(|(level, _)| level);
     if let Some(level) = structure_tree_role {
@@ -4020,6 +4024,19 @@ pub(super) fn is_bare_list_marker(text: &str) -> bool {
         return true;
     }
     super::list_marker::parse_ordered_list_marker(t).is_some_and(|marker| !marker.has_content)
+}
+
+/// Whether whitespace follows the list marker that opens `text`.
+fn list_marker_is_spaced(text: &str) -> bool {
+    let text = text.trim_start();
+    if let Some(marker) = super::list_marker::parse_ordered_list_marker(text) {
+        return marker.has_separator;
+    }
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|c| super::list_marker::is_bullet_glyph(c) || matches!(c, '-' | '\u{2013}' | '\u{2014}'))
+        && chars.next().is_some_and(char::is_whitespace)
 }
 
 /// Check if text starts with a common list marker.
@@ -4380,6 +4397,9 @@ pub(crate) fn extract_document_structure_from_native_pages(
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
 ) -> Result<crate::types::internal::InternalDocument> {
+    let _span =
+        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_pipeline", pages = native_pages.len())
+            .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
     // later pass is handed the segments that survived paragraph assembly instead. ~keep
     let segments = native_pages
@@ -5009,12 +5029,30 @@ fn build_document_structure_with_native(
         ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_context = crate::core::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
-        input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
-        let mut accepted_folio = None;
-        let paragraphs =
-            process_single_page_with_folio(input, &heading_map, doc_body_font_size, &witnesses, &mut accepted_folio);
-        (paragraphs, accepted_folio)
+        let page_work = || {
+            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let mut accepted_folio = None;
+            let paragraphs = process_single_page_with_folio(
+                input,
+                &heading_map,
+                doc_body_font_size,
+                &witnesses,
+                &mut accepted_folio,
+            );
+            (paragraphs, accepted_folio)
+        };
+        // wasm32 runs the pages on the calling thread, which already has both. ~keep
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            worker_context.run(page_work)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            page_work()
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =

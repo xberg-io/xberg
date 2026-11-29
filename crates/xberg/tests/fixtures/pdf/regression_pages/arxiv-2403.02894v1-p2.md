@@ -48,9 +48,9 @@ sm $n =1$
 
 *Nm* =∞ 2 *m n c n*
 
- *C*~*n*~
+ *C*<sub>*n*</sub>
 
-#### ∑∑~*nm*~ ~=1 =−∞~
+#### ∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
 
 \++ *J* cos ππ *f t* 2 *mf t*
 
@@ -64,7 +64,7 @@ sm $n =1$
 
 ( <sup>−</sup>1)
 
-β~*n*~ Where, *J*
+β<sub>*n*</sub> Where, *J*
 
 ( <sup>β</sup> )<sup>=</sup>
 
@@ -86,7 +86,7 @@ nbi
 
 )<sup>\!2</sup>
 
-Where, *f*~*c*~ is the carrier frequency, *A*~*n*~ is the amplitude, *f*~*n*~ is (4), sinusoidally modulated broadband interference is the frequency offset, and *N* is the number of interference composed of a series of narrowband interferences, signals. approximating a specific form of chirp modulated broadband The chirp modulation interference can be expressed as: interference.
+Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the amplitude, *f*<sub>*n*</sub> is (4), sinusoidally modulated broadband interference is the frequency offset, and *N* is the number of interference composed of a series of narrowband interferences, signals. approximating a specific form of chirp modulated broadband The chirp modulation interference can be expressed as: interference.
 
 *N* 2
 
@@ -96,7 +96,7 @@ Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ 
 
 # (<sup>*j*</sup> 2πτ )
 
-wbi~cm~
+wbi<sub>cm</sub>
 
 ## ∑ n
 
@@ -114,13 +114,13 @@ wbi~cm~
 
 *c RFI*
 
-Where, *B*~*n*~ is the amplitude, and *k*~*n*~ is the chirp rate.
+Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate.
 
 $$
 n =1
 $$
 
-Where, *D*~*n*~ is the amplitude, *k*~*RFI*~is the tuning rate. When *k* The sinusoidal modulation interference can be represented ~*RFI*~ as: is small, RFI is a narrowband interference, and when *k*~*RFI*~ is
+Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate. When *k* The sinusoidal modulation interference can be represented <sub>*RFI*</sub> as: is small, RFI is a narrowband interference, and when *k*<sub>*RFI*</sub> is
 
 *N*
 
@@ -132,10 +132,10 @@ Where, *D*~*n*~ is the amplitude, *k*~*RFI*~is the tuning rate. When *k* The sin
 
 ( <sup>2</sup>π)) <sup>(3)</sup>
 
-wbi~sm~
+wbi<sub>sm</sub>
 
 ## ∑ n
 
 $c n n n =1$
 
-By conducting time-frequency analysis on equation (5), it Where, *C*~*n*~ is the amplitude, β is the modulation coefficient ~*n*~ can be found that: and *f*~*n*~ is the modulation frequency. According to the Bessel *fk*~*RFI*~ = ⋅ *t* (6) formula, sinusoidally modulated broadband interference can From formula (6), it can be seen that the signal holds global be expressed as: characteristics on the time-frequency map, which inspires us to propose a Transformer network. Moreover, from the interference model in Equation (5), it can be seen that the
+By conducting time-frequency analysis on equation (5), it Where, *C*<sub>*n*</sub> is the amplitude, β is the modulation coefficient <sub>*n*</sub> can be found that: and *f*<sub>*n*</sub> is the modulation frequency. According to the Bessel *fk*<sub>*RFI*</sub> = ⋅ *t* (6) formula, sinusoidally modulated broadband interference can From formula (6), it can be seen that the signal holds global be expressed as: characteristics on the time-frequency map, which inspires us to propose a Transformer network. Moreover, from the interference model in Equation (5), it can be seen that the

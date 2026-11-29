@@ -32,7 +32,9 @@ use crate::llm::region_extractor::extract_region_with_vlm;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipKind};
+use crate::types::internal::{
+    ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, RelationshipKind,
+};
 
 /// Minimum confidence threshold for a layout hint to trigger VLM region extraction.
 const MIN_REGION_CONFIDENCE: f32 = 0.6;
@@ -594,11 +596,14 @@ pub(crate) fn inject_region_results(document: &mut InternalDocument, results: Ve
             .flatten();
         let (insert_at, depth) =
             replaced.unwrap_or_else(|| (find_insertion_index(&document.elements, page_num, result.hint.top), 0));
-        let inserted_at = splice_element(
-            document,
-            insert_at,
-            InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num),
-        );
+        let mut answer = InternalElement::text(ElementKind::Paragraph, result.markdown, depth).with_page(page_num);
+        if result.hint.class_name == LayoutHintClass::Table {
+            answer
+                .attributes
+                .get_or_insert_with(Default::default)
+                .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
+        }
+        let inserted_at = splice_element(document, insert_at, answer);
         tracing::debug!(page = page_num, inserted_at, "injected VLM region result into document");
     }
 }

@@ -1556,7 +1556,7 @@ impl<'a> MixedOcrContext<'a> {
             content,
             config,
             routing.preprocessing_render_dpi,
-            direct_route_recognition_sessions(routing.effective_pipeline.as_ref(), routing.backend.as_ref()),
+            route_recognition_sessions(routing.effective_pipeline.as_ref(), routing.backend.as_ref()),
         )
         .await;
 
@@ -2109,6 +2109,10 @@ fn resolve_mixed_ocr_routing(
     if ocr_config_resolved.security_limits.is_none() {
         ocr_config_resolved.security_limits = config.security_limits.clone();
     }
+    // The single-backend fast path hands this config to the backend as is, and the VLM backend
+    // parses its Markdown response only when it knows the output format (#3474). ~keep
+    let backend_name = ocr_config_resolved.backend.clone();
+    default_vlm_output_format(&mut ocr_config_resolved, &backend_name, config);
 
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi =
@@ -2335,11 +2339,23 @@ pub(super) fn bound_batch_to_recognition(batch_size: usize, recognition_sessions
     sessions
 }
 
+/// Recognition sessions that bound the batch width of whichever route reads these pages.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn route_recognition_sessions(
+    effective_pipeline: Option<&crate::core::config::OcrPipelineConfig>,
+    backend: Option<&std::sync::Arc<dyn crate::plugins::OcrBackend>>,
+) -> Option<usize> {
+    match effective_pipeline {
+        Some(pipeline) => pipeline_route_recognition_sessions(pipeline),
+        None => direct_route_recognition_sessions(None, backend),
+    }
+}
+
 /// Recognition sessions that bound this route's batch width, or `None` when nothing does.
 ///
-/// Only the direct route to the built-in Tesseract backend has an admission limit: the
-/// pipeline route reads through stages that may each be a different backend, and a custom
-/// backend reads every page it is handed at once.
+/// Only the direct route to the built-in Tesseract backend has an admission limit here: a
+/// custom backend reads every page it is handed at once. The pipeline route is bounded by
+/// [`pipeline_route_recognition_sessions`].
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn direct_route_recognition_sessions(
     effective_pipeline: Option<&crate::core::config::OcrPipelineConfig>,
@@ -2368,6 +2384,41 @@ pub(super) fn direct_route_recognition_sessions(
         let _ = backend;
         None
     }
+}
+
+/// Recognition sessions that bound the pipeline route's batch width, or `None` when nothing does.
+///
+/// Every stage must be the built-in Tesseract backend, so every read of every page waits on the
+/// same admission limit. A pipeline with any other stage (a VLM, a custom backend) reads pages
+/// that Tesseract's sessions do not gate, and narrowing its batch would only serialise them.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn pipeline_route_recognition_sessions(pipeline: &crate::core::config::OcrPipelineConfig) -> Option<usize> {
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    {
+        crate::plugins::ensure_ocr_backends_initialized();
+        let handle = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = handle.read();
+        pipeline_stages_all_match(pipeline, |name| {
+            registry
+                .get(name)
+                .is_ok_and(|backend| registry.is_builtin_tesseract(&backend))
+        })
+        .then(crate::core::config::concurrency::recognition_concurrency)
+    }
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    {
+        let _ = pipeline;
+        None
+    }
+}
+
+/// Whether the pipeline has stages and `is_tesseract` accepts the backend of every one.
+#[cfg(all(feature = "pdf", feature = "ocr", any(test, not(target_arch = "wasm32"))))]
+pub(super) fn pipeline_stages_all_match(
+    pipeline: &crate::core::config::OcrPipelineConfig,
+    is_tesseract: impl Fn(&str) -> bool,
+) -> bool {
+    !pipeline.stages.is_empty() && pipeline.stages.iter().all(|stage| is_tesseract(&stage.backend))
 }
 
 /// Recognition sessions to report for any direct-route backend instead of asking whether it is
@@ -6863,7 +6914,9 @@ pub(super) fn adapt_batch_size_to_memory_inner(
         return configured;
     }
 
-    let reserved = document_size + 512 * 1024 * 1024;
+    let session_reserve =
+        usize::try_from(crate::core::config::concurrency::TESSERACT_SESSION_MEMORY_BYTES).unwrap_or(usize::MAX);
+    let reserved = document_size.saturating_add(session_reserve);
     let usable = available_bytes.saturating_sub(reserved);
     let memory_limited_batch = (usable / per_page_bytes).max(1);
     let result = configured.min(memory_limited_batch);
@@ -8308,9 +8361,29 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
     }
 }
 
+/// Whether `ocr` should be told the output format for `backend`: the VLM backend and the candle
+/// backends that answer in Markdown parse it into structure only for Markdown output (#3474,
+/// #3493), and a caller-set `output_format` is kept. One rule for every route that hands the
+/// backend its config. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {
+    ocr.output_format.is_none() && crate::plugins::registry::ocr_backend_answers_in_markdown(backend)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn default_vlm_output_format(ocr: &mut crate::core::config::OcrConfig, backend: &str, config: &ExtractionConfig) {
+    if wants_vlm_output_format(ocr, backend) {
+        ocr.output_format = Some(config.output_format.clone());
+    }
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pre_page_ocr_config(config: &ExtractionConfig) -> Cow<'_, crate::core::config::OcrConfig> {
     let mut resolved = super::resolve_ocr_config(config);
+    if wants_vlm_output_format(&resolved, &resolved.backend) {
+        let backend = resolved.backend.clone();
+        default_vlm_output_format(resolved.to_mut(), &backend, config);
+    }
     if (resolved.acceleration.is_none() && config.acceleration.is_some())
         || (resolved.security_limits.is_none() && config.security_limits.is_some())
     {
@@ -8623,6 +8696,7 @@ async fn run_ocr_pipeline_stages(
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
         stage_ocr.vlm_config = stage.vlm_config.clone();
         stage_ocr.backend_options = stage.backend_options.clone();
+        default_vlm_output_format(&mut stage_ocr, &stage.backend, config);
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         let stage_ocr = sparse_glyph_read::ocr_config(stage_ocr, sparse_trial);
 
@@ -10238,5 +10312,27 @@ mod geometry_evidence_tests {
     fn only_the_concurrent_route_runs_the_geometry_and_language_passes() {
         assert!(GeometryEvidence::concurrent().runs());
         assert!(!GeometryEvidence::sequential().runs());
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod markdown_backend_output_format_tests {
+    use super::wants_vlm_output_format;
+    use crate::core::config::{OcrConfig, OutputFormat};
+
+    #[test]
+    fn markdown_answering_backends_are_told_the_output_format_unless_the_caller_set_one() {
+        let unset = OcrConfig::default();
+        for backend in ["vlm", "candle-glm-ocr", "Candle-PaddleOCR-VL", "candle-deepseek-ocr"] {
+            assert!(wants_vlm_output_format(&unset, backend), "{backend}");
+        }
+        for backend in ["tesseract", "paddle-ocr", "candle-trocr"] {
+            assert!(!wants_vlm_output_format(&unset, backend), "{backend}");
+        }
+        let set = OcrConfig {
+            output_format: Some(OutputFormat::Plain),
+            ..Default::default()
+        };
+        assert!(!wants_vlm_output_format(&set, "candle-glm-ocr"));
     }
 }

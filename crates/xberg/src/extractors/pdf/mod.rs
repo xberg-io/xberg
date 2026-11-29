@@ -408,7 +408,8 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(work)
+    let context = crate::core::worker_context::WorkerContext::capture();
+    tokio::task::spawn_blocking(move || context.run(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
 }
@@ -2622,7 +2623,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         registry.read().get(&ocr_config.backend)?
     };
     let mut ocr_config_with_format = ocr_config.clone();
-    ocr_config_with_format.output_format = Some(config.output_format.clone());
+    ocr_config_with_format.inherit_output_format(&config.output_format);
     // GH#1651: this embedded-image route never carried the caller's decode limits,
     // so every decode ran under `SecurityLimits::default()`. Conditional so a limit
     // set directly on `OcrConfig` is not replaced by `None`. ~keep
@@ -2635,6 +2636,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         }
         match backend.process_image(&img.data, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
+                crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
                 img.ocr_result = Some(Box::new(ocr_result));
             }

@@ -17,6 +17,8 @@ pub use embedding::EmbeddingBackendRegistry;
 pub use extractor::DocumentExtractorRegistry;
 pub(crate) use extractor::RegisteredDocumentExtractor;
 pub use ocr::OcrBackendRegistry;
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) use ocr::ocr_backend_answers_in_markdown;
 pub(crate) use ocr::{builtin_ocr_backend_names, canonical_ocr_backend_name};
 pub use processor::PostProcessorRegistry;
 pub use renderer::RendererRegistry;

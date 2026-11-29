@@ -51,6 +51,23 @@ fn underline_uses_html_instead_of_commonmark_strong_emphasis() {
 }
 
 #[test]
+fn subscript_uses_html_instead_of_gfm_strikethrough_tildes() {
+    let document = paragraph("K1 and Kcat", vec![subscript(1, 2), subscript(8, 11)]);
+
+    let markdown = render_markdown(&document);
+
+    assert_eq!(markdown, "K<sub>1</sub> and K<sub>cat</sub>\n");
+    // ~keep A GFM reader takes single tildes as strikethrough, so `K~1~` would read as struck-through text.
+    let mut gfm = comrak::Options::default();
+    gfm.extension.strikethrough = true;
+    gfm.render.r#unsafe = true;
+    assert_eq!(
+        comrak::markdown_to_html(&markdown, &gfm),
+        "<p>K<sub>1</sub> and K<sub>cat</sub></p>\n"
+    );
+}
+
+#[test]
 fn superscript_escapes_source_html_and_ampersands() {
     let source = "<img src=x> & <u>Y</u>";
     let document = paragraph(source, vec![superscript(0, source.len() as u32)]);
@@ -206,7 +223,7 @@ fn unannotated_carets_and_html_like_text_remain_literal() {
 }
 
 #[test]
-fn subscript_and_explicit_math_keep_their_existing_markdown_policy() {
+fn explicit_math_keeps_its_existing_markdown_policy_beside_a_subscript() {
     let document = paragraph(
         "H2O $x^2$",
         vec![
@@ -223,7 +240,7 @@ fn subscript_and_explicit_math_keep_their_existing_markdown_policy() {
         &document.elements[0].text,
         &document.elements[0].annotations[1],
     ));
-    assert_eq!(render_markdown(&document), "H~2~O $x^2$\n");
+    assert_eq!(render_markdown(&document), "H<sub>2</sub>O $x^2$\n");
 }
 
 #[test]

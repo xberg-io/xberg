@@ -3750,7 +3750,7 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
     for left_side in [true, false] {
         let mut groups: Vec<Vec<OpenRuleEnd>> = Vec::new();
         for rule in h_edges {
-            let mut crossing: Vec<f32> = v_edges
+            let crossing_edges: Vec<Edge> = v_edges
                 .iter()
                 .filter(|v| {
                     v.coord > rule.start + SNAP_TOL
@@ -3758,8 +3758,9 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
                         && rule.coord >= v.start - SNAP_TOL
                         && rule.coord <= v.end + SNAP_TOL
                 })
-                .map(|v| v.coord)
+                .copied()
                 .collect();
+            let mut crossing: Vec<f32> = crossing_edges.iter().map(|v| v.coord).collect();
             crossing.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
             crossing.dedup_by(|a, b| (*a - *b).abs() <= SNAP_TOL);
             let outermost = if left_side {
@@ -3771,8 +3772,19 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
             if !outermost.is_finite() || (outermost - end).abs() < MIN_OPEN_COLUMN_WIDTH {
                 continue;
             }
+            // A frame drawn at the end closes the strip. So does a frame the rule stops short of
+            // by less than an open column's width once another rule of the same table crosses it
+            // (a rule that also crosses one of this rule's column rules): the frame is then a grid
+            // boundary already, and an edge at this rule's end would cut a sliver column off it. A
+            // frame no rule of the table reaches, such as a page border, forms no crossing with
+            // it, so the rule's end stays the column edge. ~keep
             let end_is_drawn = v_edges.iter().any(|v| {
-                (v.coord - end).abs() <= SNAP_TOL && rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL
+                let beyond_end = if left_side { end - v.coord } else { v.coord - end };
+                let spans_rule = rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL;
+                spans_rule
+                    && (beyond_end.abs() <= SNAP_TOL
+                        || ((0.0..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end)
+                            && frame_is_crossed_by_table(v, h_edges, &crossing_edges)))
             });
             if end_is_drawn {
                 continue;
@@ -3843,6 +3855,21 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
         }
     }
     edges
+}
+
+/// Whether a horizontal rule of the table whose column rules are `columns` reaches the vertical
+/// `frame`, giving it a grid crossing: the rule crosses the frame and one of those column rule
+/// segments, not merely another segment at a column's x.
+fn frame_is_crossed_by_table(frame: &Edge, h_edges: &[Edge], columns: &[Edge]) -> bool {
+    let crosses = |h: &Edge, v: &Edge| {
+        v.coord >= h.start - SNAP_TOL
+            && v.coord <= h.end + SNAP_TOL
+            && h.coord >= v.start - SNAP_TOL
+            && h.coord <= v.end + SNAP_TOL
+    };
+    h_edges
+        .iter()
+        .any(|h| crosses(h, frame) && columns.iter().any(|column| crosses(h, column)))
 }
 
 /// Whether the strip `low..high` between `bottom` and `top` holds a line of text in several columns:
@@ -6548,6 +6575,112 @@ mod tests {
         snap_and_merge(&mut v_edges);
 
         assert!(open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true)).is_empty());
+    }
+
+    /// The mixed-tier header fixtures (`pdf_mixed_ruled_tiers`): the frame is drawn, but the body
+    /// rules start 4pt inside it, so the frame line lies just past their ends. An edge at the
+    /// rules' end cut a sliver column off the frame and the label row lost its header role.
+    #[test]
+    fn rules_stopping_short_of_a_drawn_frame_add_no_open_column_edge() {
+        use crate::elements::PathContent;
+        let mut lines = vec![
+            PathContent::line(49., 400., 563., 400.),
+            PathContent::line(49., 380., 563., 380.),
+            PathContent::line(45., 300., 567., 300.),
+        ];
+        lines.extend(
+            [45., 389., 464., 500., 535., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+        let spans = interior_ruled_table_text(true);
+
+        assert!(open_outer_column_edges(&h_edges, &v_edges, &spans).is_empty());
+        // ~keep The short rules form no corner at the frame, so the grid keeps only the three
+        // ruled value columns, as before 02133bb275 (#3538).
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].3, 3);
+    }
+
+    /// A page border 10pt outside an interior-ruled table is crossed only by its own rules, never
+    /// by the table's, so it does not close the table's open outer columns.
+    #[test]
+    fn a_page_border_beyond_the_rule_ends_keeps_the_open_columns() {
+        use crate::elements::PathContent;
+        let mut lines = interior_ruled_table(false);
+        lines.extend([
+            PathContent::line(35., 20., 35., 780.),
+            PathContent::line(577., 20., 577., 780.),
+            PathContent::line(35., 20., 577., 20.),
+            PathContent::line(35., 780., 577., 780.),
+        ]);
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        let mut edges: Vec<f32> = open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true))
+            .iter()
+            .map(|edge| edge.coord)
+            .collect();
+        edges.sort_by(f32::total_cmp);
+
+        assert_eq!(edges, [45., 567.]);
+    }
+
+    /// A segment at a column rule's x elsewhere on the page is a different edge: a page-border rule
+    /// crossing it and the border does not make the border a frame of this table.
+    #[test]
+    fn a_segment_at_a_column_x_outside_the_table_does_not_close_its_open_columns() {
+        use crate::elements::PathContent;
+        let mut lines = interior_ruled_table(false);
+        lines.extend([
+            PathContent::line(35., 20., 35., 780.),
+            PathContent::line(577., 20., 577., 780.),
+            PathContent::line(35., 780., 577., 780.),
+            PathContent::line(389., 700., 389., 780.),
+        ]);
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        let mut edges: Vec<f32> = open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true))
+            .iter()
+            .map(|edge| edge.coord)
+            .collect();
+        edges.sort_by(f32::total_cmp);
+
+        assert_eq!(edges, [45., 567.]);
+    }
+
+    /// Every rule stops 4pt inside the frame, so no rule crosses the frame lines and they form
+    /// no grid boundary: the rules' ends must stay the outer column edges, or the stub and last
+    /// columns fall out of the grid.
+    #[test]
+    fn rules_stopping_short_of_an_uncrossed_frame_keep_the_outer_columns() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 300.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.extend(
+            [45., 389., 464., 500., 535., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.first().copied(), Some(49.));
+        assert_eq!(groups[0].1.last().copied(), Some(563.));
+        assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
     }
 
     /// 2026-13845 tables 2 and 3: a year band over the value columns has its own column rules, so

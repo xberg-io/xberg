@@ -326,6 +326,19 @@ fn is_table_region(class: crate::layout::LayoutClass) -> bool {
     class == crate::layout::LayoutClass::Table
 }
 
+/// [`merge_table_bounding_boxes`] on the page's tables, which a response parsed into the page
+/// document holds there rather than in `tables` (#3493).
+#[cfg(feature = "layout-detection")]
+fn merge_document_table_bounding_boxes(
+    document: &mut ExtractedDocument,
+    detection_bboxes: &[crate::types::extraction::BoundingBox],
+) {
+    match document.ocr_internal_document.as_mut() {
+        Some(page) if document.tables.is_empty() => merge_table_bounding_boxes(&mut page.tables, detection_bboxes),
+        _ => merge_table_bounding_boxes(&mut document.tables, detection_bboxes),
+    }
+}
+
 /// Attach detection-time bounding boxes to the `Table` entries `extract_gfm_tables`
 /// parsed out of the assembled markdown, correlating purely by position: the Nth
 /// `Table`-class detection with non-empty OCR output corresponds to the Nth GFM
@@ -571,9 +584,9 @@ impl OcrBackend for GlmOcrBackend {
                 backend_name: "candle-glm-ocr",
                 plain_text_task,
             },
-        );
+        )?;
         #[cfg(feature = "layout-detection")]
-        merge_table_bounding_boxes(&mut document.tables, &table_bboxes);
+        merge_document_table_bounding_boxes(&mut document, &table_bboxes);
         #[cfg(not(feature = "layout-detection"))]
         let _ = table_bboxes;
         Ok(document)

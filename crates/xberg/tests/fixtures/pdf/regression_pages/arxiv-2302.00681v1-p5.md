@@ -12,15 +12,15 @@ i|
 
 0.50 L = 8
 
-σˆ<sup>z</sup>(0) ~0~
+σˆ<sup>z</sup>(0) <sub>0</sub>
 
 $L = 10$
 
 )
 
-0.45 M~1~
+0.45 M<sub>1</sub>
 
-|hσˆ<sup>z</sup>(∞ ~0~
+|hσˆ<sup>z</sup>(∞ <sub>0</sub>
 
 0.40 0.00 0.25 0.50 S = 1 0.75 1.00 1.25 κ FIG. 4. (Color online).
 

@@ -447,6 +447,35 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
     assert!(model_request(&opted_out, Some("image/jpeg")).is_none());
 }
 
+#[test]
+fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
+    let config = ExtractionConfig::default();
+    let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    for (mime, registered) in [
+        ("application/zip", cfg!(feature = "archives")),
+        ("Application/ZIP; charset=binary", cfg!(feature = "archives")),
+        ("application/x-7z-compressed", cfg!(feature = "archives")),
+        ("message/rfc822", cfg!(feature = "email")),
+        ("application/vnd.ms-outlook", cfg!(feature = "email")),
+        (docx, cfg!(feature = "office")),
+    ] {
+        assert_eq!(model_request(&config, Some(mime)).is_some(), registered, "{mime}");
+    }
+    let flat = ExtractionConfig {
+        max_archive_depth: 0,
+        ..Default::default()
+    };
+    assert!(
+        model_request(&flat, Some(docx)).is_none(),
+        "an Office file with no depth left extracts no children"
+    );
+    let disabled = ExtractionConfig {
+        disable_ocr: true,
+        ..Default::default()
+    };
+    assert!(model_request(&disabled, Some("application/zip")).is_none());
+}
+
 fn model_set(cache: &std::path::Path) -> crate::paddle_ocr::RequiredModelSet {
     let base = crate::paddle_ocr::PaddleOcrConfig {
         cache_dir: Some(cache.to_path_buf()),
@@ -462,9 +491,15 @@ fn model_files_are_found_in_a_hugging_face_cache_layout() {
     let set = model_set(cache.path());
     let paths = set
         .manager
-        .model_file_paths(&set.version, set.family, &set.tier, set.include_doc_ori)
+        .model_file_paths(
+            &set.version,
+            set.family,
+            &set.tier,
+            set.include_doc_ori,
+            set.include_cls,
+        )
         .expect("model paths");
-    assert!(paths.len() >= 3, "det, cls and rec at least: {paths:?}");
+    assert!(paths.len() >= 3, "det, rec and dict at least: {paths:?}");
     for path in &paths {
         assert!(
             path.starts_with(
@@ -495,6 +530,36 @@ fn model_files_are_found_in_a_hugging_face_cache_layout() {
     std::fs::remove_file(&paths[0]).expect("remove model");
     assert!(set.files().is_none(), "a partial cache");
     assert_eq!(missing, model_state_of(Ok(model_set(cache.path()))));
+}
+
+#[test]
+fn a_cache_without_the_angle_classifier_serves_a_read_that_never_loads_it() {
+    let cache = tempfile::tempdir().expect("temp dir");
+    let mut set = model_set(cache.path());
+    assert!(!set.include_cls, "the default read runs no angle classifier");
+    let paths = set
+        .manager
+        .model_file_paths(
+            &set.version,
+            set.family,
+            &set.tier,
+            set.include_doc_ori,
+            set.include_cls,
+        )
+        .expect("model paths");
+    for path in &paths {
+        std::fs::create_dir_all(path.parent().expect("snapshot dir")).expect("create snapshot dir");
+        std::fs::write(path, b"model").expect("write model");
+    }
+
+    assert_eq!(set.files().as_deref(), Some(paths.as_slice()));
+    let without = set.key();
+    set.include_cls = true;
+    assert!(
+        set.files().is_none(),
+        "a read with angle classification needs the classifier too"
+    );
+    assert_ne!(without, set.key(), "the classifier is part of the set's identity");
 }
 
 #[test]
@@ -689,6 +754,56 @@ async fn cancellation_during_the_read_discards_the_candidate() {
     )
     .await;
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+}
+
+/// Records the target of every span and of every event carrying a `consulted` field.
+#[derive(Clone, Default)]
+struct TargetCapture {
+    spans: Arc<std::sync::Mutex<Vec<(&'static str, &'static str)>>>,
+    consulted_events: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for TargetCapture {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let metadata = attrs.metadata();
+        self.spans.lock().unwrap().push((metadata.name(), metadata.target()));
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let metadata = event.metadata();
+        if metadata.fields().field("consulted").is_some() {
+            self.consulted_events.lock().unwrap().push(metadata.target());
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_fallback_span_and_skip_event_use_the_ocr_target() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let capture = TargetCapture::default();
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+
+    let (primary, candidate) = receipt();
+    let (_, adopted, _) = run(Some(MockPaddle::new("paddle-ocr", Some(candidate))), primary, true).await;
+    assert!(adopted);
+    let (_, adopted, _) = run(Some(MockPaddle::new("paddle-ocr", None)), tesseract_read(3, 3), true).await;
+    assert!(!adopted);
+
+    let fallback_targets: Vec<_> = capture
+        .spans
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| *name == "xberg::ocr::paddle_fallback")
+        .map(|(_, target)| *target)
+        .collect();
+    assert_eq!(fallback_targets, vec!["xberg::ocr"]);
+    assert_eq!(*capture.consulted_events.lock().unwrap(), vec!["xberg::ocr"]);
 }
 
 fn stamps(size: u64) -> Option<FileStamps> {
