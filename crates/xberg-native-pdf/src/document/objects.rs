@@ -137,6 +137,70 @@ impl std::ops::Deref for LoadedObject {
     }
 }
 
+/// Marks `obj_ref` as being resolved on this thread for the guard's lifetime.
+///
+/// Dropping the guard restores `RESOLVING_STACK` and `RECURSION_DEPTH` on every
+/// exit, including an unwinding panic: callers such as `guard_native_panic` catch
+/// panics and keep the thread, which would otherwise report a false
+/// `CircularReference` for the same object id in every later document. ~keep
+struct ResolvingGuard {
+    obj_ref: ObjectRef,
+}
+
+impl ResolvingGuard {
+    fn enter(obj_ref: ObjectRef) -> Self {
+        RESOLVING_STACK.with(|s| {
+            s.borrow_mut().insert(obj_ref);
+        });
+        RECURSION_DEPTH.with(|d| *d.borrow_mut() += 1);
+        Self { obj_ref }
+    }
+}
+
+impl Drop for ResolvingGuard {
+    fn drop(&mut self) {
+        // Saturating: an overflow panic here while unwinding would abort. ~keep
+        RECURSION_DEPTH.with(|d| {
+            let mut depth = d.borrow_mut();
+            *depth = depth.saturating_sub(1);
+        });
+        RESOLVING_STACK.with(|s| {
+            s.borrow_mut().remove(&self.obj_ref);
+        });
+    }
+}
+
+/// Test-only fault injected while an object is being resolved.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ResolveFault {
+    Panic,
+    Fail,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static RESOLVE_FAULT: std::cell::Cell<Option<(ObjectRef, ResolveFault)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Fires the fault armed for `obj_ref` on this thread, once.
+#[cfg(test)]
+fn inject_resolve_fault(obj_ref: ObjectRef) -> Result<()> {
+    let armed = RESOLVE_FAULT.with(|fault| match fault.get() {
+        Some((target, kind)) if target == obj_ref => {
+            fault.set(None);
+            Some(kind)
+        }
+        _ => None,
+    });
+    match armed {
+        Some(ResolveFault::Panic) => panic!("injected panic while resolving object {}", obj_ref.id),
+        Some(ResolveFault::Fail) => Err(Error::ObjectNotFound(obj_ref.id, obj_ref.generation)),
+        None => Ok(()),
+    }
+}
+
 impl PdfDocument {
     /// Resolve an object whose copy or ordinary uncompressed read fits a proof work budget.
     /// Returns `None` for opaque recovery paths or work without a certified bound.
@@ -825,19 +889,8 @@ impl PdfDocument {
                             offset
                         );
 
-                        RESOLVING_STACK.with(|s| {
-                            s.borrow_mut().insert(obj_ref);
-                        });
-                        RECURSION_DEPTH.with(|d| *d.borrow_mut() += 1);
-
-                        let result = self.load_uncompressed_object(obj_ref, offset);
-
-                        RECURSION_DEPTH.with(|d| *d.borrow_mut() -= 1);
-                        RESOLVING_STACK.with(|s| {
-                            s.borrow_mut().remove(&obj_ref);
-                        });
-
-                        return result;
+                        let _resolving = ResolvingGuard::enter(obj_ref);
+                        return self.load_uncompressed_object(obj_ref, offset);
                     }
                     Err(_) => {
                         // PDF Spec §7.3.10: missing object reference "shall be treated as null"
@@ -926,16 +979,8 @@ impl PdfDocument {
                     obj_ref.id,
                     scanned_offset
                 );
-                RESOLVING_STACK.with(|s| {
-                    s.borrow_mut().insert(obj_ref);
-                });
-                RECURSION_DEPTH.with(|d| *d.borrow_mut() += 1);
-                let result = self.load_uncompressed_object(obj_ref, scanned_offset);
-                RECURSION_DEPTH.with(|d| *d.borrow_mut() -= 1);
-                RESOLVING_STACK.with(|s| {
-                    s.borrow_mut().remove(&obj_ref);
-                });
-                return result;
+                let _resolving = ResolvingGuard::enter(obj_ref);
+                return self.load_uncompressed_object(obj_ref, scanned_offset);
             }
 
             // Recovery path 2 — the object may be compressed inside a
@@ -963,16 +1008,15 @@ impl PdfDocument {
             return Ok(LoadedObject::Owned(Object::Null));
         }
 
-        RESOLVING_STACK.with(|s| {
-            s.borrow_mut().insert(obj_ref);
-        });
-        RECURSION_DEPTH.with(|d| *d.borrow_mut() += 1);
+        let _resolving = ResolvingGuard::enter(obj_ref);
+        #[cfg(test)]
+        inject_resolve_fault(obj_ref)?;
 
         use crate::xref::XRefEntryType;
         let entry_type = entry.entry_type;
         let entry_offset = entry.offset;
         let entry_gen = entry.generation;
-        let result = match entry_type {
+        match entry_type {
             XRefEntryType::Compressed => {
                 // Type 2 entry: object is in an object stream
                 // entry.offset = stream object number
@@ -994,14 +1038,7 @@ impl PdfDocument {
                 self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
                 Ok(LoadedObject::Owned(Object::Null))
             }
-        };
-
-        RECURSION_DEPTH.with(|d| *d.borrow_mut() -= 1);
-        RESOLVING_STACK.with(|s| {
-            s.borrow_mut().remove(&obj_ref);
-        });
-
-        result
+        }
     }
 
     /// Resolve references within an object recursively.

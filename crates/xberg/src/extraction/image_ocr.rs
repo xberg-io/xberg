@@ -196,7 +196,6 @@ fn build_pending_ocr_tasks(
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
 ) -> std::collections::VecDeque<PendingOcrTask> {
-    let output_format = config.output_format.clone();
     let acceleration = ocr_config.acceleration.clone();
     let security_limits = config.security_limits.clone();
 
@@ -219,7 +218,7 @@ fn build_pending_ocr_tasks(
             continue;
         }
         let mut ocr_config_clone = ocr_config.clone();
-        ocr_config_clone.output_format = Some(output_format.clone());
+        ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
         // Conditional for the same reason as the standalone-image route (GH#1651): do not
         // replace a directly-set `OcrConfig::security_limits` with `None`. ~keep
@@ -320,6 +319,7 @@ fn apply_ocr_result(
                 // processing_warnings. The PDF inline-image path already stores the
                 // backend result unmodified; mirror it here. ~keep
                 let mut ocr_document = extraction_result.clone();
+                crate::extraction::derive::backfill_public_tables(&mut ocr_document);
                 // Recursion guard: OCR output must never carry nested images, or an
                 // archive/recursive consumer would extract images out of OCR output. ~keep
                 ocr_document.images = None;
@@ -836,5 +836,62 @@ mod tests {
                 .await;
             }
         }
+    }
+
+    /// A VLM page parsed into structure keeps its tables in the OCR document; the public result
+    /// stored on the embedded image must list them too (#3474).
+    #[cfg(feature = "liter-llm")]
+    #[test]
+    fn an_embedded_image_lists_the_tables_of_a_parsed_vlm_page() {
+        let result = crate::llm::vlm_ocr::build_vlm_result(
+            "| H |\n|---|\n| v |".into(),
+            None,
+            &[],
+            vec!["eng".into()],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(result.tables.is_empty());
+        let mut images = [crate::types::ExtractedImage::default()];
+        let mut warnings = Vec::new();
+        apply_ocr_result(&mut images, &[0], Ok(result), &OcrConfig::default(), &mut warnings);
+        let tables = &images[0].ocr_result.as_ref().expect("ocr result").tables;
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].cells, [["H"], ["v"]]);
+        assert_eq!(tables[0].page_number, 1);
+    }
+
+    /// The embedded-image route keeps a caller-set `ocr.output_format` for the VLM backend, as
+    /// the PDF page routes do, and otherwise hands the backend the extraction's format (#3503).
+    #[test]
+    fn embedded_image_tasks_keep_a_caller_set_output_format_for_the_vlm_backend() {
+        use crate::core::config::OutputFormat;
+        let images = [ExtractedImage {
+            data: Bytes::from_static(b"image"),
+            ..Default::default()
+        }];
+        let config = crate::core::config::ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let task_format = |backend: &str, output_format: Option<OutputFormat>| {
+            let ocr = OcrConfig {
+                backend: backend.into(),
+                output_format,
+                ..Default::default()
+            };
+            build_pending_ocr_tasks(&images, &ocr, &config)[0]
+                .config
+                .output_format
+                .clone()
+        };
+        assert_eq!(task_format("vlm", Some(OutputFormat::Plain)), Some(OutputFormat::Plain));
+        assert_eq!(task_format("VLM", Some(OutputFormat::Plain)), Some(OutputFormat::Plain));
+        assert_eq!(task_format("vlm", None), Some(OutputFormat::Markdown));
+        assert_eq!(
+            task_format("tesseract", Some(OutputFormat::Plain)),
+            Some(OutputFormat::Markdown)
+        );
     }
 }

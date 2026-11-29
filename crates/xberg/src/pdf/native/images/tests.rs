@@ -7,7 +7,7 @@ const PNG_MAGIC: &[u8] = b"\x89PNG";
 #[test]
 fn test_raw_pixels_to_png_grayscale() {
     let pixels: Vec<u8> = vec![0x00, 0x80, 0xc0, 0xff];
-    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::Grayscale, &pixels);
+    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::Grayscale, pixels);
     let bytes = result.expect("grayscale 2×2 must encode without error");
     assert!(
         bytes.starts_with(PNG_MAGIC),
@@ -19,7 +19,7 @@ fn test_raw_pixels_to_png_grayscale() {
 #[test]
 fn test_raw_pixels_to_png_rgb() {
     let pixels: Vec<u8> = vec![0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
-    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::RGB, &pixels);
+    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::RGB, pixels);
     let bytes = result.expect("RGB 2×2 must encode without error");
     assert!(
         bytes.starts_with(PNG_MAGIC),
@@ -28,10 +28,24 @@ fn test_raw_pixels_to_png_rgb() {
     );
 }
 
+/// The owned buffer handed to the encoder is the pixel data itself: decoding the PNG gives back
+/// exactly the input samples.
+#[test]
+fn test_raw_pixels_to_png_rgb_round_trips_the_owned_pixels() {
+    let pixels: Vec<u8> = (0u8..18).collect();
+    let bytes = raw_pixels_to_png(3, 2, &xberg_native_pdf::extractors::PixelFormat::RGB, pixels.clone())
+        .expect("RGB 3×2 must encode without error");
+    let decoded = image::load_from_memory(&bytes)
+        .expect("decoded PNG must be valid")
+        .into_rgb8();
+    assert_eq!(decoded.dimensions(), (3, 2));
+    assert_eq!(decoded.into_raw(), pixels);
+}
+
 #[test]
 fn test_raw_pixels_to_png_cmyk_converts_to_rgb_png() {
     let pixels: Vec<u8> = vec![0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00];
-    let result = raw_pixels_to_png(1, 2, &xberg_native_pdf::extractors::PixelFormat::CMYK, &pixels);
+    let result = raw_pixels_to_png(1, 2, &xberg_native_pdf::extractors::PixelFormat::CMYK, pixels);
     let bytes = result.expect("CMYK 1×2 must encode without error");
     assert!(
         bytes.starts_with(PNG_MAGIC),
@@ -46,7 +60,7 @@ fn test_raw_pixels_to_png_cmyk_converts_to_rgb_png() {
 #[test]
 fn test_raw_pixels_to_png_size_mismatch_returns_error() {
     let pixels: Vec<u8> = vec![0x00, 0x80, 0xc0, 0xff];
-    let result = raw_pixels_to_png(4, 4, &xberg_native_pdf::extractors::PixelFormat::Grayscale, &pixels);
+    let result = raw_pixels_to_png(4, 4, &xberg_native_pdf::extractors::PixelFormat::Grayscale, pixels);
     assert!(
         result.is_err(),
         "mismatched buffer size must return Err, not Ok or panic"
@@ -56,14 +70,14 @@ fn test_raw_pixels_to_png_size_mismatch_returns_error() {
 #[test]
 fn test_raw_pixels_to_png_rgb_size_mismatch_returns_error() {
     let pixels: Vec<u8> = vec![0xff; 9];
-    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::RGB, &pixels);
+    let result = raw_pixels_to_png(2, 2, &xberg_native_pdf::extractors::PixelFormat::RGB, pixels);
     assert!(result.is_err(), "mismatched RGB buffer must return Err");
 }
 
 #[test]
 fn test_raw_pixels_to_png_cmyk_odd_length_returns_error() {
     let pixels: Vec<u8> = vec![0x00, 0x00, 0x00];
-    let result = raw_pixels_to_png(1, 1, &xberg_native_pdf::extractors::PixelFormat::CMYK, &pixels);
+    let result = raw_pixels_to_png(1, 1, &xberg_native_pdf::extractors::PixelFormat::CMYK, pixels);
     assert!(
         result.is_err(),
         "CMYK buffer whose length is not a multiple of 4 must return Err, not panic"
@@ -86,7 +100,7 @@ fn test_raw_pixels_to_png_row_padded_rgb_returns_error_not_panic() {
         pixels.extend_from_slice(&[0xff; 9]);
         pixels.push(0x00);
     }
-    let result = raw_pixels_to_png(width, height, &xberg_native_pdf::extractors::PixelFormat::RGB, &pixels);
+    let result = raw_pixels_to_png(width, height, &xberg_native_pdf::extractors::PixelFormat::RGB, pixels);
     assert!(
         result.is_err(),
         "a row-padded RGB buffer must return Err, not panic in the PNG encoder"
@@ -105,7 +119,7 @@ fn test_raw_pixels_to_png_row_padded_grayscale_returns_error_not_panic() {
         width,
         height,
         &xberg_native_pdf::extractors::PixelFormat::Grayscale,
-        &pixels,
+        pixels,
     );
     assert!(
         result.is_err(),
@@ -125,7 +139,7 @@ fn test_raw_pixels_to_png_row_padded_cmyk_returns_error_not_panic() {
             pixels.extend_from_slice(&[0x00, 0x00, 0x00, 0xff]);
         }
     }
-    let result = raw_pixels_to_png(width, height, &xberg_native_pdf::extractors::PixelFormat::CMYK, &pixels);
+    let result = raw_pixels_to_png(width, height, &xberg_native_pdf::extractors::PixelFormat::CMYK, pixels);
     assert!(
         result.is_err(),
         "a row-padded CMYK buffer must return Err, not panic in the PNG encoder"
@@ -138,7 +152,7 @@ fn test_raw_pixels_to_png_row_padded_cmyk_returns_error_not_panic() {
 #[test]
 fn test_unencodable_image_warning_names_index_and_page() {
     let pixels: Vec<u8> = vec![0x00, 0x80, 0xc0, 0xff];
-    let error = raw_pixels_to_png(4, 4, &xberg_native_pdf::extractors::PixelFormat::Grayscale, &pixels)
+    let error = raw_pixels_to_png(4, 4, &xberg_native_pdf::extractors::PixelFormat::Grayscale, pixels)
         .expect_err("4x4 grayscale from a 4-byte buffer must fail to re-encode");
 
     let warning = unencodable_image_warning(3, 2, &error);

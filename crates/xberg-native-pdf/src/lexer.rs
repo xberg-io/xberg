@@ -539,38 +539,45 @@ mod tests {
     fn _allow_approx_const() {}
 
     /// A content stream is tokenized from one slice whose remainder shrinks token by token; each
-    /// token must cost its own length, not the length of everything after it (#3040). Doubling the
-    /// stream doubles the time when linear and quadruples it when not, so the ratio is asserted
-    /// instead of an absolute time that depends on the machine. An optimized build runs both sizes
-    /// in milliseconds, where timer noise outweighs the ratio, so the test runs unoptimized only.
-    #[cfg(debug_assertions)]
+    /// token must cost its own length, not the length of everything after it (#3040). The same
+    /// leading tokens are read once with nothing after them and once ahead of a 16 MiB tail:
+    /// linear tokenizing costs the same both times, while a per-token scan of the remainder (the
+    /// whole-slice `==` of #3040) costs about 32 GB of comparisons, over a second on any machine.
+    /// No counter can observe a slice comparison, so this measures time, but against a bound
+    /// twenty times the measured baseline, and a run passes on its first unpreempted attempt.
     #[test]
     fn tokenizing_a_large_stream_costs_time_linear_in_its_length() {
-        const TOKENS: usize = 150_000;
-        const MAX_RATIO: f64 = 2.8;
-        let time_tokens = |count: usize| {
-            let stream = b"12 ".repeat(count);
-            (0..3)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    let mut remaining = &stream[..];
-                    let mut tokens = 0_usize;
-                    while let Ok((rest, _)) = token(remaining) {
-                        remaining = rest;
-                        tokens += 1;
-                    }
-                    let took = started.elapsed().as_secs_f64();
-                    assert_eq!(tokens, count);
-                    took
-                })
-                .fold(f64::INFINITY, f64::min)
+        const TOKENS: usize = 2_000;
+        const TAIL_BYTES: usize = 16 * 1024 * 1024;
+        const ATTEMPTS: usize = 5;
+        const BASELINE_FACTOR: u32 = 20;
+        const NOISE_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
+
+        let time_leading_tokens = |stream: &[u8]| {
+            let started = std::time::Instant::now();
+            let mut remaining = stream;
+            for _ in 0..TOKENS {
+                let (rest, _) = token(remaining).expect("every leading token parses");
+                remaining = rest;
+            }
+            started.elapsed()
         };
-        let single = time_tokens(TOKENS);
-        let double = time_tokens(2 * TOKENS);
-        let ratio = double / single;
+        let leading_only = b"12 ".repeat(TOKENS);
+        let with_tail = b"12 ".repeat(TOKENS + TAIL_BYTES / 3);
+
+        let baseline = (0..ATTEMPTS)
+            .map(|_| time_leading_tokens(&leading_only))
+            .min()
+            .expect("at least one attempt");
+        let bound = (baseline * BASELINE_FACTOR).max(NOISE_FLOOR);
+        let attempts: Vec<_> = (0..ATTEMPTS)
+            .map(|_| time_leading_tokens(&with_tail))
+            .take_while(|took| *took >= bound)
+            .collect();
         assert!(
-            ratio < MAX_RATIO,
-            "doubling the stream multiplied the tokenizing time by {ratio:.2} ({single:.3}s -> {double:.3}s): the cost is not linear"
+            attempts.len() < ATTEMPTS,
+            "{TOKENS} tokens ahead of a {TAIL_BYTES}-byte tail took {attempts:?} against a bound of {bound:?} \
+             (baseline {baseline:?}): each token costs the rest of the stream"
         );
     }
 

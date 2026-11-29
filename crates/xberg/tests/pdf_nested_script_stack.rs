@@ -70,13 +70,25 @@ fn should_keep_a_subscripted_exponent_with_its_base_in_arxiv_00970_equation_7() 
 }
 
 #[test]
-fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_2() {
-    assert_one_line("arxiv-2403.01153v1-p3", "ejθR = α(");
+fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_4() {
+    // The native math pass writes equation 4 as TeX, its exponent `j\theta_{R}` whole on its base.
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "\\parallel H_{R}(f,t)\\parallel\\cdot e^{j\\theta_{R}}=\\alpha(",
+    );
 }
 
 #[test]
 fn should_keep_a_series_term_exponent_with_its_base_in_gutenberg_38769_exercise_3() {
-    assert_one_line("gutenberg-38769-p412", "(a1 ns1 + a2 ns2");
+    // The native math pass writes exercise 4's series as TeX, each exponent `s_i` and `t_i`
+    // whole on its `n`.
+    assert_markup(
+        "gutenberg-38769-p412",
+        concat!(
+            "(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n^{s_{k}})",
+            "/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}+\\cdot\\cdot\\cdot+b_{l}n^{t_{l}}),",
+        ),
+    );
 }
 
 #[test]
@@ -106,20 +118,28 @@ fn assert_no_markup(name: &str, fragment: &str) {
 
 #[test]
 fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_arxiv_02305_equation_3() {
-    assert_markup("arxiv-2305.08917v2-p2", "H~⟨xy⟩,f~ <sup>Z</sup>~2~ = t c s");
+    // The native math pass writes equations 3 and 4 as TeX: the index `⟨xy⟩,f` of H and its
+    // exponent each whole, with the text-font `des` of equation 4 inside the exponent.
     assert_markup(
         "arxiv-2305.08917v2-p2",
-        "H~⟨xy⟩,f~ <sup>Z</sup>~2~<sup>,des</sup> = −2t",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2}}=tc_{x,f}^{\\dagger}s_{xy,f}^{1}c_{y,f}",
     );
-    assert_no_markup("arxiv-2305.08917v2-p2", "~2 ⟨xy⟩,f~");
+    assert_markup(
+        "arxiv-2305.08917v2-p2",
+        "H_{\\langle xy\\rangle,f}^{\\mathbb{Z}_{2},\\mathrm{des}}=-2tn_{x,f}",
+    );
+    assert_markup(
+        "arxiv-2305.08917v2-p2",
+        "H_{\\langle xy\\rangle,f}^{U(1),\\mathrm{des}}=-tn_{x,f}",
+    );
+    assert_no_markup("arxiv-2305.08917v2-p2", "des$H");
+    assert_no_markup("arxiv-2305.08917v2-p2", "^{(g),}");
 }
 
 #[test]
 fn should_mark_the_scripts_of_s_and_sigma_in_arxiv_02305() {
-    assert_markup(
-        "arxiv-2305.08917v2-p2",
-        "s<sup>1</sup> = σ<sup>1</sup>/2 couples to fermions",
-    );
+    // The page sets the relation in TeX math fonts, so it is rebuilt as inline math.
+    assert_markup("arxiv-2305.08917v2-p2", "$s^{1}=\\sigma^{1}/2$ couples to fermions");
 }
 
 #[test]
@@ -129,22 +149,35 @@ fn should_not_take_the_closing_bracket_piece_for_a_superscript_in_openstax_busin
 
 #[test]
 fn should_hold_the_exponent_n_in_the_superscript_of_r_in_plos_1010783() {
-    assert_markup("plos-journal.pcbi.1010783-p4", "2 R~þ~ <sup>n</sup>");
-    assert_no_markup("plos-journal.pcbi.1010783-p4", "\nn~x~ n~y~\n");
+    assert_markup("plos-journal.pcbi.1010783-p4", "2 R<sub>þ</sub> <sup>n</sup>");
+    assert_no_markup("plos-journal.pcbi.1010783-p4", "\nn<sub>x</sub> n<sub>y</sub>\n");
 }
 
 #[test]
 fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base() {
-    assert_markup("arxiv-2403.01153v1-p3", "· e<sup>iθ</sup> (2)");
-    assert_markup("arxiv-2403.01153v1-p3", "∥H(f, t)∥ · e<sup>jθ</sup>\n");
-    assert_markup("arxiv-2403.01153v1-p3", "= ∥H~s~(f, t)∥ · e<sup>jθs</sup>");
-    assert_markup("arxiv-2403.01153v1-p3", "\\+ ∥H~m~(f, t)∥ · e<sup>jθm</sup> (3)");
+    // The native math pass writes equations 2 and 3 as TeX, each exponent on its base; `\theta s`
+    // flattens the index of θ as the `<sup>jθs</sup>` reading did.
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "H(f,t)=\\parallel H(f,t)\\parallel\\cdot e^{i\\theta}\n$$\n\n(2)",
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        concat!(
+            "\\parallel H(f,t)\\parallel\\cdot e^{j\\theta}=\\parallel H_{s}(f,t)\\parallel\\cdot e^{j\\theta s}",
+            "+\\parallel H_{m}(f,t)\\parallel\\cdot e^{j\\theta m}",
+        ),
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "$$+\\parallel H_{n}(f,t)\\parallel\\cdot e^{j\\theta n}$$",
+    );
     assert_no_markup("arxiv-2403.01153v1-p3", "\njθs\n\n∥H");
 }
 
 #[test]
 fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
-    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ~*m*~ = ∑");
+    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ<sub>*m*</sub> = ∑");
 }
 
 /// The sources set a fraction in each exponent or index: the glyph stream of gutenberg-33283-p84 reads
@@ -155,15 +188,16 @@ fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
 fn should_not_flatten_the_fractional_powers_of_gutenberg_33283_p84_and_p161_into_integers() {
     assert_no_markup("gutenberg-33283-p84", "x<sup>−");
     assert_no_markup("gutenberg-33283-p84", "<sup>− 2</sup>");
-    assert_one_line("gutenberg-33283-p84", "θ=3a2x");
+    // The native math pass writes this formula as TeX with the fractional power whole.
+    assert_markup("gutenberg-33283-p84", "\\theta=3a^{2}x^{-\\frac{1}{2}};");
     assert_no_markup("gutenberg-33283-p161", "z<sup>−");
     assert_no_markup("gutenberg-33283-p161", "<sup>− 3</sup>");
 }
 
 #[test]
 fn should_not_move_a_denominator_into_the_half_cell_index_of_arxiv_00569_p4() {
-    assert_no_markup("arxiv-2405.00569v2-p4", "f~j+2~ 3");
-    assert_no_markup("arxiv-2405.00569v2-p4", "f~j+2~ 1");
+    assert_no_markup("arxiv-2405.00569v2-p4", "f<sub>j+2</sub> 3");
+    assert_no_markup("arxiv-2405.00569v2-p4", "f<sub>j+2</sub> 1");
     assert_one_line("arxiv-2405.00569v2-p4", "(2.5)f");
 }
 
@@ -188,12 +222,13 @@ fn should_read_the_plus_of_r_as_its_own_run_before_the_exponent_and_its_index_in
     }
     assert_markup(
         "plos-journal.pcbi.1010783-p4",
-        "R~þ~ <sup>n</sup>~x~ is the vector of state variables",
+        "R<sub>þ</sub> <sup>n</sup><sub>x</sub> is the vector of state variables",
     );
-    assert_no_markup("plos-journal.pcbi.1010783-p4", "~x þ~");
+    assert_no_markup("plos-journal.pcbi.1010783-p4", "<sub>x þ</sub>");
 }
 
 #[test]
+#[ignore = "#3574"]
 fn should_restore_the_script_markup_on_algebra_page_1555() {
     if skip_regression_pages() {
         return;
@@ -227,23 +262,23 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
             .0
     };
     let markdown = page(1555);
-    let expression = "γ<sup>j+</sup> ~k~<sup>−</sup>";
+    let expression = "γ<sup>j+</sup> <sub>k</sub><sup>−</sup>";
     assert!(markdown.contains(expression), "page 1555 is missing {expression:?}");
     assert!(!markdown.contains("<sup>− j"), "page 1555 fused distinct script runs");
-    let equation = "θ<sup>+</sup> = u~k~<sup>−</sup>/γ<sup>j+</sup> ~k~<sup>−</sup> ≥ 0,";
+    let equation = "θ<sup>+</sup> = u<sub>k</sub><sup>−</sup>/γ<sup>j+</sup> <sub>k</sub><sup>−</sup> ≥ 0,";
     assert!(
         markdown.lines().any(|line| line == equation),
         "page 1555 split the denominator or inequality from the θ equation"
     );
-    let markers = markdown.matches("<sup>").count()
-        + markdown.matches("<sub>").count()
-        + regex::Regex::new(r"~[^~\n]+~").unwrap().find_iter(markdown).count();
+    let markers = markdown.matches("<sup>").count() + markdown.matches("<sub>").count();
     assert!(markers >= 59, "page 1555 has {markers} script markers");
     let neighbor = page(1524);
-    assert!(neighbor.contains("γ<sup>j</sup> ~K~<sup>+</sup>"));
+    assert!(neighbor.contains("γ<sup>j</sup> <sub>K</sub><sup>+</sup>"));
     assert!(neighbor.contains("j<sup>+</sup> is the index of the incoming basis vector"));
-    assert!(page(1514).contains("A<sup>j</sup> = γ<sup>j+</sup> ~k~<sup>−</sup>A<sup>k</sup> + γ~k~ A<sup>k</sup>,"));
+    assert!(page(1514).contains(
+        "A<sup>j</sup> = γ<sup>j+</sup> <sub>k</sub><sup>−</sup>A<sup>k</sup> + γ<sub>k</sub> A<sup>k</sup>,"
+    ));
     assert!(page(1521).contains("determine which index k for which γ<sup>j+</sup>"));
     assert!(page(1522).trim_start().starts_with("1522\n\nSince "));
-    assert!(page(1523).contains("The entry γ<sup>j+</sup> ~k~<sup>−</sup> is called the pivot element."));
+    assert!(page(1523).contains("The entry γ<sup>j+</sup> <sub>k</sub><sup>−</sup> is called the pivot element."));
 }

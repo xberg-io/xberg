@@ -21,8 +21,9 @@ fn inherited_page(document: &Document, id: lopdf::ObjectId) -> lopdf::Dictionary
     page
 }
 
-fn with_scanned_table(source_pages: &[u32], stamp: bool) -> Vec<u8> {
-    let mut native = Document::load_mem(&super::excerpt(source_pages)).unwrap();
+fn with_scanned_table(native_pages: &[u8], stamp: bool) -> Vec<u8> {
+    let mut native = Document::load_mem(native_pages).unwrap();
+    let native_count = native.get_pages().len();
     let scan_bytes = if stamp {
         super::structured_output::stamped_table_pages()
     } else {
@@ -44,10 +45,7 @@ fn with_scanned_table(source_pages: &[u32], stamp: bool) -> Vec<u8> {
     tree.set("Kids", children);
     let mut bytes = Vec::new();
     native.save_to(&mut bytes).unwrap();
-    assert_eq!(
-        Document::load_mem(&bytes).unwrap().get_pages().len(),
-        source_pages.len() + 1
-    );
+    assert_eq!(Document::load_mem(&bytes).unwrap().get_pages().len(), native_count + 1);
     bytes
 }
 
@@ -57,13 +55,27 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
         .unwrap()
 }
 
-fn assert_mixed_tables(actual: &ExtractedDocument, native: &ExtractedDocument, forced: &ExtractedDocument) {
+fn nonempty_lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|line| !line.is_empty()).collect()
+}
+
+/// `native_text_read` marks native pages that page acceptance replaces with a read of the same
+/// lines: their Plain paragraph separators may differ, every nonempty line stays byte-exact.
+fn assert_mixed_tables(
+    actual: &ExtractedDocument,
+    native: &ExtractedDocument,
+    forced: &ExtractedDocument,
+    native_text_read: bool,
+) {
     let pages = actual.pages.as_ref().unwrap();
     let last = pages.len() - 1;
     let source = native.pages.as_ref().unwrap();
     let recognized = forced.pages.as_ref().unwrap();
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    assert!(!source[last - 1].tables.is_empty(), "the SDM control has native tables");
+    assert!(
+        !source[last - 1].tables.is_empty(),
+        "the native control has native tables"
+    );
     assert!(source[last].tables.is_empty(), "the raster control has no native table");
     assert_eq!(recognized[last].tables.len(), 1, "the scanned table is recognized");
     let mut expected = Vec::new();
@@ -75,6 +87,8 @@ fn assert_mixed_tables(actual: &ExtractedDocument, native: &ExtractedDocument, f
         };
         if index == last {
             super::plain_contract::assert_scanned_table_body(page, reference);
+        } else if native_text_read {
+            assert_eq!(nonempty_lines(&page.content), nonempty_lines(&reference.content));
         } else {
             assert_eq!(page.content, reference.content);
         }
@@ -93,10 +107,11 @@ fn assert_mixed_tables(actual: &ExtractedDocument, native: &ExtractedDocument, f
     );
 }
 
-async fn check_mixed_tables(source_pages: &[u32], stamp: bool, force_scan: bool) {
+async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
-    let bytes = with_scanned_table(source_pages, stamp);
+    let native_count = Document::load_mem(native_pages).unwrap().get_pages().len();
+    let bytes = with_scanned_table(native_pages, stamp);
     let native = read(
         &bytes,
         &ExtractionConfig {
@@ -129,25 +144,30 @@ async fn check_mixed_tables(source_pages: &[u32], stamp: bool, force_scan: bool)
         );
     }
     if force_scan {
-        config.force_ocr_pages = Some(vec![u32::try_from(source_pages.len() + 1).unwrap()]);
+        config.force_ocr_pages = Some(vec![u32::try_from(native_count + 1).unwrap()]);
     }
     let actual = read(&bytes, &config).await;
-    assert_mixed_tables(&actual, &native, &forced);
+    assert_mixed_tables(&actual, &native, &forced, stamp && !force_scan);
 }
 
 #[tokio::test]
 async fn automatic_all_pages_keeps_native_tables_and_replaces_the_stamped_scan() {
-    check_mixed_tables(&[super::SOURCE_PAGE], true, false).await;
+    check_mixed_tables(&super::undecodable_glyph_page(true), true, false).await;
 }
 
 #[tokio::test]
 async fn forced_page_ocr_attaches_only_the_replaced_pages_tables() {
-    check_mixed_tables(&[super::SOURCE_PAGE], false, true).await;
+    check_mixed_tables(&super::excerpt(&[super::SOURCE_PAGE]), false, true).await;
 }
 
 #[tokio::test]
 async fn detected_scanned_page_attaches_ocr_tables_and_keeps_native_tables() {
-    check_mixed_tables(&[super::SOURCE_PAGE - 1, super::SOURCE_PAGE], false, false).await;
+    check_mixed_tables(
+        &super::excerpt(&[super::SOURCE_PAGE - 1, super::SOURCE_PAGE]),
+        false,
+        false,
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -2076,3 +2076,128 @@ fn should_drop_script_image_sources_in_djot() {
     assert!(!out.contains("javascript"), "got: {out}");
     assert!(out.contains("![pic]()"), "got: {out}");
 }
+
+#[test]
+fn should_write_recorded_pdf_table_cell_scripts_as_djot_markers_gh3505() {
+    use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+    let cells = vec![vec!["Value".to_string()], vec!["x2 and H2O".to_string()]];
+    let element = builder.push_table_from_cells(&cells, Some(1), None);
+    let scripts = vec![
+        CellScriptAnnotation {
+            row: 1,
+            col: 0,
+            annotation: crate::types::builder::superscript(1, 2),
+        },
+        CellScriptAnnotation {
+            row: 1,
+            col: 0,
+            annotation: crate::types::builder::subscript(8, 9),
+        },
+    ];
+    builder.merge_attribute(
+        element,
+        TABLE_CELL_SCRIPTS_ATTRIBUTE,
+        serde_json::to_string(&scripts).unwrap(),
+    );
+    let djot = render_djot(&builder.build());
+    assert!(djot.contains("| x^2^ and H~2~O |"), "{djot}");
+}
+
+#[test]
+fn should_nest_coextensive_cell_scripts_and_keep_escapes_and_open_code_gh3505() {
+    let cells = vec![vec!["x".to_string(), "\\*H2O `x~".to_string()]];
+    let mut scripts = ahash::AHashMap::new();
+    scripts.insert(
+        (0, 0),
+        vec![
+            crate::types::builder::superscript(0, 1),
+            crate::types::builder::subscript(0, 1),
+        ],
+    );
+    scripts.insert((0, 1), vec![crate::types::builder::subscript(3, 4)]);
+    let marked = cells_with_djot_scripts(&cells, &scripts);
+    assert_eq!(marked, [["~^x^~", "\\*H~2~O `x~"]]);
+}
+
+#[test]
+fn should_not_keep_an_escape_across_an_inserted_script_marker_gh3505() {
+    let cells = vec![vec!["\\*".to_string()]];
+    let mut scripts = ahash::AHashMap::new();
+    scripts.insert((0, 0), vec![crate::types::builder::superscript(0, 1)]);
+    assert_eq!(cells_with_djot_scripts(&cells, &scripts), [["^\\\\^*"]]);
+}
+
+fn heading_list_and(follow: impl FnOnce(&mut InternalDocumentBuilder)) -> String {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_heading(1, "Title", None, None);
+    b.push_list(false);
+    b.push_list_item("one", false, vec![], None, None);
+    b.push_list_item("two", false, vec![], None, None);
+    b.end_list();
+    follow(&mut b);
+    render_djot(&b.build())
+}
+
+#[test]
+fn should_end_a_list_with_a_blank_line_before_a_table_gh3577() {
+    let out = heading_list_and(|b| {
+        b.push_table_from_cells(
+            &[
+                vec!["H".to_string(), "V".to_string()],
+                vec!["a".to_string(), "1".to_string()],
+            ],
+            None,
+            None,
+        );
+    });
+    assert_eq!(out, "# Title\n\n- one\n- two\n\n| H | V |\n| --- | --- |\n| a | 1 |\n");
+}
+
+#[test]
+fn should_end_a_list_with_a_blank_line_before_a_paragraph_gh3577() {
+    let out = heading_list_and(|b| {
+        b.push_paragraph("After.", vec![], None, None);
+    });
+    assert_eq!(out, "# Title\n\n- one\n- two\n\nAfter.\n");
+}
+
+#[test]
+fn should_set_a_table_inside_an_open_list_apart_from_the_item_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_list(false);
+    b.push_list_item("before", false, vec![], None, None);
+    b.push_table_from_cells(&[vec!["x".to_string()]], None, None);
+    b.end_list();
+    let out = render_djot(&b.build());
+    assert_eq!(out, "- before\n\n| x |\n| --- |\n");
+}
+
+#[test]
+fn should_end_a_list_in_a_blockquote_with_a_quoted_blank_line_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_quote_start();
+    b.push_list(false);
+    b.push_list_item("one", false, vec![], None, None);
+    b.end_list();
+    b.push_paragraph("After.", vec![], None, None);
+    b.push_quote_end();
+    let out = render_djot(&b.build());
+    assert_eq!(out, "> - one\n> \n> After.\n>\n");
+}
+
+#[test]
+fn should_end_only_the_outermost_list_with_a_blank_line_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_list(false);
+    b.push_list_item("Outer", false, vec![], None, None);
+    b.push_list(false);
+    b.push_list_item("Inner", false, vec![], None, None);
+    b.end_list();
+    b.push_list_item("Next", false, vec![], None, None);
+    b.end_list();
+    b.push_paragraph("After.", vec![], None, None);
+    let out = render_djot(&b.build());
+    // How the sublist itself is set off from `Outer` is not part of this contract.
+    assert!(out.contains("  - Inner\n- Next\n\nAfter.\n"), "got: {out}");
+}

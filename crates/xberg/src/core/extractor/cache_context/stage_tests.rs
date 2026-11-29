@@ -100,7 +100,7 @@ fn distinct_stage_languages_sharing_a_canonical_root_hash_osd_once_per_snapshot(
     for model in &models {
         model_fingerprint_with_reader(model, &mut revisions, |path| {
             reads += 1;
-            super::super::cacheability::osd_revision(path)
+            super::super::cacheability::osd_identity(path)
         })
         .unwrap();
     }
@@ -149,14 +149,95 @@ async fn non_osd_and_other_backend_stages_keep_the_original_empty_context() {
         psm: Some(1),
         ..Default::default()
     });
-    let dependency = CacheDependency::for_config(&config, Some("image/png"));
+    let mut dependency = CacheDependency::for_config(&config, Some("image/png"));
     assert!(dependency.model.is_none());
     assert!(dependency.stage_models.is_empty());
     assert!(!dependency.uncertifiable);
+    assert_eq!(
+        dependency
+            .tessdata
+            .iter()
+            .map(|selection| selection.languages.join("+"))
+            .collect::<Vec<_>>(),
+        ["eng", "jpn_vert"],
+        "every Tesseract stage's models are keyed, whatever its mode"
+    );
+    dependency.tessdata.clear();
+    // ~keep The stages' script-retry models are keyed apart from OSD.
+    dependency.script_retry.clear();
     let context = fingerprint_with_reader(&[dependency], None, |_, _| {
         panic!("no effective OSD stage may read models")
     })
     .await
     .unwrap();
     assert_eq!(context.as_deref(), Some(""));
+}
+
+fn retry_languages(dependency: &CacheDependency) -> Vec<String> {
+    dependency
+        .script_retry
+        .iter()
+        .map(|retry| retry.languages.join("+"))
+        .collect()
+}
+
+#[tokio::test]
+async fn han_retry_models_of_a_tesseract_stage_are_keyed() {
+    let models = tempfile::tempdir().unwrap();
+    let pack = |name: &str| models.path().join(format!("{name}.traineddata"));
+    for name in ["eng", "deu", "osd", "chi_sim"] {
+        std::fs::write(pack(name), format!("{name} fixture")).unwrap();
+    }
+    let mut config = configuration(vec![stage("eng", 3)]);
+    let ocr = config.ocr.as_mut().unwrap();
+    ocr.language = vec!["deu".into()];
+    ocr.tessdata_path = Some(models.path().into());
+    let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert_eq!(
+        retry_languages(&dependency),
+        ["deu", "eng"],
+        "the section reads embedded images and the stage reads pages, each may retry"
+    );
+    let dependencies = [dependency];
+    let context = || fingerprint(&dependencies, None);
+
+    let present = context().await.unwrap().expect("a complete Han retry set is keyed");
+    assert!(present.contains(":script-retry-outer-v3:"), "{present}");
+    assert_eq!(context().await.unwrap().as_deref(), Some(present.as_str()));
+    // ~keep A different length: two writes within one clock tick can share a modification time.
+    std::fs::write(pack("chi_sim"), b"chi_sim fixture, replaced").unwrap();
+    let replaced = context().await.unwrap().expect("a replaced Han pack is keyed");
+    assert_ne!(
+        replaced, present,
+        "a stale extraction must not be served after the Han pack changes"
+    );
+}
+
+#[test]
+fn a_tesseract_stage_under_another_backend_is_keyed_alone() {
+    let mut config = configuration(vec![stage("eng", 3)]);
+    config.ocr.as_mut().unwrap().backend = "paddleocr".into();
+    assert_eq!(
+        retry_languages(&CacheDependency::for_config(&config, Some("application/pdf"))),
+        ["eng"]
+    );
+    config.ocr_embedded_images = Some(false);
+    config.ocr.as_mut().unwrap().backend = "tesseract".into();
+    config.ocr.as_mut().unwrap().language = vec!["deu".into()];
+    assert_eq!(
+        retry_languages(&CacheDependency::for_config(&config, Some("application/pdf"))),
+        ["eng"],
+        "a section that reads no embedded image never runs its own retry"
+    );
+}
+
+#[test]
+fn an_explicit_pipeline_never_takes_the_mixed_pdf_khmer_retry() {
+    let config = configuration(vec![stage("eng", 3)]);
+    let dependency = CacheDependency::for_config(&config, Some("application/pdf"));
+    assert!(!dependency.script_retry.is_empty());
+    assert!(
+        dependency.script_retry.iter().all(|retry| !retry.mixed_pdf_khmer),
+        "the stages never run in the Khmer retry scope, so no host Khmer pack bypasses the cache"
+    );
 }

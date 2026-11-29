@@ -11,6 +11,13 @@
 
 use super::*;
 
+// Baselines this thread compared against a bare page-number candidate's line, so a test can prove the
+// isolation check searches a window instead of scanning every baseline. ~keep
+#[cfg(test)]
+thread_local! {
+    pub(super) static PAGE_NUMBER_BASELINES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl PdfDocument {
     /// Heuristic: does this page have two or more vertical text columns?
     ///
@@ -2862,9 +2869,15 @@ impl PdfDocument {
             // never dropped. ~keep ~keep
             if Self::is_bare_page_number_text(trimmed) {
                 let line_tol = s.font_size.max(6.0);
+                let y = s.bbox.y;
+                let offset_from_line = |oy: f32| {
+                    #[cfg(test)]
+                    PAGE_NUMBER_BASELINES_COMPARED.set(PAGE_NUMBER_BASELINES_COMPARED.get() + 1);
+                    oy - y
+                };
                 // Sorted, so the baselines within `line_tol` form one window.
-                let lo = occupied_baselines.partition_point(|&oy| oy - s.bbox.y <= -line_tol);
-                let hi = occupied_baselines.partition_point(|&oy| oy - s.bbox.y < line_tol);
+                let lo = occupied_baselines.partition_point(|&oy| offset_from_line(oy) <= -line_tol);
+                let hi = occupied_baselines.partition_point(|&oy| offset_from_line(oy) < line_tol);
                 let on_line = hi.saturating_sub(lo);
                 if on_line <= 1 {
                     s.artifact_type = Some(crate::extractors::text::ArtifactType::Pagination(

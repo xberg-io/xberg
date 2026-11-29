@@ -21,6 +21,16 @@ pub(crate) fn canonical_ocr_backend_name(name: &str) -> String {
     }
 }
 
+/// Whether `backend` answers in Markdown, which it parses into structure only when its config's
+/// `output_format` is Markdown: the VLM backend and the candle backends (#3474, #3493).
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) fn ocr_backend_answers_in_markdown(backend: &str) -> bool {
+    matches!(
+        canonical_ocr_backend_name(backend).as_str(),
+        "vlm" | "candle-glm-ocr" | "candle-paddleocr-vl" | "candle-deepseek-ocr"
+    )
+}
+
 pub(crate) fn builtin_ocr_backend_names() -> Vec<&'static str> {
     let mut names = vec![
         #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]

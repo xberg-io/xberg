@@ -607,8 +607,9 @@ fn test_process_paired_table_detection_yields_exactly_one_table_with_source_bbox
             backend_name: "candle-glm-ocr",
             plain_text_task: true,
         },
-    );
-    merge_table_bounding_boxes(&mut doc.tables, &table_bboxes);
+    )
+    .unwrap();
+    merge_document_table_bounding_boxes(&mut doc, &table_bboxes);
 
     assert_eq!(
         doc.tables.len(),
@@ -616,6 +617,44 @@ fn test_process_paired_table_detection_yields_exactly_one_table_with_source_bbox
         "the Text-class region must not produce a table entry"
     );
     assert_eq!(doc.tables[0].bounding_box, Some(table_bbox));
+}
+
+/// #3493: with Markdown output the table lives in the page document, and its region's box
+/// goes there.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn test_paired_table_bbox_reaches_the_page_document_for_markdown_output() {
+    use crate::core::config::{OcrConfig, OutputFormat};
+    use crate::types::extraction::BoundingBox;
+
+    let table_bbox = BoundingBox {
+        x0: 12.0,
+        y0: 34.0,
+        x1: 512.0,
+        y1: 734.0,
+    };
+    let config = OcrConfig {
+        output_format: Some(OutputFormat::Markdown),
+        ..Default::default()
+    };
+    let mut doc = super::super::ocr_result::build_ocr_document(
+        "| Name | Age |\n|------|-----|\n| Alice | 30 |\n\nJust some plain OCR'd prose.".to_string(),
+        Vec::new(),
+        &[],
+        &config,
+        super::super::ocr_result::OcrDocumentContext {
+            mime_type: std::borrow::Cow::Borrowed("text/markdown"),
+            backend_name: "candle-glm-ocr",
+            plain_text_task: true,
+        },
+    )
+    .unwrap();
+    merge_document_table_bounding_boxes(&mut doc, &[table_bbox]);
+
+    assert!(doc.tables.is_empty());
+    let page = doc.ocr_internal_document.as_ref().expect("page document");
+    assert_eq!(page.tables.len(), 1);
+    assert_eq!(page.tables[0].bounding_box, Some(table_bbox));
 }
 
 // --- issue #190: checkbox selected/unselected state must not be lost to OCR ---

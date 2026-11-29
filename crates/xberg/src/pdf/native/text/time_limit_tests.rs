@@ -11,15 +11,12 @@ use crate::XbergError;
 use crate::core::config::{ChunkingConfig, ConcurrencyConfig, ExtractionConfig, PageConfig};
 use crate::core::extractor::extract_bytes;
 use crate::types::ExtractedDocument;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const LIMIT_SECS: u64 = 2;
 /// Unread pages stay in the document as empty pages, so a stage after the loop that ignores the
 /// stop and reworks every page has enough of them to outlast the grace.
 const PAGE_COUNT: usize = 200;
-/// What the limit may overrun by: the grace is 10 s, and the stages after the text loop are skipped
-/// on a stop, so a result arrives well inside it. A `Timeout` after the whole grace is the bug.
-const MAX_OVERRUN: Duration = Duration::from_secs(7);
 
 fn page_mark(page: usize) -> String {
     format!("PAGEMARK{page:04}")
@@ -59,12 +56,16 @@ fn timed_config() -> ExtractionConfig {
     }
 }
 
-async fn extract_held(held_page: usize, config: &ExtractionConfig) -> (ExtractedDocument, Duration) {
+/// The grace is a hard timeout on the extraction future, so a result that arrives at all arrived
+/// inside it; a stage after the loop that ignores the stop for longer than the grace ends in
+/// `Timeout`, which this rejects. A shorter one is caught by [`assert_post_loop_pass_skipped`]
+/// instead of by an elapsed-time margin. The elapsed time is only reported.
+async fn extract_held(held_page: usize, config: &ExtractionConfig) -> ExtractedDocument {
     let started = Instant::now();
     let outcome = extract_bytes(&held_pdf(held_page), "application/pdf", config).await;
     let took = started.elapsed();
     match outcome {
-        Ok(result) => (result, took),
+        Ok(result) => result,
         Err(XbergError::Timeout { .. }) => {
             panic!("Timeout after {took:?}: the pages read before the limit were not returned")
         }
@@ -72,11 +73,23 @@ async fn extract_held(held_page: usize, config: &ExtractionConfig) -> (Extracted
     }
 }
 
-fn assert_cut_short_after_the_first_page(result: &ExtractedDocument, took: Duration) {
-    assert!(
-        took < Duration::from_secs(LIMIT_SECS) + MAX_OVERRUN,
-        "the cut-short result took {took:?}, past the limit plus {MAX_OVERRUN:?}"
+/// The scan grade, published as `scanned_confidence` and `scanned_pages`, is the page pass that runs
+/// after the text loop and reads every page again (it also decides which pages OCR reworks). A
+/// stopped loop skips it, so both stay `None`; a grade on a cut-short result means that pass ignored
+/// the stop. [`native_pdf_read_to_the_end_is_scan_graded`] is the control that a finished loop grades.
+fn assert_post_loop_pass_skipped(result: &ExtractedDocument) {
+    let Some(crate::types::FormatMetadata::Pdf(pdf)) = &result.metadata.format else {
+        panic!("a PDF result carries PDF metadata: {:?}", result.metadata.format);
+    };
+    assert_eq!(
+        (pdf.scanned_confidence, pdf.scanned_pages.as_deref()),
+        (None, None),
+        "the page pass after the text loop ran on a cut-short result"
     );
+}
+
+fn assert_cut_short_after_the_first_page(result: &ExtractedDocument) {
+    assert_post_loop_pass_skipped(result);
     assert!(
         result
             .processing_warnings
@@ -96,11 +109,32 @@ fn assert_cut_short_after_the_first_page(result: &ExtractedDocument, took: Durat
     assert!(result.content.contains(HOLD_PAGE_LOOP_MARKER));
 }
 
+/// Control for [`assert_post_loop_pass_skipped`]: the same document read to its end, with no page
+/// holding the loop, is scan graded.
+#[tokio::test(flavor = "multi_thread")]
+async fn native_pdf_read_to_the_end_is_scan_graded() {
+    let pdf = build_paged_text_pdf(PAGE_COUNT, 10);
+    let config = ExtractionConfig {
+        extraction_timeout_secs: None,
+        ..timed_config()
+    };
+
+    let result = extract_bytes(&pdf, "application/pdf", &config)
+        .await
+        .expect("an unlimited extraction succeeds");
+
+    let Some(crate::types::FormatMetadata::Pdf(pdf)) = &result.metadata.format else {
+        panic!("a PDF result carries PDF metadata: {:?}", result.metadata.format);
+    };
+    assert!(pdf.scanned_confidence.is_some(), "a finished text loop is scan graded");
+    assert!(pdf.scanned_pages.is_some(), "a finished text loop is scan graded");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn native_pdf_cut_short_in_the_text_loop_returns_its_pages_without_waiting_out_the_grace() {
-    let (result, took) = extract_held(1, &timed_config()).await;
+    let result = extract_held(1, &timed_config()).await;
 
-    assert_cut_short_after_the_first_page(&result, took);
+    assert_cut_short_after_the_first_page(&result);
 }
 
 /// #2958: a loop stopped after several pages returns each of them, in order, and names the page after
@@ -109,12 +143,9 @@ async fn native_pdf_cut_short_in_the_text_loop_returns_its_pages_without_waiting
 async fn native_pdf_cut_short_after_several_pages_keeps_every_page_it_read() {
     const HELD_PAGE: usize = 3;
 
-    let (result, took) = extract_held(HELD_PAGE, &timed_config()).await;
+    let result = extract_held(HELD_PAGE, &timed_config()).await;
 
-    assert!(
-        took < Duration::from_secs(LIMIT_SECS) + MAX_OVERRUN,
-        "the cut-short result took {took:?}, past the limit plus {MAX_OVERRUN:?}"
-    );
+    assert_post_loop_pass_skipped(&result);
     assert!(
         result
             .processing_warnings
@@ -150,9 +181,9 @@ async fn native_pdf_cut_short_with_chunking_still_returns_inside_the_grace() {
         ..timed_config()
     };
 
-    let (result, took) = extract_held(1, &config).await;
+    let result = extract_held(1, &config).await;
 
-    assert_cut_short_after_the_first_page(&result, took);
+    assert_cut_short_after_the_first_page(&result);
 }
 
 /// Embedding the chunks of a cut-short document runs on the extraction's own task, so it cannot
@@ -177,9 +208,9 @@ async fn native_pdf_cut_short_skips_chunk_embeddings() {
         ..timed_config()
     };
 
-    let (result, took) = extract_held(1, &config).await;
+    let result = extract_held(1, &config).await;
 
-    assert_cut_short_after_the_first_page(&result, took);
+    assert_cut_short_after_the_first_page(&result);
     assert!(
         result
             .processing_warnings

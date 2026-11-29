@@ -28,7 +28,7 @@ $$
 
 ∞
 
-J(x~0~, u) = hCx(t), QCx(t)i + hu(t), Ru(t)i dt (21)
+J(x<sub>0</sub>, u) = hCx(t), QCx(t)i + hu(t), Ru(t)i dt (21)
 
 0
 
@@ -124,13 +124,13 @@ Z
 
 z
 
-V dΦ = dz = z + C (31) Q~0~ − B~0~ <sup>2</sup>Φ<sup>2</sup>
+V dΦ = dz = z + C (31) Q<sub>0</sub> − B<sub>0</sub> <sup>2</sup>Φ<sup>2</sup>
 
 0 0
 
-The left hand side of (31) can be solved by a combination of integration by partial fractions and substitution. After applying both methods, (31) becomes V p p √ (ln $|B_{0}Φ + Q_{0}| − ln |B_{0}Φ − Q_{0}|) = z + C$
+The left hand side of (31) can be solved by a combination of integration by partial fractions and substitution. After applying both methods, (31) becomes V √ √ √ (ln $|B_{0}Φ + Q_{0}| − ln |B_{0}Φ − Q_{0}|) = z + C$
 
-2B~0~ Q~0~ (32) Then, √ √ B~0~Φ + Q~0~
+2B<sub>0</sub> Q<sub>0</sub> (32) Then, √ √ B<sub>0</sub>Φ + Q<sub>0</sub>
 
 $2B_{0} Q_{0} ln √ = (z + C) B_{0}Φ − Q_{0} V$ √ √
 
@@ -138,11 +138,11 @@ $$
 \frac{B_{0}\Phi+}{B_{0}\Phi-}\sqrt{Q_{0}Q_{0}}=\exp{}^{2B_{0}}{}_{V}{}^{Q_{0}}(z+C)
 $$
 
-√ p p
+√ √ √
 
-$2B_{0} Q_{0} B_{0}Φ+ Q_{0} = B_{0}Φ− Q_{0} exp (z+C) V (33)$ The solution to (33) can be either √ p p
+$2B_{0} Q_{0} B_{0}Φ+ Q_{0} = B_{0}Φ− Q_{0} exp (z+C) V (33)$ The solution to (33) can be either √ √ √
 
-2B~0~ Q~0~ B~0~Φ + Q~0~ = (B~0~Φ − Q~0~) exp (z + C) V (34) or √ p p
+2B<sub>0</sub> Q<sub>0</sub> B<sub>0</sub>Φ + Q<sub>0</sub> = (B<sub>0</sub>Φ − Q<sub>0</sub>) exp (z + C) V (34) or √ √ √
 
 $$
 2B_{0} Q_{0} B_{0}Φ + Q_{0} = −(B_{0}Φ − Q_{0}) exp (z + C) V (35)

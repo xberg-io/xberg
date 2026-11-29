@@ -10,6 +10,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/tex/cache_layer_release_notes.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/tex/cache_layer_release_notes.md",
-		"source": "pandoc"
+		"source": "pylatexenc"
 	}
 }

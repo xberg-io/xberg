@@ -1,6 +1,6 @@
 1/2. The statistic is referred to a chi-squared distribution with the degrees of freedom equal to the number of substrings.
 
-The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the original string is partitioned into *N* substrings, each of length *M*. For each of these substrings, the probability of ones is estimated by the observed relative frequency of 1's, π~*i*~, *i* = 1,…,*N*. The sum
+The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the original string is partitioned into *N* substrings, each of length *M*. For each of these substrings, the probability of ones is estimated by the observed relative frequency of 1's, π<sub>*i*</sub>, *i* = 1,…,*N*. The sum
 
 *value* is
 
@@ -30,25 +30,25 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 
 This variant of a classic nonparametric test looks at "runs" defined as substrings of consecutive 1's and consecutive 0's, and considers whether the oscillation among such homogeneous substrings is too fast or too slow.
 
-The specific test used here is based on the distribution of the total number of runs, *V*~*n*~. For the fixed proportion $π = ε / n$ (which by the Frequency test of Section 3.1 must have been established to be
+The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion $π = ε / n$ (which by the Frequency test of Section 3.1 must have been established to be
 
 ∑
 
 *j j*
 
-close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*~*n*~ − 2 *nπ* (1− π)
+close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*<sub>*n*</sub> − 2 *nπ* (1− π)
 
 $$
 n →∞
 $$
 
-2 *nπ* (1− π) To evaluate *V*~*n*~, define for k = 1,…,n-1, $r( k ) = 0$ if ε~*k*~ = ε and $r( k ) = 1$ if $ε ≠ ε$ . Then
+2 *nπ* (1− π) To evaluate *V*<sub>*n*</sub>, define for k = 1,…,n-1, $r( k ) = 0$ if ε<sub>*k*</sub> = ε and $r( k ) = 1$ if $ε ≠ ε$ . Then
 
 *n* −1
 
-*V*~*n*~ = *r*( *k* ) + 1. The *P-value* reported is
+*V*<sub>*n*</sub> = *r*( *k* ) + 1. The *P-value* reported is
 
-# ∑~*k*~ ~=~1
+# ∑<sub>*k*</sub> <sub>=</sub>1
 
 *V* (*obs*) − 2 *nπ* (1− π)
 

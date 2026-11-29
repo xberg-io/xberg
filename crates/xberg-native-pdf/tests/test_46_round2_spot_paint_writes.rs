@@ -604,22 +604,18 @@ fn round2_p7_mixed_shape_page_writes_only_targeted_lanes() {
         expected_spota, plane_spota[centre]
     );
 
-    // CMYK lane assertion: paint (a) was a DeviceCMYK at (0.3, 0, 0, 0)
-    // — its C component should land on the C lane via round-4's CMYK
-    // mirror. We assert the C lane is non-zero at the centre to verify
-    // the process-channel write happened independently of the spot
-    // writes. (The exact CMYK composition under the page's combined
-    // paint stack is round 4's territory; this probe pins the
-    // round-2-relevant invariant: CMYK paints continue to mirror to the
-    // CMYK plane even on a page with spot inks discovered.) ~keep
+    // CMYK lane assertion: paint (c), the /Process DeviceN at (0, 0.5, 0, 0), must land on the M
+    // lane through the CMYK mirror even on a page with spot inks discovered. Paint (a)'s Cyan is
+    // not the probe: the PANTONE fill above it erases the process plates it does not name
+    // (§8.6.6.4), so only 1% of it survives the 0.99 opacity (#3557). ~keep
     let cmyk_bytes = renderer.cmyk_sidecar_cmyk_bytes().expect("sidecar CMYK plane");
-    let c_at_centre = cmyk_bytes[centre * 4];
+    let m_at_centre = cmyk_bytes[centre * 4 + 1];
     assert!(
-        c_at_centre > 0,
-        "ISO 32000-1 §11.7.3: a DeviceCMYK paint at (0.3, 0, 0, 0) \
-         must write the C component to the CMYK plane independently \
-         of the spot lanes. Got C = {} at centre.",
-        c_at_centre
+        m_at_centre > 0,
+        "ISO 32000-1 §11.7.3: a /Process DeviceN paint at (0, 0.5, 0, 0) \
+         must write the M component to the CMYK plane independently \
+         of the spot lanes. Got M = {} at centre.",
+        m_at_centre
     );
 }
 

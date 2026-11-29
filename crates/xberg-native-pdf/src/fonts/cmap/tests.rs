@@ -608,10 +608,16 @@ fn test_bfrange_lines_cannot_expand_past_the_total_mapping_cap() {
     }
     data.push_str("endbfrange");
 
-    let started = std::time::Instant::now();
+    CMAP_INSERT_CALLS.set(0);
     let cmap = parse_tounicode_cmap(data.as_bytes()).unwrap();
 
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // Records stop expanding once the map is full, so at most one record's 10_001 mappings land
+    // past the cap; expanding every record would offer all 12 million.
+    let offered = CMAP_INSERT_CALLS.get();
+    assert!(
+        (MAX_CMAP_CHAR_MAPPINGS..=MAX_CMAP_CHAR_MAPPINGS + 10_001).contains(&offered),
+        "{offered} mappings expanded for a cap of {MAX_CMAP_CHAR_MAPPINGS}"
+    );
     assert!(cmap.get(&5).is_some(), "mappings below the cap must survive");
     assert!(
         cmap.get(&((lines - 1) * 10_001 + 5)).is_none(),

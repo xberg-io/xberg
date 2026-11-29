@@ -1,7 +1,7 @@
 //! Shared font-name handle carried by text spans, glyphs and blocks.
 
+use ahash::AHashSet;
 use std::borrow::Borrow;
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ impl FontName {
 
 /// Return the entry of `names` equal to `name`, adding one when it is absent,
 /// so repeated names share one allocation.
-pub(crate) fn intern_font_name(names: &mut HashSet<FontName>, name: &str) -> FontName {
+pub(crate) fn intern_font_name(names: &mut AHashSet<FontName>, name: &str) -> FontName {
     if let Some(interned) = names.get(name) {
         return interned.clone();
     }
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn interning_returns_the_existing_name() {
-        let mut names = HashSet::new();
+        let mut names = AHashSet::new();
         let first = intern_font_name(&mut names, "Helvetica");
         let second = intern_font_name(&mut names, "Helvetica");
         let other = intern_font_name(&mut names, "Times-Roman");

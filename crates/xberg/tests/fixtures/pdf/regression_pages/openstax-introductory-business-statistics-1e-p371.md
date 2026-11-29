@@ -30,7 +30,7 @@ Use this sample data to construct a 90% confidence interval for the mean age of 
 
 a. i. *x* = __________
 
-- ii. *s*~*x*~ = __________
+- ii. *s*<sub>*x*</sub> = __________
 - iii. *n* = __________
 - iv. *n*-1 = __________ -
 

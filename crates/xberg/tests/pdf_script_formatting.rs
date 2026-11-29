@@ -155,7 +155,7 @@ fn should_preserve_numeric_superscripts_on_their_own_visual_lines() {
 
 #[test]
 fn should_preserve_subscript_between_base_and_suffix() {
-    assert_eq!(markdown(&script_pdf(SUBSCRIPT)).trim(), "H~2~O");
+    assert_eq!(markdown(&script_pdf(SUBSCRIPT)).trim(), "H<sub>2</sub>O");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn should_preserve_prose_scripts_when_heuristic_table_detection_is_enabled() {
     let cases = [
         (SUPERSCRIPTS, "7,2 x 10<sup>9</sup>/l", 4),
         (POSITIONED_SUPERSCRIPTS, "7,2 x 10<sup>9</sup>/l", 4),
-        (SUBSCRIPT, "H~2~O", 2),
+        (SUBSCRIPT, "H<sub>2</sub>O", 2),
     ];
     assert_eq!(cases.len(), 3);
     for (content, expected, expected_markers) in cases {
@@ -176,7 +176,7 @@ fn should_preserve_prose_scripts_when_heuristic_table_detection_is_enabled() {
             "table detection must preserve the script exactly once: {with_tables:?}"
         );
         let marker_count = if content == SUBSCRIPT {
-            with_tables.matches('~').count()
+            with_tables.matches("<sub>").count() + with_tables.matches("</sub>").count()
         } else {
             with_tables.matches("<sup>").count() + with_tables.matches("</sup>").count()
         };
@@ -193,7 +193,7 @@ fn should_keep_same_baseline_digits_plain_with_table_detection_enabled() {
     assert_eq!(with_tables, without_tables);
     assert_eq!(with_tables.matches('9').count(), 1);
     assert_eq!(with_tables.matches('^').count(), 0);
-    assert_eq!(with_tables.matches('~').count(), 0);
+    assert_eq!(with_tables.matches("<sub>").count(), 0);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn should_leave_a_smaller_digit_on_the_base_baseline_unannotated() {
         "same-baseline digit is not an exponent: {output:?}"
     );
     assert_eq!(
-        output.matches('~').count(),
+        output.matches("<sub>").count(),
         0,
         "same-baseline digit is not a subscript: {output:?}"
     );
@@ -225,7 +225,7 @@ fn should_preserve_multidigit_exponents_and_multiple_internal_subscripts() {
         ),
         (
             "BT /F1 12 Tf 1 0 0 1 72 700 Tm (H) Tj /F1 8 Tf -2 Ts (2) Tj /F1 12 Tf 0 Ts (SO) Tj /F1 8 Tf -2 Ts (4) Tj /F1 12 Tf 0 Ts ( solution) Tj ET",
-            "H~2~SO~4~ solution",
+            "H<sub>2</sub>SO<sub>4</sub> solution",
         ),
     ];
     assert_eq!(cases.len(), 2);
@@ -310,7 +310,12 @@ fn should_preserve_scripts_inside_a_detected_ruled_pdf_table_gh2275() {
         "{}",
         result.content
     );
-    assert_eq!(result.content.matches("H~2~O").count(), 1, "{}", result.content);
+    assert_eq!(
+        result.content.matches("H<sub>2</sub>O").count(),
+        1,
+        "{}",
+        result.content
+    );
 }
 
 fn raised_number_before_words(prefix: &str, number: &str, body: &str, gap: f32) -> Vec<u8> {
@@ -422,13 +427,9 @@ fn should_keep_raised_exponents_inside_their_line_on_a_real_page() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes this line as TeX with both brackets and exponents inside it.
     assert!(
-        markdown.contains("(x + 3y)<sup>2</sup> − 16a<sup>2</sup>"),
-        "{markdown}"
-    );
-    let plain = markdown.replace("<sup>", "").replace("</sup>", "");
-    assert!(
-        plain.contains("Therefore (x + 3y)2 − 16a2 = (x + 3y + 4a)(x + 3y − 4a)."),
+        markdown.contains("Therefore $(x+3y)^{2}-16a^{2}=(x+3y+4a)(x+3y-4a).$"),
         "{markdown}"
     );
 }
@@ -452,9 +453,10 @@ fn should_keep_the_squared_parenthesized_term_on_gutenberg_36670_page_106() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes these formulas as TeX, each with every exponent of the source.
     for expression in [
-        "Resolve into factors a<sup>2</sup> − (3b − 5c)<sup>2</sup>",
-        "Therefore a<sup>2</sup> − (3b − 5c)<sup>2</sup> =",
+        "Resolve into factors $a^{2}-(3b-5c)^{2}.$",
+        "Therefore $a^{2}-(3b-5c)^{2}=",
     ] {
         assert!(markdown.contains(expression), "missing {expression:?} in\n{markdown}");
     }
@@ -465,15 +467,17 @@ fn gutenberg_page_106_keeps_all_source_verified_exponents() {
     let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
         return;
     };
+    // The native math pass writes the exercises as TeX, each label set apart from its formula;
+    // each line keeps every exponent the source PDF sets.
     for line in [
-        "Therefore (x + 3y)<sup>2</sup> − 16a<sup>2</sup> = (x + 3y + 4a)(x + 3y − 4a).",
-        "2. Resolve into factors a<sup>2</sup> − (3b − 5c)<sup>2</sup>.",
-        "Therefore a<sup>2</sup> − (3b − 5c)<sup>2</sup> = (a + 3b − 5c)(a − 3b + 5c).",
-        "14. 16c<sup>2</sup> − (a − 5b)<sup>2</sup>.",
-        "19. 16a<sup>2</sup> − (2b + 5c)<sup>2</sup>.",
-        "20. 25c<sup>2</sup> − (3a − 2x)<sup>2</sup>.",
-        "9. c<sup>2</sup> − (a − 2b)<sup>2</sup>.",
-        "16. b<sup>2</sup> − (a − 2x)<sup>2</sup>.",
+        "Therefore $(x+3y)^{2}-16a^{2}=(x+3y+4a)(x+3y-4a).$",
+        "2. Resolve into factors $a^{2}-(3b-5c)^{2}.$",
+        "Therefore $a^{2}-(3b-5c)^{2}=(a+3b-5c)(a-3b+5c).$",
+        "$$14.\\ 16c^{2}-(a-5b)^{2}.$$",
+        "$$19.\\ 16a^{2}-(2b+5c)^{2}.$$",
+        "$$20.\\ 25c^{2}-(3a-2x)^{2}.$$",
+        "$$9.\\ c^{2}-(a-2b)^{2}.$$",
+        "$$16.\\ b^{2}-(a-2x)^{2}.$$",
     ] {
         assert!(
             markdown.lines().any(|candidate| candidate == line),
@@ -502,11 +506,14 @@ fn should_keep_list_steps_and_a_word_beside_an_icon_in_their_sentences_on_real_p
     let Some(steps) = regression_page_markdown("irs-p946--2024-p20") else {
         return;
     };
+    // The page draws each dash touching the amount after it and no space glyph, so the
+    // amount follows the closing emphasis directly; `Step 4—Using` keeps a space because
+    // `***` before a letter would not close the emphasis.
     for line in [
-        "***Step 3\u{2014}*** $20,000 ($1,240,000 \u{2212} $1,220,000).",
+        "***Step 3\u{2014}***$20,000 ($1,240,000 \u{2212} $1,220,000).",
         "***Step 4\u{2014}*** Using $20,000 (from Step 3) as taxable income, XYZ's hypothetical charitable \
          contribution (limited to 10% of taxable income) is $2,000.",
-        "***Step 7\u{2014}*** $20,000 ($1,240,000 \u{2212} $1,220,000).",
+        "***Step 7\u{2014}***$20,000 ($1,240,000 \u{2212} $1,220,000).",
     ] {
         assert!(
             steps.lines().any(|candidate| candidate == line),
@@ -538,7 +545,7 @@ const SUBSCRIPTED_BASE_WITH_EXPONENT: &str = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (g)
 #[test]
 fn should_keep_the_plus_of_a_subscripted_base_out_of_the_exponent_of_the_base() {
     let content = markdown(&script_pdf(SUBSCRIPTED_BASE_WITH_EXPONENT));
-    assert!(content.contains("g<sup>j</sup> ~K~<sup>+</sup>"), "{content}");
+    assert!(content.contains("g<sup>j</sup> <sub>K</sub><sup>+</sup>"), "{content}");
 }
 
 fn inline_superscript_pdf(prefix: &str, mark: &str, tail: &str, overhang: f32) -> Vec<u8> {

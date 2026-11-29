@@ -43,6 +43,12 @@ const MAX_OPERATORS: usize = 1_000_000;
 /// Operand stack depth kept per operator; the oldest operands are dropped past it, as a real operand stack would. ~keep
 const MAX_OPERANDS: usize = 64;
 
+// The deepest operand stack this thread has held, so a test can prove the cap without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static OPERAND_STACK_HIGH_WATER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Global cap override for content-stream operator count. `0`
 /// means "use [`MAX_OPERATORS`] default"; any other value is the
 /// effective cap. Atomic so it's safe to set from one thread while
@@ -2520,6 +2526,8 @@ fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
             operands.drain(..MAX_OPERANDS / 2);
         }
         operands.push(obj);
+        #[cfg(test)]
+        OPERAND_STACK_HIGH_WATER.set(OPERAND_STACK_HIGH_WATER.get().max(operands.len()));
         remaining = inp;
     }
 }
@@ -4874,10 +4882,15 @@ mod tests {
         let mut data = b"0 ".repeat(300_000);
         data.extend_from_slice(b"2 0 0 2 5 6 Tm");
 
-        let started = std::time::Instant::now();
+        OPERAND_STACK_HIGH_WATER.set(0);
         let operators = parse_content_stream(&data).unwrap();
 
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let deepest = OPERAND_STACK_HIGH_WATER.get();
+        // Equality, not `<=`: a stack that is never reached would read 0 and pass vacuously.
+        assert_eq!(
+            deepest, MAX_OPERANDS,
+            "300k operands must fill the stack exactly to its cap"
+        );
         match operators.last() {
             Some(Operator::Tm { a, d, e, f, .. }) => assert_eq!((*a, *d, *e, *f), (2.0, 2.0, 5.0, 6.0)),
             other => panic!("expected Tm, got {other:?}"),

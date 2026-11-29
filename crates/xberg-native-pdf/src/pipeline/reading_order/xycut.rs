@@ -312,6 +312,15 @@ const TABLE_ROW_GAP_RATIO: f32 = 0.5;
 // Gaps beyond the widest that make a line a table row: three comparable gaps are four cells,
 // more than the two column lines a narrow gutter separates.
 const TABLE_ROW_MIN_EXTRA_GAPS: usize = 2;
+// A side holding several column lines in one row (a body of more than two columns) fills at least
+// this fraction of its share of the side with each line: table cells beside each other fill less.
+const MULTI_COLUMN_LINE_MIN_FILL: f32 = 0.6;
+// Two column lines on one baseline that the line grouping joined stand at least this many ems
+// apart at the cut: a word space inside one line is about a third of an em.
+const COLUMN_SEAM_MIN_GAP_EM: f32 = 0.8;
+// A span at least this many ems of its own font tall holds several lines: a wrapped title that
+// heading synthesis merged into one span. One line of text is about one em tall.
+const MERGED_LINES_MIN_HEIGHT_EM: f32 = 1.8;
 
 /// `true` at each span index listed in `members`.
 fn span_mask(len: usize, members: &[usize]) -> Vec<bool> {
@@ -395,6 +404,58 @@ fn line_ink(all_spans: &[TextSpan], line: &[usize], split_x: f32) -> (f32, f32) 
             right + (bbox.right() - bbox.left().max(split_x)).max(0.0),
         )
     })
+}
+
+/// The left edge of each of `lines`, sorted.
+fn sorted_line_lefts(all_spans: &[TextSpan], lines: &[Vec<usize>]) -> Vec<f32> {
+    let mut lefts: Vec<f32> = lines
+        .iter()
+        .map(|line| line.iter().map(|&i| all_spans[i].bbox.left()).fold(f32::MAX, f32::min))
+        .collect();
+    lefts.sort_by(f32::total_cmp);
+    lefts
+}
+
+/// Whether at least `MIN_COLUMN_ROWS` of the sorted `lefts` lie within one `font` em of `left`:
+/// an edge column lines start at.
+fn edge_recurs(lefts: &[f32], left: f32, font: f32) -> bool {
+    let low = lefts.partition_point(|&x| x < left - font);
+    let high = lefts.partition_point(|&x| x <= left + font);
+    high - low >= MIN_COLUMN_ROWS
+}
+
+/// `line` as two pieces, one on each side of `split_x`, when a gap between its spans at least
+/// `COLUMN_SEAM_MIN_GAP_EM` wide parts it into a piece inked mostly left of `split_x` and one inked
+/// mostly right of it that starts at an edge other lines of the region (`lefts`, from
+/// `sorted_line_lefts`) start at: two column lines on one baseline set closer than the line
+/// grouping's gap, a column heading beside the next column's first line (fr-2026-08190-hcbs p15,
+/// #3490). `None` for a line that is one run of ink across the gutter.
+fn column_seam_pieces(
+    all_spans: &[TextSpan],
+    line: &[usize],
+    split_x: f32,
+    lefts: &[f32],
+) -> Option<(Vec<usize>, Vec<usize>)> {
+    let mut order = line.to_vec();
+    order.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+    let font = line.iter().map(|&i| all_spans[i].font_size).fold(0.0f32, f32::max);
+    let mut run_right = f32::MIN;
+    for at in 1..order.len() {
+        run_right = run_right.max(all_spans[order[at - 1]].bbox.right());
+        let start = all_spans[order[at]].bbox.left();
+        if start - run_right < COLUMN_SEAM_MIN_GAP_EM * font || !edge_recurs(lefts, start, font) {
+            continue;
+        }
+        let (left_piece, right_piece) = order.split_at(at);
+        let (left_of_left, right_of_left) = line_ink(all_spans, left_piece, split_x);
+        let (left_of_right, right_of_right) = line_ink(all_spans, right_piece, split_x);
+        if left_of_left >= right_of_left.max(MIN_STRADDLING_INK_PTS)
+            && right_of_right > left_of_right.max(MIN_STRADDLING_INK_PTS)
+        {
+            return Some((left_piece.to_vec(), right_piece.to_vec()));
+        }
+    }
+    None
 }
 
 /// Group `indices` into visual lines: anchored (not chained) on `y`, top to bottom, and
@@ -1314,9 +1375,7 @@ impl XYCutStrategy {
                     right = right.len(),
                     "two-column-prose detected"
                 );
-                let mut result = self.partition_indexed_in(all_spans, &left, depth + 1, in_header);
-                result.extend(self.partition_indexed_in(all_spans, &right, depth + 1, in_header));
-                return result;
+                return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
         }
 
@@ -1342,9 +1401,7 @@ impl XYCutStrategy {
                     right = right.len(),
                     "narrow-gutter prose detected"
                 );
-                let mut result = self.partition_indexed_in(all_spans, &left, depth + 1, in_header);
-                result.extend(self.partition_indexed_in(all_spans, &right, depth + 1, in_header));
-                return result;
+                return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
         }
 
@@ -1428,6 +1485,92 @@ impl XYCutStrategy {
         }
 
         vec![self.sort_indices(all_spans, indices)]
+    }
+
+    /// The `left` and `right` columns of a prose cut, each partitioned in turn. A wrapped title
+    /// merged into one tall span above both, which the cut's left-edge test sends to the right, is
+    /// read first instead (#3489).
+    fn partition_prose_columns(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        mut left: Vec<usize>,
+        mut right: Vec<usize>,
+        depth: u32,
+        in_header: bool,
+    ) -> Vec<Vec<usize>> {
+        let mut result = Vec::new();
+        let title = Self::merged_title_over_columns(all_spans, indices, &left, &right);
+        if !title.is_empty() {
+            let in_title = span_mask(all_spans.len(), &title);
+            left.retain(|&i| !in_title[i]);
+            right.retain(|&i| !in_title[i]);
+            result.push(title);
+        }
+        result.extend(self.partition_indexed_in(all_spans, &left, depth + 1, in_header));
+        result.extend(self.partition_indexed_in(all_spans, &right, depth + 1, in_header));
+        result
+    }
+
+    /// The spans of the top row of `indices`, left to right, when it holds a span
+    /// `MERGED_LINES_MIN_HEIGHT_EM` ems tall that runs from left of the `right` column's first
+    /// edge to right of the `left` column's last edge and the row lies in `right`: a wrapped
+    /// title merged into one span above both columns. Empty otherwise.
+    fn merged_title_over_columns(
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        left: &[usize],
+        right: &[usize],
+    ) -> Vec<usize> {
+        let lines = group_lines(all_spans, indices, true);
+        let rows = rows_top_down(all_spans, &lines);
+        let [top, _, ..] = rows.as_slice() else {
+            return Vec::new();
+        };
+        let mut row: Vec<usize> = top.lines.iter().flat_map(|&line| lines[line].iter().copied()).collect();
+        let on_right = span_mask(all_spans.len(), right);
+        if !row.iter().all(|&i| on_right[i]) {
+            return Vec::new();
+        }
+        // The column extents come from the column spans below the title, span by span: rows set a
+        // tight gutter apart join into lines as wide as the region, and a span of the left column
+        // that runs on into the right one (a full-width footer or rule line) is no column edge.
+        // The right column starts where its lines do, at a line's first span or after a seam-wide
+        // gap: the prose cut splits at the midpoint of the line starts, so the later piece of a
+        // left-column line can fall on its right. ~keep
+        let in_row = span_mask(all_spans.len(), &row);
+        let mut starts_line = vec![false; all_spans.len()];
+        for line in &lines {
+            let mut order = line.clone();
+            order.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+            let mut run_right = f32::MIN;
+            for &i in &order {
+                let span = &all_spans[i];
+                starts_line[i] = span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size;
+                run_right = run_right.max(span.bbox.right());
+            }
+        }
+        let right_start = right
+            .iter()
+            .filter(|&&i| !in_row[i] && starts_line[i])
+            .map(|&i| all_spans[i].bbox.left())
+            .fold(f32::MAX, f32::min);
+        let left_end = left
+            .iter()
+            .map(|&i| all_spans[i].bbox.right())
+            .filter(|&end| end <= right_start)
+            .fold(f32::MIN, f32::max);
+        let spans_both = row.iter().any(|&i| {
+            let span = &all_spans[i];
+            span.bbox.height.abs() >= MERGED_LINES_MIN_HEIGHT_EM * span.font_size
+                && span.bbox.left() < right_start
+                && span.bbox.right() > left_end
+        });
+        if !spans_both || left_end == f32::MIN || right_start == f32::MAX {
+            return Vec::new();
+        }
+        row.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+        row
     }
 
     /// Classifier verdict for a region — used to gate the tight-gutter
@@ -2199,6 +2342,28 @@ impl XYCutStrategy {
             .count()
     }
 
+    /// The lines of the top row of `indices` that `column_seam_pieces` parts at `split_x`, as
+    /// (left piece, right piece): a column heading set beside the next column's first line at the
+    /// top of the body (fr-2026-08190-hcbs p15, #3490). Lower down, a line joined across the gutter
+    /// still counts as crossing it.
+    fn top_row_column_seams(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        split_x: f32,
+    ) -> Vec<(Vec<usize>, Vec<usize>)> {
+        let lines = group_lines(all_spans, indices, true);
+        let lefts = sorted_line_lefts(all_spans, &lines);
+        let rows = rows_top_down(all_spans, &lines);
+        let Some(top) = rows.first() else {
+            return Vec::new();
+        };
+        top.lines
+            .iter()
+            .filter_map(|&line| column_seam_pieces(all_spans, &lines[line], split_x, &lefts))
+            .collect()
+    }
+
     /// GH#3446: the spans of the rows above both columns -- a centred title, an author and
     /// affiliation block, an abstract set across the page -- when `split_x` really has a column
     /// on each side below them. They are a header, read first, not prose running across the
@@ -2206,7 +2371,10 @@ impl XYCutStrategy {
     /// column or no row above the columns crosses the gutter.
     ///
     /// A column row holds at most one line of real ink on each side (a raised dagger or footnote
-    /// mark is no line); a row of author or affiliation cells holds several on one side. The
+    /// mark is no line); a row of author or affiliation cells holds several on one side. A side
+    /// holding several lines is still a column row when the body below runs in more than two
+    /// columns: each line starts at an edge `MIN_COLUMN_ROWS` rows share (fr-2026-08190-hcbs p15,
+    /// #3490), where author cells move from row to row. The
     /// body starts at the first column row. Each side needs `MIN_COLUMN_ROWS` column rows, each inking
     /// `COLUMN_ROW_MIN_INK_FRACTION` of that side's width, over comparable heights: a form's few
     /// label rows beside a lone caption are not columns. The header is every row above the body
@@ -2225,41 +2393,92 @@ impl XYCutStrategy {
             .fold(f32::MIN, f32::max);
         let side_width = [split_x - left_edge, right_edge - split_x];
 
-        // `column[side]`: the row is one line of body ink on that side; `paired`: one line on each
-        // side, a pair of column headings or two author cells.
+        // Each row's lines of real ink on each side, as (left edge, ink, font size), and whether a
+        // line of it crosses the gutter.
+        struct RowInk {
+            crosses: bool,
+            sides: [Vec<(f32, f32, f32)>; 2],
+        }
+        let lefts = sorted_line_lefts(all_spans, &lines);
+        let row_inks: Vec<RowInk> = rows
+            .iter()
+            .map(|row| {
+                let mut row_ink = RowInk {
+                    crosses: false,
+                    sides: [Vec::new(), Vec::new()],
+                };
+                for &line_index in &row.lines {
+                    let line = &lines[line_index];
+                    let (left_ink, right_ink) = line_ink(all_spans, line, split_x);
+                    let pieces: Vec<Vec<usize>> =
+                        if let Some((left_piece, right_piece)) = column_seam_pieces(all_spans, line, split_x, &lefts) {
+                            vec![left_piece, right_piece]
+                        } else if left_ink >= MIN_STRADDLING_INK_PTS && right_ink >= MIN_STRADDLING_INK_PTS {
+                            row_ink.crosses = true;
+                            continue;
+                        } else {
+                            vec![line.clone()]
+                        };
+                    for piece in pieces {
+                        let (left_ink, right_ink) = line_ink(all_spans, &piece, split_x);
+                        let font = piece.iter().map(|&i| all_spans[i].font_size).fold(0.0f32, f32::max);
+                        let side = usize::from(right_ink > left_ink);
+                        if left_ink.max(right_ink) >= font * MARK_MAX_INK_EM {
+                            let left = piece.iter().map(|&i| all_spans[i].bbox.left()).fold(f32::MAX, f32::min);
+                            row_ink.sides[side].push((left, left_ink.max(right_ink), font));
+                        }
+                    }
+                }
+                row_ink
+            })
+            .collect();
+
+        // `column[side]`: the row is body ink on that side -- one line, or several lines of a body
+        // set in more than two columns, each starting at an edge other rows' lines share -- and
+        // the other side holds no line or is such body too; `paired`: one line on each side, a
+        // pair of column headings or two author cells.
         struct Shape {
             crosses: bool,
             paired: bool,
             column: [bool; 2],
         }
-        let shapes: Vec<Shape> = rows
+        // A side of several lines is body only below every crossing row, with its edges shared by
+        // lines there: an author block above a crossing abstract supplies its own recurring edges,
+        // but the body starts below the abstract. ~keep
+        let tail_start = row_inks
             .iter()
-            .map(|row| {
-                let mut line_count = [0usize; 2];
-                let mut ink = [0.0f32; 2];
-                let mut crosses = false;
-                for &line_index in &row.lines {
-                    let line = &lines[line_index];
-                    let (left_ink, right_ink) = line_ink(all_spans, line, split_x);
-                    if left_ink >= MIN_STRADDLING_INK_PTS && right_ink >= MIN_STRADDLING_INK_PTS {
-                        crosses = true;
-                        continue;
+            .rposition(|row_ink| row_ink.crosses)
+            .map_or(0, |last| last + 1);
+        let mut tail_lefts: Vec<f32> = row_inks[tail_start..]
+            .iter()
+            .flat_map(|row_ink| row_ink.sides.iter().flatten().map(|&(left, _, _)| left))
+            .collect();
+        tail_lefts.sort_by(f32::total_cmp);
+        let shapes: Vec<Shape> = row_inks
+            .iter()
+            .enumerate()
+            .map(|(row_index, row_ink)| {
+                let line_count = [0, 1].map(|side| row_ink.sides[side].len());
+                let body = [0, 1].map(|side| {
+                    let side_lines = &row_ink.sides[side];
+                    match side_lines.len() {
+                        0 => false,
+                        1 => side_lines[0].1 >= COLUMN_ROW_MIN_INK_FRACTION * side_width[side],
+                        count => {
+                            row_index >= tail_start
+                                && side_lines.iter().all(|&(left, ink, font)| {
+                                    ink * count as f32 >= MULTI_COLUMN_LINE_MIN_FILL * side_width[side]
+                                        && edge_recurs(&tail_lefts, left, font)
+                                })
+                        }
                     }
-                    let font = line.iter().map(|&i| all_spans[i].font_size).fold(0.0f32, f32::max);
-                    let side = usize::from(right_ink > left_ink);
-                    if left_ink.max(right_ink) >= font * MARK_MAX_INK_EM {
-                        line_count[side] += 1;
-                        ink[side] += left_ink.max(right_ink);
-                    }
-                }
-                let single_lines = !crosses && line_count.iter().all(|&count| count <= 1);
+                });
                 Shape {
-                    crosses,
-                    paired: !crosses && line_count == [1, 1],
+                    crosses: row_ink.crosses,
+                    paired: !row_ink.crosses && line_count == [1, 1],
                     column: [0, 1].map(|side| {
-                        single_lines
-                            && line_count[side] == 1
-                            && ink[side] >= COLUMN_ROW_MIN_INK_FRACTION * side_width[side]
+                        let other = 1 - side;
+                        !row_ink.crosses && body[side] && (line_count[other] <= 1 || body[other])
                     }),
                 }
             })
@@ -2330,7 +2549,16 @@ impl XYCutStrategy {
     /// to the side holding most of its ink. A line crosses when it keeps at least a straddling
     /// line's ink on the left and reaches one em past the cut. Empty when no line of the top
     /// row crosses, or the row is the only one.
-    fn leading_crossing_row_spans(&self, all_spans: &[TextSpan], indices: &[usize], split_x: f32) -> Vec<usize> {
+    ///
+    /// With `merged_only`, the crossing line must also hold a span `MERGED_LINES_MIN_HEIGHT_EM`
+    /// ems tall: a wrapped title merged into one span.
+    fn leading_crossing_row_spans(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        split_x: f32,
+        merged_only: bool,
+    ) -> Vec<usize> {
         let lines = group_lines(all_spans, indices, true);
         let rows = rows_top_down(all_spans, &lines);
         let [top, _, ..] = rows.as_slice() else {
@@ -2340,7 +2568,10 @@ impl XYCutStrategy {
             let line = &lines[line_index];
             let (left_ink, right_ink) = line_ink(all_spans, line, split_x);
             let font = line.iter().map(|&i| all_spans[i].font_size).fold(0.0f32, f32::max);
-            left_ink >= MIN_STRADDLING_INK_PTS && right_ink >= font
+            let merged = line
+                .iter()
+                .any(|&i| all_spans[i].bbox.height.abs() >= MERGED_LINES_MIN_HEIGHT_EM * all_spans[i].font_size);
+            left_ink >= MIN_STRADDLING_INK_PTS && right_ink >= font && (merged || !merged_only)
         });
         if !crosses {
             return Vec::new();
@@ -2655,21 +2886,39 @@ impl XYCutStrategy {
         let mut header = Vec::new();
         let mut header_in_rows = false;
         let mut header_is_leading_row = false;
+        let mut seams: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
         if straddling >= MIN_PEELED_FULL_WIDTH_LINES {
             (header, header_in_rows) = self.header_band_spans(all_spans, indices, split_x);
             let in_header = span_mask(all_spans.len(), &header);
             let body: Vec<usize> = indices.iter().copied().filter(|&i| !in_header[i]).collect();
+            if !header.is_empty() {
+                seams = self.top_row_column_seams(all_spans, &body, split_x);
+            }
+            let in_seam = span_mask(
+                all_spans.len(),
+                &seams
+                    .iter()
+                    .flat_map(|(left, right)| left.iter().chain(right))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
+            let body: Vec<usize> = body.into_iter().filter(|&i| !in_seam[i]).collect();
             if self.straddling_line_count(all_spans, &body, split_x) > 0 {
                 return None;
             }
-        } else if in_header {
+        } else {
             // A running head above the whole region that the whole-line assignment would send,
-            // in part, to the right side is read after every left cell: it heads both. ~keep
-            let leading = self.leading_crossing_row_spans(all_spans, indices, split_x);
-            let (_, right_side) = self.partition_lines_at(all_spans, indices, lines, split_x);
-            if leading.iter().any(|i| right_side.contains(i)) {
-                header = leading;
-                header_is_leading_row = true;
+            // in part, to the right side is read after every left cell: it heads both. Outside a
+            // header band only a wrapped title merged into one tall span is lifted (#3489): a
+            // one-line heading there keeps its side. ~keep
+            let leading = self.leading_crossing_row_spans(all_spans, indices, split_x, !in_header);
+            if !leading.is_empty() {
+                let (_, right_side) = self.partition_lines_at(all_spans, indices, lines, split_x);
+                let on_right = span_mask(all_spans.len(), &right_side);
+                if leading.iter().any(|&i| on_right[i]) {
+                    header = leading;
+                    header_is_leading_row = true;
+                }
             }
         }
 
@@ -2683,6 +2932,22 @@ impl XYCutStrategy {
         // side partitions exactly as `left edge < split_x` already did (unaffected), and
         // only a straddling line's assignment changes. ~keep
         let (left, right) = self.partition_lines_at(all_spans, indices, lines, split_x);
+        // Below a header band, the two column lines the line grouping joined at the top of the body
+        // go to their own sides, as the straddling check above read them. ~keep
+        let (left, right) = if seams.is_empty() {
+            (left, right)
+        } else {
+            let on_left = span_mask(all_spans.len(), &left);
+            let mut seam_side: Vec<Option<bool>> = vec![None; all_spans.len()];
+            for (left_piece, right_piece) in &seams {
+                left_piece.iter().for_each(|&i| seam_side[i] = Some(true));
+                right_piece.iter().for_each(|&i| seam_side[i] = Some(false));
+            }
+            indices
+                .iter()
+                .copied()
+                .partition(|&i| seam_side[i].unwrap_or(on_left[i]))
+        };
         let in_header = span_mask(all_spans.len(), &header);
         let left: Vec<usize> = left.into_iter().filter(|&i| !in_header[i]).collect();
         let right: Vec<usize> = right.into_iter().filter(|&i| !in_header[i]).collect();
@@ -7270,9 +7535,10 @@ mod tests {
         assert_eq!((cut.left, cut.right), (left, right));
     }
 
-    /// Outside a header band the same merged title is not lifted ahead of the columns (#3489).
+    /// Outside a header band too, a wrapped title merged into one tall span over both columns is
+    /// read before them, not after the left column with the side holding most of its ink.
     #[test]
-    fn column_split_leaves_a_merged_wrapped_title_with_its_side_outside_a_header_band_gh3465() {
+    fn column_split_reads_a_merged_wrapped_title_first_outside_a_header_band_gh3489() {
         let strategy = XYCutStrategy::new();
         let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
         let (left, right) = push_columns(&mut spans, 690.0, 8, 11.0);
@@ -7281,13 +7547,201 @@ mod tests {
         let cut = strategy
             .find_column_cut(&spans, &indices, None, false)
             .expect("the columns start below the title");
+        assert_eq!((cut.header, cut.left, cut.right), (vec![0], left, right));
+    }
+
+    /// Through the whole recursion, where the prose detector cuts at the gap between the column
+    /// line starts, the merged title is still read before both columns.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_before_both_prose_columns_gh3489() {
+        let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        let (left, right) = push_columns(&mut spans, 690.0, 8, 11.0);
+
+        let expected: Vec<usize> = [0].into_iter().chain(left).chain(right).collect();
+        assert_eq!(flattened_partition(&XYCutStrategy::new(), &spans), expected);
+    }
+
+    /// A full-width footer under the columns does not stretch the left column past the merged
+    /// title: the title is still read first.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_first_above_a_full_width_footer_gh3489() {
+        let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        let (left, _) = push_columns(&mut spans, 690.0, 8, 11.0);
+        spans.push(make_span_text(54.0, 602.0, 504.0, 8.4, &text_of(110, 'f'), 8.5));
+
+        let order = flattened_partition(&XYCutStrategy::new(), &spans);
+        assert_eq!(&order[..2], [0, left[0]]);
+    }
+
+    /// Over columns a 10 pt gutter apart, whose rows the line grouping joins into lines as wide as
+    /// the region, the merged title is still read first; a full-width footer still does not count.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_first_over_a_tight_gutter_gh3489() {
+        let mut spans = vec![make_span_text(190.0, 700.0, 340.0, 30.0, &text_of(60, 'T'), 14.0)];
+        let mut left = Vec::new();
+        for row in 0..8 {
+            let y = 690.0 - 12.0 * row as f32;
+            left.push(spans.len());
+            spans.push(make_span_text(54.0, y, 236.0, 10.0, &text_of(52, 'l'), 10.0));
+            spans.push(make_span_text(300.0, y, 236.0, 10.0, &text_of(52, 'r'), 10.0));
+        }
+        spans.push(make_span_text(54.0, 592.0, 482.0, 10.0, &text_of(105, 'f'), 10.0));
+
+        let order = flattened_partition(&XYCutStrategy::new(), &spans);
+        assert_eq!(&order[..2], [0, left[0]]);
+    }
+
+    /// A left-column line set as two spans, whose second piece starts past the prose cut, does not
+    /// pull the right column's start left of the merged title: the title is still read first.
+    #[test]
+    fn partition_reads_a_merged_wrapped_title_first_over_split_left_column_lines_gh3489() {
+        let mut spans = vec![make_span_text(200.0, 700.0, 330.0, 30.0, &text_of(60, 'T'), 14.0)];
+        for row in 0..8 {
+            let y = 690.0 - 11.0 * row as f32;
+            spans.push(make_span_text(54.0, y, 136.0, 8.4, &text_of(30, 'l'), 8.5));
+            spans.push(make_span_text(195.0, y, 95.0, 8.4, &text_of(21, 'm'), 8.5));
+            spans.push(make_span_text(322.0, y, 236.0, 8.4, &text_of(51, 'r'), 8.5));
+        }
+
+        let order = flattened_partition(&XYCutStrategy::new(), &spans);
+        assert_eq!(order[0], 0);
+    }
+
+    /// Four authors of three aligned lines each, between a crossing title and a crossing abstract,
+    /// stay in the header band: their edges recur only among themselves, above the abstract, so
+    /// they are not rows of a body set in more than two columns.
+    #[test]
+    fn column_split_keeps_an_aligned_four_author_block_in_the_header_gh3490() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![make_span_text(100.0, 700.0, 380.0, 12.0, &text_of(60, 'T'), 12.0)];
+        for y in [686.0, 674.0, 662.0] {
+            for x in [40.0, 170.0, 300.0, 430.0] {
+                spans.push(make_span_text(x, y, 100.0, 10.0, &text_of(22, 'a'), 10.0));
+            }
+        }
+        for y in [648.0, 636.0] {
+            spans.push(make_span_text(60.0, y, 430.0, 10.0, &text_of(95, 'x'), 10.0));
+        }
+        let header: Vec<usize> = (0..spans.len()).collect();
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for row in 0..6 {
+            let y = 622.0 - 12.0 * row as f32;
+            left.push(spans.len());
+            spans.push(make_span_text(40.0, y, 230.0, 10.0, &text_of(50, 'l'), 10.0));
+            right.push(spans.len());
+            spans.push(make_span_text(300.0, y, 230.0, 10.0, &text_of(50, 'r'), 10.0));
+        }
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the abstract");
+        assert_eq!((cut.header, cut.left, cut.right), (header, left, right));
+    }
+
+    /// Lines the grouping joined across a seam are no exemption from the straddling check when no
+    /// header band was found: the cut stays refused, as the whole-line assignment would put each
+    /// joined line on one side.
+    #[test]
+    fn column_split_declines_joined_seam_lines_without_a_header_band_gh3490() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = Vec::new();
+        for y in [700.0, 676.0] {
+            spans.push(make_span_text(40.0, y, 120.0, 12.0, &text_of(26, 'l'), 12.0));
+            spans.push(make_span_text(170.5, y, 100.0, 12.0, &text_of(22, 'r'), 12.0));
+        }
+        for y in [688.0, 664.0, 652.0, 640.0] {
+            spans.push(make_span_text(170.5, y, 100.0, 12.0, &text_of(22, 'r'), 12.0));
+        }
+        let indices: Vec<usize> = (0..spans.len()).collect();
+        let split_x = 165.0;
+
+        assert_eq!(strategy.straddling_line_count(&spans, &indices, split_x), 2);
+        assert_eq!(
+            strategy.header_band_spans(&spans, &indices, split_x),
+            (Vec::new(), false)
+        );
+        assert!(strategy.find_column_cut(&spans, &indices, None, false).is_none());
+    }
+
+    /// A one-line heading in the same place is not a merged title: outside a header band it stays
+    /// with the side holding most of its ink.
+    #[test]
+    fn column_split_leaves_a_one_line_heading_with_its_side_outside_a_header_band_gh3489() {
+        let strategy = XYCutStrategy::new();
+        let mut spans = vec![make_span_text(190.0, 705.0, 340.0, 15.0, &text_of(60, 'T'), 14.0)];
+        let (left, right) = push_columns(&mut spans, 690.0, 8, 11.0);
+        let indices: Vec<usize> = (0..spans.len()).collect();
+
+        let cut = strategy
+            .find_column_cut(&spans, &indices, None, false)
+            .expect("the columns start below the heading");
         assert_eq!(cut.header, Vec::<usize>::new());
         assert_eq!(cut.left, left);
         assert_eq!(cut.right, [0].into_iter().chain(right).collect::<Vec<_>>());
     }
 
+    /// A column heading set within an em of the next column's first line is two lines, one on each
+    /// side; a short cell beside a title at the same gap is one run of ink.
+    #[test]
+    fn column_seam_pieces_parts_two_column_lines_but_not_a_short_cell_gh3490() {
+        let mut spans = vec![
+            make_span_text(45.0, 476.7, 168.0, 9.0, &text_of(40, 'h'), 9.0),
+            make_span_text(222.0, 476.7, 147.0, 9.0, &text_of(34, 'b'), 9.0),
+            make_span_text(150.0, 400.0, 60.0, 9.0, &text_of(6, 'c'), 9.0),
+            make_span_text(218.0, 400.0, 147.0, 9.0, &text_of(34, 't'), 9.0),
+        ];
+        for y in [466.6, 456.5, 446.4] {
+            spans.push(make_span_text(222.0, y, 156.0, 9.0, &text_of(36, 'b'), 9.0));
+        }
+        let lines: Vec<Vec<usize>> = (0..spans.len()).map(|i| vec![i]).collect();
+        let lefts = sorted_line_lefts(&spans, &lines);
+
+        assert_eq!(
+            column_seam_pieces(&spans, &[0, 1], 199.0, &lefts),
+            Some((vec![0], vec![1]))
+        );
+        assert_eq!(column_seam_pieces(&spans, &[2, 3], 199.0, &lefts), None);
+    }
+
+    /// The first rows of a three-column body under the table on fr-2026-08190-hcbs p15 are read
+    /// column by column, not as a header band whose columns interleave with the rest of the body.
+    #[test]
+    fn partition_reads_the_first_rows_of_a_three_column_body_by_column_gh3490() {
+        let texts = partition_texts(FR_HCBS_P15);
+        let after = |line: &str| -> &str {
+            let at = texts.iter().position(|text| text == line).expect("the line is read");
+            &texts[at + 1]
+        };
+        assert_eq!(
+            after("As discussed earlier in section I.B. of "),
+            "this notice with comment period, at "
+        );
+        assert_eq!(
+            after("HCBS Quality Measure Set by July 9, "),
+            "2028, 50 percent by July 9, 2030, and "
+        );
+        assert_eq!(
+            after("proposed mandatory measures that "),
+            "would require stratification using the "
+        );
+        assert_eq!(
+            after("are soliciting comments on whether to "),
+            "require States to report stratified data for "
+        );
+        assert_eq!(
+            after("measures and the factors by which "),
+            "States must report stratified measures, "
+        );
+        assert_eq!(
+            after("obtained from surveys, whether the "),
+            "original survey instrument collects the "
+        );
+    }
+
     /// A column cut that is not a running-head cut does not hand the header scope to its parts: a
-    /// crossing top row of the right part stays with its side instead of leading the page.
+    /// crossing top row of the right part stays in that part instead of leading the page, read
+    /// after the left column and, as a merged title (#3489), before the columns under it.
     #[test]
     fn header_scope_does_not_reach_the_parts_of_an_ordinary_column_cut_gh3465() {
         let strategy = XYCutStrategy::new();
@@ -7312,11 +7766,10 @@ mod tests {
 
         let outside = order(false);
         assert_eq!(order(true), outside);
-        let title_at = outside.iter().position(|&i| i == 0).expect("the title is read");
-        let first_middle = outside.iter().position(|&i| i == 2).expect("the middle column is read");
-        assert!(
-            first_middle < title_at,
-            "the title stays with the right part: {outside:?}"
+        assert_eq!(
+            outside,
+            [1, 4, 7, 10, 13, 14, 15, 16, 0, 2, 5, 8, 11, 3, 6, 9, 12],
+            "the title stays with the right part"
         );
     }
 

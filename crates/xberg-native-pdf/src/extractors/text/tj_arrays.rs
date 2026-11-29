@@ -471,7 +471,7 @@ impl<'doc> TextExtractor<'doc> {
             Some(lead_threshold) if idx == 0 => lead_threshold,
             _ => self.calculate_adaptive_tj_threshold(),
         };
-        if offset < threshold {
+        if offset < threshold && !self.is_monospace_letter_spacing(array, idx, offset) {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
         } else {

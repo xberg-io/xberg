@@ -501,8 +501,8 @@ pub(crate) fn derive_with_configured_surfaces(
     #[cfg(feature = "html")]
     let delimiters = config.html_options.as_ref().map_or((false, false), |options| {
         (
-            !matches!(options.sup_symbol.as_str(), "" | "^"),
-            !matches!(options.sub_symbol.as_str(), "" | "~"),
+            !matches!(options.sup_symbol.as_str(), "" | "^" | "<sup>"),
+            !matches!(options.sub_symbol.as_str(), "" | "~" | "<sub>"),
         )
     });
     #[cfg(not(feature = "html"))]

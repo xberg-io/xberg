@@ -155,6 +155,21 @@ pub(crate) fn admit_jpeg_for_processing(
     .map(|(frame, _)| (frame.width, frame.height)))
 }
 
+/// The frame dimensions of a JPEG and whether its full decode fits `limits`, read from the frame
+/// header exactly as [`load_image_for_ocr_with_processing`] admits a full decode. `None` for an input
+/// without the JPEG start marker or with no readable frame header.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn jpeg_header_admission(bytes: &[u8], limits: &SecurityLimits) -> Option<((u32, u32), bool)> {
+    if !bytes.starts_with(&[0xff, 0xd8]) {
+        return None;
+    }
+    let frame = read_frame(bytes)?;
+    let encoded = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let maximum = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX);
+    let full_fits = full_decode_peak(&frame, encoded).is_ok_and(|peak| peak <= maximum);
+    Some(((frame.width, frame.height), full_fits))
+}
+
 /// Choose the reduced decode of a JPEG whose full RGB raster does not fit the limit, or whose original
 /// size `fits` rejects: the finest IDCT scale that fits and that `accept` approves, or else the finest
 /// fitting scale. A scale fits when its peak is within the limit and `fits` approves its size. `None`

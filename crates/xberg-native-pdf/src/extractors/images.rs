@@ -292,6 +292,11 @@ impl PdfImage {
         &self.data
     }
 
+    /// Take the image data, so a caller that re-encodes it need not copy the buffer.
+    pub fn into_data(self) -> ImageData {
+        self.data
+    }
+
     pub(crate) fn retained_image_buffer_bytes(&self) -> Option<u64> {
         let data = match &self.data {
             ImageData::Jpeg(bytes) => bytes.capacity(),
@@ -3309,14 +3314,18 @@ mod jbig2_pixel_capacity_tests {
             data: bytes::Bytes::from(codestream),
         };
 
-        let started = std::time::Instant::now();
         let result = decode_jbig2_image(&xobject, None, &dict, None, 8, 8);
 
+        // The page-information bound must reject the page before any pixel is decoded; the
+        // collector's own overflow error would mean the whole 320 Mpixel page was walked first.
+        let message = match result {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("320 Mpixel codestream page decoded against an 8x8 dictionary"),
+        };
         assert!(
-            result.is_err(),
-            "320 Mpixel codestream page decoded against an 8x8 dictionary"
+            message.contains("width=20000, height=16000"),
+            "rejected by something other than the page-size bound: {message}"
         );
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

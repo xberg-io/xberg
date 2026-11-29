@@ -577,22 +577,34 @@ pub(crate) fn find_row_index(row_positions: &[u32], word: &HocrWord) -> Option<u
     }
 }
 
-/// Find the row whose median-height band overlaps `word` most, breaking ties by centre distance.
+/// Find the row of the ascending `row_positions` whose median-height band overlaps `word` most,
+/// breaking ties by centre distance, then by the first row.
 fn find_row_index_by_overlap(row_positions: &[u32], word: &HocrWord, median_height: u32) -> Option<usize> {
+    debug_assert!(row_positions.is_sorted(), "row positions must ascend");
     let half_height = median_height / 2;
     let word_bottom = word.top.saturating_add(word.height);
     let word_center = word.y_center() as u32;
 
-    row_positions
-        .iter()
-        .enumerate()
-        .min_by_key(|&(_, row_y)| {
-            let band_top = row_y.saturating_sub(half_height);
-            let band_bottom = row_y.saturating_add(half_height);
-            let overlap = word_bottom.min(band_bottom).saturating_sub(word.top.max(band_top));
-            (std::cmp::Reverse(overlap), row_y.abs_diff(word_center))
-        })
-        .map(|(index, _)| index)
+    // A band overlaps the word exactly when it reaches below the word's top and starts above its
+    // bottom; both hold over one contiguous run of ascending rows. Without such a row every
+    // overlap is zero and the nearest centre decides, which is `find_row_index`. ~keep
+    if half_height > 0 && word_bottom > word.top {
+        let first = row_positions.partition_point(|&row_y| row_y.saturating_add(half_height) <= word.top);
+        let end = row_positions.partition_point(|&row_y| row_y.saturating_sub(half_height) < word_bottom);
+        if first < end {
+            return row_positions[first..end]
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, row_y)| {
+                    let band_top = row_y.saturating_sub(half_height);
+                    let band_bottom = row_y.saturating_add(half_height);
+                    let overlap = word_bottom.min(band_bottom).saturating_sub(word.top.max(band_top));
+                    (std::cmp::Reverse(overlap), row_y.abs_diff(word_center))
+                })
+                .map(|(index, _)| first + index);
+        }
+    }
+    find_row_index(row_positions, word)
 }
 
 /// Read a stacked header band at the top of a table as one row.
@@ -2242,6 +2254,73 @@ mod tests {
         assert_eq!(find_row_index(&[8, 11, 11], &probe), Some(1));
         assert_eq!(find_row_index(&[10, 10], &probe), Some(0));
         assert_eq!(find_row_index(&[], &probe), None);
+    }
+
+    /// `find_row_index_by_overlap` as a linear scan over every row.
+    fn find_row_index_by_overlap_oracle(row_positions: &[u32], word: &HocrWord, median_height: u32) -> Option<usize> {
+        let half_height = median_height / 2;
+        let word_bottom = word.top.saturating_add(word.height);
+        let word_center = word.y_center() as u32;
+        row_positions
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, row_y)| {
+                let band_top = row_y.saturating_sub(half_height);
+                let band_bottom = row_y.saturating_add(half_height);
+                let overlap = word_bottom.min(band_bottom).saturating_sub(word.top.max(band_top));
+                (std::cmp::Reverse(overlap), row_y.abs_diff(word_center))
+            })
+            .map(|(index, _)| index)
+    }
+
+    #[test]
+    fn find_row_index_by_overlap_matches_its_linear_scan() {
+        let mut rng = Xorshift(0x9e37_79b9_7f4a_7c15);
+        let mut overlapping_cases = 0;
+        for case in 0..4000 {
+            let words = random_row_words(&mut rng);
+            let rows = detect_rows(&words, [0.0, 0.5, 1.0][case % 3]);
+            let mut duplicated = rows.clone();
+            duplicated.extend(rows.iter().step_by(2).copied());
+            duplicated.sort_unstable();
+            let extreme = vec![0, 1, u32::MAX - 1, u32::MAX];
+            for positions in [&rows, &duplicated, &extreme, &Vec::new()] {
+                for median_height in [0, 1, 2, 9, 40, u32::MAX] {
+                    for word in &words {
+                        let expected = find_row_index_by_overlap_oracle(positions, word, median_height);
+                        assert_eq!(
+                            find_row_index_by_overlap(positions, word, median_height),
+                            expected,
+                            "case {case}, rows {positions:?}, median {median_height}, word top {} height {}",
+                            word.top,
+                            word.height
+                        );
+                        let half_height = median_height / 2;
+                        overlapping_cases += usize::from(expected.is_some_and(|row| {
+                            let row_y = positions[row];
+                            word.top
+                                .saturating_add(word.height)
+                                .min(row_y.saturating_add(half_height))
+                                > word.top.max(row_y.saturating_sub(half_height))
+                        }));
+                    }
+                }
+            }
+        }
+        assert!(
+            overlapping_cases > 10_000,
+            "too few overlapping cases: {overlapping_cases}"
+        );
+    }
+
+    #[test]
+    fn find_row_index_by_overlap_prefers_overlap_then_centre_then_first_row() {
+        let probe = word("w", 0, 10, 10, 4);
+        assert_eq!(find_row_index_by_overlap(&[4, 12, 20], &probe, 8), Some(1));
+        assert_eq!(find_row_index_by_overlap(&[12, 12], &probe, 8), Some(0));
+        assert_eq!(find_row_index_by_overlap(&[10, 14], &probe, 8), Some(0));
+        assert_eq!(find_row_index_by_overlap(&[0, 30], &probe, 4), Some(0));
+        assert_eq!(find_row_index_by_overlap(&[], &probe, 8), None);
     }
 
     #[test]
