@@ -238,6 +238,7 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
 #[tokio::test]
 #[serial_test::serial]
 async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
+    *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
     let _ = crate::plugins::unregister_ocr_backend("vlm");
     crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend {
         response: GFM_TABLE_PAGE,

@@ -10589,6 +10589,7 @@ mod inline_vlm_tables {
     #[tokio::test]
     #[serial_test::serial]
     async fn an_inline_image_keeps_a_caller_set_plain_vlm_output_format() {
+        *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
         let _ = crate::plugins::unregister_ocr_backend("vlm");
         crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
         let _restore = RestoreBuiltin;
