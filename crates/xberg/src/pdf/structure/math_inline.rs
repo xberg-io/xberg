@@ -328,11 +328,6 @@ impl SideBySideTerms {
             }
             previous = Some(ch);
             closed_elsewhere = false;
-            match ch {
-                '(' | '[' | '{' => {
-                    if self.depth == 0 {
-                        self.group_numeric = true;
-                        self.group_whole = index == 0 && !self.previous_operand;
             let after_whole_group = std::mem::take(&mut self.after_whole_group);
             match ch {
                 '(' | '[' | '{' => {
