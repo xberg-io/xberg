@@ -842,8 +842,9 @@ fn scripts_another_row(
 
 /// The script-size pieces that script a full-size glyph of another row ([`scripts_another_row`]),
 /// with every script-size piece chained after one of them on its baseline: the `.3` after the
-/// `+0` of an exponent `+0.3` belongs to the same row as the `+0`. A piece that scripts a member
-/// of the unit being built more closely than it touches the chain stays with the unit.
+/// `+0` of an exponent `+0.3` belongs to the same row as the `+0`. A piece, seed or chained,
+/// that scripts a member of the unit being built more closely than it touches the other row stays
+/// with the unit.
 fn scripts_of_other_rows(
     remaining: &[&Piece<'_>],
     members: &std::collections::HashSet<usize>,
@@ -858,10 +859,29 @@ fn scripts_of_other_rows(
             .map(|member| piece.gap(member))
             .fold(f32::INFINITY, f32::min)
     };
+    // How far a seed stands from the glyph of the other row it scripts.
+    let seed_gap = |piece: &Piece<'_>| {
+        remaining
+            .iter()
+            .filter(|other| {
+                !members.contains(&other.span)
+                    && !other.is_blank()
+                    && other.size >= size * SCRIPT_SIZE_RATIO
+                    && piece.base > other.base + size * STRUCTURE_OFFSET_EM
+                    && piece.base - other.base <= other.size * SAME_ROW_EM
+                    && piece.x0 >= other.x0
+            })
+            .map(|other| piece.gap(other))
+            .fold(f32::INFINITY, f32::min)
+    };
     let mut queue: Vec<&Piece<'_>> = remaining
         .iter()
         .copied()
-        .filter(|piece| script(piece) && scripts_another_row(piece, remaining, members, size))
+        .filter(|piece| {
+            script(piece)
+                && scripts_another_row(piece, remaining, members, size)
+                && unit_reach(piece) >= seed_gap(piece)
+        })
         .collect();
     let mut found: std::collections::HashSet<usize> = queue.iter().map(|piece| piece.span).collect();
     while let Some(anchor) = queue.pop() {

@@ -1208,11 +1208,11 @@ fn should_remove_a_span_that_lends_its_only_character_and_widen_the_formula_to_i
 fn should_keep_a_units_own_subscript_beside_the_exponent_of_another_row() {
     const R6: &str = "CMR6";
     let spans = [
-        span("y", MMI, 11.96, 97.5, 6.0, 418.0),
+        span("y", MMI, 11.96, 101.5, 2.0, 418.0),
         span("1", R6, 7.97, 103.5, 4.0, 414.11),
         span("=", MR, 11.96, 114.0, 9.11, 418.0),
         span("x", MMI, 11.96, 88.0, 6.6, 410.0),
-        span("23", R6, 7.97, 95.0, 6.0, 414.11),
+        span("23", R6, 7.97, 94.6, 6.0, 414.11),
         span("=", MR, 11.96, 114.0, 9.11, 410.0),
     ];
     let pieces: Vec<super::Piece<'_>> = spans
@@ -1224,5 +1224,28 @@ fn should_keep_a_units_own_subscript_beside_the_exponent_of_another_row() {
     let unit: std::collections::HashSet<usize> = [0, 2].into_iter().collect();
     let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
     assert!(others.contains(&4), "the exponent of x belongs to its row: {others:?}");
+    assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
+}
+
+/// A unit's own subscript within reach of the other row's glyph is no script of that row when it
+/// touches its own base more closely.
+#[test]
+fn should_keep_a_units_own_subscript_that_also_reaches_the_other_row() {
+    const R6: &str = "CMR6";
+    let spans = [
+        span("y", MMI, 11.96, 100.0, 6.0, 418.0),
+        span("1", R6, 7.97, 106.0, 4.0, 414.11),
+        span("=", MR, 11.96, 114.0, 9.11, 418.0),
+        span("x", MMI, 11.96, 93.0, 6.6, 410.0),
+        span("=", MR, 11.96, 114.0, 9.11, 410.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let remaining: Vec<&super::Piece<'_>> = pieces.iter().collect();
+    let unit: std::collections::HashSet<usize> = [0, 2].into_iter().collect();
+    let others = super::scripts_of_other_rows(&remaining, &unit, 11.96);
     assert!(!others.contains(&1), "the subscript of y stays with y: {others:?}");
 }
