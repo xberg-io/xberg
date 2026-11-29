@@ -61,6 +61,14 @@ fn should_spell_glyphs_as_latex() {
     assert_eq!(spell('\u{FFFD}', Some(MathFont::Italic)), "");
 }
 
+/// The CMMI `grave` slot draws `ℓ`; a text font's backtick stays a backtick.
+#[test]
+fn should_spell_the_cmmi_grave_slot_as_ell() {
+    assert_eq!(spell_glyph('`', Some(MathFont::Italic)).tex, "\\ell");
+    assert!(spell_glyph('`', Some(MathFont::Italic)).command);
+    assert_eq!(spell_glyph('`', None).tex, "`");
+}
+
 #[test]
 fn should_recognize_equation_numbers() {
     for number in ["(4)", "(2.13)", "(A.1)", "(3b)"] {
@@ -1343,4 +1351,73 @@ fn should_leave_a_text_font_script_of_a_lone_math_letter_in_prose() {
     ];
     let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
     assert!(!texts(&rewritten).join("|").contains('$'), "{:?}", texts(&rewritten));
+}
+
+/// Algebra (Gallier) p1555, `θ^{+} = u_{k^{-}}/γ^{j^{+}}_{k^{-}} ≥ 0,` as drawn (pt, y up): the `−` of
+/// `u`'s index `k` is raised from `k` to 0.3 pt over the axis, a script of the script, not an
+/// operator after the subscript.
+#[test]
+fn should_hang_a_script_raised_from_a_lowered_index_on_that_index() {
+    let y = |top_down: f32| 792.0 - top_down;
+    let spans = vec![
+        span("θ", "CMMI12", 11.96, 258.50, 5.46, y(170.67)),
+        span("+", "CMR8", 7.97, 264.28, 6.59, y(165.73)),
+        span("=", "CMR12", 11.96, 274.69, 9.11, y(170.67)),
+        span("u", "CMMI12", 11.96, 287.10, 6.67, y(170.67)),
+        span("k", "CMMI8", 7.97, 293.78, 4.41, y(172.64)),
+        span("−", "CMSY6", 5.98, 298.40, 5.76, y(170.37)),
+        span("/γ", "CMMI12", 11.96, 305.15, 11.93, y(170.67)),
+        span("j", "CMMI8", 7.97, 317.73, 3.42, y(165.00)),
+        span("+", "CMR6", 5.98, 321.61, 5.59, y(162.19)),
+        span("k", "CMMI8", 7.97, 317.08, 4.40, y(174.55)),
+        span("−", "CMSY6", 5.98, 321.70, 5.76, y(172.28)),
+        span("≥", "CMSY10", 11.96, 331.77, 9.30, y(170.67)),
+        span("0", "CMR12", 11.96, 344.39, 5.86, y(170.67)),
+        span(",", "CMMI12", 11.96, 350.24, 3.26, y(170.67)),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("a formula");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$\\theta^{+}=u_{k^{-}}/\\gamma_{k^{-}}^{j^{+}}\\geq0,$$"]
+    );
+}
+
+/// Algebra (Gallier) p1555, `and again, c_i − c_{K^{+}}γ^i_{K^{+}} ≤ 0.`: the `+` of the first `K`
+/// is raised to 0.3 pt over the axis, so it scripts `K` rather than adding `γ` to `c_K`.
+#[test]
+fn should_keep_the_plus_of_a_lowered_index_in_that_index() {
+    let y = |top_down: f32| 792.0 - top_down;
+    let spans = vec![
+        span("and again,", "CMR12", 11.96, 72.00, 52.34, y(135.31)),
+        span("c", "CMMI12", 11.96, 127.42, 5.04, y(135.31)),
+        span("i", "CMMI8", 7.97, 132.46, 2.89, y(137.11)),
+        span("−", "CMSY10", 11.96, 136.45, 9.30, y(135.31)),
+        span("c", "CMMI12", 11.96, 146.36, 5.03, y(135.31)),
+        span("K", "CMMI8", 7.97, 151.39, 7.14, y(137.29)),
+        span("+", "CMR6", 5.98, 159.10, 5.59, y(135.02)),
+        span("γ", "CMMI12", 11.96, 165.68, 6.08, y(135.31)),
+        span("i", "CMMI8", 7.97, 172.41, 2.88, y(130.98)),
+        span("K", "CMMI8", 7.97, 171.76, 7.14, y(138.98)),
+        span("+", "CMR6", 5.98, 179.46, 5.59, y(136.71)),
+        span("≤", "CMSY10", 11.96, 189.37, 9.30, y(135.31)),
+        span("0. Therefore, if we let", "CMR12", 11.96, 201.99, 108.38, y(135.31)),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("a formula");
+    let joined = texts(&rewritten).join("|");
+    assert!(joined.contains("$c_{i}-c_{K^{+}}\\gamma_{K^{+}}^{i}\\leq"), "{joined}");
+}
+
+/// A base-row glyph smaller than the axis row (`y`, set in the script size on the baseline) lies
+/// between the lowered `i` and the raised sign after it, so the sign is no script of `i`: it
+/// stays a base-row item (`x_{i}y+`), as does `y`.
+#[test]
+fn should_not_hang_a_sign_on_a_script_across_a_smaller_base_row_glyph() {
+    let spans = vec![
+        span("x", MMI, 11.96, 100.0, 6.0, 700.0),
+        span("i", "CMMI8", 7.97, 106.5, 3.0, 698.0),
+        span("y", "CMMI8", 7.97, 110.0, 4.0, 700.0),
+        span("+", "CMR6", 5.98, 113.5, 5.6, 700.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("a formula");
+    assert_eq!(texts(&rewritten), ["$$x_{i}y+$$"]);
 }

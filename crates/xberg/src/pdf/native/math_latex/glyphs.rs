@@ -446,6 +446,11 @@ pub(crate) fn spell_glyph(c: char, font: Option<MathFont>) -> Spelling {
     if let Some(letter) = double_struck(c) {
         return Spelling::literal(format!("\\mathbb{{{letter}}}"));
     }
+    // The CMMI `grave` slot draws `\ell`: a math-italic backtick is the script l, not an
+    // accent, which is split off before its glyph is spelled.
+    if c == '`' && font == Some(MathFont::Italic) {
+        return Spelling::command("ell");
+    }
     if let Some(name) = greek_command(c).or_else(|| symbol_command(c)) {
         return Spelling::command(name);
     }
