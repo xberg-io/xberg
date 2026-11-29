@@ -339,10 +339,10 @@ fn read_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
     Ok(hash_language_models(directory, [VERTICAL_JAPANESE_MODEL], crate::cache::blake3_hash_file)?.finalize())
 }
 
-/// [`read_vertical_revision`], read through one opened handle and, on Unix, once per (path,
-/// [`FileStamp`](super::validation::FileStamp) of that handle) in this process, once it is old
-/// enough to be remembered ([`FileStamp::settled_at`](super::validation::FileStamp::settled_at)).
-/// Off Unix a stamp is only the size and modification time, which a replacement can keep, so the
+/// [`read_vertical_revision`], read through one opened handle and, on Unix and Windows, once per
+/// (path, [`FileStamp`](super::validation::FileStamp) of that handle) in this process, once it is
+/// old enough to be remembered ([`FileStamp::settled_at`](super::validation::FileStamp::settled_at)).
+/// Elsewhere a stamp is only the size and modification time, which a replacement can keep, so the
 /// model is read on every call there.
 ///
 /// The outer cache key asks for it on every request whose OCR may retry vertical Japanese; the
@@ -352,16 +352,16 @@ fn read_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
 fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
     let path = directory.join(format!("{VERTICAL_JAPANESE_MODEL}.traineddata"));
     let failed = |error: crate::XbergError| engine_error(&format!("fingerprint model '{}'", path.display()), error);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let read_at = std::time::SystemTime::now();
     let file = crate::cache::open_regular_file(&path).map_err(|error| {
         failed(crate::XbergError::cache(format!(
             "Failed to open file for hashing: {error}"
         )))
     })?;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let before = vertical_memo::stamp(&file);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(revision) = vertical_memo::get(&path, before) {
         return Ok(revision);
     }
@@ -375,7 +375,7 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
     let revision = blake3::hash(digest.as_bytes());
     // ~keep A file that changed while it was read is not remembered under either stamp, nor one
     // whose read began so soon after it was written that a later write could keep the stamp.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(before) = before
         && vertical_memo::stamp(&file) == Some(before)
         && before.settled_at(read_at)
@@ -387,7 +387,7 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
 
 /// The vertical model revisions [`memoized_vertical_revision`] has read, by path and the stamp of
 /// the handle each was read through.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod vertical_memo {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -401,8 +401,7 @@ mod vertical_memo {
         file.metadata()
             .ok()
             .filter(std::fs::Metadata::is_file)
-            .as_ref()
-            .and_then(FileStamp::of)
+            .and_then(|metadata| FileStamp::of(file, &metadata))
     }
 
     pub(super) fn get(path: &Path, stamp: Option<FileStamp>) -> Option<blake3::Hash> {
@@ -538,7 +537,7 @@ fn outer_han_retry_identity_follows_the_directories_the_retry_selects() {
     ));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn outer_han_retry_identity_is_answered_without_reading_until_a_pack_changes() {
     use crate::ocr::tessdata_download::without_reading_packs;
@@ -662,7 +661,7 @@ fn the_memoized_vertical_revision_is_the_one_read_from_the_path() {
     assert_eq!(memoized_vertical_revision(root.path()).unwrap(), expected);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_vertical_model_read_right_after_it_was_written_is_not_remembered() {
     use crate::ocr::tessdata_download::without_reading_packs;
@@ -688,9 +687,9 @@ fn a_vertical_model_read_right_after_it_was_written_is_not_remembered() {
     );
 }
 
-#[cfg(all(not(unix), not(target_arch = "wasm32")))]
+#[cfg(all(not(unix), not(windows), not(target_arch = "wasm32")))]
 #[test]
-fn outer_vertical_model_identity_is_never_answered_from_a_stamp_off_unix() {
+fn outer_vertical_model_identity_is_never_answered_from_a_size_and_time_stamp() {
     use crate::ocr::tessdata_download::without_reading_packs;
 
     let root = tempfile::tempdir().unwrap();
@@ -702,7 +701,7 @@ fn outer_vertical_model_identity_is_never_answered_from_a_stamp_off_unix() {
     assert_eq!(without_reading_packs(fingerprint), None);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn outer_vertical_model_identity_is_answered_without_reading_until_the_model_changes() {
     use crate::ocr::tessdata_download::without_reading_packs;

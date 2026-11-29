@@ -142,7 +142,7 @@ impl<'a> PinTables<'a> {
     ///
     /// The size is compared first, so a file that is no pinned size (every user-trained model)
     /// is never read; a file of a pinned size is hashed as [`memoized_sha256`] does: once per
-    /// (path, [`FileStamp`]) on Unix, on every call elsewhere.
+    /// (path, [`FileStamp`]) on Unix and Windows, on every call elsewhere.
     pub(crate) fn classify(&self, lang: &str, path: &Path) -> VerifiedSet {
         self.classify_reading(lang, path).0
     }
@@ -605,16 +605,16 @@ fn warn_blocked_once(path: &Path, model: TessdataModel, error: &std::io::Error) 
 }
 
 /// Stamp and SHA-256 of the files [`memoized_sha256`] has read.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 /// Stamp, SHA-256 and the insertion number that orders eviction.
 type SeenDigest = (FileStamp, String, u64);
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_MEMOIZED_DIGESTS: usize = 4096;
 
 /// Remember `digest` for `path` at `state`, evicting one entry first when a new path finds the memo
 /// full: a service that OCRs against successive directories would otherwise keep every path it ever
 /// used, and dropping an entry only turns a later lookup into a read.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
     let mut seen = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -623,7 +623,7 @@ fn remember_digest(path: PathBuf, state: FileStamp, digest: String) {
 }
 
 /// [`remember_digest`] into `seen`, which holds at most `capacity` entries.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn remember_within(seen: &mut HashMap<PathBuf, SeenDigest>, capacity: usize, path: PathBuf, entry: SeenDigest) {
     if seen.len() >= capacity
         && !seen.contains_key(&path)
@@ -636,7 +636,7 @@ fn remember_within(seen: &mut HashMap<PathBuf, SeenDigest>, capacity: usize, pat
     }
     seen.insert(path, entry);
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 static DIGESTS: LazyLock<Mutex<HashMap<PathBuf, SeenDigest>>> = LazyLock::new(Default::default);
 
 std::thread_local! {
@@ -687,10 +687,11 @@ pub(crate) fn memo_only_run_missed() -> bool {
     MEMO_ONLY.with(std::cell::Cell::get) && MEMO_MISSED.with(std::cell::Cell::get)
 }
 
-/// The SHA-256 of the regular file at `path`: on Unix read once per (path, [`FileStamp`]) in this
-/// process, elsewhere read on every call, since a stamp there is only the size and modification
-/// time, which a replacement (`cp -p`, robocopy, an extracted archive) can keep. A file read too
-/// soon after it was written is read again next time ([`FileStamp::settled_at`]).
+/// The SHA-256 of the regular file at `path`: on Unix and Windows read once per (path,
+/// [`FileStamp`]) in this process, elsewhere read on every call, since a stamp there is only the
+/// size and modification time, which a replacement (`cp -p`, robocopy, an extracted archive) can
+/// keep. A file read too soon after it was written, or whose stamp has no change time, is read
+/// again next time ([`FileStamp::settled_at`]).
 ///
 /// The stamp is taken from the opened file, not from an earlier `stat` of the path, so a file
 /// replaced between the two is never remembered under the stamp of the one it replaced.
@@ -698,15 +699,15 @@ pub(crate) fn memo_only_run_missed() -> bool {
 fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     // ~keep Taken before the read: a same-tick rewrite keeps the stamp, so only a read that began
     // outside the racy window is known to have seen the bytes the stamp names.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let read_at = std::time::SystemTime::now();
     let file = crate::cache::open_regular_file(path).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > limit {
         return None;
     }
-    let state = FileStamp::of(&metadata)?;
-    #[cfg(unix)]
+    let state = FileStamp::of(&file, &metadata)?;
+    #[cfg(any(unix, windows))]
     if let Some((seen, digest, _)) = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner).get(path)
         && *seen == state
     {
@@ -732,11 +733,11 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
     }
     // ~keep A file that changed while it was read has no digest worth remembering under the
     // stamp taken before it.
-    if read != metadata.len() || file.metadata().ok().as_ref().and_then(FileStamp::of) != Some(state) {
+    if read != metadata.len() || file.metadata().ok().and_then(|after| FileStamp::of(&file, &after)) != Some(state) {
         return None;
     }
     let digest = hex::encode(hasher.finalize());
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if state.settled_at(read_at) {
         remember_digest(path.to_path_buf(), state, digest.clone());
     }
@@ -747,8 +748,8 @@ fn memoized_sha256(path: &Path, limit: u64) -> Option<String> {
 /// [`MAX_UNPINNED_MODEL_BYTES`].
 ///
 /// The identity of a pack that is no pinned one: unlike a stamp, it survives a chmod, hard link,
-/// restore or remount of the same bytes, and off Unix it sees a replacement that keeps the size
-/// and modification time.
+/// restore or remount of the same bytes, and where a stamp is only the size and modification time
+/// it sees a replacement that keeps both.
 pub(crate) fn content_sha256(path: &Path) -> Option<String> {
     memoized_sha256(path, MAX_UNPINNED_MODEL_BYTES)
 }
@@ -1438,7 +1439,7 @@ mod tests {
         let pins = PinTables { fast: &fast, best: &[] };
         let pack = directory.path().join("eng.traineddata");
         std::fs::write(&pack, b"fast english").unwrap();
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         crate::ocr::processor::validation::wait_until_settled(&pack);
         assert_eq!(pins.classify("eng", &pack), VerifiedSet::Fast);
 
@@ -1494,7 +1495,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_digest_read_right_after_the_file_was_written_is_not_remembered() {
         use super::without_reading_packs;
@@ -1577,7 +1578,7 @@ mod tests {
         std::fs::write(&pack, b"fast english").unwrap();
 
         assert_eq!(without_reading_packs(|| pins.classify("eng", &pack)), None, "cold memo");
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         crate::ocr::processor::validation::wait_until_settled(&pack);
         assert_eq!(
             without_reading_packs(|| pins.classify("custom", &pack)),
@@ -1589,17 +1590,17 @@ mod tests {
             VerifiedSet::Fast,
             "outside, the file is read"
         );
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         assert_eq!(
             without_reading_packs(|| pins.classify("eng", &pack)),
             Some(VerifiedSet::Fast),
             "warm memo"
         );
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         assert_eq!(
             without_reading_packs(|| pins.classify("eng", &pack)),
             None,
-            "off Unix a size-and-time stamp cannot vouch for bytes read before"
+            "a size-and-time stamp cannot vouch for bytes read before"
         );
     }
 
@@ -1780,13 +1781,13 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn the_digest_memo_is_bounded() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("eng.traineddata");
         std::fs::write(&file, b"model").unwrap();
-        let stamp = super::FileStamp::of(&std::fs::metadata(&file).unwrap()).unwrap();
+        let stamp = super::FileStamp::of_path(&file).unwrap();
         // ~keep A private map: the process-wide memo is shared with tests that read it back.
         let mut seen = std::collections::HashMap::new();
         for index in 0..10 {

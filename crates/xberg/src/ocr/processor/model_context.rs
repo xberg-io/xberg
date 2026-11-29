@@ -23,8 +23,8 @@ pub(super) struct ModelContext {
     pub(super) osd_revision: Option<blake3::Hash>,
     /// The identity of each primary language's model file
     /// ([`hash_pack_identities`](super::validation::hash_pack_identities)), for cache and pool
-    /// keys. Unlike `primary` it is taken for every PSM; on Unix it reads a file at most once per
-    /// version.
+    /// keys. Unlike `primary` it is taken for every PSM; on Unix and Windows it reads a file at most
+    /// once per version.
     identity: Option<PackIdentity>,
     primary: Option<PrimaryModels>,
     retry: Option<RetryContext>,
@@ -58,7 +58,7 @@ fn identify_packs(directory: &str, languages: &[String]) -> (blake3::Hash, bool)
 
 /// Open the engine's model context for `language` in `directory`, as an OCR read of a config
 /// naming that directory does, for tests of the outer key outside this module.
-#[cfg(all(test, feature = "pdf", unix))]
+#[cfg(all(test, feature = "pdf", any(unix, windows)))]
 pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &str) {
     ModelContext::for_config(
         directory.to_str().unwrap().to_owned(),
@@ -875,7 +875,7 @@ mod tests {
         };
         let context = select_han_retry(&directory, &config);
         // ~keep A new stamp, so a pack identity could only come from reading the file, which the
-        // memo-only run refuses; off Unix no identity is ever memoized.
+        // memo-only run refuses; elsewhere no identity is ever memoized.
         std::fs::write(root.path().join("chi_sim.traineddata"), b"chi_sim fixture, replaced").unwrap();
         assert_eq!(
             without_reading_packs(|| context.han_retry_is_current(&config)),
