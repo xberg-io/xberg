@@ -212,6 +212,48 @@ merges `file_type: "wp"` (3 fixtures) and `file_type: "wpd"` (4 fixtures).
 
 **Total:** 419 fixtures with markdown ground truth across 32 formats.
 
+### Independent office, ebook and HTML ground truth
+
+A benchmarked framework must not grade itself, so ground truth for a format it competes in comes from a reader
+that is not one: `scripts/office_gt.py` walks docx (`python-docx`), pptx (`python-pptx`), xlsx (`openpyxl`),
+odt/ods/odp (`odfpy`), epub (`epub_spine`: the OPF spine, each document walked as HTML) and html
+(`html_parser`: the stdlib parser) into the scorer's markdown conventions plus derived plaintext. The text and
+legacy formats follow the same rules: csv/tsv (`csv_module`), rtf (`rtf_tokenizer`, an own RTF tokenizer), xls
+(`xlrd`), ipynb (`nbformat_json`), markdown (`markdown_it`), rst (`docutils`), opml, DocBook, JATS and FictionBook
+(`opml_xml`, `docbook_xml`, `jats_xml`, `fb2_xml`), org (`org_parser`), LaTeX (`pylatexenc`) and Word 97-2003
+(`olefile_piece_table`). Typst has no independent reader: no permissive Python parser exists and the Typst
+compiler rejects most fixtures, so those keep their current ground truth. Its readers
+live in the `bench-gt` dependency group (`mise run benchmark:validate:office-gt` runs their tests).
+
+What the ground truth keeps is what a reader of the document sees:
+
+- Body content, then footnotes and endnotes (docx, odt). Page headers and footers, speaker notes,
+  comments, hidden text (direct or by style), deleted revisions and image alt text are dropped.
+- List items and numbered headings carry the number the application displays (Word `w:numbering`
+  with start overrides and continuation, ODF list and outline styles, PowerPoint `a:buAutoNum`,
+  HTML `ol start/type` and `li value`); markdown writes the numeric value, plaintext the label.
+- Equations become LaTeX (`$...$` inline, `$$...$$` when a paragraph holds only math), converted
+  from Office Math (OMML) and MathML by `scripts/office_gt_math.py`; plaintext keeps the visible
+  symbols.
+- Spreadsheet cells show cached values rendered with their number format (`scripts/office_gt_numfmt.py`,
+  en-US for locale-dependent built-ins); hidden sheets are dropped.
+- Charts contribute their title, axis titles, category labels and series names; SmartArt its node
+  text as a nested list.
+- HTML pages with a `<main>` (or `role="main"`) region keep only that region, which matches the
+  existing HTML ground truth (the article, without site navigation); pages without one keep the body.
+- EPUB keeps every `linear` spine item in spine order, including a navigation document the spine
+  lists as linear content.
+
+```bash
+uv run --frozen --only-group bench-gt python tools/benchmark-harness/scripts/office_gt.py \
+  --fixtures 'tools/benchmark-harness/fixtures/**/*.json' --diff   # report, write nothing
+```
+
+Without `--diff` it rewrites the `.md`/`.txt` files of fixtures whose `ground_truth.source` names a framework
+from any fixture's `expected_frameworks` (plus `xberg`) and sets `source` to the reader; `--also-source NAME`
+widens that set, `--add-markdown` adds a `.md` for fixtures that only declare a `.txt`, and
+`--test-documents DIR` resolves corpus paths into another checkout.
+
 ## Frameworks
 
 ### Xberg CLI Pipelines

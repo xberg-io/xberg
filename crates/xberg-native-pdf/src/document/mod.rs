@@ -251,7 +251,7 @@ impl CachedFormSpans {
 
     pub(crate) fn replay_pen_continuations(
         &self,
-        destination: &mut HashSet<crate::extractors::text::SpanKey>,
+        destination: &mut ahash::AHashSet<crate::extractors::text::SpanKey>,
         sequence_start: usize,
     ) {
         destination.extend(
@@ -995,9 +995,11 @@ pub struct PdfDocument {
     pub(crate) form_xobject_images_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<crate::extractors::PdfImage>>>,
     /// Regions marked for erasure per page. Mutex for `&self` write-path methods.
     pub(crate) erase_regions: Mutex<HashMap<usize, Vec<crate::geometry::Rect>>>,
-    /// LRU cache of decompressed page content streams, keyed by page index, bounded by
-    /// entry count and by `PAGE_CONTENT_CACHE_MAX_BYTES`.
-    page_content_cache: Mutex<BoundedEntryCache<usize, std::sync::Arc<Vec<u8>>>>,
+    /// LRU cache of decompressed page content streams, keyed by page index, bounded by entry count
+    /// and by `PAGE_CONTENT_CACHE_MAX_BYTES`, with the generation a read decodes under:
+    /// `authenticate` clears it after a read may have skipped an encrypted `/Contents` element,
+    /// and that read then stores nothing.
+    page_content_cache: Mutex<extract_api::PageContentCache>,
     /// LRU cache of postprocessed [`TextSpan`]s per page. `to_markdown`/`to_html`
     /// reach `extract_spans` twice per page — once directly, once via
     /// `extract_page_tables` → `extract_words` → `page_reading_order`; this serves
@@ -1012,12 +1014,9 @@ pub struct PdfDocument {
     /// first. The key holds every input the interpretation depends on besides the
     /// page's immutable content and resources. `None` outside
     /// `begin_page_passes`/`release_page_caches`; emptied when authentication
-    /// changes what a page decodes to.
-    raw_page_spans_cache: Mutex<
-        Option<
-            crate::cache::AdmissionBudgetCache<extract_api::RawSpanKey, std::sync::Arc<extract_api::InterpretedPage>>,
-        >,
-    >,
+    /// changes what a page decodes to. Holds the budgeted entries and at most as many bytes of
+    /// recent refused pages.
+    raw_page_spans_cache: Mutex<Option<page_pass_cache::PagePassCaches>>,
     /// The document's page count while a flattened-geometry read in the page passes also finishes
     /// and caches the page's preserved-geometry spans, else 0. Set by
     /// `expect_preserved_script_geometry`, cleared by `release_page_caches`.
@@ -2052,6 +2051,8 @@ mod images;
 mod key_value_rows;
 mod objects;
 mod open;
+mod page_pass_cache;
+mod page_pass_stats;
 mod pages;
 mod pagination_separators;
 pub(crate) mod painted;

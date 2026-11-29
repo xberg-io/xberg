@@ -343,10 +343,9 @@ impl PdfDocument {
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
-            page_content_cache: Mutex::new(BoundedEntryCache::with_byte_budget(
+            page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(
                 PAGE_CONTENT_CACHE_ENTRIES,
                 PAGE_CONTENT_CACHE_MAX_BYTES,
-                |data: &std::sync::Arc<Vec<u8>>| data.capacity(),
             )),
             page_spans_cache: Mutex::new(BoundedEntryCache::new(8)),
             raw_page_spans_cache: Mutex::new(None),
@@ -735,15 +734,19 @@ impl PdfDocument {
             // cache path (it is resolved independently), so clearing
             // is always safe. ~keep
             self.object_cache.lock_or_recover().clear();
-            // Every per-page result read before authentication came from
-            // undecrypted streams or an empty encrypted-page read. ~keep
-            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
-                cache.clear();
-            }
             if let Some(cache) = self.painted_regions_cache.lock_or_recover().as_mut() {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            // Every per-page result read before authentication came from
+            // undecrypted streams or an empty encrypted-page read. Both caches
+            // now refuse a read that started before this clear, so no later read
+            // decodes a content stream or serves spans read before
+            // authentication — including a page-content read that skipped an
+            // encrypted `/Contents` element it could not yet decrypt. ~keep
+            if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+                cache.clear();
+            }
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.search_index.lock_or_recover().clear();

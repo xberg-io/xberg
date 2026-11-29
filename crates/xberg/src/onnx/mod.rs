@@ -631,6 +631,7 @@ pub(crate) fn build_session_with(
         builder = builder
             .with_inter_threads(1)
             .map_err(|e| ort::Error::new(e.message()))?;
+        builder = crate::ort_discovery::without_spinning(builder)?;
         if !options.memory_pattern {
             builder = builder
                 .with_memory_pattern(false)
@@ -986,6 +987,22 @@ mod tests {
             b.commit_from_memory(b"definitely not onnx")
         });
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn sessions_are_committed_without_intra_op_spinning() {
+        if crate::ort_discovery::test_ort_environment("sessions_are_committed_without_intra_op_spinning").is_none() {
+            return;
+        }
+        crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+        let mut disabled_at_commit = None;
+        let bytes = tiny_model_bytes(8);
+        build_session_with(&OrtSessionOptions::default(), Some(&cpu_accel()), embed_err, |b| {
+            disabled_at_commit = Some(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+            b.commit_from_memory(&bytes)
+        })
+        .unwrap();
+        assert_eq!(disabled_at_commit, Some(true));
     }
 
     #[cfg(not(feature = "cuda"))]

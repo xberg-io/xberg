@@ -2798,6 +2798,15 @@ async fn process_whole_image_ocr(
     let fallback_bytes = std::sync::Arc::clone(&image_bytes);
     #[cfg(feature = "ocr")]
     let fallback_result = match standalone.sparse_retry.filter(|_| standard_retry) {
+        // The retry would only decode the image to be refused, and its failure keeps the primary. ~keep
+        Some(tesseract) if tesseract.unknown_dpi_jpeg_preparation_fails(&fallback_bytes, &fallback_config) => {
+            crate::core::extractor::cacheability::check_ocr_cancelled()?;
+            if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
+                return Err(crate::XbergError::Cancelled);
+            }
+            tracing::debug!("sparse whole-image OCR fallback skipped: its JPEG cannot be prepared within the limits");
+            return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        }
         Some(tesseract) => {
             Box::pin(tesseract.process_image_with_dpi_policy(fallback_bytes, &fallback_config, true)).await
         }

@@ -1434,7 +1434,11 @@ def test_onnx_runtime_action_resolves_scripts_beside_itself() -> None:
     assert runs["Prepare ONNX Runtime (Linux)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}linux.sh" ')
     assert runs["Prepare ONNX Runtime (macOS)"]["run"].startswith(f'"$GITHUB_ACTION_PATH{beside}macos.sh" ')
     assert runs["Prepare ONNX Runtime (Windows)"]["run"].startswith(f'& "$env:GITHUB_ACTION_PATH{beside}windows.ps1" ')
-    assert len(runs) == 3, sorted(runs)
+    assert (
+        f'"${{ORT_CHECKSUMS_FILE:-$GITHUB_ACTION_PATH{beside}checksums.sha256}}"'
+        in runs["Digest ONNX Runtime pins"]["run"]
+    )
+    assert len(runs) == 4, sorted(runs)
     with tempfile.TemporaryDirectory() as directory:
         tools = Path(directory) / "tools"
         shutil.copytree(root / ORT_ACTION, tools / ORT_ACTION)
