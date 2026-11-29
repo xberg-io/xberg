@@ -2552,6 +2552,12 @@ fn a_native_formula_whose_scripts_a_cell_prints_joined_is_carried_only_with_its_
     let differs = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2-y3"]])).expect("box");
     let other = printed_at(&format!("{DISPLAY_OPEN}x^{{2}}+y^{{3}}{DISPLAY_CLOSE}"), 10.0, 10.0);
     assert_eq!(filter_segments_by_table_bboxes(vec![other], &[differs]).len(), 1);
+    let plain = table_coverage(&cell_table(1, (0.0, 0.0, 100.0, 100.0), &[&["x2"]])).expect("box");
+    for kept in ["\\sqrt{x^{2}}", "-x^{2}", "x^{2}!"] {
+        let segment = printed_at(&format!("{DISPLAY_OPEN}{kept}{DISPLAY_CLOSE}"), 10.0, 10.0);
+        let filtered = filter_segments_by_table_bboxes(vec![segment], std::slice::from_ref(&plain));
+        assert_eq!(filtered.len(), 1, "{kept} is not what the cell prints");
+    }
 }
 
 /// A formula over the table that no cell spells (a column the grid omitted) is kept.

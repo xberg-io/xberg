@@ -6540,8 +6540,9 @@ impl TableCoverage {
         })
     }
 
-    /// [`Self::cell_spells`] with the spaces of each separator ignored: TeX sets no space around
-    /// a relation (`x2=5.`) where the cell prints one (`x2 = 5 .`).
+    /// [`Self::cell_spells`] with the spaces of each separator ignored and the separator before
+    /// the first run compared too: TeX sets no space around a relation (`x2=5.`) where the cell
+    /// prints one (`x2 = 5 .`), and a leading sign (`-x2`) must be the cell's.
     fn cell_spells_spaced_apart(&self, piece: &[TextRun]) -> bool {
         let Some(first) = piece.first() else {
             return false;
@@ -6558,14 +6559,9 @@ impl TableCoverage {
             places.iter().any(|&(cell, position)| {
                 let cell = &self.cell_runs[cell as usize][position as usize..];
                 cell.len() >= piece.len()
-                    && cell
-                        .iter()
-                        .zip(piece)
-                        .enumerate()
-                        .all(|(index, (cell_run, piece_run))| {
-                            cell_run.run == piece_run.run
-                                && (index == 0 || bare(&cell_run.separator) == bare(&piece_run.separator))
-                        })
+                    && cell.iter().zip(piece).all(|(cell_run, piece_run)| {
+                        cell_run.run == piece_run.run && bare(&cell_run.separator) == bare(&piece_run.separator)
+                    })
             })
         })
     }
@@ -6860,12 +6856,39 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
         let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
-        // Joined, a short formula must match one cell's runs with their separators: its words
-        // alone drop the operators (`x2+y3` against a cell `x2-y3`).
+        // Joined, a formula must match one cell's runs with their separators, from its first
+        // operator to its last: its words alone drop the operators (`x2+y3` against a cell
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints.
         let joined = tex_as_cell_text(seg_text, true);
-        return carried || table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
+        let joined_carried = !drops_a_command(seg_text)
+            && ends_in_sentence_punctuation_only(&joined)
+            && table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
+        return carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
+}
+
+/// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
+/// its spelling then leaves out what the command prints.
+fn drops_a_command(text: &str) -> bool {
+    text.split('\\').skip(1).any(|rest| {
+        let name: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+        !name.is_empty()
+            && !TEX_FUNCTION_NAMES.contains(&name.as_str())
+            && !TEX_OPERATOR_GLYPHS.iter().any(|(command, _)| *command == name)
+    })
+}
+
+/// Whether `spelled` ends with its last letter or digit, or with sentence punctuation after it
+/// (`x2=5.`), not with an operator a cell may not print (`x2!`).
+fn ends_in_sentence_punctuation_only(spelled: &str) -> bool {
+    spelled.rsplit(char::is_alphanumeric).next().is_none_or(|tail| {
+        tail.chars().all(|c| {
+            c.is_whitespace()
+                || matches!(c, '.' | ',' | ';')
+                || crate::pdf::native::math_latex::sentinels::is_sentinel(c)
+        })
+    })
 }
 
 /// Operators a TeX command stands for, kept as the glyph a cell prints.
