@@ -310,7 +310,7 @@ $J/\psi\Lambda,\eta_{c}\Lambda,D_{s}^{(&#42;)}\Lambda_{c}$
 
 $$4650.7_{-2.3}^{+1.8}{}&#95;{B}$$
 
-$J/\psi\Lambda,D_{s}^{&#42;}\Lambda$
+$J/\psi\Lambda,D_{s}^{&#42;}\Lambda_{c}$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -320,7 +320,7 @@ $J/\psi\Lambda,D_{s}^{&#42;}\Lambda$
 
 $$4652.0_{-2.4}^{+1.5}{}&#95;{B}$$
 
-$J/\psi\Lambda,\eta_{c}\Lambda,D_{s}^{(&#42;^{c}}{}^{)}\Lambda_{c}$¯
+$J/\psi\Lambda,\eta_{c}\Lambda,D_{s}^{(&#42;)}\Lambda_{c}$¯
 
 **Ä**<sup>2</sup> **ä**
 

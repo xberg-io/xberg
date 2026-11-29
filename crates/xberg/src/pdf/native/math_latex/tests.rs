@@ -973,8 +973,8 @@ fn should_not_publish_a_formula_that_leaves_out_a_glyph_on_its_own_row() {
 }
 
 /// Gutenberg 38769 p281, `x = \xi` *if* `\phi'(\xi) = 0, \phi'(x) > 0`: the prose word between
-/// the two formulas is no part of either, so one formula spanning both, with `if` left after it,
-/// is not published.
+/// the two formulas is no part of either, and the row is split at it rather than published as one
+/// formula that spliced across the word.
 #[test]
 fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
     const MI: &str = "UNNLJI+CMMI12";
@@ -1015,8 +1015,10 @@ fn should_not_publish_a_formula_spanning_a_prose_word_on_its_row() {
         span("for all values", TI, 11.96, 318.64, 68.35, 145.26),
     ];
     let rewritten = rewrite_math_spans(&spans).unwrap_or_else(|| spans.clone());
-    for text in texts(&rewritten) {
-        assert!(!(text.contains("\\xi") && text.contains(">0")), "{text}");
+    let formulas = texts(&rewritten);
+    assert!(formulas.contains(&"$\\phi'(\\xi)=0,\\phi'(x)>0$"), "{formulas:?}");
+    for formula in formulas.iter().filter(|text| text.starts_with('$')) {
+        assert!(!formula.contains("if"), "{formula}");
     }
 }
 
@@ -1420,4 +1422,173 @@ fn should_not_hang_a_sign_on_a_script_across_a_smaller_base_row_glyph() {
     ];
     let rewritten = rewrite_math_spans(&spans).expect("a formula");
     assert_eq!(texts(&rewritten), ["$$x_{i}y+$$"]);
+}
+
+/// Gutenberg 33283 p161: `y = \sqrt[3]{\log_{\epsilon}x}`, the radicand a word and the glyph
+/// after it, ended by the full stop of the sentence.
+#[test]
+fn should_write_a_degree_of_a_radical_over_a_multi_glyph_radicand() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+        span("log", MR, 11.96, 112.76, 14.96, 429.39),
+        span("x", MMI, 11.96, 133.79, 6.65, 429.39),
+        span(".", MR, 11.96, 143.77, 3.25, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{\\log x}.$$"]);
+}
+
+/// A sign without a degree keeps one item as its radicand: `\sqrt{\log x}` and a sign over the
+/// word alone look alike, so the group keeps its source text.
+#[test]
+fn should_not_close_a_radicand_over_a_word_without_a_degree() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("log", MR, 11.96, 112.76, 14.96, 429.39),
+        span("x", MMI, 11.96, 133.79, 6.65, 429.39),
+        span(".", MR, 11.96, 143.77, 3.25, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the sign is renamed");
+    assert!(
+        texts(&rewritten).iter().all(|text| !text.contains("\\sqrt")),
+        "{:?}",
+        texts(&rewritten)
+    );
+}
+
+/// Gutenberg 33283 p161: `(\log_{\epsilon}x)^{1/3}`, the fraction of the exponent drawn as a
+/// `1` over a `3` where a superscript's base would be.
+#[test]
+fn should_write_a_fraction_set_at_a_superscript_height() {
+    let spans = vec![
+        span("x", MMI, 11.96, 105.00, 6.65, 429.39),
+        span("1", "PXXQUV+CMR7", 6.97, 112.00, 3.97, 437.06),
+        span("3", "PXXQUV+CMR7", 6.97, 112.00, 3.97, 430.68),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the formula is rewritten");
+    assert_eq!(texts(&rewritten), ["$$x^{\\frac{1}{3}}$$"]);
+}
+
+/// Two statements set as one row with a word between them: each is its own formula, and the
+/// word stays prose (`(11) y = \sqrt[3]{...} = (...). Let z = ...`).
+#[test]
+fn should_split_a_row_at_a_word_between_its_formulas() {
+    let spans = vec![
+        span("a", MMI, 10.0, 100.0, 5.0, 700.0),
+        span("=", MR, 10.0, 106.0, 7.8, 700.0),
+        span("b", MMI, 10.0, 114.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 119.0, 4.0, 704.0),
+        span("and", MR, 10.0, 126.0, 20.0, 700.0),
+        span("c", MMI, 10.0, 149.0, 5.0, 700.0),
+        span("=", MR, 10.0, 155.0, 7.8, 700.0),
+        span("d", MMI, 10.0, 163.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 168.0, 4.0, 704.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("both statements are rewritten");
+    assert_eq!(texts(&rewritten), ["$a=b^{2}$", "and", "$c=d^{2}$"]);
+}
+
+/// Gutenberg 33283 p139: `x^2` over `(x^3-8)(x-2)`, the parts set 1.36 em apart by the height of
+/// the denominator's brackets, with the exercise number level with the fraction bar.
+#[test]
+fn should_bind_a_numerator_to_its_fraction_across_the_label_line() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-33283-p139.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("the page sets math");
+    assert!(
+        texts(&rewritten).contains(&"$$(18)\\frac{x^{2}}{(x^{3}-8)(x-2)}.$$"),
+        "{:?}",
+        texts(&rewritten)
+    );
+}
+
+/// Gutenberg 33283 p161: the `(11)` line's radical stays whole with its degree and radicand.
+#[test]
+fn should_rebuild_the_radical_and_both_statements_of_gutenberg_161() {
+    let Some((_, rewritten)) = fixture_page("pdf/regression_pages/gutenberg-33283-p161.pdf", 0) else {
+        return;
+    };
+    let rewritten = rewritten.expect("the page sets math");
+    let formulas = texts(&rewritten);
+    assert!(
+        formulas.contains(&"$(11)y=\\sqrt[3]{\\log_{\\epsilon}x}=(\\log_{\\epsilon}x)^{\\frac{1}{3}}$"),
+        "{formulas:?}"
+    );
+    assert!(
+        formulas.contains(&"$z=\\log_{\\epsilon}x;y=z^{\\frac{1}{3}}.$"),
+        "{formulas:?}"
+    );
+}
+
+/// A row split at a word keeps every script `split_rows` attached to it: the inner `3` of
+/// `a=b^{2^{3}}` enters through the limit reach, farther from the axis than a stack, and a split
+/// that dropped it would publish `a=b^{2}`, which states another formula.
+#[test]
+fn should_keep_every_attached_script_when_a_row_splits_at_a_word() {
+    let spans = vec![
+        span("a", MMI, 10.0, 100.0, 5.0, 700.0),
+        span("=", MR, 10.0, 106.0, 7.8, 700.0),
+        span("b", MMI, 10.0, 114.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 119.0, 4.0, 707.0),
+        span("3", "CMR5", 5.0, 119.0, 3.0, 713.0),
+        span("and", MR, 10.0, 128.0, 20.0, 700.0),
+        span("c", MMI, 10.0, 151.0, 5.0, 700.0),
+        span("=", MR, 10.0, 157.0, 7.8, 700.0),
+        span("d", MMI, 10.0, 165.0, 5.0, 700.0),
+        span("2", "CMR7", 7.0, 170.0, 4.0, 707.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    let prose: Vec<&super::Piece<'_>> = pieces
+        .iter()
+        .filter(|piece| piece.class == super::Class::Prose)
+        .collect();
+    let groups = super::split_at_prose(pieces.iter().collect(), &prose);
+    assert_eq!(groups.len(), 2, "the row splits at the word");
+    assert!(
+        groups[0].iter().any(|piece| piece.span == 4),
+        "the inner exponent stays with its base: {:?}",
+        groups[0].iter().map(|piece| piece.span).collect::<Vec<_>>()
+    );
+}
+
+/// A degree'd radical's argument keeps a decimal point set between digit spans:
+/// `\sqrt[3]{1.25}`, not `\sqrt[3]{1}.25`.
+#[test]
+fn should_keep_a_decimal_point_inside_a_degree_radical() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+        span("1", MR, 11.96, 112.76, 5.85, 429.39),
+        span(".", MR, 11.96, 118.61, 3.25, 429.39),
+        span("25", MR, 11.96, 121.86, 9.0, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{1.25}$$"]);
+}
+
+/// A point after the radicand ends the sentence, not the number: it stays outside the radical.
+#[test]
+fn should_keep_a_sentence_point_outside_a_degree_radical() {
+    let spans = vec![
+        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+        span("=", MR, 11.96, 87.73, 9.11, 429.39),
+        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+        span("x", MMI, 11.96, 112.76, 6.65, 429.39),
+        span(".", MR, 11.96, 120.0, 3.25, 429.39),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}.$$"]);
 }

@@ -9,18 +9,16 @@ $$
 1
 
 $$
-\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log^{2}}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
+\frac{dy}{dx}=\frac{\log_{\epsilon}x\times0-1\times}{\log_{\epsilon}^{2}x}^{x}=-\frac{1}{x\log_{\epsilon}^{2}x}.
 $$
 
-x
+$(11)y=\sqrt&#91;3&#93;{\log_{\epsilon}x}=(\log_{\epsilon}x)^{\frac{1}{3}}$. Let $z=\log_{\epsilon}x;y=z^{\frac{1}{3}}.$ dy 1
 
-ϵ
+$$
+\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};
+$$
 
-√
-
-1 1 3
-
-- (11) y = log<sub>ϵ</sub>x = (log<sub>ϵ</sub>x)<sup>3</sup>. Let z = log<sub>ϵ</sub>x; y = z<sup>3</sup>. dy 1 $$\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};$$ = √ .
+= √ .
 
 3 2
 

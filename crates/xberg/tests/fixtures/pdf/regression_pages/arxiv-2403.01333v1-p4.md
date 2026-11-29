@@ -154,7 +154,7 @@ where $\lambda_{a},\lambda_{\omega_{c}}$, and $\lambda_{x_{F}}$ are user-defined
 
 **V I**
 
-tuator degradation is achieved by minimizing${}&#95;{\lambda_{x}}\lambda_{a}k\kappa_{a}k_{2}+$ $\lambda_{\omega_{c}}k\omega_{c}k_{2}+\lambda_{x_{F}}\gamma_{x_{F}}$ , where $\lambda_{a},\lambda_{\omega_{c}}$, and are user- F defined weights.
+tuator degradation is achieved by minimizing $\lambda_{a}k\kappa_{a}k_{2}+$ $\lambda_{\omega_{c}}k\omega_{c}k_{2}+\lambda_{x_{F}}\gamma_{x_{F}}$ , where $\lambda_{a},\lambda_{\omega_{c}}$, and $\lambda_{x_{F}}$ are user-defined weights.
 
 Remark 3. In both theorem 1 and 2, the minimum control rate is given by the elements $\omega_{c}$, the minimum control magnitude
 
