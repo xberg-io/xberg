@@ -629,7 +629,7 @@ pub(crate) fn inject_region_results(
         let page_num = (result.page_index + 1) as u32;
         let is_table = result.hint.class_name == LayoutHintClass::Table;
         let (mut parsed, mut refused) = if is_table {
-            match parse_table_answer(&result.markdown, limits) {
+            match parse_table_answer(&result.markdown, limits, table_cells(&document.tables)) {
                 Ok(parsed) => (parsed, None),
                 Err(error) => (None, Some(error.to_string())),
             }
@@ -673,7 +673,8 @@ pub(crate) fn inject_region_results(
             Some(answer) => {
                 // The answer's own tables stand in for the native ones it replaced, so `tables` lists each once. ~keep
                 document.drop_orphaned_tables(&replaced_tables);
-                splice_parsed_answer(document, insert_at, depth, page_num, &result.hint, answer)
+                let table_at = answer_table_position(document, page_num, &replaced_tables);
+                splice_parsed_answer(document, (insert_at, depth), page_num, &result.hint, table_at, answer)
             }
             None => {
                 let text = if is_table {
@@ -694,6 +695,22 @@ pub(crate) fn inject_region_results(
         };
         tracing::debug!(page = page_num, inserted_at, "injected VLM region result into document");
     }
+}
+
+/// Where a parsed answer's tables go in `tables`, once the `replaced` native tables are dropped: at the first of
+/// them, since none before it was dropped, or else before the first table of a later page, so `tables` stays in
+/// page order.
+fn answer_table_position(document: &InternalDocument, page_num: u32, replaced: &[u32]) -> usize {
+    replaced.iter().min().map_or_else(
+        || {
+            document
+                .tables
+                .iter()
+                .position(|table| table.page_number > page_num)
+                .unwrap_or(document.tables.len())
+        },
+        |&first| first as usize,
+    )
 }
 
 /// The text and table cells of a parsed answer, one space apart.
@@ -748,32 +765,46 @@ fn refuse_answer(document: &mut InternalDocument, page_num: u32, kept: &str, rea
 /// around the whole answer (```` ``` ````, ```` ```markdown ````, ```` ```md ````), as chat models write, is
 /// removed first. `Ok(None)` when the answer holds no table: one without is not spliced as structure, since
 /// a degenerate one (`* * * ---`) parses into empty list items. Fails when the answer's tables exceed the
-/// cell limit. ~keep
-fn parse_table_answer(answer: &str, limits: Option<&SecurityLimits>) -> crate::Result<Option<InternalDocument>> {
+/// cell limit. That limit is raised to at least `document_cells`, the document's current table cells, so an
+/// answer no larger than the tables it replaces reaches [`over_table_budget`], which bounds the document. ~keep
+fn parse_table_answer(
+    answer: &str,
+    limits: Option<&SecurityLimits>,
+    document_cells: usize,
+) -> crate::Result<Option<InternalDocument>> {
+    let mut limits = limits.cloned().unwrap_or_default();
+    limits.max_table_cells = limits.max_table_cells.max(document_cells);
     Ok(
-        crate::extraction::ocr_markdown::markdown_ocr_document(strip_wrapping_fence(answer), limits)?
+        crate::extraction::ocr_markdown::markdown_ocr_document(strip_wrapping_fence(answer), Some(&limits))?
             .filter(|document| !document.tables.is_empty()),
     )
 }
 
+/// The fence character and length a line opens with: three or more backticks or tildes.
+fn fence_run(line: &str) -> Option<(char, usize)> {
+    let fence = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = line.len() - line.trim_start_matches(fence).len();
+    (length >= 3).then_some((fence, length))
+}
+
 /// `answer` without one fence (```` ``` ```` or `~~~`, untagged or tagged `markdown` or `md`) that opens on its
-/// first line and closes on its last, or `answer` itself when it has no such fence or a line inside starts
-/// another fence.
+/// first line and closes on its last, with the same character, at least as long and nothing but whitespace
+/// after it; or `answer` itself when it has no such fence or a line inside starts another fence.
 fn strip_wrapping_fence(answer: &str) -> &str {
     let trimmed = answer.trim();
     let Some((opening, rest)) = trimmed.split_once('\n') else {
         return answer;
     };
     let opening = opening.trim_end();
-    let Some(marker) = ["```", "~~~"].into_iter().find(|marker| opening.starts_with(marker)) else {
+    let Some((fence, length)) = fence_run(opening) else {
         return answer;
     };
-    let info = opening[marker.len()..].trim();
+    let info = opening[length..].trim();
     let tagged = info.is_empty() || info.eq_ignore_ascii_case("markdown") || info.eq_ignore_ascii_case("md");
-    let Some(body) = rest.strip_suffix(marker) else {
-        return answer;
-    };
-    let closed = body.is_empty() || body.ends_with('\n');
+    let (body, closing) = rest.rfind('\n').map_or(("", rest), |end| rest.split_at(end + 1));
+    let closed = fence_run(closing).is_some_and(|(closing_fence, closing_length)| {
+        closing_fence == fence && closing_length >= length && closing[closing_length..].trim().is_empty()
+    });
     let nested = body
         .lines()
         .any(|line| ["```", "~~~"].iter().any(|fence| line.trim_start().starts_with(fence)));
@@ -781,14 +812,15 @@ fn strip_wrapping_fence(answer: &str) -> &str {
 }
 
 /// Splices the elements of a parsed answer in order from `at`, each on `page_num` inside the region's box and
-/// nested at `depth`, with its tables appended to the document's. A heading in the answer becomes a paragraph:
-/// a region is a part of one page, never a section of the document. Returns the index of the first element.
+/// nested at `depth` (the slot), with its tables inserted into the document's at `table_at`, so `tables` stays in page order;
+/// the `Table` elements after them are renumbered. A heading in the answer becomes a paragraph: a region is a part
+/// of one page, never a section of the document. Returns the index of the first element.
 fn splice_parsed_answer(
     document: &mut InternalDocument,
-    at: usize,
-    depth: u16,
+    (at, depth): (usize, u16),
     page_num: u32,
     hint: &LayoutHint,
+    table_at: usize,
     answer: InternalDocument,
 ) -> usize {
     let region_box = BoundingBox {
@@ -797,12 +829,24 @@ fn splice_parsed_answer(
         x1: f64::from(hint.right),
         y1: f64::from(hint.top),
     };
-    let table_base = document.tables.len() as u32;
-    document.tables.extend(answer.tables.into_iter().map(|mut table| {
-        table.page_number = page_num;
-        table.bounding_box = Some(region_box);
-        table
-    }));
+    let table_at = table_at.min(document.tables.len());
+    let table_base = table_at as u32;
+    let inserted = answer.tables.len() as u32;
+    for element in &mut document.elements {
+        if let ElementKind::Table { table_index } = &mut element.kind
+            && *table_index >= table_base
+        {
+            *table_index += inserted;
+        }
+    }
+    document.tables.splice(
+        table_at..table_at,
+        answer.tables.into_iter().map(|mut table| {
+            table.page_number = page_num;
+            table.bounding_box = Some(region_box);
+            table
+        }),
+    );
     for uri in answer.uris {
         document.push_uri(uri);
     }
