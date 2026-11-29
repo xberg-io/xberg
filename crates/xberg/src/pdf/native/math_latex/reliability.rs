@@ -52,6 +52,25 @@ pub(super) fn tex_is_reliable(tex: &str) -> bool {
     depth == 0
 }
 
+/// `tex` as it is published, or `None` when it is not reliable. Fragment chains are judged
+/// before [`without_punctuation_scripts`] writes the punctuation between their links back as
+/// punctuation: `{}_{4}{}_{.}{}_{.}{}_{1}` is a chain of column pieces, but rewritten it reads
+/// `{}_{4}..{}_{1}`, where nothing links the two remaining scripts. An isolated trailing
+/// punctuation script (`...]_{.}`) is not a chain and is still written as punctuation.
+pub(super) fn publishable_tex(tex: &str) -> Option<String> {
+    if chains_fragments_a_number(tex) {
+        return None;
+    }
+    let tex = without_punctuation_scripts(tex);
+    tex_is_reliable(&tex).then_some(tex)
+}
+
+/// Whether `tex` hangs fragment scripts on no base, alone ([`fragments_a_number`]) or in a
+/// chain of two or more ([`chains_fragments`]).
+fn chains_fragments_a_number(tex: &str) -> bool {
+    fragments_a_number(tex) || chains_fragments(tex, &script_groups(tex))
+}
+
 /// Whether `formula` keeps every glyph of its rows that belongs with it: no text-font digit
 /// going on with, or going before, a script-size number of its row (the `.3` of an exponent `+0.3` read as
 /// `^{+0}`), no script-size math glyph touching a script-size member on its row as the next

@@ -3,14 +3,21 @@
 //!
 //! One test per rule, one per page the rule was meant to fix, and one per page it once broke.
 
-use super::reliability::{tex_is_reliable, without_punctuation_scripts};
+use super::reliability::{publishable_tex, tex_is_reliable, without_punctuation_scripts};
 use super::rewrite_page_math;
 use xberg_native_pdf::document::ReadingOrder;
 use xberg_native_pdf::layout::TextSpan;
 
-/// The page's spans as the plain path reads them, and its math rewrite.
+/// The page's spans as the plain path reads them, and its math rewrite; `None` when the fixture
+/// has not been fetched, which skips the test unless `XBERG_REQUIRE_TEST_FIXTURES=1`.
 fn fixture_page(relative: &str) -> Option<(Vec<TextSpan>, Option<Vec<TextSpan>>)> {
-    let bytes = crate::utils::read_test_fixture(relative)?;
+    let Some(bytes) = crate::utils::read_test_fixture(relative) else {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TEST_FIXTURES=1 but {relative} is missing"
+        );
+        return None;
+    };
     let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must parse");
     let spans = document
         .extract_spans_with_reading_order(0, ReadingOrder::ColumnAware)
@@ -19,17 +26,20 @@ fn fixture_page(relative: &str) -> Option<(Vec<TextSpan>, Option<Vec<TextSpan>>)
     Some((spans, rewritten))
 }
 
-/// The rewritten spans holding math, without their delimiters.
-fn formulas(relative: &str) -> Vec<String> {
-    let Some((_, Some(rewritten))) = fixture_page(relative) else {
-        return Vec::new();
-    };
-    rewritten
-        .iter()
-        .map(|span| span.text.as_str())
-        .filter(|text| text.starts_with('$'))
-        .map(|text| text.trim_matches('$').to_owned())
-        .collect()
+/// The rewritten spans holding math, without their delimiters; `None` when the fixture is not
+/// available. A page that is available with no formulas is `Some(vec![])`, so the rejection
+/// tests still observe that case.
+fn formulas(relative: &str) -> Option<Vec<String>> {
+    let (_, rewritten) = fixture_page(relative)?;
+    Some(
+        rewritten
+            .unwrap_or_default()
+            .iter()
+            .map(|span| span.text.as_str())
+            .filter(|text| text.starts_with('$'))
+            .map(|text| text.trim_matches('$').to_owned())
+            .collect(),
+    )
 }
 
 fn page_sets_math(relative: &str) -> bool {
@@ -44,8 +54,22 @@ fn should_refuse_a_script_that_is_only_a_label_or_an_operator_on_no_base() {
         "4440.3\\pm1.3_{+4^{-}}^{+4.1}{}_{4}{}_{.}{}_{.}{}_{1}",
         "{}_{(16)}5x^{2}+8x-12",
     ] {
-        assert!(!tex_is_reliable(broken), "{broken}");
+        assert!(publishable_tex(broken).is_none(), "{broken}");
     }
+}
+
+/// The chain of `4440.3...` as the layout pass writes it, before the punctuation scripts are
+/// written back: `{}_{4}{}_{.}{}_{.}{}_{1}` is a chain of column pieces, but rewritten it reads
+/// `{}_{4}..{}_{1}`, where no other rule finds a link. An isolated trailing full stop stays a
+/// punctuation script and is still written as punctuation.
+#[test]
+fn should_refuse_a_fragment_chain_before_writing_its_punctuation() {
+    let chain = "4440.3\\pm1.3_{+4^{-}}^{+4.1}{}_{4}{}_{.}{}_{.}{}_{1}";
+    assert!(publishable_tex(chain).is_none(), "{chain}");
+    assert_eq!(
+        publishable_tex("2a[8\\sin(\\omega)]_{.}").as_deref(),
+        Some("2a[8\\sin(\\omega)].")
+    );
 }
 
 /// The same labels, operators and signs on a base are exponents and indexes.
@@ -93,7 +117,10 @@ fn should_not_publish_a_table_cell_fragment_as_a_formula() {
         if !page_sets_math(page) {
             continue;
         }
-        for formula in formulas(page) {
+        let Some(formulas) = formulas(page) else {
+            continue;
+        };
+        for formula in formulas {
             let bare: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
             let fragment = bare.starts_with("{}_")
                 && bare
@@ -115,7 +142,10 @@ fn should_not_hang_an_exercise_number_on_a_formula() {
         if !page_sets_math(page) {
             continue;
         }
-        for formula in formulas(page) {
+        let Some(formulas) = formulas(page) else {
+            continue;
+        };
+        for formula in formulas {
             assert!(!formula.contains("{}_{9."), "{page} hangs the label: {formula:?}");
             assert!(!formula.contains("{}^{(1"), "{page} hangs the label: {formula:?}");
         }
@@ -126,8 +156,11 @@ fn should_not_hang_an_exercise_number_on_a_formula() {
 /// a `1` of the line above sat 1.33 em over the numerator.
 #[test]
 fn should_keep_the_fraction_of_the_exercise_above_it() {
+    let Some(formulas) = formulas("pdf/regression_pages/gutenberg-36670-p189.pdf") else {
+        return;
+    };
     assert!(
-        formulas("pdf/regression_pages/gutenberg-36670-p189.pdf")
+        formulas
             .iter()
             .any(|formula| formula == "-\\frac{2}{4}=-\\frac{13}{26}."),
         "the fraction is not published"
@@ -137,8 +170,11 @@ fn should_keep_the_fraction_of_the_exercise_above_it() {
 /// Gutenberg 38769 p74: `(1+x)^3/(1-x)^2`, beside a full-size prescript (`{}^{1+y}{}^{6}`).
 #[test]
 fn should_keep_a_fraction_under_a_row_of_prescripts() {
+    let Some(formulas) = formulas("pdf/regression_pages/gutenberg-38769-p74.pdf") else {
+        return;
+    };
     assert!(
-        formulas("pdf/regression_pages/gutenberg-38769-p74.pdf")
+        formulas
             .iter()
             .any(|formula| formula.contains("\\frac{(1+x)^{3}}{(1-x)^{2}}")),
         "the fraction is not published"
@@ -149,13 +185,16 @@ fn should_keep_a_fraction_under_a_row_of_prescripts() {
 /// base-less subscript after it (`{}_{(n-1)!}`) are how TeX sets a left and a right index.
 #[test]
 fn should_keep_a_left_index_and_the_index_on_its_other_side() {
+    let Some(left) = formulas("pdf/regression_pages/gutenberg-38769-p338.pdf") else {
+        return;
+    };
     assert!(
-        formulas("pdf/regression_pages/gutenberg-38769-p338.pdf")
-            .iter()
-            .any(|formula| formula.contains("{}_{n-1}x")),
+        left.iter().any(|formula| formula.contains("{}_{n-1}x")),
         "the left index is not published"
     );
-    let formulas = formulas("pdf/regression_pages/gutenberg-38769-p490.pdf");
+    let Some(formulas) = formulas("pdf/regression_pages/gutenberg-38769-p490.pdf") else {
+        return;
+    };
     assert!(
         formulas
             .iter()
@@ -174,8 +213,11 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
 /// read as its slot letter, with a script on no base between its limits.
 #[test]
 fn should_keep_a_big_operator_read_as_its_slot_letter() {
+    let Some(formulas) = formulas("pdf/regression_pages/gutenberg-38769-p458.pdf") else {
+        return;
+    };
     assert!(
-        formulas("pdf/regression_pages/gutenberg-38769-p458.pdf")
+        formulas
             .iter()
             .any(|formula| formula.contains("{}^{Z}{}_{0}{}^{\\infty}")),
         "the integral is not published"
@@ -186,7 +228,9 @@ fn should_keep_a_big_operator_read_as_its_slot_letter() {
 /// after it is written as punctuation.
 #[test]
 fn should_keep_equation_five_one_and_write_its_full_stop_as_punctuation() {
-    let formulas = formulas("pdf/regression_pages/arxiv-2405.00569v2-p9.pdf");
+    let Some(formulas) = formulas("pdf/regression_pages/arxiv-2405.00569v2-p9.pdf") else {
+        return;
+    };
     assert!(
         formulas
             .iter()
@@ -205,10 +249,11 @@ fn should_keep_equation_five_one_and_write_its_full_stop_as_punctuation() {
 /// main's reading and stays.
 #[test]
 fn should_keep_the_base_less_index_of_a_sum() {
+    let Some(formulas) = formulas("pdf/regression_pages/arxiv-2403.01153v1-p4.pdf") else {
+        return;
+    };
     assert!(
-        formulas("pdf/regression_pages/arxiv-2403.01153v1-p4.pdf")
-            .iter()
-            .any(|formula| formula.contains("{}_{j=1}e")),
+        formulas.iter().any(|formula| formula.contains("{}_{j=1}e")),
         "the sum index is not published"
     );
 }

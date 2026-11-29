@@ -30,7 +30,7 @@ use glyphs::{
     math_font,
 };
 use layout::group_tex;
-use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, tex_is_reliable, without_punctuation_scripts};
+use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
@@ -712,26 +712,30 @@ impl Formula<'_> {
     }
 }
 
+/// The page's body size: its most common text-font size, against which a run of table-cell
+/// fragments set at script size is smaller than any formula of the page. The largest prose size
+/// is a title's, too large for the comparison. Equal frequencies resolve to the larger size: a
+/// `HashMap`'s iteration order is arbitrary, and a page that sets two sizes equally often must
+/// still pick one `page_size` on every run.
+fn body_size(pieces: &[Piece<'_>]) -> f32 {
+    let mut counts: std::collections::HashMap<u32, (usize, f32)> = std::collections::HashMap::new();
+    for piece in pieces.iter().filter(|piece| piece.class == Class::Prose) {
+        let entry = counts.entry(piece.size.to_bits()).or_insert((0, piece.size));
+        entry.0 += 1;
+    }
+    counts
+        .values()
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(0.0, |(_, size)| *size)
+}
+
 /// The formulas rebuilt from `pieces`, and the spans of the math glyphs of each group whose
 /// rebuild was refused: they stay as the source's plain reading, set apart from the prose
 /// around them.
 fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut prose: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class == Class::Prose).collect();
     prose.sort_by(|a, b| a.base.total_cmp(&b.base));
-    // The page's body size: its most common text-font size, against which a run of table-cell
-    // fragments set at script size is smaller than any formula of the page. The largest prose
-    // size is a title's, too large for the comparison.
-    let page_size = {
-        let mut counts: std::collections::HashMap<u32, (usize, f32)> = std::collections::HashMap::new();
-        for piece in pieces.iter().filter(|piece| piece.class == Class::Prose) {
-            let entry = counts.entry(piece.size.to_bits()).or_insert((0, piece.size));
-            entry.0 += 1;
-        }
-        counts
-            .values()
-            .max_by_key(|(count, _)| *count)
-            .map_or(0.0, |(_, size)| *size)
-    };
+    let page_size = body_size(pieces);
     let candidates: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class != Class::Prose).collect();
     let mut formulas = Vec::new();
     let mut refused = Vec::new();
@@ -1209,10 +1213,30 @@ fn hangs_a_label_line(members: &[&Piece<'_>], axis: &[&Piece<'_>], size: f32) ->
 /// Whether the group cannot be one formula: it hangs a problem number on its axis as a script
 /// ([`hangs_a_label_line`]), or it is a run of table-cell fragments set at script size around a
 /// lone sign (`{}_{1}-` of a `1/2` cell) that carries no operand of its own, so its TeX would
-/// invent a formula from scraps.
-fn is_unspellable(members: &[&Piece<'_>], axis: &[&Piece<'_>], size: f32, page_size: f32) -> bool {
-    hangs_a_label_line(members, axis, size)
-        || (size <= page_size * SCRIPT_SIZE_RATIO && !axis.iter().any(|piece| spells_an_operand(piece)))
+/// invent a formula from scraps. A script-size group whose axis holds only signs and punctuation
+/// is still a formula when its fraction parts carry an operand
+/// (`-\frac{2}{4}=-\frac{13}{26}.`): `tex` is the group's rebuilt TeX, which names those parts.
+fn is_unspellable(members: &[&Piece<'_>], axis: &[&Piece<'_>], size: f32, page_size: f32, tex: &str) -> bool {
+    let unspelled_by_the_axis = size <= page_size * SCRIPT_SIZE_RATIO
+        && !axis.iter().any(|piece| spells_an_operand(piece))
+        && !(tex.contains("\\frac") && members.iter().any(|piece| spells_an_operand(piece)));
+    hangs_a_label_line(members, axis, size) || unspelled_by_the_axis
+}
+
+/// The group's rebuilt `tex`, or `Err(())` when a refusal rule rejects it: a label line hung on
+/// the axis or a script-size group with no operand ([`is_unspellable`]), then TeX that
+/// [`publishable_tex`] will not publish.
+fn vetted_tex(
+    members: &[&Piece<'_>],
+    axis: &[&Piece<'_>],
+    size: f32,
+    page_size: f32,
+    tex: String,
+) -> Result<String, ()> {
+    if is_unspellable(members, axis, size, page_size, &tex) {
+        return Err(());
+    }
+    publishable_tex(&tex).ok_or(())
 }
 
 /// Whether `piece` carries a letter, digit or Greek letter: an operand of the formula rather
@@ -1266,17 +1290,11 @@ fn build_formula_inner<'a>(
     let Some(axis) = axis_row(members) else {
         return Ok(None);
     };
-    if is_unspellable(members, &axis, size, page_size) {
-        return Err(());
-    }
     let Some(tex) = group_tex(members, 0).map(|tex| apart_from_label(tex, members)) else {
         return Err(());
     };
-    let tex = without_punctuation_scripts(&tex);
+    let tex = vetted_tex(members, &axis, size, page_size, tex)?;
     if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
-        return Err(());
-    }
-    if !tex_is_reliable(&tex) {
         return Err(());
     }
     let Some(anchor) = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0)) else {
