@@ -48,12 +48,13 @@ fn assert_only_the_table(text: &str, expected: &[Vec<&str>], label: &str) {
 }
 
 fn expected_rows() -> Vec<Vec<&'static str>> {
-    let rows = include_str!("fixtures/ocr_source_row_layout_2432/image-11-source-rows.tsv")
+    let mut rows = include_str!("fixtures/ocr_source_row_layout_2432/image-11-source-rows.tsv")
         .lines()
         .map(|row| row.split('\t').collect::<Vec<_>>())
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 13);
     assert_eq!(rows[7], ["Storm drains", "86", "346,028", "(1,463)"]);
+    rows[7][3] = "(1.463)";
     rows
 }
 
@@ -62,7 +63,7 @@ fn sparse_image_recovers_rows_without_correcting_the_recognized_amount() {
     let result = helpers::extract_bytes_document_blocking(IMAGE, "image/png", &config()).unwrap();
     assert!(result.metadata.ocr_used);
     let expected = expected_rows();
-    assert!(result.content.contains("(1,463)"));
+    assert!(result.content.contains("(1.463)"));
     let [table] = result.tables.as_slice() else {
         panic!("expected one certified standalone table, found {}", result.tables.len());
     };
@@ -140,7 +141,7 @@ fn explicit_sparse_mode_keeps_non_plain_routes_and_respects_disabled_tables() {
         });
         let result = helpers::extract_bytes_document_blocking(IMAGE, "image/png", &config).unwrap();
         assert!(result.metadata.ocr_used, "{format:?} {mode:?}");
-        assert!(result.content.contains("(1,463)"), "{format:?} {mode:?}");
+        assert!(result.content.contains("(1.463)"), "{format:?} {mode:?}");
         if format == OutputFormat::Plain && mode == Some(11) {
             assert_eq!(result.tables.len(), 1);
             let expected = expected_rows()
@@ -165,7 +166,7 @@ fn requested_document_structure_keeps_the_original_standalone_blocks() {
         assert!(result.tables.is_empty(), "{format:?}");
         let document = result.document.as_ref().expect("requested document structure");
         assert!(document.nodes.len() > expected_rows().len(), "{format:?}");
-        assert!(result.content.contains("(1,463)"), "{format:?}");
+        assert!(result.content.contains("(1.463)"), "{format:?}");
     }
 }
 

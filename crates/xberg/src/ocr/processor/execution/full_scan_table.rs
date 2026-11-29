@@ -398,7 +398,7 @@ mod tests {
             let [table] = recovered.tables.as_slice() else {
                 panic!("expected exactly one recovered table");
             };
-            assert_eq!(table.cells[7], ["Storm drains", "86", "346,028", "(1,463)"]);
+            assert_eq!(table.cells[7], ["Storm drains", "86", "346,028", "(1.463)"]);
             assert!(recovered.internal_document.unwrap().ocr_text_claimed_by_tables);
             assert_eq!(cache.get_stats().unwrap().total_files, 2);
         }

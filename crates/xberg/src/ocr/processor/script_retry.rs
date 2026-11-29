@@ -73,8 +73,8 @@ pub(crate) fn requires_outer_cache_bypass(language: &str) -> bool {
 /// What the outer result cache knows of the models the Han retry would load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HanRetryModels {
-    /// The retry cannot run: the list reads Han already, or no directory holds OSD and the Han
-    /// model.
+    /// The retry cannot run: the list reads Han already, or no directory holds OSD and the list
+    /// with the Han model.
     Absent,
     /// The directories and the identity of every model file the retry would load there.
     Identified(blake3::Hash),
@@ -113,7 +113,7 @@ fn observe_han_retry_models_with(
     if !supports_retry_language(language) {
         return HanRetryModels::Absent;
     }
-    let han = han_retry_languages();
+    let han = retry_list(language, HAN_MODEL);
     let mut identified = true;
     let identity = retry_directories(directories, &han).map(|(osd, recognition)| {
         // ~keep PSM 0, 1 and 12 also load OSD from the recognition directory.
@@ -794,7 +794,7 @@ impl RetryModels {
         if !supports_retry_language(language) {
             return Ok(None);
         }
-        let han = han_retry_languages();
+        let han = retry_list(language, HAN_MODEL);
         let Some((osd, recognition)) = retry_directories(directories, &han) else {
             return Ok(None);
         };
@@ -844,15 +844,6 @@ impl RetryModels {
             khmer.hash_into(hash);
         }
     }
-}
-
-/// The list the Han retry reads with: the Han model alone. Tesseract picks each word's language
-/// from a `+`-joined list by its worst word's certainty, so with the configured `eng` in the list
-/// a Han line keeps its Latin noise whenever that read is marginally more certain. Lines the
-/// retry does not read mostly in Han keep the first read, and a Latin token in a retried line
-/// stays unless the retry reads its box as Han letters only. ~keep
-fn han_retry_languages() -> Vec<String> {
-    vec![HAN_MODEL.to_string()]
 }
 
 /// The configured list with `model` appended.
@@ -2619,7 +2610,7 @@ mod tests {
     }
 
     #[test]
-    fn han_retry_resolves_osd_and_chi_sim_alone_in_priority_order() {
+    fn retry_resolves_osd_and_the_complete_language_set_in_priority_order() {
         let root = tempfile::tempdir().unwrap();
         let absent = root.path().join("absent");
         let first = root.path().join("first");
@@ -2638,7 +2629,7 @@ mod tests {
             write(&last, language);
         }
         let directories = [&absent, &first, &second, &last].map(|dir| SearchDir::as_given(dir.to_str().unwrap()));
-        assert!(RetryModels::resolve(&directories[..2], "eng+deu", 3).unwrap().is_none());
+        assert!(RetryModels::resolve(&directories[..3], "eng+deu", 3).unwrap().is_none());
         let models = RetryModels::resolve(&directories, "eng+deu", 3)
             .unwrap()
             .unwrap()
@@ -2647,8 +2638,8 @@ mod tests {
         let (osd, recognition) = models.horizontal.unwrap();
         assert_eq!(osd.directory, directories[1].path);
         assert_eq!(osd.languages, "osd");
-        assert_eq!(recognition.directory, directories[2].path);
-        assert_eq!(recognition.languages, "chi_sim");
+        assert_eq!(recognition.directory, directories[3].path);
+        assert_eq!(recognition.languages, "eng+deu+chi_sim");
         assert!(!absent.exists());
     }
 
@@ -3014,7 +3005,7 @@ mod tests {
             assert!(missing.khmer.is_none());
             assert_eq!(
                 missing.han.as_ref().unwrap().horizontal.as_ref().unwrap().1.languages,
-                "chi_sim"
+                "eng+chi_sim"
             );
             std::fs::write(root.path().join("khm.traineddata"), b"khm").unwrap();
             let installed = RetryModels::resolve(&directories, "eng", 3).unwrap().unwrap();
