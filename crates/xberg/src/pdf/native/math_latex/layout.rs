@@ -195,6 +195,15 @@ fn nested_script_side(
                 && (piece.base - base).abs() < parent_rise.abs()
                 && !axis
                     .iter()
+                    .copied()
+                    // `group_tex` reads a glyph of the axis band as a base item even when it is
+                    // smaller than the axis row, so one between the script and the sign keeps the
+                    // sign on the base row (`x_{i}y+`, not `x_{i^{+}}y`). ~keep
+                    .chain(
+                        rest.iter()
+                            .copied()
+                            .filter(|glyph| (glyph.base - base).abs() <= size * OFF_AXIS_EM),
+                    )
                     .any(|glyph| glyph.overlap(parent.x1, piece.x0) > size * AXIS_OVERLAP_EM)
         })
         .min_by(|a, b| (piece.x0 - a.x1).total_cmp(&(piece.x0 - b.x1)))

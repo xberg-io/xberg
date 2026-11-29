@@ -1366,3 +1366,18 @@ fn should_keep_the_plus_of_a_lowered_index_in_that_index() {
     let joined = texts(&rewritten).join("|");
     assert!(joined.contains("$c_{i}-c_{K^{+}}\\gamma_{K^{+}}^{i}\\leq"), "{joined}");
 }
+
+/// A base-row glyph smaller than the axis row (`y`, set in the script size on the baseline) lies
+/// between the lowered `i` and the raised sign after it, so the sign is no script of `i`: it
+/// stays a base-row item (`x_{i}y+`), as does `y`.
+#[test]
+fn should_not_hang_a_sign_on_a_script_across_a_smaller_base_row_glyph() {
+    let spans = vec![
+        span("x", MMI, 11.96, 100.0, 6.0, 700.0),
+        span("i", "CMMI8", 7.97, 106.5, 3.0, 698.0),
+        span("y", "CMMI8", 7.97, 110.0, 4.0, 700.0),
+        span("+", "CMR6", 5.98, 113.5, 5.6, 700.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("a formula");
+    assert_eq!(texts(&rewritten), ["$$x_{i}y+$$"]);
+}
