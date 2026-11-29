@@ -16,7 +16,7 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig};
 const PAGE: &str = "pdf/regression_pages/nasa-naca-report-1135-p25.pdf";
 const PAGE_SHA256: &str = "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0";
 /// Words of the junk layer; 459 since 34f4e26d19 orders table cell spans by line, which splits
-/// runs of the layer that the old x order joined. ~keep
+/// runs of the layer that the old y-only order joined. ~keep
 const NATIVE_WORDS: usize = 459;
 const FETCH_HINT: &str = "The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py";
 

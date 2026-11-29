@@ -32,7 +32,9 @@ impl PageRenderer {
             } else {
                 None
             };
-            let snapshots = self.xobject_paint_snapshots(pixmap, &gs_clone, doc, is_form, group_boundary)?;
+            let image_mask = !is_form && self.xobject_is_image_mask(name, resources, doc);
+            let snapshots =
+                self.xobject_paint_snapshots(pixmap, &gs_clone, doc, is_form, group_boundary, image_mask)?;
             // §8.9.5 + §8.9.6.2 + §11.7.3: rasterise the
             // Image / ImageMask footprint + stencil-bit
             // coverage so the spot mirror has a geometry-
@@ -165,7 +167,7 @@ impl PageRenderer {
             // the page set a CMYK fill before invoking
             // `sh`. ~keep
             let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-            let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, true);
+            let overprint_snap = self.own_colour_overprint_snapshot(pixmap, &gs_clone, true);
             let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
             let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
             // §8.7.4 + §11.7.3: rasterise the shading
@@ -207,6 +209,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         is_form: bool,
         group_boundary: bool,
+        image_mask: bool,
     ) -> Result<PaintModulatorSnapshots> {
         // §11.4.7 + §11.7.4 + §11.4 cycle: the entire
         // XObject paint (Form or Image) sits inside the
@@ -251,8 +254,10 @@ impl PageRenderer {
         };
         let overprint_snap = if is_form {
             None
-        } else {
+        } else if image_mask {
             self.overprint_snapshot(pixmap, gs_clone, true)
+        } else {
+            self.own_colour_overprint_snapshot(pixmap, gs_clone, true)
         };
         let cmyk_compose_snap = if is_form {
             None

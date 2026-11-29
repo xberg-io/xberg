@@ -2112,6 +2112,19 @@ impl PageRenderer {
     /// to pick the correct post-Do colour-lane modulators per ISO
     /// 32000-1 §11.4.7 (Image XObjects paint with outer gs; Form
     /// XObjects run their own operators with their own gs).
+    /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
+    fn xobject_is_image_mask(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
+        let lookup = || -> Option<bool> {
+            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
+            let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
+            let Object::Stream { ref dict, .. } = xobj else {
+                return None;
+            };
+            dict.get("ImageMask").and_then(Object::as_bool)
+        };
+        lookup().unwrap_or(false)
+    }
+
     fn xobject_kind(&self, name: &str, resources: &Object, doc: &PdfDocument) -> Option<(bool, bool)> {
         let res_dict = resources.as_dict()?;
         let xobj_entry = res_dict.get("XObject")?;
@@ -4974,6 +4987,17 @@ impl PageRenderer {
             class: SourceCsClass::NamedProcess(named),
             cmyk: (tints[0], tints[1], tints[2], tints[3]),
         })
+    }
+
+    /// [`Self::overprint_snapshot`] for a paint whose colours come from its own data, an image or a
+    /// shading, not from the current colour. The plates a process Separation or DeviceN fill names
+    /// are not the plates such a paint writes, so that fill gives it no overprint source. ~keep
+    fn own_colour_overprint_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState, fill_side: bool) -> Option<Vec<u8>> {
+        let source = self.overprint_source(gs, fill_side)?;
+        if matches!(source.class, SourceCsClass::NamedProcess(_)) {
+            return None;
+        }
+        Some(pixmap.data().to_vec())
     }
 
     /// Take a snapshot of `pixmap` when the graphics state has the
@@ -8563,10 +8587,13 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
             //    process tints are sourced from the same `scn` and
             //    contribute to the C/M/Y/K plates.
             //
-            // 2. `spot_inks` non-empty (no process CMYK) — pure
-            //    Separation or DeviceN with NO process attribution.
-            //    Process lanes preserve backdrop per Table 149 row 3;
-            //    the named spot lanes are handled by the spot mirror.
+            // 2. `spot_inks` non-empty (no process CMYK) — Separation
+            //    or DeviceN with NO valid process attribution. Table 149
+            //    row 3: unnamed process lanes preserve backdrop; the
+            //    named spot lanes are handled by the spot mirror.
+            //    `PageRenderer::overprint_source` refines this class to
+            //    `NamedProcess` when a colorant is Cyan, Magenta, Yellow
+            //    or Black, whose plates then take the source tint.
             //
             // 3. Otherwise — ICCBased / Pattern / Indexed / DeviceN
             //    /Process whose /Process /ColorSpace the dispatcher
