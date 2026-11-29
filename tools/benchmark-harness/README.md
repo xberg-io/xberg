@@ -418,6 +418,11 @@ fixtures, and a manifest fixture count that is not divisible by its batch size. 
 filters unsupported fixtures; its final native batch may therefore contain fewer documents than
 the configured batch size. Sharding cannot be combined with exact cohorts or fixed batch sizing.
 
+A cohort manifest has no performance-only field. `cohorts/native-pdf-long-perf-v1.json` is
+performance-only by design: none of its fixtures has ground truth, so it runs without
+`--measure-quality` and its rows carry no quality block. That is the intended result, not missing
+ground truth; `--measure-quality` rejects the run instead (see its cohort README).
+
 `--min-success-rate` counts successful results over successful results plus framework-accountable
 failures (`FrameworkError`, `Timeout`, `EmptyContent`, and `ZeroOverlap`). Unsupported fixtures are filtered before
 execution. Infrastructure failures are reported separately and do not enter this rate; a framework
@@ -488,7 +493,7 @@ contract contains these cell counts:
 | `ocr`    |       16 |        3 |    19 |
 | `office` |        4 |        7 |    11 |
 | `markup` |        4 |        7 |    11 |
-| `ebook`  |        4 |        2 |     6 |
+| `ebook`  |        4 |        4 |     8 |
 | `email`  |        4 |        2 |     6 |
 | `data`   |        4 |        7 |    11 |
 | `images` |        8 |        8 |    16 |
@@ -510,6 +515,17 @@ have native Markdown/plaintext plus single/batch entry points. MarkItDown and Py
 Markdown-only single-file tools; Tika and Unstructured are plaintext-only single-file tools.
 MinerU's canonical output is Markdown, so only its
 single-file entries are included as optional cells in the native, OCR, and image cohorts.
+
+A fixture a framework cannot process is unsupported, not a zero. Each adapter routes a fixture only
+when its declared format table (`get_supported_formats` in `src/adapters/external.rs`) lists the
+extension and its OCR-language policy accepts `metadata.ocr_language`; anything else is filtered
+before execution, absent from the framework's eligible count in `provenance.json`, listed under the
+aggregate's `format_support.unsupported`, and left out of the shared-corpus quality ranking. A
+routed fixture that fails or returns nothing is an accountable framework failure, and a format
+bucket with no successes ranks at 0. The declared table therefore lists only formats a framework
+turns into text: MarkItDown declares no image
+formats because its image converter returns EXIF metadata and LLM captions, never OCR text.
+`expected_frameworks` in a fixture descriptor is documentation; routing never reads it.
 
 Local profile runs also write `benchmark-profile.json`. Its `run_identity_sha256` binds the
 selected binary, profile configuration, and recursive Git worktree state at execution time,
@@ -604,13 +620,58 @@ benchmark-harness pipeline-benchmark \
 | ----------------- | -------------------------------------------------------------------------------------------- | ------------------- |
 | `--paths`         | Comma-separated pipeline names                                                               | all 6 default paths |
 | `--doc`           | Filter by document name substrings                                                           | none                |
-| `--group`         | Named benchmark group (`tables`, `structure`, `multicolumn`, `text-quality`, `ocr-fallback`) | none                |
+| `--group`         | Named benchmark group (see below)                                                            | none                |
 | `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`                                                            | `sf1`               |
 | `--bottom-n`      | Show only the N worst-performing documents                                                   | none                |
 | `--triage-blocks` | Print per-block-type F1 breakdown                                                            | `false`             |
 | `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`                                                  | `false`             |
 | `--json-output`   | Write JSON results to file                                                                   | none                |
 | `--profile-dir`   | Generate per-pipeline flamegraph SVGs                                                        | none                |
+
+Groups (`src/groups.rs`): `hotspot` and `pdf-regressions` are exact PDF lists, `smoke` and
+`promotion` are the fast PDF gates (both exclude `metadata.role=eval`), and `tables`, `structure`
+and `lists` select PDFs by `metadata.cohorts` tag. `holdout` selects `metadata.role=eval` fixtures
+of every format and resolves to fixture paths such as `docx/report.json`, since stems repeat across
+formats. The thematic groups stay PDF-only because only the generated PDF fixtures carry
+`metadata.cohorts` tags.
+
+#### Holdout fixtures
+
+A hand-written fixture (one without `metadata.size_tier`) is `metadata.role: "eval"` exactly when
+it is eligible and its holdout key hashes into the held-out fifth:
+
+- Eligible: a `ground_truth.text_file` whose `ground_truth.source` is set and is not `pandoc`
+  (pandoc output is not independent of the formats it converts), not `metadata.opt_in`, and its
+  stem is not named by a group's exact `docs` list (`hotspot`, `pdf-regressions`, the frozen
+  `promotion` set), which are tuned against.
+- Holdout key: `family:<metadata.family>` when the fixture has a family, so every rendering of one
+  content shares a role; otherwise the fixture path relative to `fixtures/` without `.json`, with
+  `/` separators (e.g. `docx/report`).
+- Held out: the first 8 bytes of SHA-256(`holdout-v1:` + key), read big-endian, are below
+  `u64::MAX / 5`.
+
+Every other hand-written fixture carries no role. `groups::tests::hand_written_fixtures_follow_the_hashed_holdout_rule`
+fails on any fixture that breaks the rule, so a new fixture with independent ground truth must take
+the role the rule gives it.
+
+The generated PDF fixtures (`metadata.size_tier` set, `ground_truth.source` one of `readoc`,
+`parsebench`, `fintabnet`, `federal_register`) follow a separate rule that `scripts/build_corpus.py`
+owns, and every one carries a role:
+
+- Gate documents: an id named by a group's exact `docs` list is `tune`. The generator reads those
+  lists from `src/groups.rs`, so both rules exclude the same documents.
+- Otherwise `eval` when SHA-256(`pdf-role-v1:` + id), read as a fraction of 2^256, is at least 0.70,
+  else `tune`: about 30% held out. Tiers are chosen by the unsalted hash of the id, so the salt keeps
+  the role independent of the tier.
+- `python3 tools/benchmark-harness/scripts/build_corpus.py --stage roles` rewrites the roles of the
+  committed generated fixtures and of every accepted document in `test_documents/ground_truth/corpus_manifest.json`
+  (and its hash) in place with the function `--stage curate` uses; it needs no staging ledger
+  (`--dry-run` prints the changes) and fails before writing when the manifest is missing or lacks a
+  generated fixture's document.
+
+`groups::tests::no_gate_document_is_held_out` fails when any fixture, generated or hand-written,
+named by a `docs` list is `role=eval`. Role does not change cohort membership: a held-out fixture named
+by a cohort manifest still runs in that cohort; `smoke` and `promotion` exclude it.
 
 ### `validate-gt` -- Ground truth validation
 

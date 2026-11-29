@@ -1,17 +1,18 @@
 {
-	"document": "../../../../test_documents/hwpx/simple.hwpx",
-	"file_type": "hwpx",
-	"file_size": 1769,
-	"expected_frameworks": ["xberg"],
-	"metadata": {
-		"description": "Minimal HWPX document with two paragraphs",
-		"source": "test_documents@c55c3b4",
-		"category": "document",
-		"size_category": "tiny"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/hwpx/simple.txt",
-		"markdown_file": "../../../../test_documents/ground_truth/hwpx/simple.md",
-		"source": "xml_parse"
-	}
+  "document": "../../../../test_documents/hwpx/simple.hwpx",
+  "file_type": "hwpx",
+  "file_size": 1769,
+  "expected_frameworks": ["xberg"],
+  "metadata": {
+    "role": "eval",
+    "description": "Minimal HWPX document with two paragraphs",
+    "source": "test_documents@c55c3b4",
+    "category": "document",
+    "size_category": "tiny"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/hwpx/simple.txt",
+    "markdown_file": "../../../../test_documents/ground_truth/hwpx/simple.md",
+    "source": "xml_parse"
+  }
 }

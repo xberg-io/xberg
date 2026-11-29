@@ -251,7 +251,7 @@ impl CachedFormSpans {
 
     pub(crate) fn replay_pen_continuations(
         &self,
-        destination: &mut HashSet<crate::extractors::text::SpanKey>,
+        destination: &mut ahash::AHashSet<crate::extractors::text::SpanKey>,
         sequence_start: usize,
     ) {
         destination.extend(
@@ -995,9 +995,10 @@ pub struct PdfDocument {
     pub(crate) form_xobject_images_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<crate::extractors::PdfImage>>>,
     /// Regions marked for erasure per page. Mutex for `&self` write-path methods.
     pub(crate) erase_regions: Mutex<HashMap<usize, Vec<crate::geometry::Rect>>>,
-    /// LRU cache of decompressed page content streams, keyed by page index, with the generation a
-    /// read decodes under: `authenticate` clears it after a read may have skipped an encrypted
-    /// `/Contents` element, and that read then stores nothing.
+    /// LRU cache of decompressed page content streams, keyed by page index, bounded by entry count
+    /// and by `PAGE_CONTENT_CACHE_MAX_BYTES`, with the generation a read decodes under:
+    /// `authenticate` clears it after a read may have skipped an encrypted `/Contents` element,
+    /// and that read then stores nothing.
     page_content_cache: Mutex<extract_api::PageContentCache>,
     /// LRU cache of postprocessed [`TextSpan`]s per page. `to_markdown`/`to_html`
     /// reach `extract_spans` twice per page — once directly, once via
@@ -1705,24 +1706,7 @@ pub(crate) fn looks_like_prose_table(table: &crate::structure::Table) -> bool {
     let tail_ratio = sentence_tails as f32 / total as f32;
     let lower_ratio = lower_starts as f32 / total as f32;
     let leader_ratio = leader_dots as f32 / total as f32;
-    let prose = tail_ratio > 0.12 || lower_ratio > 0.25 || leader_ratio > 0.10;
-    if prose {
-        tracing::debug!(
-            check = "looks_like_prose_table",
-            tail_ratio,
-            tail_limit = 0.12,
-            lower_ratio,
-            lower_limit = 0.25,
-            leader_ratio,
-            leader_limit = 0.10,
-            cells = total,
-            rows = table.rows.len(),
-            cols = table.col_count,
-            bbox = ?table.bbox,
-            "table candidate rejected"
-        );
-    }
-    prose
+    tail_ratio > 0.12 || lower_ratio > 0.25 || leader_ratio > 0.10
 }
 
 /// Check whether the object at the xref offset for `obj_ref` looks like a valid header.

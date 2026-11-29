@@ -1,17 +1,18 @@
 {
-	"document": "../../../../test_documents/iwork/test.key",
-	"file_type": "key",
-	"file_size": 369,
-	"expected_frameworks": ["xberg"],
-	"metadata": {
-		"description": "Minimal Apple Keynote presentation with one slide title",
-		"source": "test_documents@c55c3b4",
-		"category": "presentation",
-		"size_category": "tiny"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/iwork/keynote_simple.txt",
-		"markdown_file": "../../../../test_documents/ground_truth/iwork/keynote_simple.md",
-		"source": "raw_source"
-	}
+  "document": "../../../../test_documents/iwork/test.key",
+  "file_type": "key",
+  "file_size": 369,
+  "expected_frameworks": ["xberg"],
+  "metadata": {
+    "role": "eval",
+    "description": "Minimal Apple Keynote presentation with one slide title",
+    "source": "test_documents@c55c3b4",
+    "category": "presentation",
+    "size_category": "tiny"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/iwork/keynote_simple.txt",
+    "markdown_file": "../../../../test_documents/ground_truth/iwork/keynote_simple.md",
+    "source": "raw_source"
+  }
 }

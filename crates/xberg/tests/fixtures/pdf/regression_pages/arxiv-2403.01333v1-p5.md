@@ -36,8 +36,6 @@ $$
 B_{d}:=\frac{1}{0}.
 $$
 
-$V_{t}$ $V_{t}$
-
 $$
 C_{z}:=W_{z}\frac{1}{0}\frac{0}{1}{}^{-1}\frac{0}{0},D_{d}:=\frac{0}{0},
 $$
@@ -56,7 +54,7 @@ one. Results from theorems 1 and 2, will quantify the maximum actuator degradati
 
 **-1 10**
 
-edge flap ($\delta_{lef}).$
+edge flap $(\delta_{lef}).$
 
 - B. **Simulation Results**
 

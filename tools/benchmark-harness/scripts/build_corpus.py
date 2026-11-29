@@ -8,6 +8,7 @@ manifest, and README under `test_documents/`. Re-running with the same pins is d
     python build_corpus.py --stage all                 # acquire → normalize → gate → assemble → manifest
     python build_corpus.py --stage normalize           # run one stage
     python build_corpus.py --stage all --dry-run       # plan only, no writes to test_documents
+    python build_corpus.py --stage roles               # recompute fixture + manifest roles in place (no ledger)
 
 Design principles:
 - **Pinned + recorded provenance.** Each source has a repo id + revision; the resolved commit sha,
@@ -33,6 +34,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -451,6 +453,46 @@ def _hash01(s: str) -> float:
     return int(hashlib.sha256(s.encode()).hexdigest(), 16) / (16**64)
 
 
+# Tiers take the lowest unsalted `_hash01(id)`, so a role read from that same hash would make every active doc
+# tune. The salt makes the role independent of tier selection. ~keep
+ROLE_SALT = "pdf-role-v1:"
+GROUPS_RS = REPO_ROOT / "tools/benchmark-harness/src/groups.rs"
+_RUST_STR_ITEM = re.compile(r'concat!\(([^)]*)\)|"([^"]*)"')
+_RUST_STR_LITERAL = re.compile(r'"([^"]*)"')
+
+
+def _rust_str_items(body: str) -> list[str]:
+    """String items of a Rust `&[&str]` body: plain literals and `concat!("a", "b")` joined."""
+    return [
+        "".join(_RUST_STR_LITERAL.findall(m.group(1))) if m.group(1) is not None else m.group(2)
+        for m in _RUST_STR_ITEM.finditer(body)
+    ]
+
+
+def gate_docs(groups_rs: Path | None = None) -> frozenset[str]:
+    """Every document named by a benchmark group's exact `docs` list in `groups.rs` (inline or via a `const`).
+    Fast gates tune on these, so they must never be held out. Fails when the parse finds none.
+    """
+    groups_rs = groups_rs or GROUPS_RS
+    src = groups_rs.read_text("utf-8")
+    consts = {m.group(1): m.group(2) for m in re.finditer(r"const (\w+): &\[&str\] = &\[(.*?)\];", src, re.DOTALL)}
+    docs: set[str] = set()
+    for m in re.finditer(r"\bdocs: (?:&\[(.*?)\]|(\w+)),", src, re.DOTALL):
+        if m.group(2) is not None and m.group(2) not in consts:
+            raise RuntimeError(f"{groups_rs}: group docs reference {m.group(2)} is not a const string list")
+        docs.update(_rust_str_items(m.group(1) if m.group(1) is not None else consts[m.group(2)]))
+    if not docs:
+        raise RuntimeError(f"{groups_rs}: no group docs parsed; the gate exclusion would hold out gate documents")
+    return frozenset(docs)
+
+
+def role_for(doc_id: str, gates: frozenset[str]) -> str:
+    """Tune/eval role of a generated PDF: a salted hash of its id, and always tune for a gate document."""
+    if doc_id in gates:
+        return "tune"
+    return "tune" if _hash01(ROLE_SALT + doc_id) < TUNE_FRACTION else "eval"
+
+
 def _normalized_gt(rec: dict) -> Path:
     ds = rec["source_dataset"]
     if ds == "parsebench":
@@ -489,12 +531,13 @@ def diagnostic_strata(md: str, pages: int | None, pb_html: str | None) -> list[s
 
 def stage_curate(records: dict, dry: bool) -> None:
     """Tag diagnostic strata, then assign deterministic size tiers (smoke ⊂ core ⊂ extended) and a
-    70/30 tune/eval role to every accepted doc. Reproducible: all assignment is by hash(id).
+    70/30 tune/eval role to every accepted doc. Reproducible: tiers by hash(id), roles by `role_for`.
     """
     from collections import defaultdict
 
     pb_html = {pid: html for pid, _pdf, html in _parsebench_records()}
     accept = [r for r in records.values() if r["gate_verdict"] == "ACCEPT"]
+    gates = gate_docs()
 
     for r in accept:
         gt = _normalized_gt(r)
@@ -503,7 +546,7 @@ def stage_curate(records: dict, dry: bool) -> None:
         strata = diagnostic_strata(md, pages, pb_html.get(r["id"]))
         r["cohorts"] = list(dict.fromkeys([*r.get("cohorts", []), *strata]))
         r["size_tier"] = "extended"
-        r["role"] = "tune" if _hash01(r["id"]) < TUNE_FRACTION else "eval"
+        r["role"] = role_for(r["id"], gates)
         r["redistribute"] = doc_redistribute(r)
 
     by_stratum: dict[str, list] = defaultdict(list)
@@ -709,16 +752,21 @@ def _fixture(r: dict, nbytes: int, prefix: str) -> dict:
     }
 
 
+def _is_managed(fixture: dict) -> bool:
+    """Whether this builder generated the fixture (and so owns its files and role)."""
+    return fixture.get("ground_truth", {}).get("source") in ("readoc", "parsebench", *STAGED_SOURCES)
+
+
 def _prune_managed() -> None:
     """Assemble owns the corpus files: clear prior readoc/parsebench outputs — committed AND cached —
     so tier/redistribute changes never leave stale files. Non-managed (e.g. manual) is kept.
     """
     for fx in FIXTURE_DIR.glob("*.json"):
         try:
-            src = json.loads(fx.read_text()).get("ground_truth", {}).get("source")
+            fixture = json.loads(fx.read_text())
         except (json.JSONDecodeError, OSError):
             continue
-        if src in ("readoc", "parsebench", *STAGED_SOURCES):
+        if _is_managed(fixture):
             stem = fx.stem
             fx.unlink(missing_ok=True)
             (PDF_DIR / f"{stem}.pdf").unlink(missing_ok=True)
@@ -763,6 +811,58 @@ def stage_assemble(records: dict, dry: bool) -> None:
     print(f"[assemble] vendor→committed {written['vendor']}, reference→gitignored-cache {written['reference']}")
 
 
+def reassign_roles(
+    dry: bool, fixture_dir: Path | None = None, groups_rs: Path | None = None, manifest_path: Path | None = None
+) -> Counter:
+    """Recompute the role of every generated fixture (`metadata.role`) and every accepted manifest document in
+    place with `role_for`, the rule curate applies, and refresh the manifest hash. Needs no ledger: the role
+    depends only on the id, the salt and gate membership. Fails before writing when the manifest is absent or
+    a generated fixture has no accepted manifest entry, so the two cannot disagree. Returns fixture
+    (size_tier, role) counts.
+    """
+    fixture_dir = fixture_dir or FIXTURE_DIR
+    manifest_path = manifest_path or MANIFEST
+    if not manifest_path.exists():
+        raise RuntimeError(f"{manifest_path} is missing; fixture and manifest roles must be updated together")
+    gates = gate_docs(groups_rs)
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    accepted = {d["id"]: d for d in manifest["documents"] if d.get("gate_verdict") == "ACCEPT"}
+    counts: Counter = Counter()
+    rewrites = []
+    for fx in sorted(fixture_dir.glob("*.json")):
+        fixture = json.loads(fx.read_text("utf-8"))
+        if not _is_managed(fixture):
+            continue
+        if fx.stem not in accepted:
+            raise RuntimeError(f"{fx}: generated fixture has no accepted document in {manifest_path}")
+        metadata = fixture["metadata"]
+        role = role_for(fx.stem, gates)
+        counts[(metadata.get("size_tier"), role)] += 1
+        if metadata.get("role") != role:
+            metadata["role"] = role
+            rewrites.append((fx, fixture))
+    if not counts:
+        raise RuntimeError(f"{fixture_dir}: no generated fixtures found")
+    manifest_changed = 0
+    for doc_id, doc in accepted.items():
+        role = role_for(doc_id, gates)
+        if doc.get("role") != role:
+            doc["role"] = role
+            manifest_changed += 1
+    if not dry:
+        for fx, fixture in rewrites:
+            fx.write_text(json.dumps(fixture, indent=2) + "\n")
+        if manifest_changed:
+            manifest["manifest_sha256"] = _manifest_sha256(manifest["documents"])
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    verb = "would change" if dry else "changed"
+    print(
+        f"[roles] {verb} {len(rewrites)} of {sum(counts.values())} fixtures; (tier, role)={dict(sorted(counts.items()))}"
+    )
+    print(f"[roles] {verb} {manifest_changed} of {len(accepted)} accepted manifest documents")
+    return counts
+
+
 def stage_materialize(records: dict, dry: bool) -> None:
     """On-demand fetch: populate the gitignored .corpus-cache with source PDF + GT for every committed
     REFERENCE fixture. This is what the harness runs before a benchmark so reference docs exist locally
@@ -790,16 +890,20 @@ def stage_materialize(records: dict, dry: bool) -> None:
     print(f"[materialize] {len(ref_fixtures)} reference fixtures — cached {have}, built {built}, missing {missing}")
 
 
+def _manifest_sha256(docs: list[dict]) -> str:
+    """The manifest's frozen top-level hash over its id-sorted documents."""
+    return sha256_bytes(json.dumps(docs, sort_keys=True).encode())
+
+
 def stage_manifest(records: dict, dry: bool) -> None:
     """Write the immutable corpus manifest (every gated doc, with a frozen top-level hash) and the
     generated README.
     """
     docs = sorted(records.values(), key=lambda r: r["id"])
-    payload = json.dumps(docs, sort_keys=True).encode()
     manifest = {
         "schema": 1,
         "sources": {k: {kk: v[kk] for kk in ("repo", "revision", "license", "url")} for k, v in SOURCES.items()},
-        "manifest_sha256": sha256_bytes(payload),
+        "manifest_sha256": _manifest_sha256(docs),
         "counts": _verdict_counts(records),
         "documents": docs,
     }
@@ -1011,15 +1115,19 @@ STAGES = {
     "materialize": stage_materialize,
 }
 ORDER = ["acquire", "normalize", "gate", "curate", "assemble", "manifest"]
-# `materialize` is on-demand (harness pre-run step), not part of `all`. ~keep
+# `materialize` is on-demand (harness pre-run step), not part of `all`. `roles` rewrites the committed
+# fixtures' and manifest's roles without the ledger. ~keep
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Reproducible xberg GT corpus builder")
-    ap.add_argument("--stage", choices=[*ORDER, "all", "materialize"], default="all")
+    ap.add_argument("--stage", choices=[*ORDER, "all", "materialize", "roles"], default="all")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    if args.stage == "roles":
+        reassign_roles(args.dry_run)
+        return 0
     records = load_ledger()
     stages = ORDER if args.stage == "all" else [args.stage]
     for s in stages:

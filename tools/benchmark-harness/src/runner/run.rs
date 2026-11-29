@@ -3,6 +3,7 @@
 
 use crate::adapter::FrameworkAdapter;
 use crate::config::{BenchmarkConfig, BenchmarkMode};
+use crate::quality::sidecars::ScoringSidecars;
 use crate::types::{BatchTimingScope, BenchmarkResult, ErrorKind, OutputFormat};
 use crate::{Error, Result};
 use std::collections::HashMap;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use super::execution::{BatchIterationTask, SingleIterationTask};
 use super::helpers::{
     ensure_batch_result_cardinality, fixed_batch_ranges, language_partitions, load_quality_ground_truth,
-    validate_batch_ocr_cohort, validate_ocr_cohort, validate_timing_regime_contract,
+    load_scoring_sidecars, validate_batch_ocr_cohort, validate_ocr_cohort, validate_timing_regime_contract,
 };
 use super::{BatchBenchmarkEntry, BenchmarkRunner, SingleBenchmarkTask};
 
@@ -29,21 +30,26 @@ fn validate_batch_capable_frameworks(use_batch: bool, frameworks: &[Arc<dyn Fram
     Ok(())
 }
 
-fn score_result_quality(
-    result: &mut BenchmarkResult,
-    ground_truth_map: &HashMap<PathBuf, String>,
-    markdown_gt_map: &HashMap<PathBuf, String>,
-    output_format: OutputFormat,
-) {
+/// Ground truth the runner scores results against, keyed by resolved document path.
+struct QualityGroundTruth {
+    text: HashMap<PathBuf, String>,
+    markdown: HashMap<PathBuf, String>,
+    sidecars: HashMap<PathBuf, ScoringSidecars>,
+}
+
+fn score_result_quality(result: &mut BenchmarkResult, ground_truth: &QualityGroundTruth, output_format: OutputFormat) {
     let Some(extracted) = result.extracted_text.as_ref() else {
         return;
     };
-    let Some(gt_text) = ground_truth_map.get(&result.file_path) else {
+    let Some(gt_text) = ground_truth.text.get(&result.file_path) else {
         return;
     };
 
-    let md_gt = markdown_gt_map.get(&result.file_path).map(|s| s.as_str());
-    let quality = crate::quality::compute_quality_with_structure(extracted, gt_text, md_gt, output_format);
+    let md_gt = ground_truth.markdown.get(&result.file_path).map(|s| s.as_str());
+    let mut quality = crate::quality::compute_quality_with_structure(extracted, gt_text, md_gt, output_format);
+    if let Some(sidecars) = ground_truth.sidecars.get(&result.file_path) {
+        crate::quality::apply_sidecar_scores(&mut quality, extracted, gt_text, sidecars, output_format);
+    }
 
     // A result that reported success with no error yet produced zero token
     // overlap against a non-empty ground truth is not a legitimately "perfect
@@ -76,12 +82,11 @@ fn score_result_quality(
 
 fn apply_quality_scoring(
     results: &mut [BenchmarkResult],
-    ground_truth_map: &HashMap<PathBuf, String>,
-    markdown_gt_map: &HashMap<PathBuf, String>,
+    ground_truth: &QualityGroundTruth,
     output_format: OutputFormat,
 ) {
     for result in results {
-        score_result_quality(result, ground_truth_map, markdown_gt_map, output_format);
+        score_result_quality(result, ground_truth, output_format);
     }
 }
 
@@ -470,7 +475,12 @@ impl BenchmarkRunner {
         self.ensure_all_fixture_documents_exist()?;
 
         let quality_ground_truth = if self.config.measure_quality {
-            Some(load_quality_ground_truth(&self.fixtures)?)
+            let (text, markdown) = load_quality_ground_truth(&self.fixtures)?;
+            Some(QualityGroundTruth {
+                text,
+                markdown,
+                sidecars: load_scoring_sidecars(&self.fixtures)?,
+            })
         } else {
             None
         };
@@ -487,8 +497,8 @@ impl BenchmarkRunner {
 
         apply_fixture_families(&mut results, &self.fixture_families());
 
-        if let Some((ground_truth_map, markdown_gt_map)) = quality_ground_truth {
-            apply_quality_scoring(&mut results, &ground_truth_map, &markdown_gt_map, self.output_format);
+        if let Some(ground_truth) = quality_ground_truth {
+            apply_quality_scoring(&mut results, &ground_truth, self.output_format);
         }
 
         Self::teardown_frameworks(&frameworks).await?;

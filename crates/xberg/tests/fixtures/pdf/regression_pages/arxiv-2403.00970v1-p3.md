@@ -2,7 +2,7 @@ a continuously differentiable function *N* (*ζ* ) : [0 *,* ∞) → This approa
 
 \+ −
 
-truncated forms, $N (ζ ) = max{0 ,N (ζ$ )} and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
+truncated forms, $N (ζ ) = max\\{0 ,N (ζ$ )} and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
 
 \+ −
 

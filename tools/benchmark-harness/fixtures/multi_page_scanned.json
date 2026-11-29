@@ -16,6 +16,7 @@
     "unstructured"
   ],
   "metadata": {
+    "role": "eval",
     "description": "5-page image-only scan of a prose document with headings and lists",
     "category": "pdf-scanned",
     "size_class": "medium",

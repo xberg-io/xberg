@@ -1,0 +1,58 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.pdf",
+  "file_type": "pdf",
+  "file_size": 42519,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: academic_literature (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "english",
+    "layout": "double_column",
+    "data_source": "academic_literature",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "docstructbench_llm-raw-scihub-o.O-j.physletb.2004.02.015.pdf_4",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 3323,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.layout.json",
+      "sha256": "21dd8f700ebb963e257e3f15deef8bf50c404debdf9710d49021255c6153f987"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.ignorable.json",
+      "sha256": "2ed94de62e45afe36006ae00390f7f25be5084387c84589e0515330c128de01f"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.structural.json",
+      "sha256": "f8e480c2390b993bc53641b7de28013130cf51cda1e85f546029f5d7f68e8714"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-scihub-o_O-j_physletb_2004_02_015_pdf_4_deb60bbd.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

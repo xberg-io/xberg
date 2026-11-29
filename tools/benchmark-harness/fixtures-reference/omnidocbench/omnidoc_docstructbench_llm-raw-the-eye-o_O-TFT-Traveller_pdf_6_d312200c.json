@@ -1,0 +1,62 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.pdf",
+  "file_type": "pdf",
+  "file_size": 120345,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: magazine (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "english",
+    "layout": "other_layout",
+    "data_source": "magazine",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "docstructbench_llm-raw-the-eye-o.O-TFT-Traveller.pdf_6",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 507,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.layout.json",
+      "sha256": "6a747cdf28b9664ca6afee67a43d25b03762780867741466515aac5bb01c78b6"
+    },
+    "table_html_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.html",
+      "sha256": "fdf689b1d58269b0ce64c462e5787165aec8d958b1e95e356c6a45693b58b2d9"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.ignorable.json",
+      "sha256": "7c7ef5857263d8326b64b877c9704bfc636926d179dbfb3941301eed59919ff1"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.structural.json",
+      "sha256": "647d1f9c4fb4789be95d6a006f1a34b6e884d437bb501bc456d6c309cd4a3521"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_llm-raw-the-eye-o_O-TFT-Traveller_pdf_6_d312200c.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

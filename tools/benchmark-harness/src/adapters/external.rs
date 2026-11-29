@@ -87,18 +87,21 @@ fn get_supported_formats(framework_name: &str) -> Vec<String> {
         .collect(),
 
         "tika" => vec![
-            "pdf", "docx", "doc", "pptx", "ppt", "ppsx", "pptm", "xlsx", "xls", "xlsm", "xlsb", "odt", "ods", "rtf",
-            "epub", "html", "htm", "xml", "svg", "md", "txt", "csv", "tsv", "json", "yaml", "yml", "toml", "eml",
-            "msg", "tex", "latex", "bib", "rst", "org", "ipynb", "png", "jpg", "jpeg", "gif", "bmp", "tiff", "tif",
-            "webp", "jp2", "zip", "tar", "gz", "7z", "wpd", "wp",
+            "pdf", "docx", "doc", "pptx", "ppt", "ppsx", "pptm", "xlsx", "xls", "xlsm", "xlsb", "odt", "ods", "odp",
+            "rtf", "epub", "html", "htm", "xml", "svg", "md", "txt", "csv", "tsv", "json", "yaml", "yml", "toml",
+            "eml", "msg", "tex", "latex", "bib", "rst", "org", "ipynb", "png", "jpg", "jpeg", "gif", "bmp", "tiff",
+            "tif", "webp", "jp2", "zip", "tar", "gz", "7z", "wpd", "wp",
         ]
         .into_iter()
         .map(|s| s.to_string())
         .collect(),
 
+        // No image formats: MarkItDown's image converter emits only EXIF metadata and an optional
+        // LLM caption, never recognized text, so an image row would be an empty-content failure
+        // scored 0 instead of an unsupported pair.
         "markitdown" => vec![
             "pdf", "docx", "pptx", "xlsx", "xls", "html", "htm", "xml", "md", "markdown", "txt", "csv", "json", "epub",
-            "ipynb", "msg", "png", "jpg", "jpeg", "bmp", "tiff", "tif", "zip",
+            "ipynb", "msg", "zip",
         ]
         .into_iter()
         .map(|s| s.to_string())
@@ -785,6 +788,29 @@ exit 2
             assert!(
                 !formats.iter().any(|item| item == unsupported),
                 "lit 2.21 rejects .{unsupported} as an unsupported file format"
+            );
+        }
+    }
+
+    #[test]
+    fn markitdown_declares_no_image_formats_because_it_cannot_ocr() {
+        let formats = declared_supported_formats("markitdown");
+        for image in ["png", "jpg", "jpeg", "bmp", "tiff", "tif", "gif", "webp"] {
+            assert!(
+                !formats.iter().any(|format| format == image),
+                "markitdown must report .{image} as unsupported, not run it into an empty-content failure"
+            );
+        }
+        assert!(formats.iter().any(|format| format == "epub"));
+    }
+
+    #[test]
+    fn tika_declares_every_opendocument_text_sheet_and_presentation() {
+        let formats = declared_supported_formats("tika");
+        for open_document in ["odt", "ods", "odp"] {
+            assert!(
+                formats.iter().any(|format| format == open_document),
+                "tika must route .{open_document}"
             );
         }
     }

@@ -1,0 +1,58 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.pdf",
+  "file_type": "pdf",
+  "file_size": 527061,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: magazine (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "medium",
+    "language": "english",
+    "layout": "double_column",
+    "data_source": "magazine",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "yanbaor2_ey-icl-harnessing-the-power-of-data.pdf_13",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 911,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.layout.json",
+      "sha256": "42971d2e6c9d31c4e817b7222a678c99d9bccdb5f3996aea6020cdbc0ab23ff2"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.ignorable.json",
+      "sha256": "24aea66ed35f1688d61369995613adf3627c788ef4a7a3047a2ea2382dcec0ab"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.structural.json",
+      "sha256": "5f93ace32e6345f1dc2470d023bef273c24d5d7e541a44c34cf0c356b3ffd547"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaor2_ey-icl-harnessing-the-power-of-data_pdf_13_36361eda.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

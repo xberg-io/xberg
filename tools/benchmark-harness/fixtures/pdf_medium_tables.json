@@ -1,28 +1,29 @@
 {
-	"document": "../../../test_documents/pdf/medium.pdf",
-	"file_type": "pdf",
-	"file_size": 245260,
-	"expected_frameworks": [
-		"xberg",
-		"docling",
-		"markitdown",
-		"mineru",
-		"pdfminer",
-		"pdfplumber",
-		"pdftotext",
-		"pymupdf4llm",
-		"pypdf",
-		"tika",
-		"unstructured"
-	],
-	"metadata": {
-		"description": "Medium PDF with complex tables - 240KB technical document",
-		"category": "pdf-tables",
-		"size_class": "medium"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/pdf/pdf_medium_tables.txt",
-		"source": "pdf_text_layer",
-		"markdown_file": "../../../test_documents/ground_truth/pdf/pdf_medium_tables.md"
-	}
+  "document": "../../../test_documents/pdf/medium.pdf",
+  "file_type": "pdf",
+  "file_size": 245260,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "role": "eval",
+    "description": "Medium PDF with complex tables - 240KB technical document",
+    "category": "pdf-tables",
+    "size_class": "medium"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/pdf/pdf_medium_tables.txt",
+    "source": "pdf_text_layer",
+    "markdown_file": "../../../test_documents/ground_truth/pdf/pdf_medium_tables.md"
+  }
 }

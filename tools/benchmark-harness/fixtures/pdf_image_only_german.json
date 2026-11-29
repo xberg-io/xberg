@@ -2,14 +2,9 @@
   "document": "../../../test_documents/pdf/image_only_german_pdf.pdf",
   "file_type": "pdf",
   "file_size": 189884,
-  "expected_frameworks": [
-    "xberg",
-    "xberg-python",
-    "xberg-node",
-    "xberg-wasm",
-    "xberg-ruby"
-  ],
+  "expected_frameworks": ["xberg", "xberg-python", "xberg-node", "xberg-wasm", "xberg-ruby"],
   "metadata": {
+    "role": "eval",
     "requires_ocr": true,
     "ocr_language": "deu"
   },

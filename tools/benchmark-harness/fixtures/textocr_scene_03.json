@@ -2,17 +2,14 @@
   "document": "../../../test_documents/images/textocr_scene_03.jpg",
   "file_type": "jpg",
   "file_size": 255423,
-  "expected_frameworks": [
-    "xberg"
-  ],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "TextOCR scene-text image",
     "category": "image-ocr-realgt",
     "dataset": "textocr",
     "requires_ocr": true,
-    "languages": [
-      "en"
-    ],
+    "languages": ["en"],
     "ocr_language": "eng"
   },
   "ground_truth": {

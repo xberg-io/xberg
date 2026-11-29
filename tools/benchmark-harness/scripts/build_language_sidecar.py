@@ -6,111 +6,107 @@ future per-language calibration) need to know which ground-truth documents are g
 non-English, rather than inferring it from filenames. This script is the generator; the schema
 below is the single source of truth `build_corpus.py` reads it back through.
 
-For every `<id>.txt` under a ground-truth directory, this shells out to a release build of the
-`xberg` CLI (`cargo build -p xberg-cli --release --features pdf-ocr,analysis` -- `analysis`
-carries `language-detection`, the feature `--detect-language` needs) with `--detect-language
-true --config-json '{"language_detection":{"min_confidence":0.9}}'`, and reads the first entry of
-`result.detected_languages`.
+Every `<id>.txt` under a ground-truth directory is labelled by Lingua
+(`lingua-language-detector`, Apache-2.0), a detector independent of xberg. The labels grade
+xberg's per-language scores, so they must not come from xberg's own language detection: that
+would let the system under test decide which bucket its output is scored in. Lingua covers all
+75 of its languages with the full set of models loaded, including every script in the corpus
+(Latin, CJK, kana, Hangul, Arabic, Hebrew, Cyrillic).
 
-NOT `result.detected_language_confidences[0].reliable`, despite that field existing on
-`ExtractedDocument` with exactly the right shape (`language`/`confidence`/`reliable`): measured
-against the CLI's actual JSON output, that field comes back `null` even when `detected_languages`
-is populated. `execute_language_detection` (`core/pipeline/features.rs`), the code path
-`--detect-language` drives directly, only ever writes `result.detected_languages`; the
-`LanguageDetector` `PostProcessor` plugin (`language_detection/processor.rs`) is the only site
-that populates `detected_language_confidences`, and it is not what the plain CLI flag invokes.
-Filed as a follow-up defect, not fixed here. Given that gap, this script instead raises
-`language_detection.min_confidence` to 0.9 via `--config-json` -- the same bar
-`LanguageConfidence::reliable` documents -- so a non-empty `detected_languages` already means
-"reliable" without needing the missing confidence field at all; the sidecar records that first
-ISO 639-3 code, or `"und"` (ISO 639-2 "undetermined") when the list is empty, rather than guessing.
+A document gets the ISO 639-3 code of Lingua's most likely language when that language's
+confidence reaches `MIN_CONFIDENCE`, and `"und"` (ISO 639-2 "undetermined") otherwise, rather
+than a guess. The detector's package name and version, and the confidence bar, are recorded in
+the sidecar's `provenance` so two sidecars are comparable only when they agree.
 
 Output schema (`ground_truth/languages.json`):
 
-    {"schema": 1, "languages": {"<id>": "eng" | "und" | ...}}
+    {
+      "schema": 1,
+      "provenance": {"detector": "lingua-language-detector", "detector_version": "2.2.0",
+                     "min_confidence": 0.9},
+      "languages": {"<id>": "eng" | "und" | ...}
+    }
 
-Usage:
-    build_language_sidecar.py --binary target/release/xberg <gt_dir> [<gt_dir> ...]
+Usage (Lingua ships wheels for CPython 3.12-3.14 only):
+    uv run --frozen --only-group bench-language-labels --python 3.13 \
+        tools/benchmark-harness/scripts/build_language_sidecar.py <gt_dir> [<gt_dir> ...]
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 SIDECAR_SCHEMA_VERSION = 1
 UNDETERMINED_LANGUAGE = "und"
-EXTRACT_TIMEOUT_SECONDS = 60
-# Matches `LanguageConfidence::reliable`'s own bar (whatlang confidence >= 0.9), applied via
-# `--config-json` since the CLI's `--detect-language` flag alone uses the 0.8 pipeline default
-# (see this module's docstring for why `detected_languages` is read instead of a per-language
-# confidence field). ~keep
-RELIABLE_MIN_CONFIDENCE_CONFIG_JSON = '{"language_detection":{"min_confidence":0.9}}'
+DETECTOR_PACKAGE = "lingua-language-detector"
+MIN_CONFIDENCE = 0.9
 
 
-def detect_language(binary: Path, txt_path: Path, cache_dir: Path) -> str:
-    """Run one `xberg extract --detect-language true` call at the 0.9 reliability bar.
-
-    Returns `UNDETERMINED_LANGUAGE` on any failure, empty result, or no language clearing 0.9
-    confidence.
-    """
-    env = dict(os.environ)
-    env["XBERG_CACHE_DIR"] = str(cache_dir)
-    cmd = [
-        str(binary),
-        "extract",
-        str(txt_path),
-        "--format",
-        "json",
-        "--no-config-discovery",
-        "--no-cache",
-        "true",
-        "--detect-language",
-        "true",
-        "--config-json",
-        RELIABLE_MIN_CONFIDENCE_CONFIG_JSON,
-    ]
+def build_detector() -> Any:
+    """Build a Lingua detector over every language it supports."""
     try:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=EXTRACT_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        print(f"  [error] {txt_path.name}: language detection timed out", file=sys.stderr)
-        return UNDETERMINED_LANGUAGE
-    if proc.returncode != 0:
-        print(f"  [error] {txt_path.name}: exit {proc.returncode}: {proc.stderr.strip()[:200]}", file=sys.stderr)
-        return UNDETERMINED_LANGUAGE
-    try:
-        envelope = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        print(f"  [error] {txt_path.name}: could not parse JSON output: {exc}", file=sys.stderr)
-        return UNDETERMINED_LANGUAGE
-
-    languages = envelope.get("result", {}).get("detected_languages")
-    if not languages:
-        return UNDETERMINED_LANGUAGE
-    language = languages[0]
-    return language if isinstance(language, str) and language else UNDETERMINED_LANGUAGE
+        from lingua import LanguageDetectorBuilder
+    except ImportError as exc:
+        raise SystemExit(
+            f"{DETECTOR_PACKAGE} is not installed; run this script through "
+            "`uv run --frozen --only-group bench-language-labels --python 3.13`"
+        ) from exc
+    return LanguageDetectorBuilder.from_all_languages().build()
 
 
-def build_sidecar(binary: Path, gt_dirs: list[Path], cache_dir: Path) -> dict[str, str]:
+def detector_provenance() -> dict[str, object]:
+    return {
+        "detector": DETECTOR_PACKAGE,
+        "detector_version": importlib.metadata.version(DETECTOR_PACKAGE),
+        "min_confidence": MIN_CONFIDENCE,
+    }
+
+
+def label_from_confidences(confidences: Iterable[tuple[str, float]]) -> str:
+    """Return the lowercase ISO 639-3 code of the most confident language at or above the bar."""
+    best = max(confidences, key=lambda item: item[1], default=None)
+    if best is None or best[1] < MIN_CONFIDENCE:
+        return UNDETERMINED_LANGUAGE
+    return best[0].lower()
+
+
+def detect_language(detector: Any, text: str) -> str:
+    if not text.strip():
+        return UNDETERMINED_LANGUAGE
+    confidences = detector.compute_language_confidence_values(text)
+    return label_from_confidences((item.language.iso_code_639_3.name, item.value) for item in confidences)
+
+
+def build_sidecar(detector: Any, gt_dirs: list[Path]) -> dict[str, str]:
     languages: dict[str, str] = {}
     for gt_dir in gt_dirs:
         for txt_path in sorted(gt_dir.glob("*.txt")):
             doc_id = txt_path.stem
-            languages[doc_id] = detect_language(binary, txt_path, cache_dir)
+            languages[doc_id] = detect_language(detector, txt_path.read_text(encoding="utf-8", errors="replace"))
             print(f"  {doc_id}: {languages[doc_id]}")
     return languages
+
+
+def render_sidecar(languages: dict[str, str], provenance: dict[str, object]) -> str:
+    sidecar = {
+        "schema": SIDECAR_SCHEMA_VERSION,
+        "provenance": provenance,
+        "languages": dict(sorted(languages.items())),
+    }
+    return json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n"
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("gt_dirs", nargs="+", help="ground-truth directories to scan for *.txt files")
-    parser.add_argument("--binary", default="target/release/xberg", help="path to the release xberg CLI binary")
     parser.add_argument(
         "--out",
         default="test_documents/ground_truth/languages.json",
@@ -118,31 +114,17 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    binary = Path(args.binary).resolve()
-    if not binary.is_file():
-        parser.error(
-            f"CLI binary not found at {binary}; build it first with "
-            "`cargo build -p xberg-cli --release --features pdf-ocr,analysis`"
-        )
-
     gt_dirs = [Path(d).resolve() for d in args.gt_dirs]
     missing = [str(d) for d in gt_dirs if not d.is_dir()]
     if missing:
         parser.error(f"ground-truth directory not found: {', '.join(missing)}")
 
-    cache_dir = Path(tempfile.mkdtemp(prefix="xberg-language-sidecar-"))
-    if not str(cache_dir) or not cache_dir.is_dir():
-        parser.error("failed to create an isolated XBERG_CACHE_DIR; refusing to run uncached")
-
-    try:
-        languages = build_sidecar(binary, gt_dirs, cache_dir)
-    finally:
-        shutil.rmtree(cache_dir, ignore_errors=True)
+    detector = build_detector()
+    languages = build_sidecar(detector, gt_dirs)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sidecar = {"schema": SIDECAR_SCHEMA_VERSION, "languages": dict(sorted(languages.items()))}
-    out_path.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(render_sidecar(languages, detector_provenance()), encoding="utf-8")
     print(f"wrote {out_path} ({len(languages)} document(s))")
     return 0
 

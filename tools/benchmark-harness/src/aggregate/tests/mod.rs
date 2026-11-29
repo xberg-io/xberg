@@ -14,3 +14,4 @@ mod percentiles_and_batching;
 mod quality_and_failures;
 mod ranking_pareto;
 mod ranking_segments;
+mod sidecar_scores;

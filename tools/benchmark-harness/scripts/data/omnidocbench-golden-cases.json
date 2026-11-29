@@ -1,0 +1,193 @@
+{
+  "teds": [
+    {
+      "name": "identical",
+      "pred": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>"
+    },
+    {
+      "name": "missing_row",
+      "pred": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>"
+    },
+    {
+      "name": "colspan_difference",
+      "pred": "<table><tr><td>Header</td><td></td></tr><tr><td>a</td><td>b</td></tr></table>",
+      "gt": "<table><tr><td colspan=\"2\">Header</td></tr><tr><td>a</td><td>b</td></tr></table>"
+    },
+    {
+      "name": "rowspan_difference",
+      "pred": "<table><tr><td>k</td><td>v1</td></tr><tr><td></td><td>v2</td></tr></table>",
+      "gt": "<table><tr><td rowspan=\"2\">k</td><td>v1</td></tr><tr><td>v2</td></tr></table>"
+    },
+    {
+      "name": "cell_text_difference",
+      "pred": "<table><tr><td>abce</td><td>x</td></tr></table>",
+      "gt": "<table><tr><td>abcd</td><td>x</td></tr></table>"
+    },
+    {
+      "name": "inline_bold_counts",
+      "pred": "<table><tr><td>x</td><td>y</td></tr></table>",
+      "gt": "<table><tr><td><b>x</b></td><td>y</td></tr></table>"
+    },
+    {
+      "name": "sup_is_cleaned",
+      "pred": "<table><tr><td>x2</td><td>y</td></tr></table>",
+      "gt": "<table><tr><td>x<sup>2</sup></td><td>y</td></tr></table>"
+    },
+    {
+      "name": "line_break_in_cell",
+      "pred": "<table><tr><td>a<br>b</td><td>c</td></tr></table>",
+      "gt": "<table><tr><td>a b</td><td>c</td></tr></table>"
+    },
+    {
+      "name": "header_and_sections",
+      "pred": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+      "gt": "<table><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table>"
+    },
+    {
+      "name": "symbol_normalization",
+      "pred": "<table><tr><td>Pass</td><td>✓</td></tr><tr><td>Range</td><td>−</td></tr></table>",
+      "gt": "<table><tr><td>Pass</td><td>\\checkmark</td></tr><tr><td>Range</td><td>-</td></tr></table>"
+    },
+    {
+      "name": "math_alttext",
+      "pred": "<table><tr><td><math alttext=\"x^2\">x2</math></td><td>y</td></tr></table>",
+      "gt": "<table><tr><td>$x^2$</td><td>y</td></tr></table>"
+    },
+    {
+      "name": "entities_and_whitespace",
+      "pred": "<table>\n  <tr>\n    <td> A &amp; B </td>\n    <td>&lt;5</td>\n  </tr>\n</table>",
+      "gt": "<table><tr><td>A & B</td><td>&lt;5</td></tr></table>"
+    },
+    {
+      "name": "cells_moved_across_rows",
+      "pred": "<table><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>"
+    },
+    {
+      "name": "styled_attributes",
+      "pred": "<table class=\"t\" style=\"x\"><tr><td style=\"color:red\" align=\"left\">1</td><td width=\"10\">2</td></tr></table>",
+      "gt": "<table><tr><td>1</td><td>2</td></tr></table>"
+    },
+    {
+      "name": "larger_table",
+      "pred": "<table><tr><td>Year</td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>5</td></tr></table>",
+      "gt": "<table><tr><td>Year</td><td colspan=\"3\">Financials</td></tr><tr><td></td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>6</td></tr></table>"
+    },
+    {
+      "name": "empty_prediction_table",
+      "pred": "<table></table>",
+      "gt": "<table><tr><td>a</td></tr></table>"
+    }
+  ],
+  "normalized_html_table": [
+    "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+    "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+    "<table><tr><td>Header</td><td></td></tr><tr><td>a</td><td>b</td></tr></table>",
+    "<table><tr><td>k</td><td>v1</td></tr><tr><td></td><td>v2</td></tr></table>",
+    "<table><tr><td>abce</td><td>x</td></tr></table>",
+    "<table><tr><td>x</td><td>y</td></tr></table>",
+    "<table><tr><td>x2</td><td>y</td></tr></table>",
+    "<table><tr><td>a<br>b</td><td>c</td></tr></table>",
+    "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+    "<table><tr><td>Pass</td><td>✓</td></tr><tr><td>Range</td><td>−</td></tr></table>",
+    "<table><tr><td><math alttext=\"x^2\">x2</math></td><td>y</td></tr></table>",
+    "<table>\n  <tr>\n    <td> A &amp; B </td>\n    <td>&lt;5</td>\n  </tr>\n</table>",
+    "<table><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table>",
+    "<table class=\"t\" style=\"x\"><tr><td style=\"color:red\" align=\"left\">1</td><td width=\"10\">2</td></tr></table>",
+    "<table><tr><td>Year</td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>5</td></tr></table>",
+    "<table></table>",
+    "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+    "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+    "<table><tr><td colspan=\"2\">Header</td></tr><tr><td>a</td><td>b</td></tr></table>",
+    "<table><tr><td rowspan=\"2\">k</td><td>v1</td></tr><tr><td>v2</td></tr></table>",
+    "<table><tr><td>abcd</td><td>x</td></tr></table>",
+    "<table><tr><td><b>x</b></td><td>y</td></tr></table>",
+    "<table><tr><td>x<sup>2</sup></td><td>y</td></tr></table>",
+    "<table><tr><td>a b</td><td>c</td></tr></table>",
+    "<table><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table>",
+    "<table><tr><td>Pass</td><td>\\checkmark</td></tr><tr><td>Range</td><td>-</td></tr></table>",
+    "<table><tr><td>$x^2$</td><td>y</td></tr></table>",
+    "<table><tr><td>A & B</td><td>&lt;5</td></tr></table>",
+    "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+    "<table><tr><td>1</td><td>2</td></tr></table>",
+    "<table><tr><td>Year</td><td colspan=\"3\">Financials</td></tr><tr><td></td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>6</td></tr></table>",
+    "<table><tr><td>a</td></tr></table>",
+    "no table here",
+    "<TABLE><TR><TD>a<TD>b</TABLE>"
+  ],
+  "normalized_text": [
+    "Fig.2. Maximal oxygen consumption $ \\mathrm{V O_{2} m a x} $ of the fat free mass(FFM).",
+    "metal contents ( $ \\mu g $ $ g^{-1} $ ）in sediments",
+    "$ ^{1} $ Return-to-date, reserve pool still open.",
+    "$ \\copyright $ 2014 WILEY-VCH Verlag GmbH &Co.KGaA, Weinheim",
+    "0928-4931/$ - see front matter $ \\textcircled{c} $ 2003 Elsevier B.V. All rights reserved.",
+    "故宫红墙（显红色主要是因为含有 $ \\mathrm{Fe}_{2}\\mathrm{O}_{3}) $",
+    "水平进入水中， $ F_{向左}=F_{向右} $",
+    "Fig. 2. The $ m_{K^{+} K^{-}} $ mass distribution",
+    "Table 1 The lattice parameters of the ZB, $ {\\mathrm{I \\bar{4} m}} 2 $ and Imm2 phases",
+    "Fraction $ \\mathrm {I} $ = Exchangeable Fraction",
+    "① first ② second Ⓐ",
+    "$ \\alpha + \\beta = \\gamma $ and $\\sin x$ and $ 50\\% $",
+    "Page 12 of 30",
+    "km/n and a\\tb",
+    "$ \\frac{1}{2} \\sqrt{x} \\hat{y} \\ell $",
+    "$ a & b $ and $ \\begin{array}{c} x \\end{array} $"
+  ],
+  "normalized_formula": [
+    "\\mathrm{E} = mc^{2}",
+    "$$ x \\quad \\text{if} \\; y $$",
+    "\\begin{array}{cc} a & b \\\\ c & d \\end{array}",
+    "\\tag{3} x + 1",
+    "\\[ y = \\frac{1}{2} \\]",
+    "\\left( \\frac{a}{b} \\right)^{2} \\nonumber",
+    "\\mathbfcal{X} \\phantom{abc} \\hspace{1cm} z.",
+    "f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}",
+    "text \\( a_{1} \\) more",
+    "\\textcircled{1} \\mid x \\vert",
+    "{{a}} + {b+c} + {\\alpha}"
+  ],
+  "tables_in_output": [
+    "Intro text\n\n| Name | Time |\n|---|---|\n| run | 12:30 |\n| walk | 5 |\n\nAfter.",
+    "<table><tr><td>x</td><td>y</td></tr></table>\n\nText\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    "| only | row |\n\nprose",
+    "| a | b | \n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n",
+    "Outer <table><tr><td><table><tr><td>in</td></tr></table></td></tr></table> end",
+    "```markdown\n| q | r |\n|---|---|\n| s | t |\n```"
+  ],
+  "page_tables": [
+    {
+      "name": "unmatched_ground_truth_scores_zero",
+      "pred": ["<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"],
+      "gt": [
+        "<table><tr><td>City</td><td>Population</td><td>Area</td></tr><tr><td>Oslo</td><td>700</td><td>454</td></tr></table>",
+        "<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"
+      ]
+    },
+    {
+      "name": "extra_prediction_dropped",
+      "pred": [
+        "<table><tr><td>x</td></tr></table>",
+        "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"
+      ],
+      "gt": ["<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"]
+    },
+    {
+      "name": "no_prediction",
+      "pred": [],
+      "gt": ["<table><tr><td>a</td><td>b</td></tr></table>"]
+    },
+    {
+      "name": "two_by_two_swapped",
+      "pred": [
+        "<table><tr><td>k</td><td>v</td></tr><tr><td>1</td><td>2</td></tr></table>",
+        "<table><tr><td>p</td><td>q</td><td>r</td></tr></table>"
+      ],
+      "gt": [
+        "<table><tr><td>p</td><td>q</td><td>s</td></tr></table>",
+        "<table><tr><td>k</td><td>v</td></tr><tr><td>1</td><td>3</td></tr></table>"
+      ]
+    }
+  ]
+}
