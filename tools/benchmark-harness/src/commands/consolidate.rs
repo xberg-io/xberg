@@ -26,7 +26,32 @@ fn print_framework_summaries(aggregated: &benchmark_harness::NewConsolidatedResu
     }
 }
 
-pub(crate) fn execute(inputs: Vec<PathBuf>, output: PathBuf) -> Result<()> {
+/// Embed an OmniDocBench official report whose frameworks all appear in the consolidated results.
+fn attach_omnidocbench_official(
+    aggregated: &mut benchmark_harness::NewConsolidatedResults,
+    results: &[benchmark_harness::BenchmarkResult],
+    path: &std::path::Path,
+) -> Result<()> {
+    let report = benchmark_harness::omnidocbench_official::load_official_report(path)?;
+    let frameworks: HashSet<&str> = results.iter().map(|result| result.framework.as_str()).collect();
+    let unknown: Vec<&str> = report
+        .frameworks
+        .keys()
+        .map(String::as_str)
+        .filter(|framework| !frameworks.contains(framework))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(benchmark_harness::Error::Benchmark(format!(
+            "{} scores frameworks absent from the consolidated results: {}",
+            path.display(),
+            unknown.join(", ")
+        )));
+    }
+    aggregated.omnidocbench_official = Some(report);
+    Ok(())
+}
+
+pub(crate) fn execute(inputs: Vec<PathBuf>, output: PathBuf, omnidocbench_official: Option<PathBuf>) -> Result<()> {
     if inputs.is_empty() {
         return Err(benchmark_harness::Error::Benchmark(
             "No input directories specified".to_string(),
@@ -55,6 +80,9 @@ pub(crate) fn execute(inputs: Vec<PathBuf>, output: PathBuf) -> Result<()> {
     let mut aggregated = benchmark_harness::aggregate_new_format(&all_results);
     aggregated.run_provenance = all_provenance;
     benchmark_harness::aggregate::apply_pinned_cohort_comparison(&mut aggregated)?;
+    if let Some(path) = &omnidocbench_official {
+        attach_omnidocbench_official(&mut aggregated, &all_results, path)?;
+    }
     println!(
         "  Aggregated {} frameworks across {} file types",
         aggregated.by_framework_mode.len(),

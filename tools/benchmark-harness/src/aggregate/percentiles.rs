@@ -277,27 +277,20 @@ fn build_quality_percentiles(results: &[&BenchmarkResult]) -> Option<QualityPerc
         .collect();
     reading_orders.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let reading_order_p50 = (!reading_orders.is_empty()).then(|| sanitize_f64(percentile_r7(&reading_orders, 0.50)));
+    let f1_texts_excluding_ignorable = sorted_optional_quality(results, |q| q.f1_score_text_excluding_ignorable);
+    let table_teds = sorted_optional_quality(results, |q| q.table_teds);
+    let table_teds_structure = sorted_optional_quality(results, |q| q.table_teds_structure);
+    let formula_edits = sorted_optional_quality(results, |q| q.formula_edit_distance_hungarian);
+    let table_means = per_table_means(results);
 
     f1_texts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     f1_numerics.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     f1_layouts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     quality_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-    let f1_layout_p50 = if !f1_layouts.is_empty() {
-        Some(sanitize_f64(percentile_r7(&f1_layouts, 0.50)))
-    } else {
-        None
-    };
-    let f1_layout_p95 = if !f1_layouts.is_empty() {
-        Some(sanitize_f64(percentile_r7(&f1_layouts, 0.95)))
-    } else {
-        None
-    };
-    let f1_layout_p99 = if !f1_layouts.is_empty() {
-        Some(sanitize_f64(percentile_r7(&f1_layouts, 0.99)))
-    } else {
-        None
-    };
+    let f1_layout_p50 = percentile_of_sorted(&f1_layouts, 0.50);
+    let f1_layout_p95 = percentile_of_sorted(&f1_layouts, 0.95);
+    let f1_layout_p99 = percentile_of_sorted(&f1_layouts, 0.99);
 
     Some(QualityPercentiles {
         f1_text_p50: sanitize_f64(percentile_r7(&f1_texts, 0.50)),
@@ -314,7 +307,62 @@ fn build_quality_percentiles(results: &[&BenchmarkResult]) -> Option<QualityPerc
         quality_score_p99: sanitize_f64(percentile_r7(&quality_scores, 0.99)),
         reading_order_p50,
         reading_order_sample_count: reading_orders.len(),
+        f1_text_excluding_ignorable_p50: percentile_of_sorted(&f1_texts_excluding_ignorable, 0.50),
+        f1_text_excluding_ignorable_sample_count: f1_texts_excluding_ignorable.len(),
+        table_teds_p50: percentile_of_sorted(&table_teds, 0.50),
+        table_teds_structure_p50: percentile_of_sorted(&table_teds_structure, 0.50),
+        table_teds_sample_count: table_teds.len(),
+        table_teds_per_table_mean: table_means.map(|means| means.0),
+        table_teds_structure_per_table_mean: table_means.map(|means| means.1),
+        table_count: table_means.map_or(0, |means| means.2),
+        formula_edit_distance_hungarian_page_mean: (!formula_edits.is_empty())
+            .then(|| sanitize_f64(formula_edits.iter().sum::<f64>() / formula_edits.len() as f64)),
+        formula_edit_distance_hungarian_sample_count: formula_edits.len(),
     })
+}
+
+/// Table-weighted TEDS and TEDS-S means over `results`, with the table count; `None` without tables.
+fn per_table_means(results: &[&BenchmarkResult]) -> Option<(f64, f64, usize)> {
+    let mut teds_sum = 0.0;
+    let mut structure_sum = 0.0;
+    let mut tables = 0usize;
+    for quality in results.iter().filter_map(|r| r.quality.as_ref()) {
+        if let (Some(teds), Some(structure), Some(count)) =
+            (quality.table_teds, quality.table_teds_structure, quality.table_count)
+            && teds.is_finite()
+            && structure.is_finite()
+        {
+            teds_sum += teds * count as f64;
+            structure_sum += structure * count as f64;
+            tables += count;
+        }
+    }
+    (tables > 0).then(|| {
+        (
+            sanitize_f64(teds_sum / tables as f64),
+            sanitize_f64(structure_sum / tables as f64),
+            tables,
+        )
+    })
+}
+
+/// The finite values of an optional quality metric across `results`, sorted ascending.
+fn sorted_optional_quality(
+    results: &[&BenchmarkResult],
+    metric: impl Fn(&crate::types::QualityMetrics) -> Option<f64>,
+) -> Vec<f64> {
+    let mut values: Vec<f64> = results
+        .iter()
+        .filter_map(|r| r.quality.as_ref().and_then(&metric))
+        .filter(|v| v.is_finite())
+        .collect();
+    values.sort_by(f64::total_cmp);
+    values
+}
+
+/// R-7 percentile `p` of ascending `values`; `None` when there are none, never a fabricated 0.
+fn percentile_of_sorted(values: &[f64], p: f64) -> Option<f64> {
+    (!values.is_empty()).then(|| sanitize_f64(percentile_r7(values, p)))
 }
 
 /// Family a result is clustered under: its declared `fixture_family`, else its own document.
