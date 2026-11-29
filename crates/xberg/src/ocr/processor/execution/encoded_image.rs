@@ -253,13 +253,68 @@ impl Preparation<'_> {
                 return Err(error);
             }
             self.check_unknown_dpi_upscale(&decoded, native_dimensions, dpi, policy)?;
+            if self.reduced_decode_has_no_resolution(&decoded, policy) {
+                return self.recover_downscale_or_retry(decoded, policy, dpi);
+            }
             return Ok(retry_candidate(decoded, policy));
         }
         self.check_reduced_dpi(&decoded, dpi, policy)?;
-        if self.resize_needs_retry(&decoded, dpi, policy)? {
-            return Ok(retry_candidate(decoded, policy));
+        match self.resize_needs_retry(&decoded, dpi, policy) {
+            Ok(false) => {}
+            Ok(true) => return Ok(retry_candidate(decoded, policy)),
+            Err(error) if self.is_unknown_dpi_downscale(&decoded, native_dimensions, policy) => {
+                return self.recover_downscale(decoded, policy, dpi, error);
+            }
+            Err(error) => return Err(error),
         }
         self.finish_candidate(decoded, dpi, policy).map(Candidate::Ready)
+    }
+
+    /// A reduced decode of a raster with no source density is refused under a preprocessing policy
+    /// (`check_reduced_dpi`), so only the full-size decode can still be shrunk to fit. ~keep
+    fn reduced_decode_has_no_resolution(
+        &self,
+        decoded: &DecodedOcrImage,
+        policy: Option<&ImagePreprocessingConfig>,
+    ) -> bool {
+        policy.is_some()
+            && decoded.scale_denominator == 1
+            && self
+                .source_dpi(decoded.original_width, decoded.original_height)
+                .is_none()
+    }
+
+    /// The planned resize shrinks a densityless full-size raster, so any smaller frame that fits is
+    /// within what was asked: an inferred DPI never exceeds the target, leaving only the dimension clamp. ~keep
+    fn is_unknown_dpi_downscale(
+        &self,
+        decoded: &DecodedOcrImage,
+        normalized: (u32, u32),
+        policy: Option<&ImagePreprocessingConfig>,
+    ) -> bool {
+        let (width, height) = decoded.image.dimensions();
+        self.reduced_decode_has_no_resolution(decoded, policy) && normalized.0 <= width && normalized.1 <= height
+    }
+
+    fn recover_downscale_or_retry(
+        &self,
+        decoded: DecodedOcrImage,
+        policy: Option<&ImagePreprocessingConfig>,
+        dpi: Option<f64>,
+    ) -> crate::Result<Candidate> {
+        let retry = Assessment {
+            policy: Some(policy.cloned()),
+            maximum_pixels: (u64::from(decoded.image.width()) * u64::from(decoded.image.height())).saturating_sub(1),
+        };
+        Ok(budgeted_downscale::recover(
+            decoded.image,
+            self.bytes,
+            self.limits,
+            policy,
+            self.images,
+            dpi.map_or(SourceDpi::Unknown, SourceDpi::Known),
+        )?
+        .map_or(Candidate::Retry(retry), Candidate::Ready))
     }
 
     /// PNG and TIFF always may. A full-size JPEG may only when the engine chose the policy and the
@@ -895,5 +950,99 @@ mod tests {
             )),
             "{message}"
         );
+    }
+
+    /// A colour JPEG whose dimensions match no standard page, so no source DPI is known for it.
+    fn unknown_dpi_jpeg(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x * 7 % 256) as u8, (y * 11 % 256) as u8, ((x + y) * 5 % 256) as u8])
+        });
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut encoded, image::ImageFormat::Jpeg).unwrap();
+        let bytes = encoded.into_inner();
+        assert_eq!(
+            crate::extraction::image::resolve_known_source_dpi(None, &bytes, width, height),
+            None
+        );
+        bytes
+    }
+
+    /// The config the standalone sparse retry hands the processor, under `max_content_size`.
+    fn sparse_retry_config(max_content_size: usize) -> TesseractConfig {
+        TesseractConfig {
+            preprocessing: Some(ImagePreprocessingConfig {
+                deskew: false,
+                contrast_enhance: true,
+                binarization_method: "none".into(),
+                ..Default::default()
+            }),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn sparse_retry_preparation_fails(bytes: &[u8], config: &TesseractConfig) -> bool {
+        let limits = config.security_limits.clone().unwrap();
+        prepare_with_dpi_policy(bytes, &limits, config, None, false, true).is_err()
+    }
+
+    #[test]
+    fn header_precheck_claims_failure_only_where_unknown_dpi_jpeg_preparation_fails() {
+        use crate::ocr::tesseract_backend::unknown_dpi_jpeg_preparation_fails;
+
+        let (width, height) = (300, 100);
+        let bytes = unknown_dpi_jpeg(width, height);
+        let pixels = u64::from(width * height);
+        let encoded = bytes.len() as u64;
+        let glyph = crate::image::text_height::glyph_workspace_bound(width as usize, height as usize).unwrap();
+        let full_decode_limit = (3 * pixels + encoded) as usize;
+        let estimate_limit = (2 * encoded + 3 * pixels + glyph) as usize;
+        assert!(
+            full_decode_limit < estimate_limit - 1,
+            "{full_decode_limit} vs {estimate_limit}"
+        );
+        for (limit, claimed) in [
+            (full_decode_limit - 1, true),
+            (estimate_limit - 1, true),
+            (estimate_limit, false),
+            (SecurityLimits::default().max_content_size, false),
+        ] {
+            let config = sparse_retry_config(limit);
+            assert_eq!(
+                unknown_dpi_jpeg_preparation_fails(&bytes, &config),
+                claimed,
+                "limit {limit}"
+            );
+            if claimed {
+                assert!(sparse_retry_preparation_fails(&bytes, &config), "limit {limit}");
+            }
+        }
+        let config = sparse_retry_config(SecurityLimits::default().max_content_size);
+        assert!(
+            !sparse_retry_preparation_fails(&bytes, &config),
+            "the fixture prepares under the default limit"
+        );
+
+        let doomed = sparse_retry_config(estimate_limit - 1);
+        let known_dpi = TesseractConfig {
+            source_dpi: Some(150.0),
+            ..doomed.clone()
+        };
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &known_dpi));
+        let mut no_estimate = doomed.clone();
+        no_estimate.preprocessing.as_mut().unwrap().target_dpi = 72;
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &no_estimate));
+        let raw = TesseractConfig {
+            preprocessing: None,
+            ..doomed.clone()
+        };
+        assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &raw));
+        assert!(!unknown_dpi_jpeg_preparation_fails(
+            &png_fixture([0, 0, 0], true),
+            &doomed
+        ));
     }
 }

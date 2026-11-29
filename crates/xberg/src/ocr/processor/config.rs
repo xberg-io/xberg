@@ -8,7 +8,7 @@ use crate::ocr::types::TesseractConfig;
 use xberg_tesseract::TesseractAPI;
 
 /// Bumped whenever a change to the cached computation makes entries written before it wrong.
-const TESSERACT_RESULT_SCHEMA_VERSION: u8 = 22;
+const TESSERACT_RESULT_SCHEMA_VERSION: u8 = 23;
 
 /// Compute a deterministic hash of the OCR configuration.
 ///
@@ -505,7 +505,7 @@ mod tests {
         // engine or Leptonica upgrade, a changed post-processing step): the engine version is not
         // part of the key, so the schema version is what retires results cached by the old one.
         assert_eq!(
-            TESSERACT_RESULT_SCHEMA_VERSION, 22,
+            TESSERACT_RESULT_SCHEMA_VERSION, 23,
             "a schema bump is deliberate: update this pin and say why in the changelog"
         );
     }

@@ -1,0 +1,59 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.pdf",
+  "file_type": "pdf",
+  "file_size": 394511,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: PPT2PDF (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "simplified_chinese",
+    "layout": "single_column",
+    "data_source": "PPT2PDF",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "yanbaopptmerge_yanbaoPPT_520",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": true,
+    "text_layer_chars": 36,
+    "ocr_language": "chi_sim",
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.layout.json",
+      "sha256": "7466a121cb70280d17bf7b0d3443f07bc8e1a72e0a143468aff3d01a3629d225"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.ignorable.json",
+      "sha256": "8e778b7a80800d3ed3d9976091f086fa46d08fa4605efcc04610ac37d8e224fe"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.structural.json",
+      "sha256": "e1f12bbfcfdc9c557c09411776fe27f8f26aab68c61adaf46d89f4a40a4122db"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_yanbaopptmerge_yanbaoPPT_520.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

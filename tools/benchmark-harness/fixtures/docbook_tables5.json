@@ -10,6 +10,6 @@
 	"ground_truth": {
 		"text_file": "../../../test_documents/ground_truth/docbook/tables.txt",
 		"markdown_file": "../../../test_documents/ground_truth/docbook/tables.md",
-		"source": "pandoc"
+		"source": "docbook_xml"
 	}
 }

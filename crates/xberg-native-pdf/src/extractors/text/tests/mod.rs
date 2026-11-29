@@ -12,6 +12,7 @@ mod columns_and_ordering;
 mod config_and_merging;
 mod extraction_and_rotation;
 mod font_name_sharing;
+mod ink_extent;
 mod leading_offset;
 mod ligature_decode;
 mod ligature_glyph;

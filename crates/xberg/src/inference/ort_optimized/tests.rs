@@ -896,5 +896,27 @@ fn saved_layout_graphs_reproduce_online_outputs_bit_for_bit() {
     );
 }
 
+#[test]
+fn the_standard_session_builder_turns_off_intra_op_spinning() {
+    if crate::ort_discovery::test_ort_environment("the_standard_session_builder_turns_off_intra_op_spinning").is_none()
+    {
+        return;
+    }
+    crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+    super::super::ort_backend::session_builder(Some(&cpu()), 1, false).unwrap();
+    assert!(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
+fn the_layout_session_builder_turns_off_intra_op_spinning() {
+    if crate::ort_discovery::test_ort_environment("the_layout_session_builder_turns_off_intra_op_spinning").is_none() {
+        return;
+    }
+    crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+    crate::layout::session::session_builder(Some(&cpu()), 1).unwrap();
+    assert!(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+}
+
 #[path = "measure.rs"]
 mod measure;

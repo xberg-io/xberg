@@ -32,6 +32,15 @@ pub(super) fn merge_continuation_paragraphs(paragraphs: &mut Vec<PdfParagraph>) 
 }
 
 pub(super) fn merge_continuation_paragraphs_with_gaps(paragraphs: &mut Vec<PdfParagraph>, paragraph_gaps: &[f32]) {
+    merge_continuation_paragraphs_keeping_apart(paragraphs, paragraph_gaps, |_, _| false);
+}
+
+/// [`merge_continuation_paragraphs_with_gaps`], never joining two paragraphs `keep_apart` names.
+pub(super) fn merge_continuation_paragraphs_keeping_apart(
+    paragraphs: &mut Vec<PdfParagraph>,
+    paragraph_gaps: &[f32],
+    keep_apart: impl Fn(&PdfParagraph, &PdfParagraph) -> bool,
+) {
     if paragraphs.len() < 2 {
         return;
     }
@@ -132,7 +141,8 @@ pub(super) fn merge_continuation_paragraphs_with_gaps(paragraphs: &mut Vec<PdfPa
             && !accent_letter_over_formula_line(&current, &next)
             && !display_rows::is_indexed_display_row(&next)
             && !display_rows::is_indexed_display_row(&current)
-            && (!current_starts_section || heading_wrap_exempt);
+            && (!current_starts_section || heading_wrap_exempt)
+            && !keep_apart(&current, &next);
 
         if should_merge {
             current.text.clear();
@@ -666,6 +676,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        ink_extent: None,
     }];
 
     let line = super::types::PdfLine {
@@ -721,6 +732,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            ink_extent: None,
         }];
 
         let lines = vec![super::super::types::PdfLine {
@@ -1285,6 +1297,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            ink_extent: None,
         }];
         let lines = vec![super::super::types::PdfLine {
             native_scripts: Vec::new(),

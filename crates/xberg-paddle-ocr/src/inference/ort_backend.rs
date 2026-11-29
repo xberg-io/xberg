@@ -31,6 +31,7 @@ pub fn adopt_environment(environment: &ort::environment::Environment) -> bool {
 #[cfg(test)]
 thread_local! {
     static APPLIED_THREADS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static SPINNING_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// ONNX Runtime session wrapper.
@@ -105,14 +106,23 @@ impl OrtBackend {
 
     /// Thread limits are set before `builder_fn` runs so a custom builder (execution-provider
     /// registration) cannot leave the session on ONNX Runtime's automatic thread pools.
+    ///
+    /// Intra-op spinning is off because idle ONNX Runtime workers otherwise busy-wait between
+    /// operators and take CPU from the host's own worker threads. The single inter-op thread
+    /// runs no pool in sequential execution, so it has nothing to spin.
     fn apply_thread_limits(builder: SessionBuilder, num_thread: usize) -> Result<SessionBuilder, OcrError> {
         #[cfg(test)]
         APPLIED_THREADS.with(|cell| cell.set(Some(num_thread)));
-        builder
+        let builder = builder
             .with_intra_threads(num_thread)
             .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?
             .with_inter_threads(1)
-            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))
+            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?
+            .with_intra_op_spinning(false)
+            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?;
+        #[cfg(test)]
+        SPINNING_DISABLED.with(|cell| cell.set(true));
+        Ok(builder)
     }
 
     fn session_builder(
@@ -245,6 +255,13 @@ mod tests {
             .expect("a missing file is not a model");
 
         assert!(matches!(error, OcrError::Ort(_)), "{error:?}");
+    }
+
+    #[test]
+    fn custom_builder_still_runs_without_intra_op_spinning() {
+        SPINNING_DISABLED.with(|cell| cell.set(false));
+        OrtBackend::session_builder(3, Some(identity_builder)).expect("session builder");
+        assert!(SPINNING_DISABLED.with(|cell| cell.get()));
     }
 
     #[test]

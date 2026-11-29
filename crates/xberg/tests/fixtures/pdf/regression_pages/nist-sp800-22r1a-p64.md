@@ -30,11 +30,11 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 
 This variant of a classic nonparametric test looks at "runs" defined as substrings of consecutive 1's and consecutive 0's, and considers whether the oscillation among such homogeneous substrings is too fast or too slow.
 
-The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion $π = ε / n$ (which by the Frequency test of Section 3.1 must have been established to be
+The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion π = ε<sub>*j*</sub> / *n* (which by the Frequency test of Section 3.1 must have been established to be
 
 ∑
 
-*j j*
+*j*
 
 close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*<sub>*n*</sub> − 2 *nπ* (1− π)
 
@@ -42,7 +42,7 @@ $$
 n →∞
 $$
 
-2 *nπ* (1− π) To evaluate *V*<sub>*n*</sub>, define for k = 1,…,n-1, $r( k ) = 0$ if ε<sub>*k*</sub> = ε and $r( k ) = 1$ if $ε ≠ ε$ . Then
+2 *nπ* (1− π) To evaluate *V*<sub>*n*</sub>, define for k = 1,…,n-1, $r( k ) = 0$ if ε<sub>*k*</sub> = ε<sub>*k*</sub> <sub>+1</sub> and $r( k ) = 1$ if ε<sub>*k*</sub> ≠ ε<sub>*k*</sub> <sub>+1</sub>. Then
 
 *n* −1
 
@@ -50,18 +50,12 @@ $$
 
 # ∑<sub>*k*</sub> <sub>=</sub>1
 
-*V* (*obs*) − 2 *nπ* (1− π)
-
-*n*
+*V*<sub>*n*</sub>(*obs*) − 2 *nπ* (1− π)
 
 *erfc* ( 2 2 *nπ* (1− π)
 
 ≤ $z) = Φ( z$ ).
 
-*k* +1 *k*
-
 ).
 
 (2)
-
-*k* +1

@@ -375,21 +375,7 @@ impl<'doc> TextExtractor<'doc> {
                     cached
                 } else {
                     match doc.decode_stream_with_encryption(&xobject, xobject_ref) {
-                        Ok(data) => {
-                            const MAX_STREAM_CACHE_BYTES: usize = 50 * 1024 * 1024;
-                            let current = doc
-                                .xobject_stream_cache_bytes
-                                .load(std::sync::atomic::Ordering::Relaxed);
-                            let shared = std::sync::Arc::new(data);
-                            if current + shared.len() <= MAX_STREAM_CACHE_BYTES {
-                                doc.xobject_stream_cache_bytes
-                                    .store(current + shared.len(), std::sync::atomic::Ordering::Relaxed);
-                                doc.xobject_stream_cache
-                                    .lock_or_recover()
-                                    .insert(xobject_ref, std::sync::Arc::clone(&shared));
-                            }
-                            shared
-                        }
+                        Ok(data) => doc.share_decoded_form_stream(xobject_ref, data),
                         Err(error) => {
                             tracing::warn!(target: LOG_TARGET,
                                 error_code = error.telemetry_code(),

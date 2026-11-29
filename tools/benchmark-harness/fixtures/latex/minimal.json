@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/latex/minimal.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/latex/minimal.md",
-		"source": "pandoc"
+		"source": "pylatexenc"
 	}
 }

@@ -10,35 +10,31 @@
 
 and all other probabilities are very small (≤ 0.005) when $M ≥ 10$.
 
-For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…, *N* are evaluated, and the frequencies *F* , *F* , and *N* − *F* − *F* of the values *M*, *M*-1 and of ranks not exceeding *M*-2 are determined: *M M* −1 *M M* −1 *F* =\#{ *R*<sub>*l*</sub> = *M* }<sup>,</sup>
+For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…, *N* are evaluated, and the frequencies *F*<sub>*M*</sub>, *F*<sub>*M*</sub> <sub>−1</sub>, and *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> of the values *M*, *M*-1 and of ranks not exceeding *M*-2 are determined:
 
-*M*
+*F*<sub>*M*</sub> =\#{ *R*<sub>*l*</sub> = *M* }<sup>,</sup>
 
-*F*<sub>*M*</sub> −1 =\#{ *R*<sub>*l*</sub> = *M* −1}<sup>.</sup>
+*F*<sub>*M*</sub> <sub>−1</sub> =\#{ *R*<sub>*l*</sub> = *M* −1}<sup>.</sup>
 
-2
-
-To apply the Χ -test, use the classical statistic
+To apply the Χ<sup>2</sup>-test, use the classical statistic
 
 2 2 2
 
-# (<sup>*F*</sup>
+# (*F*<sub>*M*</sub>
 
-− 0.2888 *N*) (<sup>*F*</sup> − 0.5776 *N*) (<sup>*N*</sup> − *F* − *F* − 0.1336 *N*)
+− 0.2888 *N*) (<sup>*F*</sup> − 0.5776 *N*) (<sup>*N*</sup> − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub>− 0.1336 *N*)
 
-2 *M M* −1 *M M* −1
+*M* −1
 
-Χ = + + ,
+Χ<sup>2</sup> = + + ,
 
 0.2888 *N* 0.5776 *N* 0.13336 *N*
 
-2
-
-which, under the null (randomness) hypothesis, has an approximate Χ -distribution with 2 degrees of
+which, under the null (randomness) hypothesis, has an approximate Χ<sup>2</sup>-distribution with 2 degrees of
 
 freedom. The reported *P-value* is exp (*obs*)/2
 
-{<sup>−Χ2</sup> }<sup>.</sup>
+{−Χ<sup>2</sup> }<sup>.</sup>
 
 Interpretation of this test: large values of Χ<sup>2</sup>(*obs*) indicate that the deviation of the rank distribution from that corresponding to a random sequence is significant. For example, pseudo random matrices produced by a shift-register generator formed by less than *M* successive vectors systematically have rank *R*<sub>*l*</sub> ≡ *M* , while for truly random data, the proportion of such occurrences should be only about 0.29.
 

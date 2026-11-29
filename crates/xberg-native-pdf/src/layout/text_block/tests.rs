@@ -106,6 +106,43 @@ fn test_text_block_from_chars() {
 }
 
 #[test]
+fn ink_x_range_holds_only_for_the_bbox_it_was_measured_against() {
+    let mut span = TextSpan {
+        text: " m".to_string(),
+        bbox: Rect::new(338.04, 386.34, 96.01, 10.02),
+        ..TextSpan::default()
+    };
+    span.set_ink_x_range(Some((383.40, 391.20)));
+    assert_eq!(span.ink_x_range(), Some((383.40, 391.20)));
+
+    let mut moved = span.clone();
+    moved.bbox.x += 1.0;
+    assert_eq!(moved.ink_x_range(), None, "a moved span keeps no stale ink");
+
+    let mut resized = span.clone();
+    resized.bbox.width += 1.0;
+    assert_eq!(resized.ink_x_range(), None, "a resized span keeps no stale ink");
+
+    let mut taller = span;
+    taller.bbox.height += 1.0;
+    assert_eq!(
+        taller.ink_x_range(),
+        Some((383.40, 391.20)),
+        "the height is not part of the x range"
+    );
+}
+
+#[test]
+fn ink_x_range_is_unknown_by_default_and_for_a_reversed_or_infinite_range() {
+    let mut span = TextSpan::default();
+    assert_eq!(span.ink_x_range(), None);
+    span.set_ink_x_range(Some((5.0, 4.0)));
+    assert_eq!(span.ink_x_range(), None);
+    span.set_ink_x_range(Some((0.0, f32::INFINITY)));
+    assert_eq!(span.ink_x_range(), None);
+}
+
+#[test]
 fn test_text_span_is_monospace_default() {
     let span = TextSpan::default();
     assert!(!span.is_monospace, "Default spans should not be monospace");

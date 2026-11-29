@@ -1,4 +1,4 @@
-# Aggregation Schema v2.13.0
+# Aggregation Schema v2.14.0
 
 This document describes the structure of `aggregated.json` produced by `benchmark-harness consolidate`.
 
@@ -6,7 +6,7 @@ This document describes the structure of `aggregated.json` produced by `benchmar
 
 ```json
 {
-  "schema_version": "2.13.0",
+  "schema_version": "2.14.0",
   "by_framework_mode": {
     "<aggregate_key>": {
       /* FrameworkModeAggregation */
@@ -40,7 +40,10 @@ This document describes the structure of `aggregated.json` produced by `benchmar
   ],
   "head_to_head": [
     /* HeadToHead[] — v2.12.0+, see "HeadToHead" */
-  ]
+  ],
+  "omnidocbench_official": {
+    /* Optional, v2.14.0+; see "OmniDocBench official evaluator" */
+  }
 }
 ```
 
@@ -180,13 +183,37 @@ Includes p50, p95, p99 for all F1 metrics. Layout percentiles are `null` for pla
   "quality_score_p95": 0.8,
   "quality_score_p99": 0.7,
   "reading_order_p50": 0.81, // null when no result carries a reading-order score (v2.12.0+)
-  "reading_order_sample_count": 38 // results with a reading-order score (v2.12.0+)
+  "reading_order_sample_count": 38, // results with a reading-order score (v2.12.0+)
+  "f1_text_excluding_ignorable_p50": 0.9, // null when no fixture has an .ignorable.json sidecar (v2.14.0+)
+  "f1_text_excluding_ignorable_sample_count": 12, // (v2.14.0+)
+  "table_teds_p50": 0.74, // null when no result was scored against ground-truth tables (v2.14.0+)
+  "table_teds_structure_p50": 0.86, // TEDS-S on the same table pairs (v2.14.0+)
+  "table_teds_sample_count": 9, // (v2.14.0+)
+  "table_teds_per_table_mean": 0.71, // TEDS over every ground-truth table, as OmniDocBench reports it (v2.14.0+)
+  "table_teds_structure_per_table_mean": 0.83, // (v2.14.0+)
+  "table_count": 14, // ground-truth tables behind the per-table means (v2.14.0+)
+  "formula_edit_distance_hungarian_page_mean": 0.31, // null without ground-truth formulas (v2.14.0+)
+  "formula_edit_distance_hungarian_sample_count": 6 // (v2.14.0+)
 }
 ```
 
 `reading_order_p50` is the median of `quality.reading_order_score` over the successful results that
 have one; results without it (too few anchor tokens, see `quality::reading_order_score`) are not
 counted as 0. It is report-only and is not part of `quality_score`.
+
+The v2.14.0 values follow the same rule: each covers only the results that carry the metric, and
+none is part of `quality_score`. `f1_text_excluding_ignorable` is TF1 after removing the output's
+spans that match a ground-truth ignorable block (`<id>.ignorable.json`: headers, footers, page
+numbers, captions, ...), compared after OmniDocBench's `normalized_text`, as its matcher sets them
+aside. `table_teds` and `table_teds_structure` are OmniDocBench's TEDS and TEDS-S: the output's
+tables are found and normalized as its evaluator does, matched to the ground-truth tables of
+`<id>.html` (else `<id>.structural.json`) by minimum normalized edit distance, extra predicted tables
+are dropped and an unmatched ground-truth table scores 0; the fixture value is the mean over its
+ground-truth tables, and `table_teds_per_table_mean` weights by table as OmniDocBench's reported
+TEDS does. `formula_edit_distance_hungarian` is OmniDocBench's per-page display-formula `Edit_dist`
+using its Hungarian matching candidate only (upstream keeps the cheapest of several candidates) and
+no CDM, which needs a LaTeX rendering stack; lower is better. Plaintext output and fixtures without
+the ground-truth items have none of the table or formula values.
 
 `quality` covers successful results only; the quality rankings read it and apply success coverage
 separately, so a failure is penalised once. `quality_including_failures` (v2.13.0+) is the same
@@ -290,6 +317,10 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
     /* SystemLoad — Optional, v2.8.0+ */
   },
   "fixture_family": "ocr_image", // Optional, v2.13.0+; the fixture's metadata.family, omitted when it declares none
+  "f1_text_excluding_ignorable": 0.94, // Optional, v2.14.0+; omitted without an .ignorable.json sidecar
+  "table_teds": 0.81, // Optional, v2.14.0+; omitted for plaintext or without ground-truth tables
+  "table_teds_structure": 0.9, // Optional, v2.14.0+; TEDS-S, present whenever table_teds is
+  "formula_edit_distance_hungarian": 0.2, // Optional, v2.14.0+; omitted for plaintext or without ground-truth formulas
   "iterations": [
     {
       "iteration": 1,
@@ -532,6 +563,67 @@ exactly `min(count, 50)` ids.
 a quality metric means xberg scored higher. All medians cover only the shared fixtures, so a
 competitor that ran 3 of 4 documents is compared on those 3 rather than credited or penalised for
 the fourth.
+
+## OmniDocBench official evaluator (v2.14.0+)
+
+`omnidocbench_official` is present only when `consolidate --omnidocbench-official <file>` folded in
+the report `omnidocbench_official/runner.py evaluate` wrote. It holds OmniDocBench's own evaluator
+results, at the pinned evaluator revision, for the outputs a harness run saved with
+`run --save-extractions`, keyed per framework:
+
+```json
+{
+  "schema_version": 1,
+  "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7",
+  "selection": "omnidocbench-v1",
+  "cohorts": ["omnidocbench-native-v1", "omnidocbench-ocr-v1"],
+  "frameworks": {
+    "xberg-markdown-baseline-batch": {
+      "omnidocbench_official_text_edit": 0.12, // Edit_dist ALL_page_avg; lower is better
+      "omnidocbench_official_text_edit_whole": 0.1,
+      "omnidocbench_official_formula_edit": 0.3, // CDM is not run
+      "omnidocbench_official_formula_edit_whole": 0.28,
+      "omnidocbench_official_table_teds": 0.71,
+      "omnidocbench_official_table_teds_structure": 0.8,
+      "omnidocbench_official_table_edit": 0.25,
+      "omnidocbench_official_reading_order_edit": 0.15,
+      "pages": 150,
+      "empty_predictions": 2,
+      "failed_extractions": 1, // scored with an empty prediction
+      "per_page": {
+        "<fixture id>": {
+          "text_edit": 0.1, "formula_edit": null, "table_edit": null, "reading_order_edit": 0.2,
+          "table_teds": [], "table_teds_structure": []
+        }
+      }
+    }
+  }
+}
+```
+
+A metric the evaluator reported as `NaN` (no sample) is `null`, never 0. These values are not
+derived from `per_fixture_results` and `validate-artifacts` does not recompute them.
+
+## Migration from v2.13.0 to v2.14.0
+
+Additive only; 2.13.0 aggregates still deserialize (every new field defaults); `validate-artifacts`
+accepts only the current version.
+
+- **`QualityMetrics.f1_score_text_excluding_ignorable`**, **`PerFixtureRow.f1_text_excluding_ignorable`**
+  and **`QualityPercentiles.f1_text_excluding_ignorable_p50` / `_sample_count`**: TF1 with
+  ground-truth ignorable spans removed from the output, for fixtures with an `.ignorable.json`.
+- **`QualityMetrics.table_teds` / `table_teds_structure`**, the matching `PerFixtureRow` columns
+  and **`QualityPercentiles.table_teds_p50` / `table_teds_structure_p50` / `table_teds_sample_count`**:
+  OmniDocBench's table TEDS and TEDS-S for fixtures with an `.html` or `.structural.json` table
+  sidecar; `QualityMetrics.table_count` and **`QualityPercentiles.table_teds_per_table_mean` /
+  `table_teds_structure_per_table_mean` / `table_count`** give the per-table means.
+- **`QualityMetrics.formula_edit_distance_hungarian` / `formula_count`**, the matching
+  `PerFixtureRow` column and **`QualityPercentiles.formula_edit_distance_hungarian_page_mean` /
+  `_sample_count`**: display-formula edit distance for fixtures with ground-truth formulas.
+- None of them enters `quality_score` or a ranking; a fixture without the sidecar reports no value,
+  never 0.
+- **`omnidocbench_official`**: OmniDocBench's official evaluator results per framework, when
+  `consolidate --omnidocbench-official` supplies them.
 
 ## Migration from v2.12.0 to v2.13.0
 

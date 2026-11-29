@@ -86,7 +86,7 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>) -> (LayoutRunOutput, Vec<u6
             "unrelated event must not count as detector inference"
         );
         run_layout_for_pdf_pages_with_security_limits_and_pages(
-            bytes,
+            bytes::Bytes::copy_from_slice(bytes),
             &cpu_layout(),
             1,
             GatedPageHandling::SkipRender,

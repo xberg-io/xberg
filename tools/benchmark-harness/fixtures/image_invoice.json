@@ -2,15 +2,7 @@
   "document": "../../../test_documents/images/invoice_image.png",
   "file_type": "png",
   "file_size": 10411,
-  "expected_frameworks": [
-    "xberg",
-    "docling",
-    "markitdown",
-    "mineru",
-    "pymupdf4llm",
-    "tika",
-    "unstructured"
-  ],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "pymupdf4llm", "tika", "unstructured"],
   "metadata": {
     "family": "invoice_image",
     "description": "Invoice image requiring OCR - 10KB PNG document image",

@@ -335,6 +335,7 @@ mod tests {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         }
     }
 

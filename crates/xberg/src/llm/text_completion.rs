@@ -30,7 +30,7 @@ pub async fn complete_text(
     let client = super::client::create_client(llm_config)?;
 
     let mut request = liter_llm::ChatCompletionRequest::default();
-    request.model = llm_config.model.clone();
+    request.model = super::client::request_model(llm_config);
     request.messages = vec![liter_llm::Message::User(liter_llm::UserMessage {
         content: liter_llm::UserContent::Text(prompt.to_string()),
         name: None,

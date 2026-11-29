@@ -733,6 +733,7 @@ pub(super) fn make_test_span(text: &str, x: f32, y: f32, width: f32, font_size: 
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 
@@ -798,6 +799,7 @@ pub(super) fn make_decimal_span(text: &str, char_widths: Vec<f32>, bbox_w: f32, 
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 

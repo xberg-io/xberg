@@ -31,7 +31,7 @@ pub(super) fn recover(
     }
     if !matches!(
         image::guess_format(encoded),
-        Ok(image::ImageFormat::Png | image::ImageFormat::Tiff)
+        Ok(image::ImageFormat::Png | image::ImageFormat::Tiff | image::ImageFormat::Jpeg)
     ) {
         return Ok(None);
     }

@@ -292,6 +292,11 @@ impl PdfImage {
         &self.data
     }
 
+    /// Take the image data, so a caller that re-encodes it need not copy the buffer.
+    pub fn into_data(self) -> ImageData {
+        self.data
+    }
+
     pub(crate) fn retained_image_buffer_bytes(&self) -> Option<u64> {
         let data = match &self.data {
             ImageData::Jpeg(bytes) => bytes.capacity(),

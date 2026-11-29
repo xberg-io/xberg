@@ -76,9 +76,11 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
         ),
         (1700, 2200, 96.0, 179)
     );
+    // ~keep 67% under Tesseract 5.5.5 (5.5.4: 68%). Against `pdftotext` of `pdf/docling.pdf`, 5.5.5
+    // matches 737, 778 and 350 words on pages 7, 8 and 9 (5.5.4: 726, 781 and 355).
     assert!(
         result.processing_warnings.iter().any(|warning| {
-            warning.source == "ocr" && warning.message.contains("Page 7") && warning.message.contains("68%")
+            warning.source == "ocr" && warning.message.contains("Page 7") && warning.message.contains("67%")
         }),
         "the original discarded or low-confidence read remains observable"
     );

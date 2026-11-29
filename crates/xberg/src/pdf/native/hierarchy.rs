@@ -1228,8 +1228,9 @@ fn project_final_span(
     };
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
+    let ink = span.ink_x_range();
 
-    SegmentData {
+    let mut segment = SegmentData {
         text: span.text,
         x: bbox.x,
         y: pdf_baseline_y,
@@ -1243,7 +1244,10 @@ fn project_final_span(
         rotation_degrees: span.rotation_degrees,
         assigned_role,
         ocr_heading_spans: None,
-    }
+        ink_extent: None,
+    };
+    segment.set_ink_x_range(ink);
+    segment
 }
 
 /// Reorder `spans` by the structure tree when the page holds RTL text and the tree supplies
@@ -2786,6 +2790,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            ink_extent: None,
         }
     }
 

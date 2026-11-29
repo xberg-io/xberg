@@ -1,21 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/docling/md/duck.md.md",
-	"file_type": "md",
-	"file_size": 1031,
-	"expected_frameworks": [
-		"xberg",
-		"docling",
-		"pandoc",
-		"tika",
-		"unstructured"
-	],
-	"metadata": {
-		"description": "Document from docling test suite",
-		"source": "docling",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/md/duck.md.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/docling/md/duck.md.md",
+  "file_type": "md",
+  "file_size": 1031,
+  "expected_frameworks": ["xberg", "docling", "pandoc", "tika", "unstructured"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from docling test suite",
+    "source": "docling",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/md/duck.md.txt",
+    "source": "vision"
+  }
 }

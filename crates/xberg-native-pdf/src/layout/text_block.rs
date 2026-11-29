@@ -193,6 +193,45 @@ pub struct TextSpan {
     /// metadata, not serialized.
     #[serde(skip)]
     pub ligature_glyph: bool,
+    /// Where the span's visible glyphs lie along x, read through [`Self::ink_x_range`]. `bbox` runs
+    /// the whole pen advance, so it also holds the character and word spacing (`Tc`, `Tw`) and the
+    /// spaces a producer pads a table cell with; this holds only the glyphs. Runtime metadata, not
+    /// serialized.
+    #[serde(skip)]
+    pub ink_extent: Option<InkExtent>,
+}
+
+/// The x range from the origin of a span's first visible glyph to the end of its last one's own
+/// width, with no `Tc`, `Tw` or `TJ` offset, in the units of the span's `bbox`.
+///
+/// It holds for the `bbox.x` and `bbox.width` it was measured against and for no other: a pass that
+/// moves or resizes the span and does not measure again leaves a range [`TextSpan::ink_x_range`]
+/// does not return, rather than one that no longer fits the span. ~keep
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InkExtent {
+    start: f32,
+    end: f32,
+    bbox_x: f32,
+    bbox_width: f32,
+}
+
+impl InkExtent {
+    /// The extent `range` of a span whose bbox is `bbox`, or `None` when the range is not known or
+    /// not a finite, ordered pair.
+    pub fn measured(range: Option<(f32, f32)>, bbox: &Rect) -> Option<Self> {
+        let (start, end) = range?;
+        (start.is_finite() && end.is_finite() && start <= end).then_some(Self {
+            start,
+            end,
+            bbox_x: bbox.x,
+            bbox_width: bbox.width,
+        })
+    }
+
+    fn range_for(&self, bbox: &Rect) -> Option<(f32, f32)> {
+        (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
+            .then_some((self.start, self.end))
+    }
 }
 
 /// serde skip helper: omit a `false` flag (the common case) from serialized output.
@@ -244,11 +283,23 @@ impl Default for TextSpan {
             page_rotation_applied: 0,
             provenance: None,
             ligature_glyph: false,
+            ink_extent: None,
         }
     }
 }
 
 impl TextSpan {
+    /// The `(start, end)` x range of the span's visible glyphs (see [`InkExtent`]), when the
+    /// extractor measured it for the span's current `bbox`.
+    pub fn ink_x_range(&self) -> Option<(f32, f32)> {
+        self.ink_extent.and_then(|ink| ink.range_for(&self.bbox))
+    }
+
+    /// Records `range` as the x range of the span's visible glyphs for its current `bbox`.
+    pub fn set_ink_x_range(&mut self, range: Option<(f32, f32)>) {
+        self.ink_extent = InkExtent::measured(range, &self.bbox);
+    }
+
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set
     /// and the text is still exactly a ligature's letters. Text added after the mark ends it.
     #[inline]

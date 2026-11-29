@@ -70,7 +70,7 @@ impl<'doc> TextExtractor<'doc> {
             buffer.char_widths.clear();
         }
 
-        let span = TextSpan {
+        let mut span = TextSpan {
             provenance: None,
             text,
             bbox: Rect {
@@ -117,7 +117,9 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph,
             mirrored: buffer.mirrored,
             page_rotation_applied: 0,
+            ink_extent: None,
         };
+        span.set_ink_x_range(buffer.user_ink_range());
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 

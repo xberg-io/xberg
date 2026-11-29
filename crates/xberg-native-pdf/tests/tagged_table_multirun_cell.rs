@@ -37,6 +37,7 @@ fn span(text: &str, x: f32, y: f32, mcid: u32, seq: usize) -> TextSpan {
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 
