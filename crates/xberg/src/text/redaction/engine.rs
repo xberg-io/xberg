@@ -2414,6 +2414,22 @@ mod tests {
     }
 
     #[test]
+    fn should_redact_a_table_term_split_by_underline_and_strikethrough_tags_gh3541() {
+        for markup in ["<u>Quorlim</u>", "~~Quorlim~~"] {
+            let mut doc = table_doc(vec![vec!["Name".into()], vec!["Zarnak Quorlim".into()]], None);
+            doc.tables[0].markdown = format!("| Name |\n| --- |\n| Zarnak {markup} |\n");
+
+            redact_person(&mut doc).expect("redaction must succeed");
+
+            assert_eq!(doc.tables[0].cells[1], ["[REDACTED]"], "{markup}");
+            assert_eq!(
+                doc.tables[0].markdown, "| Name |\n| --- |\n| [REDACTED] |\n",
+                "{markup}"
+            );
+        }
+    }
+
+    #[test]
     fn should_write_a_rewritten_table_cell_as_literal_markdown_gh3541() {
         let cell = "`Jane *Doe*` Zarnak <sup>Quorlim</sup>";
         let mut doc = ExtractedDocument {
