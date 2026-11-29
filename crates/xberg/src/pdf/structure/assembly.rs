@@ -1757,60 +1757,62 @@ pub(super) fn segment_script_kind(
 pub(super) fn segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
     based_segment_script(segments, index)
         .map(|(script, _)| script)
-        .or_else(|| continued_segment_script(segments, index))
+        .or_else(|| unit_segment_script(segments, index))
 }
 
-/// The script a later piece of a script reads in: `−` and `1` of `x_{m−1}` follow `m` at its size
-/// on its line, but start too far from `x` to be scripts of it.
-///
-/// Each piece must itself be sized and shifted as a script of the base the first piece hangs on,
-/// and that base must carry scripts, so markup set on a bracket's exponent does not spread onto the
-/// text after it. A chain longer than [`super::pipeline::MAX_SCRIPT_PIECES`] is refused whole, and a
-/// trailing sign with no piece after it is not a piece.
-fn continued_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
-    use super::pipeline::{MAX_SCRIPT_PIECES, is_script_piece_of, is_script_sign_text};
+/// The consecutive runs around `index` that each start where the one before ends at the same size
+/// on the same line: one script set in several runs, as `0`, `.`, `08` of `Re^{0.08}`. Nothing when
+/// they run past [`super::pipeline::SCRIPT_UNIT_MAX_RUNS`].
+fn script_unit_around(
+    segments: &[&crate::pdf::hierarchy::SegmentData],
+    index: usize,
+) -> Option<std::ops::RangeInclusive<usize>> {
+    use super::pipeline::{SCRIPT_UNIT_MAX_RUNS, abuts_script_run};
 
-    let mut head = index;
-    let (script, base) = loop {
-        let previous = head.checked_sub(1)?;
-        if index - previous > MAX_SCRIPT_PIECES {
+    let mut start = index;
+    while start > 0 && abuts_script_run(segments[start - 1], segments[start]) {
+        start -= 1;
+        if index - start >= SCRIPT_UNIT_MAX_RUNS {
             return None;
         }
-        head = previous;
-        if let Some((script, base)) = based_segment_script(segments, head) {
-            break (script, base?);
-        }
-    };
-    let base = segments[base];
-    let is_piece = |at: usize| is_script_piece_of(base, segments[at - 1], segments[at]);
-    if !(head + 1..=index).all(is_piece) {
-        return None;
     }
     let mut end = index;
-    while end + 1 < segments.len() && is_piece(end + 1) {
+    while end + 1 < segments.len() && abuts_script_run(segments[end], segments[end + 1]) {
         end += 1;
-        if end - head > MAX_SCRIPT_PIECES {
+        if end - start >= SCRIPT_UNIT_MAX_RUNS {
             return None;
         }
     }
-    while end > head && is_script_sign_text(&segments[end].text) {
-        end -= 1;
-    }
-    (index <= end).then_some(script)
+    Some(start..=end)
 }
 
-/// Whether more than [`super::pipeline::MAX_SCRIPT_PIECES`] pieces follow the script at `index` of
-/// `base`. Such a chain (`2^{r(Q+M−r)−MQ}`) is refused whole rather than marked in part.
-fn piece_chain_overflows(
+/// Whether the script unit around `index` is one script of `base`.
+fn is_unit_of(
     segments: &[&crate::pdf::hierarchy::SegmentData],
     base: &crate::pdf::hierarchy::SegmentData,
     index: usize,
 ) -> bool {
-    (index + 1..segments.len())
-        .take(super::pipeline::MAX_SCRIPT_PIECES + 1)
-        .take_while(|&at| super::pipeline::is_script_piece_of(base, segments[at - 1], segments[at]))
-        .count()
-        > super::pipeline::MAX_SCRIPT_PIECES
+    script_unit_around(segments, index).is_some_and(|unit| {
+        let runs: Vec<&crate::pdf::hierarchy::SegmentData> = unit.map(|at| segments[at]).collect();
+        super::pipeline::is_script_unit_of(base, &runs)
+    })
+}
+
+/// The script a run of a script set in several runs reads in: `.` and `08` of `Re^{0.08}`, the
+/// brackets of `Φ^{(m)}`, the `−1` of `x_{m−1}`, which start too far from their base, or hold too
+/// little, to be scripts of it alone. The unit takes the script of the run of it that hangs on a
+/// base, when the whole unit is one script of that base; markup set on a bracket's exponent does
+/// not spread onto the text after it, and a run of script-size text too long for one script takes
+/// none.
+fn unit_segment_script(segments: &[&crate::pdf::hierarchy::SegmentData], index: usize) -> Option<SegmentScript> {
+    let unit = script_unit_around(segments, index)?;
+    if unit.start() == unit.end() {
+        return None;
+    }
+    let (script, base) = unit.clone().filter(|&member| member != index).find_map(|member| {
+        based_segment_script(segments, member).and_then(|(script, base)| base.map(|base| (script, base)))
+    })?;
+    is_unit_of(segments, segments[base], index).then_some(script)
 }
 
 /// The script `segments[index]` reads in from the base it hangs on.
@@ -1848,7 +1850,7 @@ fn based_segment_script(
                             && !segments
                                 .get(index + 1)
                                 .is_some_and(|next| super::pipeline::opens_script_stack(base, script, next))
-                            && !piece_chain_overflows(segments, base, index))))
+                            && is_unit_of(segments, base, index))))
                     || super::pipeline::script_stack_members(segments, index - 1 - back).contains(&index))
             {
                 return None;

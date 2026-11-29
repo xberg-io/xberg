@@ -485,10 +485,24 @@ fn a_script_hangs_on_the_run_whose_edge_it_touches() {
     assert_eq!(script_parents(&segments), [None, None, None], "two edges equally near");
 }
 
-/// NIST SP 800-22 p. 67's exponent `2^{r(Q+M−r)−MQ}` runs past the pieces a script may carry; it
-/// is refused whole, neither moved nor marked in part.
+/// NIST SP 800-22 p. 67's exponent `2^{r(Q+M−r)−MQ}` at its measured geometry: three touching runs
+/// whose text is longer than one script. None of it moves, so it is never split.
 #[test]
-fn an_exponent_longer_than_the_piece_cap_is_refused_whole() {
+fn a_long_exponent_set_in_touching_runs_is_left_whole() {
+    let page = [
+        segment("2", 236.67, 6.0, 182.4, 12.0),
+        segment("r(Q", 243.17, 10.43, 188.0, 7.0),
+        segment("+M", 254.54, 10.34, 188.0, 7.0),
+        segment("−r)−MQ", 266.54, 25.27, 188.0, 7.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments), [None, None, None, None]);
+}
+
+/// A run of script-size text too long for one script is refused whole, neither moved nor marked in
+/// part.
+#[test]
+fn an_exponent_longer_than_one_script_is_refused_whole() {
     let mut page = vec![segment("2", 100.0, 5.0, 300.0, 10.0)];
     for (text, x, width) in [
         ("r", 105.0, 3.5),
@@ -589,4 +603,141 @@ fn inline_math_never_crosses_an_emphasis_boundary() {
     assert!(crate::pdf::structure::assembly::crosses_emphasis(&annotations, 3, 9));
     assert!(!crate::pdf::structure::assembly::crosses_emphasis(&annotations, 5, 7));
     assert!(!crate::pdf::structure::assembly::crosses_emphasis(&annotations, 0, 9));
+}
+
+/// The superscripts of the page, each with its spaces removed.
+fn raised_texts(page: Vec<SegmentData>, body_size: f32) -> Vec<String> {
+    all_scripts(paragraphs_of(page, body_size), &AnnotationKind::Superscript)
+        .into_iter()
+        .map(|script| script.split_whitespace().collect())
+        .collect()
+}
+
+/// NTRS 20040081236 p. 36 equations (17) and (18) and p. 13 equations (1) to (3): exponents set in
+/// several runs (`0`, `.`, `08`) right after their base, which the grouper already keeps in the
+/// base's paragraph. They are marked whole and none of their runs moves.
+#[test]
+fn exponents_set_in_several_runs_beside_their_base_read_whole() {
+    let cases: [(&str, f32, f32, &[(&str, f32, f32)], &str); 5] = [
+        (
+            "Re",
+            432.53,
+            11.11,
+            &[("0", 444.22, 3.5), (".", 447.72, 1.75), ("08", 449.47, 7.0)],
+            "0.08",
+        ),
+        (
+            "Re",
+            434.53,
+            11.11,
+            &[("0", 446.22, 3.5), (".", 449.72, 1.75), ("2", 451.47, 3.5)],
+            "0.2",
+        ),
+        (
+            "Re",
+            462.50,
+            11.11,
+            &[
+                ("−", 474.28, 3.84),
+                ("0", 478.09, 3.5),
+                (".", 481.59, 1.75),
+                ("15", 483.34, 7.0),
+            ],
+            "−0.15",
+        ),
+        (
+            "Re)",
+            460.59,
+            14.44,
+            &[("2", 475.31, 3.5), (".", 478.81, 1.75), ("58", 480.56, 7.0)],
+            "2.58",
+        ),
+        ("10", 491.19, 10.0, &[("6", 501.72, 3.5)], "6"),
+    ];
+    for (base, x, width, runs, expected) in cases {
+        let mut page = vec![segment("C = 0.017 + Log", 340.0, x - 342.0, 277.0, 10.0)];
+        page.push(segment(base, x, width, 277.0, 10.0));
+        let end = runs.iter().map(|&(_, x, width)| x + width).fold(0.0, f32::max);
+        page.extend(runs.iter().map(|&(text, x, width)| segment(text, x, width, 280.0, 7.0)));
+        page.push(segment("(17)", end + 60.0, 16.66, 277.0, 10.0));
+        let mut texts_in_order = vec![base];
+        texts_in_order.extend(runs.iter().map(|&(text, _, _)| text));
+        let paragraphs = paragraphs_of(page.clone(), 10.0);
+        assert!(
+            holding(&paragraphs, &texts_in_order).is_some(),
+            "{expected}: {:?}",
+            line_texts(&paragraphs)
+        );
+        assert_eq!(raised_texts(page, 10.0), [expected], "{expected}");
+    }
+}
+
+/// NIST SP 800-22 p. 81's `ApEn(m) = Φ^{(m)} − Φ^{(m+1)}` at its measured geometry (Φ at 12 pt, the
+/// exponents at 7 pt, 0.45 em up, set one glyph a run). Each exponent moves and reads whole,
+/// brackets included.
+#[test]
+fn a_bracketed_exponent_set_glyph_by_glyph_reads_whole() {
+    let mut page = vec![
+        segment("=", 296.32, 6.58, 231.33, 12.01),
+        segment("Φ", 305.32, 9.15, 231.33, 12.01),
+    ];
+    for (text, x, width) in [("(", 314.31, 2.33), ("m", 317.31, 5.06), (")", 323.19, 2.33)] {
+        page.push(segment(text, x, width, 236.72, 7.0));
+    }
+    page.push(segment("−", 328.18, 6.59, 231.33, 12.01));
+    page.push(segment("Φ", 336.68, 9.15, 231.33, 12.01));
+    for (text, x, width) in [
+        ("(", 345.68, 2.33),
+        ("m", 348.68, 5.05),
+        ("+", 354.68, 3.84),
+        ("1", 358.17, 3.5),
+        (")", 361.55, 2.33),
+    ] {
+        page.push(segment(text, x, width, 236.72, 7.0));
+    }
+    assert_eq!(raised_texts(page, 12.0), ["(m)", "(m+1)"]);
+}
+
+/// NIST SP 811 p. 18's `m · m⁻¹ · s⁻²`: the exponent `−2` of `s` is set as a minus run and a digit
+/// run. The two move together onto `s`, and never onto the row's first `m`, even when that run's
+/// reported extent reaches past the rest of the row.
+#[test]
+fn a_signed_exponent_set_in_two_runs_hangs_on_its_own_base_whole() {
+    let row = |first_width: f32| {
+        [
+            segment("m ", 383.40, first_width, 513.1, 10.9),
+            segment("·", 393.65, 2.79, 513.1, 10.9),
+            segment("m", 399.00, 7.79, 513.1, 10.9),
+            segment("·", 416.11, 2.78, 513.1, 10.9),
+            segment("s", 421.39, 3.90, 513.1, 10.9),
+            segment("−", 425.28, 3.60, 517.4, 7.0),
+            segment("2", 428.88, 3.30, 517.4, 7.0),
+        ]
+    };
+    let page = row(7.8);
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(
+        script_parents(&segments),
+        [None, None, None, None, None, Some(4), Some(4)]
+    );
+    let wide = row(45.5);
+    let segments: Vec<&SegmentData> = wide.iter().collect();
+    assert!(
+        script_parents(&segments).iter().all(|parent| *parent != Some(0)),
+        "a run read across the row carries no script"
+    );
+}
+
+/// arXiv 2403.00970 p. 3 draws an integral as a `Z` from a math extension font, sunk below the
+/// text beside it; its lower limit is no exponent of it.
+#[test]
+fn a_glyph_sunk_below_its_line_carries_no_script() {
+    let page = [
+        segment("lim sup", 120.0, 30.0, 640.0, 10.0),
+        segment("Z", 191.04, 6.22, 636.5, 10.0),
+        segment("0", 197.52, 4.13, 639.6, 7.0),
+        segment("N", 205.0, 7.0, 640.0, 10.0),
+    ];
+    let segments: Vec<&SegmentData> = page.iter().collect();
+    assert_eq!(script_parents(&segments)[2], None);
 }

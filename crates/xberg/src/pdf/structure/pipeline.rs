@@ -3082,9 +3082,13 @@ const SCRIPT_PIECE_MAX_GAP_EM: f32 = 0.25;
 /// How far, in ems of the script, the next piece of a script may start before the end of the one
 /// before it: `1` of `m−1` starts under the minus's side bearing.
 const SCRIPT_PIECE_MAX_OVERLAP_EM: f32 = 0.1;
-/// Most pieces a script carries after its first: `−` and `1` of `x_{m−1}`. A longer chain is not
-/// cut short but refused whole, as a script stack past its window is.
-pub(super) const MAX_SCRIPT_PIECES: usize = 3;
+/// Most runs one script is set in: `(`, `m`, `+`, `1`, `)` of `Φ^{(m+1)}` on NIST SP 800-22 p. 81.
+/// A longer run of script-size text is not a script and is refused whole, as a script stack past its
+/// window is.
+pub(super) const SCRIPT_UNIT_MAX_RUNS: usize = 6;
+/// Most glyphs of one script set in several runs: `−0.15`, `(m+1)`. NIST SP 800-22 p. 67's exponent
+/// `r(Q+M−r)−MQ` is longer and is left as it is.
+const SCRIPT_UNIT_MAX_GLYPHS: usize = 8;
 
 /// Whether `text` is one short word with at most two letters, as an index, an exponent or a
 /// reference mark is.
@@ -3102,16 +3106,30 @@ fn is_compact_script_text(text: &str) -> bool {
     is_short_script_word(text) && text.chars().any(char::is_alphanumeric)
 }
 
-/// Whether `text` can be a later piece of a script: a short word holding a letter or a digit, or a
-/// sign (`−` of `m−1`) that a piece holding one follows.
-fn is_script_piece_text(text: &str) -> bool {
-    is_short_script_word(text) && (text.chars().any(char::is_alphanumeric) || is_script_sign_text(text))
+/// Whether the joined text of the runs of one script reads as a script: one word of at most
+/// [`SCRIPT_UNIT_MAX_GLYPHS`] glyphs and fewer than three letters, holding a letter or digit, and
+/// nothing but letters, digits, signs, brackets, points and commas (`0.08`, `−0.15`, `(m+1)`).
+fn is_script_unit_text(text: &str) -> bool {
+    let glyphs: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    !glyphs.is_empty()
+        && glyphs.len() <= SCRIPT_UNIT_MAX_GLYPHS
+        && text.split_whitespace().count() == 1
+        && glyphs.iter().any(|c| c.is_alphanumeric())
+        && glyphs.iter().filter(|c| c.is_alphabetic()).count() < EDGE_SCRIPT_MIN_WORD_LETTERS
+        && glyphs
+            .iter()
+            .all(|&c| c.is_alphanumeric() || matches!(c, '+' | '−' | '-' | '(' | ')' | '[' | ']' | '.' | ','))
 }
 
-/// Whether `text` is only signs, as the `−` of `m−1` is.
-pub(super) fn is_script_sign_text(text: &str) -> bool {
-    let trimmed = text.trim();
-    !trimmed.is_empty() && trimmed.chars().all(|c| matches!(c, '+' | '−' | '-'))
+/// Whether `unit`, runs at one size on one line each starting where the one before ends, is one
+/// script of `base`: every run sized and shifted as a script of a base that carries one, at most
+/// [`SCRIPT_UNIT_MAX_RUNS`] runs, their joined text a script.
+pub(crate) fn is_script_unit_of(base: &SegmentData, unit: &[&SegmentData]) -> bool {
+    !unit.is_empty()
+        && unit.len() <= SCRIPT_UNIT_MAX_RUNS
+        && is_script_base(base)
+        && unit.iter().all(|run| is_sized_and_shifted_script_of(base, run))
+        && is_script_unit_text(&unit.iter().map(|run| run.text.as_str()).collect::<String>())
 }
 
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
@@ -3188,9 +3206,9 @@ pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next:
         && (start - end).abs() <= base.font_size * EDGE_SCRIPT_MAX_EDGE_OFFSET_EM
 }
 
-/// Whether `next` is the next piece of the script `script`: a short run at its size on its line,
-/// starting where it ends, as `−` follows `m` in `x_{m−1}`.
-fn continues_script_run(script: &SegmentData, next: &SegmentData) -> bool {
+/// Whether `next` sits at the size and on the line of the script run `script` and starts where it
+/// ends: the next run of the same script, whatever its text (`.` between the digits of `0.08`).
+pub(crate) fn abuts_script_run(script: &SegmentData, next: &SegmentData) -> bool {
     if script.is_monospace
         || next.is_monospace
         || script.assigned_role != next.assigned_role
@@ -3203,21 +3221,12 @@ fn continues_script_run(script: &SegmentData, next: &SegmentData) -> bool {
     let (start, _) = next.upright_advance_extent();
     let gap = start - end;
     let drift = (next.upright_baseline() - script.upright_baseline()).abs();
-    if ![size, next.font_size, gap, drift].iter().all(|value| value.is_finite()) || size <= 0.0 {
-        return false;
-    }
-    is_script_piece_text(&next.text)
+    [size, next.font_size, gap, drift].iter().all(|value| value.is_finite())
+        && size > 0.0
         && (next.font_size - size).abs() <= size * SCRIPT_PIECE_TOLERANCE
         && drift <= size * SCRIPT_PIECE_TOLERANCE
         && gap >= -size * SCRIPT_PIECE_MAX_OVERLAP_EM
         && gap <= size * SCRIPT_PIECE_MAX_GAP_EM
-}
-
-/// Whether `next` is the next piece, after `previous`, of a script of `base`: it continues
-/// `previous` at its size on its line, and is itself sized and shifted as a script of a base that can
-/// carry one. A run the script's markup spread onto (`= 0` after a bracket's exponent) is not.
-pub(crate) fn is_script_piece_of(base: &SegmentData, previous: &SegmentData, next: &SegmentData) -> bool {
-    is_script_base(base) && continues_script_run(previous, next) && is_sized_and_shifted_script_of(base, next)
 }
 
 /// How many runs after a base are searched for the members of its script stack: one more than the
