@@ -382,7 +382,9 @@ mod slow_fixture_extractor {
 /// timeout actually enforced around extraction on the `/process` route — not
 /// a hardcoded default — by configuring a timeout (1s) far below both the
 /// pre-fix (60s) and post-fix (600s) hard defaults and asserting the request
-/// fails fast instead of running out the mock extractor's 3s delay.
+/// ends in a `TimeoutError` instead of the mock extractor's output after its
+/// 3s delay. Under either default the extractor finishes first and the route
+/// answers 200, so the outcome needs no elapsed-time bound.
 #[serial_test::serial]
 #[tokio::test]
 async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_default() {
@@ -396,7 +398,6 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
     };
     let app = create_router(config);
 
-    let started = std::time::Instant::now();
     let response = app
         .oneshot(
             Request::builder()
@@ -409,19 +410,11 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
         )
         .await
         .expect("Failed to send HTTP request");
-    let elapsed = started.elapsed();
 
     assert_eq!(
         response.status(),
         StatusCode::INTERNAL_SERVER_ERROR,
         "a 1s configured extraction_timeout_secs must trip before the 3s mock extractor finishes"
-    );
-    assert!(
-        elapsed < std::time::Duration::from_secs(3),
-        "timed-out response took {:?}; it must fire at the configured 1s bound instead of waiting \
-         out the 3s mock extractor, which would indicate the router used a hardcoded default \
-         instead of the configured value",
-        elapsed
     );
 
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)

@@ -10466,8 +10466,11 @@ mod unread_page_blank_flag_tests {
         let result = extract_whole_pdf(&shifted_to_unicode_pdf_pages(WRONG_MAPPING_PROSE, 0, 4, true), &config).await;
         let took = started.elapsed();
 
+        // A call that awaits the slow page cannot return before it sleeps out, so `SLOW_PAGE` is the
+        // boundary itself; the size of the in-flight grace is pinned on a paused clock by the
+        // pipeline's `next_page_task` tests.
         assert!(
-            took < SLOW_PAGE - std::time::Duration::from_secs(3),
+            took < SLOW_PAGE,
             "the call took {took:?}: the page still recognizing was awaited"
         );
         assert_eq!(
