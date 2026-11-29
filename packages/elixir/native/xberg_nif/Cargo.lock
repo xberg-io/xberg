@@ -8991,6 +8991,7 @@ dependencies = [
  "uuid",
  "v_htmlescape",
  "whatlang",
+ "windows-sys 0.61.2",
  "xberg-candle-ocr",
  "xberg-gliner",
  "xberg-libheif",

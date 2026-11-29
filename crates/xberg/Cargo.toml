@@ -1675,8 +1675,6 @@ ureq = { version = "3.5", default-features = false, features = [
 # `tower`/`azure-auth`/`bedrock-auth`/`copilot-auth`/`vertex-auth` addition: see the matching
 # comment on the non-Windows liter-llm entry above.
 [target.'cfg(all(target_os = "windows", not(target_arch = "wasm32")))'.dependencies]
-# File ID and change time of an open tessdata pack, so its digest memo is as safe as Unix's inode and ctime.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 liter-llm = { workspace = true, optional = true, features = [
     "native-http",
     "bedrock",
@@ -1694,6 +1692,8 @@ ureq = { version = "3.5", default-features = false, features = [
     "platform-verifier",
     "json",
 ], optional = true }
+# File ID and change time of an open tessdata pack, so its digest memo is as safe as Unix's inode and ctime.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
 xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.5.5", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
