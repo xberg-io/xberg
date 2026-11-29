@@ -226,3 +226,24 @@ fn should_list_only_the_answers_table_when_it_replaces_a_native_table() {
         ]
     );
 }
+
+#[test]
+fn should_give_the_elements_of_two_identical_table_answers_distinct_ids() {
+    let answer = "| Name | Qty |\n| --- | --- |\n| Bolts | 12 |";
+    let mut document = InternalDocument::default();
+    document.elements.push(paragraph_at(1, "one", 650.0, 700.0));
+    document.elements.push(page_break());
+    document.elements.push(paragraph_at(2, "two", 650.0, 700.0));
+    inject_region_results(
+        &mut document,
+        vec![
+            region_result(0, answer, region_hint(LayoutHintClass::Table, 300.0, 600.0)),
+            region_result(1, answer, region_hint(LayoutHintClass::Table, 300.0, 600.0)),
+        ],
+        None,
+    );
+
+    assert_eq!(document.tables.len(), 2);
+    let ids: ahash::AHashSet<_> = document.elements.iter().map(|element| element.id.clone()).collect();
+    assert_eq!(ids.len(), document.elements.len());
+}

@@ -678,6 +678,7 @@ fn splice_parsed_answer(
         element.depth += depth;
         element.page = Some(page_num);
         element.bbox = Some(region_box);
+        assign_unique_id(document, &mut element);
         next = match first {
             None => splice_element(document, next, element),
             Some(_) => {
@@ -702,6 +703,24 @@ fn splice_parsed_answer(
         });
     }
     first
+}
+
+/// Gives a spliced element an ID no element of `document` has. The parser numbered the answer's elements
+/// from zero with no page, so two answers would otherwise share IDs; the same loop as the formula splice.
+fn assign_unique_id(document: &InternalDocument, element: &mut InternalElement) {
+    let mut identity_index = document.elements.len() as u32;
+    loop {
+        element.id = crate::types::internal::InternalElementId::generate(
+            element.kind.discriminant(),
+            &element.text,
+            element.page,
+            identity_index,
+        );
+        if document.elements.iter().all(|existing| existing.id != element.id) {
+            break;
+        }
+        identity_index = identity_index.wrapping_add(1);
+    }
 }
 
 #[cfg(test)]
