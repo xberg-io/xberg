@@ -852,25 +852,28 @@ fn test_snap_superscript_baselines_records_the_raw_baseline() {
 #[test]
 fn test_snap_superscript_baselines_scales() {
     let mut extractor = TextExtractor::new();
-    let mut spans = Vec::with_capacity(50_002);
+    const BODY_SPANS: usize = 5_000;
+    let mut spans = Vec::with_capacity(BODY_SPANS + 2);
     // A real base+superscript pair we can assert on. ~keep
     spans.push(snap_span("x", 100.0, 700.0, 30.0, 12.0, 0));
     spans.push(snap_span("2", 130.0, 704.0, 4.0, 6.0, 1));
-    // 50k body spans spread across the page (distinct Y) — same font size,
+    // Body spans spread across the page (distinct Y) — same font size,
     // so none qualify as bases for each other; the cost is pure iteration. ~keep
-    for k in 0..50_000usize {
+    for k in 0..BODY_SPANS {
         let y = (k as f32) * 2.0; // spread across Y so each window is tiny ~keep
         spans.push(snap_span("a", 50.0, y, 6.0, 10.0, k + 2));
     }
     extractor.spans = spans;
 
-    let start = std::time::Instant::now();
+    super::super::span_ordering::SNAP_CANDIDATES_EXAMINED.set(0);
     extractor.snap_superscript_baselines();
-    let elapsed = start.elapsed();
 
+    // Each span scans only the spans within half an em below it, about four here; scanning
+    // every span per span examines 25 million.
+    let examined = super::super::span_ordering::SNAP_CANDIDATES_EXAMINED.get();
     assert!(
-        elapsed.as_secs() < 5,
-        "snap_superscript_baselines took {elapsed:?} on 50k spans — \
+        (BODY_SPANS..=8 * BODY_SPANS).contains(&examined),
+        "snap_superscript_baselines examined {examined} candidates for {BODY_SPANS} spans — \
              likely an O(n²) regression"
     );
     assert_eq!(

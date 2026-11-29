@@ -2564,12 +2564,16 @@ mod download_deadline_tests {
             "explicit override must win"
         );
 
+        // The closure hangs until released (or two minutes pass), far longer than any scheduling
+        // delay, so a generous ceiling still tells the 1s guard apart from waiting the hang out.
+        let (release, hang) = std::sync::mpsc::channel::<()>();
         let started = Instant::now();
-        let result = with_download_deadline("hung", || {
-            std::thread::sleep(Duration::from_secs(10));
+        let result = with_download_deadline("hung", move || {
+            let _ = hang.recv_timeout(Duration::from_secs(120));
             Ok::<(), String>(())
         });
         let elapsed = started.elapsed();
+        let _ = release.send(());
         #[allow(unsafe_code)]
         unsafe {
             std::env::remove_var("XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS");
@@ -2578,8 +2582,8 @@ mod download_deadline_tests {
         let err = result.expect_err("a closure that outlives the deadline must return Err");
         assert!(err.contains("timed out"), "error must mention the timeout, got: {err}");
         assert!(
-            elapsed < Duration::from_secs(3),
-            "guard must fire near the 1s deadline, not wait out the 10s sleep (took {elapsed:?})"
+            elapsed >= Duration::from_secs(1) && elapsed < Duration::from_secs(60),
+            "guard must fire at the 1s deadline, not wait out the hang (took {elapsed:?})"
         );
     }
 }
