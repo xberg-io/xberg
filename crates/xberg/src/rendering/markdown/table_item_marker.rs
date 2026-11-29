@@ -37,7 +37,8 @@ pub(super) fn join_table_to_item_marker(input: &str) -> Cow<'_, str> {
 }
 
 /// The open code fence after `line`: its character and length, or `None` outside a fence. A fence
-/// that opens a list item's first block starts on the marker line (`- ```), behind the markers.
+/// that opens a list item's first block starts on the marker line (`- ```), behind the markers. A
+/// backtick run followed by another backtick opens a code span, not a fence (CommonMark 4.5).
 fn next_fence_state(fence: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
     let run = |content: &str, c: char| content.chars().take_while(|&x| x == c).count();
     match fence {
@@ -51,7 +52,7 @@ fn next_fence_state(fence: Option<(char, usize)>, line: &str) -> Option<(char, u
             ['`', '~']
                 .into_iter()
                 .map(|c| (c, run(content, c)))
-                .find(|&(_, len)| len >= 3)
+                .find(|&(c, len)| len >= 3 && (c == '~' || !content[len..].contains('`')))
         }
     }
 }
@@ -229,6 +230,11 @@ mod tests {
     fn should_not_join_a_table_to_a_marker_inside_a_code_fence_gh3578() {
         let fenced = "```\n- \n  \n  | x |\n```\n";
         assert!(matches!(join_table_to_item_marker(fenced), Cow::Borrowed(_)));
+        let code_span_then_fence = "```a`b``c```\n\n```\n- \n  \n  | x |\n```\n";
+        assert!(matches!(
+            join_table_to_item_marker(code_span_then_fence),
+            Cow::Borrowed(_)
+        ));
         let fenced_on_marker = "- ```\n  - \n    \n    | x |\n  ```\n- \n  \n  | y |\n";
         assert_eq!(
             join_table_to_item_marker(fenced_on_marker),
