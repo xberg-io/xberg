@@ -29,7 +29,8 @@ pub(crate) fn map_output_format(format: XbergOutputFormat) -> LibOutputFormat {
 /// - `extract_metadata = true` (parse YAML frontmatter)
 /// - `include_document_structure = true` (populate document tree)
 /// - `preprocessing.enabled = true` (clean navigation and boilerplate before conversion)
-/// - `sup_symbol = "^"` and `sub_symbol = "~"` for Markdown output
+/// - `sup_symbol = "<sup>"` and `sub_symbol = "<sub>"` for Markdown output, the tags the Markdown
+///   renderer writes for a script annotation (GFM reads `~x~` as strikethrough)
 ///
 /// Sets output format based on the provided format parameter.
 pub(crate) fn resolve_conversion_options(
@@ -40,12 +41,12 @@ pub(crate) fn resolve_conversion_options(
     let mut opts = options.unwrap_or_else(|| ConversionOptions {
         extract_metadata: true,
         sup_symbol: if markdown_defaults {
-            "^".to_string()
+            "<sup>".to_string()
         } else {
             String::new()
         },
         sub_symbol: if markdown_defaults {
-            "~".to_string()
+            "<sub>".to_string()
         } else {
             String::new()
         },
@@ -292,8 +293,8 @@ mod tests {
     #[test]
     fn should_default_html_script_symbols_only_for_markdown_output() {
         let options = resolve_conversion_options(None, XbergOutputFormat::Markdown);
-        assert_eq!(options.sup_symbol, "^");
-        assert_eq!(options.sub_symbol, "~");
+        assert_eq!(options.sup_symbol, "<sup>");
+        assert_eq!(options.sub_symbol, "<sub>");
 
         for format in [
             XbergOutputFormat::Plain,
