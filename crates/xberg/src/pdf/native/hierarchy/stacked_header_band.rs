@@ -147,14 +147,7 @@ fn reorder_band(band: &mut [TextSpan]) {
     let columns = overlap_columns(&extents);
     let stacked = columns
         .iter()
-        .filter(|column| {
-            column
-                .members
-                .iter()
-                .filter(|&&index| span_has_ink(&band[index]))
-                .count()
-                >= 2
-        })
+        .filter(|column| stacks_two_rows(band, &column.members))
         .count();
     if stacked < STACKED_BAND_MIN_STACKED_COLUMNS {
         return;
@@ -175,6 +168,19 @@ fn reorder_band(band: &mut [TextSpan]) {
     for (slot, index) in band.iter_mut().zip(reading) {
         *slot = std::mem::take(&mut taken[index]);
     }
+}
+
+/// Whether the ink spans among `members` sit on two or more baselines: the touching runs of
+/// one word share a column but stack nothing.
+fn stacks_two_rows(band: &[TextSpan], members: &[usize]) -> bool {
+    let mut ink = members
+        .iter()
+        .map(|&index| &band[index])
+        .filter(|span| span_has_ink(span));
+    let Some(first) = ink.next() else {
+        return false;
+    };
+    ink.any(|span| (span.bbox.y - first.bbox.y).abs() > SAME_ROW_FRACTION * glyph_height(first).min(glyph_height(span)))
 }
 
 /// Give consecutive ink runs of one row that touch, within [`TOUCHING_RUN_GAP_FRACTION`] of
@@ -298,6 +304,28 @@ mod tests {
                 "i", "(dec)", "temp", "After", "RO", " TWO R D", "()", "Rcon", "After", "SU", " BWO R D", "()",
             ]
         );
+    }
+
+    /// Touching runs on one row share a column but stack nothing, so a band whose only two-span
+    /// columns are such runs keeps its order.
+    #[test]
+    fn joined_runs_on_one_row_do_not_make_a_stacked_column() {
+        let row = |line: usize| BAND_TOP - line as f32 * BAND_STEP;
+        let mut spans = rows(vec![
+            span("A", 20.0, row(0), 4.0),
+            span("B", 24.1, row(0), 4.0),
+            span("C", 60.0, row(0), 4.0),
+            span("D", 64.1, row(0), 4.0),
+            span("E", 35.0, row(1), 4.0),
+            span("F", 75.0, row(1), 4.0),
+            span("G", 10.0, row(2), 4.0),
+            span("H", 50.0, row(2), 4.0),
+        ]);
+        let before: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
+
+        read_stacked_header_bands(&mut spans);
+
+        assert_eq!(texts(&spans), before);
     }
 
     #[test]
