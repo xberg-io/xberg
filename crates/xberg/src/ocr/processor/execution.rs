@@ -2893,9 +2893,17 @@ pub(super) fn perform_ocr(
 
     let recognition = request.recognize(&api, image.source_dpi)?;
     let merged_read = recognition.merged_read();
+    let vertical_read = crate::ocr::table::reads_vertical_script(&config.language)
+        || (merged_read.is_some()
+            && recognition
+                .script_retry
+                .as_ref()
+                .is_some_and(script_retry::Outcome::is_vertical));
     let tsv_data_for_tables = recognition.tsv_data_for_tables.as_deref();
     let table_mark_symbols = match tsv_data_for_tables {
-        Some(tsv) if config.enable_table_detection && tsv.contains('_') => underscore_word_symbols(&api),
+        Some(tsv) if config.enable_table_detection && !vertical_read && tsv.contains('_') => {
+            underscore_word_symbols(&api)
+        }
         _ => Vec::new(),
     };
 
@@ -2972,7 +2980,7 @@ pub(super) fn perform_ocr(
         retained_hocr_read,
     };
 
-    let detected = if config.enable_table_detection {
+    let detected = if config.enable_table_detection && !vertical_read {
         request.detect_tables(
             TableDetection {
                 api: &api,
@@ -2992,6 +3000,13 @@ pub(super) fn perform_ocr(
             &mut page.metadata,
         )?
     } else {
+        if vertical_read {
+            tracing::debug!(
+                target: "xberg::ocr::tables",
+                language = %config.language,
+                "vertical-script read: text columns are not table columns; keeping the page as text"
+            );
+        }
         DetectedTables::empty()
     };
     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
