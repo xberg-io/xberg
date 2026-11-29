@@ -62,11 +62,20 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
         assert_eq!(dpi.original_dpi.horizontal, 96.0);
         assert_eq!(dpi.final_dpi, 179);
     }
-    assert!(!result.tables.iter().any(|table| matches!(table.page_number, 7 | 8)));
-    assert!(result.tables.iter().any(|table| table.page_number == 9));
+    // ~keep Page nine's only table was the false Figure 4 caption grid. Since 0d73a7dc33 rejects
+    // it, that low-confidence page holds no table either and takes the same stored-source retry,
+    // whose read spells more of the digital page's words (#3531).
+    assert!(result.tables.is_empty());
     let page_nine = pages[8].image_preprocessing.as_ref().unwrap();
-    assert_eq!(page_nine.original_dimensions.width, 2586);
-    assert_eq!(page_nine.original_dimensions.height, 3346);
+    assert_eq!(
+        (
+            page_nine.original_dimensions.width,
+            page_nine.original_dimensions.height,
+            page_nine.original_dpi.horizontal,
+            page_nine.final_dpi
+        ),
+        (1700, 2200, 96.0, 179)
+    );
     assert!(
         result.processing_warnings.iter().any(|warning| {
             warning.source == "ocr" && warning.message.contains("Page 7") && warning.message.contains("68%")
@@ -79,26 +88,24 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
     explicit.ocr.as_mut().unwrap().tesseract_config = Some(TesseractConfig::default());
     let control = run(&explicit);
     let control_pages = control.pages.as_ref().unwrap();
-    assert_eq!(
-        pages[8].content, control_pages[8].content,
-        "retain the existing page-9 table and text byte for byte"
-    );
     for index in [0, 1, 2, 3, 4, 5] {
         assert_eq!(
             pages[index].content, control_pages[index].content,
             "do not retry ordinarily readable pages"
         );
     }
-    assert_eq!(
-        control_pages[6]
-            .image_preprocessing
-            .as_ref()
-            .unwrap()
-            .original_dimensions
-            .width,
-        2586,
-        "explicit Tesseract options stay on the rendered route"
-    );
+    for index in [6, 8] {
+        assert_eq!(
+            control_pages[index]
+                .image_preprocessing
+                .as_ref()
+                .unwrap()
+                .original_dimensions
+                .width,
+            2586,
+            "explicit Tesseract options stay on the rendered route"
+        );
+    }
 }
 
 fn assert_birgit_render_geometry(result: &xberg::ExtractedDocument) {

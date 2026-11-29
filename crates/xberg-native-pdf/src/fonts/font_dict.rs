@@ -20,6 +20,13 @@ use std::sync::Arc;
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
+// Entries this thread expanded from /W and /W2 `cfirst clast` ranges, so a test can bound the expansion without
+// timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static CID_RANGE_INSERTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn record_missing_tounicode_warning(doc: &PdfDocument, base_font: &str) {
     use crate::extractors::warnings::{Warning, WarningCategory};
 
@@ -2730,6 +2737,8 @@ impl FontInfo {
                         break;
                     }
                     for cid in cid_start..=cid_end {
+                        #[cfg(test)]
+                        CID_RANGE_INSERTS.set(CID_RANGE_INSERTS.get() + 1);
                         metrics.insert(cid, metric);
                     }
                 }
@@ -2879,6 +2888,8 @@ impl FontInfo {
                         break;
                     }
                     for cid in cid_start..=cid_end {
+                        #[cfg(test)]
+                        CID_RANGE_INSERTS.set(CID_RANGE_INSERTS.get() + 1);
                         widths.insert(cid, width);
                     }
                 }
@@ -12475,14 +12486,10 @@ mod tests {
         }
         let dict = HashMap::from([("W".to_string(), Object::Array(w))]);
 
-        let started = std::time::Instant::now();
+        CID_RANGE_INSERTS.set(0);
         let widths = FontInfo::parse_cid_widths(&dict, "Foo").expect("widths");
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "took {:?}",
-            started.elapsed()
-        );
+        assert_cid_range_expansion_hit_the_budget();
         assert_eq!(widths.get(&7), Some(&500.0));
     }
 
@@ -12500,15 +12507,21 @@ mod tests {
         }
         let dict = HashMap::from([("W2".to_string(), Object::Array(w2))]);
 
-        let started = std::time::Instant::now();
+        CID_RANGE_INSERTS.set(0);
         let metrics = FontInfo::parse_cid_vertical_metrics(&dict, "Foo").expect("metrics");
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "took {:?}",
-            started.elapsed()
-        );
+        assert_cid_range_expansion_hit_the_budget();
         assert!(metrics.contains_key(&7));
+    }
+
+    /// 5_000 full 65_536-CID ranges would expand 327 million entries; the budget admits whole ranges
+    /// until the next would pass it, so the expansion stops within one range of the cap.
+    fn assert_cid_range_expansion_hit_the_budget() {
+        let expanded = CID_RANGE_INSERTS.get();
+        assert!(
+            (MAX_CID_RANGE_INSERTS - 65_536..=MAX_CID_RANGE_INSERTS).contains(&expanded),
+            "{expanded} CID range entries expanded for a budget of {MAX_CID_RANGE_INSERTS}"
+        );
     }
 
     /// Control: an Identity-H predefined name with no font program is flagged

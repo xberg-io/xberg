@@ -21,12 +21,17 @@ use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
+use crate::types::TextAnnotation;
+
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 /// Byte range of one equation in rendered Markdown, `$` delimiters included, and whether it is
 /// display math.
 pub(crate) type MathSpan = (Range<usize>, bool);
+
+/// A table cell's Markdown text, its equations and its script annotations.
+pub(crate) type CellMarkdown = (String, Vec<MathSpan>, Vec<TextAnnotation>);
 
 /// Tracks document element ordering (paragraphs, tables, and drawings interleaved).
 #[cfg_attr(alef, alef(skip))]
@@ -915,7 +920,11 @@ fn heading_level_from_style_name(style: &str) -> Option<u8> {
     }
 }
 
-/// The relationship ids of the header and footer parts the sections show, each once, in section order.
+/// One active header or footer reference: the part's relationship id and the page type it shows on.
+type ActiveReference<'a> = (&'a str, HeaderFooterType);
+
+/// The header and footer parts the sections show, each once, in section order, with the type
+/// of the reference that first shows each.
 ///
 /// A section shows its default-type reference, plus its first-page reference when it sets
 /// `w:titlePg` and its even-page reference when `evenAndOddHeaders` is on. A type a section
@@ -923,7 +932,12 @@ fn heading_level_from_style_name(style: &str) -> Option<u8> {
 fn active_reference_ids(
     sections: &[super::section::SectionProperties],
     even_and_odd_headers: bool,
-) -> (Vec<&str>, Vec<&str>) {
+) -> (Vec<ActiveReference<'_>>, Vec<ActiveReference<'_>>) {
+    const SLOT_TYPES: [HeaderFooterType; 3] = [
+        HeaderFooterType::First,
+        HeaderFooterType::Default,
+        HeaderFooterType::Even,
+    ];
     fn slot(kind: HeaderFooterType) -> usize {
         match kind {
             HeaderFooterType::First => 0,
@@ -935,16 +949,16 @@ fn active_reference_ids(
         inherited: &mut [Option<&'a str>; 3],
         refs: &'a [(HeaderFooterType, String)],
         wanted: [bool; 3],
-        out: &mut Vec<&'a str>,
+        out: &mut Vec<ActiveReference<'a>>,
     ) {
         for (kind, id) in refs {
             inherited[slot(*kind)] = Some(id.as_str());
         }
         for (index, active) in wanted.into_iter().enumerate() {
             if let Some(id) = inherited[index].filter(|_| active)
-                && !out.contains(&id)
+                && !out.iter().any(|(seen, _)| *seen == id)
             {
-                out.push(id);
+                out.push((id, SLOT_TYPES[index]));
             }
         }
     }
@@ -971,9 +985,13 @@ impl Document {
     /// `w:evenAndOddHeaders`. A type a section gives no reference for is inherited from the
     /// previous section; a part no section reaches is not returned.
     pub(crate) fn active_headers_footers(&self) -> (Vec<&HeaderFooter>, Vec<&HeaderFooter>) {
-        fn parts<'a>(parts: &'a [HeaderFooter], rel_ids: &[String], ids: Vec<&str>) -> Vec<&'a HeaderFooter> {
+        fn parts<'a>(
+            parts: &'a [HeaderFooter],
+            rel_ids: &[String],
+            ids: Vec<ActiveReference<'_>>,
+        ) -> Vec<&'a HeaderFooter> {
             ids.into_iter()
-                .filter_map(|id| {
+                .filter_map(|(id, _)| {
                     let at = rel_ids.iter().position(|rel_id| rel_id == id)?;
                     parts.get(at)
                 })
@@ -1481,17 +1499,29 @@ impl Paragraph {
         text
     }
 
-    /// Render inline runs as markdown (no paragraph-level wrapping).
+    /// Render inline runs as markdown (no paragraph-level wrapping), writing a script run as
+    /// `<sup>`/`<sub>`, as the Markdown renderer writes a script annotation.
     ///
     /// Uses a two-level grouping strategy to avoid spurious marker sequences like `****`:
     /// 1. Groups consecutive runs that share the same bold/italic/hyperlink properties.
     /// 2. Within each group, opens bold/italic once and toggles underline/strikethrough per run.
     pub(crate) fn runs_to_markdown(&self) -> String {
-        self.runs_to_markdown_with_math().0
+        self.write_runs(None).0
     }
 
-    /// [`Self::runs_to_markdown`], with the span of each equation it writes.
-    pub(crate) fn runs_to_markdown_with_math(&self) -> (String, Vec<MathSpan>) {
+    /// [`Self::runs_to_markdown`] without the script, underline and strikethrough markup, with the
+    /// span of each equation it writes and an annotation for each such run instead. Text the
+    /// renderer escapes cannot carry markup the renderer owns, so element and cell text takes
+    /// them as annotations.
+    pub(crate) fn runs_to_markdown_with_annotations(&self) -> (String, Vec<MathSpan>, Vec<TextAnnotation>) {
+        let mut scripts = Vec::new();
+        let (text, math) = self.write_runs(Some(&mut scripts));
+        (text, math, scripts)
+    }
+
+    /// Write the runs, scripts, underline and strikethrough as markup when `scripts` is `None`,
+    /// otherwise as annotations.
+    fn write_runs(&self, mut scripts: Option<&mut Vec<TextAnnotation>>) -> (String, Vec<MathSpan>) {
         let mut text = String::new();
         let mut math = Vec::new();
         let mut i = 0;
@@ -1527,9 +1557,7 @@ impl Paragraph {
             let group_end = j;
 
             let all_same_inner = self.runs[group_start..group_end].iter().all(|r| {
-                r.underline == run.underline
-                    && r.strikethrough == run.strikethrough
-                    && r.script_marker() == run.script_marker()
+                r.underline == run.underline && r.strikethrough == run.strikethrough && r.script() == run.script()
             });
 
             if all_same_inner {
@@ -1548,7 +1576,7 @@ impl Paragraph {
                     hyperlink_url: run.hyperlink_url.clone(),
                     ..Default::default()
                 };
-                text.push_str(&merged_run.to_markdown());
+                merged_run.write_markdown(&mut text, scripts.as_deref_mut());
             } else {
                 if run.hyperlink_url.is_some() {
                     text.push('[');
@@ -1561,35 +1589,41 @@ impl Paragraph {
                     text.push('*');
                 }
 
-                let mut script_marker = None;
+                let mut script = None;
+                let mut script_start = text.len();
                 for r in &self.runs[group_start..group_end] {
-                    let next_marker = r.script_marker();
-                    if next_marker != script_marker {
-                        if let Some(marker) = script_marker {
-                            text.push(marker);
+                    let next_script = r.script();
+                    if next_script != script {
+                        if let Some(open) = script {
+                            open.close(&mut text, script_start, scripts.as_deref_mut());
                         }
-                        if let Some(marker) = next_marker {
-                            text.push(marker);
+                        if let Some(next) = next_script {
+                            script_start = next.open(&mut text, scripts.is_some());
                         }
-                        script_marker = next_marker;
+                        script = next_script;
                     }
-                    if r.underline {
+                    let annotated = scripts.is_some();
+                    if r.underline && !annotated {
                         text.push_str("<u>");
                     }
-                    if r.strikethrough {
+                    if r.strikethrough && !annotated {
                         text.push_str("~~");
                     }
+                    let start = text.len();
                     text.push_str(&r.text);
-                    if r.strikethrough {
+                    if let Some(annotations) = scripts.as_deref_mut() {
+                        r.annotate_line_styles(annotations, start, text.len());
+                    }
+                    if r.strikethrough && !annotated {
                         text.push_str("~~");
                     }
-                    if r.underline {
+                    if r.underline && !annotated {
                         text.push_str("</u>");
                     }
                 }
 
-                if let Some(marker) = script_marker {
-                    text.push(marker);
+                if let Some(open) = script {
+                    open.close(&mut text, script_start, scripts.as_deref_mut());
                 }
                 if run.bold && run.italic {
                     text.push_str("***");
@@ -1671,11 +1705,11 @@ impl Run {
         }
     }
 
-    fn script_marker(&self) -> Option<char> {
+    fn script(&self) -> Option<Script> {
         if self.superscript {
-            Some('^')
+            Some(Script::Superscript)
         } else if self.subscript {
-            Some('~')
+            Some(Script::Subscript)
         } else {
             None
         }
@@ -1693,9 +1727,16 @@ impl Run {
                 format!("${}$", latex)
             };
         }
+        let mut out = String::new();
+        self.write_markdown(&mut out, None);
+        out
+    }
 
+    /// Append this text run's markdown to `out`, its script, underline and strikethrough as markup
+    /// when `scripts` is `None`, otherwise as annotations over its text in `out`.
+    fn write_markdown(&self, out: &mut String, mut scripts: Option<&mut Vec<TextAnnotation>>) {
         if self.text.is_empty() {
-            return String::new();
+            return;
         }
 
         let extra = (if self.bold && self.italic {
@@ -1706,17 +1747,18 @@ impl Run {
             0
         }) + (if self.strikethrough { 4 } else { 0 })
             + (if self.underline { 7 } else { 0 })
-            + (if self.script_marker().is_some() { 2 } else { 0 })
+            + (if self.script().is_some() { 11 } else { 0 })
             + self.hyperlink_url.as_ref().map_or(0, |u| u.len() + 4);
-        let mut out = String::with_capacity(self.text.len() + extra);
+        out.reserve(self.text.len() + extra);
 
+        let annotated = scripts.is_some();
         if self.hyperlink_url.is_some() {
             out.push('[');
         }
-        if self.underline {
+        if self.underline && !annotated {
             out.push_str("<u>");
         }
-        if self.strikethrough {
+        if self.strikethrough && !annotated {
             out.push_str("~~");
         }
         if self.bold && self.italic {
@@ -1727,12 +1769,14 @@ impl Run {
             out.push('*');
         }
 
-        if let Some(marker) = self.script_marker() {
-            out.push(marker);
-        }
+        let script = self.script();
+        let script_start = script.map_or(out.len(), |script| script.open(out, annotated));
         out.push_str(&self.text);
-        if let Some(marker) = self.script_marker() {
-            out.push(marker);
+        if let Some(annotations) = scripts.as_deref_mut() {
+            self.annotate_line_styles(annotations, script_start, out.len());
+        }
+        if let Some(script) = script {
+            script.close(out, script_start, scripts);
         }
 
         if self.bold && self.italic {
@@ -1742,10 +1786,10 @@ impl Run {
         } else if self.italic {
             out.push('*');
         }
-        if self.strikethrough {
+        if self.strikethrough && !annotated {
             out.push_str("~~");
         }
-        if self.underline {
+        if self.underline && !annotated {
             out.push_str("</u>");
         }
         if let Some(ref url) = self.hyperlink_url {
@@ -1753,36 +1797,100 @@ impl Run {
             out.push_str(url);
             out.push(')');
         }
+    }
 
-        out
+    /// Record this run's underline and strikethrough over `start..end`, its text in the output.
+    fn annotate_line_styles(&self, annotations: &mut Vec<TextAnnotation>, start: usize, end: usize) {
+        if start >= end {
+            return;
+        }
+        let (start, end) = (start as u32, end as u32);
+        if self.underline {
+            annotations.push(crate::types::builder::underline(start, end));
+        }
+        if self.strikethrough {
+            annotations.push(crate::types::builder::strikethrough(start, end));
+        }
+    }
+}
+
+/// A run's vertical alignment off the baseline.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Superscript,
+    Subscript,
+}
+
+impl Script {
+    /// Open the script in `out` and return where its text starts. An annotated script writes no tag.
+    fn open(self, out: &mut String, annotated: bool) -> usize {
+        if !annotated {
+            out.push_str(match self {
+                Self::Superscript => "<sup>",
+                Self::Subscript => "<sub>",
+            });
+        }
+        out.len()
+    }
+
+    /// Close the script opened at `start`: a closing tag, or an annotation over its text.
+    fn close(self, out: &mut String, start: usize, scripts: Option<&mut Vec<TextAnnotation>>) {
+        let Some(scripts) = scripts else {
+            out.push_str(match self {
+                Self::Superscript => "</sup>",
+                Self::Subscript => "</sub>",
+            });
+            return;
+        };
+        if start < out.len() {
+            let (start, end) = (start as u32, out.len() as u32);
+            scripts.push(match self {
+                Self::Superscript => crate::types::builder::superscript(start, end),
+                Self::Subscript => crate::types::builder::subscript(start, end),
+            });
+        }
     }
 }
 
 impl TableCell {
     /// The cell's Markdown text as [`Table::to_cell_grid`] writes it, with the span of each
-    /// equation in that text.
-    fn markdown_with_math(&self) -> (String, Vec<MathSpan>) {
+    /// equation in that text and its scripts as annotations instead of tags.
+    fn markdown_with_annotations(&self) -> CellMarkdown {
         let mut text = String::new();
         let mut math = Vec::new();
+        let mut scripts = Vec::new();
         for (index, paragraph) in self.paragraphs.iter().enumerate() {
             if index > 0 {
                 text.push(' ');
             }
             let offset = text.len();
-            let (paragraph_text, spans) = paragraph.runs_to_markdown_with_math();
+            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
             text.push_str(&paragraph_text);
             math.extend(
                 spans
                     .into_iter()
                     .map(|(range, display)| (range.start + offset..range.end + offset, display)),
             );
+            scripts.extend(paragraph_scripts.into_iter().map(|mut annotation| {
+                annotation.start += offset as u32;
+                annotation.end += offset as u32;
+                annotation
+            }));
         }
         // A span opens and closes with `$`, so trimming never cuts one; it only moves.
         let leading = text.len() - text.trim_start().len();
         for (range, _) in &mut math {
             *range = range.start - leading..range.end - leading;
         }
-        (text.trim().to_string(), math)
+        let trimmed = text.trim();
+        // A script's own leading or trailing whitespace can be trimmed; the script keeps the rest.
+        let kept = |offset: u32| (offset as usize).saturating_sub(leading).min(trimmed.len()) as u32;
+        scripts.retain_mut(|annotation| {
+            annotation.start = kept(annotation.start);
+            annotation.end = kept(annotation.end);
+            annotation.start < annotation.end
+        });
+        (trimmed.to_string(), math, scripts)
     }
 
     /// An empty cell spanning `columns` grid columns. It stands for the columns a row leaves
@@ -1824,10 +1932,11 @@ impl Table {
         })
     }
 
-    /// `to_cell_grid(Paragraph::runs_to_markdown)`, with the span of each equation in its cell's
-    /// text. Equations are located while the text is written, never found by scanning it.
-    pub(crate) fn to_markdown_cell_grid_with_math(&self) -> Vec<Vec<(String, Vec<MathSpan>)>> {
-        self.layout_cells(TableCell::markdown_with_math)
+    /// `to_cell_grid(Paragraph::runs_to_markdown)` without script tags, with the span of each
+    /// equation and a script annotation for each script in its cell's text. Both are located
+    /// while the text is written, never found by scanning it.
+    pub(crate) fn to_markdown_cell_grid_with_annotations(&self) -> Vec<Vec<CellMarkdown>> {
+        self.layout_cells(TableCell::markdown_with_annotations)
     }
 
     /// Lay out one value per grid position: a cell's at its origin, the default in every column
@@ -4362,20 +4471,25 @@ impl<R: Read + Seek> DocxParser<R> {
         }
 
         let (active_headers, active_footers) = active_reference_ids(&document.sections, document.even_and_odd_headers);
-        let active: ahash::AHashSet<String> = active_headers
-            .into_iter()
-            .chain(active_footers)
-            .map(str::to_string)
-            .collect();
+        let mut active: AHashMap<String, HeaderFooterType> = AHashMap::new();
+        for (id, kind) in active_headers.into_iter().chain(active_footers) {
+            active.entry(id.to_string()).or_insert(kind);
+        }
         let targets: Vec<_> = targets
             .into_iter()
-            .filter(|(_, _, rel_id)| active.contains(rel_id))
+            .filter_map(|(is_header, path, rel_id)| {
+                let kind = *active.get(&rel_id)?;
+                Some((is_header, path, rel_id, kind))
+            })
             .collect();
 
-        for (is_header, path, rel_id) in targets {
+        for (is_header, path, rel_id, header_type) in targets {
             match self.read_file(&path) {
                 Ok(xml) => {
-                    let mut header_footer = HeaderFooter::default();
+                    let mut header_footer = HeaderFooter {
+                        header_type,
+                        ..HeaderFooter::default()
+                    };
                     self.parse_header_footer_content(&xml, &mut header_footer, budget, &mut document.warnings)?;
                     if is_header {
                         document.headers.push(header_footer);
@@ -8716,6 +8830,16 @@ mod tests {
         headers: &[&str],
         settings: Option<&str>,
     ) -> Vec<String> {
+        sectioned_document(lead, sects, headers, settings)
+            .active_headers_footers()
+            .0
+            .iter()
+            .map(|header| header.paragraphs[0].runs_to_markdown())
+            .collect()
+    }
+
+    /// The document [`active_header_texts_after`] reads its headers from.
+    fn sectioned_document(lead: &str, sects: &[(&str, &str)], headers: &[&str], settings: Option<&str>) -> Document {
         const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         let wml = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let mut body = String::from(lead);
@@ -8746,15 +8870,31 @@ mod tests {
             parts.push(("word/settings.xml".into(), settings.into()));
         }
         let extra: Vec<(&str, &str)> = parts.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
-        let doc = parse_bytes(&docx_with_list_style(&body, &extra));
-        doc.active_headers_footers()
-            .0
-            .iter()
-            .map(|header| header.paragraphs[0].runs_to_markdown())
-            .collect()
+        parse_bytes(&docx_with_list_style(&body, &extra))
     }
 
     const HDR_DEFAULT_1: &str = r#"<w:headerReference w:type="default" r:id="rId1"/>"#;
+
+    #[test]
+    fn each_header_part_carries_the_type_of_the_section_reference_that_shows_it() {
+        let refs = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/><w:headerReference w:type="even" r:id="rId3"/><w:titlePg/>"#;
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:evenAndOddHeaders/></w:settings>"#;
+        let doc = sectioned_document("", &[("", refs)], &["Default", "First", "Even"], Some(settings));
+        let types: Vec<(String, HeaderFooterType)> = doc
+            .active_headers_footers()
+            .0
+            .iter()
+            .map(|header| (header.paragraphs[0].runs_to_markdown(), header.header_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("First".to_string(), HeaderFooterType::First),
+                ("Default".to_string(), HeaderFooterType::Default),
+                ("Even".to_string(), HeaderFooterType::Even),
+            ]
+        );
+    }
 
     #[test]
     fn a_second_title_pg_section_adds_no_duplicate_of_the_parts_it_inherits() {
@@ -9430,13 +9570,13 @@ mod tests {
         }
         table.rows.push(row);
 
-        let grid = table.to_markdown_cell_grid_with_math();
+        let grid = table.to_markdown_cell_grid_with_annotations();
         let texts: Vec<Vec<String>> = grid
             .iter()
-            .map(|row| row.iter().map(|(text, _)| text.clone()).collect())
+            .map(|row| row.iter().map(|(text, _, _)| text.clone()).collect())
             .collect();
         assert_eq!(texts, table.to_cell_grid(Paragraph::runs_to_markdown));
-        for ((text, math), (_, expected)) in grid[0].iter().zip(&cells) {
+        for ((text, math, _), (_, expected)) in grid[0].iter().zip(&cells) {
             let spans: Vec<(&str, bool)> = math
                 .iter()
                 .map(|(range, display)| (&text[range.clone()], *display))

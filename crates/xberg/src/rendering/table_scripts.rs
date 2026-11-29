@@ -31,8 +31,13 @@ pub(crate) fn read_annotations(
             return AHashMap::new();
         };
         let annotation = record.annotation;
-        if !matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript)
-            || annotation.start >= annotation.end
+        if !matches!(
+            annotation.kind,
+            AnnotationKind::Superscript
+                | AnnotationKind::Subscript
+                | AnnotationKind::Underline
+                | AnnotationKind::Strikethrough
+        ) || annotation.start >= annotation.end
             || text.get(annotation.start as usize..annotation.end as usize).is_none()
         {
             return AHashMap::new();

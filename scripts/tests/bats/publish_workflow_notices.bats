@@ -15,7 +15,7 @@ setup() {
 	for platform in linux-x64-musl linux-x64-gnu; do
 		printf '{"files":["binding.node"]}\n' >"crates/xberg-node/npm/$platform/package.json"
 	done
-	for notice in tesseract-5.5.5/LICENSE tesseract-5.5.5/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
+	for notice in tesseract-5.5.4/LICENSE tesseract-5.5.4/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
 		mkdir -p "build-output/licenses/xberg-system-ocr/$(dirname "$notice")"
 		printf OCR >"build-output/licenses/xberg-system-ocr/$notice"
 	done
@@ -326,7 +326,7 @@ assert len(packaging) == 1, f"expected one Dart archive packaging step, found {l
 index, checkout = checkouts[0]
 assert index < packaging[0], "Dart source checkout must precede packaging"
 producer = job("dart-server-natives")
-pin = re.findall(r"uses: (actions/checkout@\S+)", producer)
+pin = sorted(set(re.findall(r"uses: (actions/checkout@\S+)", producer)))
 assert len(pin) == 1 and f"uses: {pin[0]}" in checkout, "Dart checkout must match its producer's action pin"
 for setting in ("ref: ${{ needs.prepare.outputs.checkout_ref }}", "fetch-depth: 0", "submodules: false", "persist-credentials: false"):
     assert setting in checkout, f"Dart source checkout missing {setting}"

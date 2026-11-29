@@ -9,7 +9,7 @@ fn test_resolve_all_installed_languages_success() {
     std::fs::write(tessdata.join("fra.traineddata"), b"").unwrap();
     std::fs::write(tessdata.join("deu.traineddata"), b"").unwrap();
 
-    let result = resolve_all_installed_languages(tessdata.to_str().unwrap()).unwrap();
+    let result = resolve_all_installed_languages(tessdata).unwrap();
     assert_eq!(result, "deu+eng+fra");
 }
 
@@ -21,7 +21,7 @@ fn test_resolve_all_installed_languages_excludes_osd() {
     std::fs::write(tessdata.join("eng.traineddata"), b"").unwrap();
     std::fs::write(tessdata.join("osd.traineddata"), b"").unwrap();
 
-    let result = resolve_all_installed_languages(tessdata.to_str().unwrap()).unwrap();
+    let result = resolve_all_installed_languages(tessdata).unwrap();
     assert_eq!(result, "eng");
 }
 
@@ -33,7 +33,7 @@ fn test_resolve_all_installed_languages_excludes_equ() {
     std::fs::write(tessdata.join("eng.traineddata"), b"").unwrap();
     std::fs::write(tessdata.join("equ.traineddata"), b"").unwrap();
 
-    let result = resolve_all_installed_languages(tessdata.to_str().unwrap()).unwrap();
+    let result = resolve_all_installed_languages(tessdata).unwrap();
     assert_eq!(result, "eng");
 }
 
@@ -45,20 +45,20 @@ fn test_resolve_all_installed_languages_excludes_unknown() {
     std::fs::write(tessdata.join("eng.traineddata"), b"").unwrap();
     std::fs::write(tessdata.join("notareal.traineddata"), b"").unwrap();
 
-    let result = resolve_all_installed_languages(tessdata.to_str().unwrap()).unwrap();
+    let result = resolve_all_installed_languages(tessdata).unwrap();
     assert_eq!(result, "eng");
 }
 
 #[test]
 fn test_resolve_all_installed_languages_empty_dir() {
     let dir = tempfile::tempdir().unwrap();
-    let result = resolve_all_installed_languages(dir.path().to_str().unwrap());
+    let result = resolve_all_installed_languages(dir.path());
     assert!(result.is_err());
 }
 
 #[test]
 fn test_resolve_all_installed_languages_empty_path() {
-    let result = resolve_all_installed_languages("");
+    let result = resolve_all_installed_languages(Path::new(""));
     assert!(result.is_err());
 }
 
@@ -1226,7 +1226,29 @@ fn test_a_wrong_best_pack_in_a_read_only_cache_is_used_as_given() {
     assert_eq!(std::fs::read(managed.join("eng.traineddata")).unwrap(), b"fast");
 }
 
-#[cfg(unix)]
+#[test]
+fn a_windows_change_time_names_the_instant_its_ticks_count_to_and_zero_names_none() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+    assert_eq!(system_time_from_file_time(UNIX_EPOCH_TICKS), Some(UNIX_EPOCH));
+    assert_eq!(
+        system_time_from_file_time(UNIX_EPOCH_TICKS + 12_345_678),
+        Some(UNIX_EPOCH + Duration::new(1, 234_567_800))
+    );
+    assert_eq!(
+        system_time_from_file_time(1),
+        UNIX_EPOCH.checked_sub(Duration::new(11_644_473_599, 999_999_900))
+    );
+    assert_eq!(
+        system_time_from_file_time(0),
+        None,
+        "a file system that keeps no change time"
+    );
+    assert_eq!(system_time_from_file_time(-1), None);
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn a_stamp_is_settled_only_once_both_its_times_are_outside_the_racy_window() {
     use std::time::{Duration, SystemTime};
@@ -1234,7 +1256,7 @@ fn a_stamp_is_settled_only_once_both_its_times_are_outside_the_racy_window() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("eng.traineddata");
     std::fs::write(&path, b"model").unwrap();
-    let stamp = |path: &Path| FileStamp::of(&std::fs::metadata(path).unwrap()).unwrap();
+    let stamp = |path: &Path| FileStamp::of_path(path).unwrap();
     let now = SystemTime::now();
     let hour = Duration::from_secs(3600);
 

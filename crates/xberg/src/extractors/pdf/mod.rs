@@ -2544,8 +2544,12 @@ fn insert_image_ocr_text_anchor(doc: &mut InternalDocument, anchor: InternalElem
     doc.elements.insert(at, anchor);
 }
 
-#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut element: InternalElement) {
+/// Gives `element`, about to be spliced into `doc`, an ID no element of `doc` has.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+fn assign_unique_element_id(doc: &InternalDocument, element: &mut InternalElement) {
     // ~keep Insertion positions can be reused after shifts; allocate a fresh identity without renumbering old IDs.
     let mut identity_index = doc.elements.len() as u32;
     loop {
@@ -2560,6 +2564,11 @@ fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut el
         }
         identity_index = identity_index.wrapping_add(1);
     }
+}
+
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut element: InternalElement) {
+    assign_unique_element_id(doc, &mut element);
     // ~keep Preserve stable element IDs while moving positional relationship endpoints with their elements.
     for relationship in &mut doc.relationships {
         if relationship.source >= at as u32 {
@@ -3696,7 +3705,7 @@ impl PdfExtractor {
             pdf_page_coordinate_frames,
             extraction_method,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_text_pages,
+            &ocr_text_pages,
         );
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3737,14 +3746,24 @@ impl PdfExtractor {
         );
 
         #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
-        native_finalize::inject_vlm_region_results(
+        if native_finalize::inject_vlm_region_results(
             &mut doc,
             config,
             markdown_layout_images.as_deref(),
             markdown_layout_hints.as_deref(),
             markdown_layout_detections.as_deref(),
         )
-        .await;
+        .await
+        {
+            native_finalize::reconcile_region_answer_pages(
+                &mut doc,
+                extraction_method,
+                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                &ocr_text_pages,
+                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+                &[],
+            );
+        }
 
         native_finalize::account_document_text(&doc, config)?;
 

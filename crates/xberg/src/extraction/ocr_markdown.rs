@@ -12,9 +12,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CowStr, Event, Tag, TagEnd};
 use regex::Regex;
 
+use crate::core::config::OutputFormat;
 use crate::extractors::MarkdownExtractor;
 use crate::extractors::security::{SecurityLimits, TableValidator};
 use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
@@ -40,7 +41,10 @@ const SUP_CLOSE: char = '\u{E001}';
 const SUB_OPEN: char = '\u{E002}';
 const SUB_CLOSE: char = '\u{E003}';
 const LINE_BREAK: char = '\u{E004}';
-const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK];
+/// The one cell of the table that holds an HTML table's place inside a list item or blockquote until
+/// [`splice_nested_tables`] puts the parsed table there. ~keep
+const NESTED_TABLE: char = '\u{E005}';
+const MARKERS: [char; 6] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK, NESTED_TABLE];
 
 /// A numeric character reference to a marker (`&#xE000;`, `&#57344`), which the HTML parser would
 /// decode into one. Without its `;` a reference ends at the first character that cannot continue it,
@@ -48,7 +52,7 @@ const MARKERS: [char; 5] = [SUP_OPEN, SUP_CLOSE, SUB_OPEN, SUB_CLOSE, LINE_BREAK
 /// until nothing matches.
 #[cfg(feature = "html")]
 static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)&#x0*e00[0-4](?:;|([^0-9a-f;]|$))|&#0*5734[4-8](?:;|([^0-9;]|$))")
+    Regex::new(r"(?i)&#x0*e00[0-5](?:;|([^0-9a-f;]|$))|&#0*5734[4-9](?:;|([^0-9;]|$))")
         .expect("marker reference regex is valid")
 });
 
@@ -68,6 +72,15 @@ enum Segment<'a> {
     Text(&'a str),
 }
 
+/// Whether OCR Markdown is parsed into the page document for `output_format`: the formats whose
+/// renderers draw its headings, lists and tables. Any other output keeps the response text.
+pub(crate) fn parses_ocr_markdown(output_format: Option<&OutputFormat>) -> bool {
+    matches!(
+        output_format,
+        Some(OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html)
+    )
+}
+
 /// Parse the Markdown a VLM returned into an OCR page document. `limits` are the caller's
 /// security limits, applied to the HTML table parse.
 ///
@@ -84,8 +97,11 @@ pub(crate) fn markdown_ocr_document(
     let mut lifted = false;
     for segment in split_html_tables(&text) {
         let part = match segment {
-            Segment::Markdown(markdown) => parse_markdown(markdown, &mut lifted),
-            Segment::HtmlTable(html) => parse_html_table(html, limits)?.or_else(|| parse_markdown(html, &mut lifted)),
+            Segment::Markdown(markdown) => parse_markdown(markdown, &mut lifted, limits)?,
+            Segment::HtmlTable(html) => match parse_html_table(html, limits)? {
+                Some(table) => Some(table),
+                None => parse_markdown(html, &mut lifted, limits)?,
+            },
             Segment::Text(text) => Some(text_paragraph(text)),
         };
         let Some(mut part) = part else {
@@ -137,10 +153,15 @@ fn text_paragraph(text: &str) -> InternalDocument {
     builder.build()
 }
 
-/// `lifted` is set when an inline tag became structure.
-fn parse_markdown(markdown: &str, lifted: &mut bool) -> Option<InternalDocument> {
+/// `lifted` is set when an inline tag became structure. An HTML table that is a whole HTML block in
+/// a list item or blockquote is parsed with `limits`, as a table at the start of a line is.
+fn parse_markdown(
+    markdown: &str,
+    lifted: &mut bool,
+    limits: Option<&SecurityLimits>,
+) -> crate::Result<Option<InternalDocument>> {
     if markdown.trim().is_empty() {
-        return Some(InternalDocument::new("markdown"));
+        return Ok(Some(InternalDocument::new("markdown")));
     }
     let mut events: Vec<Event> = crate::extractors::markdown_utils::markdown_events(markdown);
     // The parser decodes `&#xE000;` into a marker; only a lifted tag may make one. ~keep
@@ -152,9 +173,104 @@ fn parse_markdown(markdown: &str, lifted: &mut bool) -> Option<InternalDocument>
         }
     }
     *lifted |= lift_inline_html(&mut events);
+    let (events, nested) = lift_nested_html_tables(events, limits)?;
     let mut document = MarkdownExtractor::build_internal_document(&events, &None);
+    splice_nested_tables(&mut document, nested);
     demote_raw_html(&mut document);
-    document.images.is_empty().then_some(document)
+    Ok(document.images.is_empty().then_some(document))
+}
+
+/// Replace each HTML block that is one whole `<table>` with a one-cell stand-in table, so the Markdown
+/// builder places it where the block is, in a list item or blockquote, and return the parsed tables in
+/// order. Table blocks at the start of a line are split off before the Markdown parse, so only nested
+/// ones reach here; a block the HTML parser does not read as exactly one table stays text.
+fn lift_nested_html_tables<'a>(
+    events: Vec<Event<'a>>,
+    limits: Option<&SecurityLimits>,
+) -> crate::Result<(Vec<Event<'a>>, Vec<InternalDocument>)> {
+    let mut lifted = Vec::with_capacity(events.len());
+    let mut tables = Vec::new();
+    let mut events = events.into_iter();
+    while let Some(event) = events.next() {
+        if !matches!(event, Event::Start(Tag::HtmlBlock)) {
+            lifted.push(event);
+            continue;
+        }
+        // A table that opens an item gets an empty item of its own, or it would join the item before. ~keep
+        let opens_item = matches!(lifted.last(), Some(Event::Start(Tag::Item)));
+        let mut block = vec![event];
+        let mut html = String::new();
+        for event in events.by_ref() {
+            if let Event::Html(text) = &event {
+                html.push_str(text);
+            }
+            let end = matches!(event, Event::End(TagEnd::HtmlBlock));
+            block.push(event);
+            if end {
+                break;
+            }
+        }
+        let html = html.trim();
+        let whole_table = table_start(html) == Some(0) && table_spans(html).get(&0) == Some(&html.len());
+        let parsed = if whole_table {
+            parse_html_table(html, limits)?
+                .filter(|document| document.tables.len() == 1 && document.elements.len() == 1)
+        } else {
+            None
+        };
+        match parsed {
+            Some(document) => {
+                tables.push(document);
+                if opens_item {
+                    lifted.push(Event::Text(marker_text(NESTED_TABLE)));
+                }
+                lifted.extend([
+                    Event::Start(Tag::Table(vec![Alignment::None])),
+                    Event::Start(Tag::TableHead),
+                    Event::Start(Tag::TableCell),
+                    Event::Text(marker_text(NESTED_TABLE)),
+                    Event::End(TagEnd::TableCell),
+                    Event::End(TagEnd::TableHead),
+                    Event::End(TagEnd::Table),
+                ]);
+            }
+            None => lifted.extend(block),
+        }
+    }
+    Ok((lifted, tables))
+}
+
+/// Put each table [`lift_nested_html_tables`] parsed in place of its stand-in, with the attributes
+/// (header roles, merged cells) and links the HTML parse gave it, and empty the stand-in text of the
+/// item a table opens.
+fn splice_nested_tables(document: &mut InternalDocument, nested: Vec<InternalDocument>) {
+    let mut nested = nested.into_iter();
+    for index in 0..document.elements.len() {
+        let element = &mut document.elements[index];
+        if matches!(element.kind, ElementKind::ListItem { .. }) && element.text.chars().eq([NESTED_TABLE]) {
+            element.text.clear();
+            continue;
+        }
+        let ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(table) = document.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        let stand_in = matches!(table.cells.as_slice(), [row] if row.len() == 1 && row[0].chars().eq([NESTED_TABLE]));
+        if !stand_in {
+            continue;
+        }
+        let Some(mut parsed) = nested.next() else {
+            return;
+        };
+        *table = parsed.tables.remove(0);
+        document.elements[index].attributes = parsed.elements.remove(0).attributes;
+        for uri in parsed.uris {
+            document.push_uri(uri);
+        }
+        document.uris_dropped += parsed.uris_dropped;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -811,6 +927,115 @@ mod tests {
             [Segment::HtmlTable(table), Segment::Text("\n"), Segment::Markdown("after")]
                 if table.ends_with("</table></td></tr></table>")
         ));
+    }
+
+    /// #3495: a table that opens a list item is a table in the list, not escaped item text.
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_html_table_in_a_list_item_is_a_table() {
+        let document = markdown_ocr_document("- <table><tr><th>H</th></tr><tr><td>v</td></tr></table>\n- after", None)
+            .unwrap()
+            .expect("structure");
+        let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ElementKind::ListStart { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::Table { table_index: 0 },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::ListEnd,
+            ]
+        );
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(document.tables[0].cells, [["H"], ["v"]]);
+        assert_eq!(document.elements[1].text, "");
+        assert_eq!(document.elements[3].text, "after");
+    }
+
+    /// A table that opens a later list item stays its own item, not part of the item before it.
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_html_table_opening_a_later_list_item_is_its_own_item() {
+        let document = markdown_ocr_document("- before\n- <table><tr><td>x</td></tr></table>", None)
+            .unwrap()
+            .expect("structure");
+        let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ElementKind::ListStart { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::ListItem { ordered: false },
+                ElementKind::Table { table_index: 0 },
+                ElementKind::ListEnd,
+            ]
+        );
+        assert_eq!(document.elements[2].text, "");
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "- before\n\n- \n  \n  | x |\n  | --- |\n"
+        );
+    }
+
+    /// A nested table keeps what the HTML parse records for it, merged cells included, as a table at
+    /// the start of a line does.
+    #[cfg(feature = "html")]
+    #[test]
+    fn a_nested_html_table_keeps_its_merged_cells_like_a_top_level_one() {
+        let table = "<table><tr><th colspan=\"2\">H</th></tr><tr><td>a</td><td>b</td></tr></table>";
+        let top = markdown_ocr_document(table, None).unwrap().expect("structure");
+        let nested = markdown_ocr_document(&format!("> {table}"), None)
+            .unwrap()
+            .expect("structure");
+        assert_eq!(nested.tables[0].cells, top.tables[0].cells);
+        assert!(top.elements[0].attributes.is_some());
+        assert_eq!(nested.elements[1].attributes, top.elements[0].attributes);
+    }
+
+    /// #3495: a table in a blockquote, every line quoted, is a table in the quote.
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_html_table_in_a_blockquote_is_a_table() {
+        let document = markdown_ocr_document("> <table>\n> <tr><td>a</td><td>b<br>c</td></tr>\n> </table>", None)
+            .unwrap()
+            .expect("structure");
+        let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ElementKind::QuoteStart,
+                ElementKind::Table { table_index: 0 },
+                ElementKind::QuoteEnd,
+            ]
+        );
+        assert_eq!(document.tables[0].cells, [["a", "b\nc"]]);
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "> \n> \n> | a | b<br>c |\n> | --- | --- |\n"
+        );
+    }
+
+    /// A nested HTML block that is more than one whole table stays escaped item text.
+    #[test]
+    fn an_html_block_in_a_list_item_with_text_after_the_table_stays_text() {
+        let document = markdown_ocr_document("- <table><tr><td>x</td></tr></table> tail\n- b", None)
+            .unwrap()
+            .expect("structure");
+        assert!(document.tables.is_empty());
+        assert_eq!(document.elements[1].text, "<table><tr><td>x</td></tr></table> tail");
+    }
+
+    /// A table in a list item counts toward the page's cell limit.
+    #[cfg(feature = "html")]
+    #[test]
+    fn an_html_table_in_a_list_item_over_the_cell_limit_is_a_security_error() {
+        let limits = SecurityLimits {
+            max_table_cells: 1,
+            ..Default::default()
+        };
+        let result = markdown_ocr_document("- <table><tr><td>a</td><td>b</td></tr></table>", Some(&limits));
+        assert!(matches!(result, Err(crate::XbergError::Security { .. })), "{result:?}");
     }
 
     #[test]

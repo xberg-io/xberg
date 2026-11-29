@@ -108,11 +108,11 @@ async fn assert_document_scope(name: &'static str, explicit_pipeline: bool) {
     xberg::plugins::register_ocr_backend(backend.clone()).unwrap();
     let registered = RegisteredBackend(backend);
     let file = tempfile::Builder::new().suffix(".pdf").tempfile().unwrap();
-    std::fs::write(file.path(), super::excerpt(&[super::SOURCE_PAGE])).unwrap();
+    std::fs::write(file.path(), super::undecodable_glyph_page(false)).unwrap();
     let config = scope_config(name, explicit_pipeline);
     let document = super::helpers::extract_uri_document(file.path(), Some("application/pdf"), &config)
         .await
-        .expect("extract the pinned public page through the selected backend");
+        .expect("extract the undecodable-glyph page through the selected backend");
     assert!(!document.content.trim().is_empty());
     let documents = registered.0.documents.load(Ordering::Relaxed);
     let images = registered.0.images.load(Ordering::Relaxed);

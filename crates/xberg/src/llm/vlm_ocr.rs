@@ -91,7 +91,7 @@ impl OcrBackend for VlmOcrBackend {
 
         let (text, usage) = vlm_ocr(image_bytes, mime, lang_str, vlm_config, config.vlm_prompt.as_deref()).await?;
 
-        let structure = matches!(config.output_format, Some(crate::core::config::OutputFormat::Markdown));
+        let structure = crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
         build_vlm_result(
             text,
             usage,
@@ -228,7 +228,7 @@ pub(crate) async fn vlm_ocr(
 
 /// Turn one VLM response into the OCR result.
 ///
-/// With `structure` set (Markdown output) a response that carries Markdown blocks or HTML tables is
+/// With `structure` set (Markdown, Djot or HTML output) a response that carries Markdown blocks or HTML tables is
 /// parsed into the page document, tables included, so it renders as the structure it is; `limits`
 /// are the caller's security limits for that parse. The
 /// tables then travel in that document and not in `tables`, which would print each of them a

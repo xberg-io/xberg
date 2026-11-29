@@ -2699,6 +2699,7 @@ impl MixedOcrContext<'_> {
                 tesseract_psm,
                 failure_causes,
                 warnings,
+                document,
             }) = recovery
             {
                 retry_causes = failure_causes;
@@ -2707,7 +2708,7 @@ impl MixedOcrContext<'_> {
                 if should_adopt_xobject_retry_text("", &text) {
                     self.structured_ocr_pages.insert(
                         page_number,
-                        super::document::flat_ocr_page_document(&text_outside_tables),
+                        xobject_recovery_page_document(document, &text_outside_tables, page_number),
                     );
                     self.ocr_results.insert(page_number, text);
                 }
@@ -4440,6 +4441,7 @@ impl MixedOcrContext<'_> {
                 tesseract_psm,
                 failure_causes,
                 warnings,
+                document,
             }) = recovery
             {
                 retry_causes = failure_causes;
@@ -4461,8 +4463,12 @@ impl MixedOcrContext<'_> {
                     self.native_placed_words_pages.remove(&page_number);
                     // The render's paragraphs, confidence and word count describe the blank
                     // render, not the recovered text.
-                    let recovered_paragraphs =
-                        crate::pdf::structure::adapters::ocr_text_to_paragraphs(&text_outside_tables);
+                    // A parsed page keeps its own structure, as a parsed page read from the render does. ~keep
+                    let recovered_paragraphs = if document.is_some() {
+                        Vec::new()
+                    } else {
+                        crate::pdf::structure::adapters::ocr_text_to_paragraphs(&text_outside_tables)
+                    };
                     if recovered_paragraphs.is_empty() {
                         self.ocr_page_paragraphs.remove(&page_number);
                     } else {
@@ -4474,7 +4480,7 @@ impl MixedOcrContext<'_> {
                     // The recovered tables print themselves beside these paragraphs (#2014).
                     self.structured_ocr_pages.insert(
                         page_number,
-                        super::document::flat_ocr_page_document(&text_outside_tables),
+                        xobject_recovery_page_document(document, &text_outside_tables, page_number),
                     );
                     self.ocr_results.insert(page_number, text);
                     recovered = true;
@@ -7314,6 +7320,59 @@ pub(super) fn should_adopt_xobject_retry_text(original: &str, retry: &str) -> bo
     !retry.is_empty() && non_whitespace(retry) > non_whitespace(original)
 }
 
+/// The page document for a page recovered from its embedded images: the kept reads' parsed documents
+/// joined in paint order when every kept read has one (#3499), else the recovered text outside the
+/// recovered tables, which print themselves beside it (#2014).
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn xobject_recovery_page_document(
+    document: Option<crate::types::internal::InternalDocument>,
+    text_outside_tables: &str,
+    page_number: u32,
+) -> crate::types::internal::InternalDocument {
+    match document {
+        Some(mut document) => {
+            super::document::normalize_mixed_ocr_document_page(&mut document, page_number);
+            document
+        }
+        None => super::document::flat_ocr_page_document(text_outside_tables),
+    }
+}
+
+#[cfg(all(test, feature = "pdf", feature = "ocr"))]
+mod xobject_recovery_page_document_tests {
+    use super::*;
+    use crate::types::internal::ElementKind;
+
+    /// #3499: a joined parsed document becomes the page as it is, on its page.
+    #[test]
+    fn a_joined_document_is_the_page_document() {
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+        builder.push_heading(2, "Minutes", None, None);
+        builder.push_table_from_cells(&[vec!["a".to_owned()]], None, None);
+        let page = xobject_recovery_page_document(Some(builder.build()), "ignored flat text", 3);
+        let kinds: Vec<_> = page.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(
+            kinds,
+            [ElementKind::Heading { level: 2 }, ElementKind::Table { table_index: 0 }]
+        );
+        assert!(page.elements.iter().all(|element| element.page == Some(3)));
+        assert_eq!(page.tables[0].page_number, 3);
+    }
+
+    /// Without a joined document the page is the flat recovered text, one block per paragraph.
+    #[test]
+    fn without_a_joined_document_the_page_is_the_flat_text() {
+        let page = xobject_recovery_page_document(None, "# Minutes\n\nBody.", 3);
+        let texts: Vec<_> = page.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["# Minutes", "Body."]);
+        assert!(
+            page.elements
+                .iter()
+                .all(|element| matches!(element.kind, ElementKind::OcrText { .. }))
+        );
+    }
+}
+
 /// Last-resort image-XObject recovery for the OCR *pipeline* route, used when every stage
 /// failed outright (#1444).
 ///
@@ -8362,8 +8421,8 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
 }
 
 /// Whether `ocr` should be told the output format for `backend`: the VLM backend and the candle
-/// backends that answer in Markdown parse it into structure only for Markdown output (#3474,
-/// #3493), and a caller-set `output_format` is kept. One rule for every route that hands the
+/// backends that answer in Markdown parse it into structure only for Markdown, Djot and HTML output
+/// (#3474, #3493, #3494), and a caller-set `output_format` is kept. One rule for every route that hands the
 /// backend its config. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {

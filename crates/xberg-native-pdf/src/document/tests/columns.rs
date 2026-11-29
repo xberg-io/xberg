@@ -949,20 +949,25 @@ fn bare_page_number_marking_matches_a_brute_force_scan() {
     assert_eq!(tagged, expected);
 }
 
-/// 100 000 page-number candidates in one band took quadratic time.
+/// Page-number candidates packed into one band took quadratic time: each one compared every
+/// baseline on the page. Two binary searches compare at most `2 * (log2(n) + 1)` per
+/// candidate; a scan of the baselines compares all `CANDIDATES` for each.
 #[test]
 fn bare_page_number_marking_scales_to_a_hostile_page() {
+    use super::super::columns::PAGE_NUMBER_BASELINES_COMPARED;
+
+    const CANDIDATES: usize = 5_000;
     let doc = PdfDocument::from_bytes(build_minimal_pdf(b"BT /F1 12 Tf 72 700 Td (x) Tj ET")).unwrap();
-    let mut spans = page_number_candidates(100_000, |i| 3.0 + (i / 50) as f32 * 0.04);
+    let mut spans = page_number_candidates(CANDIDATES, |i| 3.0 + (i / 50) as f32 * 0.04);
 
-    let start = std::time::Instant::now();
+    PAGE_NUMBER_BASELINES_COMPARED.set(0);
     doc.mark_running_artifact_spans(0, &mut spans).unwrap();
-    let elapsed = start.elapsed();
 
+    let per_search = CANDIDATES.ilog2() as usize + 2;
+    let compared = PAGE_NUMBER_BASELINES_COMPARED.get();
     assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "marking {} spans took {elapsed:?}",
-        spans.len()
+        (CANDIDATES..=CANDIDATES * 2 * per_search).contains(&compared),
+        "{CANDIDATES} candidates compared {compared} baselines"
     );
 }
 

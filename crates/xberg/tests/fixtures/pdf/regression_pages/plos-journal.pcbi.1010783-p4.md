@@ -14,15 +14,7 @@ We consider ODE models of the form
 
 **x**
 
-_ ¼ **fðxðtÞ** *;* **θ** *;* **uÞ** *;* **xðt**<sub>0</sub>Þ¼ **x**<sub>0</sub>ðθ *;* **uÞ** *;* ð1Þ in which **xðt** *;* **θ** *;* **uÞ** $2R^{n_{x}}$ is the vector of state variables, $\theta2R^{n_{y}}$ is the parameter vector, **u** 2 þ þ $R^{n_{u}}$ is the vector of constant inputs and t 2 R is the time. The vector field of the ODE model is þ
-
-$f:R^{n_{x}}$
-
-$R^{n_{y}}$ $R^{n_{u}}!R^{n_{x}}$, which is Lipschitz-continuous with respect to x, and the initial
-
-þ þ þ þ
-
-condition at t<sub>0</sub>is $x_{0}:R^{n_{y}}$<sub>þ</sub> $R^{n_{u}}!R^{n_{x}}$<sub>þ þ</sub>. The ODE model determines the time evolution of the state variables, given the parameters. In case of biochemical reaction networks, this can be e.g., concentrations of biochemical species and reaction rate constants, respectively. The inputs (**u**) describe experimental conditions, e.g., regime of administration of a drug or composition of a cell culture medium. In many models, the state variables approach a steady-state **x** (**θ**, **u**) for large values of t: **x** ðθ *;* **uÞ** ¼ lim **xðt** *;* **x**<sub>0</sub>ðθ *;* **uÞ** *;* **θ** *;* **uÞ** *:* ð2Þ
+_ ¼ **fðxðtÞ** *;* **θ** *;* **uÞ** *;* **xðt**<sub>0</sub>Þ¼ **x**<sub>0</sub>ðθ *;* **uÞ** *;* ð1Þ in which **xðt** *;* **θ** *;* **uÞ** 2 R<sub>þ</sub> <sup>n</sup><sub>x</sub> is the vector of state variables, **θ** 2 R<sub>þ</sub> <sup>n</sup><sub>y</sub> is the parameter vector, **u** 2 R<sub>þ</sub> <sup>n</sup><sub>u</sub> is the vector of constant inputs and t 2 R is the time. The vector field of the ODE model is **f** : R<sub>þ</sub> <sup>n</sup><sub>x</sub> R<sub>þ</sub> <sup>n</sup><sub>y</sub> R<sub>þ</sub> <sup>n</sup><sub>u</sub> \! R<sub>þ</sub> <sup>n</sup><sub>x</sub>, which is Lipschitz-continuous with respect to x, and the initial condition at t<sub>0</sub>is **x**<sub>0</sub> : R<sub>þ</sub> <sup>n</sup><sub>y</sub> R<sub>þ</sub> <sup>n</sup><sub>u</sub> \! R<sub>þ</sub> <sup>n</sup><sub>x</sub>. The ODE model determines the time evolution of the state variables, given the parameters. In case of biochemical reaction networks, this can be e.g., concentrations of biochemical species and reaction rate constants, respectively. The inputs (**u**) describe experimental conditions, e.g., regime of administration of a drug or composition of a cell culture medium. In many models, the state variables approach a steady-state **x** (**θ**, **u**) for large values of t: **x** ðθ *;* **uÞ** ¼ lim **xðt** *;* **x**<sub>0</sub>ðθ *;* **uÞ** *;* **θ** *;* **uÞ** *:* ð2Þ
 
 $t!1$
 

@@ -949,6 +949,8 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
     } else {
         stream_data.to_vec()
     };
+    #[cfg(test)]
+    XREF_STREAM_DECODES.set(XREF_STREAM_DECODES.get() + 1);
 
     let mut xref = CrossRefTable::new();
     let mut data_pos = 0;
@@ -1153,6 +1155,12 @@ fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<Str
     Ok(split_lines(&text))
 }
 
+// Xref streams this thread decoded, so a test can prove a rejection happened before decoding without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    static XREF_STREAM_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Find the position of a byte pattern in a byte slice.
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
@@ -1179,13 +1187,13 @@ mod tests {
     fn xref_stream_declaring_billions_of_entries_is_rejected_before_decoding() {
         let pdf = xref_stream_bytes("/Size 4000000000", 3_000_000);
 
-        let started = std::time::Instant::now();
+        XREF_STREAM_DECODES.set(0);
         let error = parse_xref_stream(&mut Cursor::new(pdf), 0).unwrap_err();
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "took {:?}",
-            started.elapsed()
+        assert_eq!(
+            XREF_STREAM_DECODES.get(),
+            0,
+            "the stream was decoded before the entry count was checked"
         );
         assert!(error.to_string().contains("declares 4000000000 entries"), "{error}");
     }
@@ -1203,9 +1211,15 @@ mod tests {
     fn xref_stream_within_size_is_parsed() {
         let pdf = xref_stream_bytes("/Size 3", 3);
 
+        XREF_STREAM_DECODES.set(0);
         let table = parse_xref_stream(&mut Cursor::new(pdf), 0).unwrap();
 
         assert_eq!(table.len(), 3);
+        assert_eq!(
+            XREF_STREAM_DECODES.get(),
+            1,
+            "the decode counter must see an accepted stream"
+        );
     }
 
     #[test]

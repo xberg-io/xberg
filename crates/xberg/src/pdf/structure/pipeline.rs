@@ -2587,7 +2587,15 @@ fn blocks_to_paragraphs(
                 .as_ref()
                 .filter(|row| row.carries_script(prev))
                 .map_or(*prev, |row| row.anchor);
-            let font_change = (line.font_size - font_reference.font_size).abs() > 1.5
+            // A run admitted as the continuation of a word in another size (`SU` then the small
+            // caps ` BWO R D`) does not set the size the next run is compared against; the
+            // paragraph's dominant size does. ~keep
+            let reference_size = if continues_word_in_another_size(&current_lines) {
+                dominant_font_size(&current_lines)
+            } else {
+                font_reference.font_size
+            };
+            let font_change = (line.font_size - reference_size).abs() > 1.5
                 && !is_row_script
                 && !is_inline_style_transition(
                     current_is_single_visual_line,
@@ -2595,6 +2603,7 @@ fn blocks_to_paragraphs(
                     line,
                     INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR,
                 )
+                && !continues_word_on_baseline(prev, line)
                 && !current_lines
                     .iter()
                     .rev()
@@ -2894,6 +2903,70 @@ fn is_inline_style_transition(
     next_start >= previous_start
         && advance_gap >= -(font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR)
         && advance_gap <= font_size * max_forward_gap_font_factor
+}
+
+/// Whether `next` starts where `previous` ends on its baseline, continuing the word `previous`
+/// has not ended in another size: FIPS 197 draws the small caps of `SUBWORD()` as `SU`,
+/// ` BWO R D` and `()`, and IRS p590b draws `59½` as `59`, a raised `1`, `/` and a smaller `2`.
+/// A size change there is not a paragraph boundary, however many lines the paragraph spans. A
+/// previous run that ends with a space has ended its word.
+fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> bool {
+    if previous.is_monospace
+        || next.is_monospace
+        || previous.assigned_role != next.assigned_role
+        || !previous.has_same_rotation(next)
+        || previous.text.is_empty()
+        || previous.text.ends_with(char::is_whitespace)
+    {
+        return false;
+    }
+    let font_size = previous.font_size.min(next.font_size);
+    let (previous_start, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    let advance_gap = next_start - previous_end;
+    font_size.is_finite()
+        && font_size > 0.0
+        && (next.upright_baseline() - previous.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+        && next_start >= previous_start
+        && advance_gap.abs() <= font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
+}
+
+/// Whether the paragraph ends in a word that changes size: the trailing runs that each continue
+/// the word of the run before them on its baseline include a size change, however many runs the
+/// smaller part is drawn as (`SU`, `BWO`, `RD`; #3548).
+fn continues_word_in_another_size(current_lines: &[&SegmentData]) -> bool {
+    current_lines
+        .windows(2)
+        .rev()
+        .take_while(|pair| continues_word_on_baseline(pair[0], pair[1]))
+        .any(|pair| (pair[1].font_size - pair[0].font_size).abs() > 1.5)
+}
+
+/// Largest difference between two font sizes, in points, read as one size by
+/// [`dominant_font_size`]; a PDF repeats a size with float noise (9.96 and 9.9599).
+const DOMINANT_SIZE_TOLERANCE: f32 = 0.1;
+
+/// The font size that sets the most characters of the paragraph so far; a tie goes to the size
+/// that appears first.
+fn dominant_font_size(current_lines: &[&SegmentData]) -> f32 {
+    let mut sizes: Vec<(f32, usize)> = Vec::new();
+    for segment in current_lines {
+        let characters = segment.text.chars().filter(|ch| !ch.is_whitespace()).count();
+        match sizes
+            .iter_mut()
+            .find(|(size, _)| (*size - segment.font_size).abs() <= DOMINANT_SIZE_TOLERANCE)
+        {
+            Some((_, count)) => *count += characters,
+            None => sizes.push((segment.font_size, characters)),
+        }
+    }
+    sizes
+        .into_iter()
+        .fold(None, |best: Option<(f32, usize)>, (size, count)| match best {
+            Some((_, best_count)) if best_count >= count => best,
+            _ => Some((size, count)),
+        })
+        .map_or(0.0, |(size, _)| size)
 }
 
 /// Whether two runs on nearly the same baseline differ the way a sub/superscript differs from its
@@ -4189,7 +4262,7 @@ fn names_a_section(text: &str) -> bool {
     text.chars().any(char::is_alphabetic) && !opens_with_caption_label(text)
 }
 
-fn opens_with_caption_label(text: &str) -> bool {
+pub(super) fn opens_with_caption_label(text: &str) -> bool {
     let lower = text.trim_start().to_lowercase();
     CAPTION_LABELS.iter().any(|label| {
         lower
@@ -6557,6 +6630,32 @@ impl TableCoverage {
         })
     }
 
+    /// [`Self::cell_spells`] with the spaces of each separator ignored and the separator before
+    /// the first run compared too: TeX sets no space around a relation (`x2=5.`) where the cell
+    /// prints one (`x2 = 5 .`), and a leading sign (`-x2`) must be the cell's.
+    fn cell_spells_spaced_apart(&self, piece: &[TextRun]) -> bool {
+        let Some(first) = piece.first() else {
+            return false;
+        };
+        // A cell prints a minus as `−` where TeX source has `-`.
+        let bare = |separator: &str| {
+            separator
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| if c == '−' { '-' } else { c })
+                .collect::<String>()
+        };
+        self.run_index.get(&first.run).is_some_and(|places| {
+            places.iter().any(|&(cell, position)| {
+                let cell = &self.cell_runs[cell as usize][position as usize..];
+                cell.len() >= piece.len()
+                    && cell.iter().zip(piece).all(|(cell_run, piece_run)| {
+                        cell_run.run == piece_run.run && bare(&cell_run.separator) == bare(&piece_run.separator)
+                    })
+            })
+        })
+    }
+
     /// Whether one row holds every word, read through the shortest list of rows that hold one.
     fn row_holds_every_word(&self, words: &[String]) -> bool {
         let mut shortest: Option<&Vec<u32>> = None;
@@ -6843,13 +6942,56 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
     // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
-        let spelled = tex_as_cell_text(seg_text);
-        return table.carries_with(&spelled, |normalized| {
+        let spelled = tex_as_cell_text(seg_text, false);
+        let carried = table.carries_with(&spelled, |normalized| {
             table.rows.iter().any(|row| row.contains(normalized))
         });
+        // Joined, a formula must match one cell's runs with their separators, from its first
+        // operator to its last: its words alone drop the operators (`x2+y3` against a cell
+        // `x2-y3`). A command the spelling drops (`\sqrt`) leaves content no cell prints.
+        let joined = tex_as_cell_text(seg_text, true);
+        let joined_carried = !drops_a_command(seg_text)
+            && ends_in_sentence_punctuation_only(&joined)
+            && table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
+        return carried || joined_carried;
     }
     table.carries_with(seg_text, row_holds)
 }
+
+/// Whether TeX `text` holds a command [`tex_as_cell_text`] drops (`\sqrt`, a Greek letter):
+/// its spelling then leaves out what the command prints.
+fn drops_a_command(text: &str) -> bool {
+    text.split('\\').skip(1).any(|rest| {
+        let name: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+        !name.is_empty()
+            && !TEX_FUNCTION_NAMES.contains(&name.as_str())
+            && !TEX_OPERATOR_GLYPHS.iter().any(|(command, _)| *command == name)
+    })
+}
+
+/// Whether `spelled` ends with its last letter or digit, or with sentence punctuation after it
+/// (`x2=5.`), not with an operator a cell may not print (`x2!`).
+fn ends_in_sentence_punctuation_only(spelled: &str) -> bool {
+    spelled.rsplit(char::is_alphanumeric).next().is_none_or(|tail| {
+        tail.chars().all(|c| {
+            c.is_whitespace()
+                || matches!(c, '.' | ',' | ';')
+                || crate::pdf::native::math_latex::sentinels::is_sentinel(c)
+        })
+    })
+}
+
+/// Operators a TeX command stands for, kept as the glyph a cell prints.
+const TEX_OPERATOR_GLYPHS: [(&str, char); 8] = [
+    ("times", '×'),
+    ("div", '÷'),
+    ("cdot", '·'),
+    ("pm", '±'),
+    ("mp", '∓'),
+    ("leq", '≤'),
+    ("geq", '≥'),
+    ("neq", '≠'),
+];
 
 /// Function names a TeX command stands for in printed text, kept when commands are stripped.
 const TEX_FUNCTION_NAMES: [&str; 11] = [
@@ -6857,11 +6999,37 @@ const TEX_FUNCTION_NAMES: [&str; 11] = [
 ];
 
 /// A segment holding math as the words a table cell would spell: sentinels, TeX commands (but
-/// not the function names they print) and the script and group marks removed.
-fn tex_as_cell_text(text: &str) -> String {
+/// not the function names they print) and the script and group marks removed. With
+/// `join_scripts` a script joins its base (`60x^{2}` spells `60x2`); otherwise, and for any other
+/// group, it is a word apart.
+fn tex_as_cell_text(text: &str, join_scripts: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    // For each open group, whether it is a script's, whose braces print nothing.
+    let mut groups: Vec<bool> = Vec::new();
+    let mut after_script_mark = false;
     while let Some(ch) = chars.next() {
+        let opens_script = std::mem::take(&mut after_script_mark);
+        if ch == '{' {
+            groups.push(opens_script);
+            if !opens_script {
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '}' {
+            if !groups.pop().unwrap_or(false) {
+                out.push(' ');
+            }
+            continue;
+        }
+        if matches!(ch, '^' | '_') {
+            after_script_mark = join_scripts;
+            if !join_scripts {
+                out.push(' ');
+            }
+            continue;
+        }
         if crate::pdf::native::math_latex::sentinels::is_sentinel(ch) {
             out.push(' ');
         } else if ch == '\\' {
@@ -6875,9 +7043,10 @@ fn tex_as_cell_text(text: &str) -> String {
             }
             if TEX_FUNCTION_NAMES.contains(&name.as_str()) {
                 out.push_str(&name);
+            } else if let Some(&(_, glyph)) = TEX_OPERATOR_GLYPHS.iter().find(|(command, _)| *command == name) {
+                out.push(' ');
+                out.push(glyph);
             }
-            out.push(' ');
-        } else if matches!(ch, '{' | '}' | '^' | '_') {
             out.push(' ');
         } else {
             out.push(ch);

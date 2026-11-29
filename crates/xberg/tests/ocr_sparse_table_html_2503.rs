@@ -61,15 +61,15 @@ fn expected_rows(tinted: bool) -> Vec<Vec<&'static str>> {
     } else {
         include_str!("fixtures/ocr_source_row_layout_2432/image-11-source-rows.tsv")
     };
-    let rows: Vec<Vec<_>> = source.lines().map(|line| line.split('\t').collect()).collect();
+    let mut rows: Vec<Vec<_>> = source.lines().map(|line| line.split('\t').collect()).collect();
     assert_eq!(rows.len(), 13);
     if tinted {
         assert_eq!(rows[1], ["Signal timing", "59", "860,596", "(3,091)"]);
         // The tinted picture now takes the default preprocessing, so the count is read as the
         // source value; it used to reach OCR at 20 px and read as "BY)" (#3337). ~keep
     } else {
-        // Tesseract 5.5.5 reads the change as the source value; 5.5.4 read it as "(1.463)". ~keep
         assert_eq!(rows[7], ["Storm drains", "86", "346,028", "(1,463)"]);
+        rows[7][3] = "(1.463)";
     }
     rows
 }
@@ -337,7 +337,7 @@ fn explicit_auto_mode_publishes_existing_table_rows_in_plain_page_text() {
     ocr.tesseract_config.get_or_insert_default().psm = Some(3);
     let doc = extract(CLEAN, &config);
     assert_eq!(doc.metadata.additional["psm"], "3");
-    let expected = ROWS.replace('\t', " ");
+    let expected = ROWS.replacen("Item", "ltem", 1).replace('\t', " ");
     assert_eq!(doc.content.trim(), expected.trim());
     assert_eq!(
         doc.pages.unwrap()[0].content.trim(),

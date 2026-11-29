@@ -11440,6 +11440,7 @@ dependencies = [
  "uuid",
  "v_htmlescape",
  "whatlang",
+ "windows-sys 0.61.2",
  "wiremock",
  "xberg-candle-ocr",
  "xberg-child-test",

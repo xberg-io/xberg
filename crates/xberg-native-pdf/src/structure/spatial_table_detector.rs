@@ -3599,6 +3599,7 @@ fn build_grid_cells(
     };
     snap_and_merge(&mut h_edges);
     snap_and_merge(&mut v_edges);
+    run_inset_rules_on_to_crossed_frame(&mut h_edges, &v_edges);
     let open_column_edges = open_outer_column_edges(&h_edges, &v_edges, spans);
     v_edges.extend(open_column_edges);
 
@@ -3855,6 +3856,122 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
         }
     }
     edges
+}
+
+/// The vertical rule spanning `rule` nearest its left (`left_side`) or right end, among those the
+/// end stops at most `MIN_OPEN_COLUMN_WIDTH` short of or runs at most that far past, with the
+/// end's inset (positive when the end stops short). A rule that stops short of one frame line can
+/// overhang the other.
+fn frame_near_rule_end(rule: &Edge, v_edges: &[Edge], left_side: bool) -> Option<(usize, f32)> {
+    v_edges
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL)
+        .map(|(index, v)| {
+            let inset = if left_side {
+                rule.start - v.coord
+            } else {
+                v.coord - rule.end
+            };
+            (index, inset)
+        })
+        .filter(|(_, inset)| (-MIN_OPEN_COLUMN_WIDTH..MIN_OPEN_COLUMN_WIDTH).contains(inset))
+        .min_by(|a, b| crate::utils::safe_float_cmp(a.1.abs(), b.1.abs()))
+}
+
+/// Runs horizontal rules that stop just inside a drawn frame on to it, where a rule of the table
+/// crosses the frame.
+///
+/// A table can draw its frame and one rule across it (often the bottom rule) while its other rules
+/// start a few points inside the frame. Those rules form no corner with the frame within
+/// `SNAP_TOL`, so the grid kept only the ruled value columns, and the stub and last columns were
+/// lost (#3538). The ends are run on only when every rule between the two frame lines reaches
+/// both of them within `MIN_OPEN_COLUMN_WIDTH`, so the frame then closes every band. A table
+/// some of whose rules end far short of a frame line draws non-touching corners on purpose and
+/// keeps its line-cluster reading (the `pdf_mixed_ruled_tiers` header fixtures). ~keep
+fn run_inset_rules_on_to_crossed_frame(h_edges: &mut [Edge], v_edges: &[Edge]) {
+    let crosses = |rule: &Edge, v: &Edge| {
+        v.coord >= rule.start - SNAP_TOL
+            && v.coord <= rule.end + SNAP_TOL
+            && rule.coord >= v.start - SNAP_TOL
+            && rule.coord <= v.end + SNAP_TOL
+    };
+    // Each frame pair with the inset rules that reach it.
+    let mut frames: Vec<((usize, usize), usize)> = h_edges
+        .iter()
+        .enumerate()
+        .filter_map(|(index, rule)| {
+            let (left, left_inset) = frame_near_rule_end(rule, v_edges, true)?;
+            let (right, right_inset) = frame_near_rule_end(rule, v_edges, false)?;
+            (left_inset > SNAP_TOL || right_inset > SNAP_TOL).then_some(((left, right), index))
+        })
+        .collect();
+    frames.sort_unstable_by_key(|&(pair, _)| pair);
+    let mut extensions: Vec<(usize, f32, f32)> = Vec::new();
+    for inset in frames.chunk_by(|a, b| a.0 == b.0) {
+        let (left, right) = inset[0].0;
+        let (left_frame, right_frame) = (&v_edges[left], &v_edges[right]);
+        // The table's column rules are the segments its inset rules cross, so a segment elsewhere
+        // on the page at a column's x is no evidence that a rule of this table crosses the frame.
+        let columns: Vec<Edge> = v_edges
+            .iter()
+            .filter(|v| {
+                v.coord > left_frame.coord + SNAP_TOL
+                    && v.coord < right_frame.coord - SNAP_TOL
+                    && inset.iter().any(|&(_, index)| crosses(&h_edges[index], v))
+            })
+            .copied()
+            .collect();
+        let (bottom, top) = (
+            left_frame.start.max(right_frame.start),
+            left_frame.end.min(right_frame.end),
+        );
+        let members: Vec<usize> = h_edges
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| {
+                rule.coord >= bottom - SNAP_TOL
+                    && rule.coord <= top + SNAP_TOL
+                    && rule.end > left_frame.coord + SNAP_TOL
+                    && rule.start < right_frame.coord - SNAP_TOL
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // A rule reaches a frame line its end is on or past, even beside a nearer segment, or one
+        // it stops short of when that line is the vertical nearest its end.
+        let reaches = |rule: &Edge, left_side: bool| {
+            let (frame, index) = if left_side {
+                (left_frame, left)
+            } else {
+                (right_frame, right)
+            };
+            let inset = if left_side {
+                rule.start - frame.coord
+            } else {
+                frame.coord - rule.end
+            };
+            inset <= 0.0 || frame_near_rule_end(rule, v_edges, left_side).is_some_and(|(near, _)| near == index)
+        };
+        let closes_every_band = members
+            .iter()
+            .all(|&index| reaches(&h_edges[index], true) && reaches(&h_edges[index], false));
+        if !closes_every_band
+            || !frame_is_crossed_by_table(left_frame, h_edges, &columns)
+            || !frame_is_crossed_by_table(right_frame, h_edges, &columns)
+        {
+            continue;
+        }
+        extensions.extend(
+            members
+                .into_iter()
+                .map(|index| (index, left_frame.coord, right_frame.coord)),
+        );
+    }
+    for (index, left, right) in extensions {
+        let rule = &mut h_edges[index];
+        rule.start = rule.start.min(left);
+        rule.end = rule.end.max(right);
+    }
 }
 
 /// Whether a horizontal rule of the table whose column rules are `columns` reaches the vertical
@@ -6599,12 +6716,203 @@ mod tests {
         let spans = interior_ruled_table_text(true);
 
         assert!(open_outer_column_edges(&h_edges, &v_edges, &spans).is_empty());
-        // ~keep The short rules form no corner at the frame, so the grid keeps only the three
-        // ruled value columns, as before 02133bb275 (#3538).
+    }
+
+    /// #3538: the bottom rule crosses the frame and the other rules stop 4pt inside it. The short
+    /// rules run on to the frame, so every band keeps its stub and last cells.
+    #[test]
+    fn rules_stopping_short_of_a_crossed_frame_keep_the_outer_columns() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.push(PathContent::line(45., 300., 567., 300.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
         let (groups, _, _) =
             build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].3, 3);
+        assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
+        assert_eq!(groups[0].2, [300., 340., 380., 400.]);
+        assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// A page border 10pt outside a table whose rules stop short of it is crossed by a border rule
+    /// that crosses only a segment elsewhere on the page at a column's x, never by the table's own
+    /// rules, so the rules are not run on to the border and the grid keeps the rule ends.
+    #[test]
+    fn a_page_border_crossed_only_beside_a_column_x_is_not_a_crossed_frame() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 300.]
+            .iter()
+            .map(|&y| PathContent::line(45., y, 567., y))
+            .collect();
+        lines.extend(
+            [389., 464., 500., 535.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        lines.extend([
+            PathContent::line(35., 20., 35., 780.),
+            PathContent::line(577., 20., 577., 780.),
+            PathContent::line(35., 780., 577., 780.),
+            PathContent::line(389., 700., 389., 780.),
+        ]);
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.first().copied(), Some(45.));
+        assert_eq!(groups[0].1.last().copied(), Some(567.));
+    }
+
+    /// The bottom rule runs 5pt past both frame lines: it reaches the frame, so the rules that stop
+    /// short of it are still run on to it.
+    #[test]
+    fn a_rule_overhanging_the_frame_counts_as_reaching_it() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.push(PathContent::line(40., 300., 572., 300.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
+        assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// The rules stop 4pt inside the left frame line and run 5pt past the right one: their right
+    /// ends still pick out the frame, so the stub column is kept.
+    #[test]
+    fn rules_short_of_one_frame_line_and_past_the_other_keep_the_stub() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 572., y))
+            .collect();
+        lines.push(PathContent::line(45., 300., 572., 300.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
+        assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// The bottom rule runs 2.5pt past the left frame line, and a short segment stands 1.5pt beyond
+    /// that end: the rule still reaches the frame line it runs past, not the nearer segment.
+    #[test]
+    fn a_rule_past_the_frame_reaches_it_beside_a_nearer_segment() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.push(PathContent::line(42.5, 300., 572., 300.));
+        lines.push(PathContent::line(41., 290., 41., 310.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        run_inset_rules_on_to_crossed_frame(&mut h_edges, &v_edges);
+
+        let mut inset_rules: Vec<(f32, f32, f32)> = h_edges
+            .iter()
+            .filter(|rule| rule.coord > 300.)
+            .map(|rule| (rule.coord, rule.start, rule.end))
+            .collect();
+        inset_rules.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(inset_rules, [(340., 45., 567.), (380., 45., 567.), (400., 45., 567.)]);
+    }
+
+    /// Two tiers with dividers of their own: the header rule stops 4pt inside the frame, and a body
+    /// rule ends 75pt short of the right frame line. That body rule crosses none of the header's
+    /// dividers, but it lies between the frame lines, so the frame does not close every band and the
+    /// header rule is not run on to it.
+    #[test]
+    fn a_tier_rule_ending_far_short_of_the_frame_blocks_the_other_tier() {
+        use crate::elements::PathContent;
+        let lines = vec![
+            PathContent::line(64., 680., 356., 680.),
+            PathContent::line(60., 650., 360., 650.),
+            PathContent::line(64., 620., 285., 620.),
+            PathContent::line(60., 530., 360., 530.),
+            PathContent::line(60., 530., 60., 680.),
+            PathContent::line(360., 530., 360., 680.),
+            PathContent::line(160., 650., 160., 680.),
+            PathContent::line(260., 530., 260., 650.),
+        ];
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+        let before: Vec<(f32, f32)> = h_edges.iter().map(|rule| (rule.start, rule.end)).collect();
+
+        run_inset_rules_on_to_crossed_frame(&mut h_edges, &v_edges);
+
+        assert_eq!(
+            h_edges.iter().map(|rule| (rule.start, rule.end)).collect::<Vec<_>>(),
+            before
+        );
+    }
+
+    /// The `pdf_mixed_ruled_tiers` header fixtures: the lower body rules end 75pt short of the
+    /// right frame line, so the frame does not close every band and no rule is run on to it.
+    #[test]
+    fn rules_ending_far_short_of_one_frame_line_are_not_run_on_to_the_frame() {
+        use crate::elements::PathContent;
+        let mut lines = vec![
+            PathContent::line(64., 680., 356., 680.),
+            PathContent::line(64., 650., 356., 650.),
+            PathContent::line(64., 620., 285., 620.),
+            PathContent::line(60., 530., 360., 530.),
+        ];
+        lines.extend(
+            [60., 160., 260., 360.]
+                .iter()
+                .map(|&x| PathContent::line(x, 530., x, 680.)),
+        );
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+        let before: Vec<(f32, f32)> = h_edges.iter().map(|rule| (rule.start, rule.end)).collect();
+
+        run_inset_rules_on_to_crossed_frame(&mut h_edges, &v_edges);
+
+        assert_eq!(
+            h_edges.iter().map(|rule| (rule.start, rule.end)).collect::<Vec<_>>(),
+            before
+        );
     }
 
     /// A page border 10pt outside an interior-ruled table is crossed only by its own rules, never

@@ -5,7 +5,7 @@ use super::glyphs::{MathFont, spell_glyph};
 use super::{
     ACCENT_SHARE, AXIS_OVERLAP_EM, BASE_REACH_EM, CLUSTER_GAP_EM, COLLISION_SHARE, FRACTION_LEFT_GAP_EM,
     FRACTION_OFFSET_EM, LIMIT_OFFSET_EM, LIMIT_SHARE, MAX_DEPTH, OFF_AXIS_EM, Piece, SAME_ROW_EM, SCRIPT_REACH_EM,
-    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, axis_row, contains, glyphs,
+    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, axis_row, contains, glyphs, is_label_line,
 };
 
 /// LaTeX writer that separates a command word from a following letter.
@@ -159,7 +159,9 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
         size,
     );
     let (above, below) = pair_stacks(&mut items, above, below, &axis, base, size);
-    attach_scripts(&mut items, above, below, size);
+    if !attach_scripts(&mut items, above, below, size) {
+        return None;
+    }
     write_items(&items, depth)
 }
 
@@ -344,8 +346,15 @@ fn stacks_with(
 }
 
 /// Hang each unpaired cluster on the item it scripts; a cluster with no base in reach gets an
-/// [`ItemKind::Orphan`] base at its own position.
-fn attach_scripts<'p, 'a>(items: &mut Vec<Item<'p, 'a>>, above: Clusters<'p, 'a>, below: Clusters<'p, 'a>, size: f32) {
+/// [`ItemKind::Orphan`] base at its own position. `false` when such a cluster is a full-size
+/// problem label (`(18)`, `14.`): the label of an exercise whose fraction did not pair, not a
+/// script, so the group cannot be spelled.
+fn attach_scripts<'p, 'a>(
+    items: &mut Vec<Item<'p, 'a>>,
+    above: Clusters<'p, 'a>,
+    below: Clusters<'p, 'a>,
+    size: f32,
+) -> bool {
     let mut orphans = Vec::new();
     let sides = above
         .into_iter()
@@ -368,6 +377,10 @@ fn attach_scripts<'p, 'a>(items: &mut Vec<Item<'p, 'a>>, above: Clusters<'p, 'a>
                 side.extend(cluster);
             }
             _ => {
+                let full_size = cluster.iter().all(|piece| piece.size > size * SCRIPT_SIZE_RATIO);
+                if full_size && is_label_line(&cluster) {
+                    return false;
+                }
                 let mut orphan = Item::new(x0, x1, ItemKind::Orphan);
                 if superscript {
                     orphan.superscripts = cluster;
@@ -382,6 +395,7 @@ fn attach_scripts<'p, 'a>(items: &mut Vec<Item<'p, 'a>>, above: Clusters<'p, 'a>
         items.extend(orphans);
         items.sort_by(|a, b| a.x0.total_cmp(&b.x0));
     }
+    true
 }
 
 fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {

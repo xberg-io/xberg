@@ -73,8 +73,8 @@ pub(crate) fn requires_outer_cache_bypass(language: &str) -> bool {
 /// What the outer result cache knows of the models the Han retry would load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HanRetryModels {
-    /// The retry cannot run: the list reads Han already, or no directory holds OSD and the Han
-    /// model.
+    /// The retry cannot run: the list reads Han already, or no directory holds OSD and the list
+    /// with the Han model.
     Absent,
     /// The directories and the identity of every model file the retry would load there.
     Identified(blake3::Hash),
@@ -113,7 +113,7 @@ fn observe_han_retry_models_with(
     if !supports_retry_language(language) {
         return HanRetryModels::Absent;
     }
-    let han = han_retry_languages();
+    let han = retry_list(language, HAN_MODEL);
     let mut identified = true;
     let identity = retry_directories(directories, &han).map(|(osd, recognition)| {
         // ~keep PSM 0, 1 and 12 also load OSD from the recognition directory.
@@ -339,10 +339,10 @@ fn read_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
     Ok(hash_language_models(directory, [VERTICAL_JAPANESE_MODEL], crate::cache::blake3_hash_file)?.finalize())
 }
 
-/// [`read_vertical_revision`], read through one opened handle and, on Unix, once per (path,
-/// [`FileStamp`](super::validation::FileStamp) of that handle) in this process, once it is old
-/// enough to be remembered ([`FileStamp::settled_at`](super::validation::FileStamp::settled_at)).
-/// Off Unix a stamp is only the size and modification time, which a replacement can keep, so the
+/// [`read_vertical_revision`], read through one opened handle and, on Unix and Windows, once per
+/// (path, [`FileStamp`](super::validation::FileStamp) of that handle) in this process, once it is
+/// old enough to be remembered ([`FileStamp::settled_at`](super::validation::FileStamp::settled_at)).
+/// Elsewhere a stamp is only the size and modification time, which a replacement can keep, so the
 /// model is read on every call there.
 ///
 /// The outer cache key asks for it on every request whose OCR may retry vertical Japanese; the
@@ -352,16 +352,16 @@ fn read_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
 fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError> {
     let path = directory.join(format!("{VERTICAL_JAPANESE_MODEL}.traineddata"));
     let failed = |error: crate::XbergError| engine_error(&format!("fingerprint model '{}'", path.display()), error);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let read_at = std::time::SystemTime::now();
     let file = crate::cache::open_regular_file(&path).map_err(|error| {
         failed(crate::XbergError::cache(format!(
             "Failed to open file for hashing: {error}"
         )))
     })?;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let before = vertical_memo::stamp(&file);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(revision) = vertical_memo::get(&path, before) {
         return Ok(revision);
     }
@@ -375,7 +375,7 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
     let revision = blake3::hash(digest.as_bytes());
     // ~keep A file that changed while it was read is not remembered under either stamp, nor one
     // whose read began so soon after it was written that a later write could keep the stamp.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(before) = before
         && vertical_memo::stamp(&file) == Some(before)
         && before.settled_at(read_at)
@@ -387,7 +387,7 @@ fn memoized_vertical_revision(directory: &Path) -> Result<blake3::Hash, OcrError
 
 /// The vertical model revisions [`memoized_vertical_revision`] has read, by path and the stamp of
 /// the handle each was read through.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod vertical_memo {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -401,8 +401,7 @@ mod vertical_memo {
         file.metadata()
             .ok()
             .filter(std::fs::Metadata::is_file)
-            .as_ref()
-            .and_then(FileStamp::of)
+            .and_then(|metadata| FileStamp::of(file, &metadata))
     }
 
     pub(super) fn get(path: &Path, stamp: Option<FileStamp>) -> Option<blake3::Hash> {
@@ -538,7 +537,7 @@ fn outer_han_retry_identity_follows_the_directories_the_retry_selects() {
     ));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn outer_han_retry_identity_is_answered_without_reading_until_a_pack_changes() {
     use crate::ocr::tessdata_download::without_reading_packs;
@@ -662,7 +661,7 @@ fn the_memoized_vertical_revision_is_the_one_read_from_the_path() {
     assert_eq!(memoized_vertical_revision(root.path()).unwrap(), expected);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_vertical_model_read_right_after_it_was_written_is_not_remembered() {
     use crate::ocr::tessdata_download::without_reading_packs;
@@ -688,9 +687,9 @@ fn a_vertical_model_read_right_after_it_was_written_is_not_remembered() {
     );
 }
 
-#[cfg(all(not(unix), not(target_arch = "wasm32")))]
+#[cfg(all(not(unix), not(windows), not(target_arch = "wasm32")))]
 #[test]
-fn outer_vertical_model_identity_is_never_answered_from_a_stamp_off_unix() {
+fn outer_vertical_model_identity_is_never_answered_from_a_size_and_time_stamp() {
     use crate::ocr::tessdata_download::without_reading_packs;
 
     let root = tempfile::tempdir().unwrap();
@@ -702,7 +701,7 @@ fn outer_vertical_model_identity_is_never_answered_from_a_stamp_off_unix() {
     assert_eq!(without_reading_packs(fingerprint), None);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn outer_vertical_model_identity_is_answered_without_reading_until_the_model_changes() {
     use crate::ocr::tessdata_download::without_reading_packs;
@@ -794,7 +793,7 @@ impl RetryModels {
         if !supports_retry_language(language) {
             return Ok(None);
         }
-        let han = han_retry_languages();
+        let han = retry_list(language, HAN_MODEL);
         let Some((osd, recognition)) = retry_directories(directories, &han) else {
             return Ok(None);
         };
@@ -844,14 +843,6 @@ impl RetryModels {
             khmer.hash_into(hash);
         }
     }
-}
-
-/// The list the Han retry reads with: the Han model alone. Tesseract picks each word's language
-/// from a `+`-joined list by its worst word's certainty, so with the configured `eng` in the list
-/// a Han line keeps its Latin noise whenever that read is marginally more certain. Lines the
-/// retry does not read mostly in Han keep the first read, so no Latin text is lost. ~keep
-fn han_retry_languages() -> Vec<String> {
-    vec![HAN_MODEL.to_string()]
 }
 
 /// The configured list with `model` appended.
@@ -2618,7 +2609,7 @@ mod tests {
     }
 
     #[test]
-    fn han_retry_resolves_osd_and_chi_sim_alone_in_priority_order() {
+    fn retry_resolves_osd_and_the_complete_language_set_in_priority_order() {
         let root = tempfile::tempdir().unwrap();
         let absent = root.path().join("absent");
         let first = root.path().join("first");
@@ -2637,7 +2628,7 @@ mod tests {
             write(&last, language);
         }
         let directories = [&absent, &first, &second, &last].map(|dir| SearchDir::as_given(dir.to_str().unwrap()));
-        assert!(RetryModels::resolve(&directories[..2], "eng+deu", 3).unwrap().is_none());
+        assert!(RetryModels::resolve(&directories[..3], "eng+deu", 3).unwrap().is_none());
         let models = RetryModels::resolve(&directories, "eng+deu", 3)
             .unwrap()
             .unwrap()
@@ -2646,8 +2637,8 @@ mod tests {
         let (osd, recognition) = models.horizontal.unwrap();
         assert_eq!(osd.directory, directories[1].path);
         assert_eq!(osd.languages, "osd");
-        assert_eq!(recognition.directory, directories[2].path);
-        assert_eq!(recognition.languages, "chi_sim");
+        assert_eq!(recognition.directory, directories[3].path);
+        assert_eq!(recognition.languages, "eng+deu+chi_sim");
         assert!(!absent.exists());
     }
 
@@ -3013,7 +3004,7 @@ mod tests {
             assert!(missing.khmer.is_none());
             assert_eq!(
                 missing.han.as_ref().unwrap().horizontal.as_ref().unwrap().1.languages,
-                "chi_sim"
+                "eng+chi_sim"
             );
             std::fs::write(root.path().join("khm.traineddata"), b"khm").unwrap();
             let installed = RetryModels::resolve(&directories, "eng", 3).unwrap().unwrap();

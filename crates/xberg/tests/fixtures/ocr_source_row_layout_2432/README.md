@@ -7,8 +7,8 @@ The PDF contains one raster image and no native text layer.
 standalone plain image, without leaders or grid. SHA-256
 `7b5e47e12dfacd331c17c0d2dc9e54f17ea1eede2ec8ea0ca7a890eb56e3de25`.
 The twelve independent source rows are in `image-11-source-rows.tsv`.
-The source cell `(1,463)` in the Storm drains row is read exactly since
-Tesseract 5.5.5; 5.5.4 read it as `(1.463)`.
+The OCR regression expects the recognized `(1.463)` to remain literal in
+the correct row. The source cell is `(1,463)`.
 
 `image-20-tinted.png` is the reporter generator's tinted 20 px DejaVu Sans
 standalone image, without leaders or grid. SHA-256

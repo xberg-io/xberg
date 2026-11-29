@@ -415,6 +415,10 @@ pub(super) struct XObjectRecoveryOutcome {
     pub(super) failure_causes: Vec<String>,
     /// Noise warnings of the reads kept or dropped by the per-image verdict.
     pub(super) warnings: Vec<crate::types::ProcessingWarning>,
+    /// The kept reads' parsed page documents (VLM or candle Markdown) joined in paint order, without
+    /// table boxes, which are in each image's own pixels. `None` when no read was kept or any kept
+    /// read has no parsed document; the page then takes `text_outside_tables` as flat text (#3499).
+    pub(super) document: Option<crate::types::internal::InternalDocument>,
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) async fn recover_image_xobjects(
@@ -437,6 +441,7 @@ pub(super) async fn recover_image_xobjects(
         tesseract_psm: None,
         failure_causes: Vec::new(),
         warnings: Vec::new(),
+        document: None,
     };
     let mut reads = Vec::with_capacity(fallback_images.len());
     // Candidate records live until the pool verdict, but only the published record consumes
@@ -468,7 +473,13 @@ pub(super) async fn recover_image_xobjects(
             ..Default::default()
         });
     }
-    for read in reject_pooled_noise(reads, page_idx, context.proven_read, &mut outcome) {
+    let kept = reject_pooled_noise(reads, page_idx, context.proven_read, &mut outcome);
+    let mut documents = Some(Vec::with_capacity(kept.len()));
+    for mut read in kept {
+        match (documents.as_mut(), read.document.take()) {
+            (Some(documents), Some(document)) => documents.push(document),
+            _ => documents = None,
+        }
         append_xobject_text(&mut outcome.text, &read.text, context.budget)?;
         let text_outside_tables = read.text_outside_tables.as_deref().unwrap_or(&read.text);
         append_xobject_text(&mut outcome.text_outside_tables, text_outside_tables, context.budget)?;
@@ -482,7 +493,26 @@ pub(super) async fn recover_image_xobjects(
             outcome.tesseract_psm = read.tesseract_psm;
         }
     }
+    outcome.document = documents
+        .filter(|documents| !documents.is_empty())
+        .map(join_xobject_documents);
     Ok(outcome)
+}
+/// One page document from the parsed documents of a page's images, in paint order. Table boxes are
+/// dropped: each is in its own image's pixels, not the page's.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn join_xobject_documents(
+    documents: Vec<crate::types::internal::InternalDocument>,
+) -> crate::types::internal::InternalDocument {
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+    for document in documents {
+        builder.append_document(document);
+    }
+    let mut document = builder.build();
+    for table in &mut document.tables {
+        table.bounding_box = None;
+    }
+    document
 }
 /// What one embedded image's accepted read adds to the page, held until the page's small reads are
 /// judged together.
@@ -498,6 +528,8 @@ struct CollectedRead {
     /// For a read with too few words to be judged alone: whether its preparation left it possibly
     /// illegible. `None` for a read that was judged.
     unjudged_small: Option<bool>,
+    /// The read's parsed page document (VLM or candle Markdown), when its backend made one.
+    document: Option<crate::types::internal::InternalDocument>,
 }
 
 /// Judge again the reads that were too small to be judged alone, pooled by kind: the reads of
@@ -746,6 +778,9 @@ fn into_collected_xobject_read(
         image_preprocessing: result.metadata.image_preprocessing,
         tesseract_psm,
         unjudged_small,
+        document: result
+            .ocr_internal_document
+            .filter(crate::extraction::derive::is_adopted_ocr_document),
     }
 }
 /// The effective resolution below which a shrunk read of a proven-resolution image is judged by

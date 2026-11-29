@@ -348,9 +348,7 @@ mod tests {
         let compressed = encoder.encode(&original).unwrap();
         let cap = 100_000;
 
-        let start = std::time::Instant::now();
         let result = decoder.decode(&compressed, cap);
-        let elapsed = start.elapsed();
 
         let err = result.expect_err("decode must reject output exceeding the cap");
         let message = err.to_string();
@@ -370,11 +368,6 @@ mod tests {
             reported_bytes < full_expansion / 10,
             "decode reported {reported_bytes} bytes, within an order of magnitude of the full \
              {full_expansion} byte expansion; the abort did not happen early"
-        );
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "decode took {elapsed:?} to abort a 100 KB-capped stream whose full decode is \
-             {full_expansion} bytes; that is too slow for an early abort"
         );
     }
 }
