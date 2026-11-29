@@ -8362,8 +8362,8 @@ fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>
 }
 
 /// Whether `ocr` should be told the output format for `backend`: the VLM backend and the candle
-/// backends that answer in Markdown parse it into structure only for Markdown output (#3474,
-/// #3493), and a caller-set `output_format` is kept. One rule for every route that hands the
+/// backends that answer in Markdown parse it into structure only for Markdown, Djot and HTML output
+/// (#3474, #3493, #3494), and a caller-set `output_format` is kept. One rule for every route that hands the
 /// backend its config. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn wants_vlm_output_format(ocr: &crate::core::config::OcrConfig, backend: &str) -> bool {

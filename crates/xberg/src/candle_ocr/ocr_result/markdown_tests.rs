@@ -1,6 +1,7 @@
 //! Markdown output from the candle backends becomes the page document (#3493).
 
 use super::*;
+use crate::core::config::OutputFormat;
 
 fn markdown_backend_document(
     content: &str,
@@ -53,6 +54,23 @@ fn should_parse_markdown_into_the_page_document_for_markdown_output() {
     assert_eq!(ocr_metadata.table_count, 1);
 }
 
+/// #3494: Djot and HTML output render the same page document, so they parse the answer too.
+#[test]
+fn should_parse_markdown_into_the_page_document_for_djot_and_html_output() {
+    let markdown = markdown_backend_document(PAGE, "text/markdown", Some(OutputFormat::Markdown));
+    let kinds = |doc: &ExtractedDocument| -> Vec<_> {
+        let page = doc.ocr_internal_document.as_ref().expect("page document");
+        page.elements.iter().map(|element| element.kind).collect()
+    };
+    for output_format in [OutputFormat::Djot, OutputFormat::Html] {
+        let doc = markdown_backend_document(PAGE, "text/markdown", Some(output_format.clone()));
+        assert!(doc.tables.is_empty(), "{output_format:?}: {:?}", doc.tables);
+        let page = doc.ocr_internal_document.as_ref().expect("page document");
+        assert_eq!(page.tables[0].cells, [["H", "V"], ["a", "1"]], "{output_format:?}");
+        assert_eq!(kinds(&doc), kinds(&markdown), "{output_format:?}");
+    }
+}
+
 /// #3493: other output formats, and a backend whose output is plain text, keep the old
 /// shape: the content as is and its GFM tables in `tables`.
 #[test]
@@ -60,7 +78,7 @@ fn should_keep_tables_in_tables_for_other_output_formats_and_plain_text_backends
     for (mime_type, output_format) in [
         ("text/markdown", None),
         ("text/markdown", Some(OutputFormat::Plain)),
-        ("text/markdown", Some(OutputFormat::Html)),
+        ("text/markdown", Some(OutputFormat::Json)),
         ("text/plain", Some(OutputFormat::Markdown)),
     ] {
         let doc = markdown_backend_document(PAGE, mime_type, output_format.clone());
