@@ -3859,7 +3859,9 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
 }
 
 /// The vertical rule spanning `rule` nearest its left (`left_side`) or right end, among those the
-/// end lies at most `MIN_OPEN_COLUMN_WIDTH` inside of or `SNAP_TOL` past, with the end's inset.
+/// end stops at most `MIN_OPEN_COLUMN_WIDTH` short of or runs at most that far past, with the
+/// end's inset (positive when the end stops short). A rule that stops short of one frame line can
+/// overhang the other.
 fn frame_near_rule_end(rule: &Edge, v_edges: &[Edge], left_side: bool) -> Option<(usize, f32)> {
     v_edges
         .iter()
@@ -3873,7 +3875,7 @@ fn frame_near_rule_end(rule: &Edge, v_edges: &[Edge], left_side: bool) -> Option
             };
             (index, inset)
         })
-        .filter(|(_, inset)| (-SNAP_TOL..MIN_OPEN_COLUMN_WIDTH).contains(inset))
+        .filter(|(_, inset)| (-MIN_OPEN_COLUMN_WIDTH..MIN_OPEN_COLUMN_WIDTH).contains(inset))
         .min_by(|a, b| crate::utils::safe_float_cmp(a.1.abs(), b.1.abs()))
 }
 
@@ -6783,6 +6785,31 @@ mod tests {
             .map(|&y| PathContent::line(49., y, 563., y))
             .collect();
         lines.push(PathContent::line(40., 300., 572., 300.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
+        assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    }
+
+    /// The rules stop 4pt inside the left frame line and run 5pt past the right one: their right
+    /// ends still pick out the frame, so the stub column is kept.
+    #[test]
+    fn rules_short_of_one_frame_line_and_past_the_other_keep_the_stub() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 572., y))
+            .collect();
+        lines.push(PathContent::line(45., 300., 572., 300.));
         lines.extend(
             [45., 140., 240., 340., 440., 567.]
                 .iter()
