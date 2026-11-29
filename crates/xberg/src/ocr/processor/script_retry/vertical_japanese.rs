@@ -36,18 +36,25 @@ pub(super) fn first_read_candidate(first: &[TsvWord], psm: u8) -> bool {
 
 // Sparse segmentation splits vertical columns into mostly square, isolated ink clusters. ~keep
 fn sparse_glyph_noise(words: &[TsvWord]) -> bool {
-    if words.len() < 30 {
+    // Column rules and reads run along or across a column are strokes, not glyph clusters, so they
+    // count neither for nor against the square share (ruled Meiji pages, #3587). ~keep
+    let glyphs: Vec<_> = words.iter().filter(|word| !stroke_shaped(word)).collect();
+    if glyphs.len() < 30 {
         return false;
     }
     let readable = words.iter().filter(|word| readable(word)).count();
     if readable * 10 >= words.len() {
         return false;
     }
-    let near_square = words
+    let near_square = glyphs
         .iter()
         .filter(|word| word.height > 0 && 3 * word.height <= 5 * word.width && 5 * word.width <= 9 * word.height)
         .count();
-    near_square * 4 >= words.len() * 3
+    near_square * 4 >= glyphs.len() * 3
+}
+
+fn stroke_shaped(word: &TsvWord) -> bool {
+    word.width >= 3 * word.height || word.height >= 3 * word.width
 }
 
 fn has_noisy_columns(first: &[TsvWord]) -> bool {
@@ -210,6 +217,24 @@ mod tests {
             word.width *= 3;
             word.conf = 20.0;
         }
+        assert!(!first_read_candidate(&words, 11));
+    }
+
+    #[test]
+    fn sparse_gate_ignores_column_rules_beside_square_glyph_noise() {
+        let mut words: Vec<_> = (1..=30).map(|line| word(line, "t?", 20.0)).collect();
+        for word in &mut words {
+            word.height = word.width;
+        }
+        let rule = |line, width, height| TsvWord {
+            width,
+            height,
+            ..word(line, "—", 20.0)
+        };
+        words.extend((31..=37).map(|line| rule(line, 8, 120)));
+        words.extend((38..=42).map(|line| rule(line, 48, 4)));
+        assert!(first_read_candidate(&words, 11));
+        words.extend((43..=53).map(|line| rule(line, 20, 8)));
         assert!(!first_read_candidate(&words, 11));
     }
 
