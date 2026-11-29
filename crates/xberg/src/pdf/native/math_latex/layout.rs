@@ -1,7 +1,7 @@
 //! Spelling a formula's pieces as LaTeX from their layout: the axis row, scripts hung on
 //! their bases, numerators over denominators, limits, accents and radicals.
 
-use super::glyphs::{MathFont, spell_glyph};
+use super::glyphs::{MathFont, is_relation, spell_glyph};
 use super::{
     ACCENT_SHARE, AXIS_OVERLAP_EM, BASE_REACH_EM, CLUSTER_GAP_EM, COLLISION_SHARE, FRACTION_LEFT_GAP_EM,
     FRACTION_OFFSET_EM, LIMIT_OFFSET_EM, LIMIT_SHARE, MAX_DEPTH, OFF_AXIS_EM, Piece, SAME_ROW_EM, SCRIPT_REACH_EM,
@@ -450,81 +450,192 @@ fn attach_scripts<'p, 'a>(
     true
 }
 
+/// Spell the pieces of one script, or the two rows of a fraction set where a script goes
+/// (`(log_{\epsilon}x)^{1/3}` draws `1` over `3` at a superscript's height).
+fn group_scripts(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
+    let Some((upper, lower)) = stacked_script_rows(pieces) else {
+        return group_tex(pieces, depth + 1);
+    };
+    let numerator = group_tex(&upper, depth + 2)?;
+    let denominator = group_tex(&lower, depth + 2)?;
+    Some(format!("\\frac{{{numerator}}}{{{denominator}}}"))
+}
+
+/// The two rows of a fraction drawn where a script's base would be: one baseline above the
+/// other, every piece the same size, the rows centred on each other, and no relation between
+/// them. A script holding a script (`x^{2^{3}}`) has two sizes, and a row of a formula has a
+/// glyph beside it; neither is read as a fraction.
+fn stacked_script_rows<'p, 'a>(pieces: &[&'p Piece<'a>]) -> Option<(Vec<&'p Piece<'a>>, Vec<&'p Piece<'a>>)> {
+    let size = pieces.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
+    if size <= 0.0
+        || pieces
+            .iter()
+            .any(|piece| (piece.size - size).abs() > size * 0.01 || piece.text.chars().any(is_relation))
+    {
+        return None;
+    }
+    let mut sorted = pieces.to_vec();
+    sorted.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let mut rows: Vec<Vec<&'p Piece<'a>>> = Vec::new();
+    for piece in sorted {
+        match rows.last_mut() {
+            Some(row) if (row[0].base - piece.base).abs() <= size * super::ROW_TOLERANCE_EM => row.push(piece),
+            _ => rows.push(vec![piece]),
+        }
+    }
+    let [lower, upper] = rows.as_slice() else {
+        return None;
+    };
+    let rise = upper[0].base - lower[0].base;
+    if rise < super::FRACTION_OFFSET_EM * size || rise > super::STACK_EM * size {
+        return None;
+    }
+    let extent = |row: &[&'p Piece<'a>]| {
+        row.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(x0, x1), piece| {
+            (x0.min(piece.x0), x1.max(piece.x1))
+        })
+    };
+    let ((lower_x0, lower_x1), (upper_x0, upper_x1)) = (extent(lower), extent(upper));
+    let narrower = (lower_x1 - lower_x0).min(upper_x1 - upper_x0);
+    if narrower <= 0.0 {
+        return None;
+    }
+    let overlap = lower_x1.min(upper_x1) - lower_x0.max(upper_x0);
+    let centre_offset = ((lower_x0 + lower_x1) - (upper_x0 + upper_x1)).abs() / 2.0;
+    if overlap < narrower * super::STACK_SHARE || centre_offset > narrower * super::STACK_SHARE {
+        return None;
+    }
+    Some((upper.clone(), lower.clone()))
+}
+
 fn write_items(items: &[Item<'_, '_>], depth: usize) -> Option<String> {
     let mut tex = Tex::default();
-    // Radical signs whose argument is still to come: each takes the item after it, the
-    // innermost last, so the braces of all of them close after that item.
-    let mut pending = 0_usize;
+    let mut radicals = Radicals::default();
     for (index, item) in items.iter().enumerate() {
-        let subscript = group_tex(&item.subscripts, depth + 1)?;
-        let superscript = group_tex(&item.superscripts, depth + 1)?;
+        let subscript = group_scripts(&item.subscripts, depth)?;
+        let superscript = group_scripts(&item.superscripts, depth)?;
         if !radical_context_is_readable(items, index) {
             return None;
         }
-        // `Some(command)` for a radical sign still awaiting its argument.
-        let mut radical_sign = None;
-        let mut body = Tex::default();
-        match &item.kind {
-            ItemKind::Base(piece) => {
-                let (mut spelled, command) = spell_piece(piece);
-                for accent in &item.accents {
-                    spelled = format!("\\{accent}{{{spelled}}}");
-                }
-                let radical = spelled.ends_with("\\sqrt") && item.accents.is_empty();
-                if radical && has_degree(item) {
-                    if !subscript.is_empty() {
-                        return None;
-                    }
-                    radical_sign = Some(format!("{spelled}[{superscript}]"));
-                } else if radical && !(subscript.is_empty() && superscript.is_empty()) {
-                    body.raw(&format!("{spelled}{{{subscript}{superscript}}}"));
-                } else if radical {
-                    radical_sign = Some(spelled);
-                } else {
-                    body.push(&spelled, command && item.accents.is_empty());
-                    write_scripts(&mut body, &subscript, &superscript);
-                }
-            }
-            ItemKind::Fraction(upper, lower) => {
-                let (numerator, denominator) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
-                body.raw(&format!("\\frac{{{numerator}}}{{{denominator}}}"));
-                write_scripts(&mut body, &subscript, &superscript);
-            }
-            ItemKind::Limits(upper, lower) => {
-                let (upper, lower) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
-                body.raw(&format!("{{}}_{{{lower}}}^{{{upper}}}"));
-                write_scripts(&mut body, &subscript, &superscript);
-            }
-            ItemKind::Orphan => {
-                body.raw("{}");
-                write_scripts(&mut body, &subscript, &superscript);
-            }
-        }
-        if let Some(sign) = radical_sign {
-            if pending > 0 {
-                tex.raw("{");
-            }
-            tex.push(&sign, false);
-            pending += 1;
-        } else if pending > 0 {
-            tex.raw(&format!("{{{}}}{}", body.out, "}".repeat(pending - 1)));
-            pending = 0;
-        } else {
-            let command = body.after_command;
-            tex.push(&body.out, command);
+        let (body, sign) = spell_item(item, &subscript, &superscript, depth)?;
+        match sign {
+            Some(sign) => radicals.sign(&mut tex, &sign, items, index),
+            None => radicals.body(&mut tex, body, index),
         }
     }
-    if pending > 0 {
-        tex.raw(&format!("{{}}{}", "}".repeat(pending - 1)));
-    }
+    radicals.finish(&mut tex);
     Some(tex.out)
 }
 
-/// Whether the extension-font radical sign at `items[index]` can be read, its radicand being
-/// the item after it. A tall sign covers a fraction, over anything else the radicand is a guess.
-/// A small sign is read only where the radicand ends the formula or a relation, punctuation or
-/// a closing delimiter follows it: `\sqrt{x^2+y^2}` arrives as x, 2, +, y, 2, and the radicand
-/// is not drawn.
+/// Radical signs whose argument is still to come: each takes the item after it, the innermost
+/// last, so the braces of all of them close after that item. A sign with a degree takes the run
+/// of items [`radical_argument`] gives it, up to the relation that ends it.
+#[derive(Default)]
+struct Radicals {
+    open: usize,
+    /// Last item index the innermost argument covers, when it covers more than one.
+    close_after: Option<usize>,
+}
+
+impl Radicals {
+    fn sign(&mut self, tex: &mut Tex, sign: &str, items: &[Item<'_, '_>], index: usize) {
+        if self.open > 0 {
+            tex.raw("{");
+        }
+        tex.push(sign, false);
+        self.open += 1;
+        if self.open == 1 {
+            let argument = radical_argument(items, index);
+            if argument.len() > 1 {
+                tex.raw("{");
+                self.close_after = Some(argument.end - 1);
+            }
+        }
+    }
+
+    /// Write one item's body inside the open signs, closing those this item completes.
+    fn body(&mut self, tex: &mut Tex, body: Tex, index: usize) {
+        if self.open == 0 {
+            let command = body.after_command;
+            tex.push(&body.out, command);
+        } else if self.close_after.is_some_and(|last| index <= last) {
+            tex.push(&body.out, body.after_command);
+            if self.close_after == Some(index) {
+                tex.raw(&"}".repeat(self.open));
+                self.open = 0;
+                self.close_after = None;
+            }
+        } else {
+            tex.raw(&format!("{{{}}}{}", body.out, "}".repeat(self.open - 1)));
+            self.open = 0;
+        }
+    }
+
+    /// Close a sign the formula ends without an argument for.
+    fn finish(&mut self, tex: &mut Tex) {
+        if self.open > 0 {
+            tex.raw(&format!("{{}}{}", "}".repeat(self.open - 1)));
+        }
+    }
+}
+
+/// Spell one item's body, and the command of a radical sign still awaiting its argument.
+fn spell_item<'p, 'a>(
+    item: &Item<'p, 'a>,
+    subscript: &str,
+    superscript: &str,
+    depth: usize,
+) -> Option<(Tex, Option<String>)> {
+    let mut body = Tex::default();
+    let sign = match &item.kind {
+        ItemKind::Base(piece) => {
+            let (mut spelled, command) = spell_piece(piece);
+            for accent in &item.accents {
+                spelled = format!("\\{accent}{{{spelled}}}");
+            }
+            let radical = spelled.ends_with("\\sqrt") && item.accents.is_empty();
+            if radical && has_degree(item) {
+                if !subscript.is_empty() {
+                    return None;
+                }
+                Some(format!("{spelled}[{superscript}]"))
+            } else if radical && !(subscript.is_empty() && superscript.is_empty()) {
+                body.raw(&format!("{spelled}{{{subscript}{superscript}}}"));
+                None
+            } else if radical {
+                Some(spelled)
+            } else {
+                body.push(&spelled, command && item.accents.is_empty());
+                write_scripts(&mut body, subscript, superscript);
+                None
+            }
+        }
+        ItemKind::Fraction(upper, lower) => {
+            let (numerator, denominator) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
+            body.raw(&format!("\\frac{{{numerator}}}{{{denominator}}}"));
+            write_scripts(&mut body, subscript, superscript);
+            None
+        }
+        ItemKind::Limits(upper, lower) => {
+            let (upper, lower) = (group_tex(upper, depth + 1)?, group_tex(lower, depth + 1)?);
+            body.raw(&format!("{{}}_{{{lower}}}^{{{upper}}}"));
+            write_scripts(&mut body, subscript, superscript);
+            None
+        }
+        ItemKind::Orphan => {
+            body.raw("{}");
+            write_scripts(&mut body, subscript, superscript);
+            None
+        }
+    };
+    Some((body, sign))
+}
+
+/// Whether the extension-font radical sign at `items[index]` can be read. A tall sign covers a
+/// fraction. A sign with a degree covers the run of items up to the relation that ends it
+/// ([`radical_argument`]). A small sign without a degree is read only where the item after it
+/// ends the formula or a relation, punctuation or a closing delimiter follows it:
+/// `\sqrt{x^2+y^2}` arrives as x, 2, +, y, 2, and the radicand is not drawn.
 fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
     let ItemKind::Base(sign) = &items[index].kind else {
         return true;
@@ -542,6 +653,11 @@ fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
             && items[index].subscripts.is_empty()
             && matches!(items.get(radicand).map(|item| &item.kind), Some(ItemKind::Fraction(..)));
     }
+    if has_degree(&items[index]) {
+        // A degree'd sign covers the run of items [`radical_argument`] gives it; the run ends
+        // at a relation or punctuation, so its extent is the one the overbar has.
+        return !radical_argument(items, index).is_empty();
+    }
     match items.get(radicand + 1).map(|item| &item.kind) {
         None => true,
         Some(ItemKind::Base(after)) => match after.text.trim().chars().next() {
@@ -555,6 +671,31 @@ fn radical_context_is_readable(items: &[Item<'_, '_>], index: usize) -> bool {
         },
         Some(_) => false,
     }
+}
+
+/// The items a radical sign's argument covers: the item after it, or, for a sign with a degree,
+/// the run of items up to the relation, punctuation or closing delimiter that ends it
+/// (`\sqrt[3]{\log_{\epsilon}x}`: the overbar of a radicand is a rule the spans do not record).
+/// A sign without a degree keeps one item, since `\sqrt{x^2+y^2}` and `\sqrt{x}+y` look alike.
+fn radical_argument(items: &[Item<'_, '_>], index: usize) -> std::ops::Range<usize> {
+    let mut start = index + 1;
+    while matches!(items.get(start).map(|item| &item.kind), Some(ItemKind::Base(next)) if next.radical) {
+        start += 1;
+    }
+    let single = start..(start + 1).min(items.len());
+    if !has_degree(&items[index]) {
+        return single;
+    }
+    let mut end = start;
+    while let Some(item) = items.get(end) {
+        if let ItemKind::Base(piece) = &item.kind
+            && (piece.radical || piece.text.trim().chars().next().is_some_and(ends_a_radicand))
+        {
+            break;
+        }
+        end += 1;
+    }
+    if end == start { single } else { start..end }
 }
 
 /// Whether `c` can follow a radicand: a relation, punctuation or a closing delimiter.

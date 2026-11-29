@@ -39,6 +39,11 @@ const SCRIPT_SIZE_RATIO: f32 = 0.85;
 const SAME_ROW_EM: f32 = 0.6;
 /// Largest baseline offset of a fraction part from its axis, in ems.
 const STACK_EM: f32 = 1.1;
+/// Largest baseline offset of two fraction parts from each other, in ems, when tall delimiters
+/// stretch the stack: the denominator's depth and the numerator's height push the parts apart
+/// (Gutenberg 33283 p139 sets `x^2` over `(x^3-8)(x-2)` 16.29 pt apart on 11.96 pt type, 1.36 em,
+/// where a plain fraction sets its parts about one em apart).
+const FRACTION_STACK_EM: f32 = 1.45;
 /// Largest baseline offset of a big operator's limit from the axis, in ems.
 const LIMIT_EM: f32 = 1.6;
 /// Largest horizontal gap linking two pieces of one formula row, in ems.
@@ -740,7 +745,10 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut formulas = Vec::new();
     let mut refused = Vec::new();
     for component in connected_components(&candidates, &prose) {
-        for unit in split_rows(component) {
+        for unit in split_rows(component)
+            .into_iter()
+            .flat_map(|unit| split_at_prose(unit, &prose))
+        {
             let math_spans: Vec<usize> = unit
                 .iter()
                 .filter(|piece| piece.is_math())
@@ -772,6 +780,12 @@ enum Built<'a> {
 /// of more than [`MAX_COMPONENT_PIECES`] is left out.
 fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a>]) -> Vec<Vec<&'p Piece<'a>>> {
     let adjacent: Vec<bool> = candidates.iter().map(|piece| is_prose_adjacent(piece, prose)).collect();
+    let mut labels: Vec<&Piece<'a>> = candidates
+        .iter()
+        .copied()
+        .filter(|piece| is_label_glyph(piece))
+        .collect();
+    labels.sort_by(|a, b| a.base.total_cmp(&b.base));
     let mut parent: Vec<usize> = (0..candidates.len()).collect();
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by(|&a, &b| candidates[a].base.total_cmp(&candidates[b].base));
@@ -788,7 +802,7 @@ fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a
             if candidates[j].base - candidates[i].base > reach {
                 break;
             }
-            if linked(candidates[i], candidates[j], adjacent[i] || adjacent[j], prose) {
+            if linked(candidates[i], candidates[j], adjacent[i] || adjacent[j], prose, &labels) {
                 let (root_i, root_j) = (find(&mut parent, i), find(&mut parent, j));
                 parent[root_i] = root_j;
             }
@@ -836,7 +850,7 @@ fn is_prose_adjacent(piece: &Piece<'_>, prose: &[&Piece<'_>]) -> bool {
         })
 }
 
-fn linked(a: &Piece<'_>, b: &Piece<'_>, prose_adjacent: bool, prose: &[&Piece<'_>]) -> bool {
+fn linked(a: &Piece<'_>, b: &Piece<'_>, prose_adjacent: bool, prose: &[&Piece<'_>], labels: &[&Piece<'_>]) -> bool {
     let size = a.size.max(b.size);
     let rise = (a.base - b.base).abs();
     let gap = a.gap(b);
@@ -844,11 +858,49 @@ fn linked(a: &Piece<'_>, b: &Piece<'_>, prose_adjacent: bool, prose: &[&Piece<'_
         gap <= size * ROW_GAP_EM && !prose_between(a, b, prose)
     } else if rise <= size * STACK_EM {
         gap <= size * ROW_GAP_EM && !prose_adjacent
+    } else if rise <= size * FRACTION_STACK_EM && stacks_as_one_fraction(a, b) && straddles_a_label(a, b, labels) {
+        // An exercise's fraction stretched by tall delimiters: a label at its bar level proves
+        // the two parts are one fraction, not two rows of a display one under the other.
+        !prose_adjacent
     } else if rise <= size * LIMIT_EM && a.size.min(b.size) <= size * SCRIPT_SIZE_RATIO {
         gap <= size * STACK_GAP_EM && !prose_adjacent
     } else {
         false
     }
+}
+
+/// Whether two pieces are the upper and lower part of one fraction: they overlap across most of
+/// the narrower part and are centred on each other, as a numerator over its denominator is;
+/// two lines of a display that merely overlap are not.
+fn stacks_as_one_fraction(a: &Piece<'_>, b: &Piece<'_>) -> bool {
+    let narrower = a.width().min(b.width());
+    if narrower <= 0.0 {
+        return false;
+    }
+    let overlap = (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0);
+    let centre_offset = ((a.x0 + a.x1) - (b.x0 + b.x1)).abs() / 2.0;
+    overlap >= narrower * STACK_SHARE && centre_offset <= narrower * STACK_SHARE
+}
+
+/// Whether a problem label sits at the bar level between two fraction parts: an exercise number
+/// set left of and level with the fraction bar that stretches the stack (Gutenberg 33283 p139's
+/// `(18) .`, level with `x^2` over `(x^3-8)(x-2)`). Two rows of a display or of a number column
+/// have no exercise number beside them.
+fn straddles_a_label(a: &Piece<'_>, b: &Piece<'_>, labels: &[&Piece<'_>]) -> bool {
+    let mid = (a.base + b.base) / 2.0;
+    let tolerance = a.size.max(b.size) * ROW_TOLERANCE_EM;
+    let left = a.x0.min(b.x0);
+    labels
+        .iter()
+        .filter(|label| label.base >= mid - tolerance && label.base <= mid + tolerance)
+        .any(|label| label.x1 <= left)
+}
+
+/// Whether a piece reads as a problem label: an equation number or the punctuation that follows
+/// one.
+fn is_label_glyph(piece: &Piece<'_>) -> bool {
+    let text = piece.text.trim();
+    is_equation_number(text) || matches!(text, "." | "," | ";")
 }
 
 /// Whether a prose span lies in the horizontal gap between two pieces of one row.
@@ -910,6 +962,48 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
 
 fn contains(group: &[&Piece<'_>], piece: &Piece<'_>) -> bool {
     group.iter().any(|member| std::ptr::eq(*member, piece))
+}
+
+/// Split a unit where a word of the page's prose stands inside the formula's row: the row split
+/// joins the pieces of two statements across the word (`(11) y = \sqrt[3]{...} = (...). Let
+/// z = ...`, where `. Let` is prose on the axis), and a formula cannot hold prose. A word splits
+/// the row only with a relation on each side of it, so each half is a statement of its own. Each
+/// piece goes with the group whose span holds its centre, and a piece farther from the axis than
+/// a row's stack reaches (the denominator of the display above) is no part of either half.
+fn split_at_prose<'p, 'a>(unit: Vec<&'p Piece<'a>>, prose: &[&Piece<'a>]) -> Vec<Vec<&'p Piece<'a>>> {
+    let Some(axis) = axis_row(&unit) else {
+        return vec![unit];
+    };
+    let size = unit.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
+    let base = axis[0].base;
+    let left = unit.iter().map(|piece| piece.x0).fold(f32::INFINITY, f32::min);
+    let right = unit.iter().map(|piece| piece.x1).fold(f32::NEG_INFINITY, f32::max);
+    let mut boundaries: Vec<f32> = prose_near(prose, base - size * ROW_TOLERANCE_EM, base + size * ROW_TOLERANCE_EM)
+        .iter()
+        .filter(|piece| piece.text.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+        .map(|piece| (piece.x0 + piece.x1) / 2.0)
+        .filter(|&centre| centre > left && centre < right)
+        .filter(|&centre| {
+            let relation = |piece: &Piece<'_>| piece.text.chars().any(is_relation);
+            axis.iter().any(|piece| piece.x1 <= centre && relation(piece))
+                && axis.iter().any(|piece| piece.x0 >= centre && relation(piece))
+        })
+        .collect();
+    if boundaries.is_empty() {
+        return vec![unit];
+    }
+    boundaries.sort_by(f32::total_cmp);
+    let mut groups: Vec<Vec<&'p Piece<'a>>> = vec![Vec::new(); boundaries.len() + 1];
+    for piece in unit {
+        let centre = (piece.x0 + piece.x1) / 2.0;
+        let group = boundaries.iter().filter(|&&boundary| boundary < centre).count();
+        groups[group].push(piece);
+    }
+    groups.retain_mut(|group| {
+        group.retain(|piece| (piece.base - base).abs() <= size * STACK_EM);
+        !group.is_empty()
+    });
+    groups
 }
 
 /// Whether script-size `piece`, off this unit's axis, is a script of a full-size glyph of
