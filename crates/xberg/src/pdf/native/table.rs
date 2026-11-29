@@ -3624,13 +3624,7 @@ fn ruled_label_header_targets(
         let left = region.iter().map(|below| below.left).min().unwrap_or(0);
         let right = region.iter().map(|below| below.right()).max().unwrap_or(0);
         let centre = word.left + word.width / 2;
-        if centre < left {
-            left - centre
-        } else if centre > right {
-            centre - right
-        } else {
-            0
-        }
+        left.saturating_sub(centre) + centre.saturating_sub(right)
     };
     let mut targets = Vec::with_capacity(header.len());
     for word in header {
