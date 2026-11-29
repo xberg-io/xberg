@@ -39,10 +39,53 @@ fn should_render_br_markdown_as_two_lines_when_reread_by_comrak() {
 #[test]
 fn should_keep_br_as_two_lines_when_markdown_output_is_reextracted() {
     let markdown = extract(BR_HTML, "text/html", OutputFormat::Markdown);
+    let rerendered = comrak::markdown_to_html(&markdown, &comrak::Options::default());
 
     assert_eq!(
-        extract(markdown.as_bytes(), "text/markdown", OutputFormat::Plain),
-        "line one\nline two"
+        extract(rerendered.as_bytes(), "text/html", OutputFormat::Markdown),
+        "line one  \nline two\n"
+    );
+}
+
+#[test]
+fn should_keep_br_variants_as_the_same_hard_line_break() {
+    for html in [
+        b"<p>line one<br>line two</p>".as_slice(),
+        b"<p>line one<br/>line two</p>".as_slice(),
+        b"<p>line one<br />line two</p>".as_slice(),
+    ] {
+        assert_eq!(
+            extract(html, "text/html", OutputFormat::Markdown),
+            "line one  \nline two\n",
+            "HTML: {}",
+            std::str::from_utf8(html).unwrap()
+        );
+    }
+}
+
+#[test]
+fn should_keep_every_br_in_a_run_as_a_hard_line_break() {
+    assert_eq!(
+        extract(b"<p>a<br>b<br>c</p>", "text/html", OutputFormat::Markdown),
+        "a  \nb  \nc\n"
+    );
+}
+
+#[test]
+fn should_drop_a_br_that_ends_a_block() {
+    assert_eq!(
+        extract(b"<p>line one<br></p>", "text/html", OutputFormat::Markdown),
+        "line one\n"
+    );
+}
+
+#[test]
+fn should_not_put_a_hard_break_inside_a_table_cell() {
+    let html = b"<table><tr><th>Header</th></tr><tr><td>line one<br>line two</td></tr></table>";
+
+    assert_eq!(
+        extract(html, "text/html", OutputFormat::Markdown),
+        "| Header            |\n| ----------------- |\n| line one line two |\n"
     );
 }
 
