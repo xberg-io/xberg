@@ -22,7 +22,8 @@ const BLACK: &str = "[/Separation /Black /DeviceCMYK \
 /// hides everything painted under it, `/HalfMask` one that lets half through. `/Im4` is a 1x1
 /// SpotRed image of tint 0.6, `/Im5` a 1x1 `/CsSpotK` image of SpotRed 0.6 and Black 0.2, `/Im6`
 /// the same with a colour key that hides its one sample, and `/Im7` a 4-bit `/CsSpotK` image of
-/// SpotRed 0.6 and Black 0.2.
+/// SpotRed 0.6 and Black 0.2. `/Im8` is a 1x1 `/CsAll` image of tint 0.6, `/Im9` `/Im5` with an
+/// indirect `/Width` and `/Height`, and `/Im10` `/Im5` behind a stencil `/Mask` that hides it.
 fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let resources = format!(
         "/ColorSpace << /CsSpot {SPOT_RED} /CsK {BLACK} \
@@ -40,7 +41,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             /Half << /Type /ExtGState /ca 0.5 >> /Mul << /Type /ExtGState /BM /Multiply >> \
             /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> \
             /HalfMask << /Type /ExtGState /SMask << /S /Luminosity /G 13 0 R >> >> >> \
-        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R /Im6 17 0 R /Im7 18 0 R >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R /Im6 17 0 R /Im7 18 0 R /Im8 19 0 R /Im9 20 0 R /Im10 22 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
                 /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
@@ -55,7 +56,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let cell = "0 0 10 10 re f";
     let catalog = if output_intent {
         "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 19 0 R >>] >>"
+         /OutputCondition (Constant) /DestOutputProfile 24 0 R >>] >>"
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
@@ -117,6 +118,19 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             .to_vec(),
         b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /CsSpotK /BitsPerComponent 4 \
           /Filter /ASCIIHexDecode /Length 3 >>\nstream\n93>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /CsAll /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 3 >>\nstream\n99>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 21 0 R /Height 21 0 R /ColorSpace /CsSpotK /BitsPerComponent 8 \
+          /Filter /ASCIIHexDecode /Length 5 >>\nstream\n9933>\nendstream"
+            .to_vec(),
+        b"1".to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /CsSpotK /BitsPerComponent 8 \
+          /Mask 23 0 R /Filter /ASCIIHexDecode /Length 5 >>\nstream\n9933>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true /BitsPerComponent 1 \
+          /Filter /ASCIIHexDecode /Length 3 >>\nstream\nFF>\nendstream"
             .to_vec(),
     ];
     if output_intent {
@@ -615,4 +629,54 @@ fn selecting_the_one_image_on_a_sidecar_page_renders() {
     let image = xberg_native_pdf::object::ObjectRef::new(6, 0);
     let rendered = xberg_native_pdf::rendering::render_image_paint_luminance(&doc, 0, 72, 1 << 30, image, Some(true));
     assert!(rendered.is_ok(), "{rendered:?}");
+}
+
+#[test]
+fn a_masked_out_devicen_image_leaves_the_process_plates() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Masked gs q 100 0 0 100 0 0 cm /Im5 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_stencil_mask_writes_its_process_fill_into_the_plates() {
+    let xobject = centre_plates("/Half gs 1 0 0 0 k q 100 0 0 100 0 0 cm /Im2 Do Q", CMYK);
+    assert_eq!(xobject, [128, 0, 0, 0], "C, M, Y, K plates under an image-mask XObject");
+    let inline = centre_plates(
+        "/Half gs 1 0 0 0 k q 100 0 0 100 0 0 cm BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q",
+        CMYK,
+    );
+    assert_eq!(inline, [128, 0, 0, 0], "C, M, Y, K plates under an inline stencil");
+}
+
+#[test]
+fn an_all_separation_image_writes_every_plate() {
+    let plates = centre_plates(
+        "/CsSpot cs 1 scn 0 0 1 1 re f /Half gs q 100 0 0 100 0 0 cm /Im8 Do Q",
+        ["Cyan", "Magenta", "Yellow", "Black", "SpotRed"],
+    );
+    assert_eq!(plates, [77, 77, 77, 77, 77], "C, M, Y, K and SpotRed plates");
+}
+
+#[test]
+fn a_devicen_image_without_overprint_erases_the_process_plates_it_does_not_name() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Half gs q 100 0 0 100 0 0 cm /Im5 Do Q",
+        ["Cyan", "Magenta", "Yellow", "Black", "SpotRed"],
+    );
+    assert_eq!(plates, [128, 0, 0, 26, 77], "C, M, Y, K and SpotRed plates");
+}
+
+#[test]
+fn a_devicen_image_with_indirect_dimensions_writes_its_spot_tint() {
+    let plates = centre_plates("/Half gs q 100 0 0 100 0 0 cm /Im9 Do Q", ["SpotRed", "Black"]);
+    assert_eq!(plates, [77, 26], "SpotRed and Black plates");
+}
+
+#[test]
+fn a_devicen_image_behind_a_hiding_stencil_mask_writes_no_ink() {
+    let plates = centre_plates("/Half gs q 100 0 0 100 0 0 cm /Im10 Do Q", ["SpotRed", "Black"]);
+    assert_eq!(plates, [0, 0], "SpotRed and Black plates");
 }

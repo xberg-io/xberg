@@ -2169,13 +2169,14 @@ impl PageRenderer {
     }
 
     /// Write the tints of an image in a Separation or DeviceN space, directly or as an Indexed
-    /// base, into the spot lanes of the colorants it names (§8.6.6.4, §11.7.3). Each lane's tint is
-    /// rendered on its own: the image is repainted with its colour space swapped for one whose
-    /// tint transform outputs that colorant as DeviceGray, so the scratch raster holds the tint at
-    /// every pixel with the image's own coverage and soft mask. The tint composes with the lane in
-    /// the paint's blend mode at coverage times the fill alpha, as the spot mirror composes a
-    /// uniform tint, and `shape`, the image's geometry, joins each lane's knockout shape. Process
-    /// plates are left as they are. ~keep
+    /// base, into the plates of the colorants it names (§8.6.6.4, §11.7.3). Each colorant's tint is
+    /// rendered on its own: the image is repainted with its colour space swapped for DeviceGray
+    /// over that colorant's samples, so the scratch raster holds the tint at every pixel with the
+    /// image's own coverage and masks. The tint composes into its spot lane, or its process plate
+    /// for Cyan, Magenta, Yellow and Black, or every plate for `/All`, in the paint's blend mode at
+    /// coverage times the fill alpha, as the spot mirror composes a uniform tint. Without
+    /// overprint the process plates the image does not name are erased under it. `shape`, the
+    /// image's geometry, joins each lane's knockout shape. ~keep
     #[allow(clippy::too_many_arguments)]
     pub(super) fn mirror_spot_image_into_sidecar(
         &mut self,
@@ -2188,14 +2189,9 @@ impl PageRenderer {
         clip_mask: Option<&tiny_skia::Mask>,
         shape: Option<&[u8]>,
     ) {
-        let Some(sidecar) = self.cmyk_sidecar.as_ref() else {
-            return;
-        };
-        let Some(dict) = image.as_dict() else {
-            return;
-        };
-        let Some(space) = dict
-            .get("ColorSpace")
+        let Some(space) = image
+            .as_dict()
+            .and_then(|dict| dict.get("ColorSpace"))
             .map(|space| resolve_named_space(space, resources, doc))
         else {
             return;
@@ -2203,58 +2199,94 @@ impl PageRenderer {
         let Some(plan) = SpotImagePlan::new(&space, resources, doc) else {
             return;
         };
-        // A colorant named Cyan, Magenta, Yellow or Black writes its process plate (§8.6.6.4). ~keep
-        let targets: Vec<(usize, TintTarget)> = plan
-            .colorants
-            .iter()
-            .enumerate()
-            .filter_map(|(colorant, name)| {
-                let target = match name.as_str() {
-                    "Cyan" => TintTarget::Process(0),
-                    "Magenta" => TintTarget::Process(1),
-                    "Yellow" => TintTarget::Process(2),
-                    "Black" => TintTarget::Process(3),
-                    _ => TintTarget::Lane(sidecar.spot_index(name)?),
-                };
-                Some((colorant, target))
-            })
-            .collect();
-        let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
-        let mode = match class.spot_dispatch() {
-            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.clone(),
-            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal".to_string(),
-        };
-        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
-        for (colorant, target) in targets {
-            let budgeted = self.source_image_budget.is_some();
+        let budgeted = self.source_image_budget.is_some();
+        let mut last_paint = None;
+        let mut named = [false; 4];
+        for (colorant, name) in plan.colorants.iter().enumerate() {
+            let targets = self.tint_targets(name);
+            if targets.is_empty() {
+                continue;
+            }
             let Some((single, single_ref)) = plan.single_colorant_image(image, image_ref, doc, colorant, budgeted)
             else {
                 return;
             };
-            let Some(paint) =
-                self.rasterise_image_object_paint(&single, single_ref, transform, gs, doc, clip_mask, false)
-            else {
+            let Some(paint) = self.rasterise_image_object_paint(
+                &single,
+                (single_ref, image_ref),
+                transform,
+                gs,
+                doc,
+                clip_mask,
+                false,
+            ) else {
                 return;
             };
-            // A knockout group takes the image's geometry, not its opacity, as the lane's shape. ~keep
-            if let (Some(shape), TintTarget::Lane(_)) = (shape, target) {
-                let mut shape_gs = gs.clone();
-                shape_gs.fill_spot_inks = vec![(plan.colorants[colorant].clone(), 0.0)];
-                self.record_knockout_shape(Some(shape), &shape_gs, true);
+            if let Some(shape) = shape {
+                self.record_lane_shape(shape, name, gs);
             }
-            let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
-                return;
-            };
-            match target {
-                TintTarget::Process(channel) => {
-                    let tints = sidecar.cmyk_mut().iter_mut().skip(channel).step_by(4);
-                    compose_tint_paint(&paint, tints, None, &mode, opacity);
+            for target in targets {
+                if let TintTarget::Process(channel) = target {
+                    named[channel] = true;
                 }
-                TintTarget::Lane(lane) => {
-                    let Some((plane, painted)) = sidecar.spot_lane_mut(lane) else {
-                        return;
-                    };
-                    compose_tint_paint(&paint, plane.iter_mut(), Some(painted), &mode, opacity);
+                self.compose_tint_target(&paint, target, gs, None);
+            }
+            last_paint = Some(paint);
+        }
+        if let (Some(paint), false) = (last_paint, gs.fill_overprint) {
+            for channel in (0..4).filter(|&channel| !named[channel]) {
+                self.compose_tint_target(&paint, TintTarget::Process(channel), gs, Some(0.0));
+            }
+        }
+    }
+
+    /// The plates a colorant's tint writes: its process plate for Cyan, Magenta, Yellow or Black,
+    /// every process plate and spot lane for `/All` (§8.6.6.4), else its spot lane when the sidecar
+    /// has one. ~keep
+    fn tint_targets(&self, colorant: &str) -> Vec<TintTarget> {
+        let Some(sidecar) = self.cmyk_sidecar.as_ref() else {
+            return Vec::new();
+        };
+        match colorant {
+            "Cyan" => vec![TintTarget::Process(0)],
+            "Magenta" => vec![TintTarget::Process(1)],
+            "Yellow" => vec![TintTarget::Process(2)],
+            "Black" => vec![TintTarget::Process(3)],
+            "All" => (0..4)
+                .map(TintTarget::Process)
+                .chain((0..sidecar.spot_names().len()).map(TintTarget::Lane))
+                .collect(),
+            _ => sidecar.spot_index(colorant).map(TintTarget::Lane).into_iter().collect(),
+        }
+    }
+
+    /// A knockout group takes a sampled paint's geometry, not its opacity, as the lane's shape. ~keep
+    fn record_lane_shape(&mut self, shape: &[u8], colorant: &str, gs: &GraphicsState) {
+        let mut shape_gs = gs.clone();
+        shape_gs.fill_spot_inks = vec![(colorant.to_string(), 0.0)];
+        self.record_knockout_shape(Some(shape), &shape_gs, true);
+    }
+
+    /// Composes `paint`'s tints, or `fixed` at its coverage, into `target` with the paint's blend
+    /// mode (§11.7.4.2 dispatch) and fill alpha. ~keep
+    fn compose_tint_target(&mut self, paint: &Pixmap, target: TintTarget, gs: &GraphicsState, fixed: Option<f32>) {
+        let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
+        let mode = match class.spot_dispatch() {
+            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.as_str(),
+            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal",
+        };
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
+            return;
+        };
+        match target {
+            TintTarget::Process(channel) => {
+                let tints = sidecar.cmyk_mut().iter_mut().skip(channel).step_by(4);
+                compose_tint_paint(paint, tints, None, mode, opacity, fixed);
+            }
+            TintTarget::Lane(lane) => {
+                if let Some((plane, painted)) = sidecar.spot_lane_mut(lane) {
+                    compose_tint_paint(paint, plane.iter_mut(), Some(painted), mode, opacity, fixed);
                 }
             }
         }
@@ -2280,11 +2312,10 @@ impl PageRenderer {
         }
     }
 
-    /// Write a one-colorant spot shading's tints into that colorant's spot lane, or its process
-    /// plate when it names Cyan, Magenta, Yellow or Black: the shading repainted as DeviceGray, so
-    /// its function's tint is the gray at every pixel, composes as
-    /// [`Self::mirror_spot_image_into_sidecar`] composes an image's (§8.7.4.5, §11.7.3). ~keep
-    #[allow(clippy::too_many_arguments)]
+    /// Write a one-colorant spot shading's tints into the plates [`Self::tint_targets`] names for
+    /// it: the shading repainted as DeviceGray, so its function's tint is the gray at every pixel,
+    /// composes as [`Self::mirror_spot_image_into_sidecar`] composes an image's (§8.7.4.5,
+    /// §11.7.3), and without overprint erases the process plates it does not name. ~keep
     pub(super) fn mirror_spot_shading_into_sidecar(
         &mut self,
         shading: &Object,
@@ -2294,20 +2325,10 @@ impl PageRenderer {
         doc: &PdfDocument,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
-        let target = match colorant {
-            "Cyan" => TintTarget::Process(0),
-            "Magenta" => TintTarget::Process(1),
-            "Yellow" => TintTarget::Process(2),
-            "Black" => TintTarget::Process(3),
-            _ => match self
-                .cmyk_sidecar
-                .as_ref()
-                .and_then(|sidecar| sidecar.spot_index(colorant))
-            {
-                Some(lane) => TintTarget::Lane(lane),
-                None => return,
-            },
-        };
+        let targets = self.tint_targets(colorant);
+        if targets.is_empty() {
+            return;
+        }
         let gray_shading = match shading {
             Object::Stream { dict, data } => {
                 let mut dict = dict.clone();
@@ -2324,38 +2345,25 @@ impl PageRenderer {
             }
             _ => return,
         };
-        let Some((w, h)) = self.coverage_dimensions() else {
-            return;
-        };
-        let Some(mut paint) = Pixmap::new(w, h) else {
+        let Some(mut paint) = self.coverage_dimensions().and_then(|(w, h)| Pixmap::new(w, h)) else {
             return;
         };
         let cov_gs = Self::coverage_only_gs(gs);
         let _ = self.render_shading_object(&mut paint, &gray_shading, transform, &cov_gs, doc, clip_mask);
-        if let (Some(_), TintTarget::Lane(_)) = (self.knockout_shape.as_ref(), target) {
+        if self.knockout_shape.is_some() {
             let coverage = Self::extract_alpha_as_coverage(&paint);
-            let mut shape_gs = gs.clone();
-            shape_gs.fill_spot_inks = vec![(colorant.to_string(), 0.0)];
-            self.record_knockout_shape(Some(&coverage), &shape_gs, true);
+            self.record_lane_shape(&coverage, colorant, gs);
         }
-        let class = crate::rendering::sidecar::BlendModeClass::from_name(&gs.blend_mode);
-        let mode = match class.spot_dispatch() {
-            crate::rendering::sidecar::SpotBlendDispatch::UseRequested => gs.blend_mode.as_str(),
-            crate::rendering::sidecar::SpotBlendDispatch::SubstituteNormal => "Normal",
-        };
-        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
-        let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
-            return;
-        };
-        match target {
-            TintTarget::Process(channel) => {
-                let tints = sidecar.cmyk_mut().iter_mut().skip(channel).step_by(4);
-                compose_tint_paint(&paint, tints, None, mode, opacity);
+        let mut named = [false; 4];
+        for target in targets {
+            if let TintTarget::Process(channel) = target {
+                named[channel] = true;
             }
-            TintTarget::Lane(lane) => {
-                if let Some((plane, painted)) = sidecar.spot_lane_mut(lane) {
-                    compose_tint_paint(&paint, plane.iter_mut(), Some(painted), mode, opacity);
-                }
+            self.compose_tint_target(&paint, target, gs, None);
+        }
+        if !gs.fill_overprint {
+            for channel in (0..4).filter(|&channel| !named[channel]) {
+                self.compose_tint_target(&paint, TintTarget::Process(channel), gs, Some(0.0));
             }
         }
     }
@@ -4819,7 +4827,13 @@ impl PageRenderer {
                             if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
                                 if subtype == "Image" {
                                     return self.rasterise_image_object_paint(
-                                        &xobj, xobj_ref, transform, gs, doc, clip_mask, shape_only,
+                                        &xobj,
+                                        (xobj_ref, xobj_ref),
+                                        transform,
+                                        gs,
+                                        doc,
+                                        clip_mask,
+                                        shape_only,
                                     );
                                 } else {
                                     // Form XObject (or other): no
@@ -4846,13 +4860,15 @@ impl PageRenderer {
 
     /// Paints `image`, an image or image-mask stream, alone on a transparent scratch pixmap with
     /// [`Self::coverage_only_gs`]: its premultiplied colour and coverage, the stencil bits of a mask
-    /// and, unless `shape_only`, the opacity of its own soft mask. `None` without a sidecar or
-    /// knockout group. ~keep
+    /// and, unless `shape_only`, the opacity of its own soft mask. `image_ref` decodes the stream;
+    /// `placement` is the image the page places, which an image selection keeps or drops, and a
+    /// replay of a projected stream decodes without a reference but keeps its placement. A replay
+    /// never counts as a placement. `None` without a sidecar or knockout group. ~keep
     #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_object_paint(
         &mut self,
         image: &Object,
-        image_ref: Option<ObjectRef>,
+        (image_ref, placement): (Option<ObjectRef>, Option<ObjectRef>),
         transform: Transform,
         gs: &GraphicsState,
         doc: &PdfDocument,
@@ -4863,8 +4879,13 @@ impl PageRenderer {
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
         let dict = image.as_dict()?;
-        // A replay is not a placement: an image selection counts only the visible draw. ~keep
-        let placements = self.image_selection_matches;
+        let selection = self.image_selection.take();
+        if let Some((selected, include)) = selection {
+            if (placement == Some(selected)) != include {
+                self.image_selection = selection;
+                return Some(scratch);
+            }
+        }
         if dict.get("ImageMask").and_then(Object::as_bool) == Some(true) {
             let _ = self.render_image_mask(
                 &mut scratch,
@@ -4892,7 +4913,7 @@ impl PageRenderer {
                 &cov_gs,
             );
         }
-        self.image_selection_matches = placements;
+        self.image_selection = selection;
         Some(scratch)
     }
 
@@ -5413,7 +5434,10 @@ impl PageRenderer {
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
             if let Some(ink) = spot_part {
-                let process = [r_byte, g_byte, b_byte, dest[off + 3]];
+                // `dest` is premultiplied; the composed process colour is straight. ~keep
+                let alpha = dest[off + 3];
+                let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
+                let process = [process[0], process[1], process[2], alpha];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
             }
 
@@ -5654,6 +5678,48 @@ impl PageRenderer {
             self.k_zero_warning_emitted = true;
         }
         None
+    }
+
+    /// Compose a stencil mask's current colour into the CMYK sidecar at the stencil's coverage
+    /// times the fill alpha (§8.9.6.2): the process colour of the fill, a Separation or DeviceN
+    /// fill's as [`Self::resolve_rgb_paint_to_cmyk`] finds it, in the paint's blend mode against
+    /// `backdrop_alpha`. `paint` is the stencil alone on a scratch raster. ~keep
+    pub(super) fn mirror_stencil_process(
+        &mut self,
+        paint: &Pixmap,
+        backdrop_alpha: Option<&[u8]>,
+        gs: &GraphicsState,
+        doc: &PdfDocument,
+    ) {
+        let (c, m, y, k) = gs
+            .fill_color_cmyk
+            .unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, true));
+        let source = [c, m, y, k].map(|ink| ink.clamp(0.0, 1.0));
+        let opacity = gs.fill_alpha.clamp(0.0, 1.0);
+        let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
+            return;
+        };
+        let painted = paint.data().as_chunks::<4>().0.iter();
+        for (index, (stencil, pixel)) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0).enumerate() {
+            if stencil[3] == 0 {
+                continue;
+            }
+            let source = match backdrop_alpha {
+                Some(alpha) => group_compositing::process_blend(
+                    &gs.blend_mode,
+                    pixel,
+                    f32::from(alpha.get(index).copied().unwrap_or(255)) / 255.0,
+                    source,
+                ),
+                None => source,
+            };
+            let effective = f32::from(stencil[3]) / 255.0 * opacity;
+            for (ink, source) in pixel.iter_mut().zip(source) {
+                *ink = (effective * source * 255.0 + (1.0 - effective) * f32::from(*ink))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
     }
 
     /// Compose the process colour of an image or shading into the CMYK sidecar. Such a paint takes
@@ -6389,7 +6455,10 @@ impl PageRenderer {
             dest[off + 1] = g_byte;
             dest[off + 2] = b_byte;
             if let Some(ink) = spot_part {
-                let process = [r_byte, g_byte, b_byte, dest[off + 3]];
+                // `dest` is premultiplied; the composed process colour is straight. ~keep
+                let alpha = dest[off + 3];
+                let process = [r_byte, g_byte, b_byte].map(|value| (u16::from(value) * u16::from(alpha) / 255) as u8);
+                let process = [process[0], process[1], process[2], alpha];
                 lay_spot_ink(&mut dest[off..off + 3], &process, ink, c_alpha);
             }
 
@@ -9203,6 +9272,26 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
     }
 }
 
+/// Which ink an image paint writes into the sidecar itself: its own process colour, the tints of
+/// its Separation or DeviceN samples, or a stencil's current colour.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageInk {
+    OwnColour,
+    Spot,
+    Stencil,
+}
+
+impl ImageInk {
+    fn of(own_colour: bool, spot: bool, stencil: bool) -> Option<Self> {
+        match (own_colour, spot, stencil) {
+            (true, _, _) => Some(Self::OwnColour),
+            (_, true, _) => Some(Self::Spot),
+            (_, _, true) => Some(Self::Stencil),
+            _ => None,
+        }
+    }
+}
+
 /// Where [`PageRenderer::mirror_spot_image_into_sidecar`] writes one colorant's tints: a process
 /// channel of the CMYK plane or a spot lane.
 #[derive(Clone, Copy)]
@@ -9211,22 +9300,24 @@ enum TintTarget {
     Lane(usize),
 }
 
-/// Composes the per-pixel tints of `paint`, a DeviceGray repaint whose gray is the tint, into
-/// `tints` at coverage times `opacity` in `mode` (§11.3.3, §11.7.4.2). `painted` is a spot lane's
-/// alpha, joined with the paint's; a process plate has none and blends as opaque.
+/// Composes the per-pixel tints of `paint`, a DeviceGray repaint whose gray is the tint, or the
+/// `fixed` tint, into `tints` at coverage times `opacity` in `mode` (§11.3.3, §11.7.4.2).
+/// `painted` is a spot lane's alpha, joined with the paint's; a process plate has none and blends
+/// as opaque.
 fn compose_tint_paint<'a>(
     paint: &Pixmap,
     tints: impl Iterator<Item = &'a mut u8>,
     mut painted: Option<&mut [u8]>,
     mode: &str,
     opacity: f32,
+    fixed: Option<f32>,
 ) {
     for (index, (source, tint)) in paint.data().as_chunks::<4>().0.iter().zip(tints).enumerate() {
         if source[3] == 0 {
             continue;
         }
         let coverage = f32::from(source[3]) / 255.0;
-        let t_s = (f32::from(source[0]) / 255.0 / coverage).clamp(0.0, 1.0);
+        let t_s = fixed.unwrap_or_else(|| (f32::from(source[0]) / 255.0 / coverage).clamp(0.0, 1.0));
         let alpha = (coverage * opacity).clamp(0.0, 1.0);
         let t_b = f32::from(*tint) / 255.0;
         let backdrop = painted.as_deref_mut().and_then(|painted| painted.get_mut(index));
@@ -9344,9 +9435,10 @@ impl SpotImagePlan {
         if budgeted {
             return None;
         }
-        let bits = dict.get("BitsPerComponent").and_then(Object::as_integer)?;
-        let width = usize::try_from(dict.get("Width").and_then(Object::as_integer)?).ok()?;
-        let height = usize::try_from(dict.get("Height").and_then(Object::as_integer)?).ok()?;
+        let integer = |key: &str| doc.resolve_object(dict.get(key)?).ok()?.as_integer();
+        let bits = integer("BitsPerComponent")?;
+        let width = usize::try_from(integer("Width")?).ok()?;
+        let height = usize::try_from(integer("Height")?).ok()?;
         let bits = match bits {
             1 | 2 | 4 | 8 | 16 => bits as usize,
             _ => return None,
@@ -9388,10 +9480,17 @@ impl SpotImagePlan {
                 }
             }
         }
-        for key in ["Filter", "DecodeParms", "Mask"] {
+        for key in ["Filter", "DecodeParms"] {
             dict.remove(key);
         }
+        // A colour key cannot apply to one colorant and becomes the soft mask below; a stencil
+        // `/Mask` stays, as it masks every colorant alike (§8.9.6.3). ~keep
+        if matches!(dict.get("Mask"), Some(Object::Array(_))) {
+            dict.remove("Mask");
+        }
         dict.insert("BitsPerComponent".to_string(), Object::Integer(8));
+        dict.insert("Width".to_string(), Object::Integer(width as i64));
+        dict.insert("Height".to_string(), Object::Integer(height as i64));
         dict.insert("Length".to_string(), Object::Integer(plane.len() as i64));
         if let Some(Object::Array(decode)) = dict.get("Decode").cloned() {
             let pair = decode.get(index * 2..index * 2 + 2)?.to_vec();

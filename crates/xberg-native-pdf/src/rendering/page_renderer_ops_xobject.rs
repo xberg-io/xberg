@@ -27,19 +27,21 @@ impl PageRenderer {
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
             let mut snapshots = self.xobject_paint_snapshots(pixmap, &gs_clone, doc, group_boundary, image_mask)?;
             let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
-            self.keep_process_for_mask(&mut snapshots.smask, own_colour);
+            let stencil = image_mask && self.stencil_writes_process(&gs_clone, doc);
+            let ink = ImageInk::of(own_colour, spot_image, stencil);
+            self.keep_process_for_mask(&mut snapshots.smask, ink.is_some());
             // §8.9.5 + §8.9.6.2 + §11.7.3: the Image / ImageMask paint alone gives the spot mirror a
             // geometry-true coverage and an own-colour image its colour for the sidecar. Forms run
             // their own per-paint mirrors (round 3's P0 fix). ~keep
             let coverage_wanted = !is_form && (snapshots.spot.is_some() || self.knockout_shape.is_some());
-            let image_paint = (coverage_wanted || own_colour)
+            let image_paint = (coverage_wanted || own_colour || stencil)
                 .then(|| self.rasterise_image_xobject_paint(name, transform, &gs_clone, resources, doc, clip, false))
                 .flatten();
             let image_coverage = image_paint
                 .as_ref()
                 .filter(|_| coverage_wanted)
                 .map(Self::extract_alpha_as_coverage);
-            let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
+            let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour || stencil);
             let image_geometry = (self.knockout_shape.is_some() && !is_form)
                 .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, resources, doc, clip, true))
                 .flatten();
@@ -54,12 +56,12 @@ impl PageRenderer {
                 clip,
                 base_transform,
             )?;
-            if let Some(paint) = image_paint.filter(|_| own_colour) {
-                self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), &gs_clone, doc);
-            } else if spot_image {
-                let geometry = image_geometry.as_deref();
-                self.mirror_spot_xobject_into_sidecar(name, transform, &gs_clone, env, clip, geometry);
-            }
+            let paint = (
+                image_paint.as_ref(),
+                backdrop_alpha.as_deref(),
+                image_geometry.as_deref(),
+            );
+            self.mirror_xobject_ink(ink, paint, (name, transform), &gs_clone, env, clip);
             self.apply_paint_modulators(
                 pixmap,
                 snapshots,
@@ -103,20 +105,39 @@ impl PageRenderer {
         Ok((image, ordinary_form_mask))
     }
 
-    /// [`Self::mirror_spot_image_into_sidecar`] for the named image XObject.
-    fn mirror_spot_xobject_into_sidecar(
+    /// Writes an image XObject's ink into the sidecar after it paints, as `ink` says: its own
+    /// process colour, its spot tints, or a stencil's current colour. `paint` is the image alone
+    /// on a scratch raster, the canvas alpha before it and its knockout geometry. ~keep
+    fn mirror_xobject_ink(
         &mut self,
-        name: &str,
-        transform: Transform,
+        ink: Option<ImageInk>,
+        (paint, backdrop_alpha, geometry): (Option<&Pixmap>, Option<&[u8]>, Option<&[u8]>),
+        (name, transform): (&str, Transform),
         gs: &GraphicsState,
         env: OpEnv<'_>,
         clip: Option<&tiny_skia::Mask>,
-        geometry: Option<&[u8]>,
     ) {
         let OpEnv { doc, resources, .. } = env;
-        if let Some((image, image_ref)) = self.resolve_image_xobject(name, resources, doc) {
-            self.mirror_spot_image_into_sidecar(&image, image_ref, transform, gs, resources, doc, clip, geometry);
+        match (ink, paint) {
+            (Some(ImageInk::OwnColour), Some(paint)) => {
+                self.mirror_own_colour_paint_into_sidecar(paint, backdrop_alpha, gs, doc);
+            }
+            (Some(ImageInk::Stencil), Some(paint)) => self.mirror_stencil_process(paint, backdrop_alpha, gs, doc),
+            (Some(ImageInk::Spot), _) => {
+                if let Some((image, image_ref)) = self.resolve_image_xobject(name, resources, doc) {
+                    self.mirror_spot_image_into_sidecar(
+                        &image, image_ref, transform, gs, resources, doc, clip, geometry,
+                    );
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// Whether a stencil mask's current colour reaches the process plates here: with a sidecar,
+    /// unless overprint or the compose-first correction writes them instead. ~keep
+    fn stencil_writes_process(&self, gs: &GraphicsState, doc: &PdfDocument) -> bool {
+        self.cmyk_sidecar.is_some() && !gs.fill_overprint && !self.cmyk_compose_active(gs, doc, true)
     }
 
     pub(super) fn op_inline_image(
@@ -178,9 +199,9 @@ impl PageRenderer {
             .and_then(|dict| dict.get("ColorSpace"))
             .is_some_and(|space| space_paints_spot_colours(space, resources, doc));
         let own_colour = !spot_image && self.cmyk_sidecar.is_some();
-        self.keep_process_for_mask(&mut smask, own_colour);
+        self.keep_process_for_mask(&mut smask, own_colour || spot_image);
         let paint = own_colour
-            .then(|| self.rasterise_image_object_paint(synthetic, None, transform, gs_clone, doc, clip, false))
+            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), transform, gs_clone, doc, clip, false))
             .flatten();
         let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, own_colour);
         if let Err(error) = self.render_image(pixmap, synthetic, None, transform, doc, clip, None, None, gs_clone) {
@@ -228,19 +249,26 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        let snapshots = PaintModulatorSnapshots {
+        let mut snapshots = PaintModulatorSnapshots {
             process_path: None,
             cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
             overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true),
             spot: self.spot_paint_snapshot(pixmap, gs_clone, true),
             smask: self.paint_mask_snapshots(pixmap, gs_clone)?,
         };
+        let stencil = self.stencil_writes_process(gs_clone, doc);
+        self.keep_process_for_mask(&mut snapshots.smask, stencil);
         // The stencil's own coverage, as an image-mask XObject's: a diff misses a stencil whose colour
         // matches its backdrop. A knockout group collects the inline shape itself. ~keep
-        let coverage = (snapshots.spot.is_some() && self.knockout_shape.is_none())
-            .then(|| self.rasterise_image_object_paint(synthetic, None, transform, gs_clone, doc, clip, false))
-            .flatten()
-            .map(|scratch| Self::extract_alpha_as_coverage(&scratch));
+        let spot_coverage = snapshots.spot.is_some() && self.knockout_shape.is_none();
+        let paint = (spot_coverage || stencil)
+            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), transform, gs_clone, doc, clip, false))
+            .flatten();
+        let coverage = paint
+            .as_ref()
+            .filter(|_| spot_coverage)
+            .map(Self::extract_alpha_as_coverage);
+        let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, stencil);
         // The current colour through the pipeline, as an image-mask XObject paints it. ~keep
         let spliced = self.pipeline_resolve_paint_gs(doc, gs_clone, PipelinePaintKind::ImageMask);
         if let Err(error) = self.render_image_mask(
@@ -258,6 +286,9 @@ impl PageRenderer {
                 error_offset = ?error.telemetry_offset(),
                 "skipping unrenderable inline ImageMask"
             );
+        }
+        if let (true, Some(paint)) = (stencil, paint.as_ref()) {
+            self.mirror_stencil_process(paint, backdrop_alpha.as_deref(), gs_clone, doc);
         }
         self.apply_paint_modulators(
             pixmap,
@@ -310,7 +341,7 @@ impl PageRenderer {
             let mut smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
             let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
             let own_colour = self.cmyk_sidecar.is_some() && !self.shading_paints_spot_colours(name, resources, doc);
-            self.keep_process_for_mask(&mut smask_snap, own_colour);
+            self.keep_process_for_mask(&mut smask_snap, own_colour || spot_shading.is_some());
             let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
             // §8.7.4 + §11.7.3: rasterise the shading
             // geometry (intersected with the active clip)
