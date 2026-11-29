@@ -280,7 +280,8 @@ fn source_table_roles(html: &str) -> Vec<TableGrid> {
 type TableScripts = Option<Vec<Option<usize>>>;
 
 /// Per table of `html`, in document order, the number of `<sub>`/`<sup>` elements with text in
-/// each of its `td`/`th` cells, in document order. Only a cell's own scripts count, not those of a
+/// each of its `td`/`th` cells, in document order within `thead`, body rows and `tfoot`, in that
+/// order. Only a cell's own scripts count, not those of a
 /// caption or of code-like content (`kbd`, `samp`, `tt`, `code`, `pre`, `script`, `style`,
 /// `template`, `noscript`, `math`, `svg`). A cell gets `None` when any text or attribute value in
 /// it spells a script tag, which the conversion writes like a real one. A table gets `None` when
@@ -350,12 +351,31 @@ fn source_table_scripts(html: &str) -> Option<Vec<TableScripts>> {
             }
             Some(count)
         };
+        // The conversion reads the row groups as the HTML table model orders them, `thead` first
+        // and `tfoot` last, so each cell is ranked by its top-level group to pair with it. ~keep
+        let mut groups = Vec::new();
+        let mut child = table + 1;
+        while child < table_end {
+            let rank = match name(&nodes[child]).as_deref() {
+                Some("thead") => 1,
+                Some("tfoot") => 3,
+                _ => 2,
+            };
+            groups.push((child..end(child), rank));
+            child = end(child);
+        }
+        let rank = |index: usize| {
+            groups
+                .iter()
+                .find(|(range, _)| range.contains(&index))
+                .map_or(2, |(_, rank)| *rank)
+        };
         let (mut cells, mut index) = (Some(Vec::new()), table + 1);
         while index < table_end {
             if matches!(name(&nodes[index]).as_deref(), Some("td" | "th")) {
                 let cell_end = end(index);
                 if let Some(cells) = cells.as_mut() {
-                    cells.push(cell_scripts(index, cell_end));
+                    cells.push((rank(index), cell_scripts(index, cell_end)));
                 }
                 index = cell_end;
                 continue;
@@ -365,7 +385,10 @@ fn source_table_scripts(html: &str) -> Option<Vec<TableScripts>> {
             }
             index += 1;
         }
-        counts.push(cells);
+        counts.push(cells.map(|mut cells| {
+            cells.sort_by_key(|(rank, _)| *rank);
+            cells.into_iter().map(|(_, scripts)| scripts).collect()
+        }));
     }
     Some(counts)
 }
@@ -2080,6 +2103,18 @@ mod tests {
         let rows: Vec<_> = markdown.lines().filter(|line| line.starts_with('|')).collect();
         assert_eq!(rows[2], "| \\<sup\\>n\\</sup\\> | 10<sup>9</sup> |", "{markdown}");
         assert_eq!(rows[4], "| H<sub>2</sub>O | z |", "{markdown}");
+    }
+
+    #[tokio::test]
+    async fn should_pair_source_cells_in_row_group_order_when_tfoot_comes_first_gh3546() {
+        let doc = markdown_document(
+            r#"<table><tfoot><tr><td><abbr title="&lt;sub&gt;x&lt;/sub&gt;">y</abbr></td></tr></tfoot><tbody><tr><td>H<sub>2</sub>O</td></tr></tbody></table>"#,
+        )
+        .await;
+        let cells = table_cells(&doc);
+        assert_eq!(cells[0][0], ["H2O"], "{cells:?}");
+        assert!(cells[0][1][0].contains("<sub>x</sub>"), "{cells:?}");
+        assert!(has_cell_scripts(&doc), "{cells:?}");
     }
 
     #[tokio::test]
