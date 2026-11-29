@@ -17,7 +17,7 @@
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/html/html_code_snippets.txt",
-		"source": "pandoc",
+		"source": "html_parser",
 		"markdown_file": "../../../../test_documents/ground_truth/html/html_code_snippets.md"
 	}
 }

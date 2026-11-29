@@ -12,7 +12,7 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/html/hip_13044_b.md",
-		"source": "pandoc",
+		"source": "html_parser",
 		"text_file": "../../../../test_documents/ground_truth/html/hip_13044_b.txt"
 	}
 }

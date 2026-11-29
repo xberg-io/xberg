@@ -336,7 +336,7 @@ end
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     assert_eq!(font.char_to_unicode(0x00010000), Some("\u{4E00}".to_string()));

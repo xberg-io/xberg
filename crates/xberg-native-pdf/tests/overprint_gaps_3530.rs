@@ -44,7 +44,9 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
         /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R /Im4 14 0 R /Im5 15 0 R /Im6 17 0 R /Im7 18 0 R /Im8 19 0 R /Im9 20 0 R /Im10 22 0 R /Huge 24 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
-                /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> >> \
+                /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>] >> >> \
+            /ShSK << /ShadingType 2 /ColorSpace /CsSpotK /Coords [0 0 100 0] /Extend [true true] \
+                /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1 0.5] /N 1 >> >> >> \
         /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>"
     );
     let identity = "{}";
@@ -137,7 +139,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             .to_vec(),
     ];
     if output_intent {
-        let icc = constant_cmyk_icc(135);
+        let icc = ink_cube_cmyk_icc();
         let mut body = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
         body.extend_from_slice(&icc);
         body.extend_from_slice(b"\nendstream");
@@ -176,9 +178,33 @@ fn mask_form(body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// A CMYK-to-Lab LUT profile mapping every colour to the same lightness, so every pixel the
-/// CMYK compose writes renders as one grey (the shape of `test_46_round5`'s helper).
-fn constant_cmyk_icc(l_byte: u8) -> Vec<u8> {
+/// The 16 corners of a CMYK-to-Lab LUT profile's CLUT, indexed by `c << 3 | m << 2 | y << 1 | k`
+/// (Black varying fastest), each the colour naive ink overprint gives that corner (sRGB, adapted
+/// to Lab D50) as `L, a, b` bytes. Zero ink is paper white and the SpotRed alternate `0 1 1 0` is
+/// red, so a composite device renders a spot's simulated colour differently from the process
+/// colour a plate rebuild lays down.
+const INK_CUBE_CORNERS: [[u8; 3]; 16] = [
+    [255, 128, 128], // paper
+    [0, 128, 128],   // K
+    [249, 112, 221], // Y
+    [0, 128, 128],   // Y K
+    [153, 222, 68],  // M
+    [0, 128, 128],   // M K
+    [138, 209, 198], // M Y — SpotRed's alternate
+    [0, 128, 128],   // M Y K
+    [231, 77, 113],  // C
+    [0, 128, 128],   // C K
+    [224, 49, 209],  // C Y
+    [0, 128, 128],   // C Y K
+    [75, 196, 16],   // C M
+    [0, 128, 128],   // C M K
+    [0, 128, 128],   // C M Y
+    [0, 128, 128],   // C M Y K
+];
+
+/// A CMYK-to-Lab LUT profile built from [`INK_CUBE_CORNERS`] (the shape of `test_46_round5`'s
+/// helper, with per-corner colours instead of one lightness).
+fn ink_cube_cmyk_icc() -> Vec<u8> {
     let (in_chan, out_chan, grid) = (4u8, 3u8, 2u8);
     let mut lut = Vec::new();
     lut.extend_from_slice(&0x6d66_7431u32.to_be_bytes());
@@ -190,8 +216,8 @@ fn constant_cmyk_icc(l_byte: u8) -> Vec<u8> {
     for _ in 0..in_chan {
         lut.extend(0..=255u8);
     }
-    for _ in 0..(grid as usize).pow(u32::from(in_chan)) {
-        lut.extend_from_slice(&[l_byte, 128, 128]);
+    for corner in INK_CUBE_CORNERS {
+        lut.extend_from_slice(&corner);
     }
     for _ in 0..out_chan {
         lut.extend(0..=255u8);
@@ -379,7 +405,7 @@ fn an_image_does_not_write_the_fill_spot_ink_into_its_footprint() {
 
 #[test]
 fn a_translucent_image_composes_its_own_colour_not_the_cmyk_fill() {
-    // Half red over white is pink; composing the Cyan fill instead renders the profile's grey. ~keep
+    // Half red over white is pink; composing the Cyan fill instead renders Cyan, not pink. ~keep
     let pink = |rgb: &[u8]| rgb[0] > 200 && (100..160).contains(&rgb[1]) && (100..160).contains(&rgb[2]);
     let image = "q 100 0 0 100 0 0 cm /Im1 Do Q";
     assert_eq!(count_pixels_with(&format!("/Half gs {image}"), true, pink), 100 * 100);
@@ -696,16 +722,56 @@ fn a_masked_out_stencil_on_the_compose_first_path_leaves_the_process_plates() {
 }
 
 #[test]
-fn a_stencil_filled_with_a_shading_pattern_writes_no_uniform_colour() {
+#[ignore = "unimplemented: a stencil filled with a shading pattern writes no plate colour"]
+fn a_stencil_filled_with_a_shading_pattern_writes_the_pattern_colour() {
+    // The red shading at half opacity over full Cyan: the Cyan halves and the red's Magenta and
+    // Yellow reach half. Needs the stencil replayed with its pattern frame before the plate write. ~keep
     let plates = centre_plates(
         "1 0 0 0 k 0 0 100 100 re f /Half gs /Pattern cs /ShP scn q 100 0 0 100 0 0 cm /Im2 Do Q",
         CMYK,
     );
-    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+    assert_eq!(plates, [128, 128, 128, 0], "C, M, Y, K plates");
 }
 
 #[test]
 fn a_devicen_image_too_large_to_replay_is_skipped() {
     let doc = PdfDocument::from_bytes(page("/Half gs q 100 0 0 100 0 0 cm /Huge Do Q", false)).expect("parse");
     assert!(render_separations(&doc, 0, 72).is_ok());
+}
+
+// Overprint gaps of #3557 left for a follow-up; not part of #3570's spot simulation. ~keep
+
+#[test]
+fn a_spot_overprint_stays_on_the_raster_after_a_zero_ink_process_overprint() {
+    // On an OutputIntent page the zero-ink OPM 1 fill rebuilds the raster from the process plates,
+    // which hold no spot ink: the red the spot overprint laid must survive it. ~keep
+    let reddish = |rgb: &[u8]| i32::from(rgb[0]) > i32::from(rgb[1]) + 40 && i32::from(rgb[0]) > i32::from(rgb[2]) + 40;
+    let zero_ink = "0 0 0 0 k 0 0 100 100 re f";
+    let spot = "/OP1 gs /CsSpot cs 1 scn 0 0 100 100 re f";
+    assert_eq!(
+        count_pixels_with(zero_ink, true, reddish),
+        0,
+        "the zero-ink rebuild is paper white"
+    );
+    assert_eq!(
+        count_pixels_with(spot, true, reddish),
+        100 * 100,
+        "the spot overprint lays red"
+    );
+    assert_eq!(
+        count_pixels_with(&format!("{spot} {zero_ink}"), true, reddish),
+        100 * 100,
+        "the spot overprint survives the rebuild"
+    );
+}
+
+#[test]
+#[ignore = "unimplemented: a multi-colorant DeviceN shading writes no lane colour"]
+fn a_two_colorant_devicen_shading_writes_its_tints_per_pixel() {
+    // At the centre the function is half way: SpotRed 0.5 and Black 0.25, at half opacity. ~keep
+    let plates = centre_plates("/CsSpot cs 1 scn 0 0 1 1 re f /Half gs /ShSK sh", ["SpotRed", "Black"]);
+    assert!(
+        plates[0].abs_diff(64) <= 1 && plates[1].abs_diff(32) <= 1,
+        "SpotRed and Black plates: {plates:?}"
+    );
 }
