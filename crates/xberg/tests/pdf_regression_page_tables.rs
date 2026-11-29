@@ -11,6 +11,7 @@ use helpers::{extract_uri_document_blocking, get_test_documents_dir};
 use xberg::types::Table;
 use xberg::{ExtractionConfig, OutputFormat};
 
+#[allow(clippy::print_stderr)]
 fn page_tables(stem: &str) -> Option<Vec<Table>> {
     let page = get_test_documents_dir().join(format!("pdf/regression_pages/{stem}.pdf"));
     if !page.exists() {
