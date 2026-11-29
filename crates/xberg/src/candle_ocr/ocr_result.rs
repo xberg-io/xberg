@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
-use crate::core::config::{OcrConfig, OutputFormat};
+use crate::core::config::OcrConfig;
 use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning, Table};
 
 // Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
@@ -101,7 +101,7 @@ pub(crate) struct OcrDocumentContext {
 /// [`filter_implausible_lines`] filtered, not the raw model output, so a dropped line
 /// cannot surface as a stray table row or corrupt an otherwise-clean GFM table (GH#1676).
 ///
-/// Markdown content read for Markdown output (`config.output_format`) is parsed into the page
+/// Markdown content read for Markdown, Djot or HTML output (`config.output_format`) is parsed into the page
 /// document, tables included, the way the VLM backend's response is: the tables then travel in
 /// that document and not in `tables`, which would print each of them a second time (#3493). Fails
 /// with a security error when the parsed tables exceed `max_table_cells`.
@@ -118,7 +118,8 @@ pub(crate) fn build_ocr_document(
         plain_text_task,
     } = context;
     let (content, line_filter) = filter_implausible_lines(&content, config, plain_text_task);
-    let structure = mime_type == "text/markdown" && matches!(config.output_format, Some(OutputFormat::Markdown));
+    let structure = mime_type == "text/markdown"
+        && crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
     let mut ocr_internal_document = structure
         .then(|| crate::extraction::ocr_markdown::markdown_ocr_document(&content, config.security_limits.as_ref()))
         .transpose()?

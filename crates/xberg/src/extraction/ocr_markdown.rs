@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
 use regex::Regex;
 
+use crate::core::config::OutputFormat;
 use crate::extractors::MarkdownExtractor;
 use crate::extractors::security::{SecurityLimits, TableValidator};
 use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
@@ -66,6 +67,15 @@ enum Segment<'a> {
     HtmlTable(&'a str),
     /// What follows a table's closing tag on its line: text, never a new Markdown block.
     Text(&'a str),
+}
+
+/// Whether OCR Markdown is parsed into the page document for `output_format`: the formats whose
+/// renderers draw its headings, lists and tables. Any other output keeps the response text.
+pub(crate) fn parses_ocr_markdown(output_format: Option<&OutputFormat>) -> bool {
+    matches!(
+        output_format,
+        Some(OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html)
+    )
 }
 
 /// Parse the Markdown a VLM returned into an OCR page document. `limits` are the caller's
