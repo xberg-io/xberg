@@ -974,7 +974,7 @@ mod tests {
         assert_eq!(document.elements[2].text, "");
         assert_eq!(
             crate::rendering::render_markdown(&document),
-            "- before\n\n- \n  \n  | x |\n  | --- |\n"
+            "- before\n\n- | x |\n  | --- |\n"
         );
     }
 
