@@ -6419,6 +6419,8 @@ impl PageRenderer {
         if fill_rgba.is_none() && stroke_rgba.is_none() {
             return None;
         }
+        #[cfg(test)]
+        PIPELINE_GS_CLONES.set(PIPELINE_GS_CLONES.get() + 1);
         let mut spliced = gs.clone();
         if let Some((r, g, b, a)) = fill_rgba {
             spliced.fill_color_rgb = (r, g, b);
@@ -6578,6 +6580,8 @@ impl PageRenderer {
         gs: &GraphicsState,
         side: PaintSide,
     ) -> Option<(f32, f32, f32, f32)> {
+        #[cfg(test)]
+        PIPELINE_RESOLUTIONS.set(PIPELINE_RESOLUTIONS.get() + 1);
         let pipeline = ResolutionPipeline::new();
         // Document /OutputIntents CMYK profile + page-level
         // /Default[Gray|RGB|CMYK] (§8.6.5.6) + graphics-state rendering
@@ -10433,6 +10437,18 @@ pub mod budget_probe {
         Some(super::widen_native(resized, components).len())
     }
 }
+
+// Colour resolutions this thread ran and graphics states the paint helper cloned for them, so a test can
+// bound the per-paint cost of the resolution pipeline without timing a render. ~keep
+#[cfg(test)]
+thread_local! {
+    static PIPELINE_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PIPELINE_GS_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "pipeline_work_tests.rs"]
+mod pipeline_work_tests;
 
 #[cfg(test)]
 #[path = "image_budget_tests.rs"]

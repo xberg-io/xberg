@@ -1,0 +1,136 @@
+//! The colour resolution pipeline runs a bounded number of times per paint operator: once per
+//! side per path paint, image mask or text show, and once per sampled stop of a shading ramp.
+//! A resolution per glyph, or a cost that grows with the paints before it, overruns the bounds.
+
+use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS};
+use crate::document::PdfDocument;
+use crate::rendering::{PageRenderer, RenderOptions};
+
+const PAINTS: usize = 1000;
+/// Stops `pipeline_resolve_shading_endpoints` samples per Type 2 / 3 shading ramp.
+const SHADING_STOPS: usize = 33;
+/// Resolutions a page may run besides its paints (setup, a background), however many paints it has.
+const FIXED_RESOLUTIONS: usize = 8;
+
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    object.extend_from_slice(data);
+    object.extend_from_slice(b"\nendstream");
+    object
+}
+
+fn document(resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R >>")
+            .into_bytes(),
+        stream("", content.as_bytes()),
+    ];
+    objects.extend(extra.iter().cloned());
+    let mut bytes = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        bytes.extend_from_slice(object);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for offset in &offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1
+        )
+        .as_bytes(),
+    );
+    PdfDocument::from_bytes(bytes).expect("valid synthetic PDF")
+}
+
+/// Renders page 0 and returns (resolutions, graphics-state clones) the render made.
+fn render_counting(doc: &PdfDocument) -> (usize, usize) {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    PIPELINE_RESOLUTIONS.set(0);
+    PIPELINE_GS_CLONES.set(0);
+    renderer.render_page(doc, 0).expect("render succeeds");
+    (PIPELINE_RESOLUTIONS.get(), PIPELINE_GS_CLONES.get())
+}
+
+fn grid_of(paint: impl Fn(usize, usize) -> String) -> String {
+    (0..PAINTS).map(|i| paint(i % 32 * 3, i / 32 * 3)).collect()
+}
+
+/// Wave-1 probe 25: 1000 DeviceRGB fills resolve once each, and the resolved colour equals the
+/// graphics state's, so no paint clones it.
+#[test]
+fn device_rgb_fills_resolve_once_per_fill_without_a_clone() {
+    let content = format!("1 0 0 rg\n{}", grid_of(|x, y| format!("{x} {y} 1 1 re f\n")));
+    let (resolutions, clones) = render_counting(&document("", &content, &[]));
+
+    assert!(
+        (PAINTS..=PAINTS + FIXED_RESOLUTIONS).contains(&resolutions),
+        "{PAINTS} fills ran {resolutions} resolutions"
+    );
+    assert_eq!(clones, 0, "a Device-family fill must short-circuit without a clone");
+}
+
+/// Wave-2 probe 30: ten `Tj` of 100 glyphs each resolve once per show, not once per glyph.
+#[test]
+fn text_shows_resolve_once_per_show_not_per_glyph() {
+    const SHOWS: usize = 10;
+    let row = "ABCDEFGHIJ".repeat(10);
+    let shows: String = (0..SHOWS).map(|_| format!("({row}) Tj 0 -7 Td ")).collect();
+    let content = format!("BT 0 0 1 rg /F1 6 Tf 5 90 Td {shows}ET");
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec();
+    let (resolutions, _) = render_counting(&document("/Font << /F1 5 0 R >>", &content, &[font]));
+
+    assert!(
+        (SHOWS..=SHOWS + FIXED_RESOLUTIONS).contains(&resolutions),
+        "{SHOWS} shows of {} glyphs ran {resolutions} resolutions",
+        row.len()
+    );
+}
+
+/// Wave-3 probe 31: 1000 ImageMask paints in a Device fill resolve once each and short-circuit
+/// without cloning the graphics state.
+#[test]
+fn image_mask_paints_resolve_once_per_paint_without_a_clone() {
+    let content = format!(
+        "0 0 1 rg\n{}",
+        grid_of(|x, y| format!("q 2 0 0 2 {x} {y} cm /IM1 Do Q\n"))
+    );
+    let mask = stream(
+        "/Type /XObject /Subtype /Image /ImageMask true /Width 2 /Height 2 /BitsPerComponent 1",
+        &[0x00, 0x00],
+    );
+    let (resolutions, clones) = render_counting(&document("/XObject << /IM1 5 0 R >>", &content, &[mask]));
+
+    assert!(
+        (PAINTS..=PAINTS + FIXED_RESOLUTIONS).contains(&resolutions),
+        "{PAINTS} image masks ran {resolutions} resolutions"
+    );
+    assert_eq!(
+        clones, 0,
+        "a Device-family image mask must short-circuit without a clone"
+    );
+}
+
+/// Wave-4 probe: 1000 DeviceRGB axial shadings resolve at most their sampled stops each; a
+/// helper whose cost grew with the shadings before it would overrun the bound.
+#[test]
+fn shadings_resolve_at_most_their_sampled_stops() {
+    let content = grid_of(|x, y| format!("q 2 0 0 2 {x} {y} cm /Sh1 sh Q\n"));
+    let shading = b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 1 0] /Domain [0 1] \
+        /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
+        .to_vec();
+    let (resolutions, _) = render_counting(&document("/Shading << /Sh1 5 0 R >>", &content, &[shading]));
+
+    assert!(
+        (SHADING_STOPS..=PAINTS * SHADING_STOPS + FIXED_RESOLUTIONS).contains(&resolutions),
+        "{PAINTS} shadings ran {resolutions} resolutions"
+    );
+}

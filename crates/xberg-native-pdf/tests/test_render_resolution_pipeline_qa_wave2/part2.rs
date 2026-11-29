@@ -309,14 +309,12 @@ fn qa_text_tj_all_numeric_array_paints_zero_pixels() {
 // 1000×).
 // ============================================================================ ~keep
 
-/// Probe 30 — 1000-glyph render through the pipeline. Wall-clock budget
-/// catches the "pipeline accidentally resolves per glyph" regression
-/// without flaking on shared CI runners: one resolver-construction +
-/// one GS clone per Tj call, with 10 Tj calls each painting 100 glyphs,
-/// is 10 resolver calls and 10 clones, dwarfed by 1000 glyph
-/// rasterisations.
+/// Probe 30 — 1000 glyphs in 10 `Tj` rows render every row, first to
+/// last. The "one resolve per Tj, not per glyph" invariant is counted in
+/// the unit test
+/// `rendering::pipeline_work_tests::text_shows_resolve_once_per_show_not_per_glyph`.
 #[test]
-fn qa_text_perf_thousand_glyphs_completes_within_budget() {
+fn qa_text_thousand_glyphs_paint_every_row() {
     let mut content = String::from("BT 0 0 1 rg /F1 6 Tf 5 90 Td ");
     let row = "ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ\
                ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ";
@@ -326,12 +324,8 @@ fn qa_text_perf_thousand_glyphs_completes_within_budget() {
     content.push_str("ET\n");
     let bytes = build_pdf_text(&content, "");
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
-    let t = Instant::now();
-    let _ = render_with_pipeline(&doc, true);
-    let dt = t.elapsed();
-    assert!(
-        dt.as_secs_f64() < 30.0,
-        "1000-glyph pipeline render must complete within 30 s, took {:.3} s",
-        dt.as_secs_f64()
-    );
+    let on = render_with_pipeline(&doc, true);
+    // Baselines at y = 90 - 7k: the first row's glyphs sit in pixel rows ~4-12, the tenth's in ~66-75.
+    assert!(count_ink_pixels(&on, 0, 4, 100, 12) > 0, "the first Tj row must paint");
+    assert!(count_ink_pixels(&on, 0, 66, 100, 75) > 0, "the tenth Tj row must paint");
 }
