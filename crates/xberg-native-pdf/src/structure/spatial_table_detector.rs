@@ -3772,16 +3772,18 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
                 continue;
             }
             // A frame drawn at the end closes the strip. So does a frame the rule stops short of
-            // by less than an open column's width once another rule crosses it: the frame is then
-            // a grid boundary already, and an edge at this rule's end would cut a sliver column
-            // off it. A frame no rule reaches forms no crossing, so the rule's end stays the
-            // column edge. ~keep
+            // by less than an open column's width once another rule of the same table crosses it
+            // (a rule that also crosses one of this rule's column rules): the frame is then a grid
+            // boundary already, and an edge at this rule's end would cut a sliver column off it. A
+            // frame no rule of the table reaches, such as a page border, forms no crossing with
+            // it, so the rule's end stays the column edge. ~keep
             let end_is_drawn = v_edges.iter().any(|v| {
                 let beyond_end = if left_side { end - v.coord } else { v.coord - end };
                 let spans_rule = rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL;
                 spans_rule
                     && (beyond_end.abs() <= SNAP_TOL
-                        || ((0.0..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end) && frame_is_crossed(v, h_edges)))
+                        || ((0.0..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end)
+                            && frame_is_crossed_by_table(v, h_edges, v_edges, &crossing)))
             });
             if end_is_drawn {
                 continue;
@@ -3854,13 +3856,22 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
     edges
 }
 
-/// Whether some horizontal rule reaches the vertical `frame`, giving it a grid crossing.
-fn frame_is_crossed(frame: &Edge, h_edges: &[Edge]) -> bool {
+/// Whether a horizontal rule of the table whose column rules stand at `columns` reaches the
+/// vertical `frame`, giving it a grid crossing: the rule crosses the frame and one of those column
+/// rules.
+fn frame_is_crossed_by_table(frame: &Edge, h_edges: &[Edge], v_edges: &[Edge], columns: &[f32]) -> bool {
+    let crosses = |h: &Edge, v: &Edge| {
+        v.coord >= h.start - SNAP_TOL
+            && v.coord <= h.end + SNAP_TOL
+            && h.coord >= v.start - SNAP_TOL
+            && h.coord <= v.end + SNAP_TOL
+    };
     h_edges.iter().any(|h| {
-        frame.coord >= h.start - SNAP_TOL
-            && frame.coord <= h.end + SNAP_TOL
-            && h.coord >= frame.start - SNAP_TOL
-            && h.coord <= frame.end + SNAP_TOL
+        crosses(h, frame)
+            && v_edges
+                .iter()
+                .filter(|v| columns.iter().any(|column| (v.coord - column).abs() <= SNAP_TOL))
+                .any(|v| crosses(h, v))
     })
 }
 
@@ -6588,8 +6599,40 @@ mod tests {
         let (mut h_edges, mut v_edges) = extract_edges(&lines);
         snap_and_merge(&mut h_edges);
         snap_and_merge(&mut v_edges);
+        let spans = interior_ruled_table_text(true);
 
-        assert!(open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true)).is_empty());
+        assert!(open_outer_column_edges(&h_edges, &v_edges, &spans).is_empty());
+        // ~keep The short rules form no corner at the frame, so the grid keeps only the three
+        // ruled value columns, as before 02133bb275 (#3538).
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].3, 3);
+    }
+
+    /// A page border 10pt outside an interior-ruled table is crossed only by its own rules, never
+    /// by the table's, so it does not close the table's open outer columns.
+    #[test]
+    fn a_page_border_beyond_the_rule_ends_keeps_the_open_columns() {
+        use crate::elements::PathContent;
+        let mut lines = interior_ruled_table(false);
+        lines.extend([
+            PathContent::line(35., 20., 35., 780.),
+            PathContent::line(577., 20., 577., 780.),
+            PathContent::line(35., 20., 577., 20.),
+            PathContent::line(35., 780., 577., 780.),
+        ]);
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        let mut edges: Vec<f32> = open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true))
+            .iter()
+            .map(|edge| edge.coord)
+            .collect();
+        edges.sort_by(f32::total_cmp);
+
+        assert_eq!(edges, [45., 567.]);
     }
 
     /// Every rule stops 4pt inside the frame, so no rule crosses the frame lines and they form
