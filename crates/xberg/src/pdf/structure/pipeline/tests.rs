@@ -5513,38 +5513,92 @@ fn different_baseline_font_size_transition_remains_a_boundary() {
     assert_eq!(paragraph_text(&paragraphs[1]), "body");
 }
 
-/// A wrapped paragraph whose second line holds the start of FIPS 197 page 38's small-caps
-/// `SUBWORD()`: `SU` at the body size, then ` BWO R D` at the small-caps size where `SU` ends
+fn sized_seg(text: &str, x: f32, baseline_y: f32, width: f32, font_size: f32) -> SegmentData {
+    let mut segment = inline_seg(text, x, baseline_y, false);
+    segment.width = width;
+    segment.font_size = font_size;
+    segment.height = font_size;
+    segment.y = baseline_y - font_size;
+    segment
+}
+
+/// A wrapped paragraph whose second line holds FIPS 197 page 38's small-caps `SUBWORD()`: `SU` at
+/// the body size, ` BWO R D` at the small-caps size where `SU` ends, then `()` at the body size
 /// (page 38's runs and sizes).
 fn wrapped_paragraph_with_runs(second_run_x: f32) -> Vec<SegmentData> {
-    let sized = |text: &str, x: f32, baseline_y: f32, width: f32, font_size: f32| {
-        let mut segment = inline_seg(text, x, baseline_y, false);
-        segment.width = width;
-        segment.font_size = font_size;
-        segment.height = font_size;
-        segment.y = baseline_y - font_size;
-        segment
-    };
     vec![
-        sized("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
-        sized("SU", 242.41, 133.31, 11.36, 9.96),
-        sized(" BWO R D", second_run_x, 133.31, 29.89, 7.97),
+        sized_seg("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
+        sized_seg("SU", 242.41, 133.31, 11.36, 9.96),
+        sized_seg(" BWO R D", second_run_x, 133.31, 29.89, 7.97),
+        sized_seg("()", second_run_x + 30.49, 133.31, 11.96, 9.96),
     ]
+}
+
+fn texts_of(paragraphs: &[PdfParagraph]) -> Vec<String> {
+    paragraphs.iter().map(paragraph_text).collect()
 }
 
 #[test]
 fn touching_smaller_run_continues_its_word_in_a_wrapped_paragraph() {
     let paragraphs = blocks_to_paragraphs(wrapped_paragraph_with_runs(253.77), &[], &[]);
 
-    assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
-    assert_eq!(paragraphs[0].lines.len(), 2);
+    assert_eq!(texts_of(&paragraphs), ["After XOR with Rcon SU  BWO R D ()"]);
 }
 
-/// fr-2025-04604-nofa page 5: a table title's small-caps `BY` starts where `ACRE), ` ends, after a
-/// wrapped list item. The space `ACRE), ` ends with has already ended its word.
+/// IRS p590b page 6: `59½` drawn as `59`, a raised `1`, `/` and a smaller `2`, inside a wrapped
+/// paragraph.
+#[test]
+fn fraction_drawn_in_two_sizes_stays_in_its_wrapped_paragraph() {
+    let segments = vec![
+        sized_seg(
+            "a 10% additional tax applies before you reach age",
+            40.0,
+            112.0,
+            220.0,
+            10.0,
+        ),
+        sized_seg("59", 40.0, 100.0, 10.0, 10.0),
+        sized_seg("1", 50.0, 103.0, 3.5, 7.0),
+        sized_seg("/", 53.5, 100.0, 2.78, 10.0),
+        sized_seg("2", 56.28, 100.0, 3.9, 7.0),
+        sized_seg(". This is explained later.", 60.18, 100.0, 110.0, 10.0),
+    ];
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(
+        texts_of(&paragraphs),
+        ["a 10% additional tax applies before you reach age 59 1 / 2 . This is explained later."]
+    );
+}
+
+/// A small-caps word ending a line: the full-size line after it is compared against the word's
+/// first run, not against its small-caps tail.
+#[test]
+fn small_caps_word_ending_a_line_keeps_the_next_line_in_its_paragraph() {
+    let segments = vec![
+        sized_seg("After XOR with Rcon", 230.0, 143.55, 100.0, 9.96),
+        sized_seg("SU", 242.41, 133.31, 11.36, 9.96),
+        sized_seg(" BWO R D", 253.77, 133.31, 29.89, 7.97),
+        sized_seg("Rcon with After", 230.0, 123.07, 80.0, 9.96),
+    ];
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(
+        texts_of(&paragraphs),
+        ["After XOR with Rcon SU  BWO R D Rcon with After"]
+    );
+}
+
+/// fr-2025-04604-nofa page 5: the small-caps `BY` of a table title starts where `ACRE), ` ends,
+/// after a wrapped list item. Main already reads this page wrongly (the title is welded to the
+/// list item); this keeps the break that output has between the two, rather than marking a word
+/// boundary the page states.
 #[test]
 fn smaller_run_after_a_run_ending_a_word_in_a_wrapped_paragraph_remains_a_boundary() {
     let mut segments = wrapped_paragraph_with_runs(253.77);
+    segments.truncate(3);
     segments[1].text = "ACRE), ".to_string();
     segments[2].text = "BY".to_string();
 
@@ -5555,9 +5609,43 @@ fn smaller_run_after_a_run_ending_a_word_in_a_wrapped_paragraph_remains_a_bounda
 
 #[test]
 fn spaced_smaller_run_in_a_wrapped_paragraph_remains_a_boundary() {
-    let paragraphs = blocks_to_paragraphs(wrapped_paragraph_with_runs(259.0), &[], &[]);
+    let mut segments = wrapped_paragraph_with_runs(259.0);
+    segments.truncate(3);
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
 
     assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
+}
+
+/// A wrapped 24pt paragraph whose fragment is followed by 10pt text a word space away: the gap is
+/// measured against the smaller size, so it is a word space and not a continuation.
+#[test]
+fn large_fragment_a_word_space_from_smaller_text_remains_a_boundary() {
+    let segments = vec![
+        sized_seg("A wrapped large", 40.0, 130.0, 150.0, 24.0),
+        sized_seg("Title", 40.0, 100.0, 50.0, 24.0),
+        sized_seg("body text", 93.0, 100.0, 45.0, 10.0),
+    ];
+
+    let paragraphs = blocks_to_paragraphs(segments, &[], &[]);
+
+    assert_eq!(texts_of(&paragraphs), ["A wrapped large Title", "body text"]);
+}
+
+#[test]
+fn word_continuation_needs_one_baseline_and_one_role() {
+    let word = sized_seg("SU", 242.41, 133.31, 11.36, 9.96);
+    let tail = sized_seg(" BWO R D", 253.77, 133.31, 29.89, 7.97);
+    assert!(continues_word_on_baseline(&word, &tail));
+
+    let mut offset = tail.clone();
+    offset.baseline_y += 0.8;
+    offset.y += 0.8;
+    assert!(!continues_word_on_baseline(&word, &offset));
+
+    let mut heading = tail;
+    heading.assigned_role = Some(2);
+    assert!(!continues_word_on_baseline(&word, &heading));
 }
 
 /// Geometry taken from GH#1617's reproducer, where the base symbol is a span of its own.

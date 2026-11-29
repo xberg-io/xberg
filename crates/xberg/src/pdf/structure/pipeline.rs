@@ -2587,7 +2587,15 @@ fn blocks_to_paragraphs(
                 .as_ref()
                 .filter(|row| row.carries_script(prev))
                 .map_or(*prev, |row| row.anchor);
-            let font_change = (line.font_size - font_reference.font_size).abs() > 1.5
+            // A run admitted as the continuation of a word in another size (`SU` then the small
+            // caps ` BWO R D`) does not set the size the next run is compared against; the
+            // paragraph's dominant size does. ~keep
+            let reference_size = if continues_word_in_another_size(&current_lines) {
+                dominant_font_size(&current_lines)
+            } else {
+                font_reference.font_size
+            };
+            let font_change = (line.font_size - reference_size).abs() > 1.5
                 && !is_row_script
                 && !is_inline_style_transition(
                     current_is_single_visual_line,
@@ -2897,22 +2905,22 @@ fn is_inline_style_transition(
         && advance_gap <= font_size * max_forward_gap_font_factor
 }
 
-/// Whether `next` starts where `previous`, a bare word fragment, ends on its baseline, continuing
-/// the word in another size: FIPS 197 draws the small caps of `SUBWORD()` as `SU`, ` BWO R D` and
-/// `()`. A size change there is not a paragraph boundary, however many lines the paragraph spans.
-/// A previous run holding a space has already ended a word, as a title's `ACRE), ` before its
-/// small-caps `BY` has.
+/// Whether `next` starts where `previous` ends on its baseline, continuing the word `previous`
+/// has not ended in another size: FIPS 197 draws the small caps of `SUBWORD()` as `SU`,
+/// ` BWO R D` and `()`, and IRS p590b draws `59½` as `59`, a raised `1`, `/` and a smaller `2`.
+/// A size change there is not a paragraph boundary, however many lines the paragraph spans. A
+/// previous run that ends with a space has ended its word.
 fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> bool {
     if previous.is_monospace
         || next.is_monospace
         || previous.assigned_role != next.assigned_role
         || !previous.has_same_rotation(next)
         || previous.text.is_empty()
-        || previous.text.contains(char::is_whitespace)
+        || previous.text.ends_with(char::is_whitespace)
     {
         return false;
     }
-    let font_size = previous.font_size.max(next.font_size);
+    let font_size = previous.font_size.min(next.font_size);
     let (previous_start, previous_end) = previous.upright_advance_extent();
     let (next_start, _) = next.upright_advance_extent();
     let advance_gap = next_start - previous_end;
@@ -2921,6 +2929,33 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
         && (next.upright_baseline() - previous.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
         && next_start >= previous_start
         && advance_gap.abs() <= font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR
+}
+
+/// Whether the paragraph's last run continues the word of the run before it in another size.
+fn continues_word_in_another_size(current_lines: &[&SegmentData]) -> bool {
+    let [.., previous, last] = current_lines else {
+        return false;
+    };
+    (last.font_size - previous.font_size).abs() > 1.5 && continues_word_on_baseline(previous, last)
+}
+
+/// The font size that sets the most characters of the paragraph so far.
+fn dominant_font_size(current_lines: &[&SegmentData]) -> f32 {
+    let mut sizes: Vec<(f32, usize)> = Vec::new();
+    for segment in current_lines {
+        let characters = segment.text.chars().filter(|ch| !ch.is_whitespace()).count();
+        match sizes
+            .iter_mut()
+            .find(|(size, _)| (size - segment.font_size).abs() <= f32::EPSILON)
+        {
+            Some((_, count)) => *count += characters,
+            None => sizes.push((segment.font_size, characters)),
+        }
+    }
+    sizes
+        .into_iter()
+        .max_by_key(|&(_, count)| count)
+        .map_or(0.0, |(size, _)| size)
 }
 
 /// Whether two runs on nearly the same baseline differ the way a sub/superscript differs from its
