@@ -13,6 +13,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/html/international_emergency_medicine.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/html/international_emergency_medicine.md",
-		"source": "pandoc"
+		"source": "html_parser"
 	}
 }

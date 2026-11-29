@@ -10,7 +10,7 @@
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/xlsx/xlsx_05_table_with_title.txt",
-		"source": "pandoc",
+		"source": "openpyxl",
 		"markdown_file": "../../../../test_documents/ground_truth/xlsx/xlsx_05_table_with_title.md"
 	}
 }

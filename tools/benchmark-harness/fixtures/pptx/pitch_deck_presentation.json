@@ -10,6 +10,6 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/pptx/pitch_deck_presentation.md",
-		"source": "pandoc"
+		"source": "python-pptx"
 	}
 }

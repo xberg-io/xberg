@@ -2127,3 +2127,77 @@ fn should_not_keep_an_escape_across_an_inserted_script_marker_gh3505() {
     scripts.insert((0, 0), vec![crate::types::builder::superscript(0, 1)]);
     assert_eq!(cells_with_djot_scripts(&cells, &scripts), [["^\\\\^*"]]);
 }
+
+fn heading_list_and(follow: impl FnOnce(&mut InternalDocumentBuilder)) -> String {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_heading(1, "Title", None, None);
+    b.push_list(false);
+    b.push_list_item("one", false, vec![], None, None);
+    b.push_list_item("two", false, vec![], None, None);
+    b.end_list();
+    follow(&mut b);
+    render_djot(&b.build())
+}
+
+#[test]
+fn should_end_a_list_with_a_blank_line_before_a_table_gh3577() {
+    let out = heading_list_and(|b| {
+        b.push_table_from_cells(
+            &[
+                vec!["H".to_string(), "V".to_string()],
+                vec!["a".to_string(), "1".to_string()],
+            ],
+            None,
+            None,
+        );
+    });
+    assert_eq!(out, "# Title\n\n- one\n- two\n\n| H | V |\n| --- | --- |\n| a | 1 |\n");
+}
+
+#[test]
+fn should_end_a_list_with_a_blank_line_before_a_paragraph_gh3577() {
+    let out = heading_list_and(|b| {
+        b.push_paragraph("After.", vec![], None, None);
+    });
+    assert_eq!(out, "# Title\n\n- one\n- two\n\nAfter.\n");
+}
+
+#[test]
+fn should_set_a_table_inside_an_open_list_apart_from_the_item_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_list(false);
+    b.push_list_item("before", false, vec![], None, None);
+    b.push_table_from_cells(&[vec!["x".to_string()]], None, None);
+    b.end_list();
+    let out = render_djot(&b.build());
+    assert_eq!(out, "- before\n\n| x |\n| --- |\n");
+}
+
+#[test]
+fn should_end_a_list_in_a_blockquote_with_a_quoted_blank_line_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_quote_start();
+    b.push_list(false);
+    b.push_list_item("one", false, vec![], None, None);
+    b.end_list();
+    b.push_paragraph("After.", vec![], None, None);
+    b.push_quote_end();
+    let out = render_djot(&b.build());
+    assert_eq!(out, "> - one\n> \n> After.\n>\n");
+}
+
+#[test]
+fn should_end_only_the_outermost_list_with_a_blank_line_gh3577() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_list(false);
+    b.push_list_item("Outer", false, vec![], None, None);
+    b.push_list(false);
+    b.push_list_item("Inner", false, vec![], None, None);
+    b.end_list();
+    b.push_list_item("Next", false, vec![], None, None);
+    b.end_list();
+    b.push_paragraph("After.", vec![], None, None);
+    let out = render_djot(&b.build());
+    // How the sublist itself is set off from `Outer` is not part of this contract.
+    assert!(out.contains("  - Inner\n- Next\n\nAfter.\n"), "got: {out}");
+}

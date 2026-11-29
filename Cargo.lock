@@ -11602,6 +11602,7 @@ name = "xberg-native-pdf"
 version = "1.5.5"
 dependencies = [
  "aes",
+ "ahash",
  "base64 0.23.1",
  "brotli",
  "byteorder",
