@@ -70,7 +70,7 @@ fn should_keep_a_subscripted_exponent_with_its_base_in_arxiv_00970_equation_7() 
 }
 
 #[test]
-fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_2() {
+fn should_keep_a_two_member_exponent_with_its_base_in_arxiv_01153_equation_4() {
     // The native math pass writes equation 4 as TeX, its exponent `j\theta_{R}` whole on its base.
     assert_markup(
         "arxiv-2403.01153v1-p3",
@@ -152,6 +152,10 @@ fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base(
             "\\parallel H(f,t)\\parallel\\cdot e^{j\\theta}=\\parallel H_{s}(f,t)\\parallel\\cdot e^{j\\theta s}",
             "+\\parallel H_{m}(f,t)\\parallel\\cdot e^{j\\theta m}",
         ),
+    );
+    assert_markup(
+        "arxiv-2403.01153v1-p3",
+        "$$+\\parallel H_{n}(f,t)\\parallel\\cdot e^{j\\theta n}$$",
     );
     assert_no_markup("arxiv-2403.01153v1-p3", "\njθs\n\n∥H");
 }
