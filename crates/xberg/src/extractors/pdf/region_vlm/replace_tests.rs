@@ -703,17 +703,23 @@ fn should_replace_a_native_table_with_an_otsl_table_answer() {
     assert_eq!(texts_after_answer_over_table(cells, answer), [answer]);
 }
 
-/// A degenerate answer can be a million `<` with no `>`; the word split must take linear time on it.
+/// A degenerate answer can be a run of `<` with no `>`; the word split must search each byte at
+/// most once. Searching the rest of the answer for a `>` again after every `<a` searches it
+/// thousands of times over.
 #[test]
 fn should_split_an_answer_of_unclosed_angle_brackets_in_linear_time() {
     for unit in ["<", "<a"] {
-        let answer = format!("{} north america", unit.repeat(1_000_000 / unit.len()));
+        let answer = format!("{} north america", unit.repeat(20_000 / unit.len()));
 
-        let started = std::time::Instant::now();
+        super::ANSWER_BYTES_SCANNED.set(0);
         let text = answer_text_for_words(&answer);
-        let elapsed = started.elapsed();
 
-        assert!(elapsed.as_secs() < 5, "{unit:?} run took {elapsed:?}");
+        let scanned = super::ANSWER_BYTES_SCANNED.get();
+        assert!(
+            (answer.len() / 2..=answer.len()).contains(&scanned),
+            "{unit:?}: searched {scanned} bytes of a {}-byte answer",
+            answer.len()
+        );
         assert_eq!(text, answer, "no tag was closed, so nothing changes");
         let words = super::super::token_multiset([text.as_str()]);
         assert_eq!(words.get("america"), Some(&1));
