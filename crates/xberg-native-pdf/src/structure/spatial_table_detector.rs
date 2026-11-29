@@ -3771,8 +3771,14 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
             if !outermost.is_finite() || (outermost - end).abs() < MIN_OPEN_COLUMN_WIDTH {
                 continue;
             }
+            // A frame drawn at the end, or one the rule stops short of by less than an open
+            // column's width, already closes the strip; an edge at the rule's end would cut a
+            // sliver column off the frame. ~keep
             let end_is_drawn = v_edges.iter().any(|v| {
-                (v.coord - end).abs() <= SNAP_TOL && rule.coord >= v.start - SNAP_TOL && rule.coord <= v.end + SNAP_TOL
+                let beyond_end = if left_side { end - v.coord } else { v.coord - end };
+                (-SNAP_TOL..MIN_OPEN_COLUMN_WIDTH).contains(&beyond_end)
+                    && rule.coord >= v.start - SNAP_TOL
+                    && rule.coord <= v.end + SNAP_TOL
             });
             if end_is_drawn {
                 continue;
@@ -6544,6 +6550,29 @@ mod tests {
     #[test]
     fn a_drawn_frame_adds_no_open_column_edge() {
         let (mut h_edges, mut v_edges) = extract_edges(&interior_ruled_table(true));
+        snap_and_merge(&mut h_edges);
+        snap_and_merge(&mut v_edges);
+
+        assert!(open_outer_column_edges(&h_edges, &v_edges, &interior_ruled_table_text(true)).is_empty());
+    }
+
+    /// The mixed-tier header fixtures (`pdf_mixed_ruled_tiers`): the frame is drawn, but the body
+    /// rules start 4pt inside it, so the frame line lies just past their ends. An edge at the
+    /// rules' end cut a sliver column off the frame and the label row lost its header role.
+    #[test]
+    fn rules_stopping_short_of_a_drawn_frame_add_no_open_column_edge() {
+        use crate::elements::PathContent;
+        let mut lines = vec![
+            PathContent::line(49., 400., 563., 400.),
+            PathContent::line(49., 380., 563., 380.),
+            PathContent::line(45., 300., 567., 300.),
+        ];
+        lines.extend(
+            [45., 389., 464., 500., 535., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let (mut h_edges, mut v_edges) = extract_edges(&lines);
         snap_and_merge(&mut h_edges);
         snap_and_merge(&mut v_edges);
 
