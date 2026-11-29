@@ -2004,9 +2004,8 @@ pub(super) fn extract_text_with_glyph_offset(
 
     let native_scripts: Vec<_> = para.lines.iter().flat_map(|line| line.valid_native_scripts()).collect();
     let script_at = |index| {
-        if is_full_size_after_bracket(&all_segments, index) {
-            return None;
-        }
+        // The reader's own evidence outranks the bracket exception: a run it reported as a script
+        // is one even set full size after a larger lone bracket that it also carries a script of.
         if let Some(owner) = native_scripts
             .iter()
             .find(|owner| owner.matches_script(all_segments[index]))
@@ -2016,6 +2015,8 @@ pub(super) fn extract_text_with_glyph_offset(
                 annotate: true,
             });
         }
+        // The heuristic fallback keeps the exception: a full-size base after a larger lone bracket
+        // is not a script of it.
         segment_script(&all_segments, index)
     };
     let mut text = String::new();
