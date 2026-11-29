@@ -33,18 +33,32 @@ impl<T> MutexExt<T> for Mutex<T> {
 /// (e.g., `Vec<TextSpan>`, `Vec<PdfImage>`). On insert, when at capacity,
 /// the least-recently-used entry is evicted. `get()` promotes the accessed
 /// key to the most-recently-used position so hot entries survive eviction.
+/// [`Self::with_byte_budget`] adds a byte bound on top of the entry bound for
+/// values whose size is cheap to read, evicting in the same order.
 pub(crate) struct BoundedEntryCache<K: Eq + std::hash::Hash + Copy, V> {
     map: HashMap<K, V>,
     insertion_order: std::collections::VecDeque<K>,
     max_entries: usize,
+    weigh: fn(&V) -> usize,
+    max_bytes: usize,
+    used_bytes: usize,
 }
 
 impl<K: Eq + std::hash::Hash + Copy, V> BoundedEntryCache<K, V> {
     pub(crate) fn new(max_entries: usize) -> Self {
+        Self::with_byte_budget(max_entries, usize::MAX, |_| 0)
+    }
+
+    /// A cache that also keeps the summed `weigh` of its entries at or below `max_bytes`.
+    /// A value heavier than `max_bytes` on its own is not stored and evicts nothing.
+    pub(crate) fn with_byte_budget(max_entries: usize, max_bytes: usize, weigh: fn(&V) -> usize) -> Self {
         Self {
             map: HashMap::new(),
             insertion_order: std::collections::VecDeque::new(),
             max_entries,
+            weigh,
+            max_bytes,
+            used_bytes: 0,
         }
     }
 
@@ -59,22 +73,29 @@ impl<K: Eq + std::hash::Hash + Copy, V> BoundedEntryCache<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) {
-        use std::collections::hash_map::Entry;
-        // On re-insert: replace value and promote to most-recently-used position
-        // so LRU eviction order stays accurate. ~keep
-        if let Entry::Occupied(mut e) = self.map.entry(key) {
-            e.insert(value);
+        // On re-insert: drop the old value first so the new one is stored at the
+        // most-recently-used position with its own weight. With the old entry gone the
+        // map is below `max_entries`, so a count-only cache evicts nothing for it. ~keep
+        if let Some(old) = self.map.remove(&key) {
+            self.used_bytes -= (self.weigh)(&old);
             if let Some(pos) = self.insertion_order.iter().position(|k| k == &key) {
                 self.insertion_order.remove(pos);
             }
-            self.insertion_order.push_back(key);
+        }
+        let bytes = (self.weigh)(&value);
+        if bytes > self.max_bytes {
             return;
         }
-        while self.map.len() >= self.max_entries && !self.insertion_order.is_empty() {
-            if let Some(old_key) = self.insertion_order.pop_front() {
-                self.map.remove(&old_key);
+        while (self.map.len() >= self.max_entries || self.used_bytes + bytes > self.max_bytes)
+            && !self.insertion_order.is_empty()
+        {
+            if let Some(old_key) = self.insertion_order.pop_front()
+                && let Some(old) = self.map.remove(&old_key)
+            {
+                self.used_bytes -= (self.weigh)(&old);
             }
         }
+        self.used_bytes += bytes;
         self.map.insert(key, value);
         self.insertion_order.push_back(key);
     }
@@ -82,6 +103,7 @@ impl<K: Eq + std::hash::Hash + Copy, V> BoundedEntryCache<K, V> {
     pub(crate) fn clear(&mut self) {
         self.map.clear();
         self.insertion_order.clear();
+        self.used_bytes = 0;
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -155,5 +177,75 @@ impl<K: Eq + std::hash::Hash, V> AdmissionBudgetCache<K, V> {
 
     pub(crate) fn budget_bytes(&self) -> usize {
         self.budget_bytes
+    }
+}
+
+/// First-in first-out cache bounded by an entry count and an estimated byte budget.
+///
+/// It holds the most recently stored entries, for results that were just computed and are likely
+/// to be read again at once even though a never-evicting cache refused them. An entry larger than
+/// the whole budget is never stored.
+pub(crate) struct RecentBudgetCache<K: Eq, V> {
+    entries: std::collections::VecDeque<(K, V, usize)>,
+    used_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl<K: Eq, V> RecentBudgetCache<K, V> {
+    pub(crate) fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            used_bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find_map(|(entry_key, value, _)| (entry_key == key).then_some(value))
+    }
+
+    /// The most bytes one entry may take, 0 when the cache stores nothing.
+    pub(crate) fn max_entry_bytes(&self) -> usize {
+        if self.max_entries == 0 { 0 } else { self.max_bytes }
+    }
+
+    /// Store `value` under `key`, replacing an existing entry and dropping the oldest ones until
+    /// the count and the bytes fit. Returns whether it was stored; a cache of no entries stores
+    /// nothing, not even an entry of no bytes.
+    pub(crate) fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
+        if self.max_entries == 0 || bytes > self.max_bytes {
+            return false;
+        }
+        if let Some(position) = self.entries.iter().position(|(entry_key, _, _)| *entry_key == key)
+            && let Some((_, _, replaced)) = self.entries.remove(position)
+        {
+            self.used_bytes -= replaced;
+        }
+        while self.entries.len() >= self.max_entries || self.used_bytes + bytes > self.max_bytes {
+            let Some((_, _, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.used_bytes -= evicted;
+        }
+        self.used_bytes += bytes;
+        self.entries.push_back((key, value, bytes));
+        true
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.used_bytes = 0;
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn used_bytes(&self) -> usize {
+        self.used_bytes
     }
 }

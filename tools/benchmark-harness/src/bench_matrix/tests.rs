@@ -9,7 +9,7 @@ const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 11] = [
     (Cohort::Ocr, 41, 30),
     (Cohort::Office, 15, 4),
     (Cohort::Markup, 11, 4),
-    (Cohort::Ebook, 6, 4),
+    (Cohort::Ebook, 8, 4),
     (Cohort::Email, 6, 4),
     (Cohort::Data, 15, 4),
     (Cohort::Images, 23, 12),
@@ -77,6 +77,42 @@ fn native_contract_includes_every_pdfium_workflow_cell() {
             "benchmarks-rust-pdfium-baseline-plaintext-batch-native-pdf-fast-b8",
         ])
     );
+}
+
+#[test]
+fn ebook_contract_runs_every_epub_capable_competitor_as_optional_single_file() {
+    let contract = Cohort::Ebook.contract();
+    let mut competitors: Vec<(&str, OutputFormat, ExecutionMode, bool)> = contract
+        .matrix
+        .iter()
+        .filter(|entry| !entry.framework.starts_with("xberg-"))
+        .map(|entry| {
+            (
+                entry.framework.as_str(),
+                entry.output_format,
+                entry.mode,
+                entry.optional,
+            )
+        })
+        .collect();
+    competitors.sort_by_key(|cell| cell.0);
+    assert_eq!(
+        competitors,
+        vec![
+            ("markitdown", OutputFormat::Markdown, ExecutionMode::SingleFile, true),
+            ("pymupdf4llm", OutputFormat::Markdown, ExecutionMode::SingleFile, true),
+            ("tika", OutputFormat::Plaintext, ExecutionMode::SingleFile, true),
+            ("unstructured", OutputFormat::Plaintext, ExecutionMode::SingleFile, true),
+        ]
+    );
+    for framework in ["markitdown", "unstructured", "tika", "pymupdf4llm"] {
+        assert!(
+            crate::adapters::external::declared_supported_formats(framework)
+                .iter()
+                .any(|format| format == "epub"),
+            "{framework} must declare epub to earn an ebook cell"
+        );
+    }
 }
 
 #[test]

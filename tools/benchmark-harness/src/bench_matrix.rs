@@ -752,6 +752,9 @@ fn data_matrix() -> Vec<MatrixEntry> {
 
 fn ebook_matrix() -> Vec<MatrixEntry> {
     let mut matrix = xberg_entries(EBOOK_COHORT, false, false, false);
+    // MarkItDown and Unstructured read EPUB but not FB2, so their cells score the EPUB fixtures only.
+    matrix.push(markdown_single_file_entry("markitdown", EBOOK_COHORT).into_optional());
+    matrix.push(plaintext_single_file_entry("unstructured", EBOOK_COHORT).into_optional());
     matrix.push(plaintext_single_file_entry("tika", EBOOK_COHORT).into_optional());
     matrix.push(markdown_single_file_entry("pymupdf4llm", EBOOK_COHORT).into_optional());
     matrix

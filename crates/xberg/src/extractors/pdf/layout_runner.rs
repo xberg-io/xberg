@@ -281,7 +281,7 @@ async fn run_layout_for_pdf_pages_async(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     run_layout_for_pdf_pages_async_with_pages(
-        content,
+        bytes::Bytes::copy_from_slice(content),
         layout_config,
         thread_budget,
         gated_handling,
@@ -294,7 +294,7 @@ async fn run_layout_for_pdf_pages_async(
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 async fn run_layout_for_pdf_pages_async_with_pages(
-    content: &[u8],
+    content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
@@ -310,7 +310,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     }
     #[cfg(feature = "tokio-runtime")]
     {
-        let owned_content = content.to_vec();
+        let owned_content = content;
         let owned_config = layout_config.clone();
         let owned_limits = security_limits.clone();
         let owned_images_config = images_config.cloned();
@@ -324,7 +324,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                 acceleration_override,
                 |attempt_config| {
                     run_layout_for_pdf_pages_with_security_limits_and_pages(
-                        &owned_content,
+                        owned_content.clone(),
                         attempt_config,
                         thread_budget,
                         gated_handling,
@@ -1147,7 +1147,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     run_layout_for_pdf_pages_with_security_limits_and_pages(
-        content,
+        bytes::Bytes::copy_from_slice(content),
         layout_config,
         thread_budget,
         gated_handling,
@@ -1159,7 +1159,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 fn run_layout_for_pdf_pages_with_security_limits_and_pages(
-    content: &[u8],
+    content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
@@ -1167,7 +1167,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).map_err(|e| XbergError::Parsing {
+    let doc = xberg_native_pdf::PdfDocument::from_bytes(content).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1304,7 +1304,7 @@ pub(super) fn layout_cpu_fallback_warning(error: &crate::XbergError) -> crate::t
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub(super) async fn maybe_run_layout_for_markdown_with_pages(
-    content: &[u8],
+    content: bytes::Bytes,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> LayoutForMarkdownOptional {
@@ -1460,7 +1460,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     // OCR consumes the layout pass's rasters as its input images, so gated
     // pages still render; only model inference is skipped for them.
     run_layout_for_pdf_pages_async_with_pages(
-        content,
+        bytes::Bytes::copy_from_slice(content),
         layout_config,
         thread_budget,
         GatedPageHandling::RenderWithoutInference,

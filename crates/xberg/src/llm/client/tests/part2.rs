@@ -31,60 +31,70 @@ fn test_to_auth_header_format_maps_custom_header_name_to_api_key() {
 ///
 /// A configured `providers` entry must actually reach liter-llm's process-global
 /// custom-provider registry, not merely round-trip through the `to_liter_llm_config`
-/// DTO conversion (that is all `test_to_liter_llm_config_forwards_providers_into_the_dto_boundary`
-/// proves). `register_custom_provider`/`unregister_custom_provider` are the only
+/// DTO conversion. `register_custom_provider`/`unregister_custom_provider` are the only
 /// public read/write surface liter-llm exposes on that registry —
-/// `unregister_custom_provider` returning `true` is used here as the observable
-/// proof of a prior successful registration, since there is no public getter.
+/// `unregister_custom_provider` returning `true` is used here as the observable proof of
+/// a prior successful registration, since there is no public getter.
+///
+/// The registered name is the scoped one (GH#3589), never the configured name verbatim.
 #[test]
 fn test_build_client_config_registers_configured_providers_in_the_liter_llm_registry() {
-    let provider_name = "xberg-test-provider-registers-in-registry";
+    let provider = LlmProviderConfig {
+        name: "xberg-test-provider-registers-in-registry".to_string(),
+        base_url: "https://my-llm.example.com/v1".to_string(),
+        auth_header: Some("X-Api-Key".to_string()),
+        model_prefixes: vec!["xberg-test-provider-registers/".to_string()],
+    };
+    let scoped = scoped_provider_name(&provider);
     let config = LlmConfig {
         model: "openai/gpt-4o".to_string(),
         api_key: Some("test-key".to_string()),
-        providers: Some(vec![LlmProviderConfig {
-            name: provider_name.to_string(),
-            base_url: "https://my-llm.example.com/v1".to_string(),
-            auth_header: Some("X-Api-Key".to_string()),
-            model_prefixes: vec!["xberg-test-provider-registers/".to_string()],
-        }]),
+        providers: Some(vec![provider.clone()]),
         ..LlmConfig::default()
     };
 
     build_client_config(&config).expect("build client config");
 
-    let removed = liter_llm::unregister_custom_provider(provider_name).expect("unregister should succeed");
-    assert!(removed, "expected provider '{provider_name}' to have been registered");
+    let removed = liter_llm::unregister_custom_provider(&scoped).expect("unregister should succeed");
+    assert!(removed, "expected provider '{scoped}' to have been registered");
 
-    let removed_again = liter_llm::unregister_custom_provider(provider_name).expect("unregister should succeed");
+    let removed_again = liter_llm::unregister_custom_provider(&scoped).expect("unregister should succeed");
     assert!(
         !removed_again,
         "provider should already be gone after the first unregister"
+    );
+
+    let removed_configured_name =
+        liter_llm::unregister_custom_provider(&provider.name).expect("unregister should succeed");
+    assert!(
+        !removed_configured_name,
+        "the configured name must not be registered verbatim: that is the GH#3589 collision"
     );
 }
 
 /// Building a client twice from the same config (e.g. two extraction calls
 /// reusing one `LlmConfig`) must not fail merely because the provider was already
 /// registered — `register_custom_provider` replaces same-named entries rather than
-/// erroring, so repeated registration of identical data is idempotent.
+/// erroring, so repeated registration of identical data is idempotent. The scoped name is
+/// derived from the provider's routing fields, so both builds target the same entry.
 #[test]
 fn test_build_client_config_provider_registration_is_idempotent_for_same_config() {
-    let provider_name = "xberg-test-provider-idempotent";
+    let provider = LlmProviderConfig {
+        name: "xberg-test-provider-idempotent".to_string(),
+        base_url: "https://my-llm.example.com/v1".to_string(),
+        auth_header: None,
+        model_prefixes: vec!["xberg-test-provider-idempotent/".to_string()],
+    };
     let config = LlmConfig {
         model: "openai/gpt-4o".to_string(),
-        providers: Some(vec![LlmProviderConfig {
-            name: provider_name.to_string(),
-            base_url: "https://my-llm.example.com/v1".to_string(),
-            auth_header: None,
-            model_prefixes: vec!["xberg-test-provider-idempotent/".to_string()],
-        }]),
+        providers: Some(vec![provider.clone()]),
         ..LlmConfig::default()
     };
 
     build_client_config(&config).expect("first registration should succeed");
     build_client_config(&config).expect("second registration with identical config should succeed");
 
-    let removed = liter_llm::unregister_custom_provider(provider_name).expect("unregister should succeed");
+    let removed = liter_llm::unregister_custom_provider(&scoped_provider_name(&provider)).expect("unregister");
     assert!(removed);
 }
 

@@ -2,17 +2,14 @@
   "document": "../../../test_documents/images/doclaynet_page_01.jpg",
   "file_type": "jpg",
   "file_size": 289059,
-  "expected_frameworks": [
-    "xberg"
-  ],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
+    "role": "eval",
     "description": "DocLayNet document page",
     "category": "image-ocr-realgt",
     "dataset": "doclaynet",
     "requires_ocr": true,
-    "languages": [
-      "en"
-    ],
+    "languages": ["en"],
     "ocr_language": "eng"
   },
   "ground_truth": {

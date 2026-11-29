@@ -10,6 +10,6 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/org/comprehensive.md",
-		"source": "pandoc"
+		"source": "org_parser"
 	}
 }

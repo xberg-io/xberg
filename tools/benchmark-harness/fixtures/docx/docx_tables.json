@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/docx/docx_tables.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/docx/docx_tables.md",
-		"source": "pandoc"
+		"source": "python-docx"
 	}
 }

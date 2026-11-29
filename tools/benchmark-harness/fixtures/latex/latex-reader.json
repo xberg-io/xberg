@@ -10,7 +10,7 @@
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/latex/latex-reader.md",
-		"source": "pandoc",
+		"source": "pylatexenc",
 		"text_file": "../../../../test_documents/ground_truth/latex/latex-reader.txt"
 	}
 }

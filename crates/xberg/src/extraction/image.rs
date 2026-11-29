@@ -26,6 +26,8 @@ mod bounded_jpeg;
 ))]
 pub(crate) use bounded_jpeg::decode_sequential_gray_jpeg;
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use bounded_jpeg::jpeg_header_admission;
 #[cfg(all(feature = "ocr", feature = "pdf"))]
 pub(crate) use bounded_jpeg::load_image_for_ocr_within;
 #[cfg(feature = "ocr")]
