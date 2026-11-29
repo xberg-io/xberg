@@ -17,6 +17,7 @@ mod header_bands;
 mod painted_double_rule_grid;
 mod source_headers;
 mod source_spanned_rows;
+mod value_gutters;
 
 /// Disjoint-set (union-find) with path compression.
 struct UnionFind {
@@ -3019,6 +3020,7 @@ const MIN_ROW_SPLIT_EVIDENCE_COLUMNS: usize = 2;
 const MIN_EVIDENCED_CLUSTERS_FOR_SPLIT: usize = 2;
 
 /// Split table rows that contain text spans at multiple distinct Y positions into sub-rows.
+/// Also returns each output row's span indices per cell, for the value-gutter split that follows.
 ///
 /// This handles the hybrid case where column boundaries come from vertical lines but there
 /// are no horizontal lines between individual rows. In that scenario the intersection-based
@@ -3058,16 +3060,33 @@ const MIN_EVIDENCED_CLUSTERS_FOR_SPLIT: usize = 2;
 /// (e.g. a label/value pair). For `num_cols == 1` this restores the pre-#1555 behaviour of
 /// accepting any non-empty cluster as evidence; the #1555 guard itself only applies where
 /// it can be evaluated, at `num_cols >= 2`.
+///
+/// The span-index-free form [`split_rows_by_text_positions_with_indices`], kept for the tests that
+/// predate the span-index return value.
+#[cfg(test)]
 fn split_rows_by_text_positions(
     table_rows: Vec<TableRow>,
     row_cell_span_indices: &[Vec<Vec<usize>>],
     spans: &[TextSpan],
     config: &TableDetectionConfig,
 ) -> Vec<TableRow> {
+    split_rows_by_text_positions_with_indices(table_rows, row_cell_span_indices, spans, config).0
+}
+
+/// [`split_rows_by_text_positions`], also returning each output row's span indices per cell so a
+/// later step can cut its cells at text gutters.
+fn split_rows_by_text_positions_with_indices(
+    table_rows: Vec<TableRow>,
+    row_cell_span_indices: &[Vec<Vec<usize>>],
+    spans: &[TextSpan],
+    config: &TableDetectionConfig,
+) -> (Vec<TableRow>, Vec<Vec<Vec<usize>>>) {
     let mut result: Vec<TableRow> = Vec::new();
+    let mut result_indices: Vec<Vec<Vec<usize>>> = Vec::new();
 
     for (row_idx, row) in table_rows.into_iter().enumerate() {
         if row.is_header {
+            result_indices.push(row_cell_span_indices[row_idx].clone());
             result.push(row);
             continue;
         }
@@ -3083,6 +3102,7 @@ fn split_rows_by_text_positions(
         }
 
         if all_ys.len() <= 1 {
+            result_indices.push(cell_indices.clone());
             result.push(row);
             continue;
         }
@@ -3102,6 +3122,7 @@ fn split_rows_by_text_positions(
         }
 
         if y_clusters.len() <= 1 {
+            result_indices.push(cell_indices.clone());
             result.push(row);
             continue;
         }
@@ -3146,6 +3167,7 @@ fn split_rows_by_text_positions(
         let evidenced_cluster_count = is_evidenced.iter().filter(|&&evidenced| evidenced).count();
 
         if evidenced_cluster_count < MIN_EVIDENCED_CLUSTERS_FOR_SPLIT {
+            result_indices.push(cell_indices.clone());
             result.push(row);
             continue;
         }
@@ -3163,6 +3185,7 @@ fn split_rows_by_text_positions(
             .windows(2)
             .all(|pair| !pair[0].iter().zip(pair[1].iter()).any(|(&here, &next)| here && next));
         if staggered_wrapping {
+            result_indices.push(cell_indices.clone());
             result.push(row);
             continue;
         }
@@ -3210,6 +3233,7 @@ fn split_rows_by_text_positions(
         for group_idx in group_order {
             let members = &group_members[group_idx];
             let mut new_row = TableRow::new(row.is_header);
+            let mut new_indices: Vec<Vec<usize>> = Vec::with_capacity(num_cols);
             for ci in 0..num_cols {
                 let matching_indices: Vec<usize> = cell_indices[ci]
                     .iter()
@@ -3262,12 +3286,14 @@ fn split_rows_by_text_positions(
                     bbox: cell_bbox,
                     is_header: row.is_header,
                 });
+                new_indices.push(matching_indices);
             }
+            result_indices.push(new_indices);
             result.push(new_row);
         }
     }
 
-    result
+    (result, result_indices)
 }
 
 /// Strip form-template numbering artifacts and decorative separators from table rows.
@@ -4427,11 +4453,19 @@ fn finalize_intersection_tables(
     if let Some(paths) = source_header_paths {
         source_headers::retain_wrapped_leading_header(&mut table_rows, paths, config.row_tolerance);
     }
-    let mut table_rows = split_rows_by_text_positions(table_rows, row_cell_span_indices, spans, config);
+    let (table_rows, row_cell_span_indices) =
+        split_rows_by_text_positions_with_indices(table_rows, row_cell_span_indices, spans, config);
     #[cfg(test)]
     header_source_diagnostic::event("intersection_rows_split", || {
         header_source_diagnostic::rows(&table_rows)
     });
+    let (mut table_rows, num_cols) = value_gutters::split(
+        table_rows,
+        &row_cell_span_indices,
+        spans,
+        num_cols,
+        config.max_table_columns,
+    );
     strip_form_numbering_artifacts(&mut table_rows);
     #[cfg(test)]
     header_source_diagnostic::event("intersection_rows_stripped", || {
@@ -13488,3 +13522,7 @@ mod section_conservation_tests;
 #[cfg(test)]
 #[path = "spatial_table_detector/merged_span_source_tests.rs"]
 mod merged_span_source_tests;
+
+#[cfg(test)]
+#[path = "spatial_table_detector/value_gutters_tests.rs"]
+mod value_gutters_tests;
