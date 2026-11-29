@@ -16,6 +16,7 @@ assert SPEC is not None and SPEC.loader is not None
 ImportSource = tuple[Path, Path, Path, list[dict]]
 
 IMPORTER = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = IMPORTER  # dataclasses resolve annotations through sys.modules ~keep
 SPEC.loader.exec_module(IMPORTER)
 
 
@@ -255,7 +256,8 @@ def test_cli_counts_verified_existing_fixtures_without_new_writes(
     first = run_cli(dataset, repository, *arguments)
     assert first.returncode == 0, first.stderr
     outputs = [path for path in repository.rglob("*") if path.is_file()]
-    assert len(outputs) == 4
+    # fixture, cached PDF, .md, .txt, .layout.json, .ignorable.json, .structural.json, lock fragment ~keep
+    assert len(outputs) == 8
     before = {path: path.read_bytes() for path in outputs}
     repeated = run_cli(dataset, repository, *arguments)
     assert repeated.returncode == 0, repeated.stderr

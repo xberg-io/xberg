@@ -155,6 +155,11 @@ pub(crate) enum Commands {
         /// Baseline framework for delta calculations (not used but provided for compatibility)
         #[arg(long, default_value = "xberg-rust")]
         baseline: String,
+
+        /// `omnidocbench-official.json` from `omnidocbench_official/runner.py evaluate`, embedded
+        /// as `omnidocbench_official`; its frameworks must be among the consolidated results.
+        #[arg(long)]
+        omnidocbench_official: Option<PathBuf>,
     },
 
     /// Measure framework installation sizes

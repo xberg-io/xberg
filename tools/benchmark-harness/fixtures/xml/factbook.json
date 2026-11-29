@@ -1,15 +1,16 @@
 {
-	"document": "../../../../test_documents/vendored/unstructured/xml/factbook.xml",
-	"file_type": "xml",
-	"file_size": 669,
-	"expected_frameworks": ["xberg", "markitdown", "tika", "unstructured"],
-	"metadata": {
-		"description": "Document from unstructured test suite",
-		"source": "unstructured",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/xml/factbook.txt",
-		"source": "vision"
-	}
+  "document": "../../../../test_documents/vendored/unstructured/xml/factbook.xml",
+  "file_type": "xml",
+  "file_size": 669,
+  "expected_frameworks": ["xberg", "markitdown", "tika", "unstructured"],
+  "metadata": {
+    "role": "eval",
+    "description": "Document from unstructured test suite",
+    "source": "unstructured",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/xml/factbook.txt",
+    "source": "vision"
+  }
 }

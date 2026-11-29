@@ -28,7 +28,7 @@ exp(<sup>*j*</sup>
 
 ## (<sup>*C*</sup> )
 
-wbi
+wbi<sub>sm</sub>
 
 #### ∑ n
 
@@ -40,7 +40,9 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 *N*
 
-sm $n =1$
+$$
+n =1
+$$
 
  (4) *J* sin ππ *f t* + 2 *mf t*
 
@@ -88,9 +90,9 @@ nbi
 
 Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the amplitude, *f*<sub>*n*</sub> is (4), sinusoidally modulated broadband interference is the frequency offset, and *N* is the number of interference composed of a series of narrowband interferences, signals. approximating a specific form of chirp modulated broadband The chirp modulation interference can be expressed as: interference.
 
-*N* 2
+*N*
 
-Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ (2)
+Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ<sup>2</sup> (2)
 
 (<sup>τ</sup>)<sup>=</sup>
 
@@ -100,9 +102,9 @@ wbi<sub>cm</sub>
 
 ## ∑ n
 
-*cn n* =1 *N* 2
+*cn n* =1 *N*
 
-*s D* exp ππ *ft* + *j k t* (5)
+*s D*<sub>*n*</sub>exp ππ *ft* + *j k t*<sup>2</sup> (5)
 
 ( <sup>*t*</sup>)<sup>=</sup>
 
@@ -110,7 +112,7 @@ wbi<sub>cm</sub>
 
 *RFI*
 
-## ∑ n
+## ∑
 
 *c RFI*
 

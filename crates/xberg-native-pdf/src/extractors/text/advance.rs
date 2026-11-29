@@ -186,6 +186,7 @@ impl<'doc> TextExtractor<'doc> {
                             }
                         }
                         buffer.ligature_tail = false;
+                        buffer.ink_unknown();
                         // Fall through to the matrix update at the
                         // bottom of the function via `w_sum`. Vertical
                         // mode flips the axis inside the helper. ~keep
@@ -225,7 +226,12 @@ impl<'doc> TextExtractor<'doc> {
                             }
                         }
                     }
-                    let mut w = width_table[byte as usize] * fs_factor * hs_factor;
+                    let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
+                    if buffer.unicode[len_before..].chars().any(|c| !c.is_whitespace()) {
+                        let pen = buffer.accumulated_width + w_sum;
+                        buffer.note_ink(pen, glyph_w);
+                    }
+                    let mut w = glyph_w;
                     w += cs_hs;
                     if byte == 0x20 {
                         w += ws_hs;
@@ -253,7 +259,8 @@ impl<'doc> TextExtractor<'doc> {
                     // GH #1631: translate to a CID before the width lookup;
                     // Tw stays keyed on the raw code (§9.3.3). ~keep
                     let cid = font.code_to_cid(code);
-                    let mut w = font.get_glyph_width(cid) * fs_factor * hs_factor;
+                    let glyph_w = font.get_glyph_width(cid) * fs_factor * hs_factor;
+                    let mut w = glyph_w;
                     w += cs_hs;
                     // Per ISO 32000-1:2008 §9.3.3: Tw applies only to the
                     // single-byte character code 32 — a 2-byte CID 32 inside
@@ -261,9 +268,14 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
+                    let letters = font.char_to_unicode(code);
+                    if shows_ink(letters.as_deref()) {
+                        let pen = buffer.accumulated_width + w_sum;
+                        buffer.note_ink(pen, glyph_w);
+                    }
                     w_sum += w;
                     // One width for each output letter, as in the string-array path. ~keep
-                    let letter_count = letter_count_of(font, code);
+                    let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
                     buffer.ligature_tail = letter_count > 1;
                     buffer.push_letter_widths(letter_count, w);
                 }
@@ -276,6 +288,9 @@ impl<'doc> TextExtractor<'doc> {
                 // with no Th (Tz only stretches glyphs along the horizontal
                 // axis per §9.3.4). ~keep
                 buffer.append(text)?;
+                if !text.is_empty() {
+                    buffer.ink_unknown();
+                }
                 let mut w_sum = 0.0f32;
                 for (code, nbytes) in shown_codes(text, Some(font)) {
                     let cid = font.code_to_cid(code);
@@ -294,6 +309,9 @@ impl<'doc> TextExtractor<'doc> {
             }
         } else {
             buffer.append(text)?;
+            if !text.is_empty() {
+                buffer.ink_unknown();
+            }
             let default_w = 500.0 * fs_factor * hs_factor + cs_hs;
             let space_w = default_w + ws_hs;
             let mut w_sum = 0.0f32;
@@ -411,6 +429,7 @@ impl<'doc> TextExtractor<'doc> {
                     None
                 };
                 if let Some(w) = utf8_width {
+                    buffer.ink_unknown();
                     buffer.add_width(w);
                     self.state_stack.current_mut().advance_text_matrix(w);
                     return Ok(());
@@ -456,7 +475,12 @@ impl<'doc> TextExtractor<'doc> {
                             }
                         }
                     }
-                    let mut w = width_table[byte as usize] * fs_factor * hs_factor;
+                    let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
+                    if buffer.unicode[len_before..].chars().any(|c| !c.is_whitespace()) {
+                        let pen = buffer.accumulated_width + w_sum;
+                        buffer.note_ink(pen, glyph_w);
+                    }
+                    let mut w = glyph_w;
                     w += cs_hs;
                     if byte == 0x20 {
                         w += ws_hs;
@@ -489,7 +513,8 @@ impl<'doc> TextExtractor<'doc> {
                     // GH #1631: translate to a CID before the width lookup;
                     // Tw stays keyed on the raw code (§9.3.3). ~keep
                     let cid = font.code_to_cid(code);
-                    let mut w = font.get_glyph_width(cid) * fs_factor * hs_factor;
+                    let glyph_w = font.get_glyph_width(cid) * fs_factor * hs_factor;
+                    let mut w = glyph_w;
                     w += cs_hs;
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
@@ -501,6 +526,10 @@ impl<'doc> TextExtractor<'doc> {
                         offset = kept_from;
                         w_sum += w;
                         continue;
+                    }
+                    if shows_ink(letters.as_deref()) {
+                        let pen = buffer.accumulated_width + w_sum;
+                        buffer.note_ink(pen, glyph_w);
                     }
                     buffer.pullback = 0.0;
                     let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
@@ -518,6 +547,9 @@ impl<'doc> TextExtractor<'doc> {
                 // does NOT apply Th — Tz only scales glyphs horizontally
                 // (§9.3.4). ~keep
                 buffer.append(text)?;
+                if !text.is_empty() {
+                    buffer.ink_unknown();
+                }
                 let mut w_sum = 0.0f32;
                 for (code, nbytes) in shown_codes(text, Some(font)) {
                     let cid = font.code_to_cid(code);
@@ -534,6 +566,9 @@ impl<'doc> TextExtractor<'doc> {
             }
         } else {
             buffer.append(text)?;
+            if !text.is_empty() {
+                buffer.ink_unknown();
+            }
             let default_w = 500.0 * fs_factor * hs_factor + cs_hs;
             let space_w = default_w + ws_hs;
             let mut w_sum = 0.0f32;
@@ -667,6 +702,7 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph: false,
             mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
             page_rotation_applied: 0,
+            ink_extent: None,
         };
         self.span_sequence_counter += 1;
 
@@ -958,7 +994,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
             }
 
-            let span = TextSpan {
+            let mut span = TextSpan {
                 provenance: None,
                 text,
                 bbox: Rect {
@@ -1004,7 +1040,9 @@ impl<'doc> TextExtractor<'doc> {
                 ligature_glyph,
                 mirrored: buffer.mirrored,
                 page_rotation_applied: 0,
+                ink_extent: None,
             };
+            span.set_ink_x_range(buffer.user_ink_range());
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
             self.span_sequence_counter += 1;
 
@@ -1255,6 +1293,12 @@ impl<'doc> TextExtractor<'doc> {
 }
 
 /// How many letters a Type0 code yields, at least one. ~keep
+/// Whether a glyph whose code the font maps to `letters` puts ink on the page: it maps to a letter
+/// that is not whitespace, or to nothing, which the decoder shows as a replacement character. ~keep
+fn shows_ink(letters: Option<&str>) -> bool {
+    letters.is_none_or(|letters| letters.chars().any(|c| !c.is_whitespace()))
+}
+
 fn letter_count_of(font: &FontInfo, code: u32) -> usize {
     font.char_to_unicode(code).map_or(1, |s| s.chars().count().max(1))
 }

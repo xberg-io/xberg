@@ -1,14 +1,14 @@
 {
-	"document": "../../../test_documents/data_formats/stanley_cups.ods",
-	"file_type": "ods",
-	"file_size": 11904,
-	"expected_frameworks": ["xberg", "tika"],
-	"metadata": {
-		"description": "Real-world data spreadsheet",
-		"category": "spreadsheet"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/ods/ods_data.txt",
-		"source": "odfpy"
-	}
+  "document": "../../../test_documents/data_formats/stanley_cups.ods",
+  "file_type": "ods",
+  "file_size": 11904,
+  "expected_frameworks": ["xberg", "liteparse", "tika"],
+  "metadata": {
+    "description": "Real-world data spreadsheet",
+    "category": "spreadsheet"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/ods/ods_data.txt",
+    "source": "odfpy"
+  }
 }

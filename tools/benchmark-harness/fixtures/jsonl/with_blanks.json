@@ -1,18 +1,19 @@
 {
-	"document": "../../../../test_documents/jsonl/with_blanks.jsonl",
-	"file_type": "jsonl",
-	"file_size": 87,
-	"expected_frameworks": ["xberg"],
-	"metadata": {
-		"description": "Three newline-delimited records separated by blank lines",
-		"source": "test_documents@cfd6902",
-		"category": "structured",
-		"size_category": "tiny",
-		"record_count": 3,
-		"blank_line_count": 2
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/jsonl/with_blanks.txt",
-		"source": "raw_source"
-	}
+  "document": "../../../../test_documents/jsonl/with_blanks.jsonl",
+  "file_type": "jsonl",
+  "file_size": 87,
+  "expected_frameworks": ["xberg"],
+  "metadata": {
+    "role": "eval",
+    "description": "Three newline-delimited records separated by blank lines",
+    "source": "test_documents@cfd6902",
+    "category": "structured",
+    "size_category": "tiny",
+    "record_count": 3,
+    "blank_line_count": 2
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/jsonl/with_blanks.txt",
+    "source": "raw_source"
+  }
 }

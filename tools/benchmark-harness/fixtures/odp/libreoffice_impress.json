@@ -1,17 +1,17 @@
 {
-	"document": "../../../../test_documents/odp/libreoffice_impress.odp",
-	"file_type": "odp",
-	"file_size": 24035,
-	"expected_frameworks": ["xberg", "tika"],
-	"metadata": {
-		"description": "Two-slide LibreOffice Impress presentation with a title and subtitle",
-		"source": "apache-tika-test-corpus",
-		"category": "presentation",
-		"size_category": "small"
-	},
-	"ground_truth": {
-		"text_file": "../../../../test_documents/ground_truth/odp/libreoffice_impress.txt",
-		"markdown_file": "../../../../test_documents/ground_truth/odp/libreoffice_impress.md",
-		"source": "xml_parse"
-	}
+  "document": "../../../../test_documents/odp/libreoffice_impress.odp",
+  "file_type": "odp",
+  "file_size": 24035,
+  "expected_frameworks": ["xberg", "liteparse", "tika"],
+  "metadata": {
+    "description": "Two-slide LibreOffice Impress presentation with a title and subtitle",
+    "source": "apache-tika-test-corpus",
+    "category": "presentation",
+    "size_category": "small"
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/ground_truth/odp/libreoffice_impress.txt",
+    "markdown_file": "../../../../test_documents/ground_truth/odp/libreoffice_impress.md",
+    "source": "xml_parse"
+  }
 }

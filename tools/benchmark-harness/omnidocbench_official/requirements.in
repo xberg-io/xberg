@@ -1,0 +1,22 @@
+# The exact dependency pins of the official evaluator's pyproject.toml at
+# opendatalab/OmniDocBench baf13e5a009cb3bc7400ab7891b6a05d7fd330b7 (requires Python >=3.10,<3.12).
+apted==1.0.3
+beautifulsoup4==4.11.1
+evaluate==0.4.3
+func-timeout==4.3.5
+Levenshtein==0.25.1
+loguru==0.7.2
+lxml==4.9.1
+matplotlib==3.7.5
+nltk==3.9.1
+numpy==1.24.4
+pandas==2.0.3
+Pillow==10.4.0
+# Not pinned upstream: evaluate pulls in datasets, which imports pyarrow, and pyarrow >= 15 needs
+# NumPy 2, which conflicts with numpy==1.24.4 above.
+pyarrow==14.0.2
+pylatexenc==2.10
+PyYAML==6.0.2
+scipy==1.10.1
+tabulate==0.9.0
+tqdm==4.67.1

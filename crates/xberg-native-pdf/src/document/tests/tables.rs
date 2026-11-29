@@ -73,6 +73,7 @@ fn test_rowspan_label_promoted_to_top_of_block() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         }
     }
 

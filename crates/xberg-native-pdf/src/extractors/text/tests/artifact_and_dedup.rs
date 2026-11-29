@@ -778,6 +778,7 @@ fn test_deduplicate_overlapping_spans_geometric() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -809,6 +810,7 @@ fn test_deduplicate_overlapping_spans_geometric() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -864,6 +866,7 @@ fn test_deduplicate_spans_keeps_narrow_glyph_doublets() {
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     };
 
     // (glyph, Helvetica per-em advance width) ~keep
@@ -928,6 +931,7 @@ fn test_deduplicate_spans_still_collapses_stroke_fill_narrow_glyphs() {
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     };
 
     // Stroke pass + fill pass at ~2 % of advance apart. ~keep
@@ -980,6 +984,7 @@ fn dedup_span(text: &str, bbox: Rect, rotation_degrees: f32, sequence: usize) ->
         ligature_glyph: false,
         mirrored: false,
         page_rotation_applied: 0,
+        ink_extent: None,
     }
 }
 

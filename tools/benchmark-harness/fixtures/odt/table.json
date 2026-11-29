@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/odt/table.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/odt/table.md",
-		"source": "pandoc"
+		"source": "odfpy"
 	}
 }

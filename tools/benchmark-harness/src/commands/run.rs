@@ -107,6 +107,12 @@ pub(crate) struct RunArgs {
     /// does not require also naming `-pdfium`-suffixed framework names via `--frameworks`.
     #[arg(long, value_delimiter = ',')]
     pub(crate) pdf_backends: Vec<String>,
+
+    /// Also write every extraction's output and a manifest to this directory (absent or empty),
+    /// for evaluators that score outputs themselves, such as OmniDocBench's official evaluator.
+    /// Outputs may derive from reference-only documents: keep the directory outside Git.
+    #[arg(long)]
+    pub(crate) save_extractions: Option<PathBuf>,
 }
 
 pub(crate) fn normalize_run_frameworks(frameworks: &[String], batch_mode: bool) -> Vec<String> {
@@ -804,6 +810,9 @@ fn finalize_run(
 }
 
 pub(crate) async fn execute(args: RunArgs) -> Result<()> {
+    if let Some(dir) = &args.save_extractions {
+        benchmark_harness::extraction_dump::require_absent_or_empty(dir)?;
+    }
     let RunSetup {
         mut runner,
         frameworks,
@@ -834,6 +843,11 @@ pub(crate) async fn execute(args: RunArgs) -> Result<()> {
     println!("\nRunning benchmarks...");
     let results = runner.run(&frameworks).await?;
     print_run_summary(&results);
+    if let Some(dir) = &args.save_extractions {
+        let output_format = OutputFormat::from_str(&args.output_format).map_err(benchmark_harness::Error::Config)?;
+        benchmark_harness::extraction_dump::write_extractions(&results, dir, output_format)?;
+        println!("Extractions written to: {}", dir.display());
+    }
 
     finalize_run(&results, provenance, &failed_frameworks, &args)
 }

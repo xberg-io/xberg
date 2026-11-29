@@ -635,19 +635,7 @@ impl PdfDocument {
             cached
         } else {
             match self.decode_stream_with_encryption(xobject, xobject_ref) {
-                Ok(data) => {
-                    const MAX_STREAM_CACHE_BYTES: usize = 50 * 1024 * 1024;
-                    let current_bytes = self.xobject_stream_cache_bytes.load(Ordering::Relaxed);
-                    let shared = std::sync::Arc::new(data);
-                    if current_bytes + shared.len() <= MAX_STREAM_CACHE_BYTES {
-                        self.xobject_stream_cache_bytes
-                            .store(current_bytes + shared.len(), Ordering::Relaxed);
-                        self.xobject_stream_cache
-                            .lock_or_recover()
-                            .insert(xobject_ref, std::sync::Arc::clone(&shared));
-                    }
-                    shared
-                }
+                Ok(data) => self.share_decoded_form_stream(xobject_ref, data),
                 Err(error) => {
                     tracing::warn!(target: LOG_TARGET,
                         error_code = error.telemetry_code(),
@@ -736,6 +724,35 @@ impl PdfDocument {
 
         xobject_stack.pop();
         Ok(handles)
+    }
+
+    /// Share a freshly decoded Form XObject stream through `xobject_stream_cache`.
+    ///
+    /// The lookup, the budget check, the insert and the byte charge happen under the cache lock,
+    /// so two threads that decode the same Form cannot both charge it, and concurrent inserts
+    /// cannot overshoot the budget through a stale counter read. When another thread cached the
+    /// Form first, its copy is returned and `data` is dropped. An admitted stream is shrunk to its
+    /// length first, so the charge is the memory the cache holds.
+    pub(crate) fn share_decoded_form_stream(
+        &self,
+        xobject_ref: ObjectRef,
+        mut data: Vec<u8>,
+    ) -> std::sync::Arc<Vec<u8>> {
+        const MAX_STREAM_CACHE_BYTES: usize = 50 * 1024 * 1024;
+        let mut streams = self.xobject_stream_cache.lock_or_recover();
+        if let Some(cached) = streams.get(&xobject_ref) {
+            return std::sync::Arc::clone(cached);
+        }
+        let used = self.xobject_stream_cache_bytes.load(Ordering::Relaxed);
+        if used + data.len() > MAX_STREAM_CACHE_BYTES {
+            return std::sync::Arc::new(data);
+        }
+        data.shrink_to_fit();
+        let shared = std::sync::Arc::new(data);
+        self.xobject_stream_cache_bytes
+            .store(used + shared.len(), Ordering::Relaxed);
+        streams.insert(xobject_ref, std::sync::Arc::clone(&shared));
+        shared
     }
 
     /// Extract images with pre-decompression filtering.
@@ -1085,19 +1102,7 @@ impl PdfDocument {
             cached
         } else {
             match self.decode_stream_with_encryption(xobject, xobject_ref) {
-                Ok(data) => {
-                    const MAX_STREAM_CACHE_BYTES: usize = 50 * 1024 * 1024;
-                    let current_bytes = self.xobject_stream_cache_bytes.load(Ordering::Relaxed);
-                    let shared = std::sync::Arc::new(data);
-                    if current_bytes + shared.len() <= MAX_STREAM_CACHE_BYTES {
-                        self.xobject_stream_cache_bytes
-                            .store(current_bytes + shared.len(), Ordering::Relaxed);
-                        self.xobject_stream_cache
-                            .lock_or_recover()
-                            .insert(xobject_ref, std::sync::Arc::clone(&shared));
-                    }
-                    shared
-                }
+                Ok(data) => self.share_decoded_form_stream(xobject_ref, data),
                 Err(error) => {
                     tracing::warn!(target: LOG_TARGET,
                         error_code = error.telemetry_code(),
@@ -1421,6 +1426,31 @@ mod tests {
             std::sync::Arc::ptr_eq(&handles[0].color_space_resources, &handles[1].color_space_resources),
             "each handle must share the page's color-space map instead of cloning it"
         );
+    }
+
+    /// Threads that decode the same Form at once share one cached copy and charge it once, and a
+    /// stream past the budget is returned uncached without a charge.
+    #[test]
+    fn decoded_form_streams_are_charged_once_and_within_the_budget() {
+        let document = PdfDocument::from_bytes(pdf_with_two_inline_images()).expect("open");
+        let form = ObjectRef::new(90, 0);
+        let shared: Vec<_> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| document.share_decoded_form_stream(form, b"q Q".to_vec())))
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("worker"))
+                .collect()
+        });
+        assert!(shared.iter().all(|stream| std::sync::Arc::ptr_eq(stream, &shared[0])));
+        assert_eq!(document.xobject_stream_cache_bytes.load(Ordering::Relaxed), 3);
+
+        let oversized = ObjectRef::new(91, 0);
+        let stream = document.share_decoded_form_stream(oversized, vec![0; 50 * 1024 * 1024]);
+        assert_eq!(stream.len(), 50 * 1024 * 1024);
+        assert!(!document.xobject_stream_cache.lock_or_recover().contains_key(&oversized));
+        assert_eq!(document.xobject_stream_cache_bytes.load(Ordering::Relaxed), 3);
     }
 
     /// One-page PDF painting a `width` x `height` DCT image XObject (object 5) over its whole

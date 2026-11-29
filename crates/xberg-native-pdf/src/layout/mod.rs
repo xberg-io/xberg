@@ -24,7 +24,7 @@ pub use font_name::FontName;
 pub use font_stats::PageFontStats;
 pub use reading_order::graph_based_reading_order;
 pub use region_classifier::{RegionClass, classify_region};
-pub use text_block::{Color, FontWeight, PageText, TextBlock, TextChar, TextLine, TextSpan, Word};
+pub use text_block::{Color, FontWeight, InkExtent, PageText, TextBlock, TextChar, TextLine, TextSpan, Word};
 
 pub use bold_validation::{BoldGroup, BoldMarkerDecision, BoldMarkerValidator};
 pub use font_normalization::{FontWeightNormalizer, NormalizedSpan, SpanType};

@@ -62,6 +62,7 @@ fn test_extract_gaps() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -93,6 +94,7 @@ fn test_extract_gaps() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 
@@ -209,6 +211,7 @@ fn test_analyze_document_gaps_insufficient_samples() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
         TextSpan {
             provenance: None,
@@ -240,6 +243,7 @@ fn test_analyze_document_gaps_insufficient_samples() {
             ligature_glyph: false,
             mirrored: false,
             page_rotation_applied: 0,
+            ink_extent: None,
         },
     ];
 

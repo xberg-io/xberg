@@ -27,6 +27,7 @@ use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
 use crate::text::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector};
+use ahash::{AHashMap, AHashSet};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1872,6 +1873,19 @@ struct TjBuffer {
     /// Set by a `Tm` that continues the run past its last glyph: the length of `unicode` and the width
     /// the run had before it. Read by `ends_at_continuing_tm`; `add_width` ends it.
     tm_extension: Option<TmExtension>,
+    /// Where the run's visible glyphs lie along its pen, in the text-space units of
+    /// `accumulated_width`. Read by `user_ink_range`.
+    ink: PenInk,
+}
+
+/// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
+/// the end of the last one's own width, or not known because a glyph was shown on a path that does
+/// not measure it. ~keep
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PenInk {
+    Blank,
+    Spans(f32, f32),
+    Unknown,
 }
 
 /// The pen move of a `Tm` that continues a run, kept until the next show that moves the pen. A show
@@ -2076,6 +2090,35 @@ impl TjBuffer {
             pen_continuation: false,
             ligature_len: 0,
             tm_extension: None,
+            ink: PenInk::Blank,
+        }
+    }
+
+    /// Notes a visible glyph drawn at pen `pen` with its own width `glyph_width`, both in text space.
+    fn note_ink(&mut self, pen: f32, glyph_width: f32) {
+        let end = pen + glyph_width.max(0.0);
+        self.ink = match self.ink {
+            PenInk::Blank => PenInk::Spans(pen, end),
+            PenInk::Spans(start, last) => PenInk::Spans(start.min(pen), last.max(end)),
+            PenInk::Unknown => PenInk::Unknown,
+        };
+    }
+
+    /// Notes a glyph shown on a path that does not measure its ink.
+    fn ink_unknown(&mut self) {
+        self.ink = PenInk::Unknown;
+    }
+
+    /// The user-space x range of the run's visible glyphs, in the frame of the flushed span's bbox
+    /// (`user_pos_x` plus the pen scaled by `user_h_scale`). `None` when the run drew none or a
+    /// glyph's ink was not measured.
+    fn user_ink_range(&self) -> Option<(f32, f32)> {
+        match self.ink {
+            PenInk::Spans(start, end) => Some((
+                self.user_pos_x + start * self.user_h_scale,
+                self.user_pos_x + end * self.user_h_scale,
+            )),
+            PenInk::Blank | PenInk::Unknown => None,
         }
     }
 
@@ -2182,10 +2225,14 @@ impl TjBuffer {
     }
 
     /// Restates the run under a stretched `Tm` (GH#2664): the run's width becomes `pen`, the pen read
-    /// under the new matrix, and the record a continuing `Tm` left scales by `ratio`, the same ratio as
-    /// the glyph widths, so the run still ends at its last glyph in the new unit.
+    /// under the new matrix, and the record a continuing `Tm` left and the ink range scale by `ratio`, the
+    /// same ratio as the glyph widths, so the run still ends at its last glyph in the new unit.
     fn restate_width_under_stretched_tm(&mut self, ratio: f32, pen: f32) {
         self.accumulated_width = pen;
+        if let PenInk::Spans(start, end) = &mut self.ink {
+            *start *= ratio;
+            *end *= ratio;
+        }
         if let Some(mark) = &mut self.tm_extension {
             mark.width_before *= ratio;
         }
@@ -2561,12 +2608,12 @@ pub struct TextExtractor<'doc> {
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
-    pen_continuations: HashSet<SpanKey>,
+    pen_continuations: AHashSet<SpanKey>,
     /// The page-level spans drawn in render mode 3, the invisible text an OCR layer is drawn in. The
     /// merge breaks words between such spans (see `merge_adjacent_spans`). Form XObject text is not
     /// noted, so a cached form replays the same merge as its first walk. Reset with
     /// `span_sequence_counter`. ~keep
-    ocr_layer_spans: HashSet<SpanKey>,
+    ocr_layer_spans: AHashSet<SpanKey>,
     /// History of TJ array offsets for statistical analysis
     ///
     /// Tracks TJ offset values to detect justified vs. normal text through
@@ -2613,10 +2660,10 @@ pub struct TextExtractor<'doc> {
     /// `/BaseFont` of `cached_current_font`, shared by every glyph drawn in it. ~keep
     glyph_font_name: FontName,
     /// Font names this extractor handed out, so glyphs and spans of one font share an allocation. ~keep
-    font_names: HashSet<FontName>,
+    font_names: AHashSet<FontName>,
     /// Extraction-only simple-font width tables, keyed by stable `Arc` identity.
     /// Each embedded font is parsed at most once per extractor. ~keep
-    extraction_width_tables: HashMap<usize, (Arc<FontInfo>, Arc<[f32; 256]>)>,
+    extraction_width_tables: AHashMap<usize, (Arc<FontInfo>, Arc<[f32; 256]>)>,
     /// Width table paired with `cached_current_font` for the text hot path. ~keep
     cached_extraction_widths: Option<Arc<[f32; 256]>>,
     /// Stack of MCID content-stream scopes (ISO 32000-1:2008 §14.7.4.3).

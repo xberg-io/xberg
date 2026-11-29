@@ -2,7 +2,7 @@
   "document": "../../../test_documents/images/financial_table_1.png",
   "file_type": "png",
   "file_size": 212317,
-  "expected_frameworks": ["xberg"],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
     "description": "Income statement image: multi-column financial table with headings",
     "category": "image-ocr-structured",

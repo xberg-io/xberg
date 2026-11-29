@@ -541,6 +541,7 @@ impl PdfDocument {
                 ligature_glyph: false,
                 mirrored: false,
                 page_rotation_applied: 0,
+                ink_extent: None,
             })
             .collect();
         self.stamp_table_decimal_glyph_positions(page_index, &mut spans);
