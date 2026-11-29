@@ -176,7 +176,8 @@ fn run_juxtaposes_relations(run: &[Token]) -> bool {
 ///
 /// A bracketed group is one operand (`α = ( 1 ) β = ( 2 )`, `a = ( 2 x ) = b`), and none
 /// when it follows an operand it applies to (`y = f ( x ) = g ( x )`). A spaced operand right
-/// after a group that holds more than a number multiplies it (`a = ( b ) c = d`). The left
+/// after a group that holds more than numbers and arithmetic multiplies it (`a = ( b ) c = d`,
+/// while `x = ( 1 + 2 ) y = 3` stays side by side). The left
 /// side of a compact relation is the operand before it (`x = 1 y=2`), unless it follows a
 /// membership relation and is more than a plain or indexed identifier or number. A big
 /// operator's summand after its membership range is not a second operand (`∑ x∈ S x_1≤∞`,
@@ -230,10 +231,12 @@ struct SideBySideTerms {
     /// operand before it.
     group_counted: bool,
     previous_operand: bool,
-    /// Whether the open or last bracketed group holds only a number, as an equation label does.
+    /// Whether the open or last bracketed group holds only numbers and arithmetic, as an equation
+    /// label or a numeric value does.
     group_numeric: bool,
-    /// Whether the last term closed a group that holds more than a number, so a spaced operand
-    /// right after it is a factor of the group (`a = ( b ) c = d`), not an operand of its own.
+    /// Whether the last term closed a group that holds more than numbers and arithmetic, so a
+    /// spaced operand right after it is a factor of the group (`a = ( b ) c = d`), not an
+    /// operand of its own.
     factor_group: bool,
     /// The depth of the last big operator (`∑`) since the relation, until a group around it closes.
     big_operator: Option<usize>,
@@ -294,8 +297,8 @@ impl SideBySideTerms {
         self.close_group();
     }
 
-    /// Tracks the brackets of `text`, whether its group holds only a number and the big operators
-    /// a group still holds open. Returns whether `text` holds a joining character (an operator or
+    /// Tracks the brackets of `text`, whether its group holds only numbers and arithmetic and the
+    /// big operators a group still holds open. Returns whether `text` holds a joining character (an operator or
     /// punctuation) outside every group, each character judged at its own depth (`+(`, `)+`), and
     /// whether a binary operator there is written against a group (`)+c`, `c+(`).
     fn track_brackets(&mut self, text: &str) -> (bool, bool) {
@@ -333,7 +336,7 @@ impl SideBySideTerms {
                         joins = true;
                     }
                 }
-                _ if self.depth > 0 => self.group_numeric &= ch.is_ascii_digit() || ch == '.',
+                _ if self.depth > 0 => self.group_numeric &= ch.is_ascii_digit() || ch == '.' || is_binary_operator(ch),
                 _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
@@ -712,6 +715,7 @@ mod tests {
             "L = 4 L = 200",
             "x \u{2208} S y_1=2",
             "x = ( 1 + 2 ) y=3",
+            "x = ( 1 + 2 ) y = 3",
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
             "a = ( \u{2211} x\u{2208} S x ) y=2",
