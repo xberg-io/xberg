@@ -1,5 +1,5 @@
 $$
-2\pi nb_{.}
+2\pi nb.
 $$
 
 a Then

@@ -46,7 +46,7 @@ $$
 
 **V**
 
-$$-\mathrm{diag}(\omega_{c}){}^{.}$$
+$$-\mathrm{diag}(\omega_{c}).$$
 
 **where** $\lambda_{a}\geq0,\lambda_{\omega_{c}}\geq0$**, and** $\lambda_{x_{F}}\geq0$ are user-defined weights, and $W_{d}$ is a given scaling matrix for d(t). The controller gain can be recovered as $K:=\mathrm{diag}(\omega_{c})^{-1}V.$ Proof.
 
@@ -250,7 +250,7 @@ $$
 
 **V**
 
-$$-\mathrm{diag}(\omega_{c}){}^{,}$$
+$$-\mathrm{diag}(\omega_{c}),$$
 
 **performance in terms of the closed-loop systems** $\mathcal{H}&#95;{2}$ **or** $\mathcal{H}&#95;{\infty}$
 

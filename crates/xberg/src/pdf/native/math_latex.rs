@@ -14,6 +14,8 @@
 mod evidence;
 mod glyphs;
 mod layout;
+#[cfg(test)]
+mod refusal_tests;
 mod reliability;
 pub(crate) mod sentinels;
 #[cfg(test)]
@@ -28,7 +30,7 @@ use glyphs::{
     math_font,
 };
 use layout::group_tex;
-use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, tex_is_reliable};
+use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
@@ -710,12 +712,30 @@ impl Formula<'_> {
     }
 }
 
+/// The page's body size: its most common text-font size, against which a run of table-cell
+/// fragments set at script size is smaller than any formula of the page. The largest prose size
+/// is a title's, too large for the comparison. Equal frequencies resolve to the larger size: a
+/// `HashMap`'s iteration order is arbitrary, and a page that sets two sizes equally often must
+/// still pick one `page_size` on every run.
+fn body_size(pieces: &[Piece<'_>]) -> f32 {
+    let mut counts: std::collections::HashMap<u32, (usize, f32)> = std::collections::HashMap::new();
+    for piece in pieces.iter().filter(|piece| piece.class == Class::Prose) {
+        let entry = counts.entry(piece.size.to_bits()).or_insert((0, piece.size));
+        entry.0 += 1;
+    }
+    counts
+        .values()
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(0.0, |(_, size)| *size)
+}
+
 /// The formulas rebuilt from `pieces`, and the spans of the math glyphs of each group whose
 /// rebuild was refused: they stay as the source's plain reading, set apart from the prose
 /// around them.
 fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut prose: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class == Class::Prose).collect();
     prose.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let page_size = body_size(pieces);
     let candidates: Vec<&Piece<'a>> = pieces.iter().filter(|piece| piece.class != Class::Prose).collect();
     let mut formulas = Vec::new();
     let mut refused = Vec::new();
@@ -726,7 +746,7 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
                 .filter(|piece| piece.is_math())
                 .map(|piece| piece.span)
                 .collect();
-            match build_formula(unit, &prose) {
+            match build_formula(unit, &prose, page_size) {
                 Built::Formula(formula)
                     if holds_every_glyph_inside(&formula, pieces) && !juxtaposes_apart_glyphs(&formula) =>
                 {
@@ -1102,13 +1122,13 @@ fn rows<'p, 'a>(pieces: &[&'p Piece<'a>], size: f32) -> Vec<Vec<&'p Piece<'a>>> 
     rows
 }
 
-fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a> {
+fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>], page_size: f32) -> Built<'a> {
     let built = |result: Result<Option<Formula<'a>>, ()>| match result {
         Ok(formula) => Some(formula.map_or(Built::NotMath, |formula| Built::Formula(Box::new(formula)))),
         Err(()) => None,
     };
     let radicals = members.iter().any(|piece| piece.radical);
-    if let Some(result) = built(build_formula_inner(&mut members.clone(), prose)) {
+    if let Some(result) = built(build_formula_inner(&mut members.clone(), prose, page_size)) {
         return result;
     }
     if !radicals {
@@ -1117,7 +1137,7 @@ fn build_formula<'a>(members: Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Built<'a
     // The radical could not be read (its radicand is not drawn): read the group as main did,
     // with the sign as the letter of its slot, rather than lose a formula main published.
     let plain: Vec<Piece<'a>> = members.iter().map(|piece| (**piece).without_radical()).collect();
-    built(build_formula_inner(&mut plain.iter().collect(), prose)).unwrap_or(Built::Refused)
+    built(build_formula_inner(&mut plain.iter().collect(), prose, page_size)).unwrap_or(Built::Refused)
 }
 
 /// Whether the TeX of a formula with a radical sign can be trusted: no script without a base,
@@ -1150,7 +1170,89 @@ fn radical_tex_is_sound(tex: &str, members: &[&Piece<'_>]) -> bool {
     tex.matches("\\sqrt[").count() >= signs_with_degree
 }
 
-fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) -> Result<Option<Formula<'a>>, ()> {
+/// Whether `members` hang a problem number on the axis as a script: a full-size label line
+/// (`(18)`, `9.`) set above or below an expression rather than beside it. No script is as
+/// large as its base, so the group is not one formula. Only a line that reads as a label is
+/// refused: a line of operator signs is a big operator's limit or bracket piece, and another
+/// line of the page (`− 3` of an exercise above) is text the row split left in this unit.
+fn hangs_a_label_line(members: &[&Piece<'_>], axis: &[&Piece<'_>], size: f32) -> bool {
+    let axis_base = axis.first().map_or(0.0, |piece| piece.base);
+    let mut lines: Vec<Vec<&Piece<'_>>> = Vec::new();
+    let mut full: Vec<&Piece<'_>> = members
+        .iter()
+        .copied()
+        .filter(|piece| {
+            !piece.is_blank()
+                && piece.accent().is_none()
+                && !piece.radical
+                && piece.size > size * SCRIPT_SIZE_RATIO
+                && (piece.base - axis_base).abs() > size * OFF_AXIS_EM
+        })
+        .collect();
+    full.sort_by(|a, b| a.base.total_cmp(&b.base).then(a.x0.total_cmp(&b.x0)));
+    for piece in full {
+        match lines.last_mut() {
+            Some(line)
+                if (piece.base - line[0].base).abs() <= size * ROW_TOLERANCE_EM
+                    && piece.gap(line[line.len() - 1]) <= size * CLUSTER_GAP_EM =>
+            {
+                line.push(piece);
+            }
+            _ => lines.push(vec![piece]),
+        }
+    }
+    lines.iter().any(|line| {
+        line.iter()
+            .map(|piece| piece.text.trim().chars().filter(|c| !is_unmapped(*c)).count())
+            .sum::<usize>()
+            >= 2
+            && is_label_line(line)
+    })
+}
+
+/// Whether the group cannot be one formula: it hangs a problem number on its axis as a script
+/// ([`hangs_a_label_line`]), or it is a run of table-cell fragments set at script size around a
+/// lone sign (`{}_{1}-` of a `1/2` cell) that carries no operand of its own, so its TeX would
+/// invent a formula from scraps. A script-size group whose axis holds only signs and punctuation
+/// is still a formula when its fraction parts carry an operand
+/// (`-\frac{2}{4}=-\frac{13}{26}.`): `tex` is the group's rebuilt TeX, which names those parts.
+fn is_unspellable(members: &[&Piece<'_>], axis: &[&Piece<'_>], size: f32, page_size: f32, tex: &str) -> bool {
+    let unspelled_by_the_axis = size <= page_size * SCRIPT_SIZE_RATIO
+        && !axis.iter().any(|piece| spells_an_operand(piece))
+        && !(tex.contains("\\frac") && members.iter().any(|piece| spells_an_operand(piece)));
+    hangs_a_label_line(members, axis, size) || unspelled_by_the_axis
+}
+
+/// The group's rebuilt `tex`, or `Err(())` when a refusal rule rejects it: a label line hung on
+/// the axis or a script-size group with no operand ([`is_unspellable`]), then TeX that
+/// [`publishable_tex`] will not publish.
+fn vetted_tex(
+    members: &[&Piece<'_>],
+    axis: &[&Piece<'_>],
+    size: f32,
+    page_size: f32,
+    tex: String,
+) -> Result<String, ()> {
+    if is_unspellable(members, axis, size, page_size, &tex) {
+        return Err(());
+    }
+    publishable_tex(&tex).ok_or(())
+}
+
+/// Whether `piece` carries a letter, digit or Greek letter: an operand of the formula rather
+/// than a sign or a delimiter.
+fn spells_an_operand(piece: &Piece<'_>) -> bool {
+    piece
+        .text
+        .chars()
+        .any(|c| !is_unmapped(c) && (c.is_alphanumeric() || glyphs::greek_command(c).is_some()) && !is_mark(c))
+}
+
+fn build_formula_inner<'a>(
+    members: &mut Vec<&Piece<'a>>,
+    prose: &[&Piece<'a>],
+    page_size: f32,
+) -> Result<Option<Formula<'a>>, ()> {
     members.sort_by(|a, b| a.x0.total_cmp(&b.x0));
     while members
         .last()
@@ -1191,10 +1293,8 @@ fn build_formula_inner<'a>(members: &mut Vec<&Piece<'a>>, prose: &[&Piece<'a>]) 
     let Some(tex) = group_tex(members, 0).map(|tex| apart_from_label(tex, members)) else {
         return Err(());
     };
+    let tex = vetted_tex(members, &axis, size, page_size, tex)?;
     if members.iter().any(|piece| piece.radical) && !radical_tex_is_sound(&tex, members) {
-        return Err(());
-    }
-    if !tex_is_reliable(&tex) {
         return Err(());
     }
     let Some(anchor) = axis.iter().min_by(|a, b| a.x0.total_cmp(&b.x0)) else {

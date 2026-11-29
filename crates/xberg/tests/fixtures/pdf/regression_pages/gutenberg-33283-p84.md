@@ -4,7 +4,7 @@
 
 Examples. 7 √ dv
 
-- (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx^{.}$ We have
+- (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx.$ We have
 
 dy 1 dv 14 = √ ; = − ;
 
@@ -16,7 +16,7 @@ dv 2 1 + v dz z<sup>3</sup>
 
 dy 168x<sup>3</sup> 28 = − √ = − √ . dx (2 1 + v)z<sup>3</sup> 3x<sup>5</sup> 9x<sup>8</sup> + 7
 
-1 t 7x<sup>2</sup> $dv_{.}$
+1 t 7x<sup>2</sup> $dv.$
 
 - (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ
 
@@ -40,7 +40,7 @@ dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − √ √ , dθ
 
 30 (x − 1)<sup>4</sup> θ<sup>3</sup> an expression in which x must be replaced by its value, and t by its value in terms of θ. √
 
-√ 3a<sup>2</sup> 1 $d\phi_{.}$
+√ 3a<sup>2</sup> 1 $d\phi.$
 
 - (3) If $\theta=\sqrt{x^{3}x};\omega=\frac{1-\theta^{2}}{1+\theta};$ and ϕ = 3 − √ , find ω 2 dx We get
 
@@ -56,7 +56,7 @@ $$
 \theta=3a^{2}x^{-\frac{1}{2}};\omega=
 $$
 
-and ϕ = 3 −√ ω . $1+\theta^{;}$ 2 dθ
+and ϕ = 3 −√ ω . $1+\theta;$ 2 dθ
 
 $$
 3a^{2}

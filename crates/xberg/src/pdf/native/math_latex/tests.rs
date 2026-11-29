@@ -1,5 +1,6 @@
 use super::glyphs::{MathFont, math_font, spell_glyph};
-use super::{Delimiters, is_equation_number, rewrite_math_spans_with, tex_is_reliable};
+use super::reliability::tex_is_reliable;
+use super::{Delimiters, is_equation_number, rewrite_math_spans_with};
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
@@ -137,6 +138,45 @@ fn should_stack_a_numerator_over_a_denominator() {
     ];
     let rewritten = rewrite_math_spans(&spans).expect("fraction is rewritten");
     assert_eq!(texts(&rewritten), ["$$x=\\frac{1}{2}$$"]);
+}
+
+/// A complete fraction equality set at script size on a page of larger prose: its axis holds
+/// only the signs and the full stop, so the operand that keeps it a formula is in its fraction
+/// parts, not on the axis (#3487).
+#[test]
+fn should_keep_a_fraction_equality_set_at_script_size() {
+    let spans = vec![
+        span("Exercise", "CMR10", 10.0, 100.0, 40.0, 700.0),
+        span("−", "CMSY10", 6.0, 200.0, 4.6, 680.0),
+        span("2", "CMR8", 4.2, 207.5, 2.1, 682.4),
+        span("4", "CMR8", 4.2, 207.5, 2.1, 677.6),
+        span("=", "CMR10", 6.0, 214.0, 4.7, 680.0),
+        span("−", "CMSY10", 6.0, 222.0, 4.6, 680.0),
+        span("13", "CMR8", 4.2, 229.5, 4.2, 682.4),
+        span("26", "CMR8", 4.2, 229.5, 4.2, 677.6),
+        span(".", "CMR10", 6.0, 238.0, 1.6, 680.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equality is rewritten");
+    assert_eq!(texts(&rewritten), ["Exercise", "$$-\\frac{2}{4}=-\\frac{13}{26}.$$"]);
+}
+
+/// Two prose sizes used equally often: the body size is the larger on every run, where
+/// `HashMap` iteration order alone once picked either and changed a script-size group's refusal
+/// with it.
+#[test]
+fn should_pick_one_body_size_when_two_are_equally_frequent() {
+    let spans = [
+        span("one line of body text", "CMR10", 12.0, 100.0, 100.0, 700.0),
+        span("one line of smaller text", "CMR10", 10.0, 100.0, 100.0, 680.0),
+    ];
+    let pieces: Vec<super::Piece<'_>> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| super::Piece::new(index, span, span.bbox.y))
+        .collect();
+    for _ in 0..64 {
+        assert_eq!(super::body_size(&pieces), 12.0);
+    }
 }
 
 #[test]
