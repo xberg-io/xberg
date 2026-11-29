@@ -167,6 +167,23 @@ class EdgeTests(unittest.TestCase):
 
         self.assertEqual(labels, ["1.", "1.", "1.", "2.", "2.", "2.", "1."])
 
+    @unittest.skipUnless(_has("docx"), "python-docx is not installed (uv group bench-gt)")
+    def test_should_keep_a_counter_for_each_numbering_instance(self):
+        import office_gt_docx as docx_mod
+        from docx.oxml.parser import parse_xml
+
+        numbering = parse_xml(
+            f'<w:numbering xmlns:w="{_W_NS}"><w:abstractNum w:abstractNumId="1">'
+            '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1."/></w:lvl>'
+            '</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>'
+            '<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>'
+        )
+        counter = docx_mod._Numbering(numbering, lambda _style: None)
+
+        labels = [counter.next(num_id, 0)[0] for num_id in ("1", "2", "1", "2", "1")]
+
+        self.assertEqual(labels, ["1.", "1.", "2.", "2.", "3."])
+
 
 class HtmlTests(unittest.TestCase):
     def test_should_keep_the_main_region_numbering_nested_blocks_and_math(self):

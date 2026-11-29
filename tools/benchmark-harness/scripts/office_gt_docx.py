@@ -2,9 +2,10 @@
 
 Numbering follows ECMA-376 Part 1, 17.9 (numbering): `w:num` instances over `w:abstractNum`
 definitions, `w:lvl` with `w:start`, `w:numFmt`, `w:lvlText`, `w:lvlRestart`, `w:isLgl`, and
-`w:lvlOverride`/`w:startOverride`. Counters are kept per abstract definition, so every `w:num`
-sharing one continues the same sequence (how Word continues a list across interruptions) and a
-`w:startOverride` restarts it where its `w:num` is first used.
+`w:lvlOverride`/`w:startOverride`. Counters are kept per numbering instance (`w:num`), so every
+`numId` has its own sequence even when several share one abstract definition, a list that reuses a
+`numId` continues across an unnumbered paragraph, and a `w:startOverride` restarts it where its
+`w:num` is first used.
 """
 
 from __future__ import annotations
@@ -150,11 +151,11 @@ class _Numbering:
         found = self._abstract(num_id)
         if found is None:
             return None
-        abstract_id, abstract = found
+        _, abstract = found
         lvl = self._level(num_id, abstract, ilvl)
         if lvl is None:
             return None
-        counters = self.counters.setdefault(abstract_id, [None] * 9)
+        counters = self.counters.setdefault(num_id, [None] * 9)
         override = self._start_override(num_id, ilvl)
         if override is not None and (num_id, ilvl) not in self.overridden:
             self.overridden.add((num_id, ilvl))
