@@ -494,6 +494,7 @@ $$
                             "output_type": "display_data",
                             "data": {"text/html": ["\\[E = mc^2\\]"], "text/plain": ["E = mc^2"]},
                         },
+                        {"output_type": "display_data", "data": {"text/html": ""}},
                         {"output_type": "error", "traceback": ["\x1b[31mValueError\x1b[0m: bad"]},
                     ],
                 },

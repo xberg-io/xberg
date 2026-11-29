@@ -251,7 +251,8 @@ def _rich_output_blocks(data: dict[str, Any]) -> list[Block]:
     if mime == "text/html":
         blocks = html_blocks(value)
         # Jupyter typesets a delimited formula in HTML output with MathJax. ~keep
-        match = _LATEX_DELIMITERS.match(blocks[0][1]) if blocks == [("para", blocks[0][-1])] else None
+        single = blocks[0][-1] if len(blocks) == 1 and blocks[0][0] == "para" else None
+        match = _LATEX_DELIMITERS.match(single) if single is not None else None
         if match is None:
             return blocks
         latex = next(group for group in match.groups() if group is not None).strip()
