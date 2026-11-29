@@ -1,13 +1,14 @@
 use super::*;
 use crate::fonts::MappingProvenance;
+use ahash::AHashMap;
 use std::sync::Mutex;
 
 const MAX_FONT_PROVENANCE_ENTRIES: usize = 128;
 
 #[derive(Debug, Default)]
 pub(super) struct FontProvenanceCache {
-    entries: Mutex<HashMap<usize, (Arc<FontInfo>, MappingProvenance)>>,
-    name_traits: Mutex<HashMap<usize, (Arc<FontInfo>, FontNameTraits)>>,
+    entries: Mutex<AHashMap<usize, (Arc<FontInfo>, MappingProvenance)>>,
+    name_traits: Mutex<AHashMap<usize, (Arc<FontInfo>, FontNameTraits)>>,
     #[cfg(test)]
     computations: std::sync::atomic::AtomicUsize,
 }
