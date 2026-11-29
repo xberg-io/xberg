@@ -188,7 +188,6 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
         let mut terms = SideBySideTerms::default();
         let mut after_relation = false;
         let mut previous_relation = None;
-        let mut bounds_big_operator = false;
         for raw in line.split_whitespace() {
             let body = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
             if let Some(relation) = body.find(is_math_relation) {
@@ -199,13 +198,13 @@ pub(super) fn relations_side_by_side(text: &str) -> bool {
                 }
                 // ~keep After a big operator's range (`∑ x∈ S`) comes its summand, not the
                 // operand of an independent relation.
-                let summand = follows_membership && bounds_big_operator;
+                let summand = follows_membership && terms.bound_big_operator.is_some();
                 if after_relation && !summand && !terms.operator && terms.operands >= 2 {
                     return true;
                 }
                 after_relation = true;
                 previous_relation = body[relation..].chars().next();
-                bounds_big_operator = terms.big_operator.take().is_some();
+                terms.bound_big_operator = terms.big_operator.take();
                 terms.start_relation(&body[relation..]);
             } else {
                 terms.count(body);
@@ -234,6 +233,8 @@ struct SideBySideTerms {
     factor_group: bool,
     /// The depth of the last big operator (`∑`) since the relation, until a group around it closes.
     big_operator: Option<usize>,
+    /// The depth of the big operator the last relation bounds, until a group around it closes.
+    bound_big_operator: Option<usize>,
 }
 
 impl SideBySideTerms {
@@ -242,7 +243,7 @@ impl SideBySideTerms {
     fn count(&mut self, term: &str) {
         let factor = std::mem::take(&mut self.factor_group);
         let before = self.depth;
-        let joins = self.track_brackets(term);
+        let (joins, joins_group) = self.track_brackets(term);
         let closes_group =
             self.depth == 0 && term.ends_with([')', ']', '}']) && (before > 0 || term.contains(['(', '[', '{']));
         self.factor_group = closes_group && !self.group_numeric;
@@ -264,6 +265,7 @@ impl SideBySideTerms {
             if (before == 0 && !factor) || (before > 0 && !self.group_counted) {
                 self.operands += 1;
             }
+            self.operator |= joins_group;
             self.group_counted |= self.depth > 0;
             self.previous_operand = true;
         }
@@ -289,12 +291,20 @@ impl SideBySideTerms {
     }
 
     /// Tracks the brackets of `text`, whether its group holds only a number and the big operators
-    /// a group still holds open; returns whether
-    /// `text` holds a joining character (an operator or punctuation) outside every group, each
-    /// character judged at its own depth (`+(`, `)+`).
-    fn track_brackets(&mut self, text: &str) -> bool {
+    /// a group still holds open. Returns whether `text` holds a joining character (an operator or
+    /// punctuation) outside every group, each character judged at its own depth (`+(`, `)+`), and
+    /// whether a binary operator there is written against a group (`)+c`, `c+(`).
+    fn track_brackets(&mut self, text: &str) -> (bool, bool) {
         let mut joins = false;
+        let mut joins_group = false;
+        let mut previous = None;
         for ch in text.chars() {
+            if self.depth == 0 {
+                joins_group |= (is_binary_operator(ch)
+                    && previous.is_some_and(|before| matches!(before, ')' | ']' | '}')))
+                    || (matches!(ch, '(' | '[' | '{') && previous.is_some_and(is_binary_operator));
+            }
+            previous = Some(ch);
             match ch {
                 '(' | '[' | '{' => {
                     if self.depth == 0 {
@@ -306,6 +316,9 @@ impl SideBySideTerms {
                     self.depth = self.depth.saturating_sub(1);
                     if self.big_operator.is_some_and(|depth| self.depth < depth) {
                         self.big_operator = None;
+                    }
+                    if self.bound_big_operator.is_some_and(|depth| self.depth < depth) {
+                        self.bound_big_operator = None;
                     }
                 }
                 _ if is_big_operator(ch) => {
@@ -320,7 +333,7 @@ impl SideBySideTerms {
                 _ => joins |= !ch.is_alphanumeric() && !is_operand_symbol(ch),
             }
         }
-        joins
+        (joins, joins_group)
     }
 
     fn close_group(&mut self) {
@@ -697,6 +710,7 @@ mod tests {
             "x = ( 1 + 2 ) y=3",
             "x \u{2208} S y_1 = 2",
             "( \u{2211} z ) \u{2208} S y_1=2",
+            "a = ( \u{2211} x\u{2208} S x ) y=2",
         ]
         .into_iter()
         .filter(|text| !relations_side_by_side(text))
@@ -727,6 +741,7 @@ mod tests {
             "\u{2211} x\u{2208} S x_1 \u{2264} \u{221E}",
             "a = (b) c = d",
             "a = ( b +c) d = e",
+            "a = ( b )+c d = e",
         ]
         .into_iter()
         .filter(|text| relations_side_by_side(text))
