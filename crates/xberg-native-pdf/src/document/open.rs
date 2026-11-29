@@ -14,6 +14,14 @@ use super::*;
 /// one a reader looks back to; each entry holds every glyph of a page. ~keep
 pub(crate) const PAGE_CHARS_CACHE_ENTRIES: usize = 2;
 
+/// Pages of decoded content streams kept by `page_content_cache`.
+const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
+
+/// Bytes of decoded content streams kept by `page_content_cache`. Vector-heavy
+/// pages decode to tens of megabytes each, so 64 of them alone could hold
+/// gigabytes; a page that misses decodes again to the same bytes. ~keep
+pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
     ///
@@ -335,7 +343,10 @@ impl PdfDocument {
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
-            page_content_cache: Mutex::new(extract_api::PageContentCache::new(64)),
+            page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(
+                PAGE_CONTENT_CACHE_ENTRIES,
+                PAGE_CONTENT_CACHE_MAX_BYTES,
+            )),
             page_spans_cache: Mutex::new(BoundedEntryCache::new(8)),
             raw_page_spans_cache: Mutex::new(None),
             paired_geometry_pages: AtomicUsize::new(0),
