@@ -36,7 +36,7 @@ impl PageRenderer {
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
             let snapshots =
                 self.xobject_paint_snapshots(pixmap, &gs_clone, doc, group_boundary, image_mask, spot_image)?;
-            let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
+            let own_colour = !is_form && !image_mask && !spot_image && self.own_colour_mirrored(&gs_clone);
             // §8.9.5 + §8.9.6.2 + §11.7.3: the Image / ImageMask paint alone gives the spot mirror a
             // geometry-true coverage and an own-colour image its colour for the sidecar. Forms run
             // their own per-paint mirrors (round 3's P0 fix). ~keep
@@ -48,6 +48,7 @@ impl PageRenderer {
                 .as_ref()
                 .filter(|_| coverage_wanted)
                 .map(Self::extract_alpha_as_coverage);
+            let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
             let image_geometry = (self.knockout_shape.is_some() && !is_form)
                 .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, resources, doc, clip, true))
                 .flatten();
@@ -77,7 +78,7 @@ impl PageRenderer {
                 },
             )?;
             if let Some(paint) = image_paint.filter(|_| own_colour) {
-                self.mirror_own_colour_paint_into_sidecar(&paint, &gs_clone, doc);
+                self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), &gs_clone, doc);
             }
         }
         Ok(())
@@ -147,7 +148,7 @@ impl PageRenderer {
             cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
             overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true),
             spot: self.spot_paint_snapshot(pixmap, gs_clone, true),
-            smask: None,
+            smask: self.paint_mask_snapshots(pixmap, gs_clone)?,
         };
         // The current colour through the pipeline, as an image-mask XObject paints it. ~keep
         let spliced = self.pipeline_resolve_paint_gs(doc, gs_clone, PipelinePaintKind::ImageMask);
@@ -208,7 +209,9 @@ impl PageRenderer {
             // into the sidecar instead (#3530). ~keep
             let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
             let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
-            let own_colour = self.cmyk_sidecar.is_some() && !self.shading_paints_spot_colours(name, resources, doc);
+            let own_colour =
+                self.own_colour_mirrored(&gs_clone) && !self.shading_paints_spot_colours(name, resources, doc);
+            let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
             // §8.7.4 + §11.7.3: rasterise the shading
             // geometry (intersected with the active clip)
             // so the spot mirror sees the geometry-true
@@ -242,10 +245,21 @@ impl PageRenderer {
                 },
             )?;
             if let Some(paint) = shading_paint.filter(|_| own_colour) {
-                self.mirror_own_colour_paint_into_sidecar(&paint, &gs_clone, doc);
+                self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), &gs_clone, doc);
             }
         }
         Ok(())
+    }
+
+    /// Whether an image or shading in a process colour space writes its own colour into the
+    /// sidecar: only with a sidecar, and not under a soft mask, which the scratch paint lacks. ~keep
+    fn own_colour_mirrored(&self, gs: &GraphicsState) -> bool {
+        self.cmyk_sidecar.is_some() && gs.smask.is_none()
+    }
+
+    /// The canvas alpha before an own-colour paint, for a blend mode other than Normal. ~keep
+    fn own_colour_backdrop_alpha(&self, pixmap: &Pixmap, gs: &GraphicsState, own_colour: bool) -> Option<Vec<u8>> {
+        (own_colour && gs.blend_mode != "Normal").then(|| Self::extract_alpha_as_coverage(pixmap))
     }
 
     fn xobject_paint_snapshots(

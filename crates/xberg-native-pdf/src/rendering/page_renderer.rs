@@ -5327,11 +5327,14 @@ impl PageRenderer {
     /// the paint alone on a transparent scratch pixmap ([`Self::rasterise_image_xobject_paint`]),
     /// so the source colour is the paint's own, not the composite over a backdrop the plates may
     /// not hold (a spot ink's simulation). Its RGB maps to process values as RGB paints do, and
-    /// composes with the plates at its coverage times the fill alpha (§11.3.3). Only for paints in
-    /// a process colour space: a spot one keeps the process plates.
+    /// composes with the plates at its coverage times the fill alpha in the paint's blend mode
+    /// (§11.3.3), against `backdrop_alpha`, the canvas alpha before the paint, which a blend mode
+    /// other than Normal needs. Only for paints in a process colour space without a soft mask: a
+    /// spot paint keeps the process plates, and so does a masked one, whose mask the scratch lacks.
     pub(super) fn mirror_own_colour_paint_into_sidecar(
         &mut self,
         paint: &Pixmap,
+        backdrop_alpha: Option<&[u8]>,
         gs: &GraphicsState,
         doc: &PdfDocument,
     ) {
@@ -5343,7 +5346,7 @@ impl PageRenderer {
         let opacity = gs.fill_alpha.clamp(0.0, 1.0);
         let mut converted: HashMap<[u8; 3], [f32; 4]> = HashMap::new();
         let painted = paint.data().as_chunks::<4>().0.iter();
-        for (source, pixel) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0) {
+        for (index, (source, pixel)) in painted.zip(sidecar.cmyk_mut().as_chunks_mut::<4>().0).enumerate() {
             if source[3] == 0 {
                 continue;
             }
@@ -5367,6 +5370,15 @@ impl PageRenderer {
                     }
                     process
                 }
+            };
+            let process = match backdrop_alpha {
+                Some(alpha) => group_compositing::process_blend(
+                    &gs.blend_mode,
+                    pixel,
+                    f32::from(alpha.get(index).copied().unwrap_or(255)) / 255.0,
+                    process,
+                ),
+                None => process,
             };
             let effective = coverage * opacity;
             for (ink, source) in pixel.iter_mut().zip(process) {

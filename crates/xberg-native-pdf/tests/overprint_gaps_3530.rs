@@ -18,7 +18,8 @@ const BLACK: &str = "[/Separation /Black /DeviceCMYK \
 /// `/Im1` is a 2x2 opaque red DeviceRGB image, `/Im2` an 8x8 stencil mask that paints every
 /// sample, `/Im3` a 1x1 white DeviceRGB image, `/Sh1` a flat red DeviceRGB axial shading and `/ShP`
 /// a shading pattern of it. `/ShSpot` is a SpotRed shading through a stitching function. `/TileP`
-/// is an uncoloured tiling pattern whose cell fills its whole box.
+/// is an uncoloured tiling pattern whose cell fills its whole box. `/Masked` is a soft mask that
+/// hides everything painted under it.
 fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let resources = format!(
         "/ColorSpace << /CsSpot {SPOT_RED} /CsK {BLACK} \
@@ -32,7 +33,8 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
         /Pattern << /TileP 8 0 R /ShP << /PatternType 2 /Shading 10 0 R >> >> \
         /ExtGState << /OP1 << /Type /ExtGState /OP true /op true /OPM 1 >> \
             /OPh << /Type /ExtGState /OP true /op true /OPM 1 /ca 0.5 >> \
-            /Half << /Type /ExtGState /ca 0.5 >> >> \
+            /Half << /Type /ExtGState /ca 0.5 >> /Mul << /Type /ExtGState /BM /Multiply >> \
+            /Masked << /Type /ExtGState /SMask << /S /Luminosity /G 12 0 R >> >> >> \
         /XObject << /Im1 6 0 R /Im2 7 0 R /Im3 11 0 R >> \
         /Shading << /Sh1 10 0 R /ShSpot << /ShadingType 2 /ColorSpace /CsSpot /Coords [0 0 100 0] /Extend [true true] \
             /Function << /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1] \
@@ -46,7 +48,7 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
     let cell = "0 0 10 10 re f";
     let catalog = if output_intent {
         "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 12 0 R >>] >>"
+         /OutputCondition (Constant) /DestOutputProfile 13 0 R >>] >>"
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
@@ -89,6 +91,9 @@ fn page(content: &str, output_intent: bool) -> Vec<u8> {
             .to_vec(),
         b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
           /Filter /ASCIIHexDecode /Length 7 >>\nstream\nFFFFFF>\nendstream"
+            .to_vec(),
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >> \
+          /Resources << >> /Length 18 >>\nstream\n0 g 0 0 100 100 re f\nendstream"
             .to_vec(),
     ];
     if output_intent {
@@ -421,4 +426,29 @@ fn a_translucent_white_image_over_a_spot_fill_writes_no_process_ink() {
         CMYK,
     );
     assert_eq!(plates, [0, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_masked_out_image_leaves_the_process_plates_to_the_backdrop() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Masked gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_white_image_under_multiply_leaves_the_process_plates_to_the_backdrop() {
+    let plates = centre_plates(
+        "1 0 0 0 k 0 0 100 100 re f /Mul gs q 100 0 0 100 0 0 cm /Im3 Do Q",
+        CMYK,
+    );
+    assert_eq!(plates, [255, 0, 0, 0], "C, M, Y, K plates");
+}
+
+#[test]
+fn a_masked_out_inline_stencil_mask_paints_nothing() {
+    let mask = "1 0 0 rg q 100 0 0 100 0 0 cm BI /IM true /W 8 /H 8 /BPC 1 /F /AHx ID 0000000000000000> EI Q";
+    assert_eq!(count_pixels(mask, red), 100 * 100, "the control mask must paint");
+    assert_eq!(count_pixels(&format!("/Masked gs {mask}"), red), 0);
 }
