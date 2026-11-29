@@ -2469,6 +2469,52 @@ mod tests {
     }
 
     #[test]
+    fn should_redact_table_cells_holding_character_references_gh3541() {
+        let mut doc = table_doc(
+            vec![vec!["Smith &amp; Sons".into(), "a?x=1&amp;y=2&nbsp;&#39;&copy;".into()]],
+            Some(vec!["Q &amp; A".into()]),
+        );
+
+        redact_person(&mut doc).expect("a cell with character references must redact");
+
+        assert_eq!(
+            doc.tables[0].cells[0],
+            ["Smith &amp; Sons", "a?x=1&amp;y=2&nbsp;&#39;&copy;"]
+        );
+        assert_eq!(doc.tables[0].columns.as_deref(), Some(&["Q &amp; A".to_string()][..]));
+    }
+
+    #[test]
+    fn should_redact_a_table_term_hidden_by_a_character_reference_gh3541() {
+        let mut doc = table_doc(vec![vec!["Zar&#110;ak Quorlim".into()]], None);
+
+        redact_person(&mut doc).expect("redaction must succeed");
+
+        assert_eq!(doc.tables[0].cells[0], ["[REDACTED]"]);
+        assert!(
+            !doc.tables[0].markdown.contains("Quorlim"),
+            "{}",
+            doc.tables[0].markdown
+        );
+    }
+
+    #[test]
+    fn should_redact_a_table_holding_an_empty_footnote_definition_cell_gh3541() {
+        let cells = ["[^1]:", "a[^1]\n\n[^1]:"];
+        for cell in cells {
+            assert!(
+                crate::rendering::VisibleMarkdown::parse(cell, &SecurityLimits::default()).is_some(),
+                "{cell:?}"
+            );
+        }
+        let mut doc = table_doc(vec![cells.iter().map(|cell| cell.to_string()).collect()], None);
+
+        redact_person(&mut doc).expect("an empty footnote definition cell must redact");
+
+        assert_eq!(doc.tables[0].cells[0], cells);
+    }
+
+    #[test]
     fn should_keep_a_pipe_in_a_rewritten_table_cell_one_column_gh3541() {
         let mut doc = table_doc(vec![vec!["a|b Zarnak <sup>Quorlim</sup>".into()]], None);
 
