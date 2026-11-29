@@ -148,6 +148,13 @@ fn split_cell_scripts(
     grid: &mut TableGrid,
 ) -> Vec<crate::rendering::table_scripts::CellScriptAnnotation> {
     let mut scripts = Vec::new();
+    let mut retained: ahash::AHashMap<(usize, usize), Vec<usize>> = ahash::AHashMap::new();
+    for (index, grid_cell) in grid.cells.iter().enumerate() {
+        retained
+            .entry((grid_cell.row as usize, grid_cell.col as usize))
+            .or_default()
+            .push(index);
+    }
     for (row, values) in cells.iter_mut().enumerate() {
         for (col, cell) in values.iter_mut().enumerate() {
             let Some((text, annotations)) = crate::rendering::split_script_tags(cell) else {
@@ -156,11 +163,8 @@ fn split_cell_scripts(
             if annotations.is_empty() && text == *cell {
                 continue;
             }
-            for grid_cell in grid
-                .cells
-                .iter_mut()
-                .filter(|grid_cell| grid_cell.row as usize == row && grid_cell.col as usize == col)
-            {
+            for &index in retained.get(&(row, col)).map(Vec::as_slice).unwrap_or_default() {
+                let grid_cell = &mut grid.cells[index];
                 if grid_cell.content == *cell {
                     grid_cell.content.clone_from(&text);
                 }

@@ -38,7 +38,15 @@ impl EncodedCellAnnotations {
             return super::common::render_table_markdown(cells);
         }
         let mut builder = InternalDocumentBuilder::new("docx");
-        builder.push_annotated_table(cells, self.clone(), &[], None, None, Some(String::new()));
+        let element = builder.push_annotated_table(cells, self.clone(), &[], None, None, Some(String::new()));
+        // The plain table writer keeps a cell's line break as `<br>`; the AST writer only with this. ~keep
+        if cells.iter().flatten().any(|cell| cell.contains('\n')) {
+            builder.merge_attribute(
+                element,
+                crate::types::internal::HARD_LINE_BREAKS_ATTRIBUTE,
+                String::new(),
+            );
+        }
         super::render_markdown(&builder.build())
     }
 
@@ -233,6 +241,26 @@ mod tests {
         }
         attributes.insert(TABLE_CELL_MATH_ATTRIBUTE.to_string(), "not JSON".to_string());
         assert!(read_annotations(Some(&attributes), &cells).is_empty());
+    }
+
+    #[test]
+    fn should_keep_a_cell_line_break_beside_a_cell_script_gh3505() {
+        let cells = vec![vec!["a\nb".to_string(), "H2O".to_string()]];
+        let scripts = vec![crate::rendering::table_scripts::CellScriptAnnotation {
+            row: 0,
+            col: 1,
+            annotation: crate::types::builder::subscript(1, 2),
+        }];
+        let annotations = EncodedCellAnnotations {
+            math: None,
+            scripts: Some(serde_json::to_string(&scripts).unwrap()),
+        };
+        let plain = super::super::common::render_table_markdown(&[vec!["a\nb".to_string(), "H2O".to_string()]]);
+        assert!(plain.contains("a<br>b"), "{plain}");
+        assert_eq!(
+            annotations.render_markdown(&cells).lines().next(),
+            Some("| a<br>b | H<sub>2</sub>O |")
+        );
     }
 
     #[test]
