@@ -2,6 +2,11 @@
 
 Example. Develop the theory of the binomial series
 
+|  | m | m |
+| --- | --- | --- |
+| 1 + | x + | x2 + · · · = f (m, x) , |
+|  | 1 | 2 |
+
 $$
 1+\frac{m}{1}x+\frac{m}{2}x^{2}+\cdot\cdot\cdot=f(m,x),
 $$
@@ -15,11 +20,6 @@ $$
 (Ex. lxxxi. 6).
 
 ?
-
-|  | m | m |
-| --- | --- | --- |
-| 1 + | x + | x2 + · · · = f (m, x) , |
-|  | 1 | 2 |
 
 # MISCELLANEOUS EXAMPLES ON CHAPTER IX
 
