@@ -3935,11 +3935,24 @@ fn run_inset_rules_on_to_crossed_frame(h_edges: &mut [Edge], v_edges: &[Edge]) {
             })
             .map(|(index, _)| index)
             .collect();
-        let closes_every_band = members.iter().all(|&index| {
-            let rule = &h_edges[index];
-            frame_near_rule_end(rule, v_edges, true).is_some_and(|(frame, _)| frame == left)
-                && frame_near_rule_end(rule, v_edges, false).is_some_and(|(frame, _)| frame == right)
-        });
+        // A rule reaches a frame line it runs past, or one it stops short of when that line is the
+        // vertical nearest its end.
+        let reaches = |rule: &Edge, left_side: bool| {
+            let (frame, index) = if left_side {
+                (left_frame, left)
+            } else {
+                (right_frame, right)
+            };
+            let inset = if left_side {
+                rule.start - frame.coord
+            } else {
+                frame.coord - rule.end
+            };
+            inset < -SNAP_TOL || frame_near_rule_end(rule, v_edges, left_side).is_some_and(|(near, _)| near == index)
+        };
+        let closes_every_band = members
+            .iter()
+            .all(|&index| reaches(&h_edges[index], true) && reaches(&h_edges[index], false));
         if !closes_every_band
             || !frame_is_crossed_by_table(left_frame, h_edges, &columns)
             || !frame_is_crossed_by_table(right_frame, h_edges, &columns)
@@ -6758,6 +6771,31 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].1.first().copied(), Some(45.));
         assert_eq!(groups[0].1.last().copied(), Some(567.));
+    }
+
+    /// The bottom rule runs 5pt past both frame lines: it reaches the frame, so the rules that stop
+    /// short of it are still run on to it.
+    #[test]
+    fn a_rule_overhanging_the_frame_counts_as_reaching_it() {
+        use crate::elements::PathContent;
+        let mut lines: Vec<PathContent> = [400., 380., 340.]
+            .iter()
+            .map(|&y| PathContent::line(49., y, 563., y))
+            .collect();
+        lines.push(PathContent::line(40., 300., 572., 300.));
+        lines.extend(
+            [45., 140., 240., 340., 440., 567.]
+                .iter()
+                .map(|&x| PathContent::line(x, 300., x, 400.)),
+        );
+        let spans = interior_ruled_table_text(true);
+
+        let (groups, _, _) =
+            build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
+        assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
     }
 
     /// Two tiers with dividers of their own: the header rule stops 4pt inside the frame, and a body
