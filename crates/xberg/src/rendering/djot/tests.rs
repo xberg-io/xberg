@@ -2119,3 +2119,11 @@ fn should_nest_coextensive_cell_scripts_and_keep_escapes_and_open_code_gh3505() 
     let marked = cells_with_djot_scripts(&cells, &scripts);
     assert_eq!(marked, [["~^x^~", "\\*H~2~O `x~"]]);
 }
+
+#[test]
+fn should_not_keep_an_escape_across_an_inserted_script_marker_gh3505() {
+    let cells = vec![vec!["\\*".to_string()]];
+    let mut scripts = ahash::AHashMap::new();
+    scripts.insert((0, 0), vec![crate::types::builder::superscript(0, 1)]);
+    assert_eq!(cells_with_djot_scripts(&cells, &scripts), [["^\\\\^*"]]);
+}

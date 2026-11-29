@@ -582,7 +582,7 @@ fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<
 /// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text. A cell
 /// with scripts escapes its own `^`, `~` and `\\` so they cannot pair with the markers, outside
 /// its code spans, where a script is not written either; a backslash that already escapes ASCII
-/// punctuation stays as it is. A cell without scripts keeps its text as it is. At one offset a
+/// punctuation stays as it is unless a marker falls between the two. A cell without scripts keeps its text as it is. At one offset a
 /// closing marker comes before an opening one; a wider span opens first and closes last, and of
 /// two spans with equal bounds the one recorded last (the outer, as the inner closes first) opens
 /// first and closes last. ~keep
@@ -634,7 +634,12 @@ fn write_djot_cell(cell: &str, markers: &[(usize, bool, u32, usize, char)], code
             text.push(ch);
             continue;
         }
-        if ch == '\\' && chars.peek().is_some_and(|(_, next)| next.is_ascii_punctuation()) {
+        // A marker between the backslash and its character would end up escaped instead. ~keep
+        if ch == '\\'
+            && chars.peek().is_some_and(|&(next_offset, next)| {
+                next.is_ascii_punctuation() && pending.peek().is_none_or(|marker| marker.0 != next_offset)
+            })
+        {
             escaped = true;
         } else if matches!(ch, '^' | '~' | '\\') {
             text.push('\\');
