@@ -125,7 +125,7 @@ pub const HONEST_GAP_DEVICEN_PROCESS_MISMATCHED_NAMES: &str = "HONEST_GAP_DEVICE
      same order they appear in the Names array'). Round 5 treats the \
      whole /Process attribution as inert: `extract_process_paint_cmyk` \
      returns None (with a `log::warn!`) and `extract_paint_spot_inks` \
-     surfaces every /Names entry as a spot colorant (no /Components \
+     surfaces every /Names entry as a colorant (no /Components \
      filtering). Table 149 row 3 then applies: /Names entries that \
      are process colorants (Cyan, Magenta, Yellow, Black) write their \
      plates, other process lanes preserve backdrop, and named spot \

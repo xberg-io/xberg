@@ -3,14 +3,19 @@ use xberg_native_pdf::rendering::{ImageFormat, RenderOptions, render_page};
 
 /// A one-page PDF whose `/CsN` is a DeviceN over the four process colorants with an identity
 /// PostScript tint transform, the space print workflows use for rich black body text (#3522).
-/// `/Im1` is a 2x2 opaque red DeviceRGB image.
+/// `/Im1` is a 2x2 opaque red DeviceRGB image, `/Im2` an 8x8 stencil mask that paints every
+/// sample, and `/Sh1` a flat red DeviceRGB axial shading.
 fn page(content: &str) -> Vec<u8> {
-    let resources = "/ColorSpace << /CsN [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R] >> \
+    let resources = "/ColorSpace << /CsN [/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 5 0 R] \
+        /CsK [/DeviceN [/Black] /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>] >> \
         /ExtGState << /OP1 << /Type /ExtGState /OP true /op true /OPM 1 >> >> \
-        /XObject << /Im1 6 0 R >> \
+        /XObject << /Im1 6 0 R /Im2 7 0 R >> \
+        /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true true] \
+            /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> >> >> \
         /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>";
     let identity = "{}";
     let red = "FF0000FF0000FF0000FF0000";
+    let stencil = "0000000000000000";
     let mut buf: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::new();
     let bodies = [
@@ -26,6 +31,11 @@ fn page(content: &str) -> Vec<u8> {
             "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
              /Filter /ASCIIHexDecode /Length {} >>\nstream\n{red}>\nendstream",
             red.len() + 1
+        ),
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ImageMask true /BitsPerComponent 1 \
+             /Filter /ASCIIHexDecode /Length {} >>\nstream\n{stencil}>\nendstream",
+            stencil.len() + 1
         ),
     ];
     for (index, body) in bodies.iter().enumerate() {
@@ -76,5 +86,27 @@ fn an_rgb_image_under_overprint_keeps_its_pixels_after_a_process_devicen_fill() 
     let plain = count_pixels(image, red);
     let overprinted = count_pixels(&format!("/OP1 gs /CsN cs .75 .68 .67 .9 scn {image}"), red);
     assert_eq!(plain, 100 * 100, "the control image must cover the page");
+    assert_eq!(overprinted, plain);
+}
+
+#[test]
+fn an_overprinted_stencil_mask_keeps_the_cyan_backdrop_its_black_devicen_does_not_name() {
+    // Half Black over full Cyan: painted plainly the mask is grey, overprinted it keeps the Cyan
+    // plate and reads dark teal. A stencil mask paints with the current colour (§8.9.6.2). ~keep
+    let teal = |rgb: &[u8]| rgb[0] < 64 && rgb[1] > 64 && rgb[2] > 64;
+    let backdrop = "1 0 0 0 k 0 0 100 100 re f";
+    let mask = "/CsK cs .5 scn q 100 0 0 100 0 0 cm /Im2 Do Q";
+    let plain = count_pixels(&format!("{backdrop} {mask}"), teal);
+    let overprinted = count_pixels(&format!("{backdrop} /OP1 gs {mask}"), teal);
+    assert_eq!(plain, 0, "painted plainly the mask hides the Cyan");
+    assert_eq!(overprinted, 100 * 100);
+}
+
+#[test]
+fn an_rgb_shading_under_overprint_keeps_its_colour_after_a_process_devicen_fill() {
+    let red = |rgb: &[u8]| rgb[0] > 200 && rgb[1] < 56 && rgb[2] < 56;
+    let plain = count_pixels("/Sh1 sh", red);
+    let overprinted = count_pixels("/OP1 gs /CsN cs .75 .68 .67 .9 scn /Sh1 sh", red);
+    assert_eq!(plain, 100 * 100, "the control shading must cover the page");
     assert_eq!(overprinted, plain);
 }

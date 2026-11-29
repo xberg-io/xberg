@@ -2105,13 +2105,6 @@ impl PageRenderer {
         Ok(())
     }
 
-    /// Render an XObject (image or form).
-    /// Resolve the `/Subtype` name of the named XObject in the active
-    /// resources without rendering it. The two flags identify a Form and
-    /// whether its transparency boundary handles the invocation mask. Used by the `Do` dispatcher
-    /// to pick the correct post-Do colour-lane modulators per ISO
-    /// 32000-1 §11.4.7 (Image XObjects paint with outer gs; Form
-    /// XObjects run their own operators with their own gs).
     /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
     fn xobject_is_image_mask(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
@@ -2125,6 +2118,13 @@ impl PageRenderer {
         lookup().unwrap_or(false)
     }
 
+    /// Render an XObject (image or form).
+    /// Resolve the `/Subtype` name of the named XObject in the active
+    /// resources without rendering it. The two flags identify a Form and
+    /// whether its transparency boundary handles the invocation mask. Used by the `Do` dispatcher
+    /// to pick the correct post-Do colour-lane modulators per ISO
+    /// 32000-1 §11.4.7 (Image XObjects paint with outer gs; Form
+    /// XObjects run their own operators with their own gs).
     fn xobject_kind(&self, name: &str, resources: &Object, doc: &PdfDocument) -> Option<(bool, bool)> {
         let res_dict = resources.as_dict()?;
         let xobj_entry = res_dict.get("XObject")?;

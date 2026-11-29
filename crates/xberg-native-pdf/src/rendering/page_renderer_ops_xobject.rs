@@ -156,16 +156,11 @@ impl PageRenderer {
             self.seed_shading_spot_inks(&mut gs_clone, name, resources, doc);
             let transform = combine_transforms(base_transform, &gs_clone.ctm);
             let clip = st.clip_stack.last().and_then(|c| c.as_deref());
-            // §11.4.7 + §11.7.4 + §11.4 cycle: shading is
-            // a fill-side paint, so the snapshot/apply
-            // cadence mirrors the path-Fill arm. The
-            // overprint and compose-first paths short-
-            // circuit when the active fill colour is not
-            // CMYK (the shading paint's per-pixel colour
-            // comes from the gradient interpolator, not
-            // `gs.fill_color_cmyk`), so they only fire when
-            // the page set a CMYK fill before invoking
-            // `sh`. ~keep
+            // §11.4.7 + §11.7.4 + §11.4 cycle: shading is a fill-side paint, so the snapshot/apply
+            // cadence mirrors the path-Fill arm. The shading's per-pixel colour comes from the
+            // gradient interpolator, not the current colour, yet the overprint and compose-first
+            // corrections still read their source from the fill colour; a process Separation or
+            // DeviceN fill gives no overprint source here (#3522, remaining cases in #3530). ~keep
             let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
             let overprint_snap = self.own_colour_overprint_snapshot(pixmap, &gs_clone, true);
             let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
