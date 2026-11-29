@@ -496,10 +496,9 @@ fn hash_unserved_selection(
         if wildcard {
             let installed = installed_packs(&candidate);
             // ~keep The engine lists the directory once English appears in it; a list recorded
-            // here tells a pack added and removed again from a key that never saw it.
-            if candidate.is_dir() {
-                super::cacheability::observe_wildcard_languages(&candidate, &installed.join("+"));
-            }
+            // here, empty for a directory that does not exist yet, tells a pack added and removed
+            // again from a key that never saw it.
+            super::cacheability::observe_wildcard_languages(&canonical_once_created(&candidate), &installed.join("+"));
             names.extend(installed);
             names.sort();
             names.dedup();
@@ -511,6 +510,19 @@ fn hash_unserved_selection(
         frame(hash, language.as_bytes());
     }
     identified
+}
+
+/// `directory` as the engine canonicalizes it once it exists: its nearest existing ancestor
+/// resolved, with the rest of the path appended.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn canonical_once_created(directory: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(directory) {
+        return canonical;
+    }
+    match (directory.parent(), directory.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => canonical_once_created(parent).join(name),
+        _ => directory.to_path_buf(),
+    }
 }
 
 /// The key side of a request that names `directory`, for tests of the engine side.

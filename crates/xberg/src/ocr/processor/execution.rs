@@ -6222,6 +6222,45 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn a_directory_created_and_removed_after_an_unserved_wildcard_key_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests_in, cacheability};
+
+        let root = tempdir().unwrap();
+        let models = root.path().join("models");
+        let cache = tempdir().unwrap();
+        let cache_dir = cache.path().to_str().unwrap().to_owned();
+        let env = TessdataEnv::from_lookup(|name| match name {
+            "XBERG_CACHE_DIR" => Some(cache_dir.clone()),
+            "XBERG_TESSDATA_SYSTEM_PATHS" => Some("0".to_owned()),
+            _ => None,
+        });
+        let config = TesseractConfig {
+            language: "all".to_string(),
+            tessdata_path: Some(models.clone()),
+            ..TesseractConfig::default()
+        };
+
+        cacheability::scope(async {
+            // ~keep The configured directory does not exist yet, so the key is the unserved one.
+            assert!(key_for_tests_in(&models, &["all"], &env));
+            std::fs::create_dir(&models).unwrap();
+            for name in ["eng", "deu"] {
+                std::fs::write(models.join(format!("{name}.traineddata")), b"a model added meanwhile").unwrap();
+            }
+            let resolved = resolve_config_language_in(&config, &env).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng");
+            std::fs::remove_dir_all(&models).unwrap();
+            assert!(key_for_tests_in(&models, &["all"], &env));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "text read from a directory the key saw absent must not be published under its key"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn a_wildcard_image_read_records_its_primary_read_under_the_wildcard() {
         use crate::core::extractor::cacheability;
 
