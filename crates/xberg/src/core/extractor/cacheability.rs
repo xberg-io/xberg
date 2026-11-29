@@ -430,8 +430,13 @@ fn record_primary_directory(selection: &PrimarySelection<'_>, directory: &Path, 
         tracing::warn!("Model observation state was poisoned; bypassing operation caches");
         return;
     };
+    let wildcard = matches!(selection.languages, [all] if *all == "*" || all.eq_ignore_ascii_case("all"));
     let key = PrimaryKey {
-        languages: selection.languages.join("+"),
+        languages: if wildcard {
+            "*".to_owned()
+        } else {
+            selection.languages.join("+")
+        },
         model: selection.model,
         directory: selection.directory.map(Path::to_path_buf),
     };

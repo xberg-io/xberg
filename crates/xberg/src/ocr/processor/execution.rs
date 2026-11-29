@@ -34,7 +34,7 @@ use super::ImageOcrPolicy;
 use super::api_pool::{TesseractApiLease, TesseractApiPool};
 use super::config::apply_tesseract_variables;
 use super::dictionary::WordDictionary;
-use super::model_context::ModelContext;
+use super::model_context::{ModelContext, ReadSelection};
 use super::script_retry;
 use super::validation::{
     resolve_all_installed_languages, resolve_tessdata_path, strip_control_characters, validate_language_and_traineddata,
@@ -4109,6 +4109,9 @@ fn resolve_config_language(config: &TesseractConfig) -> Result<Option<TesseractC
         let bootstrap_langs = vec!["eng".to_string()];
         let tessdata_path =
             resolve_tessdata_path(&bootstrap_langs, config.tessdata_path.as_deref(), config.tessdata_model)?;
+        // ~keep The list comes from this directory, so the outer key must have resolved the
+        // wildcard to it.
+        ReadSelection::of(config).record_read(&["*"], &super::validation::canonical_tessdata_dir(&tessdata_path));
         let resolved = resolve_all_installed_languages(&tessdata_path)?;
         let mut resolved_config = config.clone();
         resolved_config.language = resolved;
@@ -4179,6 +4182,7 @@ pub(super) fn process_image_with_retry(
     } else {
         resolve_config_language(config)?
     };
+    let wildcard = resolved.is_some();
     let config = resolved.as_ref().unwrap_or(config);
 
     process_image_resolved(
@@ -4189,6 +4193,7 @@ pub(super) fn process_image_with_retry(
         output_format,
         policy,
         retry_threshold,
+        wildcard,
     )
 }
 
@@ -4196,7 +4201,8 @@ pub(super) fn process_image_with_retry(
 ///
 /// Handles cache lookup, OCR execution, and cache storage. Callers are
 /// responsible for validating and resolving wildcards in the config before
-/// calling this function.
+/// calling this function; `wildcard` says its languages were expanded from one.
+#[allow(clippy::too_many_arguments)]
 fn process_image_resolved(
     image_bytes: &[u8],
     config: &TesseractConfig,
@@ -4205,6 +4211,7 @@ fn process_image_resolved(
     output_format: Option<crate::core::config::OutputFormat>,
     policy: ImageOcrPolicy,
     retry_threshold: Option<f64>,
+    wildcard: bool,
 ) -> Result<OcrExtractionResult, OcrError> {
     let image_hash = crate::cache::blake3_hash_bytes(image_bytes);
 
@@ -4212,7 +4219,13 @@ fn process_image_resolved(
     let models = if policy.requires_provisioned_models() {
         ModelContext::for_provisioned(config)?
     } else {
-        ModelContext::resolve_with_retry(config, retry_threshold)?
+        let selection = ReadSelection::of(config);
+        let selection = if wildcard {
+            selection.expanded_from_wildcard()
+        } else {
+            selection
+        };
+        ModelContext::resolve_for(config, retry_threshold, selection)?
     };
     let mut config_str = models.result_key(config);
     config_str.push_str(match policy {
@@ -4325,6 +4338,7 @@ pub(super) fn process_image_files_batch(
                 .collect();
         }
     };
+    let wildcard = resolved.is_some();
     let config = resolved.as_ref().unwrap_or(config);
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4353,6 +4367,7 @@ pub(super) fn process_image_files_batch(
                     None,
                     ImageOcrPolicy::Default,
                     None,
+                    wildcard,
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -4396,6 +4411,7 @@ pub(super) fn process_image_files_batch(
                     None,
                     ImageOcrPolicy::Default,
                     None,
+                    wildcard,
                 ) {
                     Ok(result) => BatchItemResult {
                         file_path: path.clone(),
@@ -6033,6 +6049,48 @@ mod tests {
         };
         let resolved = resolve_config_language(&config).unwrap();
         assert!(resolved.is_none(), "non-wildcard should return None (no clone)");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_expanded_from_another_directory_than_the_key_recorded_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let keyed = tempdir().unwrap();
+        let fallback = tempdir().unwrap();
+        for root in [&keyed, &fallback] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+            std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        }
+        let expand = |from: &tempfile::TempDir| {
+            let config = TesseractConfig {
+                language: "all".to_string(),
+                tessdata_path: Some(from.path().to_path_buf()),
+                ..TesseractConfig::default()
+            };
+            let resolved = resolve_config_language(&config).unwrap().unwrap();
+            assert_eq!(resolved.language, "deu+eng");
+        };
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            expand(&fallback);
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "a list expanded from another directory than the key's must not be published under it"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            expand(&keyed);
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "a list expanded from the keyed directory still publishes"
+            );
+        })
+        .await;
     }
 
     #[test]

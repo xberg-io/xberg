@@ -467,15 +467,13 @@ fn hash_tessdata_selection(
     let directory = canonical_tessdata_dir(&directory);
     hash.update(&[1]);
     frame(hash, directory.as_os_str().as_encoded_bytes());
-    // ~keep The engine expands a wildcard before it reads, so its list never matches this one.
-    if !wildcard {
-        let primary = super::cacheability::PrimarySelection {
-            model: selection.tessdata_model,
-            directory: override_path,
-            languages: &languages,
-        };
-        bind_primary_directory(&primary, &directory);
-    }
+    // ~keep A wildcard is bound under the `*` sentinel, which the engine also reads under.
+    let primary = super::cacheability::PrimarySelection {
+        model: selection.tessdata_model,
+        directory: override_path,
+        languages: &languages,
+    };
+    bind_primary_directory(&primary, &directory);
     if wildcard {
         let installed = installed_packs(&directory);
         hash_observed_packs(

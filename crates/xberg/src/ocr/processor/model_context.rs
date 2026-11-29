@@ -70,11 +70,13 @@ pub(crate) fn model_context_for_tests(directory: &std::path::Path, language: &st
 }
 
 /// The tessdata selection a context reads its primary languages under, as the outer key binds
-/// them: the config's model set and configured directory.
+/// them: the config's model set and configured directory, and whether its languages are those a
+/// wildcard (`all`/`*`) was expanded to.
 #[derive(Clone, Copy)]
 pub(super) struct ReadSelection<'a> {
     model: crate::core::config::TessdataModel,
     directory: Option<&'a std::path::Path>,
+    wildcard: bool,
 }
 
 impl<'a> ReadSelection<'a> {
@@ -82,6 +84,31 @@ impl<'a> ReadSelection<'a> {
         Self {
             model: config.tessdata_model,
             directory: config.tessdata_path.as_deref(),
+            wildcard: false,
+        }
+    }
+
+    /// This selection, for languages expanded from a wildcard: the read is also recorded under
+    /// the wildcard, which the outer key binds instead of the expanded list.
+    pub(super) fn expanded_from_wildcard(self) -> Self {
+        Self { wildcard: true, ..self }
+    }
+
+    /// Record that this selection read `languages` from `directory`.
+    pub(super) fn record_read(self, languages: &[&str], directory: &std::path::Path) {
+        let read = |languages: &[&str]| {
+            crate::core::extractor::cacheability::read_primary_directory(
+                &crate::core::extractor::cacheability::PrimarySelection {
+                    model: self.model,
+                    directory: self.directory,
+                    languages,
+                },
+                directory,
+            );
+        };
+        read(languages);
+        if self.wildcard {
+            read(&["*"]);
         }
     }
 
@@ -91,6 +118,7 @@ impl<'a> ReadSelection<'a> {
         Self {
             model: crate::core::config::TessdataModel::Fast,
             directory: Some(directory),
+            wildcard: false,
         }
     }
 }
@@ -114,7 +142,17 @@ impl ModelContext {
         Self::resolve_with_retry(config, None)
     }
 
+    #[cfg(test)]
     pub(super) fn resolve_with_retry(config: &TesseractConfig, retry_threshold: Option<f64>) -> Result<Self, OcrError> {
+        Self::resolve_for(config, retry_threshold, ReadSelection::of(config))
+    }
+
+    /// Like [`Self::resolve_with_retry`], recording the primary read under `selection`.
+    pub(super) fn resolve_for(
+        config: &TesseractConfig,
+        retry_threshold: Option<f64>,
+        selection: ReadSelection<'_>,
+    ) -> Result<Self, OcrError> {
         let languages = config
             .language
             .split('+')
@@ -127,7 +165,7 @@ impl ModelContext {
                 crate::core::extractor::cacheability::invalidate_current();
             }
         })?;
-        let mut context = Self::for_config(directory, config.psm, languages, ReadSelection::of(config))?;
+        let mut context = Self::for_config(directory, config.psm, languages, selection)?;
         if let Some(noisy_below) = retry_threshold.filter(|_| script_retry::supports_retry(config))
             && !crate::core::extractor::cacheability::ocr_stop_requested()
         {
@@ -393,12 +431,8 @@ impl ModelContext {
         selection: ReadSelection<'_>,
     ) -> Result<Self, OcrError> {
         let mut context = Self::for_path(directory, psm)?;
-        crate::core::extractor::cacheability::read_primary_directory(
-            &crate::core::extractor::cacheability::PrimarySelection {
-                model: selection.model,
-                directory: selection.directory,
-                languages: &languages.iter().map(String::as_str).collect::<Vec<_>>(),
-            },
+        selection.record_read(
+            &languages.iter().map(String::as_str).collect::<Vec<_>>(),
             &context.canonical_directory,
         );
         let (hash, known) = identify_packs(&context.directory, &languages);
@@ -1054,6 +1088,62 @@ mod tests {
             assert!(
                 cacheability::can_publish_outer_result(),
                 "each selection read from the directory it keyed, so the text still publishes"
+            );
+        })
+        .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_wildcard_read_from_another_directory_than_the_key_recorded_cannot_publish() {
+        use crate::core::extractor::{cache_context::key_for_tests, cacheability};
+
+        let keyed = tempfile::tempdir().unwrap();
+        let fallback = tempfile::tempdir().unwrap();
+        for root in [&keyed, &fallback] {
+            std::fs::write(root.path().join("eng.traineddata"), b"one english model").unwrap();
+            std::fs::write(root.path().join("deu.traineddata"), b"one german model").unwrap();
+        }
+        let expanded = |from: &tempfile::TempDir| {
+            ModelContext::for_config(
+                from.path().to_str().unwrap().to_owned(),
+                3,
+                vec!["deu".to_owned(), "eng".to_owned()],
+                ReadSelection::naming(keyed.path()).expanded_from_wildcard(),
+            )
+            .unwrap();
+        };
+
+        for wildcard in ["all", "*"] {
+            cacheability::scope(async {
+                assert!(key_for_tests(keyed.path(), &[wildcard]));
+                expanded(&fallback);
+                // ~keep The key's directory serves again by the time the publish check recomputes it.
+                assert!(key_for_tests(keyed.path(), &[wildcard]));
+                assert!(
+                    !cacheability::can_publish_outer_result(),
+                    "text a `{wildcard}` request read from the fallback directory must not be published under the key of the first"
+                );
+            })
+            .await;
+        }
+
+        cacheability::scope(async {
+            expanded(&fallback);
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the order of the key and the read does not matter"
+            );
+        })
+        .await;
+
+        cacheability::scope(async {
+            assert!(key_for_tests(keyed.path(), &["all"]));
+            expanded(&keyed);
+            assert!(
+                cacheability::can_publish_outer_result(),
+                "a wildcard read from the keyed directory still publishes"
             );
         })
         .await;
