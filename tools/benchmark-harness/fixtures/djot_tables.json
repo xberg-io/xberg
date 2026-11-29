@@ -1,14 +1,15 @@
 {
-	"document": "../../../test_documents/markdown/tables.djot",
-	"file_type": "djot",
-	"file_size": 2102,
-	"expected_frameworks": ["xberg"],
-	"metadata": {
-		"description": "Djot markup with tables",
-		"category": "markup"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/djot/djot_tables.txt",
-		"source": "vision"
-	}
+  "document": "../../../test_documents/markdown/tables.djot",
+  "file_type": "djot",
+  "file_size": 2102,
+  "expected_frameworks": ["xberg"],
+  "metadata": {
+    "role": "eval",
+    "description": "Djot markup with tables",
+    "category": "markup"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/djot/djot_tables.txt",
+    "source": "vision"
+  }
 }

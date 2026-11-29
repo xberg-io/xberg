@@ -665,33 +665,35 @@ fn test_to_liter_llm_config_maps_max_concurrency_to_in_flight_limit() {
 
 /// `providers` has no equivalent field on liter-llm's `ClientConfig` at all —
 /// liter-llm's own `into_client_builder` does not map it either. This test proves
-/// the DTO-to-DTO conversion in `to_liter_llm_config` is lossless for `providers`
-/// on its own terms; it is *not* proof that a configured provider takes effect —
-/// see `test_build_client_config_registers_configured_providers_in_the_liter_llm_registry`
-/// below for that, which exercises the actual runtime registration in
-/// `register_configured_providers`/`build_client_config`.
+/// the DTO-to-DTO conversion in `to_liter_llm_config` carries every provider, in its
+/// per-config scoped form (GH#3589), so the DTO already matches what
+/// `register_configured_providers` puts in liter-llm's registry.
 #[test]
 fn test_to_liter_llm_config_forwards_providers_into_the_dto_boundary() {
+    let provider = LlmProviderConfig {
+        name: "my-provider".to_string(),
+        base_url: "https://my-llm.example.com/v1".to_string(),
+        auth_header: Some("X-Api-Key".to_string()),
+        model_prefixes: vec!["my-provider/".to_string()],
+    };
     let config = LlmConfig {
         model: "openai/gpt-4o".to_string(),
-        providers: Some(vec![LlmProviderConfig {
-            name: "my-provider".to_string(),
-            base_url: "https://my-llm.example.com/v1".to_string(),
-            auth_header: Some("X-Api-Key".to_string()),
-            model_prefixes: vec!["my-provider/".to_string()],
-        }]),
+        providers: Some(vec![provider.clone()]),
         ..LlmConfig::default()
     };
+    let scoped = scoped_provider_name(&provider);
 
     let upstream = to_liter_llm_config(&config);
     let providers = upstream.providers.expect("providers present");
 
     assert_eq!(providers.len(), 1);
-    assert_eq!(providers[0].name, "my-provider");
+    assert_eq!(providers[0].name, scoped);
     assert_eq!(providers[0].base_url, "https://my-llm.example.com/v1");
     assert_eq!(providers[0].auth_header.as_deref(), Some("X-Api-Key"));
-    assert_eq!(providers[0].model_prefixes, vec!["my-provider/".to_string()]);
+    assert_eq!(providers[0].model_prefixes, vec![format!("{scoped}/")]);
 }
 
 // Split for file-too-long (#1567): `include!` keeps these tests in one module scope. ~keep
 include!("tests/part2.rs");
+// Split again for file-too-long (#3589): scoped custom-provider routing tests. ~keep
+include!("tests/part3.rs");

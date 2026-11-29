@@ -2,7 +2,7 @@
   "document": "../../../test_documents/images/balance_sheet_1.png",
   "file_type": "png",
   "file_size": 2726254,
-  "expected_frameworks": ["xberg"],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
     "description": "Balance sheet image: single wide table with section header rows",
     "category": "image-ocr-structured",

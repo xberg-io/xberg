@@ -217,7 +217,7 @@ async fn complete_with_json_schema(
     let schema = ner_response_schema();
 
     let mut request = liter_llm::ChatCompletionRequest {
-        model: config.model.clone(),
+        model: crate::llm::client::request_model(config),
         messages: vec![liter_llm::Message::User(liter_llm::UserMessage {
             content: liter_llm::UserContent::Text(prompt),
             name: None,

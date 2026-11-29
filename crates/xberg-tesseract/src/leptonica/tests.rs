@@ -141,6 +141,74 @@ fn no_op_transforms_return_independent_pixels_and_resolution() {
     }
 }
 
+/// The 8 bpp Pix that one `pixSetPixel` call per pixel builds, for comparison with the packed rows.
+fn per_pixel_grayscale_pix(data: &[u8], width: u32, height: u32) -> Pix {
+    // SAFETY: only scalar arguments cross FFI; the result is checked before use. ~keep
+    let ptr = unsafe { pixCreate(width as i32, height as i32, 8) };
+    assert!(!ptr.is_null(), "pixCreate returned null");
+    let pix = Pix { ptr };
+    for y in 0..height {
+        for x in 0..width {
+            let value = u32::from(data[(y * width + x) as usize]);
+            // SAFETY: pix is a live 8 bpp image owned here and (x, y) lies inside it. ~keep
+            let status = unsafe { pixSetPixel(pix.ptr, x as i32, y as i32, value) };
+            assert_eq!(status, 0, "pixSetPixel({x}, {y})");
+        }
+    }
+    // SAFETY: pix is live and owned here; the setter updates its DPI fields. ~keep
+    unsafe { pixSetResolution(pix.ptr, 300, 300) };
+    pix
+}
+
+fn pixel_value(pix: &Pix, x: u32, y: u32) -> u32 {
+    let mut value = 0;
+    // SAFETY: pix is live, (x, y) lies inside it and value is a writable local. ~keep
+    let status = unsafe { pixGetPixel(pix.ptr, x as i32, y as i32, &mut value) };
+    assert_eq!(status, 0, "pixGetPixel({x}, {y})");
+    value
+}
+
+fn pixel_words(pix: &Pix) -> Vec<u32> {
+    // SAFETY: pix is live; its data holds height * wpl words and is only read here. ~keep
+    unsafe {
+        let words = pixGetWpl(pix.ptr) as usize * pix.height() as usize;
+        std::slice::from_raw_parts(pixGetData(pix.ptr), words).to_vec()
+    }
+}
+
+#[test]
+fn grayscale_rows_packed_into_words_match_per_pixel_writes() {
+    for width in [1u32, 2, 3, 4, 5, 7, 8, 33] {
+        for height in [1u32, 2, 3, 17] {
+            let data: Vec<u8> = (0..width * height).map(|index| (index * 37 + 11) as u8).collect();
+            let packed = Pix::from_grayscale_bytes(&data, width, height).expect("pack grayscale rows");
+            let expected = per_pixel_grayscale_pix(&data, width, height);
+            assert_eq!(
+                (packed.width(), packed.height(), packed.depth()),
+                (width as i32, height as i32, 8),
+                "{width}x{height}"
+            );
+            for y in 0..height {
+                for x in 0..width {
+                    let value = pixel_value(&packed, x, y);
+                    assert_eq!(value, pixel_value(&expected, x, y), "{width}x{height} at ({x}, {y})");
+                    assert_eq!(
+                        value,
+                        u32::from(data[(y * width + x) as usize]),
+                        "{width}x{height} at ({x}, {y})"
+                    );
+                }
+            }
+            assert_eq!(
+                pixel_words(&packed),
+                pixel_words(&expected),
+                "{width}x{height} words and padding"
+            );
+            assert_eq!(packed.get_resolution().unwrap(), (300, 300));
+        }
+    }
+}
+
 #[test]
 fn grayscale_bytes_refuses_images_that_are_not_8_bpp() {
     let rgb = make_rgb_pix(8, 8, 200);

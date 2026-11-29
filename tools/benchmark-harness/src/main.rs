@@ -37,8 +37,9 @@ async fn main() -> Result<()> {
         Commands::Consolidate {
             inputs,
             output,
-            baseline: _baseline,
-        } => commands::consolidate::execute(inputs, output),
+            omnidocbench_official: official,
+            ..
+        } => commands::consolidate::execute(inputs, output, official),
 
         Commands::MeasureFrameworkSizes { output } => commands::measure_sizes::execute(output),
 

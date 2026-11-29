@@ -4,13 +4,15 @@
 //! `document.rs` 1.2 MiB and tripped the 500 KiB file-safety limit. A child module's
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
+use super::page_pass_cache::PageLookup;
+use super::page_pass_stats::PagePassEvent;
 use super::*;
 
 const MAX_PAGE_CONTENT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_PAGE_CONTENT_ITEMS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ScriptGeometry {
+pub(super) enum ScriptGeometry {
     Flatten,
     Preserve,
 }
@@ -32,33 +34,47 @@ const PAGE_PASS_CACHE_BYTES_PER_SOURCE_BYTE: usize = 32;
 /// itself, whose content and resources never change.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct RawSpanKey {
+    pub(super) page_index: usize,
+    pub(super) script_geometry: ScriptGeometry,
+}
+
+/// One interpretation of a page's content stream: the page, the extraction options, and how the
+/// read is reported (`caller` names it in the trace span).
+struct PageInterpretation {
     page_index: usize,
+    config: crate::extractors::TextExtractionConfig,
+    excluded_layers: HashSet<String>,
+    excluded_inks: HashSet<String>,
     script_geometry: ScriptGeometry,
+    skip_nonpainting_text: bool,
+    capture_cmsy: bool,
+    pair_geometries: bool,
+    caller: &'static str,
 }
 
 /// What one content interpretation produced, including its effects on the
 /// document, so a cached copy can reproduce them exactly. The page-pass cache,
 /// the paired preserved entry and a [`RawPageSpans`] share the parts they only read.
 pub(super) struct InterpretedPage {
-    spans: Arc<Vec<crate::layout::TextSpan>>,
+    pub(super) spans: Arc<Vec<crate::layout::TextSpan>>,
     /// MCIDs whose in-stream `/ActualText` applied, or `None` when the page was
     /// skipped before the extractor ran and the per-page entry was left alone.
-    mc_actualtext: Option<Arc<HashSet<u32>>>,
+    pub(super) mc_actualtext: Option<Arc<HashSet<u32>>>,
     /// CMSY glyph witnesses, present when the extractor ran with capture on:
     /// on request, and for every preserved-geometry read while the page passes
     /// run. Capture only reads the span after it is built and touches no
     /// document state an uncaptured read would not, so the spans and the
     /// document effects are the same either way.
-    cmsy: Option<Arc<Vec<crate::layout::TextSpan>>>,
+    pub(super) cmsy: Option<Arc<Vec<crate::layout::TextSpan>>>,
     /// Structured warnings the interpretation pushed into the document's sink.
-    warnings: Arc<Vec<crate::extractors::warnings::Warning>>,
+    pub(super) warnings: Arc<Vec<crate::extractors::warnings::Warning>>,
     /// Recoveries the interpretation charged to the document.
-    recovered: crate::extractors::recovery_tally::RecoverySnapshot,
+    pub(super) recovered: crate::extractors::recovery_tally::RecoverySnapshot,
     /// `(origin x, font size, snapped baseline, raw baseline)` of each script span the read snapped onto its base.
-    script_baselines: Vec<(f32, f32, f32, f32)>,
+    pub(super) script_baselines: Vec<(f32, f32, f32, f32)>,
     /// The preserved-geometry spans of a flattened read that finished both geometries from one
     /// content run; never kept in the cache.
-    preserved: Option<Vec<crate::layout::TextSpan>>,
+    pub(super) preserved: Option<Vec<crate::layout::TextSpan>>,
 }
 
 impl InterpretedPage {
@@ -75,18 +91,18 @@ impl InterpretedPage {
     }
 
     /// Whether this result answers a request with or without CMSY capture.
-    fn serves(&self, capture_cmsy: bool) -> bool {
+    pub(super) fn serves(&self, capture_cmsy: bool) -> bool {
         !capture_cmsy || self.mc_actualtext.is_none() || self.cmsy.is_some()
     }
 
     /// A lower bound of [`Self::estimated_bytes`] read without walking the spans.
-    fn minimum_bytes(&self) -> usize {
+    pub(super) fn minimum_bytes(&self) -> usize {
         size_of::<Self>() + self.shared_block_bytes() + self.spans.len() * size_of::<crate::layout::TextSpan>()
     }
 
     /// Every shared part is charged in full to each entry that holds it, so an entry
     /// sharing parts with another is overcounted, never undercounted.
-    fn estimated_bytes(&self) -> usize {
+    pub(super) fn estimated_bytes(&self) -> usize {
         size_of::<Self>()
             + self.shared_block_bytes()
             + estimated_span_bytes(&self.spans)
@@ -96,6 +112,7 @@ impl InterpretedPage {
                 .as_ref()
                 .map_or(0, |set| set.capacity() * size_of::<u32>())
             + self.warnings.capacity() * size_of::<crate::extractors::warnings::Warning>()
+            + self.script_baselines.capacity() * size_of::<(f32, f32, f32, f32)>()
             + self
                 .warnings
                 .iter()
@@ -177,6 +194,24 @@ fn paired_preserved_share(budget: usize, page_index: usize, paired_pages: usize)
 thread_local! {
     static PAGE_SPAN_INTERPRETATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PAIRED_FINISHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AFTER_PAGE_PASS_INTERPRETATION: std::cell::Cell<Option<fn(&PdfDocument)>> =
+        const { std::cell::Cell::new(None) };
+    static AFTER_PAGE_CONTENT_DECODE: std::cell::Cell<Option<fn(&PdfDocument)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `hook` on the document once the next cache-backed read on this thread has interpreted its
+/// page and before it stores anything, as another thread acting during that read would.
+#[cfg(test)]
+pub(super) fn after_next_page_pass_interpretation(hook: fn(&PdfDocument)) {
+    AFTER_PAGE_PASS_INTERPRETATION.with(|cell| cell.set(Some(hook)));
+}
+
+/// Run `hook` on the document once the next page-content read on this thread has decoded its
+/// streams and before it stores them, as another thread authenticating during that read would.
+#[cfg(test)]
+pub(super) fn after_next_page_content_decode(hook: fn(&PdfDocument)) {
+    AFTER_PAGE_CONTENT_DECODE.with(|cell| cell.set(Some(hook)));
 }
 
 /// Content interpretations for spans run on this thread so far.
@@ -312,6 +347,68 @@ pub fn order_on_script_base_lines(
     }
 }
 
+/// Decompressed content streams per page, with the generation a read decoded under.
+///
+/// A read stores what it decoded only under the generation it started in: one that started before
+/// `authenticate` cleared the cache may have decoded a pre-authentication stream. A single-stream
+/// encrypted read fails as a whole, but `combine_content_array` skips a `/Contents` element it
+/// cannot decode and returns the rest, so a read that straddles the clear would otherwise cache a
+/// page missing its encrypted elements, and every later read of the page would serve it.
+pub(crate) struct PageContentCache {
+    entries: BoundedEntryCache<usize, Arc<Vec<u8>>>,
+    generation: u64,
+}
+
+/// Source of [`PageContentCache`] generations: every clear takes a value no other has had, so a
+/// read never stores bytes decoded under the state the clear retired.
+static NEXT_PAGE_CONTENT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_page_content_generation() -> u64 {
+    NEXT_PAGE_CONTENT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+impl PageContentCache {
+    /// Bounded by `max_bytes` of decompressed content as well as `max_entries`, so a document of
+    /// large pages cannot hold the whole file decompressed.
+    pub(crate) fn with_byte_budget(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: BoundedEntryCache::with_byte_budget(max_entries, max_bytes, |data: &Arc<
+                Vec<u8>,
+            >| data.capacity()),
+            generation: next_page_content_generation(),
+        }
+    }
+
+    /// The cached content of `page_index`, promoted to most recently used.
+    fn get(&mut self, page_index: &usize) -> Option<&Arc<Vec<u8>>> {
+        self.entries.get(page_index)
+    }
+
+    /// The generation a read that starts now decodes under.
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Store `content` unless a clear ran since `generation`; taken under the same lock the clear
+    /// takes, so the check and the insert cannot straddle it.
+    fn insert_if_current(&mut self, page_index: usize, content: Arc<Vec<u8>>, generation: u64) {
+        if generation == self.generation {
+            self.entries.insert(page_index, content);
+        }
+    }
+
+    /// Drop every entry and retire the generation a read would have stored under.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.generation = next_page_content_generation();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 impl PdfDocument {
     /// Internal helper: extract raw (unsorted) text spans from a page.
     ///
@@ -336,8 +433,9 @@ impl PdfDocument {
     /// [`Self::release_page_caches`], so the per-page passes of one extraction
     /// interpret a page once per script geometry instead of once per read.
     ///
-    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`;
-    /// pages past that are interpreted on every read, as without it.
+    /// The cache holds at most an estimated `min(8 MiB, 32 x source bytes)`, and the
+    /// recent-pages cache for pages past it holds at most the same again; a page past the main
+    /// budget is interpreted on every read the recent cache does not serve.
     #[doc(hidden)]
     pub fn begin_page_passes(&self) {
         let budget = PAGE_PASS_CACHE_MAX_BYTES.min(
@@ -346,7 +444,8 @@ impl PdfDocument {
                 .saturating_mul(PAGE_PASS_CACHE_BYTES_PER_SOURCE_BYTE),
         );
         tracing::debug!(target: LOG_TARGET, budget_bytes = budget, "page pass cache started");
-        *self.raw_page_spans_cache.lock_or_recover() = Some(crate::cache::AdmissionBudgetCache::new(budget));
+        *self.raw_page_spans_cache.lock_or_recover() =
+            Some(super::page_pass_cache::PagePassCaches::new(budget, budget));
         *self.painted_regions_cache.lock_or_recover() = Some(super::BoundedEntryCache::new(
             super::painted::PAINTED_REGIONS_CACHE_PAGES,
         ));
@@ -369,14 +468,15 @@ impl PdfDocument {
     #[doc(hidden)]
     pub fn release_page_caches(&self) {
         let released = self.raw_page_spans_cache.lock_or_recover().take();
-        if let Some(cache) = released {
+        if let Some(caches) = released {
             tracing::debug!(
                 target: LOG_TARGET,
-                entries = cache.len(),
-                used_bytes = cache.used_bytes(),
-                budget_bytes = cache.budget_bytes(),
+                entries = caches.len(),
+                used_bytes = caches.used_bytes(),
+                budget_bytes = caches.budget_bytes(),
                 "page pass cache released"
             );
+            caches.log_summary(self.page_count().ok());
         }
         self.paired_geometry_pages.store(0, Ordering::Relaxed);
         self.script_baselines.lock_or_recover().clear();
@@ -460,19 +560,36 @@ impl PdfDocument {
             script_geometry,
         };
         let capture_cmsy = cmsy.is_some();
-        let (passes_running, cached) = {
+        let (passes_running, lookup, stats, generation) = {
             let cache = self.raw_page_spans_cache.lock_or_recover();
             (
                 cache.is_some(),
-                cache.as_ref().and_then(|cache| cache.get(&key).cloned()),
+                cache.as_ref().map(|cache| cache.lookup(&key, capture_cmsy)),
+                cache.as_ref().map(|cache| std::sync::Arc::clone(cache.stats())),
+                cache.as_ref().map(super::page_pass_cache::PagePassCaches::generation),
             )
         };
-        if let Some(page) = cached.filter(|page| page.serves(capture_cmsy)) {
+        let note = |event: PagePassEvent| {
+            if let Some(stats) = &stats {
+                stats.note(event);
+            }
+        };
+        let served = match lookup {
+            Some(PageLookup::Main(page)) => Some((page, PagePassEvent::Hit, "hit")),
+            Some(PageLookup::Recent(page)) => Some((page, PagePassEvent::RecentHit, "recent_hit")),
+            Some(PageLookup::Variant) => {
+                note(PagePassEvent::VariantMiss);
+                None
+            }
+            Some(PageLookup::Absent) | None => None,
+        };
+        if let Some((page, event, outcome)) = served {
+            note(event);
             tracing::trace!(
                 target: LOG_TARGET,
                 page_index,
                 geometry = ?script_geometry,
-                outcome = "hit",
+                outcome,
                 spans = page.spans.len(),
                 "page pass read"
             );
@@ -509,20 +626,24 @@ impl PdfDocument {
         let ((page, warnings), recovered) =
             crate::extractors::recovery_tally::capture_recoveries(self.recovery_counts(), || {
                 crate::extractors::warnings::capture_pushes(&self.warning_sink, || {
-                    self.interpret_page_spans(
+                    self.interpret_page_spans(PageInterpretation {
                         page_index,
-                        crate::extractors::TextExtractionConfig::default(),
-                        HashSet::new(),
-                        HashSet::new(),
+                        config: crate::extractors::TextExtractionConfig::default(),
+                        excluded_layers: HashSet::new(),
+                        excluded_inks: HashSet::new(),
                         script_geometry,
-                        false,
-                        capture,
+                        skip_nonpainting_text: false,
+                        capture_cmsy: capture,
                         pair_geometries,
-                        "page_pass",
-                    )
+                        caller: "page_pass",
+                    })
                 })
             });
         let mut page = page?;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_PAGE_PASS_INTERPRETATION.with(std::cell::Cell::take) {
+            hook(self);
+        }
         page.warnings = Arc::new(warnings);
         page.recovered = recovered;
         self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
@@ -533,7 +654,7 @@ impl PdfDocument {
         let preserved = page.preserved.take();
         let page = Arc::new(page);
         // The flattened entry is admitted first: the later passes read it more often. ~keep
-        let admitted = self.retain_interpretation(key, &page);
+        let admitted = self.retain_interpretation(key, &page, generation);
         tracing::trace!(
             target: LOG_TARGET,
             page_index,
@@ -582,7 +703,9 @@ impl PdfDocument {
                     .raw_page_spans_cache
                     .lock_or_recover()
                     .as_mut()
-                    .is_some_and(|cache| cache.insert(preserved_key, std::sync::Arc::new(preserved), bytes)),
+                    .is_some_and(|cache| {
+                        cache.insert_main(generation, preserved_key, std::sync::Arc::new(preserved), bytes)
+                    }),
                 None => false,
             };
             tracing::trace!(
@@ -635,9 +758,14 @@ impl PdfDocument {
 
     /// Share `page` with the page-pass cache when the passes run and its budget
     /// admits it, returning the estimated bytes it was stored with, or `None` when it was not
-    /// stored. The first admission check runs without walking the spans.
-    fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage) -> Option<usize> {
-        let bytes = self.admitted_bytes(&key, page, usize::MAX)?;
+    /// stored. Nothing is stored for a read that started under another cache `generation`. The
+    /// first admission check runs without walking the spans.
+    fn retain_interpretation(&self, key: RawSpanKey, page: &InterpretedPage, generation: Option<u64>) -> Option<usize> {
+        let Some(bytes) = self.admitted_bytes(&key, page, usize::MAX) else {
+            self.note_page_pass(PagePassEvent::BudgetMiss);
+            self.retain_recent(key, page, generation);
+            return None;
+        };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that
         // read, and the cache holds an exact-capacity copy instead, as many bytes fewer as the slack.
         let copy = InterpretedPage {
@@ -653,7 +781,7 @@ impl PdfDocument {
             .raw_page_spans_cache
             .lock_or_recover()
             .as_mut()
-            .is_some_and(|cache| cache.insert(key, Arc::new(copy), bytes));
+            .is_some_and(|cache| cache.insert_main(generation, key, Arc::new(copy), bytes));
         stored.then_some(bytes)
     }
 
@@ -719,17 +847,18 @@ impl PdfDocument {
         script_geometry: ScriptGeometry,
         skip_nonpainting_text: bool,
     ) -> Result<Vec<crate::layout::TextSpan>> {
-        let page = self.interpret_page_spans(
+        self.note_page_pass(PagePassEvent::UncachedRead);
+        let page = self.interpret_page_spans(PageInterpretation {
             page_index,
             config,
             excluded_layers,
             excluded_inks,
             script_geometry,
             skip_nonpainting_text,
-            false,
-            false,
-            "uncached",
-        )?;
+            capture_cmsy: false,
+            pair_geometries: false,
+            caller: "uncached",
+        })?;
         self.record_mc_actualtext(page_index, page.mc_actualtext.map(Arc::unwrap_or_clone));
         Ok(Arc::unwrap_or_clone(page.spans))
     }
@@ -789,20 +918,21 @@ impl PdfDocument {
     /// effect it produces is returned in [`InterpretedPage`] for the caller to
     /// record. With `pair_geometries`, a [`ScriptGeometry::Flatten`] read also
     /// returns the page's preserved-geometry spans from the same content run.
-    fn interpret_page_spans(
-        &self,
-        page_index: usize,
-        config: crate::extractors::TextExtractionConfig,
-        excluded_layers: HashSet<String>,
-        excluded_inks: HashSet<String>,
-        script_geometry: ScriptGeometry,
-        skip_nonpainting_text: bool,
-        capture_cmsy: bool,
-        pair_geometries: bool,
-        caller: &'static str,
-    ) -> Result<InterpretedPage> {
+    fn interpret_page_spans(&self, request: PageInterpretation) -> Result<InterpretedPage> {
+        let PageInterpretation {
+            page_index,
+            config,
+            excluded_layers,
+            excluded_inks,
+            script_geometry,
+            skip_nonpainting_text,
+            capture_cmsy,
+            pair_geometries,
+            caller,
+        } = request;
         #[cfg(test)]
         PAGE_SPAN_INTERPRETATIONS.with(|count| count.set(count.get() + 1));
+        self.note_page_pass(PagePassEvent::Interpretation);
         let span = tracing::trace_span!(
             target: LOG_TARGET,
             "xberg_native_pdf::interpret_page",
@@ -1165,22 +1295,23 @@ impl PdfDocument {
     ) -> Result<RawPageSpans> {
         let filtered = !excluded_layers.is_empty() || !excluded_inks.is_empty();
         let read = if filtered {
+            self.note_page_pass(PagePassEvent::UncachedRead);
             // Captured only so that a later ordering can repeat them; the pushes and charges
             // still reach the document now. ~keep
             let ((page, warnings), recovered) =
                 crate::extractors::recovery_tally::capture_recoveries(self.recovery_counts(), || {
                     crate::extractors::warnings::capture_pushes(&self.warning_sink, || {
-                        self.interpret_page_spans(
+                        self.interpret_page_spans(PageInterpretation {
                             page_index,
-                            crate::extractors::TextExtractionConfig::default(),
+                            config: crate::extractors::TextExtractionConfig::default(),
                             excluded_layers,
                             excluded_inks,
-                            ScriptGeometry::Flatten,
-                            false,
-                            false,
-                            false,
-                            "raw_filtered",
-                        )
+                            script_geometry: ScriptGeometry::Flatten,
+                            skip_nonpainting_text: false,
+                            capture_cmsy: false,
+                            pair_geometries: false,
+                            caller: "raw_filtered",
+                        })
                     })
                 });
             let mut page = page?;
@@ -3031,11 +3162,15 @@ impl PdfDocument {
     /// this twice (once for spans, once for chars), so handing back the `Arc`
     /// avoids copying the decompressed stream on every call.
     pub(crate) fn cached_page_content(&self, page_index: usize) -> Result<std::sync::Arc<Vec<u8>>> {
-        {
+        // The generation is captured with the miss: the decode below runs unlocked, and a clear
+        // that lands meanwhile (`authenticate`) retires the settings those bytes were read under.
+        let (generation, cached) = {
             let mut cache = self.page_content_cache.lock_or_recover();
-            if let Some(data) = cache.get(&page_index) {
-                return Ok(std::sync::Arc::clone(data));
-            }
+            let generation = cache.generation();
+            (generation, cache.get(&page_index).cloned())
+        };
+        if let Some(data) = cached {
+            return Ok(data);
         }
 
         self.ensure_encryption_initialized()?;
@@ -3082,9 +3217,15 @@ impl PdfDocument {
         let mut content_data = content_data;
         content_data.shrink_to_fit();
         let content_data = std::sync::Arc::new(content_data);
-        self.page_content_cache
-            .lock_or_recover()
-            .insert(page_index, std::sync::Arc::clone(&content_data));
+        #[cfg(test)]
+        if let Some(hook) = AFTER_PAGE_CONTENT_DECODE.with(std::cell::Cell::take) {
+            hook(self);
+        }
+        self.page_content_cache.lock_or_recover().insert_if_current(
+            page_index,
+            std::sync::Arc::clone(&content_data),
+            generation,
+        );
 
         Ok(content_data)
     }

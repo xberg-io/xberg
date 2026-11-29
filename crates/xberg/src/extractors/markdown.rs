@@ -179,6 +179,10 @@ impl MarkdownExtractor {
         // `End(Item)` let that trailing text fall through to the paragraph guard below
         // and be emitted as a bare paragraph instead of list-item content (GH#1459).
         let mut in_list_item: usize = 0;
+        // Per open item: whether a block (table, code, heading, formula) already follows its
+        // text. Text after that block continues the item as a paragraph; pushed as a list item
+        // it would render as an extra item (GH#3576). A sublist does not set it.
+        let mut item_holds_block: Vec<bool> = Vec::new();
         let mut in_image = false;
         let mut image_alt = String::new();
         let mut image_url: Option<String> = None;
@@ -215,6 +219,12 @@ impl MarkdownExtractor {
         // item's own text waits for `End(Item)`, so without this flush the block would land
         // before the text of the item that holds it. See GH#1459. ~keep
         macro_rules! flush_list_item_text {
+            (block) => {
+                flush_list_item_text!();
+                if let Some(holds_block) = item_holds_block.last_mut() {
+                    *holds_block = true;
+                }
+            };
             () => {
                 if in_list_item > 0 {
                     let trimmed = list_item_text.trim();
@@ -226,7 +236,11 @@ impl MarkdownExtractor {
                             &list_item_text,
                             trimmed,
                         );
-                        let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                        let idx = if item_holds_block.last() == Some(&true) {
+                            b.push_paragraph(trimmed, annotations, None, None)
+                        } else {
+                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                        };
                         inline_images.flush(
                             &mut b,
                             FootnoteRefHolder::ListItem(in_list_item),
@@ -245,7 +259,7 @@ impl MarkdownExtractor {
         for event in events {
             match event {
                 Event::Start(Tag::Heading { level, .. }) => {
-                    flush_list_item_text!();
+                    flush_list_item_text!(block);
                     heading_text.clear();
                     heading_annotations.clear();
                     annotation_starts.clear();
@@ -514,13 +528,13 @@ impl MarkdownExtractor {
                     }
                 }
                 Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(lang))) => {
-                    flush_list_item_text!();
+                    flush_list_item_text!(block);
                     code_text.clear();
                     code_lang = normalize_fence_lang(lang);
                     in_code_block = true;
                 }
                 Event::Start(Tag::CodeBlock(_)) => {
-                    flush_list_item_text!();
+                    flush_list_item_text!(block);
                     code_text.clear();
                     code_lang = None;
                     in_code_block = true;
@@ -580,6 +594,7 @@ impl MarkdownExtractor {
                     list_item_annotations.clear();
                     annotation_starts.clear();
                     in_list_item += 1;
+                    item_holds_block.push(false);
                 }
                 Event::End(TagEnd::Item) => {
                     let item_depth = in_list_item;
@@ -593,15 +608,20 @@ impl MarkdownExtractor {
                             &list_item_text,
                             trimmed,
                         );
-                        let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                        let idx = if item_holds_block.last() == Some(&true) {
+                            b.push_paragraph(trimmed, annotations, None, None)
+                        } else {
+                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                        };
                         inline_images.flush(&mut b, FootnoteRefHolder::ListItem(item_depth), idx, &list_item_text);
                     }
                     pending_footnote_refs.flush(&mut b, FootnoteRefHolder::ListItem(item_depth));
+                    item_holds_block.pop();
                     list_item_text.clear();
                     list_item_annotations.clear();
                 }
                 Event::Start(Tag::Table(_)) => {
-                    flush_list_item_text!();
+                    flush_list_item_text!(block);
                     table_rows.clear();
                 }
                 Event::End(TagEnd::Table) => {
@@ -842,7 +862,7 @@ impl MarkdownExtractor {
                     }
                 }
                 Event::DisplayMath(s) => {
-                    flush_list_item_text!();
+                    flush_list_item_text!(block);
                     let trimmed = s.trim();
                     if !trimmed.is_empty() {
                         let idx = b.push_formula(trimmed, None, None);
@@ -1661,6 +1681,7 @@ nested:
             .iter()
             .filter_map(|e| match e.kind {
                 ElementKind::ListItem { .. } => Some(format!("item {}", e.text)),
+                ElementKind::Paragraph => Some(format!("paragraph {}", e.text)),
                 ElementKind::Code => Some(format!("code {}", e.text)),
                 ElementKind::Heading { .. } => Some(format!("heading {}", e.text)),
                 ElementKind::Formula => Some(format!("formula {}", e.text)),
@@ -1709,6 +1730,73 @@ nested:
                 "{:?}: the item's text must come before its blocks",
                 String::from_utf8_lossy(md)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_text_after_a_table_in_the_same_list_item_gh3576() {
+        let md = b"1. Intro\n\n   | a |\n   |---|\n   | 1 |\n\n   Explanation.\n2. Next\n";
+        let doc = MarkdownExtractor::new()
+            .extract_content(md, "text/markdown", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert_eq!(
+            markdown,
+            "1. Intro\n   \n   | a |\n   | --- |\n   | 1 |\n   \n   Explanation.\n\n2. Next\n"
+        );
+        let mut options = comrak::Options::default();
+        options.extension.table = true;
+        let arena = comrak::Arena::new();
+        let root = comrak::parse_document(&arena, &markdown, &options);
+        let items = root
+            .descendants()
+            .filter(|node| matches!(node.data.borrow().value, comrak::nodes::NodeValue::Item(..)))
+            .count();
+        assert_eq!(items, 2, "the rendered list must read back as two items");
+    }
+
+    #[tokio::test]
+    async fn should_keep_text_after_a_block_in_the_same_list_item_gh3576() {
+        let cases: [(&[u8], &[&str]); 4] = [
+            (
+                b"1. | a |\n   |---|\n   | 1 |\n\n   Explanation.\n2. Next\n",
+                &["table", "paragraph Explanation.", "item Next"],
+            ),
+            (
+                b"- Install:\n\n  ```\n  pip install x\n  ```\n\n  Then run it.\n- next\n",
+                &[
+                    "item Install:",
+                    "code pip install x",
+                    "paragraph Then run it.",
+                    "item next",
+                ],
+            ),
+            (
+                b"- Formula:\n\n  $$x^2$$\n\n  where x is real.\n- next\n",
+                &[
+                    "item Formula:",
+                    "formula x^2",
+                    "paragraph where x is real.",
+                    "item next",
+                ],
+            ),
+            (
+                b"- Steps\n\n  # Heading in item\n\n  More text.\n- next\n",
+                &[
+                    "item Steps",
+                    "heading Heading in item",
+                    "paragraph More text.",
+                    "item next",
+                ],
+            ),
+        ];
+        for (md, expected) in cases {
+            let doc = MarkdownExtractor::new()
+                .extract_content(md, "text/markdown", &ExtractionConfig::default())
+                .await
+                .expect("extraction should succeed");
+            assert_eq!(block_sequence(&doc), expected, "{:?}", String::from_utf8_lossy(md));
         }
     }
 

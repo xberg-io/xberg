@@ -15,7 +15,11 @@ use xberg::{ExtractionConfig, OcrConfig, PageConfig};
 
 const SCAN_SHA256: &str = "874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7";
 const ENGLISH_SHA256: &str = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2";
-const PAGE_PREFIX_SHA256: &str = "5fa27992d61fb06275a84e4029f9ed283c37d0e35768c3cec0743bb5d617c353";
+// ~keep Tesseract 5.5.5 reads page nine with 521 words (5.5.4: 520) and changes only the prefix;
+// the caption is unchanged. Against `pdftotext` of `pdf/docling.pdf`, 5.5.5 matches 737, 778 and 350
+// words on pages 7, 8 and 9 (5.5.4: 726, 781 and 355); the page-nine loss is inside the Figure 4
+// table image.
+const PAGE_PREFIX_SHA256: &str = "949219eb7d48dd60cf18ebfcb8b33a72211d83fb55afa1baa1afd9287a1b0b55";
 const CAPTION_START: &str = "Figure 4:";
 /// The Figure 4 caption as the stored-scan read of page nine (#2578) spells it, one wrapped line
 /// per line. Since 0d73a7dc33 rejects the false caption grid, that read replaces the rendered read
@@ -64,7 +68,7 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     assert_eq!(page.page_number, 9);
     let confidence = page.ocr_confidence.as_ref().expect("accepted page OCR");
     assert_eq!(confidence.backend, "tesseract");
-    assert_eq!(confidence.word_count, 520);
+    assert_eq!(confidence.word_count, 521);
     assert!(document.ocr_elements.is_none(), "internal evidence must stay private");
 
     assert_eq!(document.content.matches(CAPTION_START).count(), 1);

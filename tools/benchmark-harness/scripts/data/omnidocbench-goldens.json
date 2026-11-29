@@ -1,0 +1,456 @@
+{
+  "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7",
+  "teds": [
+    {
+      "name": "identical",
+      "pred": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "missing_row",
+      "pred": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "teds": 0.6666666666666667,
+      "teds_structure": 0.6666666666666667
+    },
+    {
+      "name": "colspan_difference",
+      "pred": "<table><tr><td>Header</td><td></td></tr><tr><td>a</td><td>b</td></tr></table>",
+      "gt": "<table><tr><td colspan=\"2\">Header</td></tr><tr><td>a</td><td>b</td></tr></table>",
+      "teds": 0.6666666666666667,
+      "teds_structure": 0.6666666666666667
+    },
+    {
+      "name": "rowspan_difference",
+      "pred": "<table><tr><td>k</td><td>v1</td></tr><tr><td></td><td>v2</td></tr></table>",
+      "gt": "<table><tr><td rowspan=\"2\">k</td><td>v1</td></tr><tr><td>v2</td></tr></table>",
+      "teds": 0.6666666666666667,
+      "teds_structure": 0.6666666666666667
+    },
+    {
+      "name": "cell_text_difference",
+      "pred": "<table><tr><td>abce</td><td>x</td></tr></table>",
+      "gt": "<table><tr><td>abcd</td><td>x</td></tr></table>",
+      "teds": 0.9166666666666666,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "inline_bold_counts",
+      "pred": "<table><tr><td>x</td><td>y</td></tr></table>",
+      "gt": "<table><tr><td><b>x</b></td><td>y</td></tr></table>",
+      "teds": 0.8333333333333334,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "sup_is_cleaned",
+      "pred": "<table><tr><td>x2</td><td>y</td></tr></table>",
+      "gt": "<table><tr><td>x<sup>2</sup></td><td>y</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "line_break_in_cell",
+      "pred": "<table><tr><td>a<br>b</td><td>c</td></tr></table>",
+      "gt": "<table><tr><td>a b</td><td>c</td></tr></table>",
+      "teds": 0.875,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "header_and_sections",
+      "pred": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+      "gt": "<table><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "symbol_normalization",
+      "pred": "<table><tr><td>Pass</td><td>✓</td></tr><tr><td>Range</td><td>−</td></tr></table>",
+      "gt": "<table><tr><td>Pass</td><td>\\checkmark</td></tr><tr><td>Range</td><td>-</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "math_alttext",
+      "pred": "<table><tr><td><math alttext=\"x^2\">x2</math></td><td>y</td></tr></table>",
+      "gt": "<table><tr><td>$x^2$</td><td>y</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "entities_and_whitespace",
+      "pred": "<table>\n  <tr>\n    <td> A &amp; B </td>\n    <td>&lt;5</td>\n  </tr>\n</table>",
+      "gt": "<table><tr><td>A & B</td><td>&lt;5</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "cells_moved_across_rows",
+      "pred": "<table><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table>",
+      "gt": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+      "teds": 0.5,
+      "teds_structure": 0.5
+    },
+    {
+      "name": "styled_attributes",
+      "pred": "<table class=\"t\" style=\"x\"><tr><td style=\"color:red\" align=\"left\">1</td><td width=\"10\">2</td></tr></table>",
+      "gt": "<table><tr><td>1</td><td>2</td></tr></table>",
+      "teds": 1.0,
+      "teds_structure": 1.0
+    },
+    {
+      "name": "larger_table",
+      "pred": "<table><tr><td>Year</td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>5</td></tr></table>",
+      "gt": "<table><tr><td>Year</td><td colspan=\"3\">Financials</td></tr><tr><td></td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>6</td></tr></table>",
+      "teds": 0.782608695652174,
+      "teds_structure": 0.8695652173913043
+    },
+    {
+      "name": "empty_prediction_table",
+      "pred": "<table></table>",
+      "gt": "<table><tr><td>a</td></tr></table>",
+      "teds": 0.0,
+      "teds_structure": 0.0
+    }
+  ],
+  "normalized_html_table": [
+    {
+      "input": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>Header</td><td></td></tr><tr><td>a</td><td>b</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>Header</td><td></td></tr><tr><td>a</td><td>b</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>k</td><td>v1</td></tr><tr><td></td><td>v2</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>k</td><td>v1</td></tr><tr><td></td><td>v2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>abce</td><td>x</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>abce</td><td>x</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>x</td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>x</td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>x2</td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>x2</td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a<br>b</td><td>c</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a<br/>b</td><td>c</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>Pass</td><td>✓</td></tr><tr><td>Range</td><td>−</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>Pass</td><td>√</td></tr><tr><td>Range</td><td>—</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td><math alttext=\"x^2\">x2</math></td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>x^2</td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table>\n  <tr>\n    <td> A &amp; B </td>\n    <td>&lt;5</td>\n  </tr>\n</table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>A & B</td><td><5</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table class=\"t\" style=\"x\"><tr><td style=\"color:red\" align=\"left\">1</td><td width=\"10\">2</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>1</td><td>2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>Year</td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>5</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>Year</td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>5</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table></table>",
+      "expected": "<html><body><table border=\"1\" ></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td colspan=\"2\">Header</td></tr><tr><td>a</td><td>b</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td colspan=\"2\">Header</td></tr><tr><td>a</td><td>b</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td rowspan=\"2\">k</td><td>v1</td></tr><tr><td>v2</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td rowspan=\"2\">k</td><td>v1</td></tr><tr><td>v2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>abcd</td><td>x</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>abcd</td><td>x</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td><b>x</b></td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td><b>x</b></td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>x<sup>2</sup></td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>x2</td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a b</td><td>c</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a b</td><td>c</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>h1</td><td>h2</td></tr><tr><td>1</td><td>2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>Pass</td><td>\\checkmark</td></tr><tr><td>Range</td><td>-</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>Pass</td><td>√</td></tr><tr><td>Range</td><td>—</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>$x^2$</td><td>y</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>x^2</td><td>y</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>A & B</td><td>&lt;5</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>A & B</td><td><5</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>1</td><td>2</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>1</td><td>2</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>Year</td><td colspan=\"3\">Financials</td></tr><tr><td></td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>6</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>Year</td><td colspan=\"3\">Financials</td></tr><tr><td></td><td>Revenue</td><td>Cost</td><td>Profit</td></tr><tr><td>2021</td><td>10</td><td>7</td><td>3</td></tr><tr><td>2022</td><td>12</td><td>8</td><td>4</td></tr><tr><td>2023</td><td>15</td><td>9</td><td>6</td></tr></table></body></html>"
+    },
+    {
+      "input": "<table><tr><td>a</td></tr></table>",
+      "expected": "<html><body><table border=\"1\" ><tr><td>a</td></tr></table></body></html>"
+    },
+    {
+      "input": "no table here",
+      "expected": ""
+    },
+    {
+      "input": "<TABLE><TR><TD>a<TD>b</TABLE>",
+      "expected": ""
+    }
+  ],
+  "normalized_text": [
+    {
+      "input": "Fig.2. Maximal oxygen consumption $ \\mathrm{V O_{2} m a x} $ of the fat free mass(FFM).",
+      "expected": "Fig2MaximaloxygenconsumptionVO_2maxofthefatfreemassFFM"
+    },
+    {
+      "input": "metal contents ( $ \\mu g $ $ g^{-1} $ ）in sediments",
+      "expected": "metalcontentsμgg1insediments"
+    },
+    {
+      "input": "$ ^{1} $ Return-to-date, reserve pool still open.",
+      "expected": "1Returntodatereservepoolstillopen"
+    },
+    {
+      "input": "$ \\copyright $ 2014 WILEY-VCH Verlag GmbH &Co.KGaA, Weinheim",
+      "expected": "2014WILEYVCHVerlagGmbHCoKGaAWeinheim"
+    },
+    {
+      "input": "0928-4931/$ - see front matter $ \\textcircled{c} $ 2003 Elsevier B.V. All rights reserved.",
+      "expected": "09284931seefrontmatterc2003ElsevierBVAllrightsreserved"
+    },
+    {
+      "input": "故宫红墙（显红色主要是因为含有 $ \\mathrm{Fe}_{2}\\mathrm{O}_{3}) $",
+      "expected": "故宫红墙显红色主要是因为含有Fe_2O_3"
+    },
+    {
+      "input": "水平进入水中， $ F_{向左}=F_{向右} $",
+      "expected": "水平进入水中F_向左F_向右"
+    },
+    {
+      "input": "Fig. 2. The $ m_{K^{+} K^{-}} $ mass distribution",
+      "expected": "Fig2Them_KKmassdistribution"
+    },
+    {
+      "input": "Table 1 The lattice parameters of the ZB, $ {\\mathrm{I \\bar{4} m}} 2 $ and Imm2 phases",
+      "expected": "Table1ThelatticeparametersoftheZBI4m2andImm2phases"
+    },
+    {
+      "input": "Fraction $ \\mathrm {I} $ = Exchangeable Fraction",
+      "expected": "FractionIExchangeableFraction"
+    },
+    {
+      "input": "① first ② second Ⓐ",
+      "expected": "1first2secondA"
+    },
+    {
+      "input": "$ \\alpha + \\beta = \\gamma $ and $\\sin x$ and $ 50\\% $",
+      "expected": "αβγandsinxand50"
+    },
+    {
+      "input": "Page 12 of 30",
+      "expected": "Page12of30"
+    },
+    {
+      "input": "km/n and a\\tb",
+      "expected": "kmandab"
+    },
+    {
+      "input": "$ \\frac{1}{2} \\sqrt{x} \\hat{y} \\ell $",
+      "expected": "12xŷℓ"
+    },
+    {
+      "input": "$ a & b $ and $ \\begin{array}{c} x \\end{array} $",
+      "expected": "abandbeginarraycxendarray"
+    }
+  ],
+  "normalized_formula": [
+    {
+      "input": "\\mathrm{E} = mc^{2}",
+      "expected": "e=mc^2"
+    },
+    {
+      "input": "$$ x \\quad \\text{if} \\; y $$",
+      "expected": "xify"
+    },
+    {
+      "input": "\\begin{array}{cc} a & b \\\\ c & d \\end{array}",
+      "expected": "ab\\\\cd"
+    },
+    {
+      "input": "\\tag{3} x + 1",
+      "expected": "x+1"
+    },
+    {
+      "input": "\\[ y = \\frac{1}{2} \\]",
+      "expected": "y=\\frac12"
+    },
+    {
+      "input": "\\left( \\frac{a}{b} \\right)^{2} \\nonumber",
+      "expected": "(\\fracab)^2"
+    },
+    {
+      "input": "\\mathbfcal{X} \\phantom{abc} \\hspace{1cm} z.",
+      "expected": "calxz"
+    },
+    {
+      "input": "f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}",
+      "expected": "f(x)=1x>0\\\\0otherwise"
+    },
+    {
+      "input": "text \\( a_{1} \\) more",
+      "expected": "a_1"
+    },
+    {
+      "input": "\\textcircled{1} \\mid x \\vert",
+      "expected": "1|x|"
+    },
+    {
+      "input": "{{a}} + {b+c} + {\\alpha}",
+      "expected": "a+b+c+{\\alpha}"
+    }
+  ],
+  "tables_in_output": [
+    {
+      "markdown": "Intro text\n\n| Name | Time |\n|---|---|\n| run | 12:30 |\n| walk | 5 |\n\nAfter.",
+      "expected": [
+        "<table border=\"1\" >\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">Name</td>\n      <td colspan=\"1\" rowspan=\"1\">Time</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">run</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">walk</td>\n      <td colspan=\"1\" rowspan=\"1\">5</td>\n    </tr>\n</table>"
+      ]
+    },
+    {
+      "markdown": "<table><tr><td>x</td><td>y</td></tr></table>\n\nText\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+      "expected": [
+        "<table border=\"1\" >\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">a</td>\n      <td colspan=\"1\" rowspan=\"1\">b</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">1</td>\n      <td colspan=\"1\" rowspan=\"1\">2</td>\n    </tr>\n</table>",
+        "<table><tr><td>x</td><td>y</td></tr></table>"
+      ]
+    },
+    {
+      "markdown": "| only | row |\n\nprose",
+      "expected": []
+    },
+    {
+      "markdown": "| a | b | \n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n",
+      "expected": [
+        "<table border=\"1\" >\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">a</td>\n      <td colspan=\"1\" rowspan=\"1\">b</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">1</td>\n      <td colspan=\"1\" rowspan=\"1\">2</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">3</td>\n      <td colspan=\"1\" rowspan=\"1\">4</td>\n    </tr>\n</table>"
+      ]
+    },
+    {
+      "markdown": "Outer <table><tr><td><table><tr><td>in</td></tr></table></td></tr></table> end",
+      "expected": [
+        "<table><tr><td><table><tr><td>in</td></tr></table></td></tr></table>"
+      ]
+    },
+    {
+      "markdown": "```markdown\n| q | r |\n|---|---|\n| s | t |\n```",
+      "expected": [
+        "<table border=\"1\" >\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">q</td>\n      <td colspan=\"1\" rowspan=\"1\">r</td>\n    </tr>\n    <tr>\n      <td colspan=\"1\" rowspan=\"1\">s</td>\n      <td colspan=\"1\" rowspan=\"1\">t</td>\n    </tr>\n</table>"
+      ]
+    }
+  ],
+  "page_tables": [
+    {
+      "name": "unmatched_ground_truth_scores_zero",
+      "pred": [
+        "<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"
+      ],
+      "gt": [
+        "<table><tr><td>City</td><td>Population</td><td>Area</td></tr><tr><td>Oslo</td><td>700</td><td>454</td></tr></table>",
+        "<table><tr><td>Year</td><td>Revenue</td></tr><tr><td>2023</td><td>10</td></tr></table>"
+      ],
+      "teds": 0.5,
+      "teds_structure": 0.5,
+      "table_count": 2
+    },
+    {
+      "name": "extra_prediction_dropped",
+      "pred": [
+        "<table><tr><td>x</td></tr></table>",
+        "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"
+      ],
+      "gt": [
+        "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>"
+      ],
+      "teds": 1.0,
+      "teds_structure": 1.0,
+      "table_count": 1
+    },
+    {
+      "name": "no_prediction",
+      "pred": [],
+      "gt": [
+        "<table><tr><td>a</td><td>b</td></tr></table>"
+      ],
+      "teds": 0.0,
+      "teds_structure": 0.0,
+      "table_count": 1
+    },
+    {
+      "name": "two_by_two_swapped",
+      "pred": [
+        "<table><tr><td>k</td><td>v</td></tr><tr><td>1</td><td>2</td></tr></table>",
+        "<table><tr><td>p</td><td>q</td><td>r</td></tr></table>"
+      ],
+      "gt": [
+        "<table><tr><td>p</td><td>q</td><td>s</td></tr></table>",
+        "<table><tr><td>k</td><td>v</td></tr><tr><td>1</td><td>3</td></tr></table>"
+      ],
+      "teds": 0.7916666666666667,
+      "teds_structure": 1.0,
+      "table_count": 2
+    }
+  ]
+}

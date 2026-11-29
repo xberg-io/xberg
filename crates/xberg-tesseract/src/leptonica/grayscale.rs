@@ -1,6 +1,6 @@
 //! Build grayscale Leptonica images and read their pixel values.
 
-use super::{Pix, pixCreate, pixGetPixel, pixSetResolution};
+use super::{Pix, pixCreate, pixDestroy, pixGetData, pixGetPixel, pixGetWpl, pixSetResolution};
 use crate::error::{Result, TesseractError};
 use std::ffi::c_void;
 
@@ -29,6 +29,69 @@ impl Pix {
     /// `pix.h`; older releases shifted the codes left by one, which this build reads as a
     /// different operation. ~keep
     const PIX_SRC: i32 = 0xc;
+
+    /// Creates an 8 bpp grayscale Leptonica Pix from a byte-per-pixel buffer.
+    ///
+    /// `data` must contain exactly `width * height` bytes, one grayscale sample
+    /// (0-255) per pixel in left-to-right, top-to-bottom order. Rows are packed
+    /// straight into the Pix words the way Leptonica's `SET_DATA_BYTE` stores
+    /// them: pixel `x` of a row sits in word `x / 4` at bit shift
+    /// `24 - 8 * (x % 4)`, on either host byte order. The DPI is set to 300 x 300;
+    /// call [`Pix::set_resolution`] afterwards to match the source image.
+    ///
+    /// # Errors
+    ///
+    /// Returns `TesseractError::InvalidImageData` if `data.len()` does not equal
+    /// `width * height` or if either dimension is zero, and
+    /// `TesseractError::NullPointerError` if Leptonica's `pixCreate` returns null
+    /// or the Pix has no pixel data.
+    pub fn from_grayscale_bytes(data: &[u8], width: u32, height: u32) -> Result<Pix> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or(TesseractError::InvalidImageData)?;
+
+        if data.len() != expected || width == 0 || height == 0 {
+            return Err(TesseractError::InvalidImageData);
+        }
+
+        // SAFETY: only scalar arguments cross FFI. Leptonica rejects nonpositive signed
+        // dimensions, including u32 values that cast to negative, and allocates an 8 bpp Pix. ~keep
+        let pix_ptr = unsafe { pixCreate(width as i32, height as i32, 8) };
+        if pix_ptr.is_null() {
+            return Err(TesseractError::NullPointerError);
+        }
+
+        // SAFETY: the checked pixCreate result is live. This pointer borrows its pixel
+        // allocation and stays local to initialization. ~keep
+        let data_ptr = unsafe { pixGetData(pix_ptr) };
+        if data_ptr.is_null() {
+            let mut ptr = pix_ptr;
+            // SAFETY: this local slot holds the sole new Pix reference and is writable. ~keep
+            unsafe { pixDestroy(&mut ptr) };
+            return Err(TesseractError::NullPointerError);
+        }
+
+        // SAFETY: this live Pix was created at 8 bpp; pixGetWpl supplies the stride in words
+        // for its Leptonica allocation, at least width.div_ceil(4). ~keep
+        let wpl = unsafe { pixGetWpl(pix_ptr) } as usize;
+
+        for (row, samples) in data.chunks_exact(width as usize).enumerate() {
+            // SAFETY: the fresh Pix owns aligned, zeroed storage of height * wpl words, row is
+            // below height, and no other reference to it has been published. ~keep
+            let line = unsafe { std::slice::from_raw_parts_mut(data_ptr.add(row * wpl), wpl) };
+            for (word, pixels) in line.iter_mut().zip(samples.chunks(4)) {
+                // Row padding past the last pixel stays zero, as pixCreate left it. ~keep
+                *word = pixels.iter().enumerate().fold(0, |packed, (index, &value)| {
+                    packed | (u32::from(value) << (24 - 8 * index))
+                });
+            }
+        }
+
+        // SAFETY: pix_ptr holds a live, unpublished Pix, and the setter updates its DPI fields. ~keep
+        unsafe { pixSetResolution(pix_ptr, 300, 300) };
+
+        Ok(Pix { ptr: pix_ptr })
+    }
 
     /// Creates the 8 bpp grayscale Pix that `Pix::from_raw_rgb(data, width, height)?.to_grayscale()`
     /// returns, without ever holding the full-page 32 bpp Pix.

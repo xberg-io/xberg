@@ -1,0 +1,62 @@
+{
+  "document": "../../../../test_documents/.reference-ocr-cache/omnidocbench/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.pdf",
+  "file_type": "pdf",
+  "file_size": 311344,
+  "expected_frameworks": [
+    "xberg",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "mineru",
+    "pdfminer",
+    "pdfplumber",
+    "pdftotext",
+    "pymupdf4llm",
+    "pypdf",
+    "tika",
+    "unstructured"
+  ],
+  "metadata": {
+    "description": "OmniDocBench: book (reference-only, private bucket)",
+    "source": "omnidocbench",
+    "dataset": "omnidocbench",
+    "redistribute": "reference",
+    "opt_in": true,
+    "size_category": "small",
+    "language": "simplified_chinese",
+    "layout": "single_column",
+    "data_source": "book",
+    "page_count": 1,
+    "heading_levels": "unannotated",
+    "omnidocbench": {
+      "page_id": "docstructbench_dianzishu_zhongwenzaixian-o.O-63711094.pdf_56",
+      "dataset_revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec",
+      "pdf_revision": "f5f559bddf50e36f7f9899d842d0006f13ce8afc",
+      "evaluator_revision": "baf13e5a009cb3bc7400ab7891b6a05d7fd330b7"
+    },
+    "requires_ocr": false,
+    "text_layer_chars": 610,
+    "layout_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.layout.json",
+      "sha256": "10b57198385863ab9130915a85e297e750a9809c3897001e7cc1287eafa899e3"
+    },
+    "table_html_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.html",
+      "sha256": "baea69a11d78f5c0c6ec892d7a844b3339e7c3add797e5d783a7bb2e777f7bc9"
+    },
+    "ignorable_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.ignorable.json",
+      "sha256": "153d1e4a035da595f1d52e42fcbc06b1f4d8022af9cb3057917e6a8d79d49c03"
+    },
+    "structural_ground_truth": {
+      "file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.structural.json",
+      "sha256": "5a38fac93768ae8511fd6db01b8bef8c019e0f29292a54f42d47c97516416b0e"
+    }
+  },
+  "ground_truth": {
+    "text_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.txt",
+    "markdown_file": "../../../../test_documents/.reference-ocr-cache/omnidocbench/ground_truth/pdf/omnidoc_docstructbench_dianzishu_zhongwenzaixian-o_O-63711094_pdf_56_3eca3649.md",
+    "source": "omnidocbench",
+    "revision": "aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec"
+  }
+}

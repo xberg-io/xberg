@@ -202,7 +202,8 @@ pub(crate) async fn vlm_ocr(
     });
 
     let mut request = ChatCompletionRequest::default();
-    request.model = normalize_vlm_model(&config.model, config.base_url.as_deref());
+    request.model =
+        super::client::request_model_for(&normalize_vlm_model(&config.model, config.base_url.as_deref()), config);
     request.messages = vec![message];
     super::client::apply_request_time_params(&mut request, config)?;
 

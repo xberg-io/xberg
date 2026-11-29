@@ -1,15 +1,16 @@
 {
-	"document": "../../../test_documents/wordperfect/wp_mac3.wpd",
-	"file_type": "wpd",
-	"file_size": 504,
-	"expected_frameworks": ["xberg", "tika"],
-	"metadata": {
-		"description": "WordPerfect for Mac document",
-		"category": "wordperfect"
-	},
-	"ground_truth": {
-		"text_file": "../../../test_documents/ground_truth/wordperfect/wp_mac3.txt",
-		"markdown_file": "../../../test_documents/ground_truth/wordperfect/wp_mac3.md",
-		"source": "manual"
-	}
+  "document": "../../../test_documents/wordperfect/wp_mac3.wpd",
+  "file_type": "wpd",
+  "file_size": 504,
+  "expected_frameworks": ["xberg", "tika"],
+  "metadata": {
+    "role": "eval",
+    "description": "WordPerfect for Mac document",
+    "category": "wordperfect"
+  },
+  "ground_truth": {
+    "text_file": "../../../test_documents/ground_truth/wordperfect/wp_mac3.txt",
+    "markdown_file": "../../../test_documents/ground_truth/wordperfect/wp_mac3.md",
+    "source": "manual"
+  }
 }

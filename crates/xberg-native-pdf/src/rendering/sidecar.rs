@@ -248,6 +248,13 @@ pub(crate) struct CmykSidecar {
     /// The two stacks share one buffer so every snapshot, soft-mask
     /// attenuation and knockout restore of the lanes covers both.
     spots: Vec<u8>,
+    /// The spot inks an overprint laid on the composite raster, which the process plates do not
+    /// hold, eight bytes per pixel: the RGB factor they multiply the process colour by (255 = none)
+    /// and a spare byte, then the RGBA the pixel held once they were laid. A later paint that
+    /// rebuilds the raster from the plates lays the factor back while the pixel still holds that
+    /// RGBA; any other paint changes the pixel and so retires it. Allocated on the first spot
+    /// overprint. ~keep
+    spot_sim: Option<Vec<u8>>,
 }
 
 impl CmykSidecar {
@@ -267,11 +274,33 @@ impl CmykSidecar {
             cmyk,
             spot_names,
             spots,
+            spot_sim: None,
         }
     }
 
     pub(crate) fn image_buffer_bytes(&self) -> u64 {
-        self.cmyk.capacity() as u64 + self.spots.capacity() as u64
+        let spot_sim = self.spot_sim.as_ref().map_or(0, Vec::capacity);
+        self.cmyk.capacity() as u64 + self.spots.capacity() as u64 + spot_sim as u64
+    }
+
+    /// The spot simulation factor at `pixel` while the pixel still holds `current`, the RGBA
+    /// recorded when it was laid; `None` when none was laid or another paint has since replaced it.
+    pub(crate) fn spot_sim_factor(&self, pixel: usize, current: &[u8]) -> Option<[u8; 3]> {
+        let entry = self.spot_sim.as_ref()?.get(pixel * 8..pixel * 8 + 8)?;
+        (entry[4..8] == current[..4] && entry[..3] != [255, 255, 255]).then(|| [entry[0], entry[1], entry[2]])
+    }
+
+    /// Record the spot simulation `factor` at `pixel`, laid on a pixel that now holds `rgba`.
+    pub(crate) fn set_spot_sim(&mut self, pixel: usize, factor: [u8; 3], rgba: [u8; 4]) {
+        if self.spot_sim.is_none() && factor == [255, 255, 255] {
+            return;
+        }
+        let pixels = (self.dims.0 as usize) * (self.dims.1 as usize);
+        let plane = self.spot_sim.get_or_insert_with(|| vec![255; pixels * 8]);
+        if let Some(entry) = plane.get_mut(pixel * 8..pixel * 8 + 8) {
+            entry[..3].copy_from_slice(&factor);
+            entry[4..].copy_from_slice(&rgba);
+        }
     }
 
     /// Pixmap dimensions in `(width, height)` order.

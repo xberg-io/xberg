@@ -2,7 +2,7 @@
   "document": "../../../test_documents/images/cord_receipt_10.jpg",
   "file_type": "jpg",
   "file_size": 109666,
-  "expected_frameworks": ["xberg"],
+  "expected_frameworks": ["xberg", "docling", "liteparse", "mineru", "tika", "unstructured"],
   "metadata": {
     "description": "CORD receipt image",
     "category": "image-ocr-realgt",

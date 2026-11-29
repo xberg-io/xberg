@@ -1,51 +1,84 @@
 #!/usr/bin/env bash
+# Download the pinned OmniDocBench annotations and original PDF pages, then verify them.
+#
+# Usage: download_omnidocbench.sh [--write-manifest | --verify-only] [TARGET_DIR]
+#
+# OmniDocBench.json comes from the pinned dataset revision; ori_pdfs/ from the pinned PDF revision
+# (v1.5 removed ori_pdfs/ from the Hub). Both pins live in data/omnidocbench-upstream.json.
+#
+#   (no flag)         hf download (re-fetches any missing or locally changed file), then verify
+#                     every file against data/omnidocbench-sha256.json.
+#   --write-manifest  hf download, check every file against the pinned Hub tree, then (re)write
+#                     data/omnidocbench-sha256.json.
+#   --verify-only     no network: verify TARGET_DIR against data/omnidocbench-sha256.json, failing
+#                     on any missing, extra or changed file.
+# The bytes are reference-only (dataset card: research use, not commercial): keep TARGET_DIR out of git.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_DIR="${SCRIPT_DIR}/../datasets/omnidocbench"
-TARGET_DIR="${1:-$DEFAULT_DIR}"
+UPSTREAM="${SCRIPT_DIR}/data/omnidocbench-upstream.json"
+MANIFEST_TOOL="${SCRIPT_DIR}/omnidocbench_manifest.py"
+HF_CLI="${HF_CLI:-hf}"
 
-HF_BASE="https://huggingface.co/datasets/opendatalab/OmniDocBench/resolve/main"
+write_manifest=0
+verify_only=0
+target_dir=""
+for arg in "$@"; do
+  case "$arg" in
+  --write-manifest) write_manifest=1 ;;
+  --verify-only) verify_only=1 ;;
+  -*)
+    echo "unknown option: $arg" >&2
+    exit 2
+    ;;
+  *)
+    if [ -n "$target_dir" ]; then
+      echo "only one TARGET_DIR may be given" >&2
+      exit 2
+    fi
+    target_dir="$arg"
+    ;;
+  esac
+done
+target_dir="${target_dir:-${SCRIPT_DIR}/../datasets/omnidocbench}"
 
-mkdir -p "$TARGET_DIR"
-
-if [ -f "$TARGET_DIR/OmniDocBench.json" ]; then
-  echo "OmniDocBench.json already exists, skipping"
-else
-  echo "Downloading OmniDocBench.json (65 MB)..."
-  curl -f -L -o "$TARGET_DIR/OmniDocBench.json" "$HF_BASE/OmniDocBench.json"
+if [ "$write_manifest" -eq 1 ] && [ "$verify_only" -eq 1 ]; then
+  echo "--write-manifest and --verify-only are mutually exclusive" >&2
+  exit 2
 fi
 
-if [ -d "$TARGET_DIR/images" ] && [ "$(find "$TARGET_DIR/images" -maxdepth 1 -type f 2>/dev/null | wc -l)" -gt 100 ]; then
-  echo "images/ directory already populated ($(find "$TARGET_DIR/images" -maxdepth 1 -type f | wc -l) files), skipping"
-else
-  if command -v huggingface-cli &>/dev/null; then
-    echo "Downloading full dataset via huggingface-cli..."
-    huggingface-cli download opendatalab/OmniDocBench \
-      --repo-type dataset \
-      --local-dir "$TARGET_DIR" \
-      --include "images/*" "ori_pdfs/*" "OmniDocBench.json"
-  elif command -v git-lfs &>/dev/null || git lfs version &>/dev/null 2>&1; then
-    echo "Downloading via git-lfs clone..."
-    TEMP_CLONE="$(mktemp -d)"
-    git clone --depth 1 "https://huggingface.co/datasets/opendatalab/OmniDocBench" "$TEMP_CLONE"
-    cd "$TEMP_CLONE" && git lfs pull
-    cp -r "$TEMP_CLONE/images" "$TARGET_DIR/"
-    cp -r "$TEMP_CLONE/ori_pdfs" "$TARGET_DIR/"
-    rm -rf "$TEMP_CLONE"
-  else
-    echo "ERROR: Need either huggingface-cli or git-lfs to download images."
-    echo ""
-    echo "Install one of:"
-    echo "  pip install huggingface-hub   # then: huggingface-cli"
-    echo "  brew install git-lfs          # then: git lfs install"
-    exit 1
-  fi
+if [ "$verify_only" -eq 1 ]; then
+  exec python3 "$MANIFEST_TOOL" verify "$target_dir"
 fi
 
-echo ""
-echo "OmniDocBench downloaded to: $TARGET_DIR"
-echo "  Annotations: $(wc -c <"$TARGET_DIR/OmniDocBench.json" | tr -d ' ') bytes"
-[ -d "$TARGET_DIR/images" ] && echo "  Images: $(find "$TARGET_DIR/images" -maxdepth 1 -type f | wc -l | tr -d ' ') files"
-[ -d "$TARGET_DIR/ori_pdfs" ] && echo "  PDFs: $(find "$TARGET_DIR/ori_pdfs" -maxdepth 1 -type f | wc -l | tr -d ' ') files"
+if ! command -v "$HF_CLI" >/dev/null 2>&1; then
+  echo "ERROR: '$HF_CLI' not found; install huggingface_hub >= 1.0 (provides 'hf') or set HF_CLI." >&2
+  exit 1
+fi
+
+pin() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sources"]["omnidocbench-v1"][sys.argv[2]])' \
+    "$UPSTREAM" "$1"
+}
+repo="$(pin dataset)"
+dataset_revision="$(pin dataset_revision)"
+pdf_revision="$(pin pdf_revision)"
+
+mkdir -p "$target_dir"
+
+echo "Downloading OmniDocBench.json at ${dataset_revision}..."
+"$HF_CLI" download "$repo" OmniDocBench.json \
+  --repo-type dataset --revision "$dataset_revision" --local-dir "$target_dir"
+
+echo "Downloading ori_pdfs/ at ${pdf_revision}..."
+"$HF_CLI" download "$repo" \
+  --repo-type dataset --revision "$pdf_revision" --include "ori_pdfs/*" --local-dir "$target_dir"
+
+if [ "$write_manifest" -eq 1 ]; then
+  python3 "$MANIFEST_TOOL" write "$target_dir"
+else
+  python3 "$MANIFEST_TOOL" verify "$target_dir"
+fi
+
+echo "OmniDocBench downloaded and verified in: $target_dir"

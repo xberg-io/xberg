@@ -345,6 +345,12 @@ fn per_fixture_row_carries_every_measured_field_losslessly() {
         extra_tokens: vec![("bar".to_string(), 1)],
         correct: false,
         reading_order_score: None,
+        f1_score_text_excluding_ignorable: None,
+        table_teds: None,
+        table_teds_structure: None,
+        table_count: None,
+        formula_edit_distance_hungarian: None,
+        formula_count: None,
     });
     result.pdf_metadata = Some(PdfMetadata {
         has_text_layer: true,
