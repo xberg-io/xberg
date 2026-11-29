@@ -69,8 +69,8 @@ impl<'doc> TextExtractor<'doc> {
             tj_span_buffer: None,
             span_sequence_counter: 0,
             pen_seam: None,
-            pen_continuations: HashSet::new(),
-            ocr_layer_spans: HashSet::new(),
+            pen_continuations: AHashSet::new(),
+            ocr_layer_spans: AHashSet::new(),
             marked_content_stack: Vec::new(),
             saw_reversed_chars: false,
             inside_artifact: false,
@@ -99,8 +99,8 @@ impl<'doc> TextExtractor<'doc> {
             word_boundary_mode,
             cached_current_font: None,
             glyph_font_name: FontName::default(),
-            font_names: HashSet::new(),
-            extraction_width_tables: HashMap::new(),
+            font_names: AHashSet::new(),
+            extraction_width_tables: AHashMap::new(),
             cached_extraction_widths: None,
             // Default to Page(0); `set_page_index` overrides before
             // extraction. Form XObject `Do` invocations push their

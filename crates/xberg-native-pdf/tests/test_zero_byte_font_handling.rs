@@ -60,7 +60,7 @@ fn test_skip_truetype_cmap_when_embedded_font_zero_bytes() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x41);
@@ -130,7 +130,7 @@ fn test_skip_truetype_cmap_for_common_office_fonts() {
             cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
             cjk_substitution: None,
             embedded_cid_map: None,
-            type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         };
 
         let result = font.char_to_unicode(gid);
@@ -201,7 +201,7 @@ fn test_still_use_truetype_cmap_when_embedded_font_has_data() {
         cid_default_vertical_metrics: xberg_native_pdf::fonts::VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
         embedded_cid_map: None,
-        type0_unicode_memo: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        type0_unicode_memo: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let result = font.char_to_unicode(0x41);

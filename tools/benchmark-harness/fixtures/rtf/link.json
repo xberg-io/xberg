@@ -11,6 +11,6 @@
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/rtf/link.txt",
 		"markdown_file": "../../../../test_documents/ground_truth/rtf/link.md",
-		"source": "pandoc"
+		"source": "rtf_tokenizer"
 	}
 }

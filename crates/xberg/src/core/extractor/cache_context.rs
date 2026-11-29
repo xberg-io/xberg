@@ -452,6 +452,7 @@ fn hash_tessdata_selection(
     bind_primary_directory(&primary, &directory);
     if wildcard {
         let installed = installed_packs(&directory);
+        super::cacheability::observe_wildcard_languages(&directory, &installed.join("+"));
         hash_observed_packs(
             hash,
             &directory,
@@ -493,7 +494,12 @@ fn hash_unserved_selection(
         let candidate = canonical_tessdata_dir(&candidate);
         let mut names = required.to_vec();
         if wildcard {
-            names.extend(installed_packs(&candidate));
+            let installed = installed_packs(&candidate);
+            // ~keep The engine lists the directory once English appears in it; a list recorded
+            // here, empty for a directory that does not exist yet, tells a pack added and removed
+            // again from a key that never saw it.
+            super::cacheability::observe_wildcard_languages(&canonical_once_created(&candidate), &installed.join("+"));
+            names.extend(installed);
             names.sort();
             names.dedup();
         }
@@ -506,9 +512,39 @@ fn hash_unserved_selection(
     identified
 }
 
+/// `directory` as the engine canonicalizes it once it exists: made absolute, its nearest
+/// existing ancestor resolved, with the rest of the path appended.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn canonical_once_created(directory: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(directory) {
+        return canonical;
+    }
+    if directory.is_relative()
+        && let Ok(absolute) = std::path::absolute(directory)
+    {
+        return canonical_once_created(&absolute);
+    }
+    match (directory.parent(), directory.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => canonical_once_created(parent).join(name),
+        _ => directory.to_path_buf(),
+    }
+}
+
 /// The key side of a request that names `directory`, for tests of the engine side.
 #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> bool {
+    let env = crate::ocr::processor::validation::TessdataEnv::from_process()
+        .for_model(crate::core::config::TessdataModel::Fast);
+    key_for_tests_in(directory, languages, &env)
+}
+
+/// [`key_for_tests`] with the tessdata environment given as an argument.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn key_for_tests_in(
+    directory: &std::path::Path,
+    languages: &[&str],
+    env: &crate::ocr::processor::validation::TessdataEnv,
+) -> bool {
     use crate::core::config::TessdataModel;
     let selection = ModelSelection {
         languages: languages.iter().map(|language| (*language).to_owned()).collect(),
@@ -517,11 +553,11 @@ pub(crate) fn key_for_tests(directory: &std::path::Path, languages: &[&str]) -> 
         mixed_pdf_khmer: false,
         vertical_japanese_retry: false,
     };
-    let env = crate::ocr::processor::validation::TessdataEnv::from_process().for_model(TessdataModel::Fast);
-    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, &env)
+    hash_tessdata_selection(&mut blake3::Hasher::new(), &selection, env)
 }
 
-/// The languages of every `.traineddata` file in `directory`, sorted.
+/// The languages of the `.traineddata` files in `directory` that the wildcard expands to, sorted,
+/// as the engine lists them.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn installed_packs(directory: &std::path::Path) -> Vec<String> {
     let mut installed: Vec<String> = std::fs::read_dir(directory)
@@ -529,7 +565,9 @@ fn installed_packs(directory: &std::path::Path) -> Vec<String> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.ok()?.file_name().into_string().ok()?;
-            name.strip_suffix(".traineddata").map(str::to_owned)
+            name.strip_suffix(".traineddata")
+                .filter(|language| crate::ocr::processor::validation::is_wildcard_language(language))
+                .map(str::to_owned)
         })
         .collect();
     installed.sort();
@@ -1702,6 +1740,17 @@ mod tests {
             first,
             context(),
             "text read from the pack used as given must not be served once it changes"
+        );
+    }
+
+    #[test]
+    fn a_relative_directory_that_does_not_exist_resolves_to_the_path_the_engine_will_see() {
+        let relative = std::path::Path::new("absent-tessdata-for-a-test/models");
+        assert_eq!(
+            canonical_once_created(relative),
+            std::fs::canonicalize(std::env::current_dir().unwrap())
+                .unwrap()
+                .join(relative)
         );
     }
 
