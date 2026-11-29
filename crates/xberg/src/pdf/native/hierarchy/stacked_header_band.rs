@@ -19,6 +19,10 @@ const SAME_ROW_FRACTION: f32 = 0.2;
 /// Largest ratio between the tallest and the shortest glyph height in a band; raised and
 /// lowered script marks are smaller than their line.
 const MAX_BAND_HEIGHT_RATIO: f32 = 1.2;
+/// Largest gap, as a fraction of the glyph height, between two runs of one row that spell one
+/// word; the small-cap runs of `ROTWORD()` sit 0.1pt apart at a 10pt glyph height, while words
+/// are set at least a space apart.
+const TOUCHING_RUN_GAP_FRACTION: f32 = 0.15;
 
 /// Reorder every stacked header band in `spans` cell by cell, leaving all other spans in place.
 pub(super) fn read_stacked_header_bands(spans: &mut [TextSpan]) {
@@ -124,9 +128,11 @@ fn rows_stack(spans: &[TextSpan], upper: &Row, lower: &Row) -> bool {
 }
 
 /// Read `band` column by column: spans whose horizontal extents overlap share a column, the
-/// columns go left to right and each column top to bottom.
+/// columns go left to right and each column top to bottom. Runs that touch on one row are one
+/// word and share one extent, so a word drawn as several runs (the small caps `RO` `TWO R D`
+/// `()` of NIST FIPS 197's `ROTWORD()`) stays in one column.
 fn reorder_band(band: &mut [TextSpan]) {
-    let extents: Vec<(f32, f32)> = band
+    let mut extents: Vec<(f32, f32)> = band
         .iter()
         .map(|span| {
             let width = if span_has_ink(span) {
@@ -137,6 +143,7 @@ fn reorder_band(band: &mut [TextSpan]) {
             (span.bbox.x, span.bbox.x + width)
         })
         .collect();
+    join_touching_runs(band, &mut extents);
     let columns = overlap_columns(&extents);
     let stacked = columns
         .iter()
@@ -167,6 +174,30 @@ fn reorder_band(band: &mut [TextSpan]) {
     let mut taken: Vec<TextSpan> = band.iter_mut().map(std::mem::take).collect();
     for (slot, index) in band.iter_mut().zip(reading) {
         *slot = std::mem::take(&mut taken[index]);
+    }
+}
+
+/// Give consecutive ink runs of one row that touch, within [`TOUCHING_RUN_GAP_FRACTION`] of
+/// their glyph height, the extent of the word they spell together.
+fn join_touching_runs(band: &[TextSpan], extents: &mut [(f32, f32)]) {
+    let mut word_start = 0;
+    for index in 1..=band.len() {
+        let touches = index < band.len() && {
+            let (left, right) = (&band[index - 1], &band[index]);
+            let height = glyph_height(left).min(glyph_height(right));
+            span_has_ink(left)
+                && span_has_ink(right)
+                && (left.bbox.y - right.bbox.y).abs() <= SAME_ROW_FRACTION * height
+                && (extents[index].0 - extents[index - 1].1).abs() <= TOUCHING_RUN_GAP_FRACTION * height
+        };
+        if touches {
+            continue;
+        }
+        let word = &mut extents[word_start..index];
+        let left = word.iter().map(|extent| extent.0).fold(f32::INFINITY, f32::min);
+        let right = word.iter().map(|extent| extent.1).fold(f32::NEG_INFINITY, f32::max);
+        word.fill((left, right));
+        word_start = index;
     }
 }
 
@@ -234,6 +265,37 @@ mod tests {
                 "1000",
                 "1.000",
                 "1.000",
+            ]
+        );
+    }
+
+    /// NIST FIPS 197 page 38: the `After` / `ROTWORD()` cell spells its small-caps label as the
+    /// touching runs `RO`, ` TWO R D` and `()`, and `After` starts right of `RO`. Each run read
+    /// as its own column split the word around `After`.
+    #[test]
+    fn touching_runs_of_one_label_stay_one_word_in_a_band() {
+        let row = |line: usize| BAND_TOP - line as f32 * BAND_STEP;
+        let mut spans = rows(vec![
+            span("i", 10.0, row(0), 2.0),
+            span("After", 40.4, row(0), 12.0),
+            span("After", 70.0, row(0), 12.0),
+            span("temp", 20.0, row(1), 8.0),
+            span("Rcon", 58.0, row(1), 5.0),
+            span("(dec)", 5.0, row(2), 10.0),
+            span("RO", 35.6, row(2), 4.6),
+            span(" TWO R D", 40.2, row(2), 12.0),
+            span("()", 52.4, row(2), 4.8),
+            span("SU", 65.4, row(2), 4.6),
+            span(" BWO R D", 70.0, row(2), 12.0),
+            span("()", 82.2, row(2), 4.8),
+        ]);
+
+        read_stacked_header_bands(&mut spans);
+
+        assert_eq!(
+            texts(&spans),
+            [
+                "i", "(dec)", "temp", "After", "RO", " TWO R D", "()", "Rcon", "After", "SU", " BWO R D", "()",
             ]
         );
     }
