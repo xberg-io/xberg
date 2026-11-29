@@ -6546,7 +6546,14 @@ impl TableCoverage {
         let Some(first) = piece.first() else {
             return false;
         };
-        let bare = |separator: &str| separator.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        // A cell prints a minus as `−` where TeX source has `-`.
+        let bare = |separator: &str| {
+            separator
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| if c == '−' { '-' } else { c })
+                .collect::<String>()
+        };
         self.run_index.get(&first.run).is_some_and(|places| {
             places.iter().any(|&(cell, position)| {
                 let cell = &self.cell_runs[cell as usize][position as usize..];
@@ -6849,16 +6856,29 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
     // A formula's text is its TeX, which no cell spells: its words and function names are what the grid
     // can carry. Every one must be there, so a formula in a column the grid omitted is kept.
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(seg_text) {
-        // A cell prints a script after its base with no space (`60x2`) or apart from it.
-        return [false, true].into_iter().any(|join_scripts| {
-            let spelled = tex_as_cell_text(seg_text, join_scripts);
-            table.carries_with(&spelled, |normalized| {
-                table.rows.iter().any(|row| row.contains(normalized))
-            }) || (join_scripts && table.cell_spells_spaced_apart(&alphanumeric_runs(&spelled)))
+        let spelled = tex_as_cell_text(seg_text, false);
+        let carried = table.carries_with(&spelled, |normalized| {
+            table.rows.iter().any(|row| row.contains(normalized))
         });
+        // Joined, a short formula must match one cell's runs with their separators: its words
+        // alone drop the operators (`x2+y3` against a cell `x2-y3`).
+        let joined = tex_as_cell_text(seg_text, true);
+        return carried || table.cell_spells_spaced_apart(&alphanumeric_runs(&joined));
     }
     table.carries_with(seg_text, row_holds)
 }
+
+/// Operators a TeX command stands for, kept as the glyph a cell prints.
+const TEX_OPERATOR_GLYPHS: [(&str, char); 8] = [
+    ("times", '×'),
+    ("div", '÷'),
+    ("cdot", '·'),
+    ("pm", '±'),
+    ("mp", '∓'),
+    ("leq", '≤'),
+    ("geq", '≥'),
+    ("neq", '≠'),
+];
 
 /// Function names a TeX command stands for in printed text, kept when commands are stripped.
 const TEX_FUNCTION_NAMES: [&str; 11] = [
@@ -6910,6 +6930,9 @@ fn tex_as_cell_text(text: &str, join_scripts: bool) -> String {
             }
             if TEX_FUNCTION_NAMES.contains(&name.as_str()) {
                 out.push_str(&name);
+            } else if let Some(&(_, glyph)) = TEX_OPERATOR_GLYPHS.iter().find(|(command, _)| *command == name) {
+                out.push(' ');
+                out.push(glyph);
             }
             out.push(' ');
         } else {
