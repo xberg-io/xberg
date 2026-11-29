@@ -119,10 +119,8 @@ fn should_keep_the_subscript_of_h_and_the_indexed_exponent_in_separate_runs_in_a
 
 #[test]
 fn should_mark_the_scripts_of_s_and_sigma_in_arxiv_02305() {
-    assert_markup(
-        "arxiv-2305.08917v2-p2",
-        "s<sup>1</sup> = σ<sup>1</sup>/2 couples to fermions",
-    );
+    // The page sets the relation in TeX math fonts, so it is rebuilt as inline math.
+    assert_markup("arxiv-2305.08917v2-p2", "$s^{1}=\\sigma^{1}/2$ couples to fermions");
 }
 
 #[test]

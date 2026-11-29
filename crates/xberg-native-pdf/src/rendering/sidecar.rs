@@ -986,9 +986,10 @@ fn process_names_if_valid_prefix(
 /// successfully. Returns `None` for:
 ///  - non-`DeviceN` colour spaces (callers should handle Separation /
 ///    Device-family / ICC / CalGray / CalRGB explicitly),
-///  - DeviceN without `/Process` attribution (the paint is a pure spot
-///    paint; the process-side overprint rule is "preserve backdrop" per
-///    Table 149 row 3, handled by the `SeparationOrDeviceN` class),
+///  - DeviceN without `/Process` attribution (Table 149 row 3: a
+///    colorant named Cyan, Magenta, Yellow or Black writes its process
+///    plate through the renderer's `NamedProcess` class, every other
+///    process plate preserves backdrop through `SeparationOrDeviceN`),
 ///  - DeviceN with a `/Process /ColorSpace` whose array form is neither
 ///    `/ICCBased` (N=1/3/4) nor `/Cal*` (the latter falls through to
 ///    the §10.3.5 RGB inverse). Real PDFs use the four device-family

@@ -165,10 +165,10 @@ fn should_keep_company_records_in_source_order_across_painted_spacers() {
         "recovered cells own these source occurrences: {duplicates:?}"
     );
     let intro = "The charts below summarize our corporate legal structure and identify our subsidiaries, our VIE and its subsidiaries:";
-    for (page, labels) in [
-        (10, &["Name Background Ownership"][..]),
-        (26, &["Name", "Background Ownership"][..]),
-    ] {
+    // Since fa26bb51f9 slides the column split off the cut lines, page 10 cuts its label row
+    // between `Name` and `Background Ownership` as page 26 does. ~keep
+    for page in [10, 26] {
+        let labels = ["Name", "Background Ownership"];
         let order = document
             .nodes
             .iter()

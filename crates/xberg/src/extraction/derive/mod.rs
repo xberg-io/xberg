@@ -75,7 +75,7 @@ pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
 }
 
 #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
-fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
+pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
     document
         .metadata
         .additional

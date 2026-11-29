@@ -2105,6 +2105,19 @@ impl PageRenderer {
         Ok(())
     }
 
+    /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
+    fn xobject_is_image_mask(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
+        let lookup = || -> Option<bool> {
+            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
+            let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
+            let Object::Stream { ref dict, .. } = xobj else {
+                return None;
+            };
+            dict.get("ImageMask").and_then(Object::as_bool)
+        };
+        lookup().unwrap_or(false)
+    }
+
     /// Render an XObject (image or form).
     /// Resolve the `/Subtype` name of the named XObject in the active
     /// resources without rendering it. The two flags identify a Form and
@@ -4943,31 +4956,48 @@ impl PageRenderer {
         } else {
             (&gs.stroke_color_space, &gs.stroke_spot_inks)
         };
-        let is_separation = self
+        let family = self
             .color_spaces
             .get(name)
             .and_then(Object::as_array)
             .and_then(|space| space.first())
-            .and_then(Object::as_name)
-            == Some("Separation");
-        let [(ink, tint)] = inks.as_slice() else {
-            return Some(source);
-        };
-        if !is_separation {
+            .and_then(Object::as_name);
+        if !matches!(family, Some("Separation" | "DeviceN")) {
             return Some(source);
         }
-        let tint = tint.clamp(0.0, 1.0);
-        let (channel, cmyk) = match ink.as_str() {
-            "Cyan" => (ProcessChannel::C, (tint, 0.0, 0.0, 0.0)),
-            "Magenta" => (ProcessChannel::M, (0.0, tint, 0.0, 0.0)),
-            "Yellow" => (ProcessChannel::Y, (0.0, 0.0, tint, 0.0)),
-            "Black" => (ProcessChannel::K, (0.0, 0.0, 0.0, tint)),
-            _ => return Some(source),
-        };
+        // Table 149 row 3: a Separation or DeviceN colorant named Cyan, Magenta, Yellow or Black
+        // is a process colorant (§8.6.6.4), so its tint writes that plate. ~keep
+        let mut named = ProcessPlates::default();
+        let mut tints = [0.0_f32; 4];
+        for (ink, tint) in inks {
+            let channel = match ink.as_str() {
+                "Cyan" => ProcessChannel::C,
+                "Magenta" => ProcessChannel::M,
+                "Yellow" => ProcessChannel::Y,
+                "Black" => ProcessChannel::K,
+                _ => continue,
+            };
+            named.0[channel as usize] = true;
+            tints[channel as usize] = tint.clamp(0.0, 1.0);
+        }
+        if named == ProcessPlates::default() {
+            return Some(source);
+        }
         Some(OverprintSource {
-            class: SourceCsClass::ProcessSeparation(channel),
-            cmyk,
+            class: SourceCsClass::NamedProcess(named),
+            cmyk: (tints[0], tints[1], tints[2], tints[3]),
         })
+    }
+
+    /// [`Self::overprint_snapshot`] for a paint whose colours come from its own data, an image or a
+    /// shading, not from the current colour. The plates a process Separation or DeviceN fill names
+    /// are not the plates such a paint writes, so that fill gives it no overprint source. ~keep
+    fn own_colour_overprint_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState, fill_side: bool) -> Option<Vec<u8>> {
+        let source = self.overprint_source(gs, fill_side)?;
+        if matches!(source.class, SourceCsClass::NamedProcess(_)) {
+            return None;
+        }
+        Some(pixmap.data().to_vec())
     }
 
     /// Take a snapshot of `pixmap` when the graphics state has the
@@ -5726,7 +5756,7 @@ impl PageRenderer {
         // and recover effective coverage·alpha per pixel. Mirrors the
         // `apply_cmyk_compose_after_paint` recovery for byte-identity
         // with the compose-first path. ~keep
-        let src_rgb_ic = if matches!(source.class, SourceCsClass::ProcessSeparation(_)) {
+        let src_rgb_ic = if matches!(source.class, SourceCsClass::NamedProcess(_)) {
             // Coverage must be recovered from the alternate RGB the paint actually used. ~keep
             let side = if fill_side { PaintSide::Fill } else { PaintSide::Stroke };
             let (r, g, b) = self.pipeline_resolve_rgba(doc, gs, side).map_or(
@@ -8415,8 +8445,8 @@ enum SourceCsClass {
     /// in the graphics state when the current colour space is
     /// DeviceCMYK").
     OtherProcess,
-    /// A Separation naming one of the four process plates writes that plate only.
-    ProcessSeparation(ProcessChannel),
+    /// A Separation or DeviceN naming process plates writes the named plates only.
+    NamedProcess(ProcessPlates),
     /// Spot Separation or non-process DeviceN. Table 149 row 3: process
     /// colour components preserve backdrop (`B = c_b`); the named-spot
     /// lanes carry `c_s`; unnamed spot lanes preserve backdrop. The
@@ -8437,6 +8467,11 @@ enum ProcessChannel {
     Y,
     K,
 }
+
+/// Which of the C, M, Y and K plates a Separation or DeviceN colour space names, by
+/// [`ProcessChannel`] index.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ProcessPlates([bool; 4]);
 
 /// Resolved source colour for the §11.7.4.3 CompatibleOverprint path.
 ///
@@ -8552,10 +8587,13 @@ fn source_for_overprint(gs: &GraphicsState, fill_side: bool) -> Option<Overprint
             //    process tints are sourced from the same `scn` and
             //    contribute to the C/M/Y/K plates.
             //
-            // 2. `spot_inks` non-empty (no process CMYK) — pure
-            //    Separation or DeviceN with NO process attribution.
-            //    Process lanes preserve backdrop per Table 149 row 3;
-            //    the named spot lanes are handled by the spot mirror.
+            // 2. `spot_inks` non-empty (no process CMYK) — Separation
+            //    or DeviceN with NO valid process attribution. Table 149
+            //    row 3: unnamed process lanes preserve backdrop; the
+            //    named spot lanes are handled by the spot mirror.
+            //    `PageRenderer::overprint_source` refines this class to
+            //    `NamedProcess` when a colorant is Cyan, Magenta, Yellow
+            //    or Black, whose plates then take the source tint.
             //
             // 3. Otherwise — ICCBased / Pattern / Indexed / DeviceN
             //    /Process whose /Process /ColorSpace the dispatcher
@@ -8625,8 +8663,8 @@ fn compose_overprint_channel(
             // component of the group CS regardless of OPM. ~keep
             c_s
         }
-        SourceCsClass::ProcessSeparation(named) => {
-            if channel == named {
+        SourceCsClass::NamedProcess(named) => {
+            if named.0[channel as usize] {
                 c_s
             } else {
                 c_b

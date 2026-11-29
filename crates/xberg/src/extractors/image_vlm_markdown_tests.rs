@@ -3,6 +3,9 @@ use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQua
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 
+/// The `ocr.output_format` the canned backend last received.
+static LAST_OUTPUT_FORMAT: std::sync::Mutex<Option<OutputFormat>> = std::sync::Mutex::new(None);
+
 /// The VLM backend with the model call replaced by a canned response: the response goes through
 /// the same `build_vlm_result` that `VlmOcrBackend::process_image` returns.
 struct CannedVlmBackend {
@@ -33,6 +36,7 @@ impl OcrBackend for CannedVlmBackend {
         true
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+        *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
         let structure = matches!(config.output_format, Some(OutputFormat::Markdown));
         crate::llm::vlm_ocr::build_vlm_result(
             self.response.to_string(),
@@ -226,6 +230,42 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
         crate::rendering::render_markdown(&document).matches("| Item |").count(),
         1
     );
+}
+
+/// A caller-set `ocr.output_format` reaches the VLM backend on the standalone-image route as it
+/// does on the PDF page routes, so a plain answer is not parsed into a table (#3503).
+#[cfg(feature = "ocr")]
+#[tokio::test]
+#[serial_test::serial]
+async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
+    *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
+    let _ = crate::plugins::unregister_ocr_backend("vlm");
+    crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend {
+        response: GFM_TABLE_PAGE,
+    }))
+    .unwrap();
+    let _registration = BackendRegistration;
+    let config = ExtractionConfig {
+        use_cache: false,
+        output_format: OutputFormat::Markdown,
+        ocr: Some(OcrConfig {
+            backend: "vlm".into(),
+            output_format: Some(OutputFormat::Plain),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let document = ImageExtractor::new()
+        .extract_with_ocr_pass(&png.into_inner(), "image/png", &config, false)
+        .await
+        .expect("single-backend image OCR");
+    assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
+    // The unparsed answer: its heading marker is escaped text, as on a scanned PDF page.
+    assert!(crate::rendering::render_markdown(&document).starts_with("\\# MINUTES\n\nIntro paragraph.\n"));
 }
 
 #[tokio::test]
