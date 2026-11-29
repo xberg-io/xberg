@@ -228,7 +228,6 @@ fn should_read_the_plus_of_r_as_its_own_run_before_the_exponent_and_its_index_in
 }
 
 #[test]
-#[ignore = "#3574"]
 fn should_restore_the_script_markup_on_algebra_page_1555() {
     if skip_regression_pages() {
         return;
@@ -265,20 +264,39 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
     let expression = "γ<sup>j+</sup> <sub>k</sub><sup>−</sup>";
     assert!(markdown.contains(expression), "page 1555 is missing {expression:?}");
     assert!(!markdown.contains("<sup>− j"), "page 1555 fused distinct script runs");
-    let equation = "θ<sup>+</sup> = u<sub>k</sub><sup>−</sup>/γ<sup>j+</sup> <sub>k</sub><sup>−</sup> ≥ 0,";
-    assert!(
-        markdown.lines().any(|line| line == equation),
-        "page 1555 split the denominator or inequality from the θ equation"
-    );
-    let markers = markdown.matches("<sup>").count() + markdown.matches("<sub>").count();
-    assert!(markers >= 59, "page 1555 has {markers} script markers");
+    // The raised signs of the two lowered indices are scripts of those indices, so the display
+    // equation and the inline inequality each stay one formula.
+    for formula in [
+        "$$\n\\theta^{+}=u_{k^{-}}/\\gamma_{k^{-}}^{j^{+}}\\geq0,\n$$",
+        "$c_{i}-c_{K^{+}}\\gamma_{K^{+}}^{i}\\leq$ 0.",
+        "$y^{+}=c_{K^{+}}A_{K^{+}}^{-1}$",
+    ] {
+        assert!(
+            markdown.contains(formula),
+            "page 1555 is missing {formula:?}:\n{markdown}"
+        );
+    }
+    // The three cases of `u_i^+` stay one spliced formula: its rows are bridged by script-size
+    // pieces 1.4 em apart, and spelling the block needs a `cases` environment this pass does not
+    // build (#3574 keeps that out of scope).
     let neighbor = page(1524);
-    assert!(neighbor.contains("γ<sup>j</sup> <sub>K</sub><sup>+</sup>"));
-    assert!(neighbor.contains("j<sup>+</sup> is the index of the incoming basis vector"));
+    assert!(
+        neighbor.contains("$A_{K^{+}}=$ $A_{K}E(\\gamma_{K}^{j^{+}})$"),
+        "page 1524 lost the plus of the lowered index or the product:\n{neighbor}"
+    );
+    assert!(
+        neighbor.contains("k_{\\ell-1},j^{+},k_{\\ell+1}"),
+        "the CMMI ℓ is not \\ell:\n{neighbor}"
+    );
+    assert!(
+        page(1522)
+            .trim_start()
+            .starts_with("1522 Since $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
+        "page 1522 does not open on the ℓ-indexed γ"
+    );
     assert!(page(1514).contains(
         "A<sup>j</sup> = γ<sup>j+</sup> <sub>k</sub><sup>−</sup>A<sup>k</sup> + γ<sub>k</sub> A<sup>k</sup>,"
     ));
-    assert!(page(1521).contains("determine which index k for which γ<sup>j+</sup>"));
-    assert!(page(1522).trim_start().starts_with("1522\n\nSince "));
+    assert!(page(1521).contains("to determine which index j<sup>+</sup> ∈/ K should enter the new basis"));
     assert!(page(1523).contains("The entry γ<sup>j+</sup> <sub>k</sub><sup>−</sup> is called the pivot element."));
 }

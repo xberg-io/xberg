@@ -159,10 +159,12 @@ pub(super) fn group_tex(pieces: &[&Piece<'_>], depth: usize) -> Option<String> {
 }
 
 /// The side of the axis (`true` above) of the script `piece` scripts, when `piece` is a script of
-/// a script: script-size, right after an off-axis script no larger than it with no axis glyph
-/// between them, and shifted from that script toward the axis without passing as far beyond it.
-/// TeX raises the `+` of `c_{K^{+}}` or the `-` of `u_{k^{-}}` from its lowered index to about
-/// the axis baseline, where it would read as an operator after the subscript (`c_{K}+`).
+/// a script: script-size, on the axis band where [`group_tex`] would take it for an operator,
+/// right after an off-axis script no larger than it with no axis glyph between them, and shifted
+/// from that script toward the axis. TeX raises the `+` of `c_{K^{+}}` or the `-` of `u_{k^{-}}`
+/// from its lowered index to about the axis baseline, where it would read as an operator after
+/// the subscript (`c_{K}+`). A script that stays off the axis is clustered with its base as it
+/// stands, and one beyond the band belongs to another row, not to the script before it.
 fn nested_script_side(
     piece: &Piece<'_>,
     rest: &[&Piece<'_>],
@@ -170,7 +172,11 @@ fn nested_script_side(
     base: f32,
     size: f32,
 ) -> Option<bool> {
-    if piece.size > size * SCRIPT_SIZE_RATIO || piece.radical {
+    if piece.size > size * SCRIPT_SIZE_RATIO
+        || piece.radical
+        || !is_nested_sign(piece)
+        || (piece.base - base).abs() > size * OFF_AXIS_EM
+    {
         return None;
     }
     rest.iter()
@@ -193,6 +199,13 @@ fn nested_script_side(
         })
         .min_by(|a, b| (piece.x0 - a.x1).total_cmp(&(piece.x0 - b.x1)))
         .map(|parent| parent.base > base)
+}
+
+/// Whether the piece is a sign, the only thing a script of a script can be here: `+`, `−` or
+/// `-`, `±`, `∓`. A digit or a prime set in the axis band after a script belongs to the base row
+/// instead (`R_{\omega}'''`, the `1` over `2` of `f_{j+\frac{1}{2}}`'s index).
+fn is_nested_sign(piece: &Piece<'_>) -> bool {
+    matches!(piece.text.trim(), "+" | "−" | "-" | "±" | "∓")
 }
 
 /// Whether the axis row carries the radicand of a radical sign drawn off the axis: a glyph of
