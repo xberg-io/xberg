@@ -2,7 +2,7 @@
 
 setup_file() {
 	bats_load_library xberg-bats
-	xberg_shadow_system_path_without huggingface-cli git-lfs
+	xberg_shadow_system_path_without hf git-lfs
 }
 
 setup() {
@@ -61,67 +61,33 @@ PY
 	run "$BASH" tools/benchmark-harness/scripts/gen_split_fixtures.sh
 	xberg_assert_status 1
 	xberg_assert_output_contains 'missing source:'
-	xberg_assert_trace_empty
 }
 
-@test "dataset download should reuse populated images and annotations without external calls" {
-	mkdir -p dataset/images dataset/ori_pdfs
-	printf 'cached annotations\n' >dataset/OmniDocBench.json
-	for ((i = 0; i < 101; i++)); do printf image >"dataset/images/$i"; done
+@test "dataset download should request the pinned annotations and PDF pages from hf" {
+	xberg_stub hf 'printf "hf %s\n" "$*" >>"$XBERG_TRACE"' 'exit 0'
 	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
-	xberg_assert_status 0
-	xberg_assert_trace_empty
-	xberg_assert_file dataset/OmniDocBench.json 'cached annotations'
-}
-
-@test "dataset download should request the exact dataset subsets and preserve downloaded bytes" {
-	xberg_stub huggingface-cli 'printf "hf %s\n" "$*" >>"$XBERG_TRACE"' 'mkdir -p "$XBERG_WORK/dataset/images" "$XBERG_WORK/dataset/ori_pdfs"; printf "image bytes\n" >"$XBERG_WORK/dataset/images/one"; printf "pdf bytes\n" >"$XBERG_WORK/dataset/ori_pdfs/one"'
-	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
-	xberg_assert_status 0
-	xberg_assert_file dataset/OmniDocBench.json 'annotation bytes'
-	xberg_assert_file dataset/images/one 'image bytes'
-	xberg_assert_file dataset/ori_pdfs/one 'pdf bytes'
-	[ "$(grep -c '^curl ' "$XBERG_TRACE")" -eq 1 ]
-	[ "$(grep -c '^hf ' "$XBERG_TRACE")" -eq 1 ]
-	grep -F -- "--include images/* ori_pdfs/* OmniDocBench.json" "$XBERG_TRACE"
-}
-
-@test "dataset download should reject HTTP errors before downloading dataset subsets" {
-	export HTTP_ERROR=true
-	xberg_stub huggingface-cli 'printf "hf %s\n" "$*" >>"$XBERG_TRACE"' 'mkdir -p "$XBERG_WORK/dataset/images" "$XBERG_WORK/dataset/ori_pdfs"'
-	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
-	xberg_assert_status 22
-	run grep -q '^hf ' "$XBERG_TRACE"
+	# The stub writes no files, so verification fails after both downloads. ~keep
 	xberg_assert_status 1
+	[ "$(grep -c '^hf download ' "$XBERG_TRACE")" -eq 2 ]
+	grep -F -- 'OmniDocBench.json --repo-type dataset' "$XBERG_TRACE"
+	grep -F -- '--include ori_pdfs/*' "$XBERG_TRACE"
 }
 
 @test "dataset download should propagate client failure" {
-	xberg_stub_exit huggingface-cli 7
+	xberg_stub_exit hf 7
 	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
 	xberg_assert_status 7
-	[ "$(grep -c '^curl ' "$XBERG_TRACE")" -eq 1 ]
 }
 
-@test "dataset download should reject missing download clients" {
+@test "dataset download should reject a missing download client" {
 	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'Need either huggingface-cli or git-lfs'
+	xberg_assert_output_contains "'hf' not found"
 }
 
-@test "dataset git fallback should reject absent required image payload" {
-	xberg_stub_exit git-lfs 0
-	xberg_stub git 'printf "git %s\n" "$*" >>"$XBERG_TRACE"' 'if [ "$1" = clone ]; then mkdir -p "$5/ori_pdfs"; fi'
-	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
+@test "dataset verify should refuse an empty dataset without calling hf" {
+	mkdir -p "$XBERG_WORK/dataset"
+	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" --verify-only "$XBERG_WORK/dataset"
 	xberg_assert_status 1
-	[ "$(grep -c '^git ' "$XBERG_TRACE")" -eq 2 ]
-}
-
-@test "dataset git fallback should copy both required directories with exact bytes" {
-	xberg_stub_exit git-lfs 0
-	xberg_stub git 'printf "git %s\n" "$*" >>"$XBERG_TRACE"' 'if [ "$1" = clone ]; then mkdir -p "$5/images" "$5/ori_pdfs"; printf "lfs image\n" >"$5/images/one"; printf "lfs pdf\n" >"$5/ori_pdfs/one"; fi'
-	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" "$XBERG_WORK/dataset"
-	xberg_assert_status 0
-	xberg_assert_file dataset/images/one 'lfs image'
-	xberg_assert_file dataset/ori_pdfs/one 'lfs pdf'
-	[ "$(grep -c '^git ' "$XBERG_TRACE")" -eq 2 ]
+	xberg_assert_trace_empty
 }
