@@ -156,7 +156,8 @@ fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
         }),
         ..config
     });
-    assert_eq!(normalize(&disabled.content), "zy O O");
+    // Tesseract 5.5.5 reads the upside-down glyphs as `Zz!`; 5.5.4 read `zy`. ~keep
+    assert_eq!(normalize(&disabled.content), "Zz! O O");
     assert!(
         disabled
             .processing_warnings
@@ -203,9 +204,10 @@ fn implicit_pdf_ocr_keeps_its_original_warning_when_no_orientation_model_is_avai
         ..config
     });
     assert_eq!(implicit.content, disabled.content);
+    // Tesseract 5.5.5 reads the upside-down glyphs as `Zz!`; 5.5.4 read `zy`. ~keep
     assert_eq!(
         implicit.content.split_whitespace().collect::<Vec<_>>(),
-        ["zy", "O", "O"]
+        ["Zz!", "O", "O"]
     );
     let warnings = |doc: &xberg::ExtractedDocument| {
         doc.processing_warnings
@@ -635,7 +637,8 @@ fn assert_recovered_financial_table(recovered: &xberg::ExtractedDocument) {
     let [table] = recovered.tables.as_slice() else {
         panic!("expected one table after cached orientation recovery");
     };
-    // The snapshot captures the known OCR reading of the synthetic table, including OCR substitutions. ~keep
+    // The snapshot captures the known OCR reading of the synthetic table, including OCR substitutions.
+    // 5.5.5 reads `2,/28`, `77,82` and `15,274` where 5.5.4 read `2,128`, `77,182` and `75,274`. ~keep
     let expected: Vec<Vec<_>> = include_str!("fixtures/ocr/rotated_financial_table.tsv")
         .lines()
         .map(|row| row.split('\t').collect())
