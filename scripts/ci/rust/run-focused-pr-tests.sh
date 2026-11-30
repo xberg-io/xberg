@@ -269,7 +269,7 @@ run_pdf_cases() {
   run_exact bilevel_and_jpeg_scans_rendered_at_120_dpi_keep_the_standard_floor_and_say_so --test pdf_tall_scan_strips
   run_exact tall_scans_below_the_density_floor_say_recovery_was_not_used --test pdf_tall_scan_strips
   run_exact fractional_bilevel_source_density_is_floored_below_the_minimum --test pdf_tall_scan_strips
-  run_exact an_unsupported_tall_jpeg_reports_one_preprocessing_warning_cold_and_warm --test pdf_tall_scan_strips
+  run_exact a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm --test pdf_tall_scan_strips
   run_exact the_mixed_route_names_the_configuration_that_blocked_strip_recovery --test pdf_tall_scan_strips
 }
 

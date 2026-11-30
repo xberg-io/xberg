@@ -692,7 +692,7 @@ fn not_used_warnings(document: &ExtractedDocument) -> Vec<&str> {
 }
 
 #[test]
-fn an_unsupported_tall_jpeg_reports_one_preprocessing_warning_cold_and_warm() {
+fn a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm() {
     use sha2::{Digest, Sha256};
 
     const CACHE: &str = "XBERG_TEST_TALL_JPEG_WARNING_CACHE";
@@ -701,7 +701,7 @@ fn an_unsupported_tall_jpeg_reports_one_preprocessing_warning_cold_and_warm() {
         let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--exact",
-                "an_unsupported_tall_jpeg_reports_one_preprocessing_warning_cold_and_warm",
+                "a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm",
                 "--nocapture",
             ])
             .env(CACHE, "1")
@@ -759,15 +759,11 @@ fn an_unsupported_tall_jpeg_reports_one_preprocessing_warning_cold_and_warm() {
         let document = runtime
             .block_on(extractor.extract(input, &config))
             .expect("extract with the real Tesseract backend");
+        // The warning describes a read that lost text: Tesseract 5.5.5 reads this page from the
+        // reduced render without fragmented noise, so the HTML output's unused strips are not
+        // worth a warning (5.5.4's noisier read was). Plain and Markdown cover the warning itself.
         assert!(!strip_warning(&document));
-        assert_eq!(
-            not_used_warnings(&document),
-            [
-                "Page 1 was read from a 150 DPI render that OCR preprocessing reduced to 51 DPI and its \
-              source-image strips were not used: the output format is not plain text or Markdown. \
-              The text may be incomplete."
-            ]
-        );
+        assert_eq!(not_used_warnings(&document), [] as [&str; 0]);
     }
 }
 
