@@ -45,6 +45,10 @@ homepage = "https://xberg.io"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# The macOS linker warns when a test binary's __eh_frame section outgrows the compact-unwind
+# table's 16 MB limit. It is a linker limitation, not an actionable defect, and
+# `CARGO_BUILD_WARNINGS=deny` (setup-rust) turned it into the scheduled pdfium failure in #3638. ~keep
+linker_messages = "allow"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(alef)', 'cfg(feature, values("alef-meta"))'] }
 
 [workspace.lints.clippy]
