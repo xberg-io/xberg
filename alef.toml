@@ -2872,8 +2872,13 @@ features = [
   "auto-rotate-types",
   "stopwords",
 ]
-exclude_types = ["ExtractInputWithOptions"]
+exclude_types = ["ExtractInputWithOptions", "PolygonAnnotationInput"]
 exclude_functions = [
+  # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
+  # referenced a missing `RustBridge` member and the package did not compile. Drop it from
+  # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
+  "append_polygon_annotation",
+
   # Swift's opaque vector bridge consumes its elements. The JSON entry point
   # keeps Swift input values reusable, including repeated entries in a batch. ~keep
   "extract_batch_with_input_options",
