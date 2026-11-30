@@ -1557,9 +1557,6 @@ public func patternMatchFromJson<GenericIntoRustString: IntoRustString>(_ json: 
 public func pdfMetadataFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PdfMetadata {
     try { let val = __swift_bridge__$pdf_metadata_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PdfMetadata(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
-public func polygonAnnotationInputFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PolygonAnnotationInput {
-    try { let val = __swift_bridge__$polygon_annotation_input_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PolygonAnnotationInput(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
-}
 public func pptxAppPropertiesFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PptxAppProperties {
     try { let val = __swift_bridge__$pptx_app_properties_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PptxAppProperties(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2333,9 +2330,6 @@ public func __alef_phantom_vec_pixel_dimensions() -> RustVec<PixelDimensions> {
 }
 public func __alef_phantom_vec_plan_region() -> RustVec<PlanRegion> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_plan_region())
-}
-public func __alef_phantom_vec_polygon_annotation_input() -> RustVec<PolygonAnnotationInput> {
-    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_polygon_annotation_input())
 }
 public func __alef_phantom_vec_post_processor_config() -> RustVec<PostProcessorConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_post_processor_config())
@@ -23075,106 +23069,6 @@ extension PlanRegionConfig: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_PlanRegionConfig$len(vecPtr)
-    }
-}
-
-
-public class PolygonAnnotationInput: PolygonAnnotationInputRefMut {
-    public var isOwned: Bool = true
-
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-
-    deinit {
-        if isOwned {
-            __swift_bridge__$PolygonAnnotationInput$_free(ptr)
-        }
-    }
-}
-public class PolygonAnnotationInputRefMut: PolygonAnnotationInputRef {
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-}
-public class PolygonAnnotationInputRef {
-    public var ptr: UnsafeMutableRawPointer
-
-    public init(ptr: UnsafeMutableRawPointer) {
-        self.ptr = ptr
-    }
-}
-extension PolygonAnnotationInputRef {
-    public func __alef_owned_vec_vertices() -> RustVec<RustString> {
-        RustVec(ptr: __swift_bridge__$PolygonAnnotationInput$vertices(ptr))
-    }
-
-    public func rect() -> Optional<BoundingBox> {
-        { let val = __swift_bridge__$PolygonAnnotationInput$rect(ptr); if val != nil { return BoundingBox(ptr: val!) } else { return nil } }()
-    }
-
-    public func contents() -> Optional<RustString> {
-        { let val = __swift_bridge__$PolygonAnnotationInput$contents(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func subject() -> Optional<RustString> {
-        { let val = __swift_bridge__$PolygonAnnotationInput$subject(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func measure() -> Optional<MeasureData> {
-        { let val = __swift_bridge__$PolygonAnnotationInput$measure(ptr); if val != nil { return MeasureData(ptr: val!) } else { return nil } }()
-    }
-
-    public func color() -> RustString {
-        RustString(ptr: __swift_bridge__$PolygonAnnotationInput$color(ptr))
-    }
-}
-extension PolygonAnnotationInput: Vectorizable {
-    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
-        __swift_bridge__$Vec_PolygonAnnotationInput$new()
-    }
-
-    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
-        __swift_bridge__$Vec_PolygonAnnotationInput$drop(vecPtr)
-    }
-
-    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: PolygonAnnotationInput) {
-        __swift_bridge__$Vec_PolygonAnnotationInput$push(vecPtr, {value.isOwned = false; return value.ptr;}())
-    }
-
-    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
-        let pointer = __swift_bridge__$Vec_PolygonAnnotationInput$pop(vecPtr)
-        if pointer == nil {
-            return nil
-        } else {
-            return (PolygonAnnotationInput(ptr: pointer!) as! Self)
-        }
-    }
-
-    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PolygonAnnotationInputRef> {
-        let pointer = __swift_bridge__$Vec_PolygonAnnotationInput$get(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return PolygonAnnotationInputRef(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<PolygonAnnotationInputRefMut> {
-        let pointer = __swift_bridge__$Vec_PolygonAnnotationInput$get_mut(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return PolygonAnnotationInputRefMut(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<PolygonAnnotationInputRef> {
-        UnsafePointer<PolygonAnnotationInputRef>(OpaquePointer(__swift_bridge__$Vec_PolygonAnnotationInput$as_ptr(vecPtr)))
-    }
-
-    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
-        __swift_bridge__$Vec_PolygonAnnotationInput$len(vecPtr)
     }
 }
 
