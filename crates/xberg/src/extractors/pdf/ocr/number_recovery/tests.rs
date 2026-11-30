@@ -813,9 +813,12 @@ fn should_refuse_painted_latin_lookalikes_in_a_claimed_khmer_crop() {
             let actual = recognize_crop(&raster, media, character.bbox, processor, &mut recognition, &budget)
                 .unwrap()
                 .unwrap();
+            // Tesseract 5.5.5 reads every crop as the Khmer zero under `khm`, painted Latin
+            // glyphs included (5.5.4 read the painted ASCII zero as `0`), so the crop's OCR text
+            // cannot separate them; the refusal has to rest on the font and Unicode evidence. ~keep
             assert_eq!(
                 recognized_number_matches(&actual.content, "០"),
-                language == "khm" && name != "painted ASCII 0",
+                language == "khm",
                 "pinned crop semantic precondition: {name}, {language}, read={:?}",
                 actual.content
             );
