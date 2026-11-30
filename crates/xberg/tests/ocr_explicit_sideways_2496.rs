@@ -126,7 +126,8 @@ fn explicit_language_block_retains_the_sideways_source_table() {
         },
     );
     let automatic = automatic_layout_control(&explicit_config);
-    assert_eq!(automatic.content.split_whitespace().count(), 468);
+    // Tesseract 5.5.5 reads seven more words from the automatic layout control than 5.5.4. ~keep
+    assert_eq!(automatic.content.split_whitespace().count(), 475);
     assert_eq!(source_matches(&automatic.content), 0);
     assert!(
         automatic.tables.is_empty(),
@@ -176,7 +177,8 @@ fn explicit_language_block_recovers_without_classifier_features() {
     let upright = extract("native-only-upright", &upright, &config);
     assert_source_table(&upright);
     let custom = automatic_layout_control(&config);
-    assert_eq!(custom.content.split_whitespace().count(), 468);
+    // Tesseract 5.5.5 reads seven more words from the automatic layout control than 5.5.4. ~keep
+    assert_eq!(custom.content.split_whitespace().count(), 475);
     assert_eq!(source_matches(&custom.content), 0);
     assert!(custom.tables.is_empty());
     let result = extract("native-only-explicit", PDF, &config);
@@ -323,15 +325,17 @@ fn upright_osd_preserves_its_existing_cells_and_content() {
     #[cfg(not(paddle_ocr))]
     {
         // This pre-existing PSM1 read duplicates prose; preserve it until that separate defect is repaired.
+        // Tesseract 5.5.5 keeps the same word count but changes the duplicated text (5.5.4 hashed
+        // 0a1bb659d01c2253893cfcb8727c442d0c7b4146ac1d86aa7413783e2b0e17df). ~keep
         assert_eq!(result.content.split_whitespace().count(), 942);
         assert_eq!(source_matches(&result.content), 473);
         assert_eq!(
             hex::encode(Sha256::digest(result.content.as_bytes())),
-            "0a1bb659d01c2253893cfcb8727c442d0c7b4146ac1d86aa7413783e2b0e17df"
+            "d4e9cdc022ff11ff6550b899a59db80d1e0b7d6d7240302ee192a65e2487abf9"
         );
         assert_eq!(
             hex::encode(Sha256::digest(serde_json::to_vec(&result.tables[0].cells).unwrap())),
-            "b1b2893d3d99f08a6262c04e071b353f96fd28a36520833789c7d58474f6d260"
+            "6b36e6684b19c329de99a3a28f3cd4c84571ad237633fc130b93109c7d4fa4ff"
         );
     }
     #[cfg(paddle_ocr)]
@@ -353,13 +357,15 @@ fn upright_osd_preserves_its_existing_cells_and_content() {
         );
         assert_eq!(
             hex::encode(Sha256::digest(serde_json::to_vec(&result.tables[0].cells).unwrap())),
-            "b1b2893d3d99f08a6262c04e071b353f96fd28a36520833789c7d58474f6d260"
+            "6b36e6684b19c329de99a3a28f3cd4c84571ad237633fc130b93109c7d4fa4ff"
         );
     }
     assert!(result.metadata.additional.get("auto_rotated").is_none());
 }
 
-const NO_OSD_ORIGINAL_SHA256: &str = "ecd2f9eadd62662614e11e74d43ebac8286a993c812cb5fc3a2a4ca1f93259f9";
+/// Tesseract 5.5.5 reads six more words from the unrotated page (5.5.4 hashed
+/// ecd2f9eadd62662614e11e74d43ebac8286a993c812cb5fc3a2a4ca1f93259f9). ~keep
+const NO_OSD_ORIGINAL_SHA256: &str = "62683c3e542517a6b852218b842b4b00614800ee6ff221eea95f552445d39fcb";
 
 /// The symbol-noise pruning of flagged pages (#2846) is a separate default; these tests pin the
 /// unrotated read itself, which that pruning would shrink to a few words.
@@ -395,7 +401,7 @@ fn cacheable_orientation_ocr(models: &std::path::Path) -> OcrConfig {
 }
 
 fn assert_original_read(result: &ExtractedDocument) {
-    assert_eq!(result.content.split_whitespace().count(), 147);
+    assert_eq!(result.content.split_whitespace().count(), 153);
     assert_eq!(source_matches(&result.content), 0);
     assert!(result.tables.is_empty());
     assert!(result.ocr_elements.is_none(), "private primary evidence must not leak");
