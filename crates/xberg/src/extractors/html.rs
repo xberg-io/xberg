@@ -88,7 +88,7 @@ impl SourceTable {
                     cell.row_span,
                     cell.col_span,
                     header_positions.contains(&(cell.row, cell.col)),
-                    cell.content.clone(),
+                    plain_structure_text(&cell.content, &mut []).into_owned(),
                 )
             }),
         );
@@ -637,19 +637,21 @@ impl HtmlExtractor {
 
             match &node.content {
                 HC::Heading { level, text } => {
+                    let mut annotations = map_annotations(&node.annotations);
+                    let text = plain_structure_text(text, &mut annotations);
                     budget.account_text(text.len())?;
-                    let elem_idx = b.push_heading(*level, text, None, None);
-                    let annotations = map_annotations(&node.annotations);
-                    push_link_uris_from_annotations(&annotations, text, b);
+                    let elem_idx = b.push_heading(*level, &text, None, None);
+                    push_link_uris_from_annotations(&annotations, &text, b);
                     if !annotations.is_empty() {
                         b.set_annotations(elem_idx, annotations);
                     }
                 }
                 HC::Paragraph { text } => {
+                    let mut annotations = map_annotations(&node.annotations);
+                    let text = plain_structure_text(text, &mut annotations);
                     budget.account_text(text.len())?;
-                    let annotations = map_annotations(&node.annotations);
-                    push_link_uris_from_annotations(&annotations, text, b);
-                    b.push_paragraph(text, annotations, None, None);
+                    push_link_uris_from_annotations(&annotations, &text, b);
+                    b.push_paragraph(&text, annotations, None, None);
                 }
                 HC::List { ordered } => {
                     budget.enter()?;
@@ -666,10 +668,11 @@ impl HtmlExtractor {
                         .and_then(|p| doc.nodes.get(p as usize))
                         .map(|parent| matches!(parent.content, HC::List { ordered: true }))
                         .unwrap_or(false);
-                    let annotations = map_annotations(&node.annotations);
-                    push_link_uris_from_annotations(&annotations, text, b);
+                    let mut annotations = map_annotations(&node.annotations);
+                    let text = plain_structure_text(text, &mut annotations);
+                    push_link_uris_from_annotations(&annotations, &text, b);
                     budget.account_text(text.len())?;
-                    b.push_list_item(text, ordered, annotations, None, None);
+                    b.push_list_item(&text, ordered, annotations, None, None);
 
                     if !node.children.is_empty() {
                         let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
@@ -684,7 +687,8 @@ impl HtmlExtractor {
                     SourceTable::from_grid(grid, roles, scripts).push(b);
                 }
                 HC::Image { description, src, .. } => {
-                    let text = description.as_deref().unwrap_or("");
+                    let text = plain_structure_text(description.as_deref().unwrap_or(""), &mut []);
+                    let text = text.as_ref();
                     if inject_placeholders && (!text.is_empty() || src.is_some()) {
                         let display = if let Some(src) = src {
                             if text.is_empty() {
@@ -721,10 +725,12 @@ impl HtmlExtractor {
                     budget.leave();
                 }
                 HC::DefinitionItem { term, definition } => {
+                    let term = plain_structure_text(term, &mut []);
+                    let definition = plain_structure_text(definition, &mut []);
                     budget.account_text(term.len())?;
                     budget.account_text(definition.len())?;
-                    b.push_definition_term(term, None);
-                    b.push_definition_description(definition, None);
+                    b.push_definition_term(&term, None);
+                    b.push_definition_description(&definition, None);
                 }
                 HC::Group { label, .. } => {
                     budget.enter()?;
@@ -734,7 +740,10 @@ impl HtmlExtractor {
                     b.push_group_end();
                     budget.leave();
                 }
-                HC::RawBlock { .. } | HC::MetadataBlock { .. } => {}
+                // A standalone `<math>` is already recovered from the source by
+                // `recover_mathml_formulas`, which appends one `Formula` element per equation with
+                // the LaTeX it converts, so pushing this node too would report the formula twice. ~keep
+                HC::RawBlock { .. } | HC::MetadataBlock { .. } | HC::Formula { .. } => {}
             }
         }
 
@@ -807,11 +816,54 @@ fn matches_superscript_heading(
             == Some(payload)
 }
 
+/// Markdown text from `html-to-markdown-rs` escapes a literal `<` that would open a raw HTML tag
+/// (upstream #988). The document structure holds text, and the Markdown writer escapes tag-shaped
+/// text again, so the escape has to come off here or the output carries a stray backslash before
+/// the tag. `annotations` are shifted onto the unescaped bytes.
+fn plain_structure_text<'a>(text: &'a str, annotations: &mut [TextAnnotation]) -> Cow<'a, str> {
+    if !text.contains("\\<") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut removed = Vec::new();
+    let mut backslashes = 0usize;
+    for (index, ch) in text.char_indices() {
+        if ch != '\\' {
+            backslashes = 0;
+            out.push(ch);
+            continue;
+        }
+        let escape = backslashes.is_multiple_of(2);
+        backslashes += 1;
+        if escape {
+            let after = &text[index + 1..];
+            if after.strip_prefix('<').is_some_and(|tag| {
+                tag.chars()
+                    .next()
+                    .is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?'))
+            }) {
+                removed.push(index);
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    if removed.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    for annotation in annotations.iter_mut() {
+        let shift = |offset: u32| removed.iter().filter(|&&at| at < offset as usize).count() as u32;
+        annotation.start -= shift(annotation.start);
+        annotation.end -= shift(annotation.end);
+    }
+    Cow::Owned(out)
+}
+
 /// Map html-to-markdown annotations to xberg annotations.
 fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -> Vec<TextAnnotation> {
     annotations
         .iter()
-        .map(|a| {
+        .filter_map(|a| {
             use html_to_markdown_rs::types::AnnotationKind as AK;
             let kind = match &a.kind {
                 AK::Bold => crate::types::document_structure::AnnotationKind::Bold,
@@ -826,12 +878,16 @@ fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -
                     url: url.clone(),
                     title: title.clone(),
                 },
+                // An inline formula's linear text stays in the node it sits in, but the document
+                // structure has no math annotation and the formula element comes from
+                // `recover_mathml_formulas`, so the span adds nothing here. ~keep
+                AK::Formula { .. } => return None,
             };
-            TextAnnotation {
+            Some(TextAnnotation {
                 start: a.start,
                 end: a.end,
                 kind,
-            }
+            })
         })
         .collect()
 }
@@ -2052,6 +2108,34 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0][0], "![<sub>x</sub>](a.png) H<sub>2</sub>O");
     }
 
+    /// `html-to-markdown-rs` 3.24.0 escapes a `<` that opens a tag so text spelling one cannot be
+    /// re-read as live HTML (upstream #988). The structure keeps the document's text, so the
+    /// escape comes off here, together with the annotation offsets it shifted.
+    #[test]
+    fn should_unescape_a_tag_spelled_as_text_and_keep_annotation_offsets() {
+        let mut annotations = vec![TextAnnotation {
+            start: 0,
+            end: 14,
+            kind: crate::types::document_structure::AnnotationKind::Bold,
+        }];
+        let text = plain_structure_text("\\<sub>x\\</sub> tail", &mut annotations);
+        assert_eq!(text, "<sub>x</sub> tail");
+        assert_eq!((annotations[0].start, annotations[0].end), (0, 12));
+        assert_eq!(
+            &text[annotations[0].start as usize..annotations[0].end as usize],
+            "<sub>x</sub>"
+        );
+    }
+
+    /// Only a `<` that opens a tag is escaped upstream, and only that escape is undone.
+    #[test]
+    fn should_keep_a_comparison_and_an_escaped_backslash() {
+        assert_eq!(plain_structure_text("2 < 3", &mut []), "2 < 3");
+        assert_eq!(plain_structure_text("\\<3", &mut []), "\\<3");
+        assert_eq!(plain_structure_text("C:\\\\dir", &mut []), "C:\\\\dir");
+        assert_eq!(plain_structure_text("\\\\<sub>", &mut []), "\\\\<sub>");
+    }
+
     fn table_cells(doc: &InternalDocument) -> Vec<Vec<Vec<String>>> {
         doc.tables.iter().map(|table| table.cells.clone()).collect()
     }
@@ -2738,6 +2822,36 @@ mod tests {
             .map(|e| e.text.as_str())
             .collect();
         assert_eq!(latex, vec!["E=mc^{2}"], "the fallback image is the same equation");
+    }
+
+    /// `html-to-markdown-rs` 3.24.0 gives a standalone `<math>` its own structure node.
+    /// The equation is already recovered from the source, so the node must not add a second
+    /// `Formula` element for the same `<math>`.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_standalone_mathml_is_one_formula() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body><div>
+            <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi></mrow>
+            <annotation encoding="application/x-tex">E=m</annotation></semantics></math>
+            </div></body></html>"#;
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .await
+            .expect("extraction failed");
+
+        let latex: Vec<&str> = doc
+            .elements
+            .iter()
+            .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Formula))
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(
+            latex,
+            vec!["E=m"],
+            "the structure node must not report the formula twice"
+        );
     }
 
     /// A page repeats a short formula legitimately, and each occurrence is its

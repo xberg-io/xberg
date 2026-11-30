@@ -344,7 +344,25 @@ impl TruncatedRange {
         name: &str,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
     ) -> crate::types::ExcelSheet {
-        let range = calamine::Range::from_sparse(self.cells);
+        let range = match calamine::Range::from_sparse(self.cells) {
+            Ok(range) => range,
+            // calamine refuses a dense range over 100 million cells instead of allocating it;
+            // our kept rows stay inside `security_limits.max_table_cells`, so only a limit set
+            // above that cap reaches this. Skip the sheet instead of panicking and say why. ~keep
+            Err(_) => {
+                crate::core::diagnostics::push_warning(
+                    warnings,
+                    "excel",
+                    format!(
+                        "Sheet '{name}' was skipped: the rows kept for it span more than {} cells, \
+                         the dense-range limit calamine enforces; lower `security_limits.max_table_cells` \
+                         to read a prefix of it",
+                        calamine::MAX_CELLS
+                    ),
+                );
+                return super::process_sheet(name, &calamine::Range::empty(), warnings);
+            }
+        };
         let sheet = super::process_sheet(name, &range, warnings);
         let first = u64::from(self.first_row.unwrap_or_default());
         let kept = range
@@ -834,6 +852,36 @@ fn validate_cell_reserve(dimensions: calamine::Dimensions, xlsb: bool, limits: &
 mod tests {
     use super::*;
 
+    /// `calamine` 0.39 refuses a dense range over its 100-million-cell cap instead of allocating
+    /// it. Kept rows normally stay under that, so the refusal is only reachable when the configured
+    /// cell limit itself is above the cap; the sheet must be skipped with a warning, not fail.
+    #[test]
+    fn should_skip_a_truncated_sheet_whose_kept_rows_exceed_calamines_cell_cap() {
+        let max_cells = 150_000_000;
+        let sheet = TruncatedSheet {
+            row_end: 100_000,
+            max_cells,
+            limit: max_cells,
+        };
+        let mut kept = TruncatedRange::new(sheet);
+        assert!(kept.push((0, 0), calamine::Data::String("first".to_owned())));
+        assert!(kept.push((99_999, 1_499), calamine::Data::String("last".to_owned())));
+        assert_eq!(kept.len(), 2);
+
+        let mut warnings = Vec::new();
+        let result = kept.finish("Oversized", &mut warnings);
+
+        assert_eq!(result.cell_count, 0);
+        assert!(result.markdown.contains("Empty sheet"));
+        let message = warnings
+            .iter()
+            .find(|warning| warning.message.contains("was skipped"))
+            .map(|warning| warning.message.as_ref())
+            .unwrap_or_default();
+        assert!(message.contains("Oversized"), "{message}");
+        assert!(message.contains(&calamine::MAX_CELLS.to_string()), "{message}");
+    }
+
     #[test]
     fn should_charge_a_derived_shared_formula_cell_at_its_expanded_length_gh3442() {
         let mut templates = ahash::AHashMap::new();
@@ -882,9 +930,18 @@ mod tests {
 
     #[test]
     fn should_reject_backend_overflowing_declared_dimensions_gh2296() {
+        // calamine 0.39 normalises an inverted range in `Dimensions::new`, so the overflow this
+        // test guards can now only arrive from a struct built directly by a reader. ~keep
+        assert_eq!(calamine::Dimensions::new((1, 0), (0, 0)).len(), 2);
         for dimensions in [
-            calamine::Dimensions::new((1, 0), (0, 0)),
-            calamine::Dimensions::new((0, 0), (u32::MAX, 0)),
+            calamine::Dimensions {
+                start: (1, 0),
+                end: (0, 0),
+            },
+            calamine::Dimensions {
+                start: (0, 0),
+                end: (u32::MAX, 0),
+            },
         ] {
             assert!(
                 validate_cell_reserve(dimensions, false, &SecurityLimits::default())

@@ -4840,6 +4840,15 @@ class ConversionOptions {
   /// option existed.
   final String? baseUrl;
 
+  /// Markdown notation for underlined text (e.g. `"<u>"`).
+  ///
+  /// Applies to `<u>` and `<ins>`. The empty default keeps their text and drops the
+  /// underline, as Markdown has no underline of its own.
+  ///
+  /// A new option is appended rather than grouped with the marks it belongs with, so the
+  /// generated bindings keep every earlier positional constructor argument in place.
+  final String underlineSymbol;
+
   const ConversionOptions({
     required this.headingStyle,
     required this.listIndentType,
@@ -4891,6 +4900,7 @@ class ConversionOptions {
     this.dataAsElements,
     required this.tierStrategy,
     this.baseUrl,
+    required this.underlineSymbol,
   });
 
   @override
@@ -4944,7 +4954,8 @@ class ConversionOptions {
       excludeSelectors.hashCode ^
       dataAsElements.hashCode ^
       tierStrategy.hashCode ^
-      baseUrl.hashCode;
+      baseUrl.hashCode ^
+      underlineSymbol.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -5000,7 +5011,8 @@ class ConversionOptions {
           excludeSelectors == other.excludeSelectors &&
           dataAsElements == other.dataAsElements &&
           tierStrategy == other.tierStrategy &&
-          baseUrl == other.baseUrl;
+          baseUrl == other.baseUrl &&
+          underlineSymbol == other.underlineSymbol;
 }
 
 /// Dublin Core metadata from docProps/core.xml
@@ -12591,6 +12603,12 @@ class LlmConfig {
   ///
   /// Mirrors liter-llm's `LlmConfig::providers`, for OpenAI-compatible gateways
   /// and self-hosted model servers that are not in the built-in provider catalog.
+  ///
+  /// xberg registers each entry in liter-llm's process-global registry under a name
+  /// scoped to its `name`, `base_url`, `auth_header` and `model_prefixes`, so two
+  /// configs in one process may reuse the same provider name with different endpoints
+  /// or keys without colliding (GH#3589). An entry with an empty `model_prefixes` list,
+  /// or an empty prefix, is rejected: it would claim no model, or every model.
   final List<LlmProviderConfig>? providers;
 
   /// Response cache configuration.

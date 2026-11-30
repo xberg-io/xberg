@@ -6596,6 +6596,10 @@ extension ConversionOptionsRef {
     public func baseUrl() -> Optional<RustString> {
         { let val = __swift_bridge__$ConversionOptions$base_url(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
+
+    public func underlineSymbol() -> RustString {
+        RustString(ptr: __swift_bridge__$ConversionOptions$underline_symbol(ptr))
+    }
 }
 extension ConversionOptions: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {

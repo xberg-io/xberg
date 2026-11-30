@@ -13710,6 +13710,7 @@ const _: fn() = || {
         let _: Option<Vec<String>> = ConversionOptions.data_as_elements;
         let _: crate::TierStrategy = ConversionOptions.tier_strategy;
         let _: Option<String> = ConversionOptions.base_url;
+        let _: String = ConversionOptions.underline_symbol;
     }
     {
         let CoreProperties = None::<crate::CoreProperties>.unwrap();
@@ -18512,6 +18513,7 @@ impl SseDecode for crate::ConversionOptions {
         let mut var_dataAsElements = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_tierStrategy = <crate::TierStrategy>::sse_decode(deserializer);
         let mut var_baseUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_underlineSymbol = <String>::sse_decode(deserializer);
         return crate::ConversionOptions {
             heading_style: var_headingStyle,
             list_indent_type: var_listIndentType,
@@ -18563,6 +18565,7 @@ impl SseDecode for crate::ConversionOptions {
             data_as_elements: var_dataAsElements,
             tier_strategy: var_tierStrategy,
             base_url: var_baseUrl,
+            underline_symbol: var_underlineSymbol,
         };
     }
 }
@@ -30272,6 +30275,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ConversionOptions> {
             self.0.data_as_elements.into_into_dart().into_dart(),
             self.0.tier_strategy.into_into_dart().into_dart(),
             self.0.base_url.into_into_dart().into_dart(),
+            self.0.underline_symbol.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -38330,6 +38334,7 @@ impl SseEncode for crate::ConversionOptions {
         <Option<Vec<String>>>::sse_encode(self.data_as_elements, serializer);
         <crate::TierStrategy>::sse_encode(self.tier_strategy, serializer);
         <Option<String>>::sse_encode(self.base_url, serializer);
+        <String>::sse_encode(self.underline_symbol, serializer);
     }
 }
 

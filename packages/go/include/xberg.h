@@ -7074,6 +7074,15 @@ XBERGAlefHandle xberg_conversion_options_tier_strategy(XBERGAlefHandle handle);
  */
 char *xberg_conversion_options_base_url(XBERGAlefHandle handle);
 
+/**
+ * Get the `underline_symbol` field from a `ConversionOptions`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_conversion_options_underline_symbol(XBERGAlefHandle handle);
+
 #if defined(XBERG_FEATURE_OFFICE)
 /**
  * Create a `CoreProperties` from a JSON string. Returns null on failure.
