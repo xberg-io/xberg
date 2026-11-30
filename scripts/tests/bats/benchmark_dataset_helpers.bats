@@ -86,6 +86,7 @@ PY
 }
 
 @test "dataset verify should refuse an empty dataset without calling hf" {
+	xberg_stub hf 'printf "hf %s\n" "$*" >>"$XBERG_TRACE"' 'exit 0'
 	mkdir -p "$XBERG_WORK/dataset"
 	run "$BASH" "$REPOSITORY_ROOT/tools/benchmark-harness/scripts/download_omnidocbench.sh" --verify-only "$XBERG_WORK/dataset"
 	xberg_assert_status 1
