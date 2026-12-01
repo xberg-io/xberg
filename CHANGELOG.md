@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
+## [Unreleased]
+
+### Fixed
+
+- **docx:** `w:val="off"` on an on/off run property such as `w:b`, `w:i` or `w:strike`, on the run or in a style, now turns it off instead of on.
+
 ## [1.5.5] - 2026-11-30
 
 ### Added

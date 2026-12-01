@@ -411,12 +411,12 @@ pub struct Comment {
     pub paragraphs: Vec<Paragraph>,
 }
 
-/// Check if a formatting element is enabled (not explicitly set to false/0/none).
+/// Check if a formatting element is enabled (not explicitly set to false/0/off/none).
 fn is_format_enabled(e: &BytesStart) -> bool {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == "w:val" {
             let val = attr.value.as_ref();
-            return !matches!(val, "false" | "0" | "none");
+            return !matches!(val, "false" | "0" | "off" | "none");
         }
     }
     true

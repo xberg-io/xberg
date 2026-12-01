@@ -724,6 +724,26 @@ fn test_parse_text_effects() {
 }
 
 #[test]
+fn test_toggle_property_reads_every_st_on_off_value() {
+    let values = [
+        ("", true),
+        (r#" w:val="1""#, true),
+        (r#" w:val="true""#, true),
+        (r#" w:val="on""#, true),
+        (r#" w:val="0""#, false),
+        (r#" w:val="false""#, false),
+        (r#" w:val="off""#, false),
+    ];
+    for (attribute, expected) in values {
+        let xml = make_styles_xml(&format!(
+            r#"<w:style w:type="character" w:styleId="S"><w:rPr><w:b{attribute}/></w:rPr></w:style>"#
+        ));
+        let catalog = parse_styles_xml(&xml).expect("should parse");
+        assert_eq!(catalog.styles["S"].run_properties.bold, Some(expected), "w:b{attribute}");
+    }
+}
+
+#[test]
 fn test_parse_char_spacing() {
     let xml = make_styles_xml(
         r#"
