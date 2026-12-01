@@ -588,6 +588,84 @@ fn should_replace_a_native_table_only_when_the_answer_carries_nine_tenths_of_its
     }
 }
 
+/// The VLM writes a footnote mark or a unit's power as inline math, and a hyphen apart, where the text layer has
+/// loose words.
+#[test]
+fn should_replace_a_native_table_whose_values_the_answer_writes_as_inline_math() {
+    for (persons, replaced) in [("18,100", true), ("18,200", false)] {
+        let mut document = InternalDocument::default();
+        let table = table_at(&mut document, 1, "native", 340.0, 580.0);
+        document.tables[0].cells = [["Area", "hm 2"], ["Persons", "5 18,100"], ["Group", "Asian-American"]]
+            .map(|row| row.map(str::to_string).to_vec())
+            .to_vec();
+        document.elements.push(table);
+        let answer = format!(
+            "| Area | $hm^{{2}}$ |\n| --- | --- |\n| Persons | {persons}$^{{5}}$ |\n| Group | Asian- American |"
+        );
+
+        inject_region_results(
+            &mut document,
+            vec![region_result(
+                0,
+                &answer,
+                region_hint(LayoutHintClass::Table, 300.0, 600.0),
+            )],
+            None,
+        );
+
+        let kept = texts(&document).contains(&"table:| native |".to_string());
+        assert_eq!(kept, !replaced, "answer {answer:?}");
+    }
+}
+
+/// A paragraph is compared on the same runs as a table.
+#[test]
+fn should_replace_a_paragraph_whose_hyphenated_word_the_answer_writes_apart() {
+    let mut document = InternalDocument::default();
+    document
+        .elements
+        .push(paragraph_at(1, "Asian-American households", 400.0, 500.0));
+    let answer = "Asian- American households";
+
+    inject_region_results(
+        &mut document,
+        vec![region_result(
+            0,
+            answer,
+            region_hint(LayoutHintClass::Table, 300.0, 600.0),
+        )],
+        None,
+    );
+
+    assert_eq!(texts(&document), [answer]);
+}
+
+#[test]
+fn should_count_a_region_answers_words_as_alphanumeric_runs() {
+    let words = region_token_multiset([r"18,100$^{5}$ 1.5 \frac{a,b}{2.} \mathrm{Hm} Asian- American"]);
+    let path = region_token_multiset([r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client"]);
+
+    let components = [
+        "hklm",
+        "software",
+        "policies",
+        "microsoft",
+        "windows",
+        "winrm",
+        "client",
+    ];
+    let expected_path: ahash::AHashMap<String, usize> =
+        components.map(|word| (word.to_string(), 1)).into_iter().collect();
+    assert_eq!(path, expected_path, "a backslash path keeps every component");
+    let expected: ahash::AHashMap<String, usize> = [
+        "18,100", "5", "1.5", "frac", "a", "b", "2", "mathrm", "hm", "asian", "american",
+    ]
+    .into_iter()
+    .map(|word| (word.to_string(), 1))
+    .collect();
+    assert_eq!(words, expected);
+}
+
 /// Injects `answer` over a native 3x4 table of `cells` and returns the resulting element texts.
 fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<String> {
     let mut document = InternalDocument::default();

@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
+## [Unreleased]
+
+### Fixed
+
+- **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), a region's answer and the native text it may replace are compared as alphanumeric runs rather than whitespace-separated words, so an answer that writes a value with different punctuation or as inline math (`18,100$^{5}$` for `5 18,100`, `$hm^{2}$` for `hm 2`, `Asian- American`) now carries the native table's or paragraph's words and replaces it, where the table used to be written twice. An answer must still carry nine tenths of the native words, and without a region VLM nothing changes. (#3647)
+
 ## [1.5.5] - 2026-11-30
 
 ### Added
