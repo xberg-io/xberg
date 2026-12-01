@@ -1,0 +1,54 @@
+//! Decode time of HEIC, HEIF and AVIF files to RGBA with heifer, on all threads and on one.
+//! Runs on the HEIF fixtures, plus every `.heic`/`.heif`/`.avif` file of `XBERG_HEIF_BENCH_DIR`
+//! when it is set. ~keep
+
+use std::hint::black_box;
+use std::path::PathBuf;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+fn files() -> Vec<PathBuf> {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/images");
+    let mut paths: Vec<_> = ["test.heic", "test.heif", "alpha.heif", "test.avif"]
+        .iter()
+        .map(|name| fixtures.join(name))
+        .filter(|path| path.exists())
+        .collect();
+    if let Some(dir) = std::env::var_os("XBERG_HEIF_BENCH_DIR") {
+        let mut extra: Vec<_> = std::fs::read_dir(dir)
+            .expect("read XBERG_HEIF_BENCH_DIR")
+            .map(|entry| entry.expect("directory entry").path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "heic" | "heif" | "avif"))
+            })
+            .collect();
+        extra.sort();
+        paths.extend(extra);
+    }
+    paths
+}
+
+fn bench_heif_decode(criterion: &mut Criterion) {
+    let all_threads = heifer::Options::new();
+    let one_thread = heifer::Options::new().with_max_threads(1);
+    let mut group = criterion.benchmark_group("heif_decode");
+    group.sample_size(10);
+
+    for path in files() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).expect("read the file");
+        group.bench_with_input(BenchmarkId::new("heifer", &name), &bytes, |bencher, bytes| {
+            bencher.iter(|| heifer::decode_rgba8(black_box(bytes), &all_threads).expect("heifer decodes the file"));
+        });
+        group.bench_with_input(BenchmarkId::new("heifer_1_thread", &name), &bytes, |bencher, bytes| {
+            bencher.iter(|| heifer::decode_rgba8(black_box(bytes), &one_thread).expect("heifer decodes the file"));
+        });
+    }
+
+    group.finish();
+}
+
+criterion_group!(benches, bench_heif_decode);
+criterion_main!(benches);
