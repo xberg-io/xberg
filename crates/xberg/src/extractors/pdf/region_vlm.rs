@@ -441,8 +441,19 @@ fn region_token_multiset<'a>(texts: impl IntoIterator<Item = &'a str>) -> ahash:
             let joins_digits = matches!(character, ',' | '.')
                 && word.ends_with(|previous: char| previous.is_ascii_digit())
                 && chars.peek().is_some_and(char::is_ascii_digit);
+            // A minus that opens a value is part of it: dropping it made `-12` and `12` the same
+            // word, so an answer that lost the sign could replace the native text that kept it.
+            // A mid-word hyphen stays a separator, keeping `Asian-American` and `2018-2024` apart
+            // from their spaced or hyphen-less spellings. U+2212 is the minus a text layer carries. ~keep
+            let opens_signed_number = matches!(character, '-' | '\u{2212}')
+                && word.is_empty()
+                && chars.peek().is_some_and(char::is_ascii_digit);
             if character.is_alphanumeric() || joins_digits {
                 word.push(character);
+                continue;
+            }
+            if opens_signed_number {
+                word.push('-');
                 continue;
             }
             if !word.is_empty() {

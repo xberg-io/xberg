@@ -666,6 +666,22 @@ fn should_count_a_region_answers_words_as_alphanumeric_runs() {
     assert_eq!(words, expected);
 }
 
+/// A minus that opens a value is kept, so a sign-dropping answer cannot carry the native text.
+#[test]
+fn should_keep_the_minus_that_opens_a_value() {
+    let native = region_token_multiset(["Temperature \u{2212}12 at 5-10 hPa"]);
+    let signed = region_token_multiset(["-12"]);
+    let unsigned = region_token_multiset(["12"]);
+
+    assert_eq!(signed.get("-12"), Some(&1), "the sign is part of the token");
+    assert_eq!(native.get("-12"), Some(&1), "U+2212 and ASCII minus are one token");
+    assert!(unsigned.get("-12").is_none(), "a signless 12 is a different token");
+    assert_eq!(native.get("5"), Some(&1), "a mid-word hyphen still separates");
+    assert_eq!(native.get("10"), Some(&1));
+    assert_eq!(native.get("hpa"), Some(&1));
+    assert_eq!(native.get("temperature"), Some(&1));
+}
+
 /// Injects `answer` over a native 3x4 table of `cells` and returns the resulting element texts.
 fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<String> {
     let mut document = InternalDocument::default();
