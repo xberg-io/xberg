@@ -285,18 +285,12 @@ ocr-wasm = [
     "dep:hayro-jpeg2000",
     "dep:hayro-jbig2",
 ]
-# HEIF / HEIC / AVIF / HEICS / AVCS decoding via vendored libheif bindings.
-# Native-only — libheif is a C library with no working WASM/Android story.
+# HEIF / HEIC / AVIF decoding and HEIF output via the pure-Rust `heifer` crate: no system library.
 # Pulls in `nom-exif` so HEIC EXIF blocks are readable even without the full `ocr` feature.
-# libheif is provisioned as a system library by the `install-system-deps` composite action (built
-# from source + cached on Linux/macOS, vcpkg on Windows). Any CI/publish job that builds `heic` must
-# run that action first. An embedded source build was tried (commit c16b101ffe) but libheif 1.23.0's
-# bundled dav1d plugin fails to compile against current libdav1d, and it stripped the libheif version
-# feature on Windows — see CHANGELOG and the `system-libheif-provisioning` note.
-heic = ["dep:xberg-libheif", "dep:image", "dep:nom-exif", "image-encode"]
-# `heic` with libheif opened on the first HEIF decode instead of linked (ADR-0019), so other
-# documents never map libheif and its codecs at start. Unix only. ~keep
-heic-dynamic = ["heic", "xberg-libheif?/dynamic"]
+heic = ["dep:heifer", "dep:image", "dep:nom-exif", "image-encode"]
+# Same as `heic`. It opened libheif on the first HEIF decode (ADR-0019); heifer needs no library,
+# so it is kept only so existing feature lists still build. ~keep
+heic-dynamic = ["heic"]
 # WordPerfect (.wpd) extraction via the vendored libwpd/librevenge shim in
 # xberg-libwpd. Native C++ dependency (vendors boost), same shape as `heic`.
 wordperfect = ["dep:xberg-libwpd"]
@@ -925,14 +919,13 @@ android-target = [
     "url-ingestion",
 ]
 # windows-target: curated feature set for Windows host builds across every
-# binding crate. Native libheif/libheif-sys is not installed on the standard
-# GitHub `windows-latest` runner image (no libheif.pc on the pkg-config path,
-# no vcpkg integration wired into our publish workflow), so this aggregate
-# drops `heic`. Windows links the full ONNX Runtime ML surface: pyke ships a
+# binding crate. It drops `heic`, which once needed native libheif (absent from
+# the `windows-latest` runner image); heifer is pure Rust, so re-adding it is a
+# feature-set decision, not a build blocker. Windows links the full ONNX Runtime ML surface: pyke ships a
 # win-x64 ORT prebuilt, so every ORT-dependent feature below resolves via
 # `ort-bundled` (downloaded at build time — no system ORT required), matching
 # the ML surface every other native (non-WASM/Android) target carries. `heic`
-# is the only capability still excluded, for the libheif runner reason above.
+# is the only capability still excluded (see above).
 # CAUTION (xberg-io/xberg#1456): "no system ORT required" describes what this
 # feature set alone controls, not the whole story. pyke's Windows download
 # strategy (the one this comment says needs no system ORT) always links
@@ -1305,8 +1298,8 @@ full = [
     "heic",
     "wordperfect",
 ]
-# `full` minus `heic` — for targets that must cross-compile (no pkg-config
-# support for `libheif-sys`) but otherwise want full feature parity. See
+# `full` minus `heic` — historically for cross-compiled targets that could not
+# build the native libheif; heifer removed that blocker, the set is unchanged. See
 # `macos-intel-target` for the canonical consumer and rationale. Keep in sync
 # with `full` (same list, `formats` swapped for `formats-no-heic`, `heic`
 # omitted). Candle is intentionally EXCLUDED here: `full-no-heic` feeds the
@@ -1401,6 +1394,8 @@ flate2 = { version = "1.1", optional = true }
 geo = { workspace = true, optional = true }
 hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"], optional = true }
 hayro-jpeg2000 = { version = "0.5.0", default-features = false, features = ["std", "simd"], optional = true }
+# Pure-Rust HEIC/HEIF/AVIF decoder and HEVC encoder behind `heic` (xberg-io/xberg#3478). ~keep
+heifer = { version = "0.10.2", default-features = false, features = ["avif", "encoder"], optional = true }
 hex = { workspace = true }
 html-escape = { version = "0.3.1", optional = true }
 html-to-markdown-rs = { workspace = true, features = ["inline-images", "metadata"], optional = true }
@@ -1581,15 +1576,6 @@ uuid = { version = "1", features = ["v4"], optional = true }
 v_htmlescape = { version = "1.0", optional = true }
 whatlang = { version = "0.18.0", optional = true }
 xberg-gliner = { workspace = true, optional = true }
-# `default-features = false` + `v1_19`, pinned explicitly rather than inherited: the
-# prebuilt artifacts link libheif dynamically, so every symbol they reference must exist in the
-# oldest libheif a supported distro ships. Debian 13 (trixie, current stable) has 1.19.8 and
-# bookworm-backports only 1.19.7, so a `v1_20`+ floor makes the PHP/PIE extension unloadable
-# there -- `undefined symbol: heif_image_get_plane_readonly2`, which libheif added in 1.20
-# (xberg-io/xberg#1541). `xberg-libheif` gates every version-dependent call, including a
-# `#[cfg(not(feature = "v1_20"))]` fallback to `heif_image_get_plane_readonly`, so this only
-# gives up newer libheif APIs, not functionality. ~keep
-xberg-libheif = { path = "../xberg-libheif", version = "1.5.5", optional = true, default-features = false, features = ["v1_19"] }
 xberg-libwpd = { path = "../xberg-libwpd", version = "1.5.5", optional = true }
 xberg-native-pdf = { workspace = true, optional = true }
 # No `version` on this path-dep: xberg-tesseract carries `links =
@@ -1919,6 +1905,11 @@ required-features = ["chunking"]
 name = "chunking_scaling"
 harness = false
 required-features = ["chunking"]
+
+[[bench]]
+name = "heif_decode"
+harness = false
+required-features = ["heic"]
 
 [[bench]]
 name = "redaction_literals"
