@@ -2367,19 +2367,24 @@ def test_cli_order_file_is_trained_on_the_release_build_inputs_and_verified() ->
     assert '"${XBERG_ORDER_FILE:?}"' in verify["run"] and '"${XBERG_LINK_MAP:?}"' in verify["run"]
 
 
-def test_benchmark_cli_order_file_is_trained_on_the_benchmark_build_inputs() -> None:
-    steps = workflow_job(BENCHMARKS_WORKFLOW, "setup")["steps"]
+def test_benchmark_cli_matches_the_release_layout_on_aarch64() -> None:
+    # Every benchmark job runs on ubuntu-24.04-arm, where publish.yaml ships the CLI without an
+    # order file: the thin-LTO aarch64 link renames promoted locals per module, so a trained order
+    # file would not name what the release links. A generated one also failed the instrumented
+    # fat-LTO link outright (R_AARCH64_CALL26 against __llvm_profile_*), which skipped every cell.
+    # The benchmark must measure the layout the release ships. ~keep
+    block = workflow_job(BENCHMARKS_WORKFLOW, "setup")
+    assert "arm" in block["runs-on"], "the order-file contract below is written for the aarch64 jobs"
+    steps = block["steps"]
     names = [step.get("name") for step in steps]
-    [generate] = [step for step in steps if step.get("name") == ORDER_FILE_GENERATE]
+    assert ORDER_FILE_GENERATE not in names
+    assert ORDER_FILE_VERIFY not in names
     [build] = [step for step in steps if str(step.get("name", "")).startswith("Build xberg-cli (release")]
-    [verify] = [step for step in steps if step.get("name") == ORDER_FILE_VERIFY]
-    assert names.index(ORDER_FILE_GENERATE) < steps.index(build) < names.index(ORDER_FILE_VERIFY)
-    release_args = build["run"].split("cargo build --locked --release -p xberg-cli ", 1)[1].strip()
-    assert "--target" not in release_args, "a --target here must be passed to the generator too"
-    assert f"-- {release_args}" in " ".join(generate["run"].split())
-    assert build["env"]["XBERG_ORDER_FILE"] == "${{ runner.temp }}/xberg.order"
-    assert build["env"]["XBERG_LINK_MAP"] == "${{ runner.temp }}/xberg.map"
-    assert "order_file.py verify-map" in verify["run"]
+    assert "XBERG_ORDER_FILE" not in build.get("env", {})
+    assert "XBERG_LINK_MAP" not in build.get("env", {})
+    entries = matrix_entries(workflow_job(WORKFLOW, "cli-binaries"))
+    [aarch64] = [entry for entry in entries if entry["target"] == "aarch64-unknown-linux-gnu"]
+    assert not aarch64.get("order_file"), "the release leg the benchmark matches carries no order file"
 
 
 def test_docker_arm64_core_and_full_build_with_thin_lto() -> None:
