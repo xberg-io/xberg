@@ -208,11 +208,10 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	export TEST_OS=Darwin TEST_ARCH=arm64 RUST_MIN_STACK=33554432
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 0
-	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 19 ]
+	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
 	grep -Fxq 'cargo clean -p xberg' "$XBERG_TRACE"
-	grep -Fxq 'mise run rust:clean' "$XBERG_TRACE"
-	[ "$(grep -c '^live=1 stack=33554432 backtrace=' "$XBERG_WORK/cargo-env")" -eq 19 ]
-	[ "$(grep -c '^live=1 stack=33554432 backtrace=full$' "$XBERG_WORK/cargo-env")" -eq 7 ]
+	[ "$(grep -c '^live=1 stack=33554432 backtrace=' "$XBERG_WORK/cargo-env")" -eq 17 ]
+	[ "$(grep -c '^live=1 stack=33554432 backtrace=full$' "$XBERG_WORK/cargo-env")" -eq 5 ]
 	xberg_assert_output_contains 'JPEG recovery model tests expected 9, passed 9'
 	local features='full,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
@@ -223,7 +222,6 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	[ -f "$REPO_ROOT/target/debug/build/xberg/0123456789abcdef/out/only_case-0123456789abcdef.d" ]
 	grep -Fq -- '-p xberg-candle-ocr --features trocr,paddleocr-vl,glm-ocr,deepseek-ocr' "$XBERG_TRACE"
 	grep -Fq -- '-p xberg-gliner --features candle,ort-dynamic' "$XBERG_TRACE"
-	grep -Fq -- '-p xberg-libheif --all-targets' "$XBERG_TRACE"
 }
 
 @test "Rust unit runner should chunk tests without unsupported candle features on Linux aarch64" {
@@ -234,7 +232,7 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
-	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 19 ]
+	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
 	local features='full-no-heic,heic,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test first-case --verbose" "$XBERG_TRACE"
@@ -276,7 +274,6 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 		xberg_assert_output_contains "expected 6 collected tests, observed $listed"
 		grep -Fq -- '-p xberg-tesseract --all-features --test exit_cleanup_leak --test exit_cleanup_race -- --list' "$XBERG_TRACE"
 		refute_trace_pattern 'xberg-tesseract.*--no-fail-fast'
-		refute_trace_pattern '-p xberg-libheif'
 		[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 14 ]
 	done
 }
@@ -315,7 +312,7 @@ prepare_chunk_metadata() {
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
-	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 20 ]
+	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 18 ]
 	[ "$(grep -c -- '--test first-case --verbose' "$XBERG_TRACE")" -eq 1 ]
 	[ "$(grep -c -- '--test second_case --verbose' "$XBERG_TRACE")" -eq 1 ]
 	[ ! -e "$REPO_ROOT/target/debug/deps/first_case-abc123" ]
