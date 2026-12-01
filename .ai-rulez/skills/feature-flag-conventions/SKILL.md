@@ -103,11 +103,11 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 | `analysis` | language-detection, chunking, quality, keywords, markdown-footnotes, diff |
 | `services` | api, mcp, otel |
 | `full` | `formats` + `analysis` + `services` + url-ingestion + every OCR backend + every ML feature |
-| `formats-no-heic` / `full-no-heic` | Same lists minus `heic` (and minus candle for `full-no-heic`), for targets with no libheif / no aarch64 `fullfp16` |
+| `formats-no-heic` / `full-no-heic` | Same lists minus `heic` (and minus candle for `full-no-heic`), for targets that leave HEIC out / have no aarch64 `fullfp16` |
 | `no-ort-target` | Pure-Rust base: every capability that does not depend on ONNX Runtime |
 | `wasm-target` | `no-ort-target` + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap) |
 | `android-target` | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator |
-| `windows-target` | Curated Windows host set: `full` minus `heic` (no libheif on the runner) |
+| `windows-target` | Curated Windows host set: `full` minus `heic` (not yet re-enabled since heifer replaced libheif) |
 | `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt |
 | `macos-intel-target` | `["full-no-heic", "ort-dynamic"]` — no osx-x86_64 ORT prebuilt exists past 1.23 |
 | `mobile` | formats + analysis + ocr + tree-sitter + api-types + tokio-runtime |
