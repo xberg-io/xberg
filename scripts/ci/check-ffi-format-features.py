@@ -154,8 +154,8 @@ def check(alef_toml: Path) -> int:
         if "full" in features:
             _fail(
                 f"{label} lists `full`. That covers the formats transitively, but "
-                f"cf7fa0533d removed it deliberately: `full` pulls in libheif-sys and "
-                f"candle, which break Swift's cargo-zigbuild Linux targets. Restore the "
+                f"cf7fa0533d removed it deliberately: `full` pulls in candle, which "
+                f"breaks Swift's cargo-zigbuild Linux targets. Restore the "
                 f"granular list instead ({path})."
             )
             failed = True
