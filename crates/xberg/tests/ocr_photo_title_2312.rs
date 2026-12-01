@@ -221,7 +221,7 @@ async fn recovers_photo_title_in_markdown() {
             .as_ref()
             .unwrap()
             .word_count,
-        215
+        214
     );
     let mut recovered = extract_png(PHOTO, &config).await;
     assert!(recovered.tables.is_empty());

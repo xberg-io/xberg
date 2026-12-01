@@ -291,15 +291,17 @@ struct MaskWord {
 }
 
 fn confident_word(element: &OcrElement) -> Option<MaskWord> {
-    let text = &element.text;
+    let text = element.text.trim();
+    // Tesseract 5.5.5 reports a tightly spaced title as one word element spanning both words, so
+    // the spaces inside it are its own; the count and the comparison below split on them. ~keep
     if !(3..=24).contains(&text.len())
-        || !text.bytes().all(|byte| byte.is_ascii_uppercase())
+        || !text.bytes().all(|byte| byte.is_ascii_uppercase() || byte == b' ')
         || !(MIN_WORD_CONFIDENCE..=1.0).contains(&element.confidence.recognition)
     {
         return None;
     }
     Some(MaskWord {
-        text: text.clone(),
+        text: text.to_string(),
         bounds: Rect::from_word(element)?,
     })
 }
@@ -324,7 +326,8 @@ fn certify_words(document: &ExtractedDocument, mask: &GrayImage) -> Option<Vec<M
         .take(MAX_TITLE_WORDS + 1)
         .map(confident_word)
         .collect::<Option<Vec<_>>>()?;
-    if !(MIN_TITLE_WORDS..=MAX_TITLE_WORDS).contains(&words.len()) {
+    let title_words: usize = words.iter().map(|word| word.text.split_whitespace().count()).sum();
+    if !(MIN_TITLE_WORDS..=MAX_TITLE_WORDS).contains(&title_words) {
         return None;
     }
     let line_text = words
@@ -381,7 +384,13 @@ fn overlaps_primary(words: &[MaskWord], crop: Rect, original: &[OcrElement]) -> 
         .map(|word| word.bounds.translate(crop))
         .collect::<Option<Vec<_>>>()?;
     let envelope = word_envelope(words)?.translate(crop)?;
-    let joined_title: String = words.iter().map(|word| word.text.as_str()).collect();
+    let joined_title: String = words
+        .iter()
+        .flat_map(|word| word.text.chars())
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(char::to_uppercase)
+        .map(|character| character.to_string())
+        .collect();
     for element in original_words {
         let bounds = Rect::from_word(element)?;
         if !envelope.intersects(bounds) {
@@ -397,8 +406,9 @@ fn overlaps_primary(words: &[MaskWord], crop: Rect, original: &[OcrElement]) -> 
         // photographic background Tesseract 5.5.5 reads a lone `q` at 0.90 inside the title band
         // and that used to keep the title out of the output entirely. ~keep
         let substantial = literal.chars().count() > 1;
-        let protected = (substantial && element.confidence.recognition >= PRIMARY_PROTECTION_CONFIDENCE)
-            || literal.bytes().any(|byte| byte.is_ascii_digit())
+        let protected = (substantial
+            && (element.confidence.recognition >= PRIMARY_PROTECTION_CONFIDENCE
+                || literal.bytes().any(|byte| byte.is_ascii_digit())))
             || fused_title;
         let repeats_word = words
             .iter()
