@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Vendor a macOS .node's non-system dylib closure (the libheif stack) beside
+# Vendor a macOS .node's non-system dylib closure beside
 # it, rewrite absolute load commands to @loader_path, and ad-hoc re-sign, so
 # the darwin package dlopens without anything preinstalled. ONNX Runtime is
 # untouched: @rpath-relocatable and resolved by co-location.
