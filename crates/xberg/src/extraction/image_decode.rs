@@ -75,39 +75,6 @@ pub(crate) fn decoded_byte_count(width: u32, height: u32, bytes_per_pixel: u64) 
         .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))
 }
 
-#[cfg(feature = "heic")]
-pub(crate) fn copy_decoded_rows(
-    data: &[u8],
-    stride: usize,
-    width: u32,
-    height: u32,
-    bytes_per_pixel: u64,
-) -> Result<Vec<u8>> {
-    let row_bytes = usize::try_from(decoded_byte_count(width, 1, bytes_per_pixel)?)
-        .map_err(|error| XbergError::parsing(format!("Decoded image row size is not addressable: {error}")))?;
-    let buffer_bytes = usize::try_from(decoded_byte_count(width, height, bytes_per_pixel)?)
-        .map_err(|error| XbergError::parsing(format!("Decoded image buffer size is not addressable: {error}")))?;
-    let row_count = usize::try_from(height)
-        .map_err(|error| XbergError::parsing(format!("Decoded image height is not addressable: {error}")))?;
-    let mut packed = Vec::new();
-    packed
-        .try_reserve_exact(buffer_bytes)
-        .map_err(|error| XbergError::parsing(format!("Failed to reserve decoded image buffer: {error}")))?;
-    for row in 0..row_count {
-        let start = row
-            .checked_mul(stride)
-            .ok_or_else(|| XbergError::parsing("Decoded image row offset overflowed".to_string()))?;
-        let end = start
-            .checked_add(row_bytes)
-            .ok_or_else(|| XbergError::parsing("Decoded image row end overflowed".to_string()))?;
-        let row = data.get(start..end).ok_or_else(|| {
-            XbergError::parsing("Decoded image plane is shorter than declared dimensions".to_string())
-        })?;
-        packed.extend_from_slice(row);
-    }
-    Ok(packed)
-}
-
 fn image_decode_limits(budget: ImageDecodeBudget) -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(budget.max_decoded_bytes);
