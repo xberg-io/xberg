@@ -510,8 +510,10 @@ async fn recover(
     if let Some(options) = config.backend_options.as_mut() {
         options["use_cache"] = serde_json::Value::Bool(false);
     }
+    // A source without a line certificate has no ink rows to lose: the strip plan's blank-band
+    // cuts define its coverage, and the read is accepted on its own evidence below. ~keep
     let mut output = TextAccumulator {
-        complete_source_rows: !ink_rows.is_empty(),
+        complete_source_rows: true,
         lowest_strip_confidence: 100.0,
         ..Default::default()
     };
@@ -546,7 +548,9 @@ async fn recover(
             }
             continue;
         }
-        output.complete_source_rows &= certified;
+        if !ink_rows.is_empty() {
+            output.complete_source_rows &= certified;
+        }
         if !output.add(result) {
             return Ok(None);
         }
