@@ -192,8 +192,7 @@ fn source_audit_detects_aliases_multiline_calls_and_decoder_families() {
             let _ = image::codecs::bmp::BmpDecoder::new_without_file_header(cursor);
             let _ = tiff::decoder::Decoder::new(cursor);
             let _ = sceptre::Image::from_bytes(bytes);
-            let renamed_primary = context.primary_image_handle().unwrap();
-            let _ = lib.decode(&renamed_primary, color_space, None);
+            let _ = heifer::decode_rgba8(bytes, &options);
         }
     "#;
 
@@ -357,7 +356,7 @@ fn is_direct_decoder_path(path: &str) -> bool {
             | "hayro_jpeg2000::Image::new"
             | "tiff::decoder::Decoder::new"
             | "sceptre::Image::from_bytes"
-            | "xberg_libheif::HeifContext::read_from_bytes"
+            | "heifer::decode_rgba8"
     ) || (path.starts_with("image::codecs::")
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
@@ -390,7 +389,6 @@ struct DecoderCallVisitor<'a> {
     current_function: Option<String>,
     calls: Vec<DecoderCall>,
     current_guards: std::collections::BTreeSet<String>,
-    heif_handles: std::collections::BTreeSet<String>,
     decoder_handles: std::collections::BTreeSet<String>,
 }
 
@@ -420,17 +418,6 @@ impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        let decodes_heif_handle = call.method == "decode"
-            && call.args.first().is_some_and(|argument| {
-                matches!(argument, syn::Expr::Reference(reference) if matches!(reference.expr.as_ref(), syn::Expr::Path(path) if path.path.get_ident().is_some_and(|ident| self.heif_handles.contains(&ident.to_string()))))
-            });
-        if decodes_heif_handle && let Some(current) = &self.current_function {
-            self.calls.push(DecoderCall {
-                function: current.clone(),
-                path: "xberg_libheif::LibHeif::decode".to_string(),
-                guards: self.current_guards.clone(),
-            });
-        }
         let decodes_tracked_decoder = matches!(call.method.to_string().as_str(), "decode" | "read_image")
             && matches!(call.receiver.as_ref(), syn::Expr::Path(path) if path.path.get_ident().is_some_and(|ident| self.decoder_handles.contains(&ident.to_string())));
         if decodes_tracked_decoder && let Some(current) = &self.current_function {
@@ -451,14 +438,6 @@ impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
             && local
                 .init
                 .as_ref()
-                .is_some_and(|init| expression_calls_method(&init.expr, "primary_image_handle"))
-        {
-            self.heif_handles.insert(binding.ident.to_string());
-        }
-        if let syn::Pat::Ident(binding) = &local.pat
-            && local
-                .init
-                .as_ref()
                 .is_some_and(|init| expression_contains_direct_decoder(&init.expr, self.aliases))
         {
             self.decoder_handles.insert(binding.ident.to_string());
@@ -470,11 +449,9 @@ impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
         let function_name = function.sig.ident.to_string();
         let previous = self.current_function.replace(function_name.clone());
         let previous_guards = std::mem::take(&mut self.current_guards);
-        let previous_handles = std::mem::take(&mut self.heif_handles);
         let previous_decoder_handles = std::mem::take(&mut self.decoder_handles);
         syn::visit::visit_block(self, &function.block);
         self.current_guards = previous_guards;
-        self.heif_handles = previous_handles;
         self.decoder_handles = previous_decoder_handles;
         self.current_function = previous;
     }
@@ -483,11 +460,9 @@ impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
         let function_name = function.sig.ident.to_string();
         let previous = self.current_function.replace(function_name.clone());
         let previous_guards = std::mem::take(&mut self.current_guards);
-        let previous_handles = std::mem::take(&mut self.heif_handles);
         let previous_decoder_handles = std::mem::take(&mut self.decoder_handles);
         syn::visit::visit_block(self, &function.block);
         self.current_guards = previous_guards;
-        self.heif_handles = previous_handles;
         self.decoder_handles = previous_decoder_handles;
         self.current_function = previous;
     }
@@ -514,23 +489,6 @@ fn expression_contains_direct_decoder(expression: &syn::Expr, aliases: &UseAlias
     finder.found
 }
 
-fn expression_calls_method(expression: &syn::Expr, method: &str) -> bool {
-    struct MethodFinder<'a> {
-        method: &'a str,
-        found: bool,
-    }
-    impl<'ast> syn::visit::Visit<'ast> for MethodFinder<'_> {
-        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            self.found |= call.method == self.method;
-            syn::visit::visit_expr_method_call(self, call);
-        }
-    }
-    use syn::visit::Visit;
-    let mut finder = MethodFinder { method, found: false };
-    finder.visit_expr(expression);
-    finder.found
-}
-
 fn direct_decoder_calls(source: &str) -> Vec<DecoderCall> {
     use syn::visit::Visit;
 
@@ -544,7 +502,6 @@ fn direct_decoder_calls(source: &str) -> Vec<DecoderCall> {
         current_function: None,
         calls: Vec::new(),
         current_guards: std::collections::BTreeSet::new(),
-        heif_handles: std::collections::BTreeSet::new(),
         decoder_handles: std::collections::BTreeSet::new(),
     };
     visitor.visit_file(&syntax);
@@ -628,18 +585,8 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         }
         ("extraction/image.rs", "extract_image_metadata_with_security_limits", _)
         | ("extraction/image.rs", "extract_image_metadata_for_processing", _) => Some("method::validate"),
-        ("extraction/heif.rs", "decode_heic_to_png", "xberg_libheif::HeifContext::read_from_bytes") => {
-            Some("validate_heif_encoded_input_budget")
-        }
-        ("extraction/heif.rs", "decode_heic_to_png", "xberg_libheif::LibHeif::decode") => {
-            Some("validate_heif_decode_budget")
-        }
-        ("core/image_encode.rs", "decode_heic", "xberg_libheif::HeifContext::read_from_bytes") => {
-            Some("validate_heic_encoded_input_budget")
-        }
-        ("core/image_encode.rs", "decode_heic", "xberg_libheif::LibHeif::decode") => {
-            Some("validate_heic_decode_budget")
-        }
+        ("extraction/heif.rs", "decode_heic_to_png", "heifer::decode_rgba8") => Some("validate_heif_decode_budget"),
+        ("core/image_encode.rs", "decode_heic", "heifer::decode_rgba8") => Some("validate_heic_decode_budget"),
         ("ocr/tesseract_wasm_backend.rs", "decode_wasm_ocr_image", "image::ImageReader::new") => {
             Some("wasm_ocr_decode_limits")
         }
