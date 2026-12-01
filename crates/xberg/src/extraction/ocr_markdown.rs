@@ -56,10 +56,10 @@ static MARKER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("marker reference regex is valid")
 });
 
-/// The inline tags lifted from an HTML table: `<br>`, `<br/>`, and `<sup>`/`<sub>` without attributes.
+/// The inline tags lifted from an HTML table: any `<br>` spelling and `<sup>`/`<sub>` without attributes.
 #[cfg(feature = "html")]
 static LIFTED_HTML_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br ?/?>").expect("lifted tag regex is valid"));
+    LazyLock::new(|| Regex::new(r"(?i)<(/?)(sup|sub)>|<br\s*/?>").expect("lifted tag regex is valid"));
 
 /// Indentation, in columns, from which a line is an indented code block and opens no fence or table.
 const CODE_INDENT: usize = 4;
@@ -286,14 +286,23 @@ enum LiftedTag {
 }
 
 fn lifted_tag(html: &str) -> Option<LiftedTag> {
-    Some(match html.to_ascii_lowercase().as_str() {
+    let lower = html.to_ascii_lowercase();
+    Some(match lower.as_str() {
         "<sup>" => LiftedTag::Open(Script::Super),
         "</sup>" => LiftedTag::Close(Script::Super),
         "<sub>" => LiftedTag::Open(Script::Sub),
         "</sub>" => LiftedTag::Close(Script::Sub),
-        "<br>" | "<br/>" | "<br />" => LiftedTag::Break,
+        _ if is_break_tag(&lower) => LiftedTag::Break,
         _ => return None,
     })
+}
+
+/// `<br>`, `<br/>`, `<br />` and any other run of whitespace before the optional slash.
+fn is_break_tag(tag: &str) -> bool {
+    tag.strip_prefix("<br")
+        .and_then(|rest| rest.strip_suffix('>'))
+        .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
+        .is_some_and(|rest| rest.chars().all(char::is_whitespace))
 }
 
 fn is_inline_tag(tag: &Tag<'_>) -> bool {

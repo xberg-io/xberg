@@ -208,16 +208,12 @@ fn adjacent_semicolonless_marker_references_are_all_removed() {
 
 #[cfg(feature = "html")]
 #[test]
-fn a_br_form_the_markdown_path_keeps_as_text_is_not_lifted_in_an_html_table_either() {
+fn a_br_form_with_extra_whitespace_is_a_cell_break_in_an_html_table_too() {
     let document = markdown_ocr_document("<table><tr><th>A</th></tr><tr><td>a<br  />b</td></tr></table>", None)
         .unwrap()
         .expect("structure");
-    assert!(
-        !document.tables[0].cells[1][0].contains('\n'),
-        "{:?}",
-        document.tables[0].cells
-    );
-    assert!(markdown("# T\n\na<BR/>b<Br />c").contains("a\\\nb\\\nc"));
+    assert_eq!(document.tables[0].cells, [["A"], ["a\nb"]]);
+    assert_eq!(markdown("# T\n\na<BR  />b<Br />c"), "# T\n\na\\\nb\\\nc\n");
 }
 
 #[test]
