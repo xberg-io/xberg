@@ -110,6 +110,7 @@ RUN patchelf --set-rpath '$ORIGIN/lib' /build/xberg
 # the closure is complete when the file count stops growing, which the `while`
 # loop below is what actually decides. ~keep
 RUN set -eu; \
+    mkdir -p /build/lib; \
     cp /usr/lib/libstdc++.so.6 /build/lib/; \
     cp /usr/lib/libgcc_s.so.1 /build/lib/; \
     cp /usr/lib/libonnxruntime.so* /build/lib/ 2>/dev/null || true; \
