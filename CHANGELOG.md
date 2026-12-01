@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
+## [Unreleased]
+
+### Changed
+
+- **heic:** HEIC, HEIF and AVIF still images are decoded, and HEIF output encoded, by the pure-Rust [heifer](https://crates.io/crates/heifer) crate (0.10.2) instead of libheif, with the same security limits. No build, package, archive or Docker image links or ships libheif, libde265, libaom or any other native HEIF codec any more, so `XBERG_LIBHEIF_PATH` is gone, the CLI archives drop the codec libraries and their LGPL source offer, and Windows, macOS PHP and Elixir builds no longer need a separate HEIF stack. The `heic-dynamic` feature remains as an alias of `heic`, and the `xberg-libheif` crate is no longer published. On the 289 av1-avif test files both decoders read, heifer and libheif agree to at least 30 dB PSNR (median 48 dB) except on 11 where libheif differs from libavif and dav1d (odd `clap` offsets, full-range files with unspecified matrix coefficients, limited-range alpha); heifer matches libavif on those. heifer upsamples chroma as Apple's decoder does, so pixels can differ slightly from earlier releases (49 to 58 dB PSNR against libheif on real photos), and a truncated HEIC that libheif decoded partially is now a parsing error.
+
 ## [1.5.5] - 2026-11-30
 
 ### Added
