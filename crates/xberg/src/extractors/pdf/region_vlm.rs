@@ -405,7 +405,8 @@ fn replaceable(element: &InternalElement, is_caption: bool) -> bool {
 
 /// Whether `answer`'s remaining words carry at least `MIN_TABLE_TOKEN_REPRESENTATION` of `element`'s
 /// (a table's are its cells'); if so the matched words are taken out, so two elements cannot claim one,
-/// and otherwise nothing is. An element of fewer than ten words needs every word; one with none stays. ~keep
+/// and otherwise nothing is. An element of fewer than ten alphanumeric runs ([`region_token_multiset`]) needs
+/// every one; one with none stays. ~keep
 /// A region answer can be degenerate (a repeated symbol, an invented table, a cut-off transcription),
 /// and replacing native text with it loses that text, while a missed match only prints it twice.
 fn take_if_carried(
@@ -416,11 +417,41 @@ fn take_if_carried(
     let words = match element.kind {
         ElementKind::Table { table_index } => {
             let cells = document.tables.get(table_index as usize).into_iter();
-            super::token_multiset(cells.flat_map(|table| table.cells.iter().flatten()).map(String::as_str))
+            region_token_multiset(cells.flat_map(|table| table.cells.iter().flatten()).map(String::as_str))
         }
-        _ => super::token_multiset([element.text.as_str()]),
+        _ => region_token_multiset([element.text.as_str()]),
     };
     super::take_if_represented(words, answer)
+}
+
+/// Words of an answer and of the native text it may replace, as a consumable multiset: lowercased alphanumeric
+/// runs, keeping a `,` or `.` between two digits (`18,100`, `1.5`), and every other character a separator. A VLM
+/// writes `18,100$^{5}$`, `$hm^{2}$` or `Asian- American` where the text layer has `5 18,100`, `hm 2` or
+/// `Asian-American`, which whitespace words count as different words. A LaTeX command (`\frac`) is kept as a
+/// word: only the native side's words must be carried, so an extra one in the answer costs nothing, while
+/// skipping the letters after a backslash would drop the parts of a path such as `C:\Program Files`.
+/// Not `token_multiset`: it also decides, with no VLM, whether a native table is already in the text.
+fn region_token_multiset<'a>(texts: impl IntoIterator<Item = &'a str>) -> ahash::AHashMap<String, usize> {
+    let mut tokens = ahash::AHashMap::<String, usize>::new();
+    let mut word = String::new();
+    for text in texts {
+        // The trailing space ends the text's last word. ~keep
+        let mut chars = text.chars().chain([' ']).peekable();
+        while let Some(character) = chars.next() {
+            let joins_digits = matches!(character, ',' | '.')
+                && word.ends_with(|previous: char| previous.is_ascii_digit())
+                && chars.peek().is_some_and(char::is_ascii_digit);
+            if character.is_alphanumeric() || joins_digits {
+                word.push(character);
+                continue;
+            }
+            if !word.is_empty() {
+                *tokens.entry(word.to_lowercase()).or_default() += 1;
+                word.clear();
+            }
+        }
+    }
+    tokens
 }
 
 // Bytes this thread's `answer_text_for_words` calls searched for a `<` or a `>`, so a test can prove the scan is
@@ -430,8 +461,8 @@ thread_local! {
     static ANSWER_BYTES_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `answer` with every cell separator turned into a space, so the word count sees the cells of a compact
-/// pipe table (`|a|b|`), of `<br>` line breaks and of an HTML table as the native table's words.
+/// `answer` with every tag turned into a space, so the word count sees the cells of `<br>` line breaks and of
+/// an HTML table as the native table's words; a pipe needs nothing, being a separator to [`region_token_multiset`].
 /// A tag is `<` followed by a letter, `/` or `!` up to the next `>`; any other `<` stays text. The scan
 /// moves forward only, so the cost is linear in the answer's length.
 fn answer_text_for_words(answer: &str) -> String {
@@ -461,7 +492,7 @@ fn answer_text_for_words(answer: &str) -> String {
         rest = &tail[close + 1..];
     }
     text.push_str(rest);
-    text.replace('|', " ")
+    text
 }
 
 /// Also drops each container start and end pair the removal left with nothing inside, so the
@@ -554,7 +585,7 @@ fn plan_region_replacement(document: &InternalDocument, page_num: u32, hint: &La
         .filter(|relationship| matches!(relationship.kind, RelationshipKind::Caption))
         .map(|relationship| relationship.source)
         .collect();
-    let mut answer_words = super::token_multiset([answer_text_for_words(answer).as_str()]);
+    let mut answer_words = region_token_multiset([answer_text_for_words(answer).as_str()]);
     let candidates: Vec<usize> = (0..document.elements.len())
         .filter(|&index| {
             let element = &document.elements[index];

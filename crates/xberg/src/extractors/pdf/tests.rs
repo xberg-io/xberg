@@ -783,6 +783,34 @@ fn pdf_token_keys_match_the_lowercased_tokens() {
     );
 }
 
+/// With no VLM, a table is checked against the text on whitespace words: a value written with inline math is
+/// not its loose words, so the table is still added (a region answer's finer words would call it represented).
+#[test]
+fn should_add_a_table_whose_values_the_text_writes_as_inline_math() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(
+        ElementKind::Paragraph,
+        "$hm^{2}$ 18,100$^{5}$ north south east west",
+        0,
+    ));
+    doc.push_table(crate::types::Table {
+        cells: vec![
+            ["hm 2", "5 18,100", "north south", "east west"]
+                .map(str::to_string)
+                .to_vec(),
+        ],
+        ..Default::default()
+    });
+
+    inject_unrepresented_table_elements(&mut doc, true);
+
+    let added = doc.elements.get(1).map(|element| &element.kind);
+    assert!(
+        matches!(added, Some(ElementKind::Table { table_index: 0 })),
+        "{added:?}"
+    );
+}
+
 /// Two occurrences of a native token are backed by one represented occurrence only once.
 #[test]
 fn structure_coverage_consumes_one_represented_occurrence_per_native_token() {
