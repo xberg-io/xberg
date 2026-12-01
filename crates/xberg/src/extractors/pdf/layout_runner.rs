@@ -29,7 +29,7 @@ const LAYOUT_BATCH_CHUNK_SIZE: usize = 8;
 /// rendered page without retrying the entire document. The matching detection
 /// result is empty and uses these same dimensions.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-const FAILED_RENDER_PLACEHOLDER_SIDE: u32 = 64;
+pub(super) const FAILED_RENDER_PLACEHOLDER_SIDE: u32 = 64;
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 use crate::{
@@ -417,7 +417,7 @@ fn validate_batch_cardinality(expected: usize, actual: usize) -> Result<()> {
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-fn render_failure_placeholder() -> image::RgbImage {
+pub(super) fn render_failure_placeholder() -> image::RgbImage {
     image::RgbImage::from_pixel(
         FAILED_RENDER_PLACEHOLDER_SIDE,
         FAILED_RENDER_PLACEHOLDER_SIDE,

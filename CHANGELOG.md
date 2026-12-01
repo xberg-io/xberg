@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
+## [Unreleased]
+
+### Fixed
+
+- **pdf:** with layout detection and `layout.formula_model` or a region VLM (`ocr.vlm_config` with `ocr.vlm_fallback` enabled) configured, one page whose `/Rotate` is not a multiple of 360 no longer turns off layout formula recognition and region VLM for every page of the PDF: the other pages now get them, and the rotated page keeps its native text, as before. (#3646)
+
 ## [1.5.5] - 2026-11-30
 
 ### Added

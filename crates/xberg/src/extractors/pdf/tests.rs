@@ -865,13 +865,96 @@ fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
 #[test]
-fn gated_markdown_layout_rasters_stay_usable_for_native_unless_rotated() {
+fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     let gated = [gate_decision(true), gate_decision(false)];
     assert!(!markdown_layout_reusable_for_ocr(Some(&gated), &[0, 0]));
-    assert!(markdown_layout_usable_for_native(&[0, 360]));
+    assert!(markdown_layout_page_usable_for_native(0));
+    assert!(markdown_layout_page_usable_for_native(360));
     for rotation in [90, 180, 270] {
-        assert!(!markdown_layout_usable_for_native(&[0, rotation]));
+        assert!(!markdown_layout_page_usable_for_native(rotation));
+        assert!(!markdown_layout_reusable_for_ocr(None, &[0, rotation]));
     }
+}
+
+/// One rotated page must not withhold the other pages' layout from the native readers, and must
+/// itself read as a skipped page: placeholder raster, no detections and no hints.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+#[test]
+fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
+    use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+    use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+    use native_routing::usable_native_layout_inputs;
+
+    type PageLayout = (Vec<image::RgbImage>, Vec<DetectionResult>, Vec<Vec<LayoutHint>>);
+    // One table region on every page, each page's raster a shade of its own.
+    let layout = |pages: usize| -> PageLayout {
+        let table = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
+        let hint = LayoutHint {
+            class_name: LayoutHintClass::Table,
+            confidence: 0.9,
+            left: 7.0,
+            bottom: 600.0,
+            right: 590.0,
+            top: 760.0,
+        };
+        (
+            (0..pages)
+                .map(|page| image::RgbImage::from_pixel(200, 300, image::Rgb([10 + 40 * page as u8; 3])))
+                .collect(),
+            (0..pages)
+                .map(|_| DetectionResult::new(200, 300, vec![table.clone()]))
+                .collect(),
+            (0..pages).map(|_| vec![hint.clone()]).collect(),
+        )
+    };
+    let withhold = |rotations: &[u32]| -> Option<PageLayout> {
+        let (images, detections, mut hints) = layout(rotations.len());
+        let (images, detections) =
+            usable_native_layout_inputs((Some(images), Some(detections)), Some(&mut hints), rotations)?;
+        Some((images.expect("rasters"), detections.expect("detections"), hints))
+    };
+
+    let (images, detections, hints) = layout(3);
+    let (kept_images, kept_detections, kept_hints) =
+        withhold(&[0, 90, 0]).expect("the unrotated pages keep their layout");
+    for page in [0, 2] {
+        assert_eq!(kept_images[page], images[page]);
+        assert_eq!(
+            format!("{:?}", kept_detections[page]),
+            format!("{:?}", detections[page])
+        );
+        assert_eq!(format!("{:?}", kept_hints[page]), format!("{:?}", hints[page]));
+    }
+    assert_eq!(kept_images[1], layout_runner::render_failure_placeholder());
+    assert!(kept_detections[1].detections.is_empty());
+    assert!(
+        kept_hints[1].is_empty(),
+        "hints are cleared with the detections they pair with"
+    );
+
+    let (images, detections, hints) = layout(2);
+    let (kept_images, kept_detections, kept_hints) = withhold(&[180, 0]).expect("the unrotated page keeps its layout");
+    assert_eq!(kept_images[1], images[1]);
+    assert_eq!(format!("{:?}", kept_detections[1]), format!("{:?}", detections[1]));
+    assert_eq!(format!("{:?}", kept_hints[1]), format!("{:?}", hints[1]));
+    assert_eq!(kept_images[0], layout_runner::render_failure_placeholder());
+    assert!(kept_detections[0].detections.is_empty());
+    assert!(kept_hints[0].is_empty(), "a rotated first page is withheld too");
+
+    let (images, detections, hints) = layout(2);
+    let (kept_images, kept_detections, kept_hints) = withhold(&[0, 0]).expect("unrotated pages keep their layout");
+    assert_eq!(kept_images, images);
+    assert_eq!(format!("{kept_detections:?}"), format!("{detections:?}"));
+    assert_eq!(format!("{kept_hints:?}"), format!("{hints:?}"));
+
+    assert!(
+        withhold(&[90, 270]).is_none(),
+        "a document with no unrotated page restores nothing"
+    );
 }
 
 #[cfg(all(

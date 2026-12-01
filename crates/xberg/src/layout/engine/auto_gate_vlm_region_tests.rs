@@ -1,5 +1,6 @@
 //! An `auto`-gated native PDF must keep its layout detections for VLM region extraction when a page
-//! skips layout inference, in every build with `liter-llm`, not only with `formula-recognition`.
+//! skips layout inference, in every build with `liter-llm`, not only with `formula-recognition`;
+//! and in an ungated PDF, a rotated page must withhold only its own regions, not the other pages'.
 //!
 //! Lives under `engine` because the stub model is installed in the private engine pool, which only
 //! this module can construct an engine for; the VLM endpoint is a local wiremock stub.
@@ -19,6 +20,8 @@ use crate::plugins::InternalDocumentExtractor;
 
 /// Keys the stub engine apart from any other pooled engine, so no other test can lease it.
 const STUB_CONFIDENCE_THRESHOLD: f32 = 0.37;
+/// Keys the rotated-page test's stub engine apart from the one above.
+const ROTATED_STUB_CONFIDENCE_THRESHOLD: f32 = 0.38;
 const REGION_MARKDOWN: &str = "Stub figure transcription for the gated document.";
 
 /// Reports one picture region on every page it is shown and counts the pages it ran on.
@@ -80,6 +83,27 @@ fn install_stub_engine(layout: &LayoutDetectionConfig) -> Arc<AtomicUsize> {
     pages_inferred
 }
 
+fn region_vlm_config(layout: LayoutDetectionConfig, server: &MockServer) -> ExtractionConfig {
+    ExtractionConfig {
+        use_layout_for_markdown: true,
+        disable_ocr: true,
+        layout: Some(layout),
+        ocr: Some(OcrConfig {
+            vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 0.5 },
+            vlm_config: Some(LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                api_key: Some("test-key".to_string()),
+                base_url: Some(server.uri()),
+                timeout_secs: Some(10),
+                max_retries: Some(0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 fn stub_completion(content: &str) -> serde_json::Value {
     serde_json::json!({
         "id": "chatcmpl-test",
@@ -95,11 +119,12 @@ fn stub_completion(content: &str) -> serde_json::Value {
     })
 }
 
+const FIGURE_STREAM: &str = "q 468 0 0 300 72 420 cm /Im0 Do Q\n";
+const FIGURE_RESOURCES: &str = "/Resources << /XObject << /Im0 7 0 R >> >>";
+
 /// Page 1 carries only a raster figure, so the gate runs the model there; page 2 is single
 /// column prose the gate skips.
 fn figure_then_prose_pdf() -> Vec<u8> {
-    let raster = vec![0x60u8; 16 * 16];
-    let figure_stream = "q 468 0 0 300 72 420 cm /Im0 Do Q\n".to_string();
     let mut prose_stream = String::from("BT /F1 10 Tf 72 720 Td 14 TL\n");
     for line in 0..45 {
         prose_stream.push_str(&format!(
@@ -107,7 +132,13 @@ fn figure_then_prose_pdf() -> Vec<u8> {
         ));
     }
     prose_stream.push_str("ET\n");
+    figure_then_pdf(&prose_stream, "/Resources << /Font << /F1 8 0 R >> >>")
+}
 
+/// A raster figure on page 1, then a page drawn by `second_stream` with the extra page dictionary
+/// entries `second_entries`.
+fn figure_then_pdf(second_stream: &str, second_entries: &str) -> Vec<u8> {
+    let raster = vec![0x60u8; 16 * 16];
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets: Vec<usize> = Vec::new();
     let mut object = |pdf: &mut Vec<u8>, body: &[u8]| {
@@ -118,17 +149,14 @@ fn figure_then_prose_pdf() -> Vec<u8> {
     };
     object(&mut pdf, b"<< /Type /Catalog /Pages 2 0 R >>");
     object(&mut pdf, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
-    object(
-        &mut pdf,
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
-          /Resources << /XObject << /Im0 7 0 R >> >> >>",
-    );
-    object(
-        &mut pdf,
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R \
-          /Resources << /Font << /F1 8 0 R >> >> >>",
-    );
-    for stream in [&figure_stream, &prose_stream] {
+    for (contents, entries) in [(5, FIGURE_RESOURCES), (6, second_entries)] {
+        object(
+            &mut pdf,
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contents} 0 R {entries} >>")
+                .as_bytes(),
+        );
+    }
+    for stream in [FIGURE_STREAM, second_stream] {
         object(
             &mut pdf,
             format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()).as_bytes(),
@@ -173,24 +201,7 @@ async fn auto_gated_native_pdf_keeps_detections_for_vlm_regions() {
         .await;
     let layout = layout_config();
     let pages_inferred = install_stub_engine(&layout);
-    let config = ExtractionConfig {
-        use_layout_for_markdown: true,
-        disable_ocr: true,
-        layout: Some(layout),
-        ocr: Some(OcrConfig {
-            vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 0.5 },
-            vlm_config: Some(LlmConfig {
-                model: "openai/gpt-4o-mini".to_string(),
-                api_key: Some("test-key".to_string()),
-                base_url: Some(server.uri()),
-                timeout_secs: Some(10),
-                max_retries: Some(0),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
+    let config = region_vlm_config(layout, &server);
 
     let doc = crate::extractors::PdfExtractor::new()
         .extract_content(&figure_then_prose_pdf(), "application/pdf", &config)
@@ -227,5 +238,52 @@ async fn auto_gated_native_pdf_keeps_detections_for_vlm_regions() {
             .iter()
             .any(|element| element.page == Some(1) && element.text == REGION_MARKDOWN),
         "the region transcription must be spliced into page 1"
+    );
+}
+
+/// Rotation is a property of one page: the rotated figure page reads as a page the gate skipped,
+/// and the unrotated one keeps its region.
+#[tokio::test]
+#[serial_test::serial]
+async fn rotated_page_does_not_withhold_vlm_regions_from_other_pages() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stub_completion(REGION_MARKDOWN)))
+        .mount(&server)
+        .await;
+    let layout = LayoutDetectionConfig {
+        confidence_threshold: Some(ROTATED_STUB_CONFIDENCE_THRESHOLD),
+        ..layout_config()
+    };
+    let pages_inferred = install_stub_engine(&layout);
+    let config = region_vlm_config(layout, &server);
+    let pdf = figure_then_pdf(FIGURE_STREAM, &format!("/Rotate 90 {FIGURE_RESOURCES}"));
+
+    let doc = crate::extractors::PdfExtractor::new()
+        .extract_content(&pdf, "application/pdf", &config)
+        .await
+        .expect("extraction must succeed");
+
+    assert_eq!(
+        pages_inferred.load(Ordering::SeqCst),
+        2,
+        "layout inference must run on both figure pages"
+    );
+    let requests = server.received_requests().await.expect("wiremock records requests");
+    assert_eq!(
+        requests.len(),
+        1,
+        "only the unrotated figure may reach a VLM region request"
+    );
+    let region_pages: Vec<Option<u32>> = doc
+        .elements
+        .iter()
+        .filter(|element| element.text == REGION_MARKDOWN)
+        .map(|element| element.page)
+        .collect();
+    assert_eq!(
+        region_pages,
+        vec![Some(1)],
+        "the region transcription must be spliced into page 1 only"
     );
 }
