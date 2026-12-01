@@ -393,7 +393,11 @@ fn overlaps_primary(words: &[MaskWord], crop: Rect, original: &[OcrElement]) -> 
             .filter(u8::is_ascii_alphanumeric)
             .map(|byte| byte.to_ascii_uppercase())
             .eq(joined_title.bytes());
-        let protected = element.confidence.recognition >= PRIMARY_PROTECTION_CONFIDENCE
+        // One character is a stray glyph, not a word the title mask would overwrite: on a busy
+        // photographic background Tesseract 5.5.5 reads a lone `q` at 0.90 inside the title band
+        // and that used to keep the title out of the output entirely. ~keep
+        let substantial = literal.chars().count() > 1;
+        let protected = (substantial && element.confidence.recognition >= PRIMARY_PROTECTION_CONFIDENCE)
             || literal.bytes().any(|byte| byte.is_ascii_digit())
             || fused_title;
         let repeats_word = words
