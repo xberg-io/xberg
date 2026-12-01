@@ -522,6 +522,9 @@ pub(super) async fn recover_image_xobjects(
         .map_or_else(crate::core::config::OcrQualityThresholds::default, |policy| {
             policy.thresholds.clone()
         });
+    // Only a failing confidence gate refuses the read. Fragmented words alone are what the
+    // caller's `discard_suspected_ocr_noise` policy decides on, and refusing those here would
+    // override a caller who asked to keep noise; a low-confidence read is an illegible render. ~keep
     outcome.read_is_noise = !outcome.text.trim().is_empty()
         && super::scoring::ocr_recognition_noise_decision(
             &outcome.text,
@@ -529,7 +532,7 @@ pub(super) async fn recover_image_xobjects(
             backend.confidence_semantics(),
             outcome.mean_confidence,
         )
-        .suspected();
+        .low_confidence;
     Ok(outcome)
 }
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
