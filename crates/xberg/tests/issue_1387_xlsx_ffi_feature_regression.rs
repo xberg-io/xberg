@@ -118,13 +118,14 @@ const DEFAULT_NATIVE_TARGET_CFG: &str = r#"cfg(not(any(target_os = "android", ta
 const DELIBERATE_FULL_FEATURE_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "heic",
-        "libheif-sys's build.rs cannot cross-compile, which would break Swift's cross-built Linux \
-         targets; `full-no-heic` is declared in alef.toml as the opt-in instead",
+        "kept out of the desktop FFI default while that default is revisited: the native libheif \
+         that blocked Swift's cross-built Linux targets is gone (heifer is pure Rust); \
+         `full-no-heic` stays declared in alef.toml",
     ),
     (
         "formats",
         "aggregate that expands to include `heic`; its other members are already listed \
-         individually, so enabling it would only add the excluded libheif dependency",
+         individually, so enabling it would only add the excluded `heic` feature",
     ),
     (
         "candle-vlm-ocr",
