@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Reject a macOS PHP PIE archive whose extension imports a library the archive
 # does not ship. PIE copies only xberg.so, so every import must be a base-system
-# path; a Homebrew libheif path makes the extension fail to load (xberg-io/xberg#2547).
-# The HEIF stack is linked statically, so no libheif or codec dylib may be imported at
-# all, and every load command must declare the macOS floor (default 15.0, from
-# MACOSX_DEPLOYMENT_TARGET). The upstream license notices must ship in the archive.
+# path; a Homebrew dylib path makes the extension fail to load (xberg-io/xberg#2547).
+# HEIC/HEIF/AVIF are decoded by heifer inside xberg.so, so no codec dylib may be imported
+# at all, and every load command must declare the macOS floor (default 15.0, from
+# MACOSX_DEPLOYMENT_TARGET).
 set -euo pipefail
 
 artifact="${1:?usage: verify-php-macos-extension.sh <php-archive.tgz>}"
@@ -56,7 +56,7 @@ if [ -n "$self" ]; then
 fi
 codec="$(printf '%s\n' "$imported" | grep -i -E 'heif|de265|aom|dav1d|x26[45]|openh264|rav1e|svt' || true)"
 if [ -n "$codec" ]; then
-  log "xberg.so imports a HEIF or codec library; it must be linked statically:"
+  log "xberg.so imports a HEIF or codec library; heifer decodes these in-process:"
   printf '%s\n' "$codec" >&2
   exit 1
 fi
@@ -71,30 +71,4 @@ while read -r arch actual; do
   fi
 done <<<"$slices"
 
-# The statically linked LGPL libraries (libheif, libde265) require their license texts, the GPL-3.0
-# text LGPL-3.0 section 4(b) pairs with them, and the pinned source inventory to travel with the
-# binary. Each must exist and be listed in notices.sha256, so a checksum file that omits a notice
-# cannot pass. ~keep
-extension_dir="$(dirname "$extension")"
-for notice in LICENSE THIRD_PARTY_LICENSES.md sources.tsv notices.sha256; do
-  [ -s "$extension_dir/$notice" ] || die "the archive does not ship $notice"
-done
-for pattern in 'libheif-*-COPYING' 'libde265-*-COPYING' 'libaom-*-LICENSE' 'GPL-3.0.txt'; do
-  found="$(cd "$extension_dir" && find . -maxdepth 1 -type f -name "$pattern" -size +0 | sed 's|^\./||' | sort)"
-  [ -n "$found" ] || die "the archive does not ship a $pattern notice"
-  while IFS= read -r notice; do
-    awk -v n="$notice" '$2 == n { found = 1 } END { exit !found }' "$extension_dir/notices.sha256" ||
-      die "notices.sha256 does not list $notice"
-  done <<<"$found"
-done
-awk '$2 == "sources.tsv" { found = 1 } END { exit !found }' "$extension_dir/notices.sha256" ||
-  die "notices.sha256 does not list sources.tsv"
-[ "$(wc -l <"$extension_dir/sources.tsv" | tr -d ' ')" = 3 ] || die "sources.tsv must list exactly libheif, libde265 and libaom"
-for source in libheif libde265 libaom; do
-  grep -q "^$source " "$extension_dir/sources.tsv" || die "sources.tsv does not pin $source"
-done
-if grep -q -i "x265" "$extension_dir/sources.tsv"; then
-  die "sources.tsv lists x265; GPL code must not be linked into the extension"
-fi
-(cd "$extension_dir" && shasum -a 256 -c notices.sha256 >/dev/null) || die "notices.sha256 does not match the shipped notices"
 log "checked $checked imports; all are base-system libraries, no codec imports, floor $floor"
