@@ -24,7 +24,7 @@ echo "  CARGO_TERM_COLOR: ${CARGO_TERM_COLOR:-not set}"
 echo "Workspace information:"
 echo "  Repository: $REPO_ROOT"
 echo "  Excluded packages: xberg-e2e-generator, xberg-py, xberg-node, xberg-gliner, xberg-cli, xberg-wasm, benchmark-harness"
-echo "  Tested with curated (non --all-features) feature lists: xberg-candle-ocr, xberg-gliner, xberg-libheif"
+echo "  Tested with curated (non --all-features) feature lists: xberg-candle-ocr, xberg-gliner"
 
 if [ ! -d "$TESSDATA_PREFIX" ]; then
   echo "WARNING: TESSDATA_PREFIX directory not found: $TESSDATA_PREFIX"
@@ -234,15 +234,6 @@ if ! {
   # leg was the one place it was missing, so the crate becoming a workspace member
   # would have failed the workspace test run outright. ~keep
   extra_excludes+=(--exclude xberg-pdfium-render)
-  # xberg-libheif: --all-features turns on its `latest` feature, which chains to
-  # `libheif-sys/v1_21` and so raises the build script's `pkg-config --atleast-version`
-  # floor to `libheif >= 1.21`. Primary CI installs the current security release;
-  # the explicit 1.19.8 compatibility mode still checks Debian 13's ABI floor (#1541).
-  # Keep the crate's default `v1_19` API surface rather than letting `--all-features`
-  # bypass that compatibility contract, exactly
-  # as `cargo clippy --workspace` once did. Tested separately below with its real
-  # (default) feature set, so the crate keeps its coverage. ~keep
-  extra_excludes+=(--exclude xberg-libheif)
   # The same fullfp16 wall as xberg-gliner and xberg-wasm above, reached by a third
   # route: under --all-features these four binding crates pull candle -> gemm-f16,
   # whose aarch64 inline asm needs a target feature this runner's baseline lacks.
@@ -308,28 +299,6 @@ if ! {
   RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg-gliner \
     ${gliner_features[@]+"${gliner_features[@]}"} \
     --all-targets --verbose || exit
-
-  # The broad and curated feature legs fill the macOS runner even after CI clears
-  # clippy artifacts before this script. A measured run reached 100% disk and left
-  # libheif's newly linked build script unexecutable, so discard completed test
-  # artifacts before the final isolated crate. Linux runners have a separate disk
-  # cleanup action and retain their warm artifacts. ~keep
-  if [ "$(uname -s)" = "Darwin" ]; then
-    mise run rust:clean
-  fi
-
-  echo "=== cargo test -p xberg-libheif (default features) ==="
-  # Default features preserve the v1_19 API contract on both current primary CI
-  # and the explicitly selected minimum-runtime compatibility experiment. ~keep
-  RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg-libheif --all-targets --verbose || exit
-
-  # The same suite through the dlopen wrappers the Unix release CLIs use (ADR-0019); its
-  # loader test also proves the installed libheif exports every wrapped function. ~keep
-  if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
-    echo "=== cargo test -p xberg-libheif --features dynamic ==="
-    RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg-libheif --features dynamic \
-      --all-targets --verbose || exit
-  fi
 } 2>&1 | tee "$TEST_LOG"; then
   echo "=== Test execution failed ==="
   echo "Last 50 lines of test output:"
