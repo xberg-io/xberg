@@ -911,11 +911,16 @@ impl PageOcrContext<'_> {
                     tesseract_psm: _,
                     failure_causes: _,
                     warnings: _,
+                    mean_confidence: _,
+                    read_is_noise,
                     document: _,
                 } = recovery;
                 let recovered_tables = !tables.is_empty();
-                let recovered_payload = !text.trim().is_empty() || recovered_tables || !formulas.is_empty();
-                if should_adopt_xobject_retry_text(&ocr_result.content, &text) {
+                // A retry that only reads as noise is what the source-image strip recovery exists
+                // to replace: counting it as recovered skips that recovery. ~keep
+                let recovered_payload =
+                    (!text.trim().is_empty() || recovered_tables || !formulas.is_empty()) && !read_is_noise;
+                if !read_is_noise && should_adopt_xobject_retry_text(&ocr_result.content, &text) {
                     ocr_result.content = text;
                     retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
                     // The page text is now the retry text, not the lines the tables of this

@@ -415,6 +415,12 @@ pub(super) struct XObjectRecoveryOutcome {
     pub(super) failure_causes: Vec<String>,
     /// Noise warnings of the reads kept or dropped by the per-image verdict.
     pub(super) warnings: Vec<crate::types::ProcessingWarning>,
+    /// Word-weighted mean confidence of the kept reads, when the backend reported one.
+    pub(super) mean_confidence: Option<f64>,
+    /// Whether the joined text trips the page recognition-noise policy. The per-image verdict
+    /// judges each read alone; a page whose only read is a confident-looking garbage read is
+    /// still noise once the page-level confidence gate sees it (#2312). ~keep
+    pub(super) read_is_noise: bool,
     /// The kept reads' parsed page documents (VLM or candle Markdown) joined in paint order, without
     /// table boxes, which are in each image's own pixels. `None` when no read was kept or any kept
     /// read has no parsed document; the page then takes `text_outside_tables` as flat text (#3499).
@@ -441,6 +447,8 @@ pub(super) async fn recover_image_xobjects(
         tesseract_psm: None,
         failure_causes: Vec::new(),
         warnings: Vec::new(),
+        mean_confidence: None,
+        read_is_noise: false,
         document: None,
     };
     let mut reads = Vec::with_capacity(fallback_images.len());
@@ -475,7 +483,16 @@ pub(super) async fn recover_image_xobjects(
     }
     let kept = reject_pooled_noise(reads, page_idx, context.proven_read, &mut outcome);
     let mut documents = Some(Vec::with_capacity(kept.len()));
+    let mut confidence_weighted = 0.0;
+    let mut confidence_words = 0u64;
     for mut read in kept {
+        if let Some(confidence) = read.mean_confidence {
+            let words = read.text.split_whitespace().count() as u64;
+            if words > 0 {
+                confidence_weighted += confidence * words as f64;
+                confidence_words += words;
+            }
+        }
         match (documents.as_mut(), read.document.take()) {
             (Some(documents), Some(document)) => documents.push(document),
             _ => documents = None,
@@ -496,6 +513,23 @@ pub(super) async fn recover_image_xobjects(
     outcome.document = documents
         .filter(|documents| !documents.is_empty())
         .map(join_xobject_documents);
+    outcome.mean_confidence = (confidence_words > 0).then(|| confidence_weighted / confidence_words as f64);
+    // The page-level gate the acceptance path applies, so a retry that only looks read is not
+    // adopted in its place. Thresholds come from the caller's proven-read policy; the budget
+    // route always supplies them. ~keep
+    let thresholds = context
+        .proven_read
+        .map_or_else(crate::core::config::OcrQualityThresholds::default, |policy| {
+            policy.thresholds.clone()
+        });
+    outcome.read_is_noise = !outcome.text.trim().is_empty()
+        && super::scoring::ocr_recognition_noise_decision(
+            &outcome.text,
+            &thresholds,
+            backend.confidence_semantics(),
+            outcome.mean_confidence,
+        )
+        .suspected();
     Ok(outcome)
 }
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
@@ -525,6 +559,8 @@ struct CollectedRead {
     formulas: Vec<crate::types::Formula>,
     image_preprocessing: Option<crate::types::ImagePreprocessingMetadata>,
     tesseract_psm: Option<i32>,
+    /// The backend's mean text confidence for this read, when it reported one.
+    mean_confidence: Option<f64>,
     /// For a read with too few words to be judged alone: whether its preparation left it possibly
     /// illegible. `None` for a read that was judged.
     unjudged_small: Option<bool>,
@@ -755,6 +791,7 @@ fn into_collected_xobject_read(
         std::borrow::Cow::Borrowed(_) => None,
     };
     let page_number = (page_idx + 1) as u32;
+    let mean_confidence = super::scoring::mean_text_conf_of(&result.metadata.additional);
     let (text, unjudged_small) = judged.unwrap_or((result.content, None));
     CollectedRead {
         text,
@@ -777,6 +814,7 @@ fn into_collected_xobject_read(
             .collect(),
         image_preprocessing: result.metadata.image_preprocessing,
         tesseract_psm,
+        mean_confidence,
         unjudged_small,
         document: result
             .ocr_internal_document

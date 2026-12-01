@@ -2699,13 +2699,22 @@ impl MixedOcrContext<'_> {
                 tesseract_psm,
                 failure_causes,
                 warnings,
+                mean_confidence: _,
+                read_is_noise,
                 document,
             }) = recovery
             {
                 retry_causes = failure_causes;
                 self.accumulated_warnings.extend(warnings);
-                recovered = should_adopt_xobject_retry_text("", &text) || !tables.is_empty();
-                if should_adopt_xobject_retry_text("", &text) {
+                // A retry that only reads as noise is what the budget retry recovers from: adopting
+                // it makes the page look read and skips the source-image strips that would have
+                // read it. The page then stays a failure. ~keep
+                let adopt = !read_is_noise && should_adopt_xobject_retry_text("", &text);
+                if !adopt && read_is_noise {
+                    push_proven_noise_cause(&mut retry_causes);
+                }
+                recovered = adopt || !tables.is_empty();
+                if adopt {
                     self.structured_ocr_pages.insert(
                         page_number,
                         xobject_recovery_page_document(document, &text_outside_tables, page_number),
@@ -4441,6 +4450,8 @@ impl MixedOcrContext<'_> {
                 tesseract_psm,
                 failure_causes,
                 warnings,
+                mean_confidence: _,
+                read_is_noise,
                 document,
             }) = recovery
             {
@@ -4452,7 +4463,10 @@ impl MixedOcrContext<'_> {
                     self.matched_layer_occurrences.remove(&page_number);
                 }
                 let recovered_text_is_empty = text.trim().is_empty();
-                if should_adopt_xobject_retry_text(page_text, &text) {
+                if read_is_noise && should_adopt_xobject_retry_text(page_text, &text) {
+                    push_proven_noise_cause(&mut retry_causes);
+                }
+                if !read_is_noise && should_adopt_xobject_retry_text(page_text, &text) {
                     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                     self.alternative_raster_pages.insert(page_number);
                     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -8541,7 +8555,7 @@ const PROVEN_READ_NOISE_CAUSE: &str = "the retry read was rejected as noise";
 
 /// Name the noise cause once, however many images of the page were rejected.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-fn push_proven_noise_cause(causes: &mut Vec<String>) {
+pub(super) fn push_proven_noise_cause(causes: &mut Vec<String>) {
     if !causes.iter().any(|cause| cause == PROVEN_READ_NOISE_CAUSE) {
         causes.push(PROVEN_READ_NOISE_CAUSE.to_owned());
     }
