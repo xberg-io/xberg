@@ -67,6 +67,7 @@ pub(super) fn parse_doc(
     content: &[u8],
     limits: &crate::extractors::security::SecurityLimits,
     images: bool,
+    include_hidden_text: bool,
 ) -> Result<DocWithImages> {
-    extract_doc_with_limits(content, images.then_some(limits), limits)
+    extract_doc_with_limits(content, images.then_some(limits), limits, include_hidden_text)
 }

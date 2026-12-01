@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **doc, docx:** `content_filter.include_hidden_text` and `content_filter.include_comments` (both default `true`, so output does not change until one is set). Set both to `false` to extract the text of the printed document. `include_hidden_text: false` drops text hidden with `w:vanish` in DOCX or `sprmCFVanish` in DOC, whether set on the run or through its character style, its paragraph style or (DOCX) the document defaults, from the body, tables, headers, footers, notes, comments and (DOCX) text boxes. In DOCX, a paragraph left with no visible text is dropped too, so a hidden list item takes no number. `include_comments: false` drops comment bodies and, in DOCX, their reference markers, and keeps the text the comment is attached to (#3440).
+
 ### Fixed
 
 - **docx:** `w:val="off"` on an on/off run property such as `w:b`, `w:i` or `w:strike`, on the run or in a style, now turns it off instead of on.

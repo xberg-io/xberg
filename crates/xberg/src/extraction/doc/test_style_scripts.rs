@@ -342,3 +342,6 @@ fn should_preserve_direct_scripts_when_the_style_chain_is_invalid_gh2275() {
         assert_eq!(parsed.processing_warnings[0].source, "doc");
     }
 }
+
+#[path = "test_hidden_text.rs"]
+mod hidden_text;

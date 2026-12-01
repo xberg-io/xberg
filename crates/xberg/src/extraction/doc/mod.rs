@@ -177,13 +177,14 @@ pub(crate) fn extract_doc_with_images(
     content: &[u8],
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
 ) -> Result<images::DocWithImages> {
-    extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&Default::default()))
+    extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&Default::default()), true)
 }
 
 pub(crate) fn extract_doc_with_limits(
     content: &[u8],
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
     limits: &crate::extractors::security::SecurityLimits,
+    include_hidden_text: bool,
 ) -> Result<images::DocWithImages> {
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits);
     let cursor = Cursor::new(content);
@@ -208,6 +209,7 @@ pub(crate) fn extract_doc_with_limits(
         &table_stream,
         &mut processing_warnings,
         image_limits,
+        include_hidden_text,
         &mut budget,
     )?;
     let pictures = extract_main_pictures(

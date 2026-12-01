@@ -4,6 +4,7 @@
 //! from DOCX documents. Drawing objects can be inline or anchored and may contain
 //! images or shapes.
 
+use super::hidden_text::{HiddenText, RunVisibility};
 use crate::extractors::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -153,6 +154,7 @@ fn handle_drawing_start_event(
     depth: &mut i32,
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
+    hidden_text: Option<&HiddenText>,
 ) -> Result<(), SecurityError> {
     let local = e.local_name();
     let local_name = local.as_ref();
@@ -185,7 +187,7 @@ fn handle_drawing_start_event(
             // must not also increment `depth` (#81). `collect_txbx_content_text`
             // now threads `budget` through and balances the `enter()` above
             // internally, so no manual `budget.leave()` is needed here. ~keep
-            let text = collect_txbx_content_text(reader, budget)?;
+            let text = collect_txbx_content_text(reader, budget, hidden_text)?;
             if !text.is_empty() {
                 drawing.text_box_content = Some(text);
             }
@@ -270,7 +272,13 @@ fn apply_drawing_empty_event(e: &BytesStart, drawing: &mut Drawing) {
 /// The local `depth` counter below is a separate, pre-existing mechanism: it tracks
 /// same-named nesting so this function can find its *own* matching `</w:drawing>`
 /// end tag, and is unrelated to `budget`'s document-wide depth accounting.
-pub(crate) fn parse_drawing(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) -> Result<Drawing, SecurityError> {
+///
+/// `hidden_text` is `Some` when hidden text is left out of a hosted text box (#3440).
+pub(crate) fn parse_drawing(
+    reader: &mut Reader<&[u8]>,
+    budget: &mut SecurityBudget,
+    hidden_text: Option<&HiddenText>,
+) -> Result<Drawing, SecurityError> {
     let mut drawing = Drawing {
         drawing_type: DrawingType::Inline,
         extent: None,
@@ -287,7 +295,7 @@ pub(crate) fn parse_drawing(reader: &mut Reader<&[u8]>, budget: &mut SecurityBud
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 budget.enter()?;
-                handle_drawing_start_event(e, &mut drawing, &mut depth, reader, budget)?;
+                handle_drawing_start_event(e, &mut drawing, &mut depth, reader, budget, hidden_text)?;
             }
             Ok(Event::Empty(ref e)) => {
                 apply_drawing_empty_event(e, &mut drawing);
@@ -378,17 +386,40 @@ fn txbx_run_char(local_name: &str, in_tab_stops: bool) -> Option<char> {
     }
 }
 
-/// What a text box reads but does not keep. As in the body loop, that is a `w:moveFrom`
-/// source and the prompt of a content control that shows its placeholder.
+/// An open `w:r` of a text box, and whether it is hidden text the parse leaves out.
 #[derive(Debug, Default)]
-struct TxbxHiddenContent {
-    move_from_depth: usize,
-    placeholder: super::parser::PlaceholderState,
+struct TxbxRun {
+    visibility: RunVisibility,
+    hidden: bool,
 }
 
-impl TxbxHiddenContent {
+/// What a text box reads but does not keep. As in the body loop, that is a `w:moveFrom`
+/// source, the prompt of a content control that shows its placeholder, and, when
+/// `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's `w:rPr` comes
+/// before its content, so the run is known to be hidden before any of its text is read.
+#[derive(Debug, Default)]
+struct TxbxHiddenContent<'a> {
+    move_from_depth: usize,
+    placeholder: super::parser::PlaceholderState,
+    hidden_text: Option<HiddenText<'a>>,
+    /// Open runs, innermost last; a text box nested in a run opens its own.
+    runs: Vec<TxbxRun>,
+    /// `w:pStyle` of each open paragraph, innermost last.
+    paragraph_styles: Vec<Option<String>>,
+    paragraph_properties_depth: usize,
+    run_property_change_depth: usize,
+}
+
+impl<'a> TxbxHiddenContent<'a> {
+    fn new(hidden_text: Option<&HiddenText<'a>>) -> Self {
+        Self {
+            hidden_text: hidden_text.copied(),
+            ..Self::default()
+        }
+    }
+
     fn visible(&self) -> bool {
-        self.move_from_depth == 0 && !self.placeholder.active()
+        self.move_from_depth == 0 && !self.placeholder.active() && !self.runs.iter().any(|run| run.hidden)
     }
 
     /// Track an opening (`paired`) or self-closing tag, and return the tab or line break
@@ -399,6 +430,24 @@ impl TxbxHiddenContent {
             "moveFrom" if paired => self.move_from_depth += 1,
             "sdt" if paired => self.placeholder.open_sdt(),
             "sdtContent" if paired => self.placeholder.open_content(),
+            "p" if paired => self.paragraph_styles.push(None),
+            "pPr" if paired => self.paragraph_properties_depth += 1,
+            "rPrChange" if paired => self.run_property_change_depth += 1,
+            "pStyle" if self.paragraph_properties_depth > 0 => {
+                if let Some(style) = self.paragraph_styles.last_mut() {
+                    *style = super::parser::get_val_attr_string(e);
+                }
+            }
+            "r" if paired => {
+                self.runs.push(TxbxRun::default());
+                self.refresh_innermost_run();
+            }
+            "rStyle" | "vanish" if self.paragraph_properties_depth == 0 && self.run_property_change_depth == 0 => {
+                if let Some(run) = self.runs.last_mut() {
+                    run.visibility.apply(e);
+                    self.refresh_innermost_run();
+                }
+            }
             name if self.visible() => return txbx_run_char(name, in_tab_stops),
             _ => {}
         }
@@ -410,7 +459,25 @@ impl TxbxHiddenContent {
             "moveFrom" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
             "sdt" => self.placeholder.close_sdt(),
             "sdtContent" => self.placeholder.close_content(),
+            "p" => {
+                self.paragraph_styles.pop();
+            }
+            "pPr" => self.paragraph_properties_depth = self.paragraph_properties_depth.saturating_sub(1),
+            "rPrChange" => self.run_property_change_depth = self.run_property_change_depth.saturating_sub(1),
+            "r" => {
+                self.runs.pop();
+            }
             _ => {}
+        }
+    }
+
+    fn refresh_innermost_run(&mut self) {
+        let Some(hidden_text) = self.hidden_text else {
+            return;
+        };
+        let paragraph_style = self.paragraph_styles.last().and_then(Option::as_deref);
+        if let Some(run) = self.runs.last_mut() {
+            run.hidden = hidden_text.is_hidden(paragraph_style, &run.visibility);
         }
     }
 }
@@ -429,14 +496,18 @@ impl TxbxHiddenContent {
 /// unaccounted (GH#1395/#384). The caller already performed `budget.enter()` for the
 /// opening `<w:txbxContent>` tag; this function balances that when it reaches its own
 /// matching `</w:txbxContent>` (depth 0).
-fn collect_txbx_content_text(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) -> Result<String, SecurityError> {
+fn collect_txbx_content_text(
+    reader: &mut Reader<&[u8]>,
+    budget: &mut SecurityBudget,
+    hidden_text: Option<&HiddenText>,
+) -> Result<String, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
     let mut paragraphs: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut in_text = false;
     let mut in_tab_stops = false;
-    let mut hidden = TxbxHiddenContent::default();
+    let mut hidden = TxbxHiddenContent::new(hidden_text);
 
     loop {
         budget.step()?;
@@ -479,7 +550,10 @@ fn collect_txbx_content_text(reader: &mut Reader<&[u8]>, budget: &mut SecurityBu
                 match e.local_name().as_ref() {
                     "t" => in_text = false,
                     "tabs" => in_tab_stops = false,
-                    "p" => paragraphs.push(std::mem::take(&mut current)),
+                    "p" => {
+                        hidden.close("p");
+                        paragraphs.push(std::mem::take(&mut current));
+                    }
                     "txbxContent" => {
                         depth -= 1;
                         if depth == 0 {
@@ -515,7 +589,11 @@ fn collect_txbx_content_text(reader: &mut Reader<&[u8]>, budget: &mut SecurityBu
 /// unaccounted (GH#1395/#384). The caller already performed `budget.enter()` for the
 /// opening `<v:textbox>` tag; this function balances that when it reaches its own
 /// matching `</v:textbox>` (depth 0).
-fn parse_vml_textbox(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) -> Result<Option<String>, SecurityError> {
+fn parse_vml_textbox(
+    reader: &mut Reader<&[u8]>,
+    budget: &mut SecurityBudget,
+    hidden_text: Option<&HiddenText>,
+) -> Result<Option<String>, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
     let mut text: Option<String> = None;
@@ -529,7 +607,7 @@ fn parse_vml_textbox(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) ->
                     // `collect_txbx_content_text` consumes its own end tag and
                     // balances the `enter()` above internally, so no manual
                     // `budget.leave()` is needed here. ~keep
-                    let collected = collect_txbx_content_text(reader, budget)?;
+                    let collected = collect_txbx_content_text(reader, budget, hidden_text)?;
                     if !collected.is_empty() {
                         text = Some(collected);
                     }
@@ -570,6 +648,7 @@ fn parse_vml_textbox(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) ->
 pub(crate) fn parse_vml_pict(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
+    hidden_text: Option<&HiddenText>,
 ) -> Result<Option<Drawing>, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
@@ -584,7 +663,7 @@ pub(crate) fn parse_vml_pict(
                     // `parse_vml_textbox` consumes its own end tag and balances
                     // the `enter()` above internally, so no manual
                     // `budget.leave()` is needed here. ~keep
-                    text_box_content = parse_vml_textbox(reader, budget)?;
+                    text_box_content = parse_vml_textbox(reader, budget, hidden_text)?;
                 } else {
                     depth += 1;
                 }
@@ -646,7 +725,7 @@ mod tests {
         }
 
         let mut budget = SecurityBudget::with_defaults();
-        parse_drawing(&mut reader, &mut budget).expect("parse_drawing should not exceed the default budget")
+        parse_drawing(&mut reader, &mut budget, None).expect("parse_drawing should not exceed the default budget")
     }
 
     #[test]

@@ -393,3 +393,18 @@ async fn should_drop_a_deleted_picture_character() {
         ["BEFORE", "AFTER"]
     );
 }
+
+#[test]
+fn should_drop_text_hidden_by_a_complex_piece_property_group_only_when_asked() {
+    const VANISH_SPRM: [u8; 3] = [0x3c, 0x08, 1];
+    let spec = Spec {
+        pieces: &[(0, 0), (5, 1), (9, 0)],
+        prc: &[&VANISH_SPRM],
+        ..Spec::new("keep gone\rnext\r")
+    };
+    let hidden = super::extract_doc_with_limits(&build(&spec), None, &Default::default(), false)
+        .expect("DOC extraction")
+        .text;
+    assert_eq!(contents(&hidden), ["keep", "next"]);
+    assert_eq!(contents(&extract(&spec)), ["keep gone", "next"]);
+}

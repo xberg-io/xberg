@@ -900,11 +900,12 @@ fn parse_docx_core(
     inject_placeholders: bool,
     mut budget: SecurityBudget,
     limits: crate::extractors::security::SecurityLimits,
+    parse_options: crate::extraction::docx::parser::ParseOptions,
     cancel: Option<&CancellationToken>,
 ) -> crate::error::Result<DocxParseResult> {
     check_cancelled(cancel)?;
     let (mut doc, hyperlinks) =
-        crate::extraction::docx::parser::parse_document_with_hyperlinks(content, &mut budget, &limits)?;
+        crate::extraction::docx::parser::parse_document_with_options(content, &mut budget, &limits, parse_options)?;
     check_cancelled(cancel)?;
     // `is_markdown` gates `to_markdown()` vs. `to_plain_text()` for the flat text; DocTags takes
     // the markdown branch because it wants the same rendered shape. It no longer has any bearing
@@ -1073,6 +1074,10 @@ impl InternalDocumentExtractor for DocxExtractor {
         let inject_placeholders = config.images.as_ref().map(|i| i.inject_placeholders).unwrap_or(true);
         let budget = SecurityBudget::from_config(config);
         let limits = config.security_limits.clone().unwrap_or_default();
+        // Hidden text and comment bodies are left out while parsing, so every output the
+        // parsed document feeds (text, markdown, elements, pages) agrees on them.
+        let parse_options =
+            crate::extraction::docx::parser::ParseOptions::from_content_filter(config.content_filter.as_ref());
         let content_owned: Arc<[u8]> = Arc::from(content);
         let (text, tables, page_boundaries, drawings, drawing_page_nums, image_rels, mut internal_doc) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1086,6 +1091,7 @@ impl InternalDocumentExtractor for DocxExtractor {
                         inject_placeholders,
                         budget,
                         parse_limits,
+                        parse_options,
                         cancel,
                     )
                 })
@@ -1097,6 +1103,7 @@ impl InternalDocumentExtractor for DocxExtractor {
                     inject_placeholders,
                     budget,
                     limits.clone(),
+                    parse_options,
                     cancel,
                 )?
             }
@@ -1108,6 +1115,7 @@ impl InternalDocumentExtractor for DocxExtractor {
                 inject_placeholders,
                 budget,
                 limits.clone(),
+                parse_options,
                 cancel,
             )?
         };
@@ -1566,6 +1574,9 @@ impl InternalDocumentExtractor for DocxExtractor {
         50
     }
 }
+
+#[cfg(test)]
+mod final_view_tests;
 
 #[cfg(test)]
 mod list_kind_tests;

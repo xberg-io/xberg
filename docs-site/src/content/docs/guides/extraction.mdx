@@ -627,6 +627,22 @@ stripping. See the
 [reference page](/reference/configuration/#contentfilterconfig) for the full
 field semantics and per-format behavior.
 
+### Printed-document view for Word files
+
+DOC and DOCX extraction keeps hidden text and reviewer comments by default. To
+extract what the printed document shows, set `include_hidden_text` and
+`include_comments` to `false`. Hidden text is dropped whether it is formatted
+as hidden directly or through a style. The text a comment is attached to stays.
+
+```python title="word_printed_view.py"
+config = ExtractionConfig(
+    content_filter=ContentFilterConfig(
+        include_hidden_text=False,
+        include_comments=False,
+    ),
+)
+```
+
 ## Jupyter Notebook Cells
 
 Choose whether `.ipynb` extraction includes code-cell source, saved outputs, or
