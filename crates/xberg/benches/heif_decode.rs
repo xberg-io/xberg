@@ -7,12 +7,14 @@ use std::path::PathBuf;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
-fn files() -> Vec<PathBuf> {
+/// `(benchmark id, path)`: fixtures and `XBERG_HEIF_BENCH_DIR` files get distinct prefixes, so a
+/// file name present in both cannot register the same Criterion id twice.
+fn files() -> Vec<(String, PathBuf)> {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/images");
     let mut paths: Vec<_> = ["test.heic", "test.heif", "alpha.heif", "test.avif"]
         .iter()
-        .map(|name| fixtures.join(name))
-        .filter(|path| path.exists())
+        .map(|name| (format!("fixtures/{name}"), fixtures.join(name)))
+        .filter(|(_, path)| path.exists())
         .collect();
     if let Some(dir) = std::env::var_os("XBERG_HEIF_BENCH_DIR") {
         let mut extra: Vec<_> = std::fs::read_dir(dir)
@@ -25,7 +27,10 @@ fn files() -> Vec<PathBuf> {
             })
             .collect();
         extra.sort();
-        paths.extend(extra);
+        paths.extend(extra.into_iter().map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (format!("extra/{name}"), path)
+        }));
     }
     paths
 }
@@ -36,8 +41,7 @@ fn bench_heif_decode(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("heif_decode");
     group.sample_size(10);
 
-    for path in files() {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    for (name, path) in files() {
         let bytes = std::fs::read(&path).expect("read the file");
         group.bench_with_input(BenchmarkId::new("heifer", &name), &bytes, |bencher, bytes| {
             bencher.iter(|| heifer::decode_rgba8(black_box(bytes), &all_threads).expect("heifer decodes the file"));
