@@ -79,7 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 </details>
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> d20da2cad4 (docs(changelog): sync the docs-site copy)
 ## [Unreleased]
 
 ### Changed
