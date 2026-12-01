@@ -121,7 +121,7 @@ composer require xberg-io/xberg
 ### System Requirements
 
 - **PHP 8.3+** required
-- HEIC, HEIF and AVIF are decoded by heifer (pure Rust) inside the extension, so PIE installs a single self-contained file with no codec library to install
+- Linux and macOS arm64: HEIC, HEIF and AVIF are decoded by heifer (pure Rust) inside the extension, so PIE installs a single self-contained file with no codec library to install. The Windows and Intel macOS extensions do not include HEIC decoding
 - Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 
@@ -372,7 +372,7 @@ foreach ($output->getResults() as $result) {
 |----------|---------|----------|
 | **Raster** | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff`, `.tif` | OCR, table detection, EXIF metadata, dimensions, color space |
 | **Advanced** | `.jp2`, `.jpg2`, `.j2c`, `.j2k`, `.jpc`, `.jbig2`, `.jb2`, `.pnm`, `.pbm`, `.pgm`, `.ppm` | OCR via hayro-jpeg2000 (pure Rust decoder), JBIG2 support, table detection, format-specific metadata |
-| **HEIC family** | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif`, `.avcs` | EXIF metadata, pixel decoding via heifer (pure Rust) |
+| **HEIC family** | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif`, `.avcs` | EXIF metadata and pixel decoding (heifer, pure Rust) in builds with the `heic` feature |
 | **Vector** | `.svg` | DOM parsing, embedded text, graphics metadata |
 
 #### Audio & Video
