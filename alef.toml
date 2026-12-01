@@ -35,11 +35,9 @@ node_package_manager = "pnpm"
 
 # Extra licenses declared in a generated Maven POM's <licenses> block, after the
 # project's MIT entry: the native libraries the Java and Kotlin packages bundle.
-# The notice bundle (THIRD_PARTY_LICENSES.md) carries every license text and the
-# written offer for the LGPL components. ~keep
+# The notice bundle (THIRD_PARTY_LICENSES.md) carries every license text. ~keep
 [workspace.package_metadata]
 additional_licenses = [
-  { name = "LGPL-3.0-or-later", url = "https://www.gnu.org/licenses/lgpl-3.0.html", comments = "libheif and libde265, bundled for HEIC/AVIF" },
   { name = "MPL-2.0", url = "https://www.mozilla.org/MPL/2.0/", comments = "libwpd and librevenge, statically linked for WordPerfect" },
   { name = "Apache-2.0", url = "https://www.apache.org/licenses/LICENSE-2.0", comments = "Tesseract OCR, bundled on the OCR channels" },
   { name = "BSD-3-Clause", url = "https://opensource.org/license/bsd-3-clause", comments = "PDFium, bundled for PDF rendering" },
@@ -2072,8 +2070,8 @@ header_name = "xberg.h"
 lib_name = "xberg_ffi"
 visitor_callbacks = false
 # Declare `full-no-heic` as an opt-in passthrough (kept out of `default`) so the
-# swift-bridge shim can depend on `xberg-ffi` with that feature — heic's
-# `libheif-sys` build.rs cannot cross-compile. Not part of the auto-generated
+# swift-bridge shim can depend on `xberg-ffi` with that feature (heic once linked
+# a native libheif that could not cross-compile). Not part of the auto-generated
 # passthrough set, so it must be listed here.
 #
 # `pdf-pdfium` is here for the same reason and must stay out of `default`: the
@@ -2101,7 +2099,7 @@ extra_features = ["full-no-heic", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
 # Feature list for the desktop `cfg(not(any(android,ios,windows,macos-x86_64)))`
 # core dep. Without this override the FFI crate inherits the global
 # `[[crates]].features`, whose first entry is `full` — that pulls `heic`
-# (`libheif-sys`, no pkg-config cross-compile support) and `candle-*` into the
+# (then the native libheif, with no cross-compile support) and `candle-*` into the
 # swift-bundle's cross-compiled desktop dep, which broke Swift publishing in
 # v1.0.12. This is the v1.0.11 granular floor: `full` minus heic/candle.
 #
@@ -2114,7 +2112,7 @@ features = [
   "pdf",
   # GH#1387: these eight must be listed explicitly here. alef matches the LITERAL
   # feature strings in this list, and this ffi list deliberately omits "full"
-  # (cf7fa0533d, to keep libheif out of no-heic consumers such as Swift's
+  # (cf7fa0533d, to keep the then-native heic out of consumers such as Swift's
   # cross-compiled Linux targets). Without them a regen rewrites
   # crates/xberg-ffi/Cargo.toml without them and silently reverts a0583843a3 --
   # which is exactly what the pending regen had already done before this was caught.
@@ -2812,9 +2810,9 @@ lenient_serde_types = ["TesseractConfig"]
 # The desktop FFI dependency below retains the full native inference surface. ~keep
 excluded_default_features = ["heic", "layout-detection", "reranker", "late-interaction"]
 # The swift shim also links `xberg-ffi` directly. Emit that dependency with
-# `default-features = false` + `full-no-heic` so heic (whose `libheif-sys`
-# build.rs cannot cross-compile) is dropped on every cross-compiled swift
-# target. `full-no-heic` is the everything-minus-heic umbrella, so this matches
+# `default-features = false` + `full-no-heic` so heic (native libheif until
+# heifer replaced it, which could not cross-compile) is dropped on every
+# cross-compiled swift target. `full-no-heic` is the everything-minus-heic umbrella, so this matches
 # the primary core dep's effective feature set without enumerating each flag.
 ffi_features = ["full-no-heic"]
 features = [
