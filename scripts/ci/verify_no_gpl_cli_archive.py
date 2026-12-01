@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Fail when a CLI archive still links or bundles a GPL/LGPL codec.
 
-`cargo deny` audits the Rust crate graph, which stays clean whether or not the
-vcpkg libheif stack is linked: libheif, libde265 and x265 are C libraries reached
-through `libheif-sys` and linked into the executable, so the crate licences say
-nothing about them. This gate looks at the shipped bytes instead: every
+`cargo deny` audits the Rust crate graph, which says nothing about C libraries
+linked into the executable (the native libheif, libde265 and x265 stack the CLI
+once linked). heifer replaced it; this gate keeps it from coming back. This gate looks at the shipped bytes instead: every
 executable and library in the archive is scanned for the codecs' symbols, and
 the binary's own format inventory must still list PDF and the Office formats the
 no-GPL archive is meant to keep.
@@ -18,8 +17,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-# Symbols and diagnostic strings emitted only by the GPL/LGPL codec stack that
-# `heic` links: libheif itself, the libde265 decoder and the x265 encoder.
+# Symbols and diagnostic strings emitted only by the native GPL/LGPL codec stack
+# `heic` linked before heifer: libheif, the libde265 decoder and the x265 encoder.
 CODEC_MARKERS = (
     b"libheif",
     b"libde265",
