@@ -233,7 +233,7 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
 	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
-	local features='full-no-heic,heic,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test first-case --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test second_case --verbose" "$XBERG_TRACE"

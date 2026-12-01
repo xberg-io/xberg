@@ -16,7 +16,7 @@
 //!
 //! CI collects these tests on the unit-test legs (`mise run rust:test:ci`, which runs
 //! `scripts/ci/rust/run-unit-tests.sh`; its `xberg_test_features` include `bundle-tessdata-eng`
-//! on every platform, with the `full-no-heic` substitution on Linux aarch64).
+//! on every platform, with the `full-no-candle` substitution on Linux aarch64).
 
 mod helpers;
 

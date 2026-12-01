@@ -312,7 +312,7 @@ scoop install tesseract
 
 ### HEIC / HEIF / AVIF (Optional)
 
-Pixel decoding for HEIC-family formats requires the `heic` feature, which uses the pure-Rust heifer crate and needs no system library. The Windows target aggregate does not enable `heic` yet. Metadata extraction from HEIC-family files still works through the pure-Rust EXIF path.
+Pixel decoding for HEIC-family formats requires the `heic` feature, which uses the pure-Rust heifer crate and needs no system library. Every target aggregate, Windows, WASM and Android included, enables it. Metadata extraction from HEIC-family files still works through the pure-Rust EXIF path.
 
 ## Format Detection
 

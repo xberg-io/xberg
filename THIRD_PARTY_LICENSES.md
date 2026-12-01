@@ -12,7 +12,7 @@ the pinned asset checksum manifests — so this file describes the release it sh
 than a hand-maintained snapshot.
 
 It covers 10 non-Rust components and 879 Rust crates
-resolved from 13 shipped dependency graphs (normal and build dependencies, all
+resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
 - xberg-cli (default)
@@ -27,7 +27,6 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 - xberg-dart (default)
 - xberg_nif (default)
 - xberg-rb (default)
-- xberg-cli --features mcp,mcp-http,api (windows no-heic)
 
 ## Native and bundled components
 
@@ -145,7 +144,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-879 crates from 13 shipped dependency graphs, 514 distinct license texts. Each crate
+879 crates from 12 shipped dependency graphs, 514 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.

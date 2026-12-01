@@ -2,7 +2,7 @@
 """Guard the per-target feature aggregates in `crates/xberg/Cargo.toml` against silent drift.
 
 GH#1443. `windows-target` is a hand-maintained list that is supposed to carry everything
-`full` does except `heic`, which once needed native libheif on Windows. It had silently lost nine features -- `captioning`, `translation`,
+`full` does. It had silently lost nine features -- `captioning`, `translation`,
 `summarization-llm`, `ner-llm`, `redaction-ml`, `redaction-rehydrate`, `static-embeddings`,
 `enrichment` and `otel` -- each of them a `#[cfg(feature = ...)]` gate over shipped code. Every
 Windows wheel, gem and native artifact resolving through `windows-target` shipped without them.
@@ -11,7 +11,7 @@ Windows wheel, gem and native artifact resolving through `windows-target` shippe
 again: the only Windows CI job, `clippy-windows`, compiles `--features windows-target` and so
 proves that the list builds, never that it is complete. `full` is exercised on Linux, and
 nothing correlates the two. Adding a feature to `full` therefore silently re-opens GH#1443.
-The same "keep in sync" pairs exist for `full`/`full-no-heic`, `formats`/`formats-no-heic`,
+The same "keep in sync" pairs exist for `full`/`full-no-candle`, `formats`/`formats-no-heic`,
 `windows-gnu-target` and `macos-intel-target`, all enforced by comment alone.
 
 ## Why "code-bearing"
@@ -19,7 +19,7 @@ The same "keep in sync" pairs exist for `full`/`full-no-heic`, `formats`/`format
 A naive closure diff is useless here: it reports the aggregate NAMES (`formats`, `analysis`,
 `services`) as missing from `windows-target`, because that list names their members
 individually instead of the aggregate. Those names gate nothing -- grep confirms zero
-`#[cfg(feature = "formats")]` (and likewise `analysis`, `services`, `full`, `full-no-heic`,
+`#[cfg(feature = "formats")]` (and likewise `analysis`, `services`, `full`, `full-no-candle`,
 `formats-no-heic`) anywhere in `crates/xberg/src`. Excluding them by name would be an ad-hoc
 patch that goes stale the moment another alias appears.
 
@@ -50,9 +50,8 @@ from pathlib import Path
 CORE_MANIFEST = Path("crates/xberg/Cargo.toml")
 CORE_SRC = Path("crates/xberg/src")
 
-# `heic` was the one capability with a native blocker (libheif). heifer is pure Rust, so its
-# exclusion is now a feature-set choice pending review; every other exclusion below is a
-# platform toolchain limit. ~keep
+# Only `formats-no-heic` (the xberg-cli default) leaves `heic` out; every other exclusion
+# below is a platform toolchain limit. ~keep
 HEIC = frozenset({"heic"})
 
 # candle's gemm-f16 matmul backend carries aarch64 inline asm requiring the `fullfp16` target
@@ -90,11 +89,11 @@ ORT_DEPENDENT = frozenset(
 # (superset, subset, features the subset may legitimately lack, why).
 # A subset missing anything NOT listed here is the GH#1443 failure and fails this check.
 GUARDED_PAIRS = (
-    ("full", "windows-target", HEIC, "heic not yet re-enabled on Windows (was libheif)"),
+    ("full", "windows-target", frozenset(), "Windows carries everything `full` does"),
     ("formats", "formats-no-heic", HEIC, "the whole point of the -no-heic variant"),
-    ("full", "full-no-heic", HEIC | CANDLE, "no heic by definition, plus candle needs aarch64 fullfp16"),
-    ("full", "macos-intel-target", HEIC | CANDLE, "heic not yet re-enabled, plus candle needs aarch64 fullfp16"),
-    ("full", "windows-gnu-target", HEIC | CANDLE | ORT_DEPENDENT, "no gnu-ABI ONNX Runtime prebuilt"),
+    ("full", "full-no-candle", CANDLE, "candle needs aarch64 fullfp16"),
+    ("full", "macos-intel-target", CANDLE, "candle needs aarch64 fullfp16"),
+    ("full", "windows-gnu-target", CANDLE | ORT_DEPENDENT, "no gnu-ABI ONNX Runtime prebuilt"),
 )
 
 UNGUARDED = ("android-target", "no-ort-target")

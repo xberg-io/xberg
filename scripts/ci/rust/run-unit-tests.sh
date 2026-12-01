@@ -173,7 +173,7 @@ if ! {
   # `full` now includes candle-vlm-ocr; candle's gemm-f16 matmul backend carries
   # aarch64 inline asm requiring the fullfp16 target feature, which this runner's
   # rustc baseline lacks ("instruction requires: fullfp16"). On Linux aarch64 test
-  # `full-no-heic,heic` (== full minus candle, heic kept) so the crate still covers
+  # `full-no-candle` (== full minus candle) so the crate still covers
   # everything except the un-buildable candle backends. Matches the candle drop in
   # the gliner leg below; Apple Silicon has fullfp16 and keeps candle. ~keep
   # `formula-recognition` is excluded from `full` (ORT-dependent, opt-in), so add
@@ -184,8 +184,8 @@ if ! {
   # The public OEM regression fixtures require bundled LSTM-only English tessdata. ~keep
   xberg_test_features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
   if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-    echo "Linux aarch64: using full-no-heic,heic (full pulls candle -> gemm-f16 needs fullfp16)"
-    xberg_test_features=full-no-heic,heic,formula-recognition,classification-onnx,bundle-tessdata-eng
+    echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
+    xberg_test_features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
   fi
   if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
     run_xberg_tests_in_chunks "$xberg_test_features" || exit

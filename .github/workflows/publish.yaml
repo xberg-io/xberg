@@ -206,11 +206,10 @@ jobs:
             xberg-cli-aarch64-unknown-linux-musl.tar.gz
             xberg-cli-x86_64-unknown-linux-musl.tar.gz
             xberg-cli-x86_64-pc-windows-msvc.zip
-            xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip
             xberg-cli-binstall-aarch64-unknown-linux-musl.tar.gz
             xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz
           )
-          test "${#names[@]}" -eq 10
+          test "${#names[@]}" -eq 9
           {
             (IFS=,; echo "names=${names[*]}")
             printf 'multiline<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${names[@]}")"
@@ -547,7 +546,7 @@ jobs:
     # `prepare` creates the release as a draft, and `GET /releases/tags/<tag>` only returns a
     # draft to a token with push access. Without `contents: write` every re-run of a failed
     # release would read "no assets", rebuild all seven CLI legs, and clobber the hashes of
-    # archives that are already there; with it, the ten-name check below sees the draft and
+    # archives that are already there; with it, the nine-name check below sees the draft and
     # rebuilds only what is actually missing. ~keep
     permissions:
       contents: write
@@ -570,7 +569,7 @@ jobs:
           repo: xberg-io/xberg
           tag: ${{ needs.prepare.outputs.tag }}
           asset-prefix: xberg-cli-
-          # The ten-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
+          # The nine-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
           # is absent rather than accept a partial set (v1.4.2 kept its seven pre-no-GPL
           # names and skipped the rebuild). ~keep
           assets: ${{ needs.prepare.outputs.cli_assets }}
@@ -2049,7 +2048,7 @@ jobs:
           retention-days: 14
 
   cli-binaries:
-    name: Build CLI binary (${{ matrix.target }}${{ matrix.archive_suffix }})
+    name: Build CLI binary (${{ matrix.target }})
     needs: [prepare, check-cli]
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.release_cli == 'true' && (needs.check-cli.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
@@ -2087,16 +2086,6 @@ jobs:
               order_file: true,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
-          # Second Windows x64 archive without `heic` (#3294). HEIC/HEIF/AVIF are now decoded by
-          # heifer, pure Rust, so the default archive carries no LGPL or GPL codec either; this leg
-          # is kept for redistributors that pinned its name. `formats-no-heic` stays in `default`,
-          # so PDF and Office extraction are unchanged. ~keep
-          - {
-              os: windows-2022,
-              target: x86_64-pc-windows-msvc,
-              archive_suffix: "-no-gpl-lgpl",
-              cargo_features: "mcp,mcp-http,api",
-            }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2174,10 +2163,8 @@ jobs:
           binary-name: xberg
           target: ${{ matrix.target }}
           # `heic` re-adds HEIC/HEIF to the prebuilt binaries (the CLI default keeps
-          # `formats-no-heic`, #1361); heifer is pure Rust, so every target builds it.
-          # The no-GPL archive names its
-          # features in `cargo_features`, which the license gate below also audits. ~keep
-          extra-cargo-args: ${{ matrix.cargo_features && format('--features {0}', matrix.cargo_features) || matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
+          # `formats-no-heic`, #1361); heifer is pure Rust, so every target builds it. ~keep
+          extra-cargo-args: ${{ matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
 
       # A name mismatch or an ignored order file still links; the link map is the only proof. ~keep
       - name: Verify the linker applied the order file
@@ -2228,7 +2215,6 @@ jobs:
           sparse-checkout: |
             scripts/ci/verify-windows-dll-closure.ps1
             scripts/ci/vendor-windows-native-closure.ps1
-            scripts/ci/verify_no_gpl_cli_archive.py
             scripts/ci/verify_no_gpl_codecs.py
             scripts/ci/verify-release-archive.sh
             scripts/ci/windows_wheel_closure.py
@@ -2247,10 +2233,9 @@ jobs:
         env:
           BINARY_PATH: ${{ steps.build.outputs.binary-path }}
           TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
         shell: bash
         run: |
-          STAGE="xberg-cli-${TARGET}${SUFFIX}"
+          STAGE="xberg-cli-${TARGET}"
           mkdir -p "$STAGE"
           cp LICENSE THIRD_PARTY_LICENSES.md "$STAGE/"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -2358,48 +2343,16 @@ jobs:
       # `cargo deny` cannot see C codecs and the macOS/Linux closures are walked by
       # filename, not by what the linked bytes reference. Open the finished artifact
       # and fail on an x265 file name, a `libx265` load command/DT_NEEDED entry or an
-      # `x265_*` symbol. Both Windows archives are audited.
+      # `x265_*` symbol.
       - name: Verify CLI archive is free of the GPL x265 encoder
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
         run: |
           set -euo pipefail
           gate=.release-tools/scripts/ci/verify-release-archive.sh
           test -f "$gate" || { echo "::error::missing $gate; the gate must come from github.workflow_sha"; exit 1; }
-          bash "$gate" "xberg-cli-${TARGET}${SUFFIX}.*"
-
-      - name: Setup cargo-deny for the no-GPL license audit
-        if: runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'
-        uses: xberg-io/actions/setup-mise@v1
-        with:
-          install: "true"
-          install-args: cargo-deny
-
-      # `cargo deny` covers the Rust crates of the exact shipped feature graph (no `heic`), and
-      # the archive audit covers any C code linked into xberg.exe and its sibling DLLs. ~keep
-      - name: Verify no GPL/LGPL codecs in the no-GPL CLI archive
-        if: runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
-          FEATURES: ${{ matrix.cargo_features }}
-        run: |
-          set -euo pipefail
-          STAGE="xberg-cli-${TARGET}${SUFFIX}"
-          # Naming the tool keeps `mise exec` from auto-installing every other tool in mise.toml;
-          # the unrelated dotnet install failed on this runner in 1.5.1 and 1.5.2. ~keep
-          mise exec cargo-deny -- cargo deny --manifest-path crates/xberg-cli/Cargo.toml --locked \
-            --features "$FEATURES" --target "$TARGET" check licenses
-          "$STAGE/xberg.exe" formats --format json > "$RUNNER_TEMP/xberg-formats.json"
-          python .release-tools/scripts/ci/verify_no_gpl_cli_archive.py \
-            --archive "${STAGE}.zip" \
-            --formats-json "$RUNNER_TEMP/xberg-formats.json" \
-            --require-format pdf \
-            --require-format docx \
-            --require-format xlsx
+          bash "$gate" "xberg-cli-${TARGET}.*"
 
       - name: Checkout Linux CLI installer verification tools
         if: endsWith(matrix.target, '-unknown-linux-gnu')
@@ -2430,10 +2383,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: cli-${{ matrix.target }}${{ matrix.archive_suffix }}
+          name: cli-${{ matrix.target }}
           path: |
-            xberg-cli-${{ matrix.target }}${{ matrix.archive_suffix }}.tar.gz
-            xberg-cli-${{ matrix.target }}${{ matrix.archive_suffix }}.zip
+            xberg-cli-${{ matrix.target }}.tar.gz
+            xberg-cli-${{ matrix.target }}.zip
           if-no-files-found: ignore
           retention-days: 14
 
@@ -4467,7 +4420,7 @@ jobs:
           echo "Verified notices in $verified CLI archives"
 
       # `cli-*` also matches the `cli-binstall-*` and `cli-proxy-wheel-*` artifacts, so the
-      # uploader is given prepare's ten explicit names rather than an `xberg-cli-*.zip` glob:
+      # uploader is given prepare's nine explicit names rather than an `xberg-cli-*.zip` glob:
       # only the archives the release is expected to carry can be attached. ~keep
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
@@ -4480,9 +4433,9 @@ jobs:
       # The upload above attaches whatever built. Without a gate the run stays green on a
       # partial CLI set, which is the half of #1638 that let it recur: the release itself
       # looked fine and only a user's `mise install` surfaced it. The gate reads the LIVE
-      # release against prepare's ten explicit names, never `dist/cli`: a local check proves
-      # only what this run built, and the glob pair it used (`xberg-cli-*.zip`) matched the
-      # plain Windows zip, so a missing `-no-gpl-lgpl` archive was invisible. ~keep
+      # release against prepare's nine explicit names, never `dist/cli`: a local check proves
+      # only what this run built, and a glob such as `xberg-cli-*.zip` can match one archive
+      # and hide the absence of another. ~keep
       - name: Verify the live release carries every CLI archive
         if: ${{ needs.prepare.outputs.dry_run != 'true' }}
         uses: xberg-io/actions/verify-release-assets@v1
@@ -4835,8 +4788,8 @@ jobs:
           tag: ${{ needs.prepare.outputs.tag }}
           token: ${{ steps.app-token.outputs.token }}
           # Exact names from `prepare`, shared with check-cli and upload-cli-release. No
-          # glob: `xberg-cli-*.zip` matched the plain Windows zip and hid an absent
-          # `-no-gpl-lgpl` archive. ~keep
+          # glob: a pattern such as `xberg-cli-*.zip` can match one archive and hide an
+          # absent one. ~keep
           expected-assets: ${{ needs.prepare.outputs.cli_assets_multiline }}
 
       - uses: xberg-io/actions/verify-release-assets@v1
@@ -6834,7 +6787,7 @@ jobs:
           mkdir -p cli-archives
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir cli-archives \
             --pattern 'xberg-cli-*.tar.gz' --pattern 'xberg-cli-*.zip' --clobber
-          rm -f cli-archives/xberg-cli-binstall-* cli-archives/*-no-gpl-lgpl.zip
+          rm -f cli-archives/xberg-cli-binstall-*
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | select(.name | startswith("xberg-cli-") and (startswith("xberg-cli-binstall-") | not) and (endswith(".tar.gz") or endswith(".zip"))) | "\(.digest // "")  \(.name)"' \
             | grep -E '^sha256:[0-9a-f]{64}  ' | sed 's/^sha256://' > cli-archives/cli-SHA256SUMS

@@ -221,7 +221,7 @@ Pre-built binaries available for:
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "php" %}
 - **PHP 8.3+** required
-- Linux and macOS arm64: HEIC, HEIF and AVIF are decoded by heifer (pure Rust) inside the extension, so PIE installs a single self-contained file with no codec library to install. The Windows and Intel macOS extensions do not include HEIC decoding
+- HEIC, HEIF and AVIF are decoded by heifer (pure Rust) inside the extension on every platform, so PIE installs a single self-contained file with no codec library to install
 - Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "csharp" %}

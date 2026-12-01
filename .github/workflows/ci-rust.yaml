@@ -76,7 +76,7 @@ jobs:
           # no leg here at all -- the workspace unit suite ran only on Linux aarch64 and
           # macOS. That also meant the `full` feature set was never unit-tested anywhere
           # on x86_64 Linux: scripts/ci/rust/run-unit-tests.sh substitutes
-          # `full-no-heic,heic` on Linux aarch64 (candle's gemm-f16 needs fullfp16), so
+          # `full-no-candle` on Linux aarch64 (candle's gemm-f16 needs fullfp16), so
           # the candle backends' tests only ever ran on Apple Silicon. ~keep
           # ~keep PHP bindgen needs matching Clang headers and libclang. Ubuntu 26.04 can mix them.
           - os: ubuntu-24.04
@@ -252,7 +252,7 @@ jobs:
         run: |
           features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-            features=full-no-heic,heic,formula-recognition,classification-onnx,bundle-tessdata-eng
+            features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
           fi
           echo "xberg doctest features: ${features}"
 

@@ -551,14 +551,14 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `url-ingestion` / `url-ingestion-browser`                     | Fetch and crawl remote URLs as extraction input via `crawlberg`         | `-browser` adds `crawlberg/browser` for in-browser fetch (WASM); native `url-ingestion` needs `crawlberg/native-runtime` |
 | `prometheus`                                                  | Opt-in Prometheus `/metrics` endpoint                                   | Requires both `api` and `otel` explicitly -- neither implies the other |
 | `mobile`                                                      | Deployment preset: `formats` + `analysis` + Tesseract `ocr` + `tree-sitter` + `api-types` | Excludes all ORT-dependent ML (paddle-ocr, layout-detection, embeddings, reranker, transcription, auto-rotate) |
-| `macos-intel-target`                                          | Full feature parity on Intel macOS (`full-no-heic` + `ort-dynamic`)     | ORT dropped static x86_64-apple-darwin prebuilts after v2.0.0-rc.11, so this target loads ONNX Runtime dynamically instead |
+| `macos-intel-target`                                          | Full feature parity on Intel macOS (`full-no-candle` + `ort-dynamic`)     | ORT dropped static x86_64-apple-darwin prebuilts after v2.0.0-rc.11, so this target loads ONNX Runtime dynamically instead |
 
 Skipped as internal plumbing (pure marker/aggregate features with no independent behavior, or types-only
 subsets already covered by their parent feature above): `layout-types`,
 `auto-rotate-types`, `transcription-types`, `embedding-presets`, `reranker-presets`,
 `sparse-embedding-presets`, `late-interaction-presets`, `api-types`, `onnx-runtime`,
 `ocr-pipeline`, `image-encode`, `url-config-types`, `tower-service`, `no-ort-target`, `formats-no-heic`,
-`full-no-heic`, `simd-utf8`, `tokio-runtime`, `profiling`, `pool-metrics`.
+`full-no-candle`, `simd-utf8`, `tokio-runtime`, `profiling`, `pool-metrics`.
 
 ### Package Installation
 

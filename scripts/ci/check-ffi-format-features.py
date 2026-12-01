@@ -116,7 +116,7 @@ def check(alef_toml: Path) -> int:
         source_features = alef_crate_features(alef_toml, "ffi")
         # The swift crate keeps its own hand-maintained copy of the same list. It has no
         # output-side counterpart to check: the generated packages/swift/rust/Cargo.toml reaches
-        # the formats through `ffi_features = ["full-no-heic"]` on the xberg-ffi edge, not through
+        # the formats through `ffi_features = ["full-no-candle"]` on the xberg-ffi edge, not through
         # a granular list. Guarding the source side is what stops the two drifting -- swift was
         # missing `wordperfect` while ffi had all eight, and this script did not catch it because
         # it only ever looked at ffi. ~keep
@@ -135,7 +135,7 @@ def check(alef_toml: Path) -> int:
     swift_consequence = (
         "The swift crate keeps its own copy of this list. A missing leaf is inert for codegen "
         "today (nothing in the parsed sources is gated on these literals) and the formats still "
-        'reach the build through `ffi_features = ["full-no-heic"]` -- but that makes the dep '
+        'reach the build through `ffi_features = ["full-no-candle"]` -- but that makes the dep '
         "array correct only by accident of what the ffi edge carries. Narrow that edge the way "
         "cf7fa0533d narrowed `full` and swift silently loses the format while the format table "
         "keeps advertising it."

@@ -402,8 +402,8 @@ Enable the feature when building from source:
 xberg = { version = "1", features = ["heic", "ocr"] }
 ```
 
-`heic` is included in the `full` aggregate feature. It is not part of the
-`wasm-target` or `android-target` feature sets. EXIF metadata extraction from HEIC
+`heic` is included in `full` and in every target aggregate (`windows-target`,
+`macos-intel-target`, `wasm-target`, `android-target`). EXIF metadata extraction from HEIC
 / HEIF / AVIF works on **every** target via the pure-Rust `nom-exif`
 integration.
 

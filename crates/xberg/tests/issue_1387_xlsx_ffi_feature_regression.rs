@@ -117,15 +117,8 @@ const DEFAULT_NATIVE_TARGET_CFG: &str = r#"cfg(not(any(target_os = "android", ta
 /// `ffi_default_target_dependency_requests_every_full_feature_or_has_a_written_exclusion`.
 const DELIBERATE_FULL_FEATURE_EXCLUSIONS: &[(&str, &str)] = &[
     (
-        "heic",
-        "kept out of the desktop FFI default while that default is revisited: the native libheif \
-         that blocked Swift's cross-built Linux targets is gone (heifer is pure Rust); \
-         `full-no-heic` stays declared in alef.toml",
-    ),
-    (
         "formats",
-        "aggregate that expands to include `heic`; its other members are already listed \
-         individually, so enabling it would only add the excluded `heic` feature",
+        "aggregate whose members, `heic` included, are all listed individually",
     ),
     (
         "candle-vlm-ocr",

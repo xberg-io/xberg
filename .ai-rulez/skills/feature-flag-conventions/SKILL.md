@@ -103,13 +103,14 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 | `analysis` | language-detection, chunking, quality, keywords, markdown-footnotes, diff |
 | `services` | api, mcp, otel |
 | `full` | `formats` + `analysis` + `services` + url-ingestion + every OCR backend + every ML feature |
-| `formats-no-heic` / `full-no-heic` | Same lists minus `heic` (and minus candle for `full-no-heic`), for targets that leave HEIC out / have no aarch64 `fullfp16` |
-| `no-ort-target` | Pure-Rust base: every capability that does not depend on ONNX Runtime |
+| `formats-no-heic` | `formats` minus `heic`, for the xberg-cli default and `binstall` profiles |
+| `full-no-candle` | `full` minus candle, for targets with no aarch64 `fullfp16` and the Swift cross-builds |
+| `no-ort-target` | Pure-Rust base: every capability that does not depend on ONNX Runtime (includes `heic`) |
 | `wasm-target` | `no-ort-target` + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap) |
 | `android-target` | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator |
-| `windows-target` | Curated Windows host set: `full` minus `heic` (not yet re-enabled since heifer replaced libheif) |
+| `windows-target` | Curated Windows host set: everything `full` has |
 | `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt |
-| `macos-intel-target` | `["full-no-heic", "ort-dynamic"]` — no osx-x86_64 ORT prebuilt exists past 1.23 |
+| `macos-intel-target` | `["full-no-candle", "ort-dynamic"]` — no osx-x86_64 ORT prebuilt exists past 1.23 |
 | `mobile` | formats + analysis + ocr + tree-sitter + api-types + tokio-runtime |
 
 Member lists change often. Read `crates/xberg/Cargo.toml` before relying on any of these
@@ -128,11 +129,11 @@ Guarded pairs, with the deltas each subset is allowed:
 
 | Superset | Subset | May lack |
 | --- | --- | --- |
-| `full` | `windows-target` | `heic` |
+| `full` | `windows-target` | nothing |
 | `formats` | `formats-no-heic` | `heic` |
-| `full` | `full-no-heic` | `heic` + candle |
-| `full` | `macos-intel-target` | `heic` + candle |
-| `full` | `windows-gnu-target` | `heic` + candle + ORT-dependent |
+| `full` | `full-no-candle` | candle |
+| `full` | `macos-intel-target` | candle |
+| `full` | `windows-gnu-target` | candle + ORT-dependent |
 
 `android-target` and `no-ort-target` are **deliberately unguarded** (`UNGUARDED` in the
 script): they substitute the tract stack or drop ORT outright, so encoding their deltas would

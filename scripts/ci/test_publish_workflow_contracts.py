@@ -14,7 +14,6 @@ from pathlib import Path
 
 import yaml
 from test_macos_deployment_target import macos_floor
-from verify_no_gpl_cli_archive import parse_args as parse_no_gpl_args
 from zigbuild_release_contracts import assert_zigbuild_negative_controls, validate_zigbuild_workflow
 
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "publish.yaml"
@@ -30,9 +29,9 @@ PHP_STAGE_SCRIPT = Path(__file__).parent / "stage-php-linux-ort.sh"
 PUBLISHER_BOT = "xberg-dev-publisher[bot]"
 ANDROID_NOTICE_GATE = "Inject canonical notices into the release AAR"
 
-# The CLI release asset set, in `prepare`'s emission order. Xberg ships ten archives: six
-# bundled tarballs (two macOS, gnu/musl per arch), the dynamic Windows zip, its
-# no-GPL/LGPL counterpart, and two static binstall tarballs.
+# The CLI release asset set, in `prepare`'s emission order. Xberg ships nine archives: six
+# bundled tarballs (two macOS, gnu/musl per arch), the Windows zip and two static binstall
+# tarballs.
 CLI_RELEASE_ASSETS = (
     "xberg-cli-aarch64-apple-darwin.tar.gz",
     "xberg-cli-x86_64-apple-darwin.tar.gz",
@@ -41,7 +40,6 @@ CLI_RELEASE_ASSETS = (
     "xberg-cli-aarch64-unknown-linux-musl.tar.gz",
     "xberg-cli-x86_64-unknown-linux-musl.tar.gz",
     "xberg-cli-x86_64-pc-windows-msvc.zip",
-    "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip",
     "xberg-cli-binstall-aarch64-unknown-linux-musl.tar.gz",
     "xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz",
 )
@@ -737,8 +735,7 @@ def test_cli_asset_list_is_shared_by_check_upload_and_verify() -> None:
     workflow = WORKFLOW.read_text()
     names = prepare_cli_asset_names()
     assert names == list(CLI_RELEASE_ASSETS)
-    assert len(names) == 10
-    assert "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip" in names
+    assert len(names) == 9
 
     check_cli = job_block(workflow, "check-cli")
     assert "assets: ${{ needs.prepare.outputs.cli_assets }}" in check_cli
@@ -1234,45 +1231,11 @@ def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
     assert block.count("candle-metal") == 1
 
 
-def test_cli_no_gpl_archive_is_built_without_heic_and_audited() -> None:
+def test_cli_archives_have_no_suffixed_variant() -> None:
+    # The no-GPL Windows ZIP is gone: heifer leaves no codec to compile out. ~keep
     block = workflow_job(WORKFLOW, "cli-binaries")
-    variants = [entry for entry in matrix_entries(block) if entry.get("archive_suffix")]
-    assert [entry["archive_suffix"] for entry in variants] == ["-no-gpl-lgpl"], (
-        "expected exactly one suffixed CLI archive, the no-GPL Windows ZIP"
-    )
-    [variant] = variants
-    assert variant["target"] == "x86_64-pc-windows-msvc"
-    features = variant["cargo_features"].split(",")
-    assert "heic" not in features, "the no-GPL archive must not compile the HEIC/HEIF codecs in"
-    assert {"mcp", "mcp-http", "api"} <= set(features), "it must keep the capabilities the standard Windows ZIP ships"
-
-    [build] = [
-        step for step in block["steps"] if str(step.get("uses", "")).startswith("xberg-io/actions/build-rust-cli@")
-    ]
-    assert "matrix.cargo_features" in build["with"]["extra-cargo-args"], (
-        "the build must consume the same feature list the license audit checks"
-    )
-    [upload] = [step for step in block["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
-    assert upload["with"]["name"] == "cli-${{ matrix.target }}${{ matrix.archive_suffix }}"
-
-    [gate] = [
-        step for step in block["steps"] if step.get("name") == "Verify no GPL/LGPL codecs in the no-GPL CLI archive"
-    ]
-    assert gate["if"] == "runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'"
-    run = gate["run"]
-    assert '--features "$FEATURES"' in run
-    assert "check licenses" in run
-    verifier_args = run.split("verify_no_gpl_cli_archive.py", 1)[1].replace("\\\n", " ")
-    parsed = parse_no_gpl_args(shlex.split(verifier_args))
-    assert set(parsed.required_formats) == {"pdf", "docx", "xlsx"}, (
-        "the gate must prove PDF and Office extraction survived the feature removal"
-    )
-
-    # The shared prepare list is what check-cli, upload-cli-release and verify-assets gate on,
-    # so membership here is what makes the no-GPL archive required by every gate. ~keep
-    assert "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip" in prepare_cli_asset_names(), (
-        "the completeness gate must cover the new archive"
-    )
+    assert not [entry for entry in matrix_entries(block) if entry.get("archive_suffix") or entry.get("cargo_features")]
+    assert "archive_suffix" not in WORKFLOW.read_text()
 
 
 def test_python_manylinux_arm64_requires_thin_lto_in_container() -> None:
@@ -1514,7 +1477,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             )
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
-            base = {"full-no-heic", "heic"} if (system, machine) == ("Linux", "aarch64") else {"full"}
+            base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
             assert features == base | {"formula-recognition", "classification-onnx", "bundle-tessdata-eng"}, (
                 system,
                 machine,

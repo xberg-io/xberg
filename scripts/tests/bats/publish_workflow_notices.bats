@@ -428,7 +428,6 @@ run_cli_notice_gate() {
 		xberg-cli-aarch64-apple-darwin.tar.gz
 		xberg-cli-x86_64-unknown-linux-gnu.tar.gz
 		xberg-cli-x86_64-pc-windows-msvc.zip
-		xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip
 		xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz
 	)
 	prepare_cli_notice_gate
@@ -443,19 +442,19 @@ run_cli_notice_gate() {
 	run_cli_notice_gate "$assets_multiline"
 	xberg_assert_status 0
 	xberg_assert_output_contains "Verified notices in $count CLI archives"
-	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip"
+	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-pc-windows-msvc.zip"
 	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-unknown-linux-gnu.tar.gz"
 }
 
 @test "CLI notice gate should reject an archive that dropped a notice, naming archive and file" {
 	prepare_cli_notice_gate
 	build_cli_archive xberg-cli-x86_64-unknown-linux-gnu.tar.gz
-	build_cli_archive xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip missing
+	build_cli_archive xberg-cli-x86_64-pc-windows-msvc.zip missing
 	run_cli_notice_gate "$(printf '%s\n' \
 		xberg-cli-x86_64-unknown-linux-gnu.tar.gz \
-		xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip)"
+		xberg-cli-x86_64-pc-windows-msvc.zip)"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'dist/cli/xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip: expected one xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl/THIRD_PARTY_LICENSES.md, found 0'
+	xberg_assert_output_contains 'dist/cli/xberg-cli-x86_64-pc-windows-msvc.zip: expected one xberg-cli-x86_64-pc-windows-msvc/THIRD_PARTY_LICENSES.md, found 0'
 	[[ "$output" != *"Verified notices in"* ]]
 }
 
