@@ -407,6 +407,8 @@ struct TxbxHiddenContent<'a> {
     /// `w:pStyle` of each open paragraph, innermost last.
     paragraph_styles: Vec<Option<String>>,
     paragraph_properties_depth: usize,
+    /// Inside `w:pPrChange`, whose `w:pStyle` is the paragraph's style before a tracked change.
+    paragraph_property_change_depth: usize,
     run_property_change_depth: usize,
 }
 
@@ -433,7 +435,8 @@ impl<'a> TxbxHiddenContent<'a> {
             "p" if paired => self.paragraph_styles.push(None),
             "pPr" if paired => self.paragraph_properties_depth += 1,
             "rPrChange" if paired => self.run_property_change_depth += 1,
-            "pStyle" if self.paragraph_properties_depth > 0 => {
+            "pPrChange" if paired => self.paragraph_property_change_depth += 1,
+            "pStyle" if self.paragraph_properties_depth > 0 && self.paragraph_property_change_depth == 0 => {
                 if let Some(style) = self.paragraph_styles.last_mut() {
                     *style = super::parser::get_val_attr_string(e);
                 }
@@ -464,6 +467,9 @@ impl<'a> TxbxHiddenContent<'a> {
             }
             "pPr" => self.paragraph_properties_depth = self.paragraph_properties_depth.saturating_sub(1),
             "rPrChange" => self.run_property_change_depth = self.run_property_change_depth.saturating_sub(1),
+            "pPrChange" => {
+                self.paragraph_property_change_depth = self.paragraph_property_change_depth.saturating_sub(1)
+            }
             "r" => {
                 self.runs.pop();
             }

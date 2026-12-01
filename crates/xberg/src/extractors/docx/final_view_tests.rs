@@ -272,8 +272,10 @@ async fn a_hidden_list_item_leaves_no_empty_item_and_no_gap_in_the_numbering() {
             r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
         ),
     );
+    // The hidden item also holds an empty run, which is no visible content either.
+    let hidden_item = item("GONE", true).replace("</w:p>", "<w:r></w:r></w:p>");
     let hidden = package(
-        &[item("ONE", false), item("GONE", true), item("TWO", false)].concat(),
+        &[item("ONE", false), hidden_item, item("TWO", false)].concat(),
         "",
         None,
         std::slice::from_ref(&numbering),
@@ -289,4 +291,65 @@ async fn a_hidden_list_item_leaves_no_empty_item_and_no_gap_in_the_numbering() {
         let expected = extract(&reference, Some(final_view()), format.clone()).await;
         assert_eq!(filtered, expected, "{format:?}");
     }
+}
+
+/// The page breaks a parse of `bytes` records, with hidden text left out.
+fn page_breaks_without_hidden_text(bytes: &[u8]) -> usize {
+    use crate::extraction::docx::parser::{DocumentElement, ParseOptions, parse_document_with_options};
+    let limits = crate::extractors::security::SecurityLimits::default();
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let options = ParseOptions {
+        include_hidden_text: false,
+        include_comments: true,
+    };
+    let (document, _) = parse_document_with_options(bytes, &mut budget, &limits, options).expect("DOCX parses");
+    document
+        .elements
+        .iter()
+        .filter(|element| matches!(element, DocumentElement::PageBreak))
+        .count()
+}
+
+#[test]
+fn a_hidden_run_adds_no_page_break_and_does_not_count_as_text_before_one() {
+    let notes = (
+        "word/footnotes.xml",
+        format!(
+            r#"<w:footnotes xmlns:w="{W}"><w:footnote w:id="1"><w:p><w:r><w:t>NOTE</w:t></w:r></w:p></w:footnote></w:footnotes>"#
+        ),
+    );
+    let cases = [
+        // A rendered-page-break hint inside a hidden run.
+        (
+            r#"<w:p><w:r><w:t>A</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:lastRenderedPageBreak/><w:t>H</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
+        ),
+        // A hidden note reference between an authored break and the hint Word left for it.
+        (
+            r#"<w:p><w:r><w:t>A</w:t><w:br w:type="page"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:lastRenderedPageBreak/><w:t>B</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>A</w:t><w:br w:type="page"/></w:r><w:r><w:lastRenderedPageBreak/><w:t>B</w:t></w:r></w:p>"#,
+        ),
+    ];
+    for (body, reference) in cases {
+        let extra = std::slice::from_ref(&notes);
+        assert_eq!(
+            page_breaks_without_hidden_text(&package(body, "", None, extra)),
+            page_breaks_without_hidden_text(&package(reference, "", None, extra)),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_text_box_keeps_its_current_paragraph_style_over_a_tracked_older_one() {
+    let body = r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:txbx><w:txbxContent><w:p><w:r><w:t>BOX_VISIBLE</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="HiddenPara"/><w:pPrChange w:id="9" w:author="A"><w:pPr><w:pStyle w:val="Normal"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>BOX_STYLE_HIDDEN</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
+    let styles = r#"<w:style w:type="paragraph" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="HiddenPara"><w:rPr><w:vanish/></w:rPr></w:style>"#;
+    let content = extract(
+        &package(body, styles, None, &[]),
+        Some(final_view()),
+        OutputFormat::Plain,
+    )
+    .await;
+    assert!(content.contains("BOX_VISIBLE"), "{content}");
+    assert!(!content.contains("BOX_STYLE_HIDDEN"), "{content}");
 }

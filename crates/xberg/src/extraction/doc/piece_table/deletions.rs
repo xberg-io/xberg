@@ -4,16 +4,16 @@ use super::{CELL_MARK, FIELD_BEGIN, FIELD_END, FIELD_SEPARATOR, PieceTableContex
 
 impl PieceTableContext<'_> {
     /// Whether the character ending at `fc` is hidden text the extraction leaves out
-    /// (#3440). A piece's own `sprmCFVanish` applies over its CHPX run's, and both over
-    /// the value its styles give it. A dropped character is handled like a tracked
+    /// (#3440). A piece's own `sprmCFVanish` replaces its CHPX run's. Each is resolved
+    /// against the value the styles give the character, which is what the "like" and
+    /// "unlike the style" operands refer to. A dropped character is handled like a tracked
     /// deletion by [`Self::keeps`], so fields stay balanced and table rows apart.
     pub(super) fn is_hidden(&self, fc: u32, piece_vanish: Option<chpx::Toggle>) -> bool {
         if self.include_hidden_text {
             return false;
         }
         let (styles, run) = self.scripts.hidden_text(fc);
-        let hidden = run.map_or(styles, |toggle| toggle.apply(styles));
-        piece_vanish.map_or(hidden, |toggle| toggle.apply(hidden))
+        piece_vanish.or(run).map_or(styles, |toggle| toggle.apply(styles))
     }
 
     /// Whether a character stays in the text. A tracked deletion drops it, except for field

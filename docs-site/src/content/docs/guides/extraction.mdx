@@ -634,13 +634,17 @@ extract what the printed document shows, set `include_hidden_text` and
 `include_comments` to `false`. Hidden text is dropped whether it is formatted
 as hidden directly or through a style. The text a comment is attached to stays.
 
-```python title="word_printed_view.py"
-config = ExtractionConfig(
-    content_filter=ContentFilterConfig(
-        include_hidden_text=False,
-        include_comments=False,
-    ),
-)
+```rust title="word_printed_view.rs"
+use xberg::{ContentFilterConfig, ExtractionConfig};
+
+let config = ExtractionConfig {
+    content_filter: Some(ContentFilterConfig {
+        include_hidden_text: false,
+        include_comments: false,
+        ..Default::default()
+    }),
+    ..Default::default()
+};
 ```
 
 ## Jupyter Notebook Cells

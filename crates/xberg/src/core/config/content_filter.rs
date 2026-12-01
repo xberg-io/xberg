@@ -110,7 +110,8 @@ pub struct ContentFilterConfig {
     ///   them.
     /// - DOC: Drops characters hidden with `sprmCFVanish`, set on the run or
     ///   through its character or paragraph style. This covers the body and
-    ///   every subdocument.
+    ///   every subdocument of Word 97 and later files. Word 6/95 files, and
+    ///   files read without their character properties, keep hidden text.
     /// - Other formats: No effect currently.
     ///
     /// Default: `true` (hidden text is included).

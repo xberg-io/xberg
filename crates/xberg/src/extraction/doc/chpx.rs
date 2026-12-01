@@ -348,8 +348,9 @@ pub(super) fn piece_deleted_property(mut properties: &[u8]) -> Option<bool> {
     deleted
 }
 
-/// The last `sprmCFVanish` in a piece's property group, if any. Malformed groups are
-/// reported by [`piece_script_property`] and yield `None` here.
+/// The hidden-text state a piece's property group sets, if any: its last `sprmCFVanish`, or
+/// the styles' value after a `sprmCPlain` reset. Malformed groups are reported by
+/// [`piece_script_property`] and yield `None` here.
 pub(super) fn piece_vanish_property(mut properties: &[u8]) -> Option<Toggle> {
     let mut vanish = None;
     while !properties.is_empty() {
@@ -357,8 +358,10 @@ pub(super) fn piece_vanish_property(mut properties: &[u8]) -> Option<Toggle> {
         properties = &properties[2..];
         let length = papx::sprm_operand_length(opcode, properties)?;
         let operand = properties.get(..length)?;
-        if opcode == SPRM_C_F_VANISH {
-            vanish = Toggle::decode(operand[0]).or(vanish);
+        match opcode {
+            SPRM_C_F_VANISH => vanish = Toggle::decode(operand[0]).or(vanish),
+            SPRM_C_PLAIN => vanish = Some(Toggle::LikeStyle),
+            _ => {}
         }
         properties = &properties[length..];
     }

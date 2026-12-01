@@ -3620,8 +3620,8 @@ impl<R: Read + Seek> DocxParser<R> {
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
         let mut run_hidden = false;
-        // The open paragraph lost a run to hidden text. Left with no run at all, it is dropped
-        // whole, so it adds no empty paragraph and takes no list number.
+        // The open paragraph lost a run to hidden text. Left with no text or equation, it is
+        // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
 
         loop {
@@ -3923,7 +3923,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                         }
                         "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
-                        "w:lastRenderedPageBreak" => {
+                        "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
                                 &current_run,
@@ -4056,7 +4056,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             apply_symbol(e, &mut current_run, warnings);
                             page_breaks.text_since_break |= !run_hidden;
                         }
-                        "w:lastRenderedPageBreak" => {
+                        "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
                                 &current_run,
@@ -4092,7 +4092,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                             }
                                             let marker_start = run.text.len();
                                             run.text.push_str(&format!("[^{label}]"));
-                                            page_breaks.text_since_break = true;
+                                            page_breaks.text_since_break |= !run_hidden;
                                             if recorded {
                                                 run.note_marker_ranges.push(marker_start..run.text.len());
                                                 let note_ref = NoteRef {
@@ -4297,8 +4297,14 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:p" => {
                             paragraph_mark_deleted = false;
                             let emptied_by_hidden_text = std::mem::take(&mut paragraph_lost_hidden_run)
-                                && current_paragraph_mut(&mut table_stack, &mut current_paragraph)
-                                    .is_some_and(|paragraph| paragraph.runs.is_empty());
+                                && current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some_and(
+                                    |paragraph| {
+                                        paragraph
+                                            .runs
+                                            .iter()
+                                            .all(|run| run.text.is_empty() && run.math_latex.is_none())
+                                    },
+                                );
                             if let Some(ctx) = table_stack.last_mut() {
                                 if let Some(para) = ctx.paragraph.take()
                                     && !emptied_by_hidden_text
