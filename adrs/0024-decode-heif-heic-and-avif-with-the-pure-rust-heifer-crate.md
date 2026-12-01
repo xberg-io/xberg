@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-01
 decision-makers: ["Na'aman Hirschfeld"]
 consulted: []
@@ -50,11 +50,20 @@ pixel is decoded, decodes with `heifer::decode_rgba8` under
 `xberg-libheif` crate is removed and no longer published. `heic-dynamic` stays
 as an alias of `heic` so existing feature lists still build.
 
+`heic` joins every target: `no-ort-target` (and so `wasm-target` and
+`android-target`, which iOS also uses), `windows-target`, `windows-gnu-target`,
+the desktop FFI default and its Go, Java, C# and Zig mirrors. `full-no-heic` is
+removed; its other purpose, leaving candle out of the Intel macOS and Swift
+cross-builds, moves to `full-no-candle` (`full` minus `candle-vlm-ocr`).
+`formats-no-heic` stays for the xberg-cli default and `binstall` profiles.
+
 The CI, vcpkg, Docker and release workflows stop building, staging and checking
 libheif. vcpkg stays for boost and zlib (`x64-windows-static-md`, used by
 `xberg-libwpd`). The notice generator no longer resolves codec components, so
 `THIRD_PARTY_LICENSES.md` drops the libheif sections and the LGPL written offer.
-The no-GPL archive checks stay, as guards against a native codec coming back.
+The Windows `-no-gpl-lgpl` CLI archive and its licence audit are removed: with no
+codec to compile out it would match the default archive. The x265 archive and
+image checks stay, as guards against a native codec coming back.
 
 This supersedes ADR-0015 (no artifact links x265 or libheif, so the NIF needs no
 GPL licence or source offer), ADR-0016 (no Windows libheif to link) and
@@ -71,9 +80,11 @@ ADR-0019 (no libheif to open).
   as Apple's decoder does (49 to 58 dB PSNR against libheif on real photos).
 * Bad, because a truncated HEIC that libheif decoded partially is now a parsing
   error.
-* Neutral, because the feature sets do not change: `heic` stays out of
-  `windows-target`, `full-no-heic`, the desktop FFI default and the
-  WASM/Android targets until those are reviewed separately.
+* Good, because HEIC, HEIF and AVIF decode on every platform and binding,
+  WebAssembly, Android and iOS included.
+* Bad, because the `full-no-heic` feature and the `-no-gpl-lgpl` Windows
+  archive go away; users of either switch to `full-no-candle` and the default
+  Windows archive.
 
 ### Confirmation
 
@@ -110,4 +121,4 @@ stages or verifies a native HEIF codec again.
 * Supersedes [ADR-0015](0015-publish-the-encoder-enabled-elixir-nif-under-gpl-3-0-or-later.md),
   [ADR-0016](0016-link-the-windows-libheif-decoders-dynamically-to-meet-lgpl-3-0.md) and
   [ADR-0019](0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md).
-  Their status changes to `superseded` when this record is accepted.
+  Their status is `superseded by ADR-0024`.
