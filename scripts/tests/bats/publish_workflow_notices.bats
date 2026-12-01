@@ -111,7 +111,7 @@ PYTHON
 
 @test "musl Elixir publish should smoke the checksummed archive with its relative SONAME links" {
 	ln -s libonnxruntime.so.1 build-output/libonnxruntime.so
-	printf codec >build-output/libheif.so.1
+	printf codec >build-output/libexample.so.1
 	extract_run elixir-natives-musl 'Package NIF as RustlerPrecompiled tarball'
 	run bash "$XBERG_WORK/step.sh"
 	xberg_assert_status 0
@@ -125,7 +125,7 @@ tar -xzf "$1" -C "$XBERG_WORK/staged"
 test "$(cat "$XBERG_WORK/staged/${name%.tar.gz}")" = native
 test "$(readlink "$XBERG_WORK/staged/libonnxruntime.so")" = libonnxruntime.so.1
 test "$(cat "$XBERG_WORK/staged/libonnxruntime.so")" = closure
-test "$(cat "$XBERG_WORK/staged/libheif.so.1")" = codec
+test "$(cat "$XBERG_WORK/staged/libexample.so.1")" = codec
 echo "archive reached smoke"
 SH
 	mkdir staged
