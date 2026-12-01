@@ -8,6 +8,8 @@ informed: []
 
 # Open libheif on first HEIF decode in the Unix CLI release builds
 
+> Superseded by [ADR-0020](0020-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md) if that record is accepted: heifer replaces libheif, so there is no library to open.
+
 ## Context and Problem Statement
 
 The Linux gnu and macOS CLI release binaries link libheif, which links libde265
