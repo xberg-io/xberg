@@ -190,19 +190,6 @@ pub(crate) fn bounded_unknown_raster_dpi(
     Ok(unknown_raster_dpi(rgb_data, width, height, target_dpi))
 }
 
-/// Whether [`bounded_unknown_raster_dpi`] refuses a `width` x `height` raster for lack of workspace
-/// when `available_workspace` bytes remain, which depends on the dimensions alone.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn unknown_raster_dpi_exceeds_workspace(
-    width: usize,
-    height: usize,
-    target_dpi: i32,
-    available_workspace: u64,
-) -> bool {
-    f64::from(target_dpi) > PDF_POINTS_PER_INCH
-        && super::text_height::glyph_workspace_bound(width, height).is_none_or(|peak| peak > available_workspace)
-}
-
 fn unknown_raster_dpi(rgb_data: &[u8], width: usize, height: usize, target_dpi: i32) -> f64 {
     inferred_raster_dpi(rgb_data, width, height, target_dpi).unwrap_or(PDF_POINTS_PER_INCH)
 }

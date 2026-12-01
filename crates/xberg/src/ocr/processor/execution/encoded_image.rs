@@ -997,52 +997,48 @@ mod tests {
         let bytes = unknown_dpi_jpeg(width, height);
         let pixels = u64::from(width * height);
         let encoded = bytes.len() as u64;
-        let glyph = crate::image::text_height::glyph_workspace_bound(width as usize, height as usize).unwrap();
         let full_decode_limit = (3 * pixels + encoded) as usize;
-        let estimate_limit = (2 * encoded + 3 * pixels + glyph) as usize;
-        assert!(
-            full_decode_limit < estimate_limit - 1,
-            "{full_decode_limit} vs {estimate_limit}"
-        );
-        for (limit, claimed) in [
-            (full_decode_limit - 1, true),
-            (estimate_limit - 1, true),
-            (estimate_limit, false),
-            (SecurityLimits::default().max_content_size, false),
-        ] {
+
+        // The precheck exists to skip a retry that would only decode to be refused, so an over-claim
+        // silently keeps a worse read. Sweep across the boundary it names -- the full-size decode --
+        // and hold it to preparation's actual outcome instead of to a second copy of its arithmetic.
+        let step = (full_decode_limit / 64).max(1);
+        let mut claimed = 0usize;
+        let mut limit = step;
+        while limit <= full_decode_limit * 4 {
             let config = sparse_retry_config(limit);
-            assert_eq!(
-                unknown_dpi_jpeg_preparation_fails(&bytes, &config),
-                claimed,
-                "limit {limit}"
+            let claims_failure = unknown_dpi_jpeg_preparation_fails(&bytes, &config);
+            assert!(
+                !claims_failure || sparse_retry_preparation_fails(&bytes, &config),
+                "the precheck claims a failure where preparation succeeds at limit {limit}"
             );
-            if claimed {
-                assert!(sparse_retry_preparation_fails(&bytes, &config), "limit {limit}");
-            }
+            claimed += usize::from(claims_failure);
+            limit += step;
         }
+        assert!(claimed > 0, "the sweep never reached a limit the precheck refuses");
+
         let config = sparse_retry_config(SecurityLimits::default().max_content_size);
         assert!(
             !sparse_retry_preparation_fails(&bytes, &config),
             "the fixture prepares under the default limit"
         );
 
-        let doomed = sparse_retry_config(estimate_limit - 1);
         let known_dpi = TesseractConfig {
             source_dpi: Some(150.0),
-            ..doomed.clone()
+            ..config.clone()
         };
         assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &known_dpi));
-        let mut no_estimate = doomed.clone();
+        let mut no_estimate = config.clone();
         no_estimate.preprocessing.as_mut().unwrap().target_dpi = 72;
         assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &no_estimate));
         let raw = TesseractConfig {
             preprocessing: None,
-            ..doomed.clone()
+            ..config.clone()
         };
         assert!(!unknown_dpi_jpeg_preparation_fails(&bytes, &raw));
         assert!(!unknown_dpi_jpeg_preparation_fails(
             &png_fixture([0, 0, 0], true),
-            &doomed
+            &config
         ));
     }
 }

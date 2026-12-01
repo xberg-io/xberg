@@ -149,6 +149,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** the sparse retry is skipped only when the full-size JPEG decode does not fit `security_limits.max_content_size`. The previous estimate also refused a page that `budgeted_downscale` shrinks and reads, so such a page kept the worse primary read instead of attempting the retry.
 - **ocr:** any whitespace spelling of `<br>` (`<br  />`) is a line break in OCR Markdown, as it already was inside an HTML table cell, so the two routes read the same tag the same way.
 - **html:** an HTML `<br>` is written as a backslash hard break instead of two trailing spaces, the form the Markdown renderer writes, so HTML-to-Markdown output no longer leaves trailing whitespace behind a line break.
 - **swift:** the Swift package builds again. Alef emitted the `appendPolygonAnnotation` wrapper without the matching swift-bridge member for its `Result<Vec<u8>>` shape, so the generated code did not compile; the function and its `PolygonAnnotationInput` type are excluded from the Swift surface while every other language keeps them. Re-enable them when #3642 lands.
