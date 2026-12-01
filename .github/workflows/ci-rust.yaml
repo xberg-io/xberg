@@ -201,13 +201,6 @@ jobs:
         run: mise run rust:test:vlm-auto-gate
         shell: bash
 
-      # Homebrew's libheif links x265, so the macOS leg can require the HEIF encode path; the
-      # Linux libheif is decode-only and keeps the EncoderUnavailable assertions. ~keep
-      - name: Require the HEIF encoder on macOS
-        if: runner.os == 'macOS'
-        run: echo "XBERG_TEST_HEIC_ENCODER=1" >> "$GITHUB_ENV"
-        shell: bash
-
       - name: Run tests
         # ~keep `mise run rust:test:ci` is gated on its exit code alone, which cannot distinguish a
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire
@@ -310,7 +303,6 @@ jobs:
             doctest xberg-candle-ocr -p xberg-candle-ocr
           fi
 
-          doctest xberg-libheif -p xberg-libheif
           doctest xberg-libwpd -p xberg-libwpd
           doctest xberg-native-pdf -p xberg-native-pdf
           # Refuses to build without an inference backend selected.
@@ -599,7 +591,7 @@ jobs:
   # `fail-fast: false` expose every broken closure even when another leg fails.
   #
   # Only the Sceptre ORT leg provisions ONNX Runtime; the other feature sets need
-  # no ORT, Tesseract, or libheif setup. The email leg lints test targets
+  # no ORT or Tesseract setup. The email leg lints test targets
   # without Tokio so fixture constants gated wider than their callers fail CI (#2281).
   # XML and HWPX each lint the library alone so helpers only called by other features
   # fail as dead code rather than passing cargo check with warnings (#2243). ~keep
