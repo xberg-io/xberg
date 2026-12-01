@@ -2578,6 +2578,7 @@ features = [
   "classification",
   "captioning",
   "qr-codes",
+  "heic",
   "auto-rotate-types",
   "stopwords",
 ]
@@ -2669,6 +2670,7 @@ features = [
   "classification",
   "captioning",
   "qr-codes",
+  "heic",
   "auto-rotate-types",
   "stopwords",
   "simd-utf8",
