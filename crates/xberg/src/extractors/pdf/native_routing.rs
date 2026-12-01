@@ -1,13 +1,18 @@
 //! OCR routing of the native PDF path: which pages are read by OCR, and what each route produced.
 
 use super::OcrLayoutGateDecisions;
-#[cfg(feature = "layout-detection")]
-use super::markdown_layout_reusable_for_ocr;
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
-use super::markdown_layout_usable_for_native;
+use super::layout_runner::{FAILED_RENDER_PLACEHOLDER_SIDE, render_failure_placeholder};
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+use super::markdown_layout_page_usable_for_native;
+#[cfg(feature = "layout-detection")]
+use super::markdown_layout_reusable_for_ocr;
 use super::native_auto_route;
 #[cfg(all(
     feature = "layout-detection",
@@ -24,6 +29,8 @@ use super::{
 };
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+#[cfg(feature = "layout-detection")]
+use crate::pdf::structure::types::LayoutHint;
 use crate::types::ExtractionMethod;
 use crate::types::internal::InternalDocument;
 
@@ -423,6 +430,11 @@ pub(super) fn withhold_unreusable_layout(
     config: &ExtractionConfig,
     content: &[u8],
     markdown_layout_gate_decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>,
+    #[cfg_attr(
+        not(any(feature = "formula-recognition", feature = "liter-llm")),
+        allow(unused_variables)
+    )]
+    markdown_layout_hints: Option<&mut [Vec<LayoutHint>]>,
     layout: MarkdownLayoutInputs<'_>,
 ) {
     let markdown_page_rotations = layout
@@ -436,11 +448,65 @@ pub(super) fn withhold_unreusable_layout(
         #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
         {
             // Keep the rasters only when this run configures a native reader of them.
-            if native_layout_readers_configured(config) && markdown_layout_usable_for_native(&markdown_page_rotations) {
-                *layout.native_only = Some(native_inputs);
+            if native_layout_readers_configured(config) {
+                *layout.native_only =
+                    usable_native_layout_inputs(native_inputs, markdown_layout_hints, &markdown_page_rotations);
             }
         }
         #[cfg(not(any(feature = "formula-recognition", feature = "liter-llm")))]
         drop(native_inputs);
     }
+}
+
+/// The markdown layout inputs the native readers may read, or `None` when no page is usable.
+/// Each unusable page takes the auto gate's skipped-page shape (a placeholder raster, no
+/// detections and no hints), so the readers pass over it while every page keeps its index;
+/// its raster is freed here. Hints and detections are cleared together because the region
+/// reader skips a page whose counts differ.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+pub(super) fn usable_native_layout_inputs(
+    (mut images, mut detections): NativeOnlyLayoutInputs,
+    mut hints: Option<&mut [Vec<LayoutHint>]>,
+    page_rotations: &[u32],
+) -> Option<NativeOnlyLayoutInputs> {
+    if !page_rotations
+        .iter()
+        .any(|&rotation| markdown_layout_page_usable_for_native(rotation))
+    {
+        return None;
+    }
+    let mut withheld_pages = 0usize;
+    for (page_index, &rotation) in page_rotations.iter().enumerate() {
+        if markdown_layout_page_usable_for_native(rotation) {
+            continue;
+        }
+        withheld_pages += 1;
+        if let Some(image) = images.as_mut().and_then(|images| images.get_mut(page_index)) {
+            *image = render_failure_placeholder();
+        }
+        if let Some(detection) = detections
+            .as_mut()
+            .and_then(|detections| detections.get_mut(page_index))
+        {
+            *detection = crate::layout::DetectionResult::new(
+                FAILED_RENDER_PLACEHOLDER_SIDE,
+                FAILED_RENDER_PLACEHOLDER_SIDE,
+                Vec::new(),
+            );
+        }
+        if let Some(page_hints) = hints.as_deref_mut().and_then(|hints| hints.get_mut(page_index)) {
+            page_hints.clear();
+        }
+    }
+    if withheld_pages != 0 {
+        tracing::debug!(
+            withheld_pages,
+            pages = page_rotations.len(),
+            "rotated pages withheld from layout formula recognition and region VLM"
+        );
+    }
+    Some((images, detections))
 }

@@ -1456,19 +1456,23 @@ fn markdown_layout_reusable_for_ocr(
     page_rotations: &[u32],
 ) -> bool {
     decisions.is_none_or(|decisions| decisions.iter().all(|decision| decision.run_layout))
-        && markdown_layout_usable_for_native(page_rotations)
+        && page_rotations
+            .iter()
+            .all(|&rotation| markdown_layout_page_usable_for_native(rotation))
 }
 
-/// Whether the markdown layout rasters may still feed the native path when OCR cannot reuse
-/// them: a rotated page's detections are in display space, but formula recognition maps them
-/// against the MediaBox (`pdf_page_sizes_pt`).
+/// Whether a page's markdown layout raster and detections may still feed the native path when
+/// OCR cannot reuse them: a rotated page's detections are in display space, but formula
+/// recognition maps them against the MediaBox (`pdf_page_sizes_pt`). Its layout hints are in the
+/// displayed frame too (`displayed_page_dimensions`), so region VLM would match a region against
+/// native text in the unrotated one.
 #[cfg(all(
     feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
-fn markdown_layout_usable_for_native(page_rotations: &[u32]) -> bool {
-    page_rotations.iter().all(|rotation| rotation.is_multiple_of(360))
+fn markdown_layout_page_usable_for_native(rotation: u32) -> bool {
+    rotation.is_multiple_of(360)
 }
 
 /// Convert gate decisions into the metadata representation.
@@ -2204,8 +2208,8 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// documented fallback for pages whose geometry is unavailable.
 ///
 /// The page rasters reaching formula recognition are MediaBox-oriented: OCR
-/// rasters are normalized, and markdown rasters survive only when no page is
-/// rotated (`markdown_layout_usable_for_native`).
+/// rasters are normalized, and a rotated page's markdown raster is replaced by
+/// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn pdf_page_sizes_pt(content: &[u8], page_count: usize) -> Option<Vec<(f32, f32)>> {
     let doc = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
@@ -3415,9 +3419,9 @@ impl PdfExtractor {
         let mut markdown_layout_images = native_output.layout_images;
         #[cfg(all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
         let _markdown_layout_images = native_output.layout_images;
-        #[cfg(all(feature = "layout-detection", feature = "liter-llm"))]
-        let markdown_layout_hints = native_output.layout_hints;
-        #[cfg(all(feature = "layout-detection", not(feature = "liter-llm")))]
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+        let mut markdown_layout_hints = native_output.layout_hints;
+        #[cfg(all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
         let _markdown_layout_hints = native_output.layout_hints;
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
         let mut markdown_layout_acceleration_override = native_output.layout_acceleration_override;
@@ -3482,6 +3486,7 @@ impl PdfExtractor {
             config,
             content,
             markdown_layout_gate_decisions.as_deref(),
+            markdown_layout_hints.as_deref_mut(),
             native_routing::MarkdownLayoutInputs {
                 images: &mut markdown_layout_images,
                 detections: &mut markdown_layout_detections,
