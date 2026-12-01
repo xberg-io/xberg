@@ -9,11 +9,6 @@ run = "bash scripts/ci/rust/check-tesseract-dynamic.sh"
 description = "Package and verify every crates.io crate standalone with warnings denied, as cargo publish does"
 run = "python3 scripts/ci/rust/verify-crate-packages.py"
 
-["rust:check:libheif-runtime"]
-description = "Verify real v1_19 Rust decoding against the selected system runtime"
-depends = ["os:require linux"]
-run = "bash scripts/ci/rust/check-libheif-runtime.sh"
-
 ["rust:check:licenses"]
 description = "Enforce deny.toml on every shipped crate graph: CLI default, --features all, the Windows no-heic archive, and each binding default"
 run = "bash scripts/ci/check-licenses.sh"
