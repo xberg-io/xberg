@@ -314,7 +314,7 @@ fn the_scanned_table_survives_at_psm_11_and_is_the_five_row_tail_at_psm_3() {
     assert_eq!(
         rows,
         vec![
-            vec!["TOTAL NON GOODS", "", "", "", "(1,312)", "(23,350)", "(1,391)"],
+            vec!["TOTAL NON GOODS", "", "", "", "(1,312)", "(2,350)", "(1,391)"],
             vec![
                 "OPENING STOCK BALANCE",
                 "30,118",
@@ -372,8 +372,8 @@ fn enough_ground_truth_values_land_in_the_right_cell() {
 
 /// GH#1832: each "Year N" header must be one column, not two. Re-measured on the correct JPX
 /// decode (see the note at the top of the file): at PSM 11 the six cells after the label read
-/// `in thousands) Yearl (synthetic,` followed by `Year 2` through `Year 6` -- the title's tail
-/// fuses into the first year cell and `Year 1` reads as `Yearl` -- and at PSM 3 the table starts
+/// `in thousands) Yearl` followed by `Year 2` through `Year 6` -- `Year 1` reads as `Yearl` and
+/// the title's tail stays out of the first year cell -- and at PSM 3 the table starts
 /// at `TOTAL NON GOODS`, so its first row holds three empty cells and the last three year values
 /// of that row, not a header. Both are pinned exactly. ~keep
 #[test]
@@ -386,7 +386,7 @@ fn year_headers_as_measured_on_the_correct_decode() {
     assert_eq!(
         header_years(11),
         [
-            "in thousands) Yearl (synthetic,",
+            "in thousands) Yearl",
             "Year 2",
             "Year 3",
             "Year 4",
@@ -397,7 +397,7 @@ fn year_headers_as_measured_on_the_correct_decode() {
     );
     assert_eq!(
         header_years(3),
-        ["", "", "", "(1,312)", "(23,350)", "(1,391)"],
+        ["", "", "", "(1,312)", "(2,350)", "(1,391)"],
         "PSM 3 first row (the table is the 5-row tail, with no year header)"
     );
 }
@@ -695,9 +695,10 @@ fn normalized_band_edge_glyphs_do_not_hide_recognized_shaded_rows() {
 
     let scores = correct_values_by_kind(&table);
     let actual: Vec<(&str, usize)> = scores.iter().map(|score| (score.kind, score.correct)).collect();
-    // ~keep re-measured on the correct JPX decode; was MID 11, LIGHT 18, PLAIN 90 on 0.4.0. The
-    // three misses are single-glyph reads inside shaded bands (`(1,312)`, `(2,350)`, `$8,222`).
-    assert_eq!(actual, [("DARK", 18), ("MID", 10), ("LIGHT", 17), ("PLAIN", 88)]);
+    // ~keep re-measured on the correct JPX decode; MID 11 came back with the Tesseract 5.5.5 read
+    // (5.5.4 read one MID row as LIGHT). The three misses are single-glyph reads inside shaded
+    // bands (`(1,312)`, `(2,350)`, `$8,222`).
+    assert_eq!(actual, [("DARK", 18), ("MID", 11), ("LIGHT", 17), ("PLAIN", 88)]);
 }
 
 /// The UNCONFIGURED path: OCR on, no `tesseract_config` at all.
