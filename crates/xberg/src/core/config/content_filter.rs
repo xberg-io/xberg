@@ -116,7 +116,7 @@ pub struct ContentFilterConfig {
     ///
     /// Default: `true` (hidden text is included).
     #[serde(default = "default_true")]
-    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.5.5"))]
     pub include_hidden_text: bool,
 
     /// Include the bodies of reviewer comments.
@@ -130,7 +130,7 @@ pub struct ContentFilterConfig {
     ///
     /// Default: `true` (comment bodies are included).
     #[serde(default = "default_true")]
-    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.5.5"))]
     pub include_comments: bool,
 }
 

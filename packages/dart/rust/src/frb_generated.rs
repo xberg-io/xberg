@@ -13652,6 +13652,8 @@ const _: fn() = || {
         let _: bool = ContentFilterConfig.include_footnotes;
         let _: bool = ContentFilterConfig.strip_repeating_text;
         let _: bool = ContentFilterConfig.include_watermarks;
+        let _: bool = ContentFilterConfig.include_hidden_text;
+        let _: bool = ContentFilterConfig.include_comments;
     }
     {
         let ContributorRole = None::<crate::ContributorRole>.unwrap();
@@ -18413,12 +18415,16 @@ impl SseDecode for crate::ContentFilterConfig {
         let mut var_includeFootnotes = <bool>::sse_decode(deserializer);
         let mut var_stripRepeatingText = <bool>::sse_decode(deserializer);
         let mut var_includeWatermarks = <bool>::sse_decode(deserializer);
+        let mut var_includeHiddenText = <bool>::sse_decode(deserializer);
+        let mut var_includeComments = <bool>::sse_decode(deserializer);
         return crate::ContentFilterConfig {
             include_headers: var_includeHeaders,
             include_footers: var_includeFooters,
             include_footnotes: var_includeFootnotes,
             strip_repeating_text: var_stripRepeatingText,
             include_watermarks: var_includeWatermarks,
+            include_hidden_text: var_includeHiddenText,
+            include_comments: var_includeComments,
         };
     }
 }
@@ -30162,6 +30168,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ContentFilterConfig> {
             self.0.include_footnotes.into_into_dart().into_dart(),
             self.0.strip_repeating_text.into_into_dart().into_dart(),
             self.0.include_watermarks.into_into_dart().into_dart(),
+            self.0.include_hidden_text.into_into_dart().into_dart(),
+            self.0.include_comments.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -38237,6 +38245,8 @@ impl SseEncode for crate::ContentFilterConfig {
         <bool>::sse_encode(self.include_footnotes, serializer);
         <bool>::sse_encode(self.strip_repeating_text, serializer);
         <bool>::sse_encode(self.include_watermarks, serializer);
+        <bool>::sse_encode(self.include_hidden_text, serializer);
+        <bool>::sse_encode(self.include_comments, serializer);
     }
 }
 

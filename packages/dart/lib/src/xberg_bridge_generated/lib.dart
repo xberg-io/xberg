@@ -4499,12 +4499,45 @@ class ContentFilterConfig {
   /// Default: `false` (watermarks are stripped).
   final bool includeWatermarks;
 
+  /// Include text the document marks as hidden.
+  ///
+  /// Set to `false` to extract the text a reader sees in the printed
+  /// document.
+  ///
+  /// - DOCX: Drops runs hidden with `w:vanish`, set on the run or through
+  ///   its character style, its paragraph style or the document defaults.
+  ///   This covers the body, tables, headers, footers, notes, comments and
+  ///   text boxes. Paragraphs that hold no visible text are dropped with
+  ///   them.
+  /// - DOC: Drops characters hidden with `sprmCFVanish`, set on the run or
+  ///   through its character or paragraph style. This covers the body and
+  ///   every subdocument of Word 97 and later files. Word 6/95 files, and
+  ///   files read without their character properties, keep hidden text.
+  /// - Other formats: No effect currently.
+  ///
+  /// Default: `true` (hidden text is included).
+  final bool includeHiddenText;
+
+  /// Include the bodies of reviewer comments.
+  ///
+  /// Set to `false` to leave comments out, as the printed document does.
+  /// The document text a comment is attached to is always kept.
+  ///
+  /// - DOC/DOCX: Drops each comment definition and its reference marker in
+  ///   the body.
+  /// - Other formats: No effect currently.
+  ///
+  /// Default: `true` (comment bodies are included).
+  final bool includeComments;
+
   const ContentFilterConfig({
     required this.includeHeaders,
     required this.includeFooters,
     required this.includeFootnotes,
     required this.stripRepeatingText,
     required this.includeWatermarks,
+    required this.includeHiddenText,
+    required this.includeComments,
   });
 
   @override
@@ -4513,7 +4546,9 @@ class ContentFilterConfig {
       includeFooters.hashCode ^
       includeFootnotes.hashCode ^
       stripRepeatingText.hashCode ^
-      includeWatermarks.hashCode;
+      includeWatermarks.hashCode ^
+      includeHiddenText.hashCode ^
+      includeComments.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -4524,7 +4559,9 @@ class ContentFilterConfig {
           includeFooters == other.includeFooters &&
           includeFootnotes == other.includeFootnotes &&
           stripRepeatingText == other.stripRepeatingText &&
-          includeWatermarks == other.includeWatermarks;
+          includeWatermarks == other.includeWatermarks &&
+          includeHiddenText == other.includeHiddenText &&
+          includeComments == other.includeComments;
 }
 
 /// Content filter applied to each crawled page before it reaches the result.

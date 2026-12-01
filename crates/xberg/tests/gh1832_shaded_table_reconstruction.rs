@@ -385,14 +385,7 @@ fn year_headers_as_measured_on_the_correct_decode() {
     };
     assert_eq!(
         header_years(11),
-        [
-            "in thousands) Yearl",
-            "Year 2",
-            "Year 3",
-            "Year 4",
-            "Year 5",
-            "Year 6"
-        ],
+        ["in thousands) Yearl", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6"],
         "PSM 11 year header cells"
     );
     assert_eq!(

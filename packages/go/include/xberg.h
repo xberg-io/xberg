@@ -6579,6 +6579,20 @@ int32_t xberg_content_filter_config_strip_repeating_text(XBERGAlefHandle handle)
 int32_t xberg_content_filter_config_include_watermarks(XBERGAlefHandle handle);
 
 /**
+ * Get the `include_hidden_text` field from a `ContentFilterConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_content_filter_config_include_hidden_text(XBERGAlefHandle handle);
+
+/**
+ * Get the `include_comments` field from a `ContentFilterConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_content_filter_config_include_comments(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */

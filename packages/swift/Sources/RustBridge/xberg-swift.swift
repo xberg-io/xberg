@@ -6200,8 +6200,8 @@ public class ContentFilterConfig: ContentFilterConfigRefMut {
     }
 }
 extension ContentFilterConfig {
-    public convenience init(_ include_headers: Bool, _ include_footers: Bool, _ include_footnotes: Bool, _ strip_repeating_text: Bool, _ include_watermarks: Bool) {
-        self.init(ptr: __swift_bridge__$ContentFilterConfig$new(include_headers, include_footers, include_footnotes, strip_repeating_text, include_watermarks))
+    public convenience init(_ include_headers: Bool, _ include_footers: Bool, _ include_footnotes: Bool, _ strip_repeating_text: Bool, _ include_watermarks: Bool, _ include_hidden_text: Bool, _ include_comments: Bool) {
+        self.init(ptr: __swift_bridge__$ContentFilterConfig$new(include_headers, include_footers, include_footnotes, strip_repeating_text, include_watermarks, include_hidden_text, include_comments))
     }
 }
 public class ContentFilterConfigRefMut: ContentFilterConfigRef {
@@ -6235,6 +6235,14 @@ extension ContentFilterConfigRef {
 
     public func includeWatermarks() -> Bool {
         __swift_bridge__$ContentFilterConfig$include_watermarks(ptr)
+    }
+
+    public func includeHiddenText() -> Bool {
+        __swift_bridge__$ContentFilterConfig$include_hidden_text(ptr)
+    }
+
+    public func includeComments() -> Bool {
+        __swift_bridge__$ContentFilterConfig$include_comments(ptr)
     }
 }
 extension ContentFilterConfig: Vectorizable {

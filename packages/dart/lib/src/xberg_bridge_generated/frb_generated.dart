@@ -20442,14 +20442,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ContentFilterConfig dco_decode_content_filter_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ContentFilterConfig(
       includeHeaders: dco_decode_bool(arr[0]),
       includeFooters: dco_decode_bool(arr[1]),
       includeFootnotes: dco_decode_bool(arr[2]),
       stripRepeatingText: dco_decode_bool(arr[3]),
       includeWatermarks: dco_decode_bool(arr[4]),
+      includeHiddenText: dco_decode_bool(arr[5]),
+      includeComments: dco_decode_bool(arr[6]),
     );
   }
 
@@ -29905,12 +29907,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_includeFootnotes = sse_decode_bool(deserializer);
     var var_stripRepeatingText = sse_decode_bool(deserializer);
     var var_includeWatermarks = sse_decode_bool(deserializer);
+    var var_includeHiddenText = sse_decode_bool(deserializer);
+    var var_includeComments = sse_decode_bool(deserializer);
     return ContentFilterConfig(
       includeHeaders: var_includeHeaders,
       includeFooters: var_includeFooters,
       includeFootnotes: var_includeFootnotes,
       stripRepeatingText: var_stripRepeatingText,
       includeWatermarks: var_includeWatermarks,
+      includeHiddenText: var_includeHiddenText,
+      includeComments: var_includeComments,
     );
   }
 
@@ -42505,6 +42511,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.includeFootnotes, serializer);
     sse_encode_bool(self.stripRepeatingText, serializer);
     sse_encode_bool(self.includeWatermarks, serializer);
+    sse_encode_bool(self.includeHiddenText, serializer);
+    sse_encode_bool(self.includeComments, serializer);
   }
 
   @protected
