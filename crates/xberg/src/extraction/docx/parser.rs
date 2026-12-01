@@ -411,12 +411,12 @@ pub struct Comment {
     pub paragraphs: Vec<Paragraph>,
 }
 
-/// Check if a formatting element is enabled (not explicitly set to false/0/none).
-fn is_format_enabled(e: &BytesStart) -> bool {
+/// Check if a formatting element is enabled (not explicitly set to false/0/off/none).
+pub(super) fn is_format_enabled(e: &BytesStart) -> bool {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == "w:val" {
             let val = attr.value.as_ref();
-            return !matches!(val, "false" | "0" | "none");
+            return !matches!(val, "false" | "0" | "off" | "none");
         }
     }
     true
@@ -434,7 +434,7 @@ fn get_val_attr(e: &BytesStart) -> Option<i64> {
 }
 
 /// Read `w:val` attribute as String.
-fn get_val_attr_string(e: &BytesStart) -> Option<String> {
+pub(super) fn get_val_attr_string(e: &BytesStart) -> Option<String> {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == "w:val" {
             let val = attr.value.as_ref();
@@ -2819,6 +2819,23 @@ fn current_paragraph_mut<'a>(
     }
 }
 
+/// Whether the open run is hidden text that the parse leaves out (#3440). Always `false`
+/// when the parse keeps hidden text, which is when `hidden_text` is `None`.
+fn run_is_hidden(
+    hidden_text: Option<&super::hidden_text::HiddenText>,
+    table_stack: &[TableContext],
+    current_paragraph: &Option<Paragraph>,
+    run: &super::hidden_text::RunVisibility,
+) -> bool {
+    hidden_text.is_some_and(|hidden_text| {
+        let paragraph = match table_stack.last() {
+            Some(ctx) => ctx.paragraph.as_ref(),
+            None => current_paragraph.as_ref(),
+        };
+        hidden_text.is_hidden(paragraph.and_then(|paragraph| paragraph.style.as_deref()), run)
+    })
+}
+
 /// Mark the open paragraph as part of a table of contents.
 ///
 /// Called both when a paragraph opens inside an already-active TOC region and right
@@ -3232,6 +3249,33 @@ pub(crate) fn validate_archive_security(
     Ok(())
 }
 
+/// What a parse keeps of content the printed document leaves out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParseOptions {
+    /// Keep runs hidden with `w:vanish` (see [`super::hidden_text`]).
+    pub(crate) include_hidden_text: bool,
+    /// Keep comment bodies and their reference markers.
+    pub(crate) include_comments: bool,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        Self {
+            include_hidden_text: true,
+            include_comments: true,
+        }
+    }
+}
+
+impl ParseOptions {
+    pub(crate) fn from_content_filter(filter: Option<&crate::core::config::ContentFilterConfig>) -> Self {
+        filter.map_or_else(Self::default, |filter| Self {
+            include_hidden_text: filter.include_hidden_text,
+            include_comments: filter.include_comments,
+        })
+    }
+}
+
 #[derive(Debug)]
 struct DocxParser<R: Read + Seek> {
     archive: zip::ZipArchive<R>,
@@ -3240,12 +3284,13 @@ struct DocxParser<R: Read + Seek> {
     theme: Option<super::theme::Theme>,
     /// Parts whose non-conventional namespace prefixes could not be canonicalized.
     namespace_failures: Vec<String>,
+    options: ParseOptions,
 }
 
 impl<R: Read + Seek> DocxParser<R> {
     /// `limits` is the caller's configured `SecurityLimits` (see `parse_document`), not a
     /// hardcoded ceiling.
-    fn new(reader: R, limits: &SecurityLimits) -> Result<Self, DocxParseError> {
+    fn new(reader: R, limits: &SecurityLimits, options: ParseOptions) -> Result<Self, DocxParseError> {
         let mut archive = zip::ZipArchive::new(reader)?;
         validate_archive_security(&mut archive, limits)?;
 
@@ -3286,6 +3331,7 @@ impl<R: Read + Seek> DocxParser<R> {
             styles,
             theme,
             namespace_failures: Vec::new(),
+            options,
         })
     }
 
@@ -3299,7 +3345,9 @@ impl<R: Read + Seek> DocxParser<R> {
         let document_xml = self.read_file("word/document.xml")?;
         let (comment_ref_ids, hyperlinks) = self.parse_document_xml(&document_xml, &mut document, budget)?;
 
-        if let Ok(comments_xml) = self.read_file("word/comments.xml") {
+        if self.options.include_comments
+            && let Ok(comments_xml) = self.read_file("word/comments.xml")
+        {
             self.parse_comments(&comments_xml, &mut document.comments, budget, &mut document.warnings)?;
         }
         if !document.comments_in_deleted_rows.is_empty() {
@@ -3565,6 +3613,16 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut paragraph_mark_deleted = false;
         let mut pending_format_revision_attrs: Option<(Option<String>, Option<String>, Option<String>)> = None;
         let mut pending_property_changes: Vec<PropertyChange> = Vec::new();
+        // When the options leave hidden text out (#3440), a run hidden with `w:vanish` is read
+        // but not kept, like a `w:moveFrom`: no text, drawing, break or note numbering from it
+        // reaches the output. Its field characters still count, so fields stay balanced.
+        let hidden_text =
+            (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
+        let mut run_visibility = super::hidden_text::RunVisibility::default();
+        let mut run_hidden = false;
+        // The open paragraph lost a run to hidden text. Left with no text or equation, it is
+        // dropped whole, so it adds no empty paragraph and takes no list number.
+        let mut paragraph_lost_hidden_run = false;
 
         loop {
             budget.step()?;
@@ -3579,6 +3637,7 @@ impl<R: Read + Seek> DocxParser<R> {
                     match name.as_ref() {
                         "w:p" => {
                             paragraph_mark_deleted = false;
+                            paragraph_lost_hidden_run = false;
                             if let Some(ctx) = table_stack.last_mut() {
                                 ctx.paragraph = Some(Paragraph::new());
                             } else {
@@ -3595,6 +3654,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 run.hyperlink_url = Some(url.clone());
                             }
                             current_run = Some(run);
+                            run_visibility = super::hidden_text::RunVisibility::default();
+                            run_hidden =
+                                run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
                         "w:t" if !in_field_instruction => {
                             in_text = true;
@@ -3667,10 +3729,11 @@ impl<R: Read + Seek> DocxParser<R> {
                             // `parse_vml_pict` now threads `budget` through and balances
                             // its own `</w:pict>` end tag against the `enter()` above
                             // internally, so no manual `budget.leave()` is needed here. ~keep
-                            let parsed = super::drawing::parse_vml_pict(reader, budget)?;
+                            let parsed = super::drawing::parse_vml_pict(reader, budget, hidden_text.as_ref())?;
                             if mc_fallback_depth == 0
                                 && move_from_depth == 0
                                 && !placeholder.active()
+                                && !run_hidden
                                 && let Some(drawing) = parsed
                                 && drawing.text_box_content.is_some()
                             {
@@ -3776,6 +3839,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
+                        "w:rStyle" | "w:vanish" if current_run.is_some() && !in_run_property_change => {
+                            run_visibility.apply(e);
+                            run_hidden =
+                                run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
+                        }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -3835,8 +3903,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             // `parse_drawing` now threads `budget` through and balances its
                             // own `</w:drawing>` end tag against the `enter()` above
                             // internally, so no manual `budget.leave()` is needed here. ~keep
-                            let drawing = super::drawing::parse_drawing(reader, budget)?;
-                            if move_from_depth == 0 && !placeholder.active() {
+                            let drawing = super::drawing::parse_drawing(reader, budget, hidden_text.as_ref())?;
+                            if move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -3844,7 +3912,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         // `w:cr` is a carriage return inside a run, which Word shows as a line break.
-                        "w:br" | "w:cr" => {
+                        "w:br" | "w:cr" if !run_hidden => {
                             apply_break(
                                 e,
                                 &table_stack,
@@ -3854,8 +3922,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 &mut page_breaks,
                             );
                         }
-                        "w:tab" | "w:ptab" => apply_tab(&mut current_run, &mut page_breaks),
-                        "w:lastRenderedPageBreak" => {
+                        "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
+                        "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
                                 &current_run,
@@ -3948,6 +4016,11 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:bookmarkStart" => {
                             apply_bookmark_start(e, &mut table_stack, &mut current_paragraph);
                         }
+                        "w:rStyle" | "w:vanish" if current_run.is_some() && !in_run_property_change => {
+                            run_visibility.apply(e);
+                            run_hidden =
+                                run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
+                        }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -3960,7 +4033,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             apply_paragraph_property(e, &mut table_stack, &mut current_paragraph);
                         }
                         // `w:cr` is a carriage return inside a run, which Word shows as a line break.
-                        "w:br" | "w:cr" => {
+                        "w:br" | "w:cr" if !run_hidden => {
                             apply_break(
                                 e,
                                 &table_stack,
@@ -3972,18 +4045,18 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         // `w:ptab` is an absolute position tab, such as the one that moves a
                         // footer's page number to the right margin.
-                        "w:tab" | "w:ptab" => apply_tab(&mut current_run, &mut page_breaks),
+                        "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
                         "w:noBreakHyphen" => {
                             if let Some(ref mut run) = current_run {
                                 run.text.push('\u{2011}');
-                                page_breaks.text_since_break = true;
+                                page_breaks.text_since_break |= !run_hidden;
                             }
                         }
                         "w:sym" => {
                             apply_symbol(e, &mut current_run, warnings);
-                            page_breaks.text_since_break = true;
+                            page_breaks.text_since_break |= !run_hidden;
                         }
-                        "w:lastRenderedPageBreak" => {
+                        "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
                                 &current_run,
@@ -4007,6 +4080,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                         if id != "-1" && id != "0" {
                                             let recorded = move_from_depth == 0
                                                 && !placeholder.active()
+                                                && !run_hidden
                                                 && (!table_stack.is_empty() || current_paragraph.is_some());
                                             let label = if recorded {
                                                 out.note_numbers.number(note_type, id).to_string()
@@ -4018,7 +4092,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                             }
                                             let marker_start = run.text.len();
                                             run.text.push_str(&format!("[^{label}]"));
-                                            page_breaks.text_since_break = true;
+                                            page_breaks.text_since_break |= !run_hidden;
                                             if recorded {
                                                 run.note_marker_ranges.push(marker_start..run.text.len());
                                                 let note_ref = NoteRef {
@@ -4039,7 +4113,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
-                        "w:commentReference" => {
+                        "w:commentReference" if self.options.include_comments => {
                             for attr in e.attributes().flatten() {
                                 if attr.key.as_ref() == "w:id" {
                                     let id = attr.value.as_ref();
@@ -4116,7 +4190,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
                         run.text.push_str(&text);
-                        if !text.is_empty() {
+                        if !text.is_empty() && !run_hidden {
                             page_breaks.text_since_break = true;
                         }
                         if revision_kind == Some(RevisionKind::Insertion) {
@@ -4134,7 +4208,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         let text = crate::utils::xml_utils::resolve_general_ref(&e);
                         budget.account_text(text.len())?;
                         run.text.push_str(&text);
-                        if !text.is_empty() {
+                        if !text.is_empty() && !run_hidden {
                             page_breaks.text_since_break = true;
                         }
                         if revision_kind == Some(RevisionKind::Insertion) {
@@ -4212,16 +4286,39 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
-                                push_run_to_current(&mut table_stack, &mut current_paragraph, run);
+                                if run_hidden {
+                                    paragraph_lost_hidden_run = true;
+                                } else {
+                                    push_run_to_current(&mut table_stack, &mut current_paragraph, run);
+                                }
                             }
+                            run_hidden = false;
                         }
                         "w:p" => {
                             paragraph_mark_deleted = false;
+                            let emptied_by_hidden_text = std::mem::take(&mut paragraph_lost_hidden_run)
+                                && current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some_and(
+                                    |paragraph| {
+                                        paragraph
+                                            .runs
+                                            .iter()
+                                            .all(|run| run.text.is_empty() && run.math_latex.is_none())
+                                    },
+                                );
                             if let Some(ctx) = table_stack.last_mut() {
                                 if let Some(para) = ctx.paragraph.take()
+                                    && !emptied_by_hidden_text
                                     && let Some(ref mut cell) = ctx.current_cell
                                 {
                                     cell.paragraphs.push(para);
+                                }
+                            } else if emptied_by_hidden_text {
+                                current_paragraph = None;
+                                for _ in 0..std::mem::take(&mut page_breaks.pending_paragraph) {
+                                    out.elements.push(DocumentElement::PageBreak);
+                                }
+                                if let Some(section_index) = pending_section.take() {
+                                    out.sections[section_index].end_element_index = Some(out.elements.len());
                                 }
                             } else if let Some(para) = current_paragraph.take() {
                                 let idx = out.paragraphs.len();
@@ -4797,13 +4894,25 @@ pub(crate) fn parse_document(
     parse_document_with_hyperlinks(bytes, budget, limits).map(|(document, _)| document)
 }
 
+/// [`parse_document_with_options`] with the default options, which keep everything.
+#[cfg(test)]
 pub(crate) fn parse_document_with_hyperlinks(
     bytes: &[u8],
     budget: &mut SecurityBudget,
     limits: &SecurityLimits,
 ) -> crate::error::Result<(Document, BodyHyperlinks)> {
+    parse_document_with_options(bytes, budget, limits, ParseOptions::default())
+}
+
+/// Parse a DOCX package, keeping only the content `options` allows.
+pub(crate) fn parse_document_with_options(
+    bytes: &[u8],
+    budget: &mut SecurityBudget,
+    limits: &SecurityLimits,
+    options: ParseOptions,
+) -> crate::error::Result<(Document, BodyHyperlinks)> {
     let cursor = Cursor::new(bytes);
-    let parser = DocxParser::new(cursor, limits)
+    let parser = DocxParser::new(cursor, limits, options)
         .map_err(|e| crate::error::XbergError::parsing(format!("DOCX parsing failed: {}", e)))?;
     parser
         .parse(budget)
@@ -5125,6 +5234,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut budget = SecurityBudget::with_defaults();
         let defs = parser.parse_numbering(&xml, &mut budget).unwrap().list_types;
@@ -5367,6 +5477,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut budget = SecurityBudget::with_defaults();
         let numbering = parser.parse_numbering(xml, &mut budget).unwrap();
@@ -5432,6 +5543,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         parser.parse_numbering(&xml, &mut SecurityBudget::from_limits(limits))
     }
@@ -5745,6 +5857,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         {
@@ -5783,6 +5896,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         {
@@ -5824,6 +5938,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         {
@@ -5849,6 +5964,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut notes = Vec::new();
         let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
@@ -5940,7 +6056,7 @@ mod tests {
             0x00, 0x00, 0x00, 0x00,
         ];
         let cursor = Cursor::new(zip_data);
-        let result = DocxParser::new(cursor, &default_limits());
+        let result = DocxParser::new(cursor, &default_limits(), ParseOptions::default());
         assert!(
             result.is_ok(),
             "Empty valid ZIP should pass security checks: {:?}",
@@ -6932,6 +7048,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         {
@@ -6953,6 +7070,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         parser_struct.parse_document_xml(xml, &mut document, budget).unwrap();
@@ -6969,6 +7087,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         parser_struct.parse_document_xml(xml, &mut document, budget)?;
@@ -7594,6 +7713,7 @@ mod tests {
             styles: None,
             theme: None,
             namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
         };
         let mut document = Document::new();
         {

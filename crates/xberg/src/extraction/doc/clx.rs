@@ -8,12 +8,14 @@ pub(super) struct PieceTable<'a> {
     pub(super) plc_pcd: &'a [u8],
     pub(super) scripts: Vec<chpx::ScriptProperty>,
     pub(super) deleted: Vec<Option<bool>>,
+    pub(super) vanish: Vec<Option<chpx::Toggle>>,
 }
 
 pub(super) fn read_piece_table<'a>(clx: &'a [u8], budget: &mut SecurityBudget) -> Result<Option<PieceTable<'a>>> {
     let mut pos = 0;
     let mut scripts = Vec::new();
     let mut deleted = Vec::new();
+    let mut vanish = Vec::new();
     while let Some(&kind) = clx.get(pos) {
         budget
             .step()
@@ -28,12 +30,14 @@ pub(super) fn read_piece_table<'a>(clx: &'a [u8], budget: &mut SecurityBudget) -
                     plc_pcd,
                     scripts,
                     deleted,
+                    vanish,
                 }));
             }
             1 => {
-                let (end, script, mark_del) = read_piece_property(&clx[pos..], budget)?;
+                let (end, script, mark_del, hidden) = read_piece_property(&clx[pos..], budget)?;
                 scripts.push(script);
                 deleted.push(mark_del);
+                vanish.push(hidden);
                 pos += end;
             }
             _ => break,
@@ -48,7 +52,7 @@ pub(super) fn read_piece_table<'a>(clx: &'a [u8], budget: &mut SecurityBudget) -
 fn read_piece_property(
     remaining: &[u8],
     budget: &mut SecurityBudget,
-) -> Result<(usize, chpx::ScriptProperty, Option<bool>)> {
+) -> Result<(usize, chpx::ScriptProperty, Option<bool>, Option<chpx::Toggle>)> {
     const MAX_GROUP_BYTES: i16 = 0x3fa2;
     let header = remaining
         .get(1..3)
@@ -67,5 +71,6 @@ fn read_piece_property(
         end,
         chpx::piece_script_property(properties, budget)?,
         chpx::piece_deleted_property(properties),
+        chpx::piece_vanish_property(properties),
     ))
 }

@@ -83,6 +83,7 @@ pub(super) fn extract_text_word97(
     table_stream: &[u8],
     warnings: &mut Vec<ProcessingWarning>,
     picture_limits: Option<&crate::extractors::security::SecurityLimits>,
+    include_hidden_text: bool,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> Result<MainText> {
     let fib = Word97Layout::read(word_doc)?;
@@ -107,6 +108,8 @@ pub(super) fn extract_text_word97(
             scripts,
             piece_scripts: piece_table.scripts,
             piece_deleted: piece_table.deleted,
+            piece_vanish: piece_table.vanish,
+            include_hidden_text,
             ranges: &fib.ranges,
             total_cp: fib.total_cp,
         };
@@ -308,6 +311,8 @@ struct PieceTableContext<'a> {
     scripts: &'a chpx::ScriptIndex,
     piece_scripts: &'a [chpx::ScriptProperty],
     piece_deleted: &'a [Option<bool>],
+    piece_vanish: &'a [Option<chpx::Toggle>],
+    include_hidden_text: bool,
     lists: &'a papx::ListTables,
     /// A character of the table row being read survived deletion; reset by each row-end mark. ~keep
     row_has_content: std::cell::Cell<bool>,
@@ -371,13 +376,14 @@ fn process_piece(
         .map(|&fc| override_script.unwrap_or_else(|| ctx.scripts.at(fc)))
         .collect();
     let piece_deleted = chpx::piece_deleted_override(prm, ctx.piece_deleted);
+    let piece_vanish = chpx::piece_vanish_override(prm, ctx.piece_vanish);
     let keep: Vec<bool> = piece
         .chars
         .iter()
         .zip(&piece.fc_ends)
         .map(|(&character, &fc)| {
             let deleted = piece_deleted.or_else(|| ctx.scripts.is_deleted(fc)).unwrap_or(false);
-            ctx.keeps(character, fc, deleted)
+            ctx.keeps(character, fc, deleted || ctx.is_hidden(fc, piece_vanish))
         })
         .collect();
     piece.retain(&keep);
@@ -505,6 +511,8 @@ fn extract_text_from_piece_table(
         scripts: &tables.scripts,
         piece_scripts: &tables.piece_scripts,
         piece_deleted: &tables.piece_deleted,
+        piece_vanish: &tables.piece_vanish,
+        include_hidden_text: tables.include_hidden_text,
         lists: &tables.lists,
         row_has_content: std::cell::Cell::new(false),
     };
@@ -587,6 +595,9 @@ struct DocTables<'a> {
     scripts: chpx::ScriptIndex,
     piece_scripts: Vec<chpx::ScriptProperty>,
     piece_deleted: Vec<Option<bool>>,
+    piece_vanish: Vec<Option<chpx::Toggle>>,
+    /// `false` drops hidden text (`sprmCFVanish`) like a tracked deletion (#3440).
+    include_hidden_text: bool,
     ranges: &'a SubdocRanges,
     total_cp: usize,
 }

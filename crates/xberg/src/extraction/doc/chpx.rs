@@ -15,6 +15,39 @@ const SPRM_C_ISS: u16 = 0x2a48;
 const SPRM_C_ISTD: u16 = 0x4a30;
 const SPRM_C_PLAIN: u16 = 0x2a33;
 const SPRM_C_F_RMARK_DEL: u16 = 0x0800;
+const SPRM_C_F_VANISH: u16 = 0x083c;
+
+/// A `ToggleOperand` ([MS-DOC] 2.9.322), the operand of `sprmCFVanish`: off, on, the
+/// style's value, or the opposite of the style's value. ~keep
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Toggle {
+    Off,
+    On,
+    LikeStyle,
+    UnlikeStyle,
+}
+
+impl Toggle {
+    pub(super) fn decode(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Off),
+            1 => Some(Self::On),
+            0x80 => Some(Self::LikeStyle),
+            0x81 => Some(Self::UnlikeStyle),
+            _ => None,
+        }
+    }
+
+    /// The value this operand sets over the value `inherited` from the styles.
+    pub(super) fn apply(self, inherited: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::On => true,
+            Self::LikeStyle => inherited,
+            Self::UnlikeStyle => !inherited,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Script {
@@ -76,6 +109,8 @@ struct ScriptEffect {
     script: Option<Script>,
     /// `sprmCFRMarkDel`: the run is a tracked deletion. ~keep
     deleted: Option<bool>,
+    /// `sprmCFVanish`: the run is hidden text. ~keep
+    vanish: Option<Toggle>,
 }
 
 #[derive(Default)]
@@ -179,7 +214,11 @@ impl ScriptIndex {
                 effect
             };
             let (start, end) = (start.max(first), end.min(last));
-            if start < end && (effect.script.is_some() || effect.character_style.is_some() || effect.deleted.is_some())
+            if start < end
+                && (effect.script.is_some()
+                    || effect.character_style.is_some()
+                    || effect.deleted.is_some()
+                    || effect.vanish.is_some())
             {
                 step(budget)?;
                 self.runs.push(ScriptRun { start, end, effect });
@@ -213,6 +252,18 @@ impl ScriptIndex {
     /// Whether the character ending at `fc_end` is a tracked deletion in its CHPX run.
     pub(super) fn is_deleted(&self, fc_end: u32) -> Option<bool> {
         self.effect_at(fc_end).deleted
+    }
+
+    /// The hidden-text state its styles give the character ending at `fc_end`, and the
+    /// `sprmCFVanish` of its CHPX run, if any.
+    ///
+    /// Hidden text is a toggle: the paragraph style and the character style each flip it
+    /// when their own resolved value is on, as `w:vanish` does in DOCX.
+    pub(super) fn hidden_text(&self, fc_end: u32) -> (bool, Option<Toggle>) {
+        let effect = self.effect_at(fc_end);
+        let paragraph = self.styles.hidden(self.paragraphs.style_for_character_end(fc_end));
+        let character = effect.character_style.is_some_and(|style| self.styles.hidden(style));
+        (paragraph != character, effect.vanish)
     }
 }
 
@@ -250,6 +301,7 @@ fn script_effect(mut properties: &[u8], budget: &mut SecurityBudget) -> Result<O
                     character_style: Some(u16::from_le_bytes([operand[0], operand[1]])),
                     script: None,
                     deleted: effect.deleted,
+                    vanish: None,
                 }
             }
             SPRM_C_PLAIN => {
@@ -257,9 +309,11 @@ fn script_effect(mut properties: &[u8], budget: &mut SecurityBudget) -> Result<O
                     character_style: None,
                     script: None,
                     deleted: effect.deleted,
+                    vanish: None,
                 }
             }
             SPRM_C_F_RMARK_DEL => effect.deleted = decode_deleted(operand[0]),
+            SPRM_C_F_VANISH => effect.vanish = Toggle::decode(operand[0]),
             _ => {}
         }
         properties = &properties[length..];
@@ -292,6 +346,35 @@ pub(super) fn piece_deleted_property(mut properties: &[u8]) -> Option<bool> {
         properties = &properties[length..];
     }
     deleted
+}
+
+/// The hidden-text state a piece's property group sets, if any: its last `sprmCFVanish`, or
+/// the styles' value after a `sprmCPlain` reset. Malformed groups are reported by
+/// [`piece_script_property`] and yield `None` here.
+pub(super) fn piece_vanish_property(mut properties: &[u8]) -> Option<Toggle> {
+    let mut vanish = None;
+    while !properties.is_empty() {
+        let opcode = u16::from_le_bytes([*properties.first()?, *properties.get(1)?]);
+        properties = &properties[2..];
+        let length = papx::sprm_operand_length(opcode, properties)?;
+        let operand = properties.get(..length)?;
+        match opcode {
+            SPRM_C_F_VANISH => vanish = Toggle::decode(operand[0]).or(vanish),
+            SPRM_C_PLAIN => vanish = Some(Toggle::LikeStyle),
+            _ => {}
+        }
+        properties = &properties[length..];
+    }
+    vanish
+}
+
+/// The `sprmCFVanish` a piece's `Prm` sets through the CLX property groups. A compact
+/// `Prm0` is not read for it.
+pub(super) fn piece_vanish_override(prm: u16, groups: &[Option<Toggle>]) -> Option<Toggle> {
+    if prm & 1 == 0 {
+        return None;
+    }
+    groups.get(usize::from(prm >> 1)).copied().flatten()
 }
 
 fn decode_script(value: u8) -> Script {

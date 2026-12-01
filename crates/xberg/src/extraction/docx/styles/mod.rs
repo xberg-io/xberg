@@ -67,6 +67,8 @@ pub struct RunProperties {
     pub emboss: Option<bool>,
     /// Text imprint (engrave) effect.
     pub imprint: Option<bool>,
+    /// Hidden text (`w:vanish`).
+    pub vanish: Option<bool>,
     /// Character spacing in twips (from w:spacing w:val).
     pub char_spacing: Option<i32>,
     /// Vertical position offset in half-points (from w:position w:val).
@@ -361,6 +363,9 @@ fn parse_run_properties(node: &roxmltree::Node) -> RunProperties {
             "imprint" => {
                 props.imprint = Some(parse_toggle_property(&child));
             }
+            "vanish" => {
+                props.vanish = Some(parse_toggle_property(&child));
+            }
             "spacing" => {
                 props.char_spacing = get_w_val(&child).and_then(|v| v.parse::<i32>().ok());
             }
@@ -502,11 +507,11 @@ fn find_child_element<'a>(node: &'a roxmltree::Node, local_name: &str) -> Option
 ///
 /// - `<w:b/>` (no val attribute) -> `true`
 /// - `<w:b w:val="1"/>` or `<w:b w:val="true"/>` -> `true`
-/// - `<w:b w:val="0"/>` or `<w:b w:val="false"/>` -> `false`
+/// - `<w:b w:val="0"/>`, `<w:b w:val="false"/>` or `<w:b w:val="off"/>` -> `false`
 fn parse_toggle_property(node: &roxmltree::Node) -> bool {
     match get_w_val(node) {
         None => true,
-        Some(val) => !matches!(val, "0" | "false"),
+        Some(val) => !matches!(val, "0" | "false" | "off"),
     }
 }
 #[cfg(test)]

@@ -19,6 +19,8 @@ struct Spec<'a> {
     footnote_chars: usize,
     papx: Papx<'a>,
     deleted: &'a [(usize, usize)],
+    /// The one-sprm CHPX the `deleted` ranges carry, a tracked deletion unless set.
+    chpx_sprm: [u8; 3],
     /// `(first character, prm)` of each piece, in order.
     pieces: &'a [(usize, u16)],
     /// Property groups (`PrcData`) the complex piece prms index.
@@ -32,6 +34,7 @@ impl<'a> Spec<'a> {
             footnote_chars: 0,
             papx: &[],
             deleted: &[],
+            chpx_sprm: DELETE_SPRM,
             pieces: &[(0, 0)],
             prc: &[],
         }
@@ -44,7 +47,7 @@ fn chars_of(text: &str, needle: &str) -> (usize, usize) {
     (start, start + needle.chars().count())
 }
 
-fn write_chpx_page(page: &mut [u8], deleted: &[(usize, usize)], len: usize) {
+fn write_chpx_page(page: &mut [u8], deleted: &[(usize, usize)], sprm: [u8; 3], len: usize) {
     let fc = |char_index: usize| (TEXT_OFFSET + char_index * 2) as u32;
     let mut runs: Vec<(Range<usize>, bool)> = Vec::new();
     let mut at = 0;
@@ -64,7 +67,7 @@ fn write_chpx_page(page: &mut [u8], deleted: &[(usize, usize)], len: usize) {
         if *deleted {
             let at = 256 + i * 4;
             page[(runs.len() + 1) * 4 + i] = (at / 2) as u8;
-            page[at..at + 4].copy_from_slice(&[3, DELETE_SPRM[0], DELETE_SPRM[1], DELETE_SPRM[2]]);
+            page[at..at + 4].copy_from_slice(&[3, sprm[0], sprm[1], sprm[2]]);
         }
     }
     page[PAGE_BYTES - 1] = runs.len() as u8;
@@ -102,7 +105,12 @@ fn build(spec: &Spec) -> Vec<u8> {
     }
     page[PAGE_BYTES - 1] = spec.papx.len() as u8;
 
-    write_chpx_page(&mut word[chpx_page..chpx_page + PAGE_BYTES], spec.deleted, units.len());
+    write_chpx_page(
+        &mut word[chpx_page..chpx_page + PAGE_BYTES],
+        spec.deleted,
+        spec.chpx_sprm,
+        units.len(),
+    );
 
     let mut clx = Vec::new();
     for group in spec.prc {
@@ -392,4 +400,63 @@ async fn should_drop_a_deleted_picture_character() {
         doc.elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
         ["BEFORE", "AFTER"]
     );
+}
+
+#[test]
+fn should_drop_text_hidden_by_a_complex_piece_property_group_only_when_asked() {
+    const VANISH_SPRM: [u8; 3] = [0x3c, 0x08, 1];
+    let spec = Spec {
+        pieces: &[(0, 0), (5, 1), (9, 0)],
+        prc: &[&VANISH_SPRM],
+        ..Spec::new("keep gone\rnext\r")
+    };
+    let hidden = super::extract_doc_with_limits(&build(&spec), None, &Default::default(), false)
+        .expect("DOC extraction")
+        .text;
+    assert_eq!(contents(&hidden), ["keep", "next"]);
+    assert_eq!(contents(&extract(&spec)), ["keep gone", "next"]);
+}
+
+const VANISH_SPRM: [u8; 3] = [0x3c, 0x08, 1];
+
+fn extract_without_hidden_text(spec: &Spec) -> DocExtractionResult {
+    super::extract_doc_with_limits(&build(spec), None, &Default::default(), false)
+        .expect("DOC extraction")
+        .text
+}
+
+#[test]
+fn should_resolve_a_piece_toggle_like_or_unlike_the_style_against_the_style_value() {
+    // CHPX hides "gone"; the piece over it sets the style's value (visible) or its opposite.
+    for (piece_sprm, expected) in [
+        ([0x3c, 0x08, 0x80], ["keep gone", "next"]),
+        ([0x3c, 0x08, 0x81], ["keep", "next"]),
+    ] {
+        let prc: [&[u8]; 1] = [&piece_sprm];
+        let spec = Spec {
+            deleted: &[(5, 9)],
+            chpx_sprm: VANISH_SPRM,
+            pieces: &[(0, 0), (5, 1), (9, 0)],
+            prc: &prc,
+            ..Spec::new("keep gone\rnext\r")
+        };
+        assert_eq!(
+            contents(&extract_without_hidden_text(&spec)),
+            expected,
+            "{piece_sprm:x?}"
+        );
+    }
+}
+
+#[test]
+fn should_let_a_piece_sprm_c_plain_show_text_its_chpx_hides() {
+    let plain: [&[u8]; 1] = [&[0x33, 0x2a, 0]];
+    let spec = Spec {
+        deleted: &[(5, 9)],
+        chpx_sprm: VANISH_SPRM,
+        pieces: &[(0, 0), (5, 1), (9, 0)],
+        prc: &plain,
+        ..Spec::new("keep gone\rnext\r")
+    };
+    assert_eq!(contents(&extract_without_hidden_text(&spec)), ["keep gone", "next"]);
 }

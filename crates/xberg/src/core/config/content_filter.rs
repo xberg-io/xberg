@@ -97,6 +97,41 @@ pub struct ContentFilterConfig {
     /// Default: `false` (watermarks are stripped).
     #[serde(default)]
     pub include_watermarks: bool,
+
+    /// Include text the document marks as hidden.
+    ///
+    /// Set to `false` to extract the text a reader sees in the printed
+    /// document.
+    ///
+    /// - DOCX: Drops runs hidden with `w:vanish`, set on the run or through
+    ///   its character style, its paragraph style or the document defaults.
+    ///   This covers the body, tables, headers, footers, notes, comments and
+    ///   text boxes. Paragraphs that hold no visible text are dropped with
+    ///   them.
+    /// - DOC: Drops characters hidden with `sprmCFVanish`, set on the run or
+    ///   through its character or paragraph style. This covers the body and
+    ///   every subdocument of Word 97 and later files. Word 6/95 files, and
+    ///   files read without their character properties, keep hidden text.
+    /// - Other formats: No effect currently.
+    ///
+    /// Default: `true` (hidden text is included).
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub include_hidden_text: bool,
+
+    /// Include the bodies of reviewer comments.
+    ///
+    /// Set to `false` to leave comments out, as the printed document does.
+    /// The document text a comment is attached to is always kept.
+    ///
+    /// - DOC/DOCX: Drops each comment definition and its reference marker in
+    ///   the body.
+    /// - Other formats: No effect currently.
+    ///
+    /// Default: `true` (comment bodies are included).
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub include_comments: bool,
 }
 
 impl Default for ContentFilterConfig {
@@ -107,6 +142,34 @@ impl Default for ContentFilterConfig {
             include_footnotes: false,
             strip_repeating_text: true,
             include_watermarks: false,
+            include_hidden_text: true,
+            include_comments: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ContentFilterConfig;
+
+    #[test]
+    fn hidden_text_and_comments_default_to_included_in_every_spelling() {
+        for config in [
+            ContentFilterConfig::default(),
+            serde_json::from_str::<ContentFilterConfig>("{}").unwrap(),
+            serde_json::from_str::<ContentFilterConfig>(r#"{"include_headers": true}"#).unwrap(),
+        ] {
+            assert!(config.include_hidden_text && config.include_comments, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn hidden_text_and_comments_round_trip_on_the_wire() {
+        let config: ContentFilterConfig =
+            serde_json::from_str(r#"{"include_hidden_text": false, "include_comments": false}"#).unwrap();
+        assert!(!config.include_hidden_text && !config.include_comments);
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["include_hidden_text"], false);
+        assert_eq!(json["include_comments"], false);
     }
 }

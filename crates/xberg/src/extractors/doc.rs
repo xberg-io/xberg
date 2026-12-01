@@ -78,6 +78,10 @@ impl InternalDocumentExtractor for DocExtractor {
     ) -> Result<InternalDocument> {
         let image_data = config.needs_image_data();
         let limits = config.security_limits.clone().unwrap_or_default();
+        let include_hidden_text = config
+            .content_filter
+            .as_ref()
+            .is_none_or(|filter| filter.include_hidden_text);
         let extracted = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() || image_data {
@@ -88,12 +92,12 @@ impl InternalDocumentExtractor for DocExtractor {
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
                     let _guard = span.entered();
-                    parse_doc(&content_owned, &limits, image_data)
+                    parse_doc(&content_owned, &limits, image_data, include_hidden_text)
                 })
                 .await
                 .map_err(|e| crate::error::XbergError::parsing(format!("DOC extraction task failed: {e}")))?
             } else {
-                parse_doc(content, &limits, image_data)
+                parse_doc(content, &limits, image_data, include_hidden_text)
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
@@ -101,7 +105,7 @@ impl InternalDocumentExtractor for DocExtractor {
                 if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
                     return Err(crate::error::XbergError::Cancelled);
                 }
-                parse_doc(content, &limits, image_data)
+                parse_doc(content, &limits, image_data, include_hidden_text)
             }
         }?;
 
@@ -376,6 +380,13 @@ fn push_subdocuments(
     for subdocument in subdocuments {
         if subdocument.kind == DocSubdocumentKind::HeaderFooter
             && content_filter.is_some_and(|filter| !filter.include_headers || !filter.include_footers)
+        {
+            continue;
+        }
+        // The body carries no reference marker for a comment, so leaving comments out
+        // drops only their definitions.
+        if subdocument.kind == DocSubdocumentKind::Comment
+            && content_filter.is_some_and(|filter| !filter.include_comments)
         {
             continue;
         }
@@ -843,6 +854,31 @@ mod tests {
 
     fn warned(doc: &InternalDocument) -> bool {
         doc.processing_warnings.iter().any(|w| w.source == "doc")
+    }
+
+    #[tokio::test]
+    async fn comment_bodies_are_left_out_only_when_the_content_filter_excludes_them() {
+        let comment_texts = |doc: &InternalDocument| {
+            definitions(doc, ElementKind::CommentDefinition)
+                .into_iter()
+                .map(|(_, text)| text.to_string())
+                .collect::<Vec<_>>()
+        };
+        let kept = extract_synthetic(PlcKind::Valid, PlcKind::Valid).await;
+        assert_eq!(comment_texts(&kept), ["First comment", "Second comment"]);
+
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_comments: false,
+                include_footnotes: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let dropped = extract_synthetic_with_config(PlcKind::Valid, PlcKind::Valid, config).await;
+        assert!(comment_texts(&dropped).is_empty());
+        assert!(on_layer(&dropped, ContentLayer::Body, "Body paragraph"));
+        assert_eq!(definitions(&dropped, ElementKind::FootnoteDefinition).len(), 2);
     }
 
     #[tokio::test]

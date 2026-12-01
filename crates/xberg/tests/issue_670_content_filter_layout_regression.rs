@@ -50,6 +50,7 @@ fn test_include_headers_produces_at_least_as_many_words_as_default() {
             include_footnotes: false,
             strip_repeating_text: false,
             include_watermarks: false,
+            ..Default::default()
         }),
         ..Default::default()
     };

@@ -724,6 +724,52 @@ fn test_parse_text_effects() {
 }
 
 #[test]
+fn test_parse_vanish() {
+    let xml = make_styles_xml(
+        r#"
+        <w:style w:type="character" w:styleId="Hidden">
+            <w:rPr><w:vanish/></w:rPr>
+        </w:style>
+        <w:style w:type="character" w:styleId="Shown">
+            <w:basedOn w:val="Hidden"/>
+            <w:rPr><w:vanish w:val="0"/></w:rPr>
+        </w:style>
+        <w:style w:type="character" w:styleId="Plain">
+            <w:rPr><w:b/></w:rPr>
+        </w:style>
+        "#,
+    );
+    let catalog = parse_styles_xml(&xml).expect("should parse");
+
+    assert_eq!(catalog.styles["Hidden"].run_properties.vanish, Some(true));
+    assert_eq!(catalog.styles["Shown"].run_properties.vanish, Some(false));
+    assert_eq!(catalog.styles["Plain"].run_properties.vanish, None);
+    assert_eq!(catalog.resolve_style("Shown").run_properties.vanish, Some(false));
+}
+
+#[test]
+fn test_toggle_property_reads_every_st_on_off_value() {
+    let values = [
+        ("", true),
+        (r#" w:val="1""#, true),
+        (r#" w:val="true""#, true),
+        (r#" w:val="on""#, true),
+        (r#" w:val="0""#, false),
+        (r#" w:val="false""#, false),
+        (r#" w:val="off""#, false),
+    ];
+    for (attribute, expected) in values {
+        let xml = make_styles_xml(&format!(
+            r#"<w:style w:type="character" w:styleId="S"><w:rPr><w:b{attribute}/><w:vanish{attribute}/></w:rPr></w:style>"#
+        ));
+        let catalog = parse_styles_xml(&xml).expect("should parse");
+        let properties = &catalog.styles["S"].run_properties;
+        assert_eq!(properties.bold, Some(expected), "w:b{attribute}");
+        assert_eq!(properties.vanish, Some(expected), "w:vanish{attribute}");
+    }
+}
+
+#[test]
 fn test_parse_char_spacing() {
     let xml = make_styles_xml(
         r#"

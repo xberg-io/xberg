@@ -138,6 +138,9 @@ fn merge_run_appearance_properties(base: &mut RunProperties, overlay: &RunProper
     if overlay.imprint.is_some() {
         base.imprint = overlay.imprint;
     }
+    if overlay.vanish.is_some() {
+        base.vanish = overlay.vanish;
+    }
     if overlay.char_spacing.is_some() {
         base.char_spacing = overlay.char_spacing;
     }

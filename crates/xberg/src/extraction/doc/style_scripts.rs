@@ -1,6 +1,6 @@
 //! Bounded resolution of the character-script properties in Word's style hierarchy. ~keep
 
-use super::{DOC_WARNING_SOURCE, Script, ScriptProperty, piece_script_property, step};
+use super::{DOC_WARNING_SOURCE, Script, ScriptProperty, Toggle, piece_script_property, piece_vanish_property, step};
 use crate::error::Result;
 use crate::extractors::security::SecurityBudget;
 use crate::types::ProcessingWarning;
@@ -9,13 +9,18 @@ const STYLE_SHEET_PAIR: usize = 1;
 const NO_BASE: u16 = 0x0fff;
 const MAX_STYLE_DEPTH: usize = 64;
 
+/// The script and the hidden-text (`sprmCFVanish`) state each style resolves to. ~keep
 #[derive(Default)]
-pub(super) struct StyleScripts(Vec<Option<Script>>);
+pub(super) struct StyleScripts {
+    scripts: Vec<Option<Script>>,
+    hidden: Vec<bool>,
+}
 
 struct Definition {
     kind: u16,
     base: u16,
     script: ScriptProperty,
+    vanish: Option<Toggle>,
 }
 
 impl StyleScripts {
@@ -39,11 +44,14 @@ impl StyleScripts {
         };
         let mut malformed = definitions.is_none();
         let mut scripts = Vec::new();
+        let mut hidden = Vec::new();
         if let Some(definitions) = definitions {
             for index in 0..definitions.len() {
                 let resolved = resolve(&definitions, index, budget)?;
                 malformed |= resolved.is_none();
-                scripts.push(resolved.flatten());
+                let (script, vanish) = resolved.unwrap_or_default();
+                scripts.push(script);
+                hidden.push(vanish);
             }
         }
         if malformed {
@@ -53,11 +61,16 @@ impl StyleScripts {
                 "Malformed DOC style character properties were ignored; text and direct formatting were preserved",
             );
         }
-        Ok(Self(scripts))
+        Ok(Self { scripts, hidden })
     }
 
     pub(super) fn at(&self, style: u16) -> Option<Script> {
-        self.0.get(usize::from(style)).copied().flatten()
+        self.scripts.get(usize::from(style)).copied().flatten()
+    }
+
+    /// Whether `style` resolves to hidden text through its base styles.
+    pub(super) fn hidden(&self, style: u16) -> bool {
+        self.hidden.get(usize::from(style)).copied().unwrap_or(false)
     }
 }
 
@@ -119,20 +132,25 @@ fn read_definition(record: &[u8], base_size: usize, budget: &mut SecurityBudget)
         kind,
         base: flags >> 4,
         script: piece_script_property(properties, budget)?,
+        vanish: piece_vanish_property(properties),
     }))
 }
 
+/// The script and hidden-text state of style `index`, or `None` for a malformed chain.
+/// A style's `sprmCFVanish` applies over the value of its base style, so the chain is
+/// folded from the root.
 fn resolve(
     definitions: &[Option<Definition>],
     index: usize,
     budget: &mut SecurityBudget,
-) -> Result<Option<Option<Script>>> {
+) -> Result<Option<(Option<Script>, bool)>> {
     let Some(Some(first)) = definitions.get(index) else {
-        return Ok(Some(None));
+        return Ok(Some((None, false)));
     };
     let mut current = index;
     let mut visited = Vec::new();
     let mut script = None;
+    let mut vanishes = Vec::new();
     for _ in 0..MAX_STYLE_DEPTH {
         step(budget)?;
         if visited.contains(&current) {
@@ -150,8 +168,13 @@ fn resolve(
             ScriptProperty::Override(value) if script.is_none() => script = Some(value),
             _ => {}
         }
+        vanishes.extend(definition.vanish);
         if definition.base == NO_BASE {
-            return Ok(Some(script));
+            let hidden = vanishes
+                .iter()
+                .rev()
+                .fold(false, |inherited, toggle| toggle.apply(inherited));
+            return Ok(Some((script, hidden)));
         }
         current = usize::from(definition.base);
     }

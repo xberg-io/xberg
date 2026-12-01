@@ -1,8 +1,21 @@
-//! Tracked-deletion filtering for piece characters. ~keep
+//! Tracked-deletion and hidden-text filtering for piece characters. ~keep
 
-use super::{CELL_MARK, FIELD_BEGIN, FIELD_END, FIELD_SEPARATOR, PieceTableContext};
+use super::{CELL_MARK, FIELD_BEGIN, FIELD_END, FIELD_SEPARATOR, PieceTableContext, chpx};
 
 impl PieceTableContext<'_> {
+    /// Whether the character ending at `fc` is hidden text the extraction leaves out
+    /// (#3440). A piece's own `sprmCFVanish` replaces its CHPX run's. Each is resolved
+    /// against the value the styles give the character, which is what the "like" and
+    /// "unlike the style" operands refer to. A dropped character is handled like a tracked
+    /// deletion by [`Self::keeps`], so fields stay balanced and table rows apart.
+    pub(super) fn is_hidden(&self, fc: u32, piece_vanish: Option<chpx::Toggle>) -> bool {
+        if self.include_hidden_text {
+            return false;
+        }
+        let (styles, run) = self.scripts.hidden_text(fc);
+        piece_vanish.or(run).map_or(styles, |toggle| toggle.apply(styles))
+    }
+
     /// Whether a character stays in the text. A tracked deletion drops it, except for field
     /// markers, which keep begin/separator/end balanced so a half-deleted field cannot leak its
     /// instruction as text, and for the end mark of a table row that still has surviving

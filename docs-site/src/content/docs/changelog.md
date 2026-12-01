@@ -80,10 +80,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **doc, docx:** `content_filter.include_hidden_text` and `content_filter.include_comments` (both default `true`, so output does not change until one is set). Set both to `false` to extract the text of the printed document. `include_hidden_text: false` drops text hidden with `w:vanish` in DOCX or `sprmCFVanish` in DOC, whether set on the run or through its character style, its paragraph style or (DOCX) the document defaults, from the body, tables, headers, footers, notes, comments and (DOCX) text boxes. In DOCX, a paragraph left with no visible text is dropped too, so a hidden list item takes no number. `include_comments: false` drops comment bodies and, in DOCX, their reference markers, and keeps the text the comment is attached to (#3440).
+
 ### Fixed
 
 - **pdf:** with layout detection and `layout.formula_model` or a region VLM (`ocr.vlm_config` with `ocr.vlm_fallback` enabled) configured, one page whose `/Rotate` is not a multiple of 360 no longer turns off layout formula recognition and region VLM for every page of the PDF: the other pages now get them, and the rotated page keeps its native text, as before. (#3646)
 - **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), a region's answer and the native text it may replace are compared as alphanumeric runs rather than whitespace-separated words, so an answer that writes a value with different punctuation or as inline math (`18,100$^{5}$` for `5 18,100`, `$hm^{2}$` for `hm 2`, `Asian- American`) now carries the native table's or paragraph's words and replaces it, where the table used to be written twice. An answer must still carry nine tenths of the native words, and without a region VLM nothing changes. (#3647)
+- **docx:** `w:val="off"` on an on/off run property such as `w:b`, `w:i` or `w:strike`, on the run or in a style, now turns it off instead of on.
+
 
 ## [1.5.5] - 2026-11-30
 
