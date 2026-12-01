@@ -6,6 +6,7 @@ use super::stack_management::{html_requires_large_stack, run_on_dedicated_stack}
 use crate::core::config::OutputFormat as XbergOutputFormat;
 use crate::error::{Result, XbergError};
 use crate::types::HtmlMetadata;
+use html_to_markdown_rs::options::NewlineStyle;
 use html_to_markdown_rs::types::TableData;
 use html_to_markdown_rs::{ConversionOptions, InlineImage, OutputFormat as LibOutputFormat, convert as convert_html};
 
@@ -31,6 +32,9 @@ pub(crate) fn map_output_format(format: XbergOutputFormat) -> LibOutputFormat {
 /// - `preprocessing.enabled = true` (clean navigation and boilerplate before conversion)
 /// - `sup_symbol = "<sup>"` and `sub_symbol = "<sub>"` for Markdown output, the tags the Markdown
 ///   renderer writes for a script annotation (GFM reads `~x~` as strikethrough)
+/// - `newline_style = Backslash`, the hard break the rest of the library writes: the library's
+///   default two trailing spaces are a GFM hard break too, but they leave trailing whitespace on
+///   the line and the Markdown renderer never emits that form
 ///
 /// Sets output format based on the provided format parameter.
 pub(crate) fn resolve_conversion_options(
@@ -50,6 +54,7 @@ pub(crate) fn resolve_conversion_options(
         } else {
             String::new()
         },
+        newline_style: NewlineStyle::Backslash,
         preprocessing: super::types::PreprocessingOptions {
             enabled: true,
             ..Default::default()
