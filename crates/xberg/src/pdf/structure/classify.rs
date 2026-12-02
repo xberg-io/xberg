@@ -2483,10 +2483,11 @@ fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: 
 /// left alone when the caller asked to keep that band: this pass catches lines repeated on
 /// most but not every page, which that classifier never marks.
 ///
-/// `page_heights` provides the height of each page for margin calculation.
+/// `page_frames` provides the visible vertical extent of each page for margin
+/// calculation, in the same user space as paragraph boxes.
 pub(super) fn mark_cross_page_repeating_text(
     all_pages: &mut [Vec<PdfParagraph>],
-    page_heights: &[f32],
+    page_frames: &[super::pipeline::PageBandFrame],
     include_headers: bool,
     include_footers: bool,
 ) {
@@ -2500,9 +2501,13 @@ pub(super) fn mark_cross_page_repeating_text(
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
-        let page_h = page_heights.get(page_idx).copied().unwrap_or(792.0);
-        let top_margin_y = page_h * (1.0 - margin_frac);
-        let bottom_margin_y = page_h * margin_frac;
+        let frame = page_frames
+            .get(page_idx)
+            .copied()
+            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
+        let page_h = frame.height();
+        let top_margin_y = frame.top - page_h * margin_frac;
+        let bottom_margin_y = frame.bottom + page_h * margin_frac;
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
         for para in page {
@@ -2542,15 +2547,19 @@ pub(super) fn mark_cross_page_repeating_text(
     );
 
     for (page_idx, page) in all_pages.iter_mut().enumerate() {
-        let page_h = page_heights.get(page_idx).copied().unwrap_or(792.0);
-        let top_margin_y = page_h * (1.0 - margin_frac);
-        let bottom_margin_y = page_h * margin_frac;
+        let frame = page_frames
+            .get(page_idx)
+            .copied()
+            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
+        let page_h = frame.height();
+        let top_margin_y = frame.top - page_h * margin_frac;
+        let bottom_margin_y = frame.bottom + page_h * margin_frac;
 
         for para in page.iter_mut() {
             if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
                 continue;
             }
-            let keeps_band = super::pipeline::running_margin_key(para, page_h, None)
+            let keeps_band = super::pipeline::running_margin_key(para, frame, None)
                 .is_some_and(|(_, header)| if header { include_headers } else { include_footers });
             if keeps_band {
                 continue;
@@ -3923,6 +3932,15 @@ mod tests {
         }
     }
 
+    /// Band frames for a synthetic page set whose boxes start at zero.
+    fn band_frames(heights: &[f32]) -> Vec<crate::pdf::structure::pipeline::PageBandFrame> {
+        heights
+            .iter()
+            .copied()
+            .map(crate::pdf::structure::pipeline::PageBandFrame::from_height)
+            .collect()
+    }
+
     /// Create a paragraph with bbox in the top margin of a 792pt page.
     fn make_margin_body(text: &str) -> PdfParagraph {
         let mut p = make_paragraph(12.0, 1);
@@ -3956,14 +3974,14 @@ mod tests {
         };
 
         let mut kept = build();
-        mark_cross_page_repeating_text(&mut kept, &page_heights, true, false);
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), true, false);
         assert!(
             kept.iter().all(|page| !page[0].is_page_furniture),
             "include_headers must keep a header repeated on most, not every, page"
         );
 
         let mut stripped = build();
-        mark_cross_page_repeating_text(&mut stripped, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
         assert!(
             stripped[1][0].is_page_furniture,
             "the default must still strip the repeated header"
@@ -3987,14 +4005,14 @@ mod tests {
         };
 
         let mut kept = build();
-        mark_cross_page_repeating_text(&mut kept, &page_heights, false, true);
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), false, true);
         assert!(
             kept.iter().all(|page| !page[1].is_page_furniture),
             "include_footers must keep a footer repeated on most, not every, page"
         );
 
         let mut stripped = build();
-        mark_cross_page_repeating_text(&mut stripped, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
         assert!(
             stripped[1][1].is_page_furniture,
             "the default must still strip the repeated footer"
@@ -4018,7 +4036,7 @@ mod tests {
             vec![make_margin_body("Page 1 of 10"), make_body_center("Unique content C")],
             vec![make_margin_body("Page 1 of 10"), make_body_center("Unique content D")],
         ];
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(!pages[0][0].is_page_furniture, "first occurrence must not be furniture");
         assert!(pages[1][0].is_page_furniture);
         assert!(pages[2][0].is_page_furniture);
@@ -4036,7 +4054,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &[792.0; 5], false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&[792.0; 5]), false, false);
 
         for (index, page) in pages.iter().enumerate() {
             assert!(!page[0].is_page_furniture, "vertical stamp on page {index}");
@@ -4060,7 +4078,7 @@ mod tests {
             body.block_bbox = Some((50.0, 400.0, 300.0, 420.0));
             pages.push(vec![h, body]);
         }
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(!pages[0][0].is_page_furniture, "first occurrence must not be furniture");
         assert!(pages[1][0].is_page_furniture);
         assert!(pages[1][0].heading_level.is_none());
@@ -4096,7 +4114,7 @@ mod tests {
                 make_body_center("Section content F"),
             ],
         ];
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(
             !pages[0][0].is_page_furniture,
             "first occurrence of copyright notice must be preserved"
@@ -4130,7 +4148,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "first occurrence must stay");
         for (i, page) in pages.iter().enumerate().take(9).skip(1) {
@@ -4162,7 +4180,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first page keeps the footer");
         for (i, page) in pages.iter().enumerate().skip(1) {
@@ -4188,7 +4206,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         for (i, page) in pages.iter().enumerate() {
             assert!(
@@ -4218,7 +4236,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first running head stays");
         assert!(!pages[0][2].is_page_furniture, "the first slug stays");
@@ -4248,7 +4266,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first running head stays");
         for (i, page) in pages.iter().enumerate().skip(1) {
@@ -4274,7 +4292,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(
             pages.iter().flatten().all(|paragraph| !paragraph.is_page_furniture),
@@ -5563,7 +5581,7 @@ mod tests {
         let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
             .map(|_| vec![make_margin_body(title), make_body_center("body text here")])
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(
             !pages[0][0].is_page_furniture,

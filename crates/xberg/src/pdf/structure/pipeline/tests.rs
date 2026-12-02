@@ -12841,9 +12841,33 @@ fn issue_3650_segments(
         .collect()
 }
 
+/// [`issue_3650_segments`] drawn in the user space of a page whose visible box starts
+/// at `bottom`: the same layout, every `y` shifted up by the crop offset.
+fn issue_3650_segments_above_zero(width: f32, top: f32, bottom: f32) -> Vec<Vec<SegmentData>> {
+    issue_3650_segments(width, top - bottom, 40.0, 90.0, false)
+        .into_iter()
+        .map(|segments| {
+            segments
+                .into_iter()
+                .map(|mut segment| {
+                    segment.y += bottom;
+                    segment.baseline_y += bottom;
+                    segment
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Blank page boxes only: the structure pipeline takes the page height from here,
 /// while the paragraphs come from [`issue_3650_segments`].
 fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocument {
+    issue_3650_page_box_with_crop(width, 0.0, height)
+}
+
+/// Page boxes whose CropBox starts at `bottom`, so the visible region is
+/// `(0, bottom, width, top)` while `top` stays the MediaBox height.
+fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
     use lopdf::{Document, Object, dictionary};
 
     let mut document = Document::with_version("1.4");
@@ -12857,7 +12881,13 @@ fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocu
                     Object::Integer(0),
                     Object::Integer(0),
                     Object::Integer(width as i64),
-                    Object::Integer(height as i64),
+                    Object::Integer(top as i64),
+                ],
+                "CropBox" => vec![
+                    Object::Integer(0),
+                    Object::Integer(bottom as i64),
+                    Object::Integer(width as i64),
+                    Object::Integer(top as i64),
                 ],
             });
             Object::Reference(page)
@@ -13007,6 +13037,24 @@ fn a4_landscape_running_margins_are_page_furniture() {
     }
 }
 
+/// A CropBox can start above y = 0. The visible height alone is then not the band
+/// origin: the footer sits just above the crop edge but far above y = 0, so a band
+/// measured from zero misses it (GH#3650).
+#[test]
+fn a_crop_box_above_zero_keeps_running_margins() {
+    let (width, top, bottom) = (612.0, 892.0, 100.0);
+    let pdf = issue_3650_page_box_with_crop(width, bottom, top);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments_above_zero(width, top, bottom),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "crop box above zero");
+    }
+}
+
 #[test]
 fn a_cover_page_does_not_veto_running_margins() {
     let pdf = issue_3650_page_box_pdf(612.0, 792.0);
@@ -13035,6 +13083,49 @@ fn a_header_closer_to_the_body_is_running_furniture() {
     }
 }
 
+/// A run-in list split keeps its content in `text` and leaves `lines` empty. A page
+/// whose only body is such a list is still a substantive body page, so a running line
+/// that is missing from it must not qualify on the remaining pages (GH#3650).
+#[test]
+fn a_run_in_list_body_page_counts_toward_running_margin_evidence() {
+    let body = "The board reviewed the annual report and confirmed that every regional office met its sustainability targets this year.";
+    let list = "The management board is authorised to exclude subscription rights: \
+        to exclude fractional amounts from the shareholders' subscription right; \
+        where the new shares are issued against cash contributions at market price;";
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+        .map(|index| {
+            let mut paragraph = outline_para(if index == 5 { list } else { body });
+            paragraph.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+            if index == 5 {
+                // The only substantive body on this page carries no margin line.
+                return vec![paragraph];
+            }
+            let mut header = outline_para("ACME Operations Manual");
+            header.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
+            vec![header, paragraph]
+        })
+        .collect();
+
+    split_colon_semicolon_run_in_lists(&mut pages);
+    assert!(
+        pages[5].iter().all(|paragraph| paragraph.lines.is_empty()),
+        "the run-in list body page stores its content in text only"
+    );
+
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 6], false, false, None);
+
+    for (page_index, page) in pages.iter().enumerate() {
+        for paragraph in page {
+            assert_ne!(
+                paragraph.layout_class,
+                Some(LayoutHintClass::PageHeader),
+                "page {}: a substantive page without the line vetoes the running header",
+                page_index + 1
+            );
+        }
+    }
+}
+
 /// The classifier itself, with the page heights the native path supplies, must mark
 /// every page's margin line; the output tests above could otherwise hide a missed
 /// page behind the short-furniture deletion.
@@ -13053,7 +13144,13 @@ fn every_page_margin_line_is_classified_as_furniture() {
                     blocks_to_paragraphs(segments, &[], &gaps)
                 })
                 .collect();
-            classify_running_margin_regions(&mut pages, &[height; 6], include_headers, include_footers, None);
+            classify_running_margin_regions(
+                &mut pages,
+                &[PageBandFrame::from_height(height); 6],
+                include_headers,
+                include_footers,
+                None,
+            );
 
             for (page_index, page) in pages.iter().enumerate() {
                 let header = page
