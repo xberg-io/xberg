@@ -137,6 +137,68 @@ fn should_classify_openai_endpoints_by_hostname() {
     assert_eq!(hint(Some("not a url")), None);
 }
 
+/// #3590: the OpenAI-hosted wire model. A real request to `api.openai.com` is not available in
+/// tests, so this pins both halves at the seam the VLM path uses: `model_hint` keeps the provider
+/// hint for OpenAI's own hostname, and that hint through the same `ManagedClient` puts the bare
+/// model on the wire. Only the transport is redirected to the loopback mock, after the hint is
+/// chosen.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn should_send_the_bare_model_when_an_openai_endpoint_selects_the_openai_hint() {
+    use liter_llm::{ChatCompletionRequest, LlmClient, Message, UserContent, UserMessage};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "test",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "gpt-4o-mini",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "ok" },
+                "finish_reason": "stop"
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let config = LlmConfig {
+        model: "openai/gpt-4o-mini".to_string(),
+        api_key: Some("test-key".to_string()),
+        base_url: Some("https://api.openai.com/v1".to_string()),
+        load_env: Some(false),
+        ..LlmConfig::default()
+    };
+    let hint = model_hint(&config).expect("OpenAI's own hostname keeps the provider hint");
+    let mut client_config = build_client_config(&config).expect("client config");
+    client_config.base_url = Some(format!("{}/v1", server.uri()));
+
+    let client = ManagedClient::new(client_config, Some(&hint)).expect("managed client");
+    let request = ChatCompletionRequest {
+        model: config.model.clone(),
+        messages: vec![Message::User(UserMessage {
+            content: UserContent::Text("test".to_string()),
+            ..Default::default()
+        })],
+        ..Default::default()
+    };
+    client.chat(request).await.expect("the mock endpoint answers");
+
+    let requests = server.received_requests().await.expect("wiremock records requests");
+    assert_eq!(requests.len(), 1, "expected exactly one chat request");
+    let body: serde_json::Value = requests[0].body_json().expect("JSON request body");
+    assert_eq!(
+        body.get("model").and_then(serde_json::Value::as_str),
+        Some("gpt-4o-mini"),
+        "an OpenAI-hosted openai/<model> must reach the wire as the bare model name"
+    );
+}
+
 #[test]
 fn test_create_client_applies_load_env_and_valid_headers() {
     let mut headers = std::collections::HashMap::new();
