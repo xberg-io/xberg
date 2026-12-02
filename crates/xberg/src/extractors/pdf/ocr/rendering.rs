@@ -525,14 +525,22 @@ pub(super) async fn recover_image_xobjects(
     // Only a failing confidence gate refuses the read. Fragmented words alone are what the
     // caller's `discard_suspected_ocr_noise` policy decides on, and refusing those here would
     // override a caller who asked to keep noise; a low-confidence read is an illegible render. ~keep
-    outcome.read_is_noise = !outcome.text.trim().is_empty()
-        && super::scoring::ocr_recognition_noise_decision(
-            &outcome.text,
-            &thresholds,
-            backend.confidence_semantics(),
-            outcome.mean_confidence,
-        )
-        .low_confidence;
+    let verdict = super::scoring::ocr_recognition_noise_decision(
+        &outcome.text,
+        &thresholds,
+        backend.confidence_semantics(),
+        outcome.mean_confidence,
+    );
+    // A dimension-clamped render is illegible by construction (the clamp leaves a handful of
+    // pixels), so its read cannot make the page look read: adopting it would skip the source-image
+    // strips that actually read the page. This is the clamp, not the fragmentation policy, so a
+    // caller who keeps suspected noise elsewhere still gets the page failure named. ~keep
+    let clamped = outcome
+        .image_preprocessing
+        .as_ref()
+        .is_some_and(|preprocessing| preprocessing.dimension_clamped);
+    outcome.read_is_noise =
+        !outcome.text.trim().is_empty() && (verdict.low_confidence || (clamped && verdict.suspected()));
     Ok(outcome)
 }
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
