@@ -6813,12 +6813,21 @@ impl TableCoverage {
     /// `1` numerators; a fraction the grid holds whole (36670 p. 177's `(x+2)/y = 1/2`) is
     /// complete and is not this grid's copy to drop. `None` when no block holds the formula.
     fn holds_more_than(&self, formula: &[String]) -> Option<bool> {
-        if formula.iter().any(|run| !self.run_index.contains_key(run)) {
-            return None;
-        }
         let mut wanted: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
         for run in formula {
             *wanted.entry(run.as_str()).or_default() += 1;
+        }
+        // A grid that does not hold enough copies of a run anywhere cannot hold them in one
+        // rectangle, so it needs no scan.
+        let mut totals: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
+        for run in self.grid.iter().flatten().flatten() {
+            *totals.entry(run.as_str()).or_default() += 1;
+        }
+        if wanted
+            .iter()
+            .any(|(run, count)| totals.get(run).copied().unwrap_or(0) < *count)
+        {
+            return None;
         }
         let columns = self.grid.iter().map(Vec::len).max().unwrap_or(0);
         let mut best: Option<(usize, bool)> = None;
@@ -6829,7 +6838,7 @@ impl TableCoverage {
                     let mut total = 0usize;
                     for (row_offset, row) in self.grid[top..].iter().enumerate() {
                         let area = (row_offset + 1) * (right - left + 1);
-                        if best.is_some_and(|(best_area, _)| area >= best_area) {
+                        if best.is_some_and(|(best_area, _)| area > best_area) {
                             break;
                         }
                         for cell in row.iter().take(right + 1).skip(left) {
@@ -6842,7 +6851,18 @@ impl TableCoverage {
                             .iter()
                             .all(|(run, count)| held.get(run).is_some_and(|held| held >= count))
                         {
-                            best = Some((area, total > formula.len()));
+                            let more = total > formula.len();
+                            match best {
+                                // An equal-area block without extra runs is the cell's own
+                                // formula; keep it over a block that holds more than it prints.
+                                Some((best_area, best_more))
+                                    if area < best_area || (area == best_area && best_more && !more) =>
+                                {
+                                    best = Some((area, more));
+                                }
+                                None => best = Some((area, more)),
+                                Some(_) => {}
+                            }
                             break;
                         }
                     }
@@ -7237,7 +7257,11 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
 /// prints as the letter itself, so only these compare between a formula and the cells.
 fn ascii_runs(runs: &[TextRun]) -> Vec<String> {
     runs.iter()
-        .filter(|run| run.run.chars().all(|c| c.is_ascii_alphanumeric()))
+        .filter(|run| {
+            run.run
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ','))
+        })
         .map(|run| run.run.clone())
         .collect()
 }
