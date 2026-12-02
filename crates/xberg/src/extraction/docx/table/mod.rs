@@ -210,7 +210,8 @@ pub struct TableGrid {
 /// Apply a `<w:tblPr>` child property whose value comes entirely from the element's own
 /// attributes -- handled identically whether the element arrives as `Event::Start` or
 /// `Event::Empty`. `tblBorders` and `tblCellMar` nest their own children instead and are
-/// handled by the caller.
+/// handled by the caller. Nothing inside `w:tblPrChange` counts: it holds the table's
+/// previous properties and is filtered out by the caller.
 fn apply_simple_table_property(props: &mut TableProperties, e: &BytesStart) {
     match e.local_name().as_ref() {
         "tblStyle" => props.style_id = get_attribute(e, "val"),
@@ -230,13 +231,22 @@ pub(crate) fn parse_table_properties(
 ) -> Result<TableProperties, SecurityError> {
     let mut props = TableProperties::default();
     let mut buf = Vec::new();
+    // Open elements inside `w:tblPrChange`, which holds the table's previous properties
+    // (including a nested `w:tblPr`); none of them describe the table as it is now.
+    let mut change_depth: usize = 0;
 
     loop {
         budget.step()?;
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 budget.enter()?;
+                if change_depth > 0 {
+                    change_depth += 1;
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
+                    "tblPrChange" => change_depth = 1,
                     "tblBorders" => {
                         props.borders = Some(parse_table_borders(reader));
                         // `parse_table_borders` reads through its own `</w:tblBorders>`
@@ -254,6 +264,10 @@ pub(crate) fn parse_table_properties(
                 buf.clear();
             }
             Ok(Event::Empty(e)) => {
+                if change_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
                     "tblBorders" => props.borders = Some(TableBorders::default()),
                     "tblCellMar" => props.cell_margins = Some(CellMargins::default()),
@@ -263,6 +277,11 @@ pub(crate) fn parse_table_properties(
             }
             Ok(Event::End(e)) => {
                 budget.leave();
+                if change_depth > 0 {
+                    change_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 if e.local_name().as_ref() == "tblPr" {
                     break;
                 }

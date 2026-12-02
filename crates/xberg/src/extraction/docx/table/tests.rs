@@ -52,6 +52,76 @@ fn test_parse_table_properties_full() {
 }
 
 #[test]
+fn test_parse_table_properties_ignores_tracked_older_properties() {
+    let xml = r#"<w:tblPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:tblStyle w:val="NewStyle"/>
+        <w:tblCaption w:val="NEW_CAPTION"/>
+        <w:tblPrChange w:id="1" w:author="A">
+            <w:tblPr>
+                <w:tblStyle w:val="OldStyle"/>
+                <w:tblCaption w:val="OLD_CAPTION"/>
+                <w:jc w:val="right"/>
+            </w:tblPr>
+        </w:tblPrChange>
+        <w:jc w:val="center"/>
+        <w:tblW w:w="5000" w:type="dxa"/>
+    </w:tblPr>"#;
+
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut buf = Vec::new();
+    reader.read_event_into(&mut buf).unwrap();
+    buf.clear();
+
+    let mut budget = SecurityBudget::with_defaults();
+    let props = parse_table_properties(&mut reader, &mut budget).unwrap();
+
+    assert_eq!(props.style_id.as_deref(), Some("NewStyle"));
+    assert_eq!(props.caption.as_deref(), Some("NEW_CAPTION"));
+    assert_eq!(props.alignment.as_deref(), Some("center"));
+    assert_eq!(
+        props.width,
+        Some(TableWidth {
+            value: 5000,
+            width_type: "dxa".to_string()
+        })
+    );
+
+    // The outer `</w:tblPr>` is consumed: nothing is left for the body loop.
+    assert!(matches!(reader.read_event_into(&mut buf).unwrap(), Event::Eof));
+}
+
+#[test]
+fn test_parse_table_properties_applies_current_properties_after_tracked_change() {
+    let xml = r#"<w:tblPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:tblPrChange w:id="1" w:author="A">
+            <w:tblPr>
+                <w:tblStyle w:val="OldStyle"/>
+                <w:tblCaption w:val="OLD_CAPTION"/>
+                <w:tblW w:w="1" w:type="dxa"/>
+            </w:tblPr>
+        </w:tblPrChange>
+        <w:tblStyle w:val="NewStyle"/>
+        <w:tblCaption w:val="NEW_CAPTION"/>
+    </w:tblPr>"#;
+
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut buf = Vec::new();
+    reader.read_event_into(&mut buf).unwrap();
+    buf.clear();
+
+    let mut budget = SecurityBudget::with_defaults();
+    let props = parse_table_properties(&mut reader, &mut budget).unwrap();
+
+    assert_eq!(props.style_id.as_deref(), Some("NewStyle"));
+    assert_eq!(props.caption.as_deref(), Some("NEW_CAPTION"));
+    assert!(props.width.is_none());
+}
+
+#[test]
 fn test_parse_row_properties() {
     let xml = r#"<w:trPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
         <w:trHeight w:val="720" w:hRule="atLeast"/>
