@@ -79,6 +79,9 @@ jobs:
           use-sccache: "false"
           disable-cache: "false"
           report-stats: "true"
+          # No job in this workflow measures coverage, and the cargo-llvm-cov asset download
+          # fails its checksum intermittently on the arm64 runners. ~keep
+          install-llvm-cov: "false"
 
       - name: Setup ONNX Runtime
         uses: ./.github/actions/setup-onnx-runtime
@@ -452,6 +455,7 @@ jobs:
           cache-key-prefix: benchmarks-rust-${{ matrix.pipeline }}
           use-sccache: "true"
           report-stats: "true"
+          install-llvm-cov: "false"
 
       - name: Download build artifacts
         uses: actions/download-artifact@v8
@@ -652,6 +656,7 @@ jobs:
           cache-key-prefix: benchmarks-rust-pdfium
           use-sccache: "true"
           report-stats: "true"
+          install-llvm-cov: "false"
 
       - name: Download build artifacts
         uses: actions/download-artifact@v8
@@ -1733,6 +1738,7 @@ jobs:
         with:
           cache-key-prefix: benchmarks-liteparse
           use-sccache: "true"
+          install-llvm-cov: "false"
 
       # The harness declares liteparse's office formats only when a LibreOffice binary is
       # discoverable, as lit needs one to convert them. ~keep
