@@ -3852,7 +3852,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 apply_run_formatting(e, &mut current_run);
                             }
                         }
-                        "w:pStyle" | "w:ilvl" | "w:numId" => {
+                        // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
+                        "w:pStyle" | "w:ilvl" | "w:numId" if paragraph_property_change_depth == 0 => {
                             apply_paragraph_property(e, &mut table_stack, &mut current_paragraph);
                         }
                         "w:hyperlink" => {
@@ -4029,7 +4030,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 apply_run_formatting(e, &mut current_run);
                             }
                         }
-                        "w:pStyle" | "w:ilvl" | "w:numId" => {
+                        // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
+                        "w:pStyle" | "w:ilvl" | "w:numId" if paragraph_property_change_depth == 0 => {
                             apply_paragraph_property(e, &mut table_stack, &mut current_paragraph);
                         }
                         // `w:cr` is a carriage return inside a run, which Word shows as a line break.
@@ -6485,6 +6487,46 @@ mod tests {
             table.to_cell_grid(Paragraph::runs_to_markdown),
             vec![vec!["Name", "Age"], vec!["Alice", "30"]]
         );
+    }
+
+    #[test]
+    fn a_paragraph_keeps_its_current_style_and_numbering_over_tracked_older_ones() {
+        // Each paragraph's `w:pPrChange` records the properties it had before a tracked change.
+        let paragraph = |current: &str, older: &str, text: &str| {
+            format!(
+                r#"<w:p><w:pPr>{current}<w:pPrChange w:id="9" w:author="A"><w:pPr>{older}</w:pPr></w:pPrChange></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )
+        };
+        let numbered = |level: u8| format!(r#"<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr>"#);
+        let paragraphs = [
+            paragraph("", &numbered(0), "NUMBERING_REMOVED"),
+            paragraph(&numbered(0), &numbered(1), "LEVEL_RAISED"),
+            paragraph(
+                r#"<w:pStyle w:val="Heading1"/>"#,
+                r#"<w:pStyle w:val="Normal"/>"#,
+                "RESTYLED",
+            ),
+        ]
+        .concat();
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{paragraphs}<w:tbl><w:tr><w:tc>{paragraphs}</w:tc></w:tr></w:tbl></w:body></w:document>"#
+        );
+        let bytes = create_test_docx(&xml);
+        let mut budget = SecurityBudget::with_defaults();
+        let doc = parse_document(&bytes, &mut budget, &default_limits()).expect("parse should succeed");
+        let cell_paragraphs = doc.tables[0].rows[0].cells[0].paragraphs.iter();
+        let properties: Vec<_> = doc
+            .paragraphs
+            .iter()
+            .chain(cell_paragraphs)
+            .map(|p| (p.to_text(), p.style.as_deref(), p.numbering_id, p.numbering_level))
+            .collect();
+        let expected = [
+            ("NUMBERING_REMOVED".to_string(), None, None, None),
+            ("LEVEL_RAISED".to_string(), None, Some(1), Some(0)),
+            ("RESTYLED".to_string(), Some("Heading1"), None, None),
+        ];
+        assert_eq!(properties, [expected.clone(), expected].concat());
     }
 
     #[test]
