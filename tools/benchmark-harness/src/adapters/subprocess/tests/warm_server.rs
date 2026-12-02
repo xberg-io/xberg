@@ -1,0 +1,332 @@
+//! Warm-server execution tests against a fake Python server: readiness handshake, cold-start
+//! separation from measured round trips, per-request timing, timeout kills, and teardown.
+
+use crate::adapter::FrameworkAdapter;
+use crate::types::{BatchCapability, BatchEntryPoint, BatchTimingScope, ErrorKind, OutputFormat, TimingRegime};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tempfile::TempDir;
+
+use super::super::SubprocessAdapter;
+
+const FAKE_SERVER: &str = r#"
+import json
+import os
+import sys
+import time
+
+mode = sys.argv[1]
+pid_path = sys.argv[2]
+open(pid_path, "w").write(str(os.getpid()))
+if mode == "slow_ready":
+    time.sleep(30)
+print("READY", flush=True)
+marker = pid_path + ".warm"
+for line in sys.stdin:
+    request = json.loads(line)
+    if mode == "hang":
+        time.sleep(60)
+    if mode == "first_slow" and not os.path.exists(marker):
+        open(marker, "w").write("1")
+        time.sleep(0.4)
+    paths = request.get("paths")
+    if mode == "argv":
+        print(json.dumps({"content": "argv:" + " ".join(sys.argv[3:]), "_extraction_time_ms": 1.0}), flush=True)
+    elif paths is None:
+        print(json.dumps({"content": "warm:" + request["path"], "_extraction_time_ms": 1.0}), flush=True)
+    else:
+        print(json.dumps({
+            "results": [
+                {"content": "warm:" + path, "_extraction_time_ms": 1.0} for path in paths
+            ],
+            "total_ms": 1.0,
+            "per_file_ms": [None] * len(paths),
+        }), flush=True)
+"#;
+
+struct Fixture {
+    _dir: TempDir,
+    script: PathBuf,
+    pid_file: PathBuf,
+    document: PathBuf,
+}
+
+fn fixture(mode: &str) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake_server.py");
+    std::fs::write(&script, FAKE_SERVER).unwrap();
+    let pid_file = dir.path().join(format!("{mode}.pid"));
+    let document = dir.path().join("doc.pdf");
+    std::fs::write(&document, b"%PDF-1.4 fake").unwrap();
+    Fixture {
+        _dir: dir,
+        script,
+        pid_file,
+        document,
+    }
+}
+
+fn python() -> PathBuf {
+    which::which("python3").expect("python3 is required")
+}
+
+fn server_args(script: &Path, pid_file: &Path, mode: &str) -> Vec<String> {
+    vec![
+        script.to_string_lossy().into_owned(),
+        mode.to_string(),
+        pid_file.to_string_lossy().into_owned(),
+    ]
+}
+
+fn single_adapter(fixture: &Fixture, mode: &str) -> SubprocessAdapter {
+    SubprocessAdapter::new("fake-server", python(), vec![], vec![], vec!["pdf".to_string()])
+        .with_warm_server(server_args(&fixture.script, &fixture.pid_file, mode), None)
+}
+
+fn batch_adapter(fixture: &Fixture, batch_mode: &str) -> SubprocessAdapter {
+    SubprocessAdapter::with_batch_capability(
+        "fake-server-batch",
+        python(),
+        vec![],
+        vec![],
+        vec!["pdf".to_string()],
+        BatchCapability {
+            entry_point: BatchEntryPoint::DoclingServerBatch,
+            timing_scope: BatchTimingScope::WarmSteadyState,
+            per_item_timing: false,
+        },
+    )
+    .with_warm_server(
+        server_args(&fixture.script, &fixture.pid_file, "single"),
+        Some(server_args(&fixture.script, &fixture.pid_file, batch_mode)),
+    )
+}
+
+fn recorded_pid(path: &Path) -> u32 {
+    std::fs::read_to_string(path)
+        .expect("fake server should record its pid")
+        .trim()
+        .parse()
+        .expect("pid file should hold a number")
+}
+
+fn is_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+async fn extract(adapter: &SubprocessAdapter, document: &Path, timeout: Duration) -> crate::types::BenchmarkResult {
+    adapter
+        .extract(document, timeout, false, None, OutputFormat::Markdown)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn warm_server_waits_for_readiness_then_answers_requests() {
+    let fixture = fixture("single");
+    let adapter = single_adapter(&fixture, "single");
+
+    let result = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+    assert!(result.success, "{:?}", result.error_message);
+    assert_eq!(
+        result.extracted_text.as_deref(),
+        Some(format!("warm:{}", fixture.document.display()).as_str())
+    );
+    assert_eq!(result.framework_capabilities.timing_regime, TimingRegime::WarmInProcess);
+    assert!(is_alive(recorded_pid(&fixture.pid_file)));
+    adapter.teardown().await.unwrap();
+}
+
+/// Negative control: the cold start (spawn through readiness plus the discarded warmup request)
+/// is recorded on its own and never lands in a measured request's duration.
+#[tokio::test]
+async fn warm_server_cold_start_is_excluded_from_measured_round_trips() {
+    let fixture = fixture("first_slow");
+    let adapter = single_adapter(&fixture, "first_slow");
+
+    let cold_start = adapter
+        .warmup(&fixture.document, Duration::from_secs(10), OutputFormat::Markdown)
+        .await
+        .unwrap();
+    let measured = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+    assert!(
+        cold_start >= Duration::from_millis(400),
+        "warmup should include the 400ms model-load simulation, was {cold_start:?}"
+    );
+    assert!(
+        measured.duration < Duration::from_millis(200),
+        "measured round trip must not include the cold start, was {:?}",
+        measured.duration
+    );
+    let recorded = adapter.recorded_cold_start_duration().await.unwrap();
+    assert!(
+        recorded >= Duration::from_millis(400),
+        "recorded cold start was {recorded:?}"
+    );
+    assert!(
+        measured.metrics.peak_memory_bytes > 0,
+        "the child's RSS should be measured"
+    );
+    adapter.teardown().await.unwrap();
+}
+
+#[tokio::test]
+async fn warm_server_times_each_request_round_trip_independently() {
+    let fixture = fixture("single");
+    let adapter = single_adapter(&fixture, "single");
+    adapter
+        .warmup(&fixture.document, Duration::from_secs(10), OutputFormat::Markdown)
+        .await
+        .unwrap();
+
+    let first = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    let second = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+    assert!(first.duration < Duration::from_millis(200), "{:?}", first.duration);
+    assert!(second.duration < Duration::from_millis(200), "{:?}", second.duration);
+    assert_eq!(first.extracted_text, second.extracted_text);
+    adapter.teardown().await.unwrap();
+}
+
+#[tokio::test]
+async fn warm_server_readiness_timeout_kills_the_child() {
+    let fixture = fixture("slow_ready");
+    let adapter = single_adapter(&fixture, "slow_ready").with_warm_server_startup_timeout(Duration::from_millis(250));
+
+    let result = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+    assert!(!result.success);
+    assert_eq!(result.error_kind, ErrorKind::Timeout);
+    assert!(result.error_message.unwrap_or_default().contains("READY"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !is_alive(recorded_pid(&fixture.pid_file)),
+        "a server that never became ready must be killed"
+    );
+}
+
+#[tokio::test]
+async fn warm_server_request_timeout_kills_the_child() {
+    let fixture = fixture("hang");
+    let adapter = single_adapter(&fixture, "hang");
+
+    let result = extract(&adapter, &fixture.document, Duration::from_millis(250)).await;
+
+    assert!(!result.success);
+    assert_eq!(result.error_kind, ErrorKind::Timeout);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !is_alive(recorded_pid(&fixture.pid_file)),
+        "a server that hangs one request must be killed, not reused"
+    );
+    // A failed server stays failed for the rest of the lane instead of spawning a cold child
+    // into the measured iterations.
+    let after = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(!after.success);
+    assert!(after.error_message.unwrap_or_default().contains("warm server"));
+}
+
+#[tokio::test]
+async fn warm_server_passes_the_fixture_ocr_language_to_the_single_spawn() {
+    let fixture = fixture("argv");
+    let adapter = single_adapter(&fixture, "argv").with_ocr_language_arg("--ocr-lang");
+
+    let result = adapter
+        .extract(
+            &fixture.document,
+            Duration::from_secs(10),
+            false,
+            Some("kor"),
+            OutputFormat::Markdown,
+        )
+        .await
+        .unwrap();
+
+    assert!(result.success, "{:?}", result.error_message);
+    assert_eq!(result.extracted_text.as_deref(), Some("argv:--ocr-lang=kor"));
+    adapter.teardown().await.unwrap();
+}
+
+#[tokio::test]
+async fn warm_server_teardown_kills_the_child_and_allows_a_fresh_one() {
+    let fixture = fixture("single");
+    let adapter = single_adapter(&fixture, "single");
+    let first = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(first.success);
+    let first_pid = recorded_pid(&fixture.pid_file);
+    assert!(is_alive(first_pid));
+
+    adapter.teardown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!is_alive(first_pid), "teardown must kill the retained server");
+
+    let second = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(second.success);
+    assert!(adapter.recorded_cold_start_duration().await.is_some());
+    adapter.teardown().await.unwrap();
+}
+
+#[tokio::test]
+async fn warm_batch_server_reuses_one_process_and_records_cold_start() {
+    let fixture = fixture("first_slow");
+    let adapter = batch_adapter(&fixture, "first_slow");
+    let second_document = fixture.document.with_file_name("second.pdf");
+    std::fs::write(&second_document, b"%PDF-1.4 fake second").unwrap();
+    let files = [fixture.document.as_path(), second_document.as_path()];
+    let no_ocr = [false, false];
+    let no_language = [None, None];
+
+    let warmup = adapter
+        .extract_batch(
+            &files,
+            Duration::from_secs(10),
+            &no_ocr,
+            &no_language,
+            OutputFormat::Markdown,
+        )
+        .await
+        .unwrap();
+    let measured = adapter
+        .extract_batch(
+            &files,
+            Duration::from_secs(10),
+            &no_ocr,
+            &no_language,
+            OutputFormat::Markdown,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(warmup.len(), 2);
+    assert_eq!(measured.len(), 2);
+    let cold_start = adapter.recorded_cold_start_duration().await.unwrap();
+    assert!(
+        cold_start >= Duration::from_millis(400),
+        "batch cold start should include the discarded warmup request, was {cold_start:?}"
+    );
+    for result in &measured {
+        assert!(result.success, "{:?}", result.error_message);
+        assert!(
+            result.duration < Duration::from_millis(200),
+            "measured batch round trip must exclude the cold start, was {:?}",
+            result.duration
+        );
+        assert_eq!(result.framework_capabilities.timing_regime, TimingRegime::WarmInProcess);
+        assert_eq!(
+            result
+                .framework_capabilities
+                .batch_capability
+                .map(|cap| cap.entry_point),
+            Some(BatchEntryPoint::DoclingServerBatch)
+        );
+    }
+    adapter.teardown().await.unwrap();
+}
