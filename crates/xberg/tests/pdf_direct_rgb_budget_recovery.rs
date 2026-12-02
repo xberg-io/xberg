@@ -93,6 +93,9 @@ fn explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal() {
 #[cfg(all(feature = "layout-types", not(feature = "layout-detection"), not(paddle_ocr)))]
 fn layout_request_keeps_the_original_rgb_render_budget_refusal() {
     let mut config = config();
+    // Layout detection only produces structure for markdown/json; the default config is plain,
+    // which validation now rejects before the render path this test drives.
+    config.output_format = xberg::OutputFormat::Markdown;
     config.layout = Some(Default::default());
     assert_original_budget_error(SCAN, &config);
 }
