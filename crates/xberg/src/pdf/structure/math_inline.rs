@@ -576,13 +576,15 @@ fn has_stray_underscore(body: &str) -> bool {
     })
 }
 
-/// Whether a relation in `body` follows an arithmetic operator glued to it (`-=`, `+=`, `*=`,
+/// Whether an equals sign in `body` follows an arithmetic operator glued to it (`-=`, `+=`, `*=`,
 /// `/=`): a compound assignment of source code, never an equation of prose. NACA report 1135
-/// p. 34's garbled OCR line `.1092 -= .2602` was written as `$.1092 -= .2602$`.
+/// p. 34's garbled OCR line `.1092 -= .2602` was written as `$.1092 -= .2602$`. Only `=` glues to
+/// the operator: `->`, `<-` and `=>` carry an arrow or a relation of their own, which prose such
+/// as `x->0` and `f: A->B` legitimately sets.
 fn has_compound_assignment(body: &str) -> bool {
     let mut previous = None;
     for ch in body.chars() {
-        if is_math_relation(ch) && previous.is_some_and(|before| matches!(before, '+' | '-' | '\u{2212}' | '*' | '/')) {
+        if ch == '=' && previous.is_some_and(|before| matches!(before, '+' | '-' | '\u{2212}' | '*' | '/')) {
             return true;
         }
         previous = Some(ch);
@@ -882,6 +884,15 @@ mod tests {
         assert_eq!(spans("-_ .1092 -= .2602"), Vec::<&str>::new());
         assert_eq!(spans("then a - b = c holds"), ["a - b = c"]);
         assert_eq!(spans("so x=-1 holds"), ["x=-1"]);
+    }
+
+    /// Only `=` glues to an arithmetic operator: an arrow or a comparison after `-` is a relation
+    /// of its own, and plain prose such as `x->0` and `f: A->B` is a formula.
+    #[test]
+    fn an_arrow_after_a_minus_is_not_a_compound_assignment() {
+        assert_eq!(spans("as x->0 holds"), ["x->0"]);
+        assert_eq!(spans("the map f: A->B holds"), ["f: A->B"]);
+        assert_eq!(spans("a<=b holds"), ["a<=b"]);
     }
 
     #[test]
