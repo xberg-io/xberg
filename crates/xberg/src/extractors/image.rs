@@ -1240,6 +1240,21 @@ fn share_detected_image(rgb: image::RgbImage) -> std::sync::Arc<image::RgbImage>
     std::sync::Arc::new(rgb)
 }
 
+/// The config the layout route reads the whole image with.
+///
+/// The layout route owns document structure, so the standalone-image heuristics that can replace
+/// the whole-image read — the single-block table re-read, the sparse rows and the PaddleOCR photo
+/// fallback — stand down while it is requested. That also leaves [`select_image_ocr_result`]
+/// comparing the layout output with a read degraded by the same request, so a picture the plain
+/// image route reads is scored as unread instead. Reading the candidate the way the plain route
+/// does keeps the comparison honest. ~keep
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn layout_route_whole_image_config(config: &ExtractionConfig) -> ExtractionConfig {
+    let mut whole_image_config = config.clone();
+    whole_image_config.layout = None;
+    whole_image_config
+}
+
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn prepare_layout_ocr(
     extractor: &ImageExtractor,
@@ -1248,7 +1263,10 @@ async fn prepare_layout_ocr(
     config: &ExtractionConfig,
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
-    let whole_image_result = extractor.extract_with_ocr(content, mime_type, config).await;
+    let whole_image_config = layout_route_whole_image_config(config);
+    let whole_image_result = extractor
+        .extract_with_ocr(content, mime_type, &whole_image_config)
+        .await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
@@ -8476,6 +8494,26 @@ mod tests {
         );
         assert_eq!(selected.processing_warnings.len(), 1);
         assert_eq!(selected.processing_warnings[0].message, "whole-image warning");
+    }
+
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+    #[test]
+    fn should_read_the_comparison_candidate_without_layout() {
+        let config = crate::core::config::ExtractionConfig {
+            layout: Some(crate::core::config::LayoutDetectionConfig::default()),
+            ..Default::default()
+        };
+
+        let whole_image = super::layout_route_whole_image_config(&config);
+
+        assert!(
+            whole_image.layout.is_none(),
+            "the comparison read must be the plain image route's read, not one layout gated"
+        );
+        assert!(
+            config.layout.is_some(),
+            "the layout route keeps the request it was given"
+        );
     }
 
     #[test]
