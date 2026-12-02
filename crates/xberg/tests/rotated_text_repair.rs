@@ -588,7 +588,26 @@ async fn every_rotated_side_stamp_in_a_real_document_stays_intact() {
     let Some(path) = corpus_fixture("test_documents/pdf/2026-13845.pdf") else {
         return;
     };
-    let text = normalize_whitespace(&extract_corpus_text(&path).await);
+    // This document's side stamps are white text over unpainted page area, so the default
+    // hidden-text policy drops them before the repair sees them (see `drop_unpainted_invisible_text`).
+    // The stamp is still real rotated content, so keep white text on this read: the assertion below
+    // is about the repair leaving every copy intact, not about the paint policy. ~keep
+    let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "use_cache": false,
+        "pdf_options": {"keep_white_text": true},
+    }))
+    .expect("a default config that keeps white text");
+    let input = ExtractInput::from_uri(path.to_string_lossy());
+    let result = extract(input, &config)
+        .await
+        .expect("extraction of 2026-13845.pdf must succeed");
+    let text = normalize_whitespace(
+        &result
+            .results
+            .first()
+            .expect("one input must yield exactly one result")
+            .content,
+    );
 
     const STAMP_PHRASE: &str = "lotter on DSK8BHNXB4PROD with PROPOSALS1";
     const STAMP_UNIQUE_TOKEN: &str = "DSK8BHNXB4PROD";
