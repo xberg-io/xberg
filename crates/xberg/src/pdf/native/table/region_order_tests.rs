@@ -98,6 +98,22 @@ fn the_region_cap_keeps_both_halves_of_a_split_band() {
     );
 }
 
+/// The two halves of a corridor split can be vertically staggered: the left half's rows end
+/// above the right half's rows begin. They still share one band and the cap must not drop one.
+#[test]
+fn the_region_cap_keeps_staggered_corridor_halves() {
+    let mut regions = vec![block(0, 2000), block(55, 2036)];
+    regions.extend((0..MAX_REGIONS_PER_PAGE as u32).map(|index| block(0, 4000 + index * 100)));
+
+    assert!(truncate_regions_to_bands(&mut regions, MAX_REGIONS_PER_PAGE));
+
+    assert!(
+        regions.iter().any(|region| left(region) == 55),
+        "the staggered right half must survive with its left half"
+    );
+    assert_eq!(left(&regions[0]), 0);
+}
+
 #[test]
 fn the_region_cap_truncates_unsplit_regions_at_the_cap() {
     let mut regions: Vec<Vec<HocrWord>> = (0..MAX_REGIONS_PER_PAGE as u32 + 3)

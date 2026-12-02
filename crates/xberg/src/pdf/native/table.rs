@@ -1164,19 +1164,29 @@ fn region_rows_below(
 fn truncate_regions_to_bands(regions: &mut Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>, cap: usize) -> bool {
     let mut bands = 0usize;
     let mut band_bottom: Option<f32> = None;
+    let mut band_x: Option<(u32, u32)> = None;
     let cut = regions.iter().position(|region| {
         let centers = region.iter().map(row_center);
         let top = centers.clone().fold(f32::INFINITY, f32::min);
         let bottom = centers.fold(f32::NEG_INFINITY, f32::max);
+        let x = region.iter().fold((u32::MAX, 0), |(left, right), word| {
+            (left.min(word.left), right.max(word.left.saturating_add(word.width)))
+        });
+        // A corridor split's halves are side by side and can be vertically staggered; they are
+        // one band even when their row centres do not overlap. Two stacked regions share their
+        // columns and stay separate.
+        let side_by_side = band_x.is_some_and(|(left, right)| right < x.0 || x.1 < left);
         match band_bottom {
-            Some(previous) if top <= previous => {
+            Some(previous) if top <= previous || side_by_side => {
                 band_bottom = Some(previous.max(bottom));
+                band_x = band_x.map(|(left, right)| (left.min(x.0), right.max(x.1)));
                 false
             }
             _ if bands == cap => true,
             _ => {
                 bands += 1;
                 band_bottom = Some(bottom);
+                band_x = Some(x);
                 false
             }
         }
@@ -3948,15 +3958,17 @@ fn admits_generic_reconstruction(
     allow_single_column: bool,
     rulings: &[ColumnRuling],
 ) -> bool {
+    // A ruled region keeps the ruled path; only an unruled region can be a column of stacked
+    // fractions, whose rows then carry no horizontal rule of their own.
+    if allow_single_column || horizontal_rules > 0 {
+        return true;
+    }
     if is_stacked_fraction_region(region) {
         tracing::debug!(
             words = region.len(),
             "heuristic table region of stacked fractions rejected"
         );
         return false;
-    }
-    if allow_single_column || horizontal_rules > 0 {
-        return true;
     }
     let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
     if has_multi_cell_rows(&rows) {
