@@ -105,6 +105,38 @@ fn test_model_hint_keeps_a_gateway_model_verbatim() {
     assert_eq!(model_hint(&config(Some("https://openrouter.ai/api/v1"))), None);
 }
 
+/// The endpoint's hostname, not a URL substring, decides whether an `openai/` model keeps
+/// its provider prefix. A gateway path containing `openai.com` must not be mistaken for
+/// OpenAI's own host, or the gateway receives a request model it cannot route.
+#[test]
+fn should_classify_openai_endpoints_by_hostname() {
+    let hint = |base_url: Option<&str>| {
+        let config = LlmConfig {
+            model: "openai/gpt-4o".to_string(),
+            base_url: base_url.map(str::to_string),
+            ..LlmConfig::default()
+        };
+        model_hint(&config)
+    };
+
+    assert_eq!(
+        hint(Some("https://api.openai.com/v1/")).as_deref(),
+        Some("openai/gpt-4o")
+    );
+    assert_eq!(
+        hint(Some("https://eu.api.openai.com/v1/")).as_deref(),
+        Some("openai/gpt-4o")
+    );
+    assert_eq!(hint(Some("https://openai.com/v1")).as_deref(), Some("openai/gpt-4o"));
+    assert_eq!(
+        hint(Some("https://gateway.example/providers/openai.com/v1")),
+        None,
+        "an openai.com path segment does not make a gateway OpenAI's endpoint"
+    );
+    assert_eq!(hint(Some("https://openai.com.evil.example/v1")), None);
+    assert_eq!(hint(Some("not a url")), None);
+}
+
 #[test]
 fn test_create_client_applies_load_env_and_valid_headers() {
     let mut headers = std::collections::HashMap::new();

@@ -653,7 +653,7 @@ fn apply_credential_provider(
 /// global registry by another config's registration would build a client pointed at that
 /// other endpoint.
 ///
-/// One exception: a `base_url` that is not OpenAI's own host is a gateway (OpenRouter,
+/// One exception: a `base_url` whose hostname is not OpenAI's is a gateway (OpenRouter,
 /// Together, a proxy), whose routing needs the configured `org/model` id verbatim. liter-llm
 /// strips a hint provider's `provider/` prefix from the request whenever a `base_url` is set —
 /// its OpenAI provider does that even for a bare-model hint — so an `openai/` model on a
@@ -663,14 +663,24 @@ fn apply_credential_provider(
 /// No `base_url` keeps the prefix, which is what routes the provider.
 fn model_hint(config: &LlmConfig) -> Option<String> {
     let model = request_model(config);
-    let gateway = config
-        .base_url
-        .as_deref()
-        .is_some_and(|url| !url.contains("openai.com"));
+    let gateway = config.base_url.as_deref().is_some_and(|url| !is_openai_endpoint(url));
     if gateway && model.starts_with("openai/") {
         return None;
     }
     Some(model)
+}
+
+/// Whether `url` addresses OpenAI's own API, judged by hostname alone.
+///
+/// A gateway can carry `openai.com` in its path
+/// (`https://gateway.example/providers/openai.com/v1`), so a substring test would mistake it
+/// for OpenAI's endpoint and strip the provider prefix the gateway needs. An unparseable URL
+/// is treated as a gateway, matching the previous fallback.
+fn is_openai_endpoint(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .is_some_and(|host| host == "openai.com" || host.ends_with(".openai.com"))
 }
 
 /// Build a fresh liter-llm [`ManagedClient`] from an already-resolved [`ClientConfig`].

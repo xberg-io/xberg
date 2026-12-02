@@ -456,9 +456,12 @@ mod tests {
     /// hint keeps the prefix only when the configured `base_url` targets `openai.com`, so the
     /// mock's base URL carries that marker in its path: a loopback server cannot own the host
     /// the decision reads, and the request itself never leaves the machine.
+    /// A gateway can put `openai.com` in its path. Only the hostname decides whether an
+    /// `openai/` model is stripped, so this request must reach the gateway verbatim — the
+    /// hostname-based OpenAI classification itself is unit-tested in `client::tests`.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[tokio::test]
-    async fn test_vlm_ocr_sends_bare_model_to_openai_endpoint() {
+    async fn test_vlm_ocr_keeps_model_verbatim_for_a_gateway_path_containing_openai_com() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -499,8 +502,8 @@ mod tests {
         let body: serde_json::Value = requests[0].body_json().expect("JSON request body");
         assert_eq!(
             body.get("model").and_then(serde_json::Value::as_str),
-            Some("gpt-4o-mini"),
-            "an openai/<model> config must reach OpenAI's endpoint with the bare model name"
+            Some("openai/gpt-4o-mini"),
+            "an openai.com path segment does not make the gateway OpenAI's endpoint"
         );
     }
 
