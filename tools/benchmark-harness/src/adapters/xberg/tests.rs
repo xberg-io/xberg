@@ -224,7 +224,11 @@ fn tesseract_benchmark_config_forces_ocr_without_pinning_psm() {
 
 #[test]
 fn native_benchmark_config_does_not_enable_ocr() {
-    assert!(merged_benchmark_config(false).ocr.is_none());
+    let config = merged_benchmark_config(false);
+    assert!(config.ocr.is_none());
+    // A non-OCR cohort's result contract requires OcrStatus::NotUsed, so the fallback must be
+    // hard-disabled, not merely left unconfigured. ~keep
+    assert!(config.disable_ocr);
 }
 
 #[test]

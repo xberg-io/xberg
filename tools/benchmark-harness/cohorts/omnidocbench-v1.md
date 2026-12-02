@@ -76,3 +76,25 @@ cargo run -p benchmark-harness -- run --fixtures tools/benchmark-harness/fixture
 `--stratify` uses seed `20261128`, `--native-target 100`, `--ocr-target 50` and batch size 10. It writes the lock
 and both cohort manifests and refuses to change any of them once written. `--select` re-imports exactly the
 locked pages and fails if a page's text-layer class or OCR language no longer matches the lock.
+
+## CI cache
+
+The import also writes `test_documents/.reference-ocr-cache/omnidocbench/corpus.lock.fragment.json`. Its
+committed copy is `scripts/data/omnidocbench-reference-lock.json`; the SHA-256 of that lock's sorted object list
+names the content-addressed object. Publish and verify with:
+
+```bash
+scripts/benchmarks/publish-ocr-reference-cache.sh                     # after materializing locally
+scripts/ci/benchmarks/validate-cohort-fixtures.py                     # every manifest member and pinned object
+tools/benchmark-harness/scripts/reference_cache_manifest.py digest \
+  --manifest tools/benchmark-harness/scripts/data/omnidocbench-reference-lock.json
+```
+
+`scripts/benchmarks/restore-corpus-cache.sh` restores it from
+`gs://xberg-benchmark-corpus/reference-ocr-cache/omnidocbench/v1/<lock_digest>.tar.zst` alongside the
+reference corpus cache, and the setup job ships both in the `benchmark-corpus-cache` artifact. The workflow runs
+both cohorts markdown/single-file only: the native pages on `baseline` + `layout`, the scans on `auto-ocr` +
+`sceptre-ort`. The native xberg cells are best-effort because one locked page
+(`omnidoc_jiaocaineedrop_chap10_pdf_8_4b61d03c`) has a text layer poppler decodes but xberg's native backend
+returns empty; the run pins `MIN_SUCCESS_RATE=0.99` for those cells so the known gap is published rather than
+gating the release. The setup resolution check still fails if any page is absent.

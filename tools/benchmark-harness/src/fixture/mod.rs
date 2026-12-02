@@ -452,7 +452,12 @@ fn repository_fixture_root(fixture_dir: &Path) -> Option<PathBuf> {
         .ancestors()
         .find(|ancestor| {
             let harness_root = ancestor.join("tools/benchmark-harness");
-            harness_root.join("Cargo.toml").is_file() && fixture_dir.starts_with(harness_root.join("fixtures"))
+            // `fixtures-reference/` holds the license-restricted descriptors whose documents live
+            // in the gitignored test_documents cache, so it shares the repository trust boundary.
+            // ~keep
+            harness_root.join("Cargo.toml").is_file()
+                && (fixture_dir.starts_with(harness_root.join("fixtures"))
+                    || fixture_dir.starts_with(harness_root.join("fixtures-reference")))
         })
         .map(Path::to_path_buf)
 }

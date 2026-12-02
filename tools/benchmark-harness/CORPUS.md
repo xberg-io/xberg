@@ -50,7 +50,8 @@ cargo run -p benchmark-harness -- run \
 ## CI (`.github/workflows/benchmarks.yaml`)
 
 The `setup` job authenticates to GCS via Workload Identity Federation, restores `.corpus-cache` for
-the checked-out reference manifest, runs the strict GT gate, and uploads the cache as the
+the checked-out reference manifest, restores `.reference-ocr-cache/omnidocbench` (see below), runs
+the strict GT gate and the OmniDocBench fixture-resolution gate, and uploads both caches as the
 `benchmark-corpus-cache` artifact. Every extraction job downloads that artifact and fetches the
 vendor PDFs with the `xberg-io/actions/fetch-test-documents` action. Auth uses org secrets
 `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_BENCHMARK_SA`, `GCP_BENCHMARK_BUCKET`; the WIF principal is
@@ -66,6 +67,15 @@ invalidate the private cache. Restore verifies exact paths and payload hashes be
 installing the cache. During migration, it can reuse a legacy SHA-keyed object only when that
 revision's reference-manifest digest exactly matches the current digest.
 
+`gs://xberg-benchmark-corpus/reference-ocr-cache/omnidocbench/v1/<lock_digest>.tar.zst` — an
+immutable zstd tarball of `test_documents/.reference-ocr-cache/omnidocbench` (the 150 pinned
+OmniDocBench pages plus their ground truth), with the lock at `<lock_digest>.lock.json`. The digest
+covers the sorted object paths, SHA-256 values and sizes in
+`tools/benchmark-harness/scripts/data/omnidocbench-reference-lock.json`, so repinning a page
+changes the object name. `restore-corpus-cache.sh` restores it with the same content-addressed,
+fail-closed rules as `.corpus-cache`, and `scripts/ci/benchmarks/validate-cohort-fixtures.py`
+fails when any manifest member or pinned object is missing.
+
 ## Corpus-rebuild sequence (do these together)
 
 1. Rebuild the corpus: `python tools/benchmark-harness/scripts/build_corpus.py --stage all`
@@ -73,5 +83,7 @@ revision's reference-manifest digest exactly matches the current digest.
    and bump the submodule pin in this repo.
 2. Publish the new content-addressed reference cache: `scripts/benchmarks/publish-corpus-cache.sh`
    (needs write access to the bucket + a locally materialized cache).
-3. Bump `xberg-enterprise`'s `test_documents` pin to the same commit — the enterprise
+3. Republish the OmniDocBench reference cache when its lock changes:
+   `scripts/benchmarks/publish-ocr-reference-cache.sh` (after `import_omnidocbench.py --select`).
+4. Bump `xberg-enterprise`'s `test_documents` pin to the same commit — the enterprise
    `test_documents-pin` drift guard fails until it matches this repo's pin.

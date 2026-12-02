@@ -102,6 +102,8 @@ fn materialize_fixture_tree(cohort: Cohort, contract: &CohortContract) -> Fixtur
         Cohort::NativeStructured => "native-pdf-structured-v1",
         Cohort::OcrStructured => "ocr-pdf-structured-v1",
         Cohort::ImagesStructured => "ocr-images-structured-v2",
+        Cohort::OmnidocbenchNative => "omnidocbench-native-v1",
+        Cohort::OmnidocbenchOcr => "omnidocbench-ocr-v1",
     };
     std::fs::copy(repo_path(&format!("cohorts/{cohort_slug}.json")), &cohort_manifest).expect("copy cohort manifest");
     let manifest_blake3 = blake3_hex(&cohort_manifest);
@@ -109,7 +111,12 @@ fn materialize_fixture_tree(cohort: Cohort, contract: &CohortContract) -> Fixtur
     let mut fixture_provenance = Vec::with_capacity(contract.fixtures.len());
     for (fixture, document_stem) in contract.fixtures.iter().zip(contract.document_stems.iter()) {
         let descriptor_path = fixtures_root.join(fixture);
-        let source_descriptor_path = repo_path(&format!("fixtures/{fixture}"));
+        let descriptors_root = if cohort.is_omnidocbench() {
+            "fixtures-reference"
+        } else {
+            "fixtures"
+        };
+        let source_descriptor_path = repo_path(&format!("{descriptors_root}/{fixture}"));
         std::fs::create_dir_all(descriptor_path.parent().expect("descriptor has a parent"))
             .expect("create descriptor dir");
         std::fs::copy(&source_descriptor_path, &descriptor_path).expect("copy fixture descriptor");
