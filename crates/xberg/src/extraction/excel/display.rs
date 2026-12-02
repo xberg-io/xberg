@@ -580,7 +580,7 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
     // would render each section and join them, so pick the section a positive serial displays
     // with first, as Excel does.
     let sections = split_sections(code);
-    let section = sections.get(select_section(&sections, 1.0))?;
+    let section = sections.get(select_section(&sections, value.as_f64()))?;
     let code = section.text.as_str();
     let tokens = date_tokens(code)?;
     if !tokens.iter().any(|token| {
@@ -699,9 +699,19 @@ mod tests {
             format_datetime(&date, "yyyy-mm-dd;yyyy-mm-dd"),
             Some("2024-01-01".to_string())
         );
+        assert_eq!(format_datetime(&date, "yyyy-mm-dd;@"), Some("2024-01-01".to_string()));
+    }
+
+    #[test]
+    fn should_select_a_date_section_with_the_stored_serial() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
         assert_eq!(
-            format_datetime(&date, "yyyy-mm-dd;@"),
+            format_datetime(&date, "[>=45000]yyyy-mm-dd;dd/mm/yyyy"),
             Some("2024-01-01".to_string())
+        );
+        assert_eq!(
+            format_datetime(&date, "[>=46000]yyyy-mm-dd;dd/mm/yyyy"),
+            Some("01/01/2024".to_string())
         );
     }
 
