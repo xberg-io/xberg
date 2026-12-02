@@ -3136,13 +3136,18 @@ const BRACKET_OVER_BODY_SIZE: f32 = 1.05;
 
 /// The font size that sets the most non-bracket characters on `bracket`'s row, the larger size on a
 /// tie; `None` when the row holds no other text. Character count, not the nearest run, keeps a
-/// subscript or a lone math glyph from standing in for the body.
-fn row_body_size(segments: &[&SegmentData], bracket: &SegmentData) -> Option<f32> {
+/// subscript or a lone math glyph from standing in for the body. `script` is the run whose base is
+/// in question: a script set off the line never counts toward the body it would annotate, while
+/// body-size text after an oversized delimiter shares the delimiter's line and still counts.
+fn row_body_size(segments: &[&SegmentData], bracket: &SegmentData, script: usize) -> Option<f32> {
     let line = bracket.upright_baseline();
     let reach = bracket.font_size * crate::script_run::SCRIPT_ROW_MAX_BASELINE_FONT_FACTOR;
     let mut sizes: Vec<(f32, usize)> = Vec::new();
-    for segment in segments {
+    for (index, segment) in segments.iter().enumerate() {
         if is_lone_bracket(segment) || segment.text.trim().is_empty() {
+            continue;
+        }
+        if index == script && script_shift_fits(bracket, segment) {
             continue;
         }
         if (segment.upright_baseline() - line).abs() > reach {
@@ -3178,7 +3183,7 @@ pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, 
         return false;
     }
     let bracket = segments[base];
-    let Some(body) = row_body_size(segments, bracket) else {
+    let Some(body) = row_body_size(segments, bracket, index) else {
         return false;
     };
     body <= bracket.font_size && bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
