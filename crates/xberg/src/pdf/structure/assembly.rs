@@ -102,10 +102,27 @@ pub(crate) fn assemble_internal_document_with_inline_math(
             );
         }
 
+        let page_image_boxes: Vec<crate::types::BoundingBox> = images_by_page
+            .get(&((page_idx + 1) as u32))
+            .into_iter()
+            .flatten()
+            .filter_map(|&image_index| {
+                images
+                    .and_then(|imgs| imgs.get(image_index as usize))
+                    .and_then(|image| image.bounding_box)
+            })
+            .collect();
         let (paragraph_elem_map, page_end_transition_index) = if let Some(page_tables) = page_tables {
-            assemble_page_elements_with_tables(&mut builder, paragraphs, &page_tables, page_num, hyphen_witnesses)
+            assemble_page_elements_with_tables(
+                &mut builder,
+                paragraphs,
+                &page_tables,
+                page_num,
+                hyphen_witnesses,
+                &page_image_boxes,
+            )
         } else {
-            assemble_page_elements(&mut builder, paragraphs, page_num, hyphen_witnesses)
+            assemble_page_elements(&mut builder, paragraphs, page_num, hyphen_witnesses, &page_image_boxes)
         };
 
         if page_has_content {
@@ -172,6 +189,7 @@ fn assemble_page_elements(
     paragraphs: &[PdfParagraph],
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    image_boxes: &[crate::types::BoundingBox],
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let mut in_list = false;
     let mut open_regions = Vec::new();
@@ -185,12 +203,18 @@ fn assemble_page_elements(
             continue;
         }
 
-        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str());
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+            && !para.is_code_block
+            && !para.is_formula
+            && para.heading_level.is_none();
         let continues = in_list
             && list_anchor
                 .zip(continuation_tail)
                 .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
-        let keep_list = continues || (in_list && no_word);
+        // An image between the item and its remainder keeps its place: merging them would move
+        // the image ahead of text it follows.
+        let split_by_image =
+            continues && continuation_tail.is_some_and(|tail| image_sits_between(tail, para, image_boxes));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -198,7 +222,6 @@ fn assemble_page_elements(
             effective_layout_path(para),
             &mut in_list,
             page,
-            keep_list,
         );
 
         if para.is_list_item && !in_list {
@@ -220,6 +243,7 @@ fn assemble_page_elements(
         }
 
         if continues
+            && !split_by_image
             && !paragraph_has_scripts(para)
             && !para.is_formula
             && let Some(index) = open_item_element
@@ -231,7 +255,7 @@ fn assemble_page_elements(
                 || text.contains("^{")
                 || text.contains("_{")
                 || annotations.iter().any(|a| a.kind.math_display().is_some());
-            if !has_math && annotations.is_empty() {
+            if !has_math && annotations.is_empty() && !para.is_bold {
                 let (text, annotations) = trim_continuation(text, annotations);
                 builder.append_continuation(index, &text, &annotations);
                 paragraph_elem_map.push(ParagraphElementPosition {
@@ -247,6 +271,10 @@ fn assemble_page_elements(
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
         if para.is_list_item {
             open_item_element = Some(elem_idx);
+        } else if continues {
+            // The continuation was emitted on its own (math, a script, a formula or bold text).
+            // A later continuation must follow that element, not append ahead of it to the item.
+            open_item_element = None;
         }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
@@ -317,6 +345,24 @@ fn interleave_images_into_page(
         let elem = image_element(images, image_index, page_number);
         builder.push_element(elem);
     }
+}
+
+/// Whether a positioned image falls between `tail` and `paragraph`, in `paragraph`'s column.
+///
+/// A list item and its wrapped remainder are merged into one element, so the image would have
+/// no boundary to sit on and would be placed ahead of the item it follows.
+fn image_sits_between(
+    tail: &PdfParagraph,
+    paragraph: &PdfParagraph,
+    image_boxes: &[crate::types::BoundingBox],
+) -> bool {
+    let (Some((_, _, _, tail_top)), Some((left, _, right, top))) = (tail.block_bbox, paragraph.block_bbox) else {
+        return false;
+    };
+    image_boxes.iter().any(|image| {
+        let image_top = image.y1 as f32;
+        image_top < tail_top && image_top > top && (image.x0 as f32) < right && (image.x1 as f32) > left
+    })
 }
 
 fn image_target_element(
@@ -497,13 +543,18 @@ fn continues_list_item(
         || paragraph.is_code_block
         || paragraph.heading_level.is_some()
         || !same_text_column(tail, paragraph)
+        || !same_text_column(anchor, paragraph)
     {
         return false;
     }
     let text = paragraph_effective_text(paragraph, hyphen_witnesses);
     let tail_text = paragraph_effective_text(tail, hyphen_witnesses);
+    // A wrapped line sits on the line above; unpositioned paragraphs (the full-text shape) keep
+    // the text-only decision. A bare integer opener already needs the same pitch.
+    let positioned = tail.block_bbox.is_some() && paragraph.block_bbox.is_some();
     starts_a_continuation(&text)
         && (!bare_integer_start(&text) || tight_line_gap(tail, paragraph))
+        && (!positioned || tight_line_gap(tail, paragraph))
         && words_with_a_letter(&tail_text) >= 4
         && !ends_a_sentence(tail_text.trim_end())
 }
@@ -532,11 +583,14 @@ fn tight_line_gap(previous: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
 /// numbered list label. A source glyph that carries nothing (`\u{fffe}`, a checkbox) is skipped.
 fn starts_a_continuation(text: &str) -> bool {
     let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}');
+    // A source glyph can open the line (`☐ 100 - pressure`); the numbered-row scan must start at
+    // the first token that carries a glyph, not at the mark in front of it.
+    let numbered = trimmed.trim_start_matches(|c: char| !c.is_alphanumeric());
     // `100 - pressure` and `100.` are numbered rows, not the rest of the sentence above them.
     // A separator between digits is a decimal point or a thousands mark (`4.3`, `1,000`).
-    let digits_end = trimmed.find(|c: char| !c.is_ascii_digit()).unwrap_or(trimmed.len());
+    let digits_end = numbered.find(|c: char| !c.is_ascii_digit()).unwrap_or(numbered.len());
     if digits_end > 0 {
-        let after: Vec<char> = trimmed[digits_end..].chars().collect();
+        let after: Vec<char> = numbered[digits_end..].chars().collect();
         if let Some(separator_at) = after.iter().position(|c| !c.is_whitespace()) {
             let separator = after[separator_at];
             let between_digits =
@@ -1015,6 +1069,7 @@ fn assemble_page_elements_with_tables(
     tables: &[&crate::types::Table],
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    image_boxes: &[crate::types::BoundingBox],
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
@@ -1088,12 +1143,18 @@ fn assemble_page_elements_with_tables(
             continue;
         };
 
-        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str());
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+            && !para.is_code_block
+            && !para.is_formula
+            && para.heading_level.is_none();
         let continues = in_list
             && list_anchor
                 .zip(continuation_tail)
                 .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
-        let keep_list = continues || (in_list && no_word);
+        // An image between the item and its remainder keeps its place: merging them would move
+        // the image ahead of text it follows.
+        let split_by_image =
+            continues && continuation_tail.is_some_and(|tail| image_sits_between(tail, para, image_boxes));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -1101,7 +1162,6 @@ fn assemble_page_elements_with_tables(
             effective_layout_path(para),
             &mut in_list,
             page,
-            keep_list,
         );
 
         if para.is_list_item && !in_list {
@@ -1123,6 +1183,7 @@ fn assemble_page_elements_with_tables(
         }
 
         if continues
+            && !split_by_image
             && !paragraph_has_scripts(para)
             && !para.is_formula
             && let Some(index) = open_item_element
@@ -1134,7 +1195,7 @@ fn assemble_page_elements_with_tables(
                 || text.contains("^{")
                 || text.contains("_{")
                 || annotations.iter().any(|a| a.kind.math_display().is_some());
-            if !has_math && annotations.is_empty() {
+            if !has_math && annotations.is_empty() && !para.is_bold {
                 let (text, annotations) = trim_continuation(text, annotations);
                 builder.append_continuation(index, &text, &annotations);
                 paragraph_elem_map.push(ParagraphElementPosition {
@@ -1150,6 +1211,10 @@ fn assemble_page_elements_with_tables(
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
         if para.is_list_item {
             open_item_element = Some(elem_idx);
+        } else if continues {
+            // The continuation was emitted on its own (math, a script, a formula or bold text).
+            // A later continuation must follow that element, not append ahead of it to the item.
+            open_item_element = None;
         }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
@@ -1242,7 +1307,6 @@ fn transition_layout_path(
     next_path: Option<LayoutRegionPath>,
     in_list: &mut bool,
     page: Option<u32>,
-    keep_list: bool,
 ) {
     let next_regions = next_path
         .into_iter()
@@ -1257,9 +1321,9 @@ fn transition_layout_path(
         return;
     }
 
-    if !keep_list {
-        close_list(builder, in_list);
-    }
+    // The list cannot outlive the group that contains it: a renderer's `pop_container` removes
+    // the group entry alone, leaving the list open past its container.
+    close_list(builder, in_list);
     for _ in common_prefix..open_regions.len() {
         builder.push_group_end();
     }
@@ -3459,6 +3523,259 @@ mod tests {
                 id: 7,
                 class_name: Some(LayoutHintClass::Text),
             }),
+        }
+    }
+
+    fn list_item_at(text: &str, baseline_y: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_at(text, None, baseline_y);
+        paragraph.is_list_item = true;
+        paragraph
+    }
+
+    fn element_position(
+        document: &InternalDocument,
+        predicate: impl Fn(&crate::types::internal::InternalElement) -> bool,
+    ) -> usize {
+        document
+            .elements
+            .iter()
+            .position(predicate)
+            .expect("the element is emitted")
+    }
+
+    #[test]
+    fn a_no_word_code_block_ends_the_list() {
+        for with_table in [false, true] {
+            let code = |mut para: PdfParagraph| {
+                para.is_code_block = true;
+                para
+            };
+            let mut paragraphs = vec![
+                list_item_at("- an item with several words", 700.0),
+                code(make_paragraph("}", None)),
+            ];
+            if with_table {
+                paragraphs[0].layout_region_path = Some(nested_layout_path());
+            }
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document =
+                assemble_internal_document(vec![paragraphs], tables.as_slice(), None, &[], &Default::default());
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let code = element_position(&document, |element| element.kind == ElementKind::Code);
+            assert!(
+                list_end < code,
+                "a punctuation-only code block must close the list, not join it: {:?}",
+                document
+                    .elements
+                    .iter()
+                    .map(|element| &element.kind)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn a_no_word_heading_and_formula_end_the_list() {
+        for mut paragraph in [make_paragraph("†", Some(2)), make_paragraph("×", None)] {
+            if paragraph.heading_level.is_none() {
+                paragraph.is_formula = true;
+            }
+            let document = assemble_internal_document(
+                vec![vec![list_item_at("- an item with several words", 700.0), paragraph]],
+                &[],
+                None,
+                &[],
+                &Default::default(),
+            );
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let marker = element_position(&document, |element| {
+                matches!(element.kind, ElementKind::Heading { .. } | ElementKind::Formula)
+            });
+            assert!(list_end < marker, "a heading or formula must close the list");
+        }
+    }
+
+    #[test]
+    fn a_math_continuation_keeps_its_order_before_later_prose() {
+        for with_table in [false, true] {
+            let mut paragraphs = vec![
+                list_item_at("- the first value is expressed in", 700.0),
+                make_paragraph_in_box("where $x$ denotes the first value", 685.0, 40.0, 560.0),
+                make_paragraph_in_box("and the second value follows.", 670.0, 40.0, 560.0),
+            ];
+            if with_table {
+                paragraphs[0].layout_region_path = Some(nested_layout_path());
+            }
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document =
+                assemble_internal_document(vec![paragraphs], tables.as_slice(), None, &[], &Default::default());
+            let item = document
+                .elements
+                .iter()
+                .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+                .expect("the item is emitted");
+            assert!(
+                !item.text.contains("second value"),
+                "later prose must not be appended ahead of the emitted math continuation: {:?}",
+                item.text
+            );
+            let math = element_position(&document, |element| element.text.contains("where $x$"));
+            let later = element_position(&document, |element| element.text.starts_with("and the second value"));
+            assert!(math < later, "the math continuation must keep its reading order");
+        }
+    }
+
+    #[test]
+    fn an_image_between_an_item_and_its_remainder_keeps_the_boundary() {
+        let mut item = make_paragraph_in_box("- the item text continues below", 700.0, 40.0, 560.0);
+        item.is_list_item = true;
+        let rest = make_paragraph_in_box("on the following line", 685.0, 40.0, 560.0);
+        let image = make_image_at(
+            0,
+            1,
+            Some(crate::types::BoundingBox {
+                x0: 40.0,
+                y0: 686.0,
+                x1: 560.0,
+                y1: 687.0,
+            }),
+        );
+        let document = assemble_internal_document(
+            vec![vec![item, rest]],
+            &[],
+            Some(std::slice::from_ref(&image)),
+            &[(1u32, 0u32)],
+            &Default::default(),
+        );
+        let kinds = document
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::ListItem { .. } => Some("item"),
+                ElementKind::Image { .. } => Some("image"),
+                ElementKind::Paragraph => Some(element.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            ["item", "image", "on the following line"],
+            "the image must sit between the item and its remainder"
+        );
+    }
+
+    #[test]
+    fn a_continuation_chain_cannot_drift_out_of_the_item_column() {
+        let mut item = list_item_at("- alpha beta gamma delta", 700.0);
+        item.lines[0].segments[0].x = 10.0;
+        let mut first = make_paragraph_in_box("epsilon zeta eta theta", 685.0, 40.0, 560.0);
+        first.lines[0].segments[0].x = 40.0;
+        let mut second = make_paragraph_in_box("iota kappa lambda mu", 670.0, 40.0, 560.0);
+        second.lines[0].segments[0].x = 130.0;
+        let document = assemble_internal_document(vec![vec![item, first, second]], &[], None, &[], &Default::default());
+        let item = document
+            .elements
+            .iter()
+            .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+            .expect("the item is emitted");
+        assert_eq!(item.text, "alpha beta gamma delta epsilon zeta eta theta");
+        assert!(
+            document
+                .elements
+                .iter()
+                .any(|element| element.text == "iota kappa lambda mu"),
+            "a paragraph far outside the item's column stays separate"
+        );
+    }
+
+    #[test]
+    fn a_lowercase_continuation_must_sit_next_to_the_line_above_it() {
+        let mut item = list_item_at("- the result is expressed in", 700.0);
+        item.block_bbox = Some((40.0, 688.0, 560.0, 700.0));
+        let distant = make_paragraph_in_box("where other measurements differ.", 630.0, 40.0, 560.0);
+        let document = assemble_internal_document(vec![vec![item, distant]], &[], None, &[], &Default::default());
+        let item = document
+            .elements
+            .iter()
+            .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+            .expect("the item is emitted");
+        assert_eq!(item.text, "the result is expressed in");
+        assert!(
+            document
+                .elements
+                .iter()
+                .any(|element| element.text == "where other measurements differ.")
+        );
+    }
+
+    #[test]
+    fn bold_text_backed_continuation_keeps_its_annotation() {
+        let item = list_item_at("- the distance is measured in", 700.0);
+        let mut bold = PdfParagraph {
+            text: "meters per second.".to_string(),
+            lines: Vec::new(),
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: true,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((40.0, 673.0, 560.0, 685.0)),
+            word_count: PdfParagraph::compute_word_count("meters per second.", &[]),
+        };
+        bold.lines.clear();
+        let document = assemble_internal_document(vec![vec![item, bold]], &[], None, &[], &Default::default());
+        let paragraph = document
+            .elements
+            .iter()
+            .find(|element| element.text == "meters per second.")
+            .expect("the bold remainder is emitted on its own");
+        assert!(
+            paragraph
+                .annotations
+                .iter()
+                .any(|annotation| annotation.kind == AnnotationKind::Bold),
+            "the bold span must survive: {:?}",
+            paragraph.annotations
+        );
+    }
+
+    #[test]
+    fn a_layout_transition_closes_the_list_before_its_group() {
+        for continuation in [
+            make_paragraph_in_box("and the rest of it follows", 685.0, 40.0, 560.0),
+            make_paragraph("\u{fffe}", None),
+        ] {
+            let mut item = list_item_at("- first item here now", 700.0);
+            item.layout_region_path = Some(LayoutRegionPath {
+                root: LayoutRegionTag {
+                    id: 10,
+                    class_name: Some(LayoutHintClass::Text),
+                },
+                child: None,
+            });
+            let mut next = continuation;
+            next.layout_region_path = Some(LayoutRegionPath {
+                root: LayoutRegionTag {
+                    id: 11,
+                    class_name: Some(LayoutHintClass::Text),
+                },
+                child: None,
+            });
+            let document = assemble_internal_document(vec![vec![item, next]], &[], None, &[], &Default::default());
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let first_group_end = element_position(&document, |element| element.kind == ElementKind::GroupEnd);
+            assert!(
+                list_end < first_group_end,
+                "the list must close before the group that contains it ends"
+            );
         }
     }
 
