@@ -811,6 +811,10 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
             .env("HF_HOME", empty_cache.path())
             .env("HF_HUB_CACHE", empty_cache.path())
             .env("HF_HUB_OFFLINE", "1")
+            // The layout manager reads `$XBERG_CACHE_DIR/layout` before the platform cache, and that
+            // platform cache may already hold the models on CI or a developer machine. Point it at
+            // the empty directory too, or the pass succeeds and this test proves nothing. ~keep
+            .env("XBERG_CACHE_DIR", empty_cache.path())
             .output()
             .expect("run the child test");
         let report = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
