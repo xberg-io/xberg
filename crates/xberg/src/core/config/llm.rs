@@ -55,16 +55,17 @@ pub struct LlmConfig {
     /// the provider's standard environment variable (e.g., `OPENAI_API_KEY`) for the
     /// provider's own endpoint.
     ///
-    /// A gateway `base_url` (any host that is not `openai.com`) is not OpenAI's endpoint, so
-    /// an `openai/`-prefixed model sent there does not inherit `OPENAI_API_KEY`: set
-    /// `api_key` explicitly for gateway configurations.
+    /// A gateway `base_url` (any host that is neither `openai.com` nor a subdomain of it) is
+    /// not OpenAI's endpoint, so an `openai/`-prefixed model sent there does not inherit
+    /// `OPENAI_API_KEY`: set `api_key` explicitly for gateway configurations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
 
     /// Custom base URL override for the provider endpoint.
     ///
-    /// A gateway or proxy. With an `openai/` model and a host other than `openai.com`, the
-    /// configured model id is sent verbatim and no `OPENAI_API_KEY` fallback applies.
+    /// A gateway or proxy. With an `openai/` model and a host that is neither `openai.com`
+    /// nor a subdomain of it, the configured model id is sent verbatim and no
+    /// `OPENAI_API_KEY` fallback applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
 
