@@ -411,11 +411,11 @@ impl XlsRecordParser {
             0x00E0 => self.xf_record(data),
             0x0208 => self.row_record(data),
             0x007D => self.column_record(data),
-            0x0203 | 0x027E | 0x0006 | 0x00FD | 0x0205 | 0x0204 | 0x0201 => {
+            0x0203 | 0x027E | 0x0006 | 0x0205 | 0x0204 | 0x0201 => {
                 self.cell_record(data, 0);
             }
-            0x00BD => self.multi_cell_record(data, 0),
-            0x00BE => self.multi_cell_record(data, 0),
+            0x00BD => self.multi_rk_record(data, 0),
+            0x00BE => self.multi_blank_record(data, 0),
             _ => {}
         }
     }
@@ -488,7 +488,7 @@ impl XlsRecordParser {
         }
     }
 
-    fn multi_cell_record(&mut self, data: &[u8], offset: usize) {
+    fn multi_rk_record(&mut self, data: &[u8], offset: usize) {
         if data.len() < offset + 6 {
             return;
         }
@@ -500,6 +500,25 @@ impl XlsRecordParser {
             let start = offset + 4 + index * 6;
             entries.push((first + index as u32, u16::from_le_bytes([data[start], data[start + 1]])));
         }
+        self.insert_cell_styles(row, entries);
+    }
+
+    fn multi_blank_record(&mut self, data: &[u8], offset: usize) {
+        if data.len() < offset + 6 {
+            return;
+        }
+        let row = u16::from_le_bytes([data[offset], data[offset + 1]]) as u32;
+        let first = u16::from_le_bytes([data[offset + 2], data[offset + 3]]) as u32;
+        let styles = (data.len().saturating_sub(offset + 6)) / 2;
+        let mut entries = Vec::with_capacity(styles);
+        for index in 0..styles {
+            let start = offset + 4 + index * 2;
+            entries.push((first + index as u32, u16::from_le_bytes([data[start], data[start + 1]])));
+        }
+        self.insert_cell_styles(row, entries);
+    }
+
+    fn insert_cell_styles(&mut self, row: u32, entries: Vec<(u32, u16)>) {
         if let Some(sheet) = self.sheet() {
             for (col, style) in entries {
                 sheet.cell_formats.insert((row, col), style);
@@ -630,5 +649,46 @@ mod tests {
             |_, _| None,
         );
         assert_eq!(grid, vec![vec!["label".to_string(), String::new()]]);
+    }
+
+    fn parser_for_sheet() -> XlsRecordParser {
+        let mut parser = XlsRecordParser::default();
+        parser.current_sheet = Some(0);
+        parser.sheets.push(XlsSheetHints::default());
+        parser
+    }
+
+    #[test]
+    fn should_read_two_byte_styles_from_a_mulblank_record() {
+        let mut parser = parser_for_sheet();
+        // row 3, colFirst 1, XFs 5/6/7, colLast 3
+        let body = [3, 0, 1, 0, 5, 0, 6, 0, 7, 0, 3, 0];
+        parser.record(0x00BE, &body, 0);
+
+        let styles = &parser.sheets[0].cell_formats;
+        assert_eq!(styles.get(&(3, 1)), Some(&5));
+        assert_eq!(styles.get(&(3, 2)), Some(&6));
+        assert_eq!(styles.get(&(3, 3)), Some(&7));
+    }
+
+    #[test]
+    fn should_read_six_byte_entries_from_a_mulrk_record() {
+        let mut parser = parser_for_sheet();
+        // row 3, colFirst 1, three XF+RK entries, colLast 3
+        let body = [3, 0, 1, 0, 5, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 3, 0];
+        parser.record(0x00BD, &body, 0);
+
+        let styles = &parser.sheets[0].cell_formats;
+        assert_eq!(styles.get(&(3, 1)), Some(&5));
+        assert_eq!(styles.get(&(3, 2)), Some(&6));
+        assert_eq!(styles.get(&(3, 3)), Some(&7));
+    }
+
+    #[test]
+    fn should_not_treat_a_zero_fd_record_as_a_cell_record() {
+        let mut parser = parser_for_sheet();
+        // Only records carrying row, column and style fields are cell records.
+        parser.record(0x00FD, &[2, 0, b'o', b'k'], 0);
+        assert!(parser.sheets[0].cell_formats.is_empty());
     }
 }
