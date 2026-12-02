@@ -4,7 +4,7 @@
 use super::percentiles::{parse_aggregate_key, weighted_avg};
 use super::types::{
     ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, PerformancePercentiles, RankedFramework,
-    UnrankedFramework,
+    RegimeComparison, UnrankedFramework,
 };
 use crate::types::OutputFormat;
 use std::collections::HashMap;
@@ -666,20 +666,78 @@ fn build_cpu_seconds_ranking(
     cpu_seconds_ranking
 }
 
-/// Build cross-framework comparison rankings from aggregated data
+/// Build cross-framework comparison rankings from aggregated data.
 ///
 /// Uses the framework-mode-wide process aggregation so a native batch contributes
-/// once even when its document rows span several file-type or OCR buckets.
+/// once even when its document rows span several file-type or OCR buckets. Entries are
+/// partitioned by `timing_regime` first: warm rows are ranked only against warm rows and cold
+/// rows only against cold rows, so a serious warm-server measurement is never compared with a
+/// cold one that still pays process/model startup. The warm table is the headline whenever the
+/// run contains a warm lane; the cold table stays available for the cold-start story. The flat
+/// legacy fields mirror the cold table.
 pub(super) fn build_comparison(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
     cohort: Option<crate::bench_matrix::Cohort>,
 ) -> ComparisonData {
-    let competitive: HashMap<String, FrameworkModeAggregation> = by_framework_mode
+    let warm_rows = rows_for_regime(by_framework_mode, crate::types::TimingRegime::WarmInProcess);
+    let cold_rows = rows_for_regime(by_framework_mode, crate::types::TimingRegime::ColdProcess);
+    let warm = (!warm_rows.is_empty())
+        .then(|| build_regime_comparison(&warm_rows, crate::types::TimingRegime::WarmInProcess, cohort));
+    let cold = (!cold_rows.is_empty())
+        .then(|| build_regime_comparison(&cold_rows, crate::types::TimingRegime::ColdProcess, cohort));
+    let headline_timing_regime = if warm.is_some() {
+        crate::types::TimingRegime::WarmInProcess
+    } else {
+        crate::types::TimingRegime::ColdProcess
+    };
+    let headline = warm.clone().or_else(|| cold.clone()).unwrap_or_default();
+    let legacy = cold.clone().unwrap_or_default();
+    let mut excluded_timing_regimes = excluded_regime_entries(by_framework_mode);
+    excluded_timing_regimes.sort_by(compare_unranked);
+
+    ComparisonData {
+        headline_timing_regime,
+        headline,
+        warm,
+        cold,
+        excluded_timing_regimes,
+        throughput_ranking: legacy.throughput_ranking,
+        memory_ranking: legacy.memory_ranking,
+        quality_ranking_markdown: legacy.quality_ranking_markdown,
+        quality_ranking_plaintext: legacy.quality_ranking_plaintext,
+        pdf_quality_ranking_markdown: legacy.pdf_quality_ranking_markdown,
+        pdf_quality_ranking_plaintext: legacy.pdf_quality_ranking_plaintext,
+        pdf_tf1_ranking_markdown: legacy.pdf_tf1_ranking_markdown,
+        pdf_tf1_ranking_plaintext: legacy.pdf_tf1_ranking_plaintext,
+        pdf_sf1_ranking_markdown: legacy.pdf_sf1_ranking_markdown,
+        pdf_reading_order_ranking_markdown: legacy.pdf_reading_order_ranking_markdown,
+        pdf_reading_order_ranking_plaintext: legacy.pdf_reading_order_ranking_plaintext,
+        pages_per_sec_ranking: legacy.pages_per_sec_ranking,
+        cpu_seconds_ranking: legacy.cpu_seconds_ranking,
+        deltas_vs_baseline: legacy.deltas_vs_baseline,
+        pareto_frontier: legacy.pareto_frontier,
+        unranked_frameworks: legacy.unranked_frameworks,
+    }
+}
+
+/// Aggregations whose process lifecycle is exactly `regime`.
+fn rows_for_regime(
+    by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
+    regime: crate::types::TimingRegime,
+) -> HashMap<String, FrameworkModeAggregation> {
+    by_framework_mode
         .iter()
-        .filter(|(_, aggregation)| aggregation.timing_regime == crate::types::TimingRegime::ColdProcess)
+        .filter(|(_, aggregation)| aggregation.timing_regime == regime)
         .map(|(key, aggregation)| (key.clone(), aggregation.clone()))
-        .collect();
-    let by_framework_mode = &competitive;
+        .collect()
+}
+
+/// Rank one timing regime's rows.
+fn build_regime_comparison(
+    by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
+    timing_regime: crate::types::TimingRegime,
+    cohort: Option<crate::bench_matrix::Cohort>,
+) -> RegimeComparison {
     let optional_keys = optional_aggregate_keys(cohort);
     let collected = collect_comparison_metrics(by_framework_mode);
 
@@ -722,16 +780,11 @@ pub(super) fn build_comparison(
 
     let pareto_frontier = build_pareto_frontier(by_framework_mode);
 
-    // `by_framework_mode` is a `HashMap`, so iteration order (and thus push order above) is
-    // nondeterministic; sort for reproducible output.
     let mut unranked_frameworks = collected.unranked_frameworks;
-    unranked_frameworks.sort_by(|a, b| {
-        a.framework_mode
-            .cmp(&b.framework_mode)
-            .then_with(|| a.reason.cmp(&b.reason))
-    });
+    unranked_frameworks.sort_by(compare_unranked);
 
-    ComparisonData {
+    RegimeComparison {
+        timing_regime,
         throughput_ranking,
         memory_ranking,
         quality_ranking_markdown,
@@ -749,6 +802,35 @@ pub(super) fn build_comparison(
         pareto_frontier,
         unranked_frameworks,
     }
+}
+
+/// Aggregations whose regime is Mixed or Unknown cannot be assigned to either table without
+/// pretending a lifecycle they do not have; record them in `excluded_timing_regimes` so their
+/// absence from warm and cold is explicit rather than silent. ~keep
+fn excluded_regime_entries(all_rows: &HashMap<String, FrameworkModeAggregation>) -> Vec<UnrankedFramework> {
+    all_rows
+        .iter()
+        .filter(|(_, aggregation)| {
+            matches!(
+                aggregation.timing_regime,
+                crate::types::TimingRegime::Mixed | crate::types::TimingRegime::Unknown
+            )
+        })
+        .map(|(key, aggregation)| UnrankedFramework {
+            framework_mode: key.clone(),
+            reason: format!(
+                "timing regime {:?} cannot be pooled into the warm or cold table; \
+                 excluded from both rankings",
+                aggregation.timing_regime
+            ),
+        })
+        .collect()
+}
+
+fn compare_unranked(a: &UnrankedFramework, b: &UnrankedFramework) -> std::cmp::Ordering {
+    a.framework_mode
+        .cmp(&b.framework_mode)
+        .then_with(|| a.reason.cmp(&b.reason))
 }
 
 /// Build the non-dominated (pages/sec ↑, SF1 ↑, peak-RSS ↓) frontier across markdown frameworks.

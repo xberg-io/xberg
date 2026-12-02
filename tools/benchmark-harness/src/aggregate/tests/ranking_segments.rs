@@ -65,6 +65,127 @@ fn default_capabilities_are_unknown_and_unranked() {
     );
     assert!(aggregated.comparison.throughput_ranking.is_empty());
     assert!(aggregated.comparison.memory_ranking.is_empty());
+    assert_eq!(aggregated.comparison.excluded_timing_regimes.len(), 1);
+}
+
+fn ranking_keys(ranking: &[RankedFramework]) -> Vec<String> {
+    ranking.iter().map(|entry| entry.framework_mode.clone()).collect()
+}
+
+#[test]
+fn comparison_segments_warm_and_cold_with_warm_as_the_headline() {
+    let cold_xberg = create_test_result(
+        "xberg-markdown-baseline",
+        "pdf",
+        OcrStatus::NotUsed,
+        2_000,
+        500_000.0,
+        10_000_000,
+    );
+    let mut warm_xberg = create_test_result(
+        "xberg-markdown-baseline-steady-state",
+        "pdf",
+        OcrStatus::NotUsed,
+        100,
+        10_000_000.0,
+        20_000_000,
+    );
+    warm_xberg.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+    warm_xberg.framework_capabilities.resource_measurement_scope =
+        crate::types::ResourceMeasurementScope::HarnessProcessLatencyOnly;
+    let mut warm_docling = create_test_result("docling", "pdf", OcrStatus::NotUsed, 120, 8_000_000.0, 30_000_000);
+    warm_docling.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+
+    let aggregated = aggregate_new_format(&[cold_xberg, warm_xberg, warm_docling]);
+    let comparison = &aggregated.comparison;
+
+    assert_eq!(
+        comparison.headline_timing_regime,
+        crate::types::TimingRegime::WarmInProcess
+    );
+    let warm = comparison.warm.as_ref().expect("warm table");
+    assert_eq!(warm.timing_regime, crate::types::TimingRegime::WarmInProcess);
+    let warm_keys = ranking_keys(&warm.throughput_ranking);
+    assert!(
+        warm_keys
+            .iter()
+            .any(|key| key.starts_with("xberg-markdown-baseline-steady-state")),
+        "warm xberg must rank in the warm table: {warm_keys:?}"
+    );
+    assert!(
+        warm_keys.iter().any(|key| key.starts_with("docling")),
+        "warm docling must rank in the warm table: {warm_keys:?}"
+    );
+    assert_eq!(
+        ranking_keys(&comparison.headline.throughput_ranking),
+        warm_keys,
+        "the headline table must be the warm table"
+    );
+
+    let cold = comparison.cold.as_ref().expect("cold table");
+    assert_eq!(cold.timing_regime, crate::types::TimingRegime::ColdProcess);
+    assert_eq!(
+        ranking_keys(&cold.throughput_ranking),
+        vec!["xberg-markdown-baseline:single"]
+    );
+    assert_eq!(
+        ranking_keys(&comparison.throughput_ranking),
+        vec!["xberg-markdown-baseline:single"],
+        "legacy flat fields must mirror the cold table"
+    );
+}
+
+#[test]
+fn a_single_regime_framework_still_ranks_in_its_own_table() {
+    let mut warm_only = create_test_result("docling", "pdf", OcrStatus::NotUsed, 120, 8_000_000.0, 30_000_000);
+    warm_only.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+    let warm_aggregated = aggregate_new_format(&[warm_only]);
+    let warm_comparison = &warm_aggregated.comparison;
+
+    assert_eq!(
+        warm_comparison.headline_timing_regime,
+        crate::types::TimingRegime::WarmInProcess
+    );
+    let warm = warm_comparison.warm.as_ref().expect("warm table");
+    assert_eq!(warm.throughput_ranking.len(), 1);
+    assert_eq!(warm.throughput_ranking[0].framework_mode, "docling:markdown:single");
+    assert_eq!(warm.throughput_ranking[0].rank, 1);
+    assert!(warm_comparison.cold.is_none());
+    assert!(warm_comparison.throughput_ranking.is_empty());
+
+    let cold_only = create_test_result("tika", "pdf", OcrStatus::NotUsed, 500, 2_000_000.0, 10_000_000);
+    let cold_aggregated = aggregate_new_format(&[cold_only]);
+    let cold_comparison = &cold_aggregated.comparison;
+
+    assert_eq!(
+        cold_comparison.headline_timing_regime,
+        crate::types::TimingRegime::ColdProcess
+    );
+    let cold = cold_comparison.cold.as_ref().expect("cold table");
+    assert_eq!(cold.throughput_ranking.len(), 1);
+    assert_eq!(cold.throughput_ranking[0].framework_mode, "tika:markdown:single");
+    assert_eq!(cold.throughput_ranking[0].rank, 1);
+    assert!(cold_comparison.warm.is_none());
+    assert_eq!(cold_comparison.throughput_ranking.len(), 1);
+}
+
+#[test]
+fn mixed_regimes_are_recorded_as_excluded_instead_of_vanishing() {
+    let cold = create_test_result("same-name", "pdf", OcrStatus::NotUsed, 1_000, 1_000_000.0, 10_000_000);
+    let mut warm = cold.clone();
+    warm.file_path = std::path::PathBuf::from("second.pdf");
+    warm.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+
+    let aggregated = aggregate_new_format(&[cold, warm]);
+
+    assert!(aggregated.comparison.warm.is_none());
+    assert!(aggregated.comparison.cold.is_none());
+    assert_eq!(aggregated.comparison.excluded_timing_regimes.len(), 1);
+    assert!(
+        aggregated.comparison.excluded_timing_regimes[0]
+            .reason
+            .contains("Mixed")
+    );
 }
 
 #[test]

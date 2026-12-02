@@ -363,14 +363,18 @@ batch manager), the first request is discarded as warmup, and measured durations
 request round trip. Spawn, readiness and that warmup are recorded separately as
 `cold_start_duration_ms`; they never enter iteration durations or statistics. `--warmup 0` is
 rejected for a steady-state adapter.
-The warm rows remain in detailed output and provenance rather than being pooled with cold
-measurements: the comparison builder ranks only `cold_process` rows, so a warm lane is compared
-against other warm lanes, never against a cold one. The cold wrapper paths (`sync`/`batch` and the
-`docling_jobkit` entry point) remain available as the separate end-to-end cold column.
+The comparison is partitioned by timing regime instead of dropping warm rows: `comparison.warm`
+ranks warm lanes against warm lanes, `comparison.cold` ranks cold lanes against cold lanes, and
+`comparison.headline` is the published table, warm-first (warm whenever the run contains a warm
+lane). The flat `throughput_ranking` and friends mirror the cold table for older consumers, so a
+framework appears only in the regime table(s) it actually measured. The cold wrapper paths
+(`sync`/`batch` and the `docling_jobkit` entry point) remain available as the separate end-to-end
+cold column. Mixed/Unknown lifecycles are listed in `comparison.excluded_timing_regimes` rather
+than being pooled into either table.
 In batch mode, explicitly select
 `xberg-{markdown|plaintext}-{baseline|layout}-steady-state-batch`. This lane retains one
 `xberg::Engine`, discards complete warmup batches, then records each measured batch invocation.
-It is diagnostic-only and remains excluded from cold cross-framework rankings by its
+It is diagnostic-only and remains in the warm table (never the cold one) by its
 `warm_in_process` timing regime. A warm-server batch lane (Docling `server-batch`) does report its
 own batch cold start, because spawn-through-warmup is a real end-to-end batch initialization; the
 in-process Engine lane does not, because its only cold probe is single-file.

@@ -627,9 +627,11 @@ line, and runs the first request as a discarded warmup.
   mode remain available as the separate end-to-end cold batch column.
 
 `timing_regime` is `warm_in_process` for these rows, the same regime the retained Xberg Engine
-rows use. The existing comparison builder ranks only `cold_process` rows, so warm rows stay in
-detailed output/provenance instead of being pooled with cold measurements; the `cold_start_duration_ms`
-field keeps the initialization cost visible rather than dropping it.
+rows use. The comparison builder partitions by timing regime: warm rows are ranked in
+`comparison.warm` against other warm rows, cold rows in `comparison.cold` against other cold rows,
+and the published `comparison.headline` is warm-first (warm whenever the run contains a warm lane).
+`cold_start_duration_ms` keeps the initialization cost visible in both regimes rather than
+dropping it.
 
 ## Migration from v2.13.0 to v2.14.0
 
@@ -651,6 +653,12 @@ accepts only the current version.
   never 0.
 - **`omnidocbench_official`**: OmniDocBench's official evaluator results per framework, when
   `consolidate --omnidocbench-official` supplies them.
+- **`ComparisonData.headline_timing_regime` / `headline` / `warm` / `cold` / `excluded_timing_regimes`**:
+  rankings are now partitioned by `timing_regime`. `headline` is the published table and is
+  warm-first; `warm` and `cold` keep each regime available separately. The flat ranking fields
+  (`throughput_ranking`, …) remain and mirror `cold` for older consumers, so a warm-only run has
+  empty flat rankings but a populated `warm`/`headline` table. Mixed/Unknown lifecycles are listed
+  in `excluded_timing_regimes` instead of silently disappearing.
 - **`BatchEntryPoint.docling_server_batch`**: Docling batch rows now come from one retained
   `server-batch` child (`timing_scope: warm_steady_state`, `timing_regime: warm_in_process`), and
   carry the spawn-through-warmup `cold_start_duration_ms` that the previous cold lane folded into
@@ -871,67 +879,95 @@ predate it.
 
 ## ComparisonData
 
-Contains all cross-framework rankings split by output format for quality metrics:
+Contains all cross-framework rankings. Rankings are partitioned by timing regime first: `warm`
+contains retained-engine / persistent-server rows and `cold` contains fresh-process rows. The
+`headline` table is the published comparison and is warm-first — it equals `warm` whenever the run
+has a warm lane, otherwise `cold`. The flat ranking fields below mirror `cold` for older consumers.
 
 ```json
 {
+  "headline_timing_regime": "warm_in_process|cold_process",
+  "headline": {
+    /* RegimeComparison — the published table: warm when present, otherwise cold */
+  },
+  "warm": {
+    /* RegimeComparison | absent — warm steady-state rows only */
+  },
+  "cold": {
+    /* RegimeComparison | absent — cold end-to-end rows only */
+  },
+  "excluded_timing_regimes": [
+    /* UnrankedFramework[] — Mixed/Unknown rows that cannot be assigned to either table */
+  ],
   "throughput_ranking": [
-    /* RankedFramework[] — segmented by (output_format, mode), see below */
+    /* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */
   ],
   "memory_ranking": [
-    /* RankedFramework[] — segmented by (output_format, mode), see below */
+    /* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */
   ],
   "quality_ranking_markdown": [
-    /* RankedFramework[] — markdown-only (combined quality with SF1 term) */
+    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
   ],
   "quality_ranking_plaintext": [
-    /* RankedFramework[] — plaintext-only (combined quality, no SF1 term) */
+    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
   ],
   "pdf_quality_ranking_markdown": [
-    /* RankedFramework[] — markdown-only, never plaintext */
+    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
   ],
   "pdf_quality_ranking_plaintext": [
-    /* RankedFramework[] — plaintext-only */
+    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
   ],
   "pdf_tf1_ranking_markdown": [
-    /* RankedFramework[] — markdown-only */
+    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
   ],
   "pdf_tf1_ranking_plaintext": [
-    /* RankedFramework[] — plaintext-only */
+    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
   ],
   "pdf_sf1_ranking_markdown": [
-    /* RankedFramework[] — markdown-only, never plaintext */
+    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
   ],
   "pdf_reading_order_ranking_markdown": [
-    /* RankedFramework[] — markdown-only, coverage-adjusted median reading order (v2.12.0+) */
+    /* RankedFramework[] — legacy mirror of `cold`, markdown-only (v2.12.0+) */
   ],
   "pdf_reading_order_ranking_plaintext": [
-    /* RankedFramework[] — plaintext-only (v2.12.0+) */
+    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only (v2.12.0+) */
   ],
   "pages_per_sec_ranking": [
-    /* RankedFramework[] — descending, higher pages/sec first (v2.7.0+); segmented by
-       (output_format, mode), see below */
+    /* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */
   ],
   "cpu_seconds_ranking": [
-    /* RankedFramework[] — ascending, lower CPU-seconds first (v2.7.0+); segmented by
-       (output_format, mode), see below */
+    /* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */
   ],
   "deltas_vs_baseline": {
     "<aggregate_key>": {
       /* DeltaMetrics, computed against this entry's own (output_format, mode) segment's
          highest-throughput row — not a single cross-segment baseline. The segment baseline row
-         itself gets no entry (see RankedFramework below for why segments exist). */
+         itself gets no entry (see RankedFramework below for why segments exist). Legacy mirror
+         of `cold`. */
     }
   },
   "pareto_frontier": [
-    /* ParetoPoint[] — non-dominated (pages/sec, SF1, peak-RSS) points, markdown only (v2.7.0+) */
+    /* ParetoPoint[] — legacy mirror of `cold` (v2.7.0+) */
   ],
   "unranked_frameworks": [
-    /* UnrankedFramework[] — attempted frameworks excluded from a ranking above, with why
-       (v2.10.0+, see below) */
+    /* UnrankedFramework[] — legacy mirror of `cold`'s exclusions (v2.10.0+) */
   ]
 }
 ```
+
+### RegimeComparison
+
+A `RegimeComparison` carries the same ranking field set as the flat `ComparisonData` fields:
+`throughput_ranking`, `memory_ranking`, `quality_ranking_*`, the PDF rankings,
+`pages_per_sec_ranking`, `cpu_seconds_ranking`, `deltas_vs_baseline`, `pareto_frontier` and
+`unranked_frameworks`. Every ranking inside is built only from rows whose `timing_regime` equals
+`timing_regime`, so a warm row and a cold row never share a `rank` or `relative` value.
+
+A framework appears only in the regime table(s) it actually measured. A warm-only framework is
+absent from `cold` (and from the legacy flat fields); a cold-only framework is absent from `warm`.
+Mixed/Unknown rows are listed in `excluded_timing_regimes` with a reason rather than being pooled
+into either table.
+
 
 ### UnrankedFramework (v2.10.0+)
 

@@ -26,6 +26,34 @@ fn print_framework_summaries(aggregated: &benchmark_harness::NewConsolidatedResu
     }
 }
 
+/// Report which regime the published comparison covers and how many rows each table holds.
+///
+/// `aggregated.json` carries `comparison.headline` (warm-first) plus the explicit `warm` and
+/// `cold` tables; this summary is the CLI view of the same selection so a run log names the
+/// headline regime instead of leaving a reader to infer it. ~keep
+fn print_comparison_summary(aggregated: &benchmark_harness::NewConsolidatedResults) {
+    let comparison = &aggregated.comparison;
+    println!(
+        "Comparison headline: {:?} ({} ranked framework(s))",
+        comparison.headline_timing_regime,
+        comparison.headline_table().throughput_ranking.len()
+    );
+    match comparison.warm.as_ref() {
+        Some(warm) => println!("  Warm table: {} ranked framework(s)", warm.throughput_ranking.len()),
+        None => println!("  Warm table: none in this run"),
+    }
+    match comparison.cold.as_ref() {
+        Some(cold) => println!("  Cold table: {} ranked framework(s)", cold.throughput_ranking.len()),
+        None => println!("  Cold table: none in this run"),
+    }
+    for excluded in &comparison.excluded_timing_regimes {
+        println!(
+            "  Excluded from both tables: {} ({})",
+            excluded.framework_mode, excluded.reason
+        );
+    }
+}
+
 /// Embed an OmniDocBench official report whose frameworks all appear in the consolidated results.
 fn attach_omnidocbench_official(
     aggregated: &mut benchmark_harness::NewConsolidatedResults,
@@ -95,6 +123,7 @@ pub(crate) fn execute(inputs: Vec<PathBuf>, output: PathBuf, omnidocbench_offici
     );
 
     print_framework_summaries(&aggregated);
+    print_comparison_summary(&aggregated);
 
     std::fs::create_dir_all(&output).map_err(benchmark_harness::Error::Io)?;
 
