@@ -331,6 +331,15 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
 /// letters (`V I`, `I V I`) that a two-column display split out of a bracketed block. It clusters
 /// into a heading font and reads as an all-caps title, but it names no section.
 fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
+    // A matrix is a stack of rows, so more than one fragment must show the display that split
+    // them. A lone `U S` is a title, and demoting it loses a real heading.
+    let fragments = paragraphs
+        .iter()
+        .filter(|para| is_matrix_fragment(effective_text(para).trim()))
+        .count();
+    if fragments < 2 {
+        return;
+    }
     for para in paragraphs {
         let text = effective_text(para);
         if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
@@ -3590,6 +3599,27 @@ mod tests {
 
         demote_heading_runs(std::slice::from_mut(&mut page));
         assert!(page.iter().all(|paragraph| paragraph.heading_level == Some(2)));
+    }
+
+    /// A lone line of separated capitals is a title (`U S` for United States), not a matrix row:
+    /// only a page with more than one such fragment shows the display that split them.
+    #[test]
+    fn a_spaced_initials_heading_survives_without_matrix_context() {
+        let mut heading = paragraph_with_text("U S");
+        heading.heading_level = Some(2);
+        demote_matrix_fragment_headings(std::slice::from_mut(&mut heading));
+        assert_eq!(heading.heading_level, Some(2));
+    }
+
+    #[test]
+    fn stacked_matrix_row_fragments_lose_their_heading_level() {
+        let mut rows = ["V I", "I V I"].map(|text| {
+            let mut row = paragraph_with_text(text);
+            row.heading_level = Some(2);
+            row
+        });
+        demote_matrix_fragment_headings(&mut rows);
+        assert!(rows.iter().all(|row| row.heading_level.is_none()));
     }
 
     #[test]
