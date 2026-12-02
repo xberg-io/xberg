@@ -227,7 +227,10 @@ fn assemble_page_elements(
             let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
             // A math sentinel must stay in an element of its own to render as math; a plain
             // paragraph joins the item's text and keeps its formatting annotations.
-            let has_math = text.contains(['$', '\\']) || annotations.iter().any(|a| a.kind.math_display().is_some());
+            let has_math = text.contains(['$', '\\'])
+                || text.contains("^{")
+                || text.contains("_{")
+                || annotations.iter().any(|a| a.kind.math_display().is_some());
             if !has_math && annotations.is_empty() {
                 let (text, annotations) = trim_continuation(text, annotations);
                 builder.append_continuation(index, &text, &annotations);
@@ -1127,7 +1130,10 @@ fn assemble_page_elements_with_tables(
             let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
             // A math sentinel must stay in an element of its own to render as math; a plain
             // paragraph joins the item's text and keeps its formatting annotations.
-            let has_math = text.contains(['$', '\\']) || annotations.iter().any(|a| a.kind.math_display().is_some());
+            let has_math = text.contains(['$', '\\'])
+                || text.contains("^{")
+                || text.contains("_{")
+                || annotations.iter().any(|a| a.kind.math_display().is_some());
             if !has_math && annotations.is_empty() {
                 let (text, annotations) = trim_continuation(text, annotations);
                 builder.append_continuation(index, &text, &annotations);
