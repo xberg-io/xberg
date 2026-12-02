@@ -44,10 +44,15 @@ the few files heifer rejects.
 
 `heic` depends on `heifer` 0.10.2. `extraction/heif.rs` reads the image with
 `heifer::read_info`, checks its dimensions against `SecurityLimits` before any
-pixel is decoded, decodes to sRGB with `heifer::decode_srgb_rgba8` under
-`Options::with_max_pixels` and `Options::with_fallback_to_coded_color(true)`,
-and re-encodes PNG as before. HEIF output (`ImageOutputFormat::Heif`) is
-encoded with `heifer::encode_rgba8`. The `xberg-libheif` crate is removed and
+pixel is decoded, and decodes to sRGB with `heifer::decode_srgb_rgba8` under
+`Options::with_max_pixels` (scaled to one-quarter of `max_content_size / 4` to
+account for `heifer`'s 4x derived-image pixel allowance, without enabling
+`with_fallback_to_coded_color`). Because `heifer` 0.10.2 rejects PQ/HLG HDR
+transfer characteristics on the strict sRGB path, `extraction/heif.rs` and
+`core/image_encode.rs` fall back to `heifer::decode_hdr_with_options` with
+Reinhard shoulder tone-mapping only when that HDR error occurs, and re-encode
+PNG as before. HEIF output (`ImageOutputFormat::Heif`) is encoded with
+`heifer::EncodeOptions` via `encode_rgba8`. The `xberg-libheif` crate is removed and
 no longer published. `heic-dynamic` stays as an alias of `heic` so existing
 feature lists still build.
 
@@ -68,9 +73,10 @@ The Windows `-no-gpl-lgpl` CLI archive and its licence audit are removed: with n
 codec to compile out it would match the default archive. The x265 archive and
 image checks stay, as guards against a native codec coming back.
 
-This supersedes ADR-0015 (no artifact links x265 or libheif, so the NIF needs no
-GPL licence or source offer), ADR-0016 (no Windows libheif to link) and
-ADR-0019 (no libheif to open).
+Accepting this decision will supersede ADR-0015 (no artifact links x265 or
+libheif, so the NIF needs no GPL licence or source offer), ADR-0016 (no Windows
+libheif to link) and ADR-0019 (no libheif to open). Their status stays
+`accepted` until this record moves from `proposed` to `accepted`.
 
 ### Consequences
 

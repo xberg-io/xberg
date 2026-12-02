@@ -10,7 +10,7 @@ description = "Package and verify every crates.io crate standalone with warnings
 run = "python3 scripts/ci/rust/verify-crate-packages.py"
 
 ["rust:check:licenses"]
-description = "Enforce deny.toml on every shipped crate graph: CLI default, --features all, the Windows no-heic archive, and each binding default"
+description = "Enforce deny.toml on every shipped crate graph: CLI default, --features all, and each binding default"
 run = "bash scripts/ci/check-licenses.sh"
 
 ["rust:build:dev"]

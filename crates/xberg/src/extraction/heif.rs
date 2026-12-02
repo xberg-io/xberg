@@ -14,18 +14,23 @@ use crate::extractors::security::SecurityLimits;
 
 #[cfg(feature = "heic")]
 const HEIF_TO_PNG_BUFFER_COUNT: u64 = 3;
+/// `heifer::check_derived_graph` admits derived images (`grid`/`iovl`) up to 4× `max_pixels`,
+/// so scaling the RGBA pixel budget by this factor keeps the worst-case derived decode within
+/// `SecurityLimits::max_content_size`. ~keep
+#[cfg(feature = "heic")]
+const HEIFER_DERIVED_PIXEL_MULTIPLIER: u64 = 4;
 
 /// heifer's decode options under `limits`: its pixel cap covers every image it assembles,
-/// including a grid canvas before its `clap` crop, so it is derived from the RGBA byte budget
-/// rather than from the displayed size.
+/// including a grid canvas before its `clap` crop, divided by `HEIFER_DERIVED_PIXEL_MULTIPLIER`
+/// so derived graphs stay within the RGBA byte budget. Strict sRGB conversion stays enabled so
+/// unconvertible ICC/PQ/HLG profiles surface as `Unsupported` instead of entering PNG untagged.
 #[cfg(feature = "heic")]
 pub(crate) fn heifer_options(limits: &SecurityLimits) -> heifer::Options {
     let rgba_bytes = u64::from(image::ColorType::Rgba8.bytes_per_pixel());
-    let max_pixels = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX) / rgba_bytes;
+    let max_pixels =
+        u64::try_from(limits.max_content_size).unwrap_or(u64::MAX) / rgba_bytes / HEIFER_DERIVED_PIXEL_MULTIPLIER;
     // heifer reads 0 as "its default limit", so a budget under one pixel stays at one. ~keep
-    let options = heifer::Options::new()
-        .with_max_pixels(max_pixels.max(1))
-        .with_fallback_to_coded_color(true);
+    let options = heifer::Options::new().with_max_pixels(max_pixels.max(1));
     // heifer 0.10.2 spawns an AV1 alpha worker whenever `max_threads != 1`, which panics on
     // threadless WASM. Force sequential decoding on wasm32 while leaving native defaults alone. ~keep
     #[cfg(target_arch = "wasm32")]
@@ -86,10 +91,72 @@ pub(crate) fn is_heif_container(bytes: &[u8]) -> bool {
     )
 }
 
+/// Linearises sRGB transfer for tone-mapped linear highlights above `0.5` BT.2408 reference white.
+#[cfg(feature = "heic")]
+fn tone_map_shoulder(largest: f32, peak: f32) -> f32 {
+    const KNEE: f32 = 0.5;
+    if peak <= 1.0 || largest <= KNEE {
+        largest
+    } else {
+        let slope = (peak - KNEE) / (1.0 - KNEE);
+        let t = (largest - KNEE) / (peak - KNEE);
+        KNEE + (1.0 - KNEE) * slope * t / (1.0 + (slope - 1.0) * t)
+    }
+}
+
+#[cfg(feature = "heic")]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn linear_to_srgb_u8(linear: f32) -> u8 {
+    let clamped = linear.clamp(0.0, 1.0);
+    let srgb = if clamped <= 0.003_130_8 {
+        12.92 * clamped
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Headroom cap matching Apple's ImageIO default passed to `heifer::decode_hdr_with_options`.
+#[cfg(feature = "heic")]
+pub(crate) const HDR_MAX_HEADROOM: f32 = 4.0;
+
+/// Returns whether `decode_srgb_rgba8` refused an HDR (PQ/HLG) transfer function that `heifer 0.10.2`
+/// exposes through `decode_hdr_with_options`.
+#[cfg(feature = "heic")]
+pub(crate) fn is_hdr_transfer_error(error: &heifer::Error) -> bool {
+    matches!(error, heifer::Error::Unsupported(message) if message.contains("HDR"))
+}
+
+/// Converts linear HDR pixels from `heifer::decode_hdr_with_options` into SDR sRGB RGBA8.
+/// Used only when `decode_srgb_rgba8` reports a PQ/HLG transfer on `heifer 0.10.2`.
+#[cfg(feature = "heic")]
+pub(crate) fn hdr_to_srgb_rgba8(hdr: &heifer::HdrImage) -> Vec<u8> {
+    let peak = hdr
+        .data
+        .chunks_exact(3)
+        .map(|px| px[0].max(px[1]).max(px[2]))
+        .fold(0.0f32, f32::max);
+    let mut rgba = Vec::with_capacity(hdr.width as usize * hdr.height as usize * 4);
+    for px in hdr.data.chunks_exact(3) {
+        let largest = px[0].max(px[1]).max(px[2]);
+        let scale = if largest > 0.0 {
+            tone_map_shoulder(largest, peak) / largest
+        } else {
+            0.0
+        };
+        rgba.push(linear_to_srgb_u8(px[0] * scale));
+        rgba.push(linear_to_srgb_u8(px[1] * scale));
+        rgba.push(linear_to_srgb_u8(px[2] * scale));
+        rgba.push(255);
+    }
+    rgba
+}
+
 /// Decode any HEIF-family container to PNG bytes with heifer.
 ///
-/// Decoded as interleaved RGBA, then re-encoded as PNG so the result can flow
-/// through the existing OCR / image pipeline without further special-casing.
+/// Decoded as interleaved sRGB RGBA (or tone-mapped from linear HDR on PQ/HLG),
+/// then re-encoded as PNG so the result can flow through the existing OCR / image
+/// pipeline without further special-casing.
 #[cfg(feature = "heic")]
 pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Result<Vec<u8>> {
     use image::ImageEncoder;
@@ -98,15 +165,21 @@ pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Resul
     validate_heif_encoded_input_budget(bytes, limits)?;
     let (width, height) = heifer_image_size(bytes)?;
     validate_heif_decode_budget(width, height, bytes.len(), limits)?;
-    let image = heifer::decode_srgb_rgba8(bytes, &heifer_options(limits))
-        .map_err(|error| XbergError::parsing(format!("Failed to decode HEIF image: {error}")))?;
-    if (image.width, image.height) != (width, height) {
+    let options = heifer_options(limits);
+    let (decoded_width, decoded_height, packed) = match heifer::decode_srgb_rgba8(bytes, &options) {
+        Ok(image) => (image.width, image.height, image.data),
+        Err(ref err) if is_hdr_transfer_error(err) => {
+            let hdr = heifer::decode_hdr_with_options(bytes, &options, HDR_MAX_HEADROOM)
+                .map_err(|error| XbergError::parsing(format!("Failed to decode HDR HEIF image: {error}")))?;
+            (hdr.width, hdr.height, hdr_to_srgb_rgba8(&hdr))
+        }
+        Err(error) => return Err(XbergError::parsing(format!("Failed to decode HEIF image: {error}"))),
+    };
+    if (decoded_width, decoded_height) != (width, height) {
         return Err(XbergError::parsing(format!(
-            "HEIF decoded dimensions {}x{} do not match declared dimensions {width}x{height}",
-            image.width, image.height
+            "HEIF decoded dimensions {decoded_width}x{decoded_height} do not match declared dimensions {width}x{height}",
         )));
     }
-    let packed = image.data;
 
     let mut png_bytes = Vec::new();
     let packed_bytes = packed.len();
@@ -199,12 +272,41 @@ mod tests {
     #[test]
     fn heifer_pixel_cap_follows_the_content_budget() {
         let default = heifer_options(&SecurityLimits::default());
-        assert_eq!(default.max_pixels, 100 * 1024 * 1024 / 4);
+        assert_eq!(default.max_pixels, 100 * 1024 * 1024 / 4 / 4);
+        assert!(
+            !default.fallback_to_coded_color,
+            "strict sRGB conversion must stay active"
+        );
         let tiny = heifer_options(&SecurityLimits {
-            max_content_size: 3,
+            max_content_size: 15,
             ..Default::default()
         });
         assert_eq!(tiny.max_pixels, 1, "0 would mean heifer's own default limit");
+    }
+
+    #[cfg(feature = "heic")]
+    #[test]
+    fn heifer_rejects_image_exceeding_derived_pixel_budget() {
+        let rgba = vec![128u8; 64 * 64 * 4];
+        let encoded =
+            heifer::encode_rgba8(64, 64, &rgba, &heifer::EncodeOptions::new()).expect("encode 64x64 synthetic HEIF");
+        let min_decode_budget = 64 * 64 * 4 * 3 + encoded.len();
+        let bounded = SecurityLimits {
+            max_content_size: min_decode_budget + 1024,
+            ..Default::default()
+        };
+        assert!(validate_heif_decode_budget(64, 64, encoded.len(), &bounded).is_ok());
+        assert!(heifer_options(&bounded).max_pixels < 64 * 64);
+        let error = decode_heic_to_png(&encoded, &bounded)
+            .expect_err("heifer pixel cap must reject images exceeding max_content_size / 16");
+        assert!(
+            matches!(error, XbergError::Parsing { .. }),
+            "unexpected error: {error:?}"
+        );
+        assert!(
+            decode_heic_to_png(&encoded, &SecurityLimits::default()).is_ok(),
+            "exact same HEIF must decode under default limits"
+        );
     }
 
     #[cfg(feature = "heic")]
@@ -229,12 +331,20 @@ mod tests {
             let Some(bytes) = crate::utils::read_test_fixture(name) else {
                 continue;
             };
-            let image =
-                heifer::decode_srgb_rgba8(&bytes, &heifer_options(&limits)).expect("heifer decodes the fixture");
+            let options = heifer_options(&limits);
+            let (exp_w, exp_h, exp_data) = match heifer::decode_srgb_rgba8(&bytes, &options) {
+                Ok(image) => (image.width, image.height, image.data),
+                Err(ref err) if is_hdr_transfer_error(err) => {
+                    let hdr = heifer::decode_hdr_with_options(&bytes, &options, HDR_MAX_HEADROOM)
+                        .expect("heifer decodes HDR fixture");
+                    (hdr.width, hdr.height, hdr_to_srgb_rgba8(&hdr))
+                }
+                Err(error) => panic!("heifer decodes the fixture: {error}"),
+            };
             let png = decode_heic_to_png(&bytes, &limits).expect("decode the fixture");
             let decoded = image::load_from_memory(&png).expect("PNG output").to_rgba8();
-            assert_eq!(decoded.dimensions(), (image.width, image.height), "{name}");
-            assert_eq!(decoded.as_raw(), &image.data, "{name} must be heifer's pixels");
+            assert_eq!(decoded.dimensions(), (exp_w, exp_h), "{name}");
+            assert_eq!(decoded.as_raw(), &exp_data, "{name} must be heifer's pixels");
         }
     }
 
@@ -246,8 +356,7 @@ mod tests {
     #[cfg(feature = "heic")]
     fn reduced_parity(bytes: &[u8], reference_png: &[u8]) -> (f64, u8) {
         const BLOCK: u32 = 8;
-        let ours =
-            heifer::decode_srgb_rgba8(bytes, &heifer_options(&SecurityLimits::default())).expect("heifer decodes");
+        let ours = heifer::decode_rgba8(bytes, &heifer_options(&SecurityLimits::default())).expect("heifer decodes");
         let reference = image::load_from_memory(reference_png)
             .expect("reference PNG")
             .to_rgba8();

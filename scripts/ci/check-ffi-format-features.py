@@ -3,8 +3,9 @@
 
 GH#1387 / task #339. `crates/xberg-ffi/Cargo.toml` selects the core crate's
 features by hand rather than via `full`, because `cf7fa0533d` had to drop
-`full` to keep `libheif-sys`/candle out of Swift's cargo-zigbuild Linux
-targets. That hand-written list silently lost eight formats, and every
+`full` to keep the then-native `libheif-sys` and candle out of Swift's
+cargo-zigbuild Linux targets (`heic` is now pure Rust via `heifer`, while candle
+still keeps `full` excluded). That hand-written list silently lost eight formats, and every
 non-Windows .NET / Go / Java-native / C-tarball artifact shipped without them.
 
 `a0583843a3` put the formats back in the manifest -- but that manifest is

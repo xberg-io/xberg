@@ -270,8 +270,9 @@ jobs:
       - name: Verify alef.toml readme/docs paths resolve
         run: mise run alef:verify:readme-paths
       # GH#1387: the FFI crate selects core features by hand (it cannot use `full`
-      # -- cf7fa0533d dropped it to keep libheif/candle out of Swift's zigbuild
-      # Linux targets), and that hand list silently lost eight formats. The fix was
+      # -- cf7fa0533d originally dropped it to keep the then-native HEIF codec and
+      # candle out of Swift's zigbuild Linux targets, and candle still prevents `full`),
+      # and that hand list silently lost eight formats. The fix was
       # applied to the GENERATED manifest, so the next regen reverted it invisibly:
       # `alef verify` compares an inputs hash, not content, and is green on a
       # manifest faithfully generated from a wrong source. This asserts alef.toml

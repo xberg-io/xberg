@@ -184,12 +184,13 @@ heic = ["legacy-base", "formats", "xberg/heic"]
 heic-dynamic = ["heic", "xberg/heic-dynamic"]
 # Self-contained static single-file CLI for `cargo binstall xberg-cli`. Every
 # capability here is pure-Rust and statically linkable on musl: document
-# extraction (formats-no-heic), analysis, chunking, tree-sitter, URL ingestion,
+# extraction (`formats-no-heic`), analysis, chunking, tree-sitter, URL ingestion,
 # and LLM-http post-processing. Deliberately EXCLUDES everything that needs a
-# shared native library binstall cannot place: no ONNX (`embeddings`,
-# `layout-detection`, `paddle-ocr`, `ner-onnx`), no Tesseract `ocr`, no `heic`.
+# shared native library binstall cannot place -- no ONNX (`embeddings`,
+# `layout-detection`, `paddle-ocr`, `ner-onnx`) and no Tesseract `ocr` -- and
+# omits `heic` (`heifer`, pure Rust) to keep the static binstall binary slimmer.
 # Built with `--no-default-features --features binstall` on both musl arches.
-# ONNX/Tesseract/HEIC remain available via Homebrew and the bundled tarballs. ~keep
+# `heic` ships in `default`, `cargo install xberg-cli`, Homebrew, and the bundled tarballs. ~keep
 binstall = [
     "formats-no-heic",
     "analysis",

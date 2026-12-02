@@ -1,5 +1,5 @@
 ---
-status: superseded by ADR-0024
+status: proposed
 date: 2026-11-26
 decision-makers: ["Na'aman Hirschfeld"]
 consulted: []
@@ -7,8 +7,6 @@ informed: []
 ---
 
 # Open libheif on first HEIF decode in the Unix CLI release builds
-
-> Superseded by [ADR-0024](0024-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md): heifer replaces libheif, so there is no library to open.
 
 ## Context and Problem Statement
 

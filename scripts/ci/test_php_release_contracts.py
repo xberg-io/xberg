@@ -107,9 +107,17 @@ def test_php_macos_extension_is_gated_on_system_imports_only() -> None:
     floor = block.index("Set the macOS deployment floor")
     build = block.index("xberg-io/actions/build-php-extension@v1")
     package = block.index("xberg-io/actions/package-php-pie@v1")
+    stage_notices = block.index("bash .release-tools/scripts/ci/stage-php-macos-notices.sh")
     gate = block.index("bash .release-tools/scripts/ci/verify-php-macos-extension.sh")
-    upload = block.index("actions/upload-artifact@v7", gate)
-    assert floor < build < package < gate < upload
+    smoke = block.index("bash .release-tools/scripts/ci/smoke-php-macos-extension.sh")
+    upload = block.index("actions/upload-artifact@v7", smoke)
+    assert floor < build < package < stage_notices < gate < smoke < upload
+    for path in (
+        "scripts/ci/stage-php-macos-notices.sh",
+        "scripts/ci/verify-php-macos-extension.sh",
+        "scripts/ci/smoke-php-macos-extension.sh",
+    ):
+        assert path in block, path
     # heifer decodes HEIC/HEIF/AVIF inside xberg.so; no native codec stack is built for it.
     assert "heif" not in block.lower().replace("heifer", "")
 

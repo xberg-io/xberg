@@ -1,5 +1,5 @@
 ---
-status: superseded by ADR-0024
+status: accepted
 date: 2026-11-21
 decision-makers: ["Na'aman Hirschfeld"]
 ---

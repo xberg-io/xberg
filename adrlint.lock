@@ -78,15 +78,10 @@ blake3 = "594a0e191e5d87c4ac154cb6f77badb9b56574d352b3fb68ed387b54fcceb5c0"
 
 [adrs."adrs/0015-publish-the-encoder-enabled-elixir-nif-under-gpl-3-0-or-later.md"]
 number = 15
-status = "superseded by ADR-0024"
-blake3 = "ecb78694ff98c576fb08a01d5b55f480fde5568570696f0b4525071eec40cb80"
+status = "accepted"
+blake3 = "adbf417a76fe2e0775cf1b163b00220b70016ed9828384c98e9f9b32cb59cad5"
 
 [adrs."adrs/0016-link-the-windows-libheif-decoders-dynamically-to-meet-lgpl-3-0.md"]
 number = 16
-status = "superseded by ADR-0024"
-blake3 = "2392a08d463833a4151f1c37b764dd089afe21f8f2a87a9234d8314854c02507"
-
-[adrs."adrs/0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md"]
-number = 19
-status = "superseded by ADR-0024"
-blake3 = "42cd1becec3a0efb1ca4ea753258ff7ea281de43af8ca824fa64bf1bd23e796e"
+status = "accepted"
+blake3 = "cb1a4dc988aae0b82f8ec6a63254406c16ef6c35bc537789e2e2586fccef5c49"

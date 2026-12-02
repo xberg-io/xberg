@@ -2157,11 +2157,26 @@ def test_unix_cli_loads_a_shipped_onnx_runtime_instead_of_linking_it() -> None:
     assert 'grep -qi onnxruntime <<<"$linked"' in run, "the archive must prove xberg does not link ONNX Runtime"
     assert names.index("Select ONNX Runtime library to ship") < names.index("Package CLI artifact")
     smoke = run.index('bash scripts/ci/smoke-cli-ort.sh "$STAGE"')
+    heic_smoke = run.index('bash scripts/ci/smoke-cli-heic.sh "$STAGE"')
+    windows_heic_smoke = run.index('PATH="$CLEAN_PATH" bash scripts/ci/smoke-cli-heic.sh "$STAGE"')
     for shipped in ('"$STAGE/libonnxruntime.dylib"', '"$STAGE/libonnxruntime.so"'):
         assert run.index(f'cp -L "${{ORT_VENDOR_LIB:?}}" {shipped}') < smoke, "the smoke must run on the staged runtime"
+    assert windows_heic_smoke < run.index('7z a "${STAGE}.zip" "$STAGE"'), (
+        "the HEIC/AVIF smoke must run on the Windows stage before zipping"
+    )
+    assert heic_smoke < run.index('tar -czf "${STAGE}.tar.gz" "$STAGE"'), (
+        "the HEIC/AVIF smoke must run before the archive"
+    )
     assert smoke < run.index('tar -czf "${STAGE}.tar.gz" "$STAGE"'), (
         "the ONNX Runtime smoke must run before the archive"
     )
+    build_step_args = str(steps[build].get("with", {}).get("extra-cargo-args", ""))
+    default_args_match = re.search(r"\|\|\s*'([^']+)'", build_step_args)
+    default_args = default_args_match.group(1) if default_args_match else build_step_args
+    for entry in entries:
+        args = entry.get("extra_cargo_args") or default_args
+        features = entry.get("cargo_features") or args.removeprefix("--features ")
+        assert "heic" in features.split(","), f"{entry['target']}: CLI release must compile heic"
 
 
 def test_ort_smoke_builds_a_session_without_any_loader_override_and_proves_the_shipped_library() -> None:
@@ -2349,6 +2364,48 @@ def test_mcp_registry_publish_follows_the_npm_proxy_and_never_runs_on_dry_runs()
     for step in ("Install cosign", "Validate server.json", "Authenticate to the MCP Registry"):
         assert re.search(rf"name: {step}\n\s+if: \$\{{\{{ steps.registry.outputs.exists != 'true' \}}\}}", block), step
     assert "mcp-publisher publish server.json" in block
+
+
+def test_macos_elixir_nif_archive_stages_notices_and_runs_load_smoke() -> None:
+    block = workflow_job(WORKFLOW, "elixir-natives")
+    steps = block["steps"]
+    checkout_index = next(
+        index for index, step in enumerate(steps) if step.get("name") == "Checkout macOS Elixir smoke tools"
+    )
+    checkout = steps[checkout_index]
+    assert checkout["if"] == "runner.os == 'macOS'"
+    assert checkout["uses"] == "actions/checkout@v7"
+    assert checkout["with"]["path"] == ".release-tools"
+    sparse = checkout["with"]["sparse-checkout"]
+    assert "scripts/ci/smoke_macos_elixir_archive.exs" in sparse
+    assert "scripts/ci/package-notices.py" in sparse
+
+    smoke_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("name") == "Stage notices and smoke-test the macOS Elixir NIF archive"
+    )
+    smoke = steps[smoke_index]
+    assert smoke["if"] == "runner.os == 'macOS' && needs.prepare.outputs.dry_run != 'true'"
+    run = smoke["run"]
+    assert 'package-notices.py" verify --canonical-root "$GITHUB_WORKSPACE"' in run
+    assert 'smoke_macos_elixir_archive.exs"' in run
+
+    build_index = next(
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("xberg-io/actions/build-elixir-natives@")
+    )
+    upload_index = next(
+        index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert build_index < checkout_index < smoke_index < upload_index
+
+    script = (Path(__file__).parent / "smoke_macos_elixir_archive.exs").read_text(encoding="utf-8")
+    assert '@project_notices ["LICENSE", "THIRD_PARTY_LICENSES.md"]' in script
+    assert "Enum.filter(mapped, &Regex.match?(@codec, Path.basename(&1)))" in script
+    assert '"output_format":{"type":"heif","quality":80}' in script
+    assert "independent.heic" in script and "independent.avif" in script
 
 
 def test_no_release_job_builds_or_ships_libheif() -> None:

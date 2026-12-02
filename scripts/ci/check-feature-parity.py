@@ -50,12 +50,12 @@ from pathlib import Path
 CORE_MANIFEST = Path("crates/xberg/Cargo.toml")
 CORE_SRC = Path("crates/xberg/src")
 
-# Only `formats-no-heic` (the xberg-cli default) leaves `heic` out; every other exclusion
-# below is a platform toolchain limit. ~keep
+# Only `formats-no-heic` (the opt-out / `binstall` aggregate) leaves `heic` out; every desktop
+# and cross-target aggregate enables pure-Rust `heic` via `heifer`. ~keep
 HEIC = frozenset({"heic"})
 
 # candle's gemm-f16 matmul backend carries aarch64 inline asm requiring the `fullfp16` target
-# feature, which the Linux aarch64 runner's rustc baseline lacks. The `*-no-heic` aggregates and
+# feature, which the Linux aarch64 runner's rustc baseline lacks. The `full-no-candle` aggregate and
 # the Intel-macOS target drop the candle VLM-OCR leaves for that reason. ~keep
 CANDLE = frozenset(
     {

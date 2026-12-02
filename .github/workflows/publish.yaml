@@ -1607,15 +1607,12 @@ jobs:
             # of the bundle -- native `ocr` is used instead) and `reranker`/`late-interaction`
             # (the ORT-backed engines; `windows-gnu-target` keeps only their ORT-free
             # `reranker-presets`/`late-interaction-presets` siblings, since MinGW has no ORT
-            # prebuilt). `excluded_default_features = ["heic"]` in alef.toml only keeps `heic`
-            # out of xberg-rb's own default list; it does not make the released gems heic-free.
-            # All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64) request
-            # `wordperfect`, so every gem links libwpd/librevenge (MPL-2.0). The three
-            # non-Windows legs request `full`, which also includes `heic` (heifer, pure Rust).
-            # There is no macos-x86_64 gem leg; that unreleased macos-intel config and this
-            # Windows leg are the only heic-free ones. Adding a new xberg-rb feature later
-            # means adding it here too whenever `windows-gnu-target` (or its core feature)
-            # also carries it. ~keep
+            # prebuilt). All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64)
+            # request `wordperfect` and include pure-Rust `heic` (`heifer`): the three
+            # non-Windows legs request `full`, while the Windows leg pulls `heic` through its
+            # `windows-gnu-target` dependency (as `macos-intel-target` would if built). Adding a
+            # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
+            # (or its core feature) also carries it. ~keep
             ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,paddle-ocr-types,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
     steps:
       - uses: actions/checkout@v7
@@ -1794,7 +1791,9 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            scripts/ci/stage-php-macos-notices.sh
             scripts/ci/verify-php-macos-extension.sh
+            scripts/ci/smoke-php-macos-extension.sh
             scripts/lib/macho.sh
 
       # The oldest macOS Apple still supports (#1243). ~keep
@@ -1931,9 +1930,10 @@ jobs:
           dry-run: "false"
           output-dir: dist/php-package
 
-      # Reject an archive whose xberg.so imports a non-system library, imports any codec
-      # library, or targets above the floor. ~keep
-      - name: Verify the macOS extension imports no codec
+      # PIE installs one file, so ship canonical licence notices beside xberg.so in the
+      # archive, reject an archive whose extension imports a non-system or codec library
+      # or targets above the floor, and load+decode HEIC/AVIF in php -n. ~keep
+      - name: Stage notices and verify the macOS extension imports no codec
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -1944,7 +1944,21 @@ jobs:
             echo "::error::expected exactly one PHP macOS archive, found ${#archives[@]}"
             exit 1
           }
+          bash .release-tools/scripts/ci/stage-php-macos-notices.sh "${archives[0]}" "$GITHUB_WORKSPACE"
           bash .release-tools/scripts/ci/verify-php-macos-extension.sh "${archives[0]}"
+
+      - name: Load the macOS extension and decode HEIC and AVIF
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/php-package/php_*.tgz)
+          [ "${#archives[@]}" = 1 ] || {
+            echo "::error::expected exactly one PHP macOS archive, found ${#archives[@]}"
+            exit 1
+          }
+          bash .release-tools/scripts/ci/smoke-php-macos-extension.sh "${archives[0]}"
 
       # xberg.so carries DT_NEEDED libonnxruntime.so.1 with a $ORIGIN rpath. The archive
       # holds only xberg.so, so add the runtime beside it and refresh the checksum sidecar.
@@ -2162,8 +2176,8 @@ jobs:
           package-name: xberg-cli
           binary-name: xberg
           target: ${{ matrix.target }}
-          # `heic` re-adds HEIC/HEIF to the prebuilt binaries (the CLI default keeps
-          # `formats-no-heic`, #1361); heifer is pure Rust, so every target builds it. ~keep
+          # `xberg-cli`'s `default` already enables `formats` (`heic`, pure-Rust heifer);
+          # naming `heic` here keeps the release feature list explicit across every target. ~keep
           extra-cargo-args: ${{ matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
 
       # A name mismatch or an ignored order file still links; the link map is the only proof. ~keep
@@ -2278,6 +2292,7 @@ jobs:
             fi
             PATH="$CLEAN_PATH" "$STAGE/xberg.exe" --version
             echo "Windows CLI smoke test passed: $STAGE/xberg.exe --version ran without a host-provided onnxruntime.dll"
+            PATH="$CLEAN_PATH" bash scripts/ci/smoke-cli-heic.sh "$STAGE"
             7z a "${STAGE}.zip" "$STAGE" >/dev/null
             pwsh -NoProfile -File "$CLOSURE_TOOLS/verify-windows-dll-closure.ps1" -Artifact "${STAGE}.zip" -NativeGlob "xberg.exe" -ArtifactKind raw -RequireCrtNotices
           else
@@ -2336,6 +2351,7 @@ jobs:
               bash scripts/ci/vendor-native-closure.sh "$STAGE/xberg"
               env -u LD_LIBRARY_PATH "$STAGE/xberg" --version
             fi
+            bash scripts/ci/smoke-cli-heic.sh "$STAGE"
             bash scripts/ci/smoke-cli-ort.sh "$STAGE"
             tar -czf "${STAGE}.tar.gz" "$STAGE"
           fi
@@ -3328,6 +3344,52 @@ jobs:
           nif-version: ${{ needs.prepare.outputs.version }}
           nif-api-version: ${{ matrix.nif }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
+
+      # Retries of older source tags must use smoke tools from this workflow revision. ~keep
+      - name: Checkout macOS Elixir smoke tools
+        if: runner.os == 'macOS'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/smoke_macos_elixir_archive.exs
+            scripts/ci/package-notices.py
+
+      - name: Stage notices and smoke-test the macOS Elixir NIF archive
+        if: runner.os == 'macOS' && needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/elixir-natives/*.tar.gz)
+          [ "${#archives[@]}" = 1 ] || {
+            echo "::error::expected exactly one macOS NIF archive, found ${#archives[@]}"
+            exit 1
+          }
+          raw="${archives[0]}"
+          name="$(basename "$raw")"
+          work="$(mktemp -d "$RUNNER_TEMP/xberg-elixir-stage.XXXXXXXX")"
+          work="$(cd "$work" && pwd -P)"
+          mkdir "$work/stage" "$work/final" "$work/positive" "$work/home" "$work/cache"
+          tools=.release-tools/scripts/ci
+          tar -xzf "$raw" -C "$work/stage"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$work/stage/LICENSE"
+          cp "$GITHUB_WORKSPACE/THIRD_PARTY_LICENSES.md" "$work/stage/THIRD_PARTY_LICENSES.md"
+          chmod 0644 "$work/stage/LICENSE" "$work/stage/THIRD_PARTY_LICENSES.md"
+          COPYFILE_DISABLE=1 tar -czf "$work/final/$name" -C "$work/stage" .
+          python3 "$tools/package-notices.py" verify --canonical-root "$GITHUB_WORKSPACE" "$work/final/$name" .
+          ( cd "$work/final" && shasum -a 256 "$name" >"$name.sha256" )
+          beam_path="$(dirname "$(command -v elixir)"):$(dirname "$(command -v erl)"):/usr/bin:/bin:/usr/sbin:/sbin"
+          env -i "PATH=$beam_path" "HOME=$work/home" "XBERG_CACHE_DIR=$work/cache" \
+            XBERG_EXPECT_HOSTED_BEAM=1 \
+            elixir "$tools/smoke_macos_elixir_archive.exs" \
+            "$work/final/$name" "$GITHUB_WORKSPACE/packages/elixir/lib/xberg/native.ex" "$work/positive"
+          rm -f "$raw"
+          cp "$work/final/$name" "dist/elixir-natives/$name"
 
       # Retries of older source tags must use closure tools from this workflow revision. ~keep
       - name: Checkout Windows release closure tools

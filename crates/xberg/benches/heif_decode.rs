@@ -43,11 +43,21 @@ fn bench_heif_decode(criterion: &mut Criterion) {
 
     for (name, path) in files() {
         let bytes = std::fs::read(&path).expect("read the file");
-        group.bench_with_input(BenchmarkId::new("heifer", &name), &bytes, |bencher, bytes| {
-            bencher.iter(|| heifer::decode_rgba8(black_box(bytes), &all_threads).expect("heifer decodes the file"));
+        let decode_srgb = |input: &[u8], opts: &heifer::Options| match heifer::decode_srgb_rgba8(black_box(input), opts)
+        {
+            Ok(img) => img.width,
+            Err(heifer::Error::Unsupported(msg)) if msg.contains("HDR") => {
+                heifer::decode_hdr_with_options(black_box(input), opts, 4.0)
+                    .expect("heifer decodes HDR file")
+                    .width
+            }
+            Err(err) => panic!("heifer decodes the file: {err}"),
+        };
+        group.bench_with_input(BenchmarkId::new("heifer", &name), &bytes, |bencher, input| {
+            bencher.iter(|| decode_srgb(input, &all_threads));
         });
-        group.bench_with_input(BenchmarkId::new("heifer_1_thread", &name), &bytes, |bencher, bytes| {
-            bencher.iter(|| heifer::decode_rgba8(black_box(bytes), &one_thread).expect("heifer decodes the file"));
+        group.bench_with_input(BenchmarkId::new("heifer_1_thread", &name), &bytes, |bencher, input| {
+            bencher.iter(|| decode_srgb(input, &one_thread));
         });
     }
 
