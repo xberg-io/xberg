@@ -1082,6 +1082,47 @@ fn should_truncate_xlsx_before_reading_cells_after_an_oversized_box_gh2296() {
     );
 }
 
+#[test]
+fn should_filter_hidden_rows_from_a_truncated_final_view_sheet() {
+    let bytes = make_xlsx_with_worksheet(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <dimension ref="A1:A3"/>
+        <sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>header</t></is></c></row>
+        <row r="2" hidden="true"><c r="A2" t="inlineStr"><is><t>secret</t></is></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>tail</t></is></c></row>
+        </sheetData></worksheet>"#,
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 2,
+        ..Default::default()
+    };
+    // The same truncated read without final view proves the hidden row really is kept there,
+    // so the assertion below exercises the filter rather than an untruncated sheet.
+    let (raw, _) = read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions::default())
+        .expect("the control read must extract");
+    assert_eq!(
+        raw.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()], vec!["secret".to_string()]]
+    );
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a truncated sheet must still extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()]],
+        "the hidden kept row must be filtered, not shown"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("was truncated to its first 2 rows")),
+        "{warnings:?}"
+    );
+}
+
 /// An XLSX sheet that tripped `max_table_cells` after its leading rows keeps only those rows, with a
 /// warning naming the kept row count.
 fn assert_sheet_truncated_for_cell_limit(

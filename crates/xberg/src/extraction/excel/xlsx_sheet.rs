@@ -52,10 +52,13 @@ pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
     let sheet = match truncated {
         Some(truncated) => table_budget::read_truncated_xlsx_sheet(
             reader.workbook,
-            name,
-            truncated,
-            reader.epoch_1904,
-            show_formulas,
+            table_budget::TruncatedSheetRead {
+                name,
+                sheet: truncated,
+                epoch_1904: reader.epoch_1904,
+                show_formulas,
+                view,
+            },
             warnings,
         )
         .map(|(sheet, kept_formulas)| {

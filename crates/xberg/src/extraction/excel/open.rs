@@ -615,6 +615,7 @@ fn read_xlsx_family<R: Read + Seek>(
     let has_sidecars = has_xlsx_sidecars(&archive);
     let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
     reader.seek(SeekFrom::Start(0))?;
+    let mut warnings = Vec::new();
     let visibility = if options.final_view {
         let mut bytes = Vec::new();
         reader
@@ -622,12 +623,11 @@ fn read_xlsx_family<R: Read + Seek>(
             .take(limits.max_archive_size as u64 + 1)
             .read_to_end(&mut bytes)?;
         reader.seek(SeekFrom::Start(0))?;
-        Some(super::final_view::read_xlsx_visibility(&bytes, limits))
+        Some(super::final_view::read_xlsx_visibility(&bytes, limits, &mut warnings))
     } else {
         None
     };
 
-    let mut warnings = Vec::new();
     let normalized = if needs_normalization { normalize(reader)? } else { None };
     if shared_strings_overstated && normalized.is_none() {
         return Err(XbergError::parsing(

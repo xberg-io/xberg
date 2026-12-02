@@ -12,10 +12,12 @@ use crate::{Result, XbergError};
 
 mod legacy;
 mod ods;
+mod truncated;
 mod xlsb_framing;
 mod zip_metadata;
 pub(super) use legacy::{drop_skipped_sheets as drop_skipped_xls_sheets, validate_xls};
 pub(super) use ods::{drop_skipped_sheets as drop_skipped_ods_sheets, validate_ods};
+pub(super) use truncated::{TruncatedRange, TruncatedSheetRead, read_truncated_xlsx_sheet};
 pub(super) use xlsb_framing::validate_xlsb_parts;
 pub(super) use zip_metadata::{is_shared_strings_part, remove_unique_count, validate_xlsx_string_parts};
 
@@ -295,164 +297,6 @@ fn preflight_sheet_rows(
         return Ok(());
     }
     skip_on_cell_limit(index, before, budget, skipped, true, result)
-}
-
-/// Builds the kept leading rows of a truncated worksheet from its streamed cells, never spanning more
-/// cells than the preflight charged for them.
-pub(super) struct TruncatedRange {
-    sheet: TruncatedSheet,
-    cells: Vec<calamine::Cell<calamine::Data>>,
-    kept: SheetBounds,
-    /// Lowest kept row seen; rows can arrive out of order.
-    first_row: Option<u32>,
-}
-
-impl TruncatedRange {
-    pub(super) fn new(sheet: TruncatedSheet) -> Self {
-        Self {
-            sheet,
-            cells: Vec::new(),
-            kept: SheetBounds::default(),
-            first_row: None,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.cells.len()
-    }
-
-    /// Adds a cell of the kept rows; returns `false` at the first cell past them, where reading stops.
-    pub(super) fn push(&mut self, position: (u32, u32), value: calamine::Data) -> bool {
-        let row = position.0;
-        if row >= self.sheet.row_end {
-            return false;
-        }
-        self.first_row = Some(self.first_row.map_or(row, |first| first.min(row)));
-        if matches!(value, calamine::Data::Empty) {
-            return true;
-        }
-        let mut grown = self.kept.clone();
-        if grown.grow(position).is_ok_and(|cells| cells <= self.sheet.max_cells) {
-            self.kept = grown;
-            self.cells.push(calamine::Cell::new(position, value));
-        }
-        true
-    }
-
-    pub(super) fn finish(
-        self,
-        name: &str,
-        warnings: &mut Vec<crate::types::ProcessingWarning>,
-    ) -> crate::types::ExcelSheet {
-        let range = match calamine::Range::from_sparse(self.cells) {
-            Ok(range) => range,
-            // calamine refuses a dense range over 100 million cells instead of allocating it;
-            // our kept rows stay inside `security_limits.max_table_cells`, so only a limit set
-            // above that cap reaches this. Skip the sheet instead of panicking and say why. ~keep
-            Err(_) => {
-                crate::core::diagnostics::push_warning(
-                    warnings,
-                    "excel",
-                    format!(
-                        "Sheet '{name}' was skipped: the rows kept for it span more than {} cells, \
-                         the dense-range limit calamine enforces; lower `security_limits.max_table_cells` \
-                         to read a prefix of it",
-                        calamine::MAX_CELLS
-                    ),
-                );
-                return super::process_sheet(name, &calamine::Range::empty(), warnings);
-            }
-        };
-        let sheet = super::process_sheet(name, &range, warnings);
-        let first = u64::from(self.first_row.unwrap_or_default());
-        let kept = range
-            .end()
-            .map_or(0, |(row, _)| (u64::from(row) + 1).saturating_sub(first));
-        let message = format!(
-            "Sheet '{name}' was truncated to its first {kept} {}: the remaining rows did not fit in the \
-             remaining table-cell budget (`security_limits.max_table_cells` is {}); raise the limit to extract \
-             the whole sheet",
-            if kept == 1 { "row" } else { "rows" },
-            self.sheet.limit
-        );
-        crate::core::diagnostics::push_warning(warnings, "excel", message);
-        sheet
-    }
-}
-
-/// Read the kept leading rows of an XLSX worksheet the preflight truncated. Reading stops at the first
-/// row past them, so the rows left out are never read.
-pub(super) fn read_truncated_xlsx_sheet<R: Read + Seek>(
-    workbook: &mut calamine::Xlsx<R>,
-    name: &str,
-    sheet: TruncatedSheet,
-    epoch_1904: bool,
-    show_formulas: bool,
-    warnings: &mut Vec<crate::types::ProcessingWarning>,
-) -> Result<(crate::types::ExcelSheet, Option<String>)> {
-    let mut kept = TruncatedRange::new(sheet);
-    let mut unavailable = 0usize;
-    let mut formulas = KeptFormulas::default();
-    {
-        let mut reader = workbook
-            .worksheet_cells_reader(name)
-            .map_err(|error| XbergError::parsing(format!("Failed to read worksheet '{name}': {error}")))?;
-        while let Some(cell) = reader
-            .next_cell_with_formula()
-            .map_err(|error| XbergError::parsing(format!("Failed to read worksheet '{name}': {error}")))?
-        {
-            let value = match (&cell.value, cell.formula.as_deref()) {
-                (DataRef::Empty, Some(formula)) if show_formulas && !formula.is_empty() => {
-                    super::unavailable_formula_value(formula)
-                }
-                (value, _) => super::owned_xlsx_cell_value(value),
-            };
-            let shown_formula = matches!(cell.value, DataRef::Empty) && !matches!(value, calamine::Data::Empty);
-            let before = kept.len();
-            if !kept.push(cell.pos, value) {
-                break;
-            }
-            formulas.push(cell.pos, cell.formula.as_deref());
-            unavailable += usize::from(shown_formula && kept.len() > before);
-        }
-    }
-    if epoch_1904 {
-        super::datetime::resolve_xlsx_epoch_zero_in_sparse(workbook, name, &mut kept.cells);
-    }
-    super::warn_unavailable_formulas(warnings, name, unavailable);
-    Ok((kept.finish(name, warnings), formulas.metadata()))
-}
-
-/// The formulas of a truncated sheet's kept rows, for its `formulas_<sheet>` metadata. Only the first
-/// entries are kept as text, but the origin their references are relative to is the top-left formula
-/// cell of all of them, as for a sheet read in full.
-#[derive(Default)]
-struct KeptFormulas {
-    origin: Option<(u32, u32)>,
-    entries: Vec<((u32, u32), String)>,
-}
-
-impl KeptFormulas {
-    fn push(&mut self, position: (u32, u32), formula: Option<&str>) {
-        let Some(formula) = formula.filter(|formula| !formula.is_empty()) else {
-            return;
-        };
-        let origin = self.origin.get_or_insert(position);
-        *origin = (origin.0.min(position.0), origin.1.min(position.1));
-        if self.entries.len() < super::MAX_METADATA_ENTRIES_PER_SHEET {
-            self.entries.push((position, formula.to_owned()));
-        }
-    }
-
-    fn metadata(mut self) -> Option<String> {
-        self.entries.sort_by_key(|(position, _)| *position);
-        super::unavailable_formulas::format_formula_entries(
-            self.entries
-                .iter()
-                .map(|(position, formula)| (*position, formula.as_str())),
-            self.origin?,
-        )
-    }
 }
 
 #[derive(Default, Clone)]

@@ -49,8 +49,11 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
 pub(crate) struct SheetVisibilityHints {
     hidden_rows: HashSet<u32>,
     hidden_cols: HashSet<u32>,
+    /// Rows carrying an explicit `ht`; they override `zeroHeight` as the default.
+    rows_with_height: HashSet<u32>,
     show_zeros: bool,
-    all_rows_hidden: bool,
+    /// `<sheetFormatPr zeroHeight="1">`: rows without an explicit height are zero high.
+    zero_height_by_default: bool,
 }
 
 impl Default for SheetVisibilityHints {
@@ -58,17 +61,21 @@ impl Default for SheetVisibilityHints {
         Self {
             hidden_rows: HashSet::new(),
             hidden_cols: HashSet::new(),
+            rows_with_height: HashSet::new(),
             show_zeros: true,
-            all_rows_hidden: false,
+            zero_height_by_default: false,
         }
     }
 }
 
 impl SheetVisibilityHints {
     fn row_is_hidden(&self, row: u32) -> bool {
-        self.all_rows_hidden || self.hidden_rows.contains(&row)
+        self.hidden_rows.contains(&row) || (self.zero_height_by_default && !self.rows_with_height.contains(&row))
     }
 }
+
+/// The last 0-based column Excel supports (column XFD, 16384 in 1-based terms).
+const MAX_EXCEL_COLUMN_INDEX: u32 = 16_383;
 
 /// Hints parsed from an XLSX package, keyed by sheet name.
 #[derive(Debug, Default)]
@@ -119,35 +126,68 @@ fn read_zip_member(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, lim
 /// Read the row/column visibility and zero-display hints from an XLSX package.
 ///
 /// A package that cannot be parsed yields no hints; final-view extraction then
-/// still hides hidden sheets, blanks merged cells and applies calamine styles.
-pub(crate) fn read_xlsx_visibility(data: &[u8], limits: &SecurityLimits) -> XlsxVisibilityHints {
-    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(data)) else {
-        return XlsxVisibilityHints::default();
+/// still hides hidden sheets, blanks merged cells and applies calamine styles, but
+/// keeps hidden rows and columns and reports why through an `excel_final_view`
+/// processing warning.
+pub(crate) fn read_xlsx_visibility(
+    data: &[u8],
+    limits: &SecurityLimits,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> XlsxVisibilityHints {
+    let mut archive = match zip::ZipArchive::new(Cursor::new(data)) {
+        Ok(archive) => archive,
+        Err(error) => {
+            warn_unreadable_worksheet_visibility(warnings, format!("the package could not be opened ({error})"));
+            return XlsxVisibilityHints::default();
+        }
     };
     let Some(workbook) = read_zip_member(&mut archive, "xl/workbook.xml", limits.max_archive_size) else {
+        warn_unreadable_worksheet_visibility(warnings, "xl/workbook.xml could not be read".to_owned());
         return XlsxVisibilityHints::default();
     };
     let Some(relationships) = read_zip_member(&mut archive, "xl/_rels/workbook.xml.rels", limits.max_archive_size)
     else {
+        warn_unreadable_worksheet_visibility(warnings, "xl/_rels/workbook.xml.rels could not be read".to_owned());
         return XlsxVisibilityHints::default();
     };
     let Some(paths) = sheet_paths(&workbook, &relationships) else {
+        warn_unreadable_worksheet_visibility(warnings, "the workbook sheet list could not be parsed".to_owned());
         return XlsxVisibilityHints::default();
     };
 
     let mut sheets = HashMap::with_capacity(paths.len());
+    let mut unreadable = 0usize;
     for (name, path) in paths {
         let Some(xml) = read_zip_member(&mut archive, &path, limits.max_archive_size) else {
+            unreadable += 1;
             continue;
         };
         let Ok(text) = std::str::from_utf8(&xml) else {
+            unreadable += 1;
             continue;
         };
-        if let Some(hints) = parse_sheet_visibility(text) {
-            sheets.insert(name, hints);
+        match parse_sheet_visibility(text) {
+            Some(hints) => {
+                sheets.insert(name, hints);
+            }
+            None => unreadable += 1,
         }
     }
+    if unreadable > 0 {
+        warn_unreadable_worksheet_visibility(warnings, format!("{unreadable} worksheet(s) could not be parsed"));
+    }
     XlsxVisibilityHints { sheets }
+}
+
+fn warn_unreadable_worksheet_visibility(warnings: &mut Vec<ProcessingWarning>, reason: String) {
+    crate::core::diagnostics::push_warning(
+        warnings,
+        "excel_final_view",
+        format!(
+            "Final-view visibility could not be read from the XLSX package ({reason}); \
+             hidden rows and columns are kept"
+        ),
+    );
 }
 
 fn sheet_paths(workbook: &[u8], relationships: &[u8]) -> Option<HashMap<String, String>> {
@@ -189,61 +229,98 @@ fn worksheet_path(target: &str) -> String {
     }
 }
 
+/// Hide columns `first..=last` (1-based XML values), clamped to Excel's column range.
+///
+/// `min`/`max` are attacker-controlled, so a bogus `max` must not expand past column XFD
+/// (16384 in 1-based terms).
+fn hide_column_range(hints: &mut SheetVisibilityHints, first: u32, last: u32) {
+    let start = first.saturating_sub(1).min(MAX_EXCEL_COLUMN_INDEX);
+    let end = last.saturating_sub(1).min(MAX_EXCEL_COLUMN_INDEX);
+    for column in start..=end {
+        hints.hidden_cols.insert(column);
+    }
+}
+
+/// Parse one worksheet's visibility hints without building a DOM.
+///
+/// A worksheet can hold millions of cells, so retaining a node per element would
+/// dwarf the `max_table_cells` budget this runs before. Only the elements that
+/// carry visibility attributes are inspected; their text is skipped.
 fn parse_sheet_visibility(xml: &str) -> Option<SheetVisibilityHints> {
-    let document = Document::parse(xml).ok()?;
+    let mut reader = quick_xml::Reader::from_str(xml);
     let mut hints = SheetVisibilityHints::default();
 
-    for node in document.descendants() {
-        match node.tag_name().name() {
+    loop {
+        let event = match reader.read_event() {
+            Ok(event) => event,
+            Err(_) => return None,
+        };
+        let element = match event {
+            quick_xml::events::Event::Start(element) | quick_xml::events::Event::Empty(element) => element,
+            quick_xml::events::Event::Eof => break,
+            _ => continue,
+        };
+        match element.local_name().as_ref() {
             "col" => {
-                let Some(first) = node.attribute("min").and_then(|value| value.parse::<u32>().ok()) else {
+                let Some(first) = element_attribute(&element, "min").and_then(|value| value.parse::<u32>().ok()) else {
                     continue;
                 };
-                let Some(last) = node.attribute("max").and_then(|value| value.parse::<u32>().ok()) else {
+                let Some(last) = element_attribute(&element, "max").and_then(|value| value.parse::<u32>().ok()) else {
                     continue;
                 };
-                let hidden = node
-                    .attribute("hidden")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1")
-                    || node
-                        .attribute("collapsed")
-                        .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
-                let width = node.attribute("width").and_then(|value| value.parse::<f64>().ok());
+                // `collapsed` marks an outline summary, not a hidden column.
+                let hidden = is_true_attribute(&element, "hidden");
+                let width = element_attribute(&element, "width").and_then(|value| value.parse::<f64>().ok());
                 if hidden || width == Some(0.0) {
-                    for column in first..=last {
-                        hints.hidden_cols.insert(column.saturating_sub(1));
-                    }
+                    hide_column_range(&mut hints, first, last);
                 }
             }
             "row" => {
-                let Some(row) = node.attribute("r").and_then(|value| value.parse::<u32>().ok()) else {
+                let Some(row) = element_attribute(&element, "r").and_then(|value| value.parse::<u32>().ok()) else {
                     continue;
                 };
-                let hidden = node
-                    .attribute("hidden")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1")
-                    || node
-                        .attribute("collapsed")
-                        .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
-                let height = node.attribute("ht").and_then(|value| value.parse::<f64>().ok());
+                let row = row.saturating_sub(1);
+                // `collapsed` marks an outline summary, not a hidden row.
+                let hidden = is_true_attribute(&element, "hidden");
+                let height = element_attribute(&element, "ht").and_then(|value| value.parse::<f64>().ok());
+                if height.is_some() {
+                    hints.rows_with_height.insert(row);
+                }
                 if hidden || height == Some(0.0) {
-                    hints.hidden_rows.insert(row.saturating_sub(1));
+                    hints.hidden_rows.insert(row);
                 }
             }
             "sheetView" => {
-                if let Some(value) = node.attribute("showZeros") {
+                if let Some(value) = element_attribute(&element, "showZeros") {
                     hints.show_zeros = !(value.eq_ignore_ascii_case("false") || value == "0");
                 }
             }
             "sheetFormatPr" => {
-                hints.all_rows_hidden = node
-                    .attribute("zeroHeight")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
+                hints.zero_height_by_default = is_true_attribute(&element, "zeroHeight");
             }
             _ => {}
         }
     }
     Some(hints)
+}
+
+fn element_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
+    for attribute in element.attributes().with_checks(false) {
+        let Ok(attribute) = attribute else {
+            return None;
+        };
+        if attribute.key.local_name().as_ref() == name {
+            return attribute
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()
+                .map(|value| value.into_owned());
+        }
+    }
+    None
+}
+
+fn is_true_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> bool {
+    element_attribute(element, name).is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1")
 }
 
 /// Build the displayed grid: drop hidden rows/columns, blank covered merge
@@ -266,14 +343,20 @@ pub(crate) fn build_final_view_grid(
         return Vec::new();
     }
 
+    // Only stored cells inside a merge are cleared: iterating a merged range's full area
+    // would let one huge A1:XFD1048576 range pin the extractor on cells that don't exist.
+    let mut positions: Vec<(u32, u32)> = displayed.keys().copied().collect();
+    positions.sort_unstable();
     for region in merged {
-        for row in region.start.0..=region.end.0 {
-            for col in region.start.1..=region.end.1 {
-                if (row, col) != region.start
-                    && let Some(cell) = displayed.get_mut(&(row, col))
-                {
-                    cell.clear();
-                }
+        let start = positions.partition_point(|(row, _)| *row < region.start.0);
+        let end = positions.partition_point(|(row, _)| *row <= region.end.0);
+        for position in &positions[start..end] {
+            if *position != region.start
+                && position.1 >= region.start.1
+                && position.1 <= region.end.1
+                && let Some(cell) = displayed.get_mut(position)
+            {
+                cell.clear();
             }
         }
     }
@@ -634,6 +717,87 @@ mod tests {
             |_, _| None,
         );
         assert_eq!(grid, vec![vec!["keep".to_string(), "keep too".to_string()]]);
+    }
+
+    #[test]
+    fn should_not_hide_collapsed_rows_or_columns_without_hidden() {
+        let xml = r#"<worksheet>
+            <cols><col min="1" max="1" collapsed="1" width="9"/></cols>
+            <sheetData><row r="1" collapsed="1"><c r="A1"><v>1</v></c></row></sheetData>
+        </worksheet>"#;
+        let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
+        assert!(!hints.row_is_hidden(0), "collapsed alone is an outline summary");
+        assert!(!hints.hidden_cols.contains(&0), "collapsed alone is an outline summary");
+    }
+
+    #[test]
+    fn should_apply_zero_height_only_to_rows_without_an_explicit_height() {
+        let xml = r#"<worksheet>
+            <sheetFormatPr zeroHeight="1"/>
+            <sheetData><row r="1" ht="15"/></sheetData>
+        </worksheet>"#;
+        let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
+        assert!(!hints.row_is_hidden(0), "an explicit height overrides zeroHeight");
+        assert!(hints.row_is_hidden(1), "a row with no height is zero high");
+    }
+
+    #[test]
+    fn should_clamp_a_bogus_column_range_to_excel_columns() {
+        let xml = r#"<worksheet><cols><col min="1" max="4000000000" hidden="1"/></cols></worksheet>"#;
+        let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
+        assert_eq!(hints.hidden_cols.len(), 16_384);
+        assert!(hints.hidden_cols.contains(&16_383));
+        assert!(!hints.hidden_cols.contains(&16_384));
+    }
+
+    #[test]
+    fn should_clear_only_stored_cells_inside_a_huge_merge() {
+        let merged = vec![Dimensions::new((5, 5), (1_048_575, 16_383))];
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("label".to_string())),
+                ((5, 5), Data::String("covered".to_string())),
+                ((6, 0), Data::String("after".to_string())),
+            ],
+            &SheetVisibilityHints::default(),
+            &merged,
+            |_, _| None,
+        );
+        assert_eq!(
+            grid,
+            vec![
+                vec!["label".to_string(), String::new()],
+                vec![String::new(), "covered".to_string()],
+                vec!["after".to_string(), String::new()],
+            ]
+        );
+    }
+
+    #[test]
+    fn should_read_visibility_from_a_large_worksheet_body() {
+        let mut xml = String::with_capacity(3_000_000);
+        xml.push_str(r#"<worksheet><dimension ref="A1:XFD1048576"/><sheetData><row r="1">"#);
+        for _ in 0..100_000u32 {
+            xml.push_str("<c r=\"A1\"/>");
+        }
+        xml.push_str("</row><row r=\"2\" hidden=\"1\"><c r=\"A2\"/></row></sheetData></worksheet>");
+
+        let hints = parse_sheet_visibility(&xml).expect("the worksheet parses");
+        assert!(
+            hints.row_is_hidden(1),
+            "visibility data after a large body must still be read"
+        );
+        assert!(!hints.row_is_hidden(0));
+    }
+
+    #[test]
+    fn should_warn_when_xlsx_visibility_cannot_be_read() {
+        let mut warnings = Vec::new();
+        let hints = read_xlsx_visibility(b"not a zip", &SecurityLimits::default(), &mut warnings);
+        assert!(hints.sheets.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].source, "excel_final_view");
+        assert!(warnings[0].message.contains("hidden rows and columns are kept"));
     }
 
     #[test]
