@@ -116,6 +116,9 @@ ignore_paths = [
   "plugin/.opencode/**",
   "plugin/.pi/**",
   "plugin/skills/**",
+  # ~keep The published skills tree is generated from plugin/.ai-rulez/skills and checked by
+  # scripts/sync_public_skills.py --check, so it is a copy, not a second declaration.
+  "skills/**",
 ]
 
 [lint.load_budgets]
