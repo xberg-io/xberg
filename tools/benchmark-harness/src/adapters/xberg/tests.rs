@@ -455,6 +455,46 @@ fn layout_rejection_policy_covers_exactly_the_layout_bearing_pipelines() {
 }
 
 #[test]
+fn plaintext_layout_steady_config_is_rejected() {
+    for pipeline in [
+        XbergPipeline::Layout,
+        XbergPipeline::LayoutV3,
+        XbergPipeline::LayoutPaddle,
+        XbergPipeline::SceptreOrtLayout,
+    ] {
+        let error = steady_extraction_config(
+            pipeline,
+            OutputFormat::Plaintext,
+            false,
+            XbergPdfBackend::Native,
+            None,
+            default_run_timeout(),
+        )
+        .expect_err("a plaintext layout cell must not run");
+        assert!(error.to_string().contains("plaintext"), "{pipeline}: {error}");
+    }
+
+    steady_extraction_config(
+        XbergPipeline::Baseline,
+        OutputFormat::Plaintext,
+        false,
+        XbergPdfBackend::Native,
+        None,
+        default_run_timeout(),
+    )
+    .expect("baseline plaintext remains valid");
+    steady_extraction_config(
+        XbergPipeline::Layout,
+        OutputFormat::Markdown,
+        false,
+        XbergPdfBackend::Native,
+        None,
+        default_run_timeout(),
+    )
+    .expect("layout markdown remains valid");
+}
+
+#[test]
 fn auto_ocr_variants_configure_ocr_without_forcing_it() {
     for (backend, name) in [
         (AutoOcrBackend::Tesseract, "xberg-markdown-auto-ocr"),

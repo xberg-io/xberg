@@ -471,6 +471,15 @@ fn steady_extraction_config(
     max_threads: Option<usize>,
     run_timeout: Duration,
 ) -> Result<xberg::ExtractionConfig> {
+    // The in-process adapter builds its own config, so it needs the same guard the subprocess
+    // planner applies: plaintext discards the structure layout produces, and running it only
+    // measures work nobody can observe.
+    if output_format == OutputFormat::Plaintext && pipeline_runs_layout(pipeline) {
+        return Err(crate::Error::Config(format!(
+            "plaintext output discards layout structure, so {}-plaintext is not a benchmark cell",
+            pipeline.as_str()
+        )));
+    }
     let mut config: xberg::ExtractionConfig = serde_json::from_str(&benchmark_config_json(
         ocr_enabled,
         extraction_timeout_secs(run_timeout),
