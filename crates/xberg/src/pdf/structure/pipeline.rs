@@ -6835,7 +6835,7 @@ impl TableCoverage {
             for left in 0..columns {
                 for right in left..columns {
                     let mut held: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
-                    let mut total = 0usize;
+                    let mut bottom = None;
                     for (row_offset, row) in self.grid[top..].iter().enumerate() {
                         let area = (row_offset + 1) * (right - left + 1);
                         if best.is_some_and(|(best_area, _)| area > best_area) {
@@ -6844,27 +6844,56 @@ impl TableCoverage {
                         for cell in row.iter().take(right + 1).skip(left) {
                             for run in cell {
                                 *held.entry(run.as_str()).or_default() += 1;
-                                total += 1;
                             }
                         }
                         if wanted
                             .iter()
                             .all(|(run, count)| held.get(run).is_some_and(|held| held >= count))
                         {
-                            let more = total > formula.len();
-                            match best {
-                                // An equal-area block without extra runs is the cell's own
-                                // formula; keep it over a block that holds more than it prints.
-                                Some((best_area, best_more))
-                                    if area < best_area || (area == best_area && best_more && !more) =>
-                                {
-                                    best = Some((area, more));
-                                }
-                                None => best = Some((area, more)),
-                                Some(_) => {}
-                            }
+                            bottom = Some(top + row_offset);
                             break;
                         }
+                    }
+                    let Some(bottom) = bottom else {
+                        continue;
+                    };
+                    // A cell the formula does not use is not evidence of a copy. A cell with no
+                    // run of the formula still belongs when it is bracketed by cells that have
+                    // one: a tall operator the formula lost sits in its own row of the same
+                    // column, and a wide one in its own column of the same row.
+                    let owned = |row: usize, col: usize| {
+                        self.grid
+                            .get(row)
+                            .and_then(|cells| cells.get(col))
+                            .is_some_and(|cell| cell.iter().any(|run| wanted.contains_key(run.as_str())))
+                    };
+                    let contributes = |row: usize, col: usize| {
+                        if owned(row, col) {
+                            return true;
+                        }
+                        let vertically_bracketed = (top..row).any(|above| owned(above, col))
+                            && ((row + 1)..=bottom).any(|below| owned(below, col));
+                        let horizontally_bracketed = (left..col).any(|before| owned(row, before))
+                            && ((col + 1)..=right).any(|after| owned(row, after));
+                        vertically_bracketed || horizontally_bracketed
+                    };
+                    let total = (top..=bottom)
+                        .flat_map(|row| (left..=right).map(move |col| (row, col)))
+                        .filter(|&(row, col)| contributes(row, col))
+                        .map(|(row, col)| self.grid.get(row).and_then(|cells| cells.get(col)).map_or(0, Vec::len))
+                        .sum::<usize>();
+                    let area = (bottom - top + 1) * (right - left + 1);
+                    let more = total > formula.len();
+                    match best {
+                        // An equal-area block without extra runs is the cell's own
+                        // formula; keep it over a block that holds more than it prints.
+                        Some((best_area, best_more))
+                            if area < best_area || (area == best_area && best_more && !more) =>
+                        {
+                            best = Some((area, more));
+                        }
+                        None => best = Some((area, more)),
+                        Some(_) => {}
                     }
                 }
             }

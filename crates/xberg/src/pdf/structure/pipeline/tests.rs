@@ -2634,6 +2634,31 @@ fn an_incomplete_fraction_whose_parts_the_grid_holds_is_suppressed() {
     assert!(filtered[0].text.contains("c^{2}"));
 }
 
+/// A standalone fraction over a table box whose parts fall in opposite cells: the block holding it
+/// also holds unrelated cell text, but that text is not the formula's copy. Only cells that print
+/// a part of the formula (or are bracketed by cells that do) can make it incomplete.
+#[test]
+fn a_standalone_fraction_across_unrelated_cells_is_kept() {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    let covering = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 100.0, 100.0),
+        &[&["x + 2", "unrelated seven"], &["other nine", "y = 1"]],
+    ))
+    .expect("box");
+    let fraction = printed_at(
+        &format!("{DISPLAY_OPEN}\\frac{{x+2}}{{y}}=1{DISPLAY_CLOSE}"),
+        10.0,
+        10.0,
+    );
+    let filtered = filter_segments_by_table_bboxes(vec![fraction], &[covering]);
+    assert_eq!(
+        filtered.len(),
+        1,
+        "the formula's parts are not a copy of the unrelated cells"
+    );
+}
+
 /// Gutenberg 36670 p. 177: a false grid holds `(x+2)/y = 1/2` and `x/(y+3) = 1/3` cell by cell. The
 /// fractions rebuilt from those glyphs are whole, and the only reading of them as math: kept.
 #[test]
