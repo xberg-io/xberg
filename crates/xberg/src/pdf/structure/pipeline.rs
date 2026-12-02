@@ -7257,11 +7257,7 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
 /// prints as the letter itself, so only these compare between a formula and the cells.
 fn ascii_runs(runs: &[TextRun]) -> Vec<String> {
     runs.iter()
-        .filter(|run| {
-            run.run
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ','))
-        })
+        .filter(|run| run.run.chars().all(|c| c.is_ascii_alphanumeric()))
         .map(|run| run.run.clone())
         .collect()
 }
