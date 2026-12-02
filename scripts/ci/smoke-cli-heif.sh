@@ -28,6 +28,9 @@ sha256() {
   fi
 }
 
+[ -d "$stage" ] || die "no staged CLI directory at $stage"
+# The loader refuses a relative override, so name the shipped copy from an absolute stage. ~keep
+stage="$(cd -- "$stage" && pwd)"
 xberg="$stage/xberg"
 [ -x "$xberg" ] || die "no executable xberg in $stage"
 shipped=("$stage"/libheif.*)
