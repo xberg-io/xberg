@@ -176,12 +176,14 @@ fn assemble_page_elements(
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
+    let mut list_item_para: Option<&PdfParagraph> = None;
 
     for (para_idx, para) in paragraphs.iter().enumerate() {
         if para.caption_for.is_some() {
             continue;
         }
 
+        let continues = in_list && list_item_para.is_some_and(|item| continues_list_item(item, para, hyphen_witnesses));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -189,14 +191,24 @@ fn assemble_page_elements(
             effective_layout_path(para),
             &mut in_list,
             page,
+            continues,
         );
 
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item && in_list {
+        } else if !para.is_list_item
+            && in_list
+            && !continues
+            && !carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+        {
             builder.end_list();
             in_list = false;
+        }
+        if para.is_list_item {
+            list_item_para = Some(para);
+        } else if !in_list {
+            list_item_para = None;
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
@@ -423,6 +435,68 @@ fn paragraph_effective_text(paragraph: &PdfParagraph, hyphen_witnesses: &super::
     } else {
         join_line_texts_plain(&paragraph.lines, hyphen_witnesses)
     }
+}
+
+/// Whether `text` carries no letter or digit: a checkbox glyph or a stray mark between an item and
+/// its wrapped remainder. It neither ends the item nor names a section.
+fn carries_no_word(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
+}
+
+/// Whether `paragraph` is the wrapped remainder of the list item before it. The extractor splits
+/// an item whose text runs past one line into a list item and a plain paragraph with no marker of
+/// its own, and a blank line then ended the list and dropped the remainder out of the item. The
+/// continuation starts in lower case, as the sentence it continues does; a new paragraph after a
+/// list starts a sentence.
+fn continues_list_item(
+    previous: &PdfParagraph,
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> bool {
+    let text = paragraph_effective_text(paragraph, hyphen_witnesses);
+    let previous_text = paragraph_effective_text(previous, hyphen_witnesses);
+    previous.is_list_item
+        && !paragraph.is_list_item
+        && !paragraph.is_code_block
+        && paragraph.heading_level.is_none()
+        && words_with_a_letter(&previous_text) >= 4
+        && !ends_a_sentence(previous_text.trim_end())
+        && starts_with_lowercase_word(&text)
+}
+
+/// Words of `text` that carry a letter. A bare list label (`A. Background`) is complete and a
+/// following paragraph is not its wrapped rest.
+fn words_with_a_letter(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .count()
+}
+
+/// Whether `text` ends a sentence. An item that does is complete; a following paragraph that
+/// opens in lower case starts a new sentence of the body, not the wrapped rest of the item.
+fn ends_a_sentence(text: &str) -> bool {
+    text.ends_with(['.', '!', '?', ':', ';'])
+}
+
+/// Whether the first word of `text` is a lower-case word. A source glyph that carries nothing
+/// (`\u{fffe}`, a checkbox) is skipped, and a line that opens with a number, a sign or a
+/// single-letter chart label (`o 8`) is not a continuation. A single letter that runs into
+/// markup (`m<sup>3</sup>`) is a math variable continuing the sentence, not a chart label.
+fn starts_with_lowercase_word(text: &str) -> bool {
+    text.split_whitespace()
+        .find(|token| token.chars().any(char::is_alphabetic))
+        .is_some_and(|token| {
+            let word: String = token.chars().take_while(|c| c.is_alphabetic()).collect();
+            let mut chars = word.chars();
+            let Some(first) = chars.next() else {
+                return false;
+            };
+            let markup = token[word.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || matches!(c, '<' | '$' | '^' | '_'));
+            first.is_lowercase() && (word.chars().count() >= 2 || markup)
+        })
 }
 
 /// Whether `paragraph` (whose rendered text is `paragraph_text`) should be suppressed from
@@ -850,6 +924,7 @@ fn assemble_page_elements_with_tables(
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
+    let mut list_item_para: Option<&PdfParagraph> = None;
 
     for (slot, slot_tables) in tables_at_slot.into_iter().enumerate() {
         for table in slot_tables {
@@ -862,6 +937,7 @@ fn assemble_page_elements_with_tables(
             continue;
         };
 
+        let continues = in_list && list_item_para.is_some_and(|item| continues_list_item(item, para, hyphen_witnesses));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -869,14 +945,24 @@ fn assemble_page_elements_with_tables(
             effective_layout_path(para),
             &mut in_list,
             page,
+            continues,
         );
 
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item && in_list {
+        } else if !para.is_list_item
+            && in_list
+            && !continues
+            && !carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+        {
             builder.end_list();
             in_list = false;
+        }
+        if para.is_list_item {
+            list_item_para = Some(para);
+        } else if !in_list {
+            list_item_para = None;
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
@@ -971,6 +1057,7 @@ fn transition_layout_path(
     next_path: Option<LayoutRegionPath>,
     in_list: &mut bool,
     page: Option<u32>,
+    keep_list: bool,
 ) {
     let next_regions = next_path
         .into_iter()
@@ -985,7 +1072,9 @@ fn transition_layout_path(
         return;
     }
 
-    close_list(builder, in_list);
+    if !keep_list {
+        close_list(builder, in_list);
+    }
     for _ in common_prefix..open_regions.len() {
         builder.push_group_end();
     }
@@ -2377,6 +2466,21 @@ mod tests {
 
     use super::super::types::PdfLine;
     use super::*;
+
+    /// NIST SP 811 p. 7 wraps item (3) before `billion` behind a checkbox glyph, and item (5)
+    /// before `recognized`; a chart label (`o 8`) or a numbered row (`100 - a 2`) is not a
+    /// continuation.
+    #[test]
+    fn a_wrapped_remainder_opens_with_a_lowercase_word() {
+        assert!(starts_with_lowercase_word("\u{fffe} billion, and part per trillion"));
+        assert!(starts_with_lowercase_word("recognized that the symbol % represents"));
+        assert!(!starts_with_lowercase_word("o 8, Balance/wake"));
+        assert!(!starts_with_lowercase_word("100 - a 2, Pressure/wake"));
+        assert!(starts_with_lowercase_word("m<sup>3</sup>, or kilogram per meter"));
+        assert!(starts_with_lowercase_word("m3, or kilogram per meter"));
+        assert!(ends_a_sentence("part per million."));
+        assert!(!ends_a_sentence("part per million, part per"));
+    }
 
     #[test]
     fn should_keep_measured_small_cap_baseline_drift_out_of_script_annotations() {
