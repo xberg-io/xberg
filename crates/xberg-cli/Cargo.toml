@@ -38,13 +38,12 @@ name = "xberg"
 path = "src/main.rs"
 
 [features]
-# `formats-no-heic`, not `formats`: HEIC/HEIF once linked native libheif, which
-# had no build path on a stock Windows toolchain (#1361). heifer, the pure Rust
-# decoder that replaced it, builds everywhere; HEIC stays opt-in via
-# `--features heic` (or `all`) until the default is revisited. The prebuilt release
-# binaries, Docker `all` image, and Homebrew bottle re-add `heic` explicitly. ~keep
+# `formats` includes pure-Rust HEIC/HEIF/AVIF (`heifer`, which replaced native
+# libheif and its #1361 Windows toolchain blocker), so `cargo install xberg-cli`
+# supports HEIC out of the box. `formats-no-heic` stays for the slim `binstall`
+# profile and opt-out builds. ~keep
 default = [
-    "formats-no-heic",
+    "formats",
     "analysis",
     "core-cli",
     "embeddings",
@@ -84,12 +83,11 @@ pdf-pdfium-surface = ["pdf-surface", "xberg/pdf-pdfium"]
 pdf-heuristic = ["pdf-surface"]
 pdf-ocr = ["pdf-heuristic", "ocr-surface", "xberg/ocr"]
 formula-recognition = ["layout-detection", "xberg/formula-recognition"]
-formats = ["pdf-surface", "xberg/formats"]
+formats = ["formats-no-heic", "pdf-surface", "xberg/formats"]
 # `formats` minus `heic`: the same pure-Rust extractor set (pdf, office, excel,
 # email, html, xml, archives, notebook, hwp/hwpx, iwork, wordperfect, svg, mdx)
 # without the HEIC decoder. Backs `legacy-base` and the self-contained `binstall`
-# profile. HEIC stays
-# available wherever `formats`/`heic`/`default` are listed explicitly. ~keep
+# profile. ~keep
 formats-no-heic = ["pdf-surface", "xberg/formats-no-heic"]
 analysis = ["xberg/analysis"]
 url-surface = []

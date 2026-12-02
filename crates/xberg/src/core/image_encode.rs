@@ -464,7 +464,7 @@ fn decode_heic(data: &[u8], source_format: &str, limits: &SecurityLimits) -> Res
     let (width, height) = heifer_image_size(data).map_err(|error| decode_failed(error.to_string()))?;
     validate_heic_decode_budget(width, height, source_format, data.len(), limits)?;
     let image =
-        heifer::decode_rgba8(data, &heifer_options(limits)).map_err(|error| decode_failed(error.to_string()))?;
+        heifer::decode_srgb_rgba8(data, &heifer_options(limits)).map_err(|error| decode_failed(error.to_string()))?;
     if image.width != width || image.height != height {
         return Err(decode_failed(format!(
             "HEIF decoded dimensions {}x{} do not match declared dimensions {width}x{height}",

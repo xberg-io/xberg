@@ -23,7 +23,9 @@ pub(crate) fn heifer_options(limits: &SecurityLimits) -> heifer::Options {
     let rgba_bytes = u64::from(image::ColorType::Rgba8.bytes_per_pixel());
     let max_pixels = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX) / rgba_bytes;
     // heifer reads 0 as "its default limit", so a budget under one pixel stays at one. ~keep
-    heifer::Options::new().with_max_pixels(max_pixels.max(1))
+    heifer::Options::new()
+        .with_max_pixels(max_pixels.max(1))
+        .with_fallback_to_coded_color(true)
 }
 
 /// The displayed size (after crop, rotation and mirror) of a HEIF file, from its headers.
@@ -91,7 +93,7 @@ pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Resul
     validate_heif_encoded_input_budget(bytes, limits)?;
     let (width, height) = heifer_image_size(bytes)?;
     validate_heif_decode_budget(width, height, bytes.len(), limits)?;
-    let image = heifer::decode_rgba8(bytes, &heifer_options(limits))
+    let image = heifer::decode_srgb_rgba8(bytes, &heifer_options(limits))
         .map_err(|error| XbergError::parsing(format!("Failed to decode HEIF image: {error}")))?;
     if (image.width, image.height) != (width, height) {
         return Err(XbergError::parsing(format!(
@@ -222,7 +224,8 @@ mod tests {
             let Some(bytes) = crate::utils::read_test_fixture(name) else {
                 continue;
             };
-            let image = heifer::decode_rgba8(&bytes, &heifer_options(&limits)).expect("heifer decodes the fixture");
+            let image =
+                heifer::decode_srgb_rgba8(&bytes, &heifer_options(&limits)).expect("heifer decodes the fixture");
             let png = decode_heic_to_png(&bytes, &limits).expect("decode the fixture");
             let decoded = image::load_from_memory(&png).expect("PNG output").to_rgba8();
             assert_eq!(decoded.dimensions(), (image.width, image.height), "{name}");
@@ -238,7 +241,8 @@ mod tests {
     #[cfg(feature = "heic")]
     fn reduced_parity(bytes: &[u8], reference_png: &[u8]) -> (f64, u8) {
         const BLOCK: u32 = 8;
-        let ours = heifer::decode_rgba8(bytes, &heifer_options(&SecurityLimits::default())).expect("heifer decodes");
+        let ours =
+            heifer::decode_srgb_rgba8(bytes, &heifer_options(&SecurityLimits::default())).expect("heifer decodes");
         let reference = image::load_from_memory(reference_png)
             .expect("reference PNG")
             .to_rgba8();

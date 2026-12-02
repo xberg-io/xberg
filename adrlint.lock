@@ -90,8 +90,3 @@ blake3 = "2392a08d463833a4151f1c37b764dd089afe21f8f2a87a9234d8314854c02507"
 number = 19
 status = "superseded by ADR-0024"
 blake3 = "42cd1becec3a0efb1ca4ea753258ff7ea281de43af8ca824fa64bf1bd23e796e"
-
-[adrs."adrs/0024-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md"]
-number = 24
-status = "accepted"
-blake3 = "5125364b9fd49727d0111f5ac89f3ed52352faf20ecd33bd74b8144b0db6439d"

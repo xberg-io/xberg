@@ -1224,8 +1224,8 @@ formats = [
     "heic",
     "wordperfect",
 ]
-# `formats` minus `heic`, for xberg-cli's `formats-no-heic` (the default and
-# `binstall` profiles). Keep in sync with `formats` (same list, `heic` omitted).
+# `formats` minus `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall`
+# profiles. Keep in sync with `formats` (same list, `heic` omitted).
 formats-no-heic = [
     "pdf",
     "excel",

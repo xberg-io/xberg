@@ -2351,14 +2351,14 @@ def test_mcp_registry_publish_follows_the_npm_proxy_and_never_runs_on_dry_runs()
     assert "mcp-publisher publish server.json" in block
 
 
-if __name__ == "__main__":
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            test()
-
-
 def test_no_release_job_builds_or_ships_libheif() -> None:
     # heifer replaced libheif: no job may build, link, stage or verify a native HEIF codec.
     workflow = WORKFLOW.read_text().lower()
     for needle in ("libheif", "libde265", "heic-dynamic", "build-macos-heif-deps", "xberg-libheif"):
         assert needle not in workflow, needle
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()

@@ -81,7 +81,7 @@ export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
 # first failing binary and the `|| exit` between commands stops the script, so a run
 # surfaces exactly one problem per CI cycle. That cost three round-trips on 2026-09-02:
 # fixing a font test revealed an identical bug in a second binary, and fixing a pipeline
-# test revealed a libheif floor mismatch that had never had a chance to run. ~keep
+# test revealed a native-library floor mismatch that had never had a chance to run. ~keep
 # ~keep The xberg leg links ~380 integration-test binaries, each carrying the statically
 # linked native stack of the selected feature set. Both Linux runners have exhausted disk
 # space while linking these binaries.

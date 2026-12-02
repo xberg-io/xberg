@@ -2525,13 +2525,7 @@ style = "frb"
 exclude_types = ["ChunkClassificationEnrichmentConfig"]
 # Wrapper defaults must not re-enable the ORT feature on mobile. Desktop core
 # capabilities remain selected by the explicit desktop dependency override below. ~keep
-excluded_default_features = [
-  "embeddings",
-  "reranker",
-  "sparse-embeddings",
-  "late-interaction",
-  "layout-detection",
-]
+excluded_default_features = ["embeddings", "reranker", "sparse-embeddings", "late-interaction", "layout-detection"]
 features = [
   "pdf",
   "excel",

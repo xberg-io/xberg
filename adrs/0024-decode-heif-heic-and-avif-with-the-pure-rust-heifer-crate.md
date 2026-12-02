@@ -1,7 +1,7 @@
 ---
-status: accepted
+status: proposed
 date: 2026-12-01
-decision-makers: ["Na'aman Hirschfeld"]
+decision-makers: []
 consulted: []
 informed: []
 ---
@@ -44,18 +44,21 @@ the few files heifer rejects.
 
 `heic` depends on `heifer` 0.10.2. `extraction/heif.rs` reads the image with
 `heifer::read_info`, checks its dimensions against `SecurityLimits` before any
-pixel is decoded, decodes with `heifer::decode_rgba8` under
-`Options::with_max_pixels`, and re-encodes PNG as before. HEIF output
-(`ImageOutputFormat::Heif`) is encoded with `heifer::encode_rgba8`. The
-`xberg-libheif` crate is removed and no longer published. `heic-dynamic` stays
-as an alias of `heic` so existing feature lists still build.
+pixel is decoded, decodes to sRGB with `heifer::decode_srgb_rgba8` under
+`Options::with_max_pixels` and `Options::with_fallback_to_coded_color(true)`,
+and re-encodes PNG as before. HEIF output (`ImageOutputFormat::Heif`) is
+encoded with `heifer::encode_rgba8`. The `xberg-libheif` crate is removed and
+no longer published. `heic-dynamic` stays as an alias of `heic` so existing
+feature lists still build.
 
 `heic` joins every target: `no-ort-target` (and so `wasm-target` and
 `android-target`, which iOS also uses), `windows-target`, `windows-gnu-target`,
 the desktop FFI default and its Go, Java, C# and Zig mirrors. `full-no-heic` is
 removed; its other purpose, leaving candle out of the Intel macOS and Swift
 cross-builds, moves to `full-no-candle` (`full` minus `candle-vlm-ocr`).
-`formats-no-heic` stays for the xberg-cli default and `binstall` profiles.
+`xberg-cli`'s default features switch from `formats-no-heic` to `formats` so
+`cargo install xberg-cli` includes pure-Rust HEIC/HEIF/AVIF out of the box,
+while `formats-no-heic` stays for the `binstall` profile and opt-out builds.
 
 The CI, vcpkg, Docker and release workflows stop building, staging and checking
 libheif. vcpkg stays for boost and zlib (`x64-windows-static-md`, used by

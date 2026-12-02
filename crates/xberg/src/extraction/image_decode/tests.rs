@@ -357,6 +357,7 @@ fn is_direct_decoder_path(path: &str) -> bool {
             | "tiff::decoder::Decoder::new"
             | "sceptre::Image::from_bytes"
             | "heifer::decode_rgba8"
+            | "heifer::decode_srgb_rgba8"
     ) || (path.starts_with("image::codecs::")
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
@@ -585,8 +586,10 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         }
         ("extraction/image.rs", "extract_image_metadata_with_security_limits", _)
         | ("extraction/image.rs", "extract_image_metadata_for_processing", _) => Some("method::validate"),
-        ("extraction/heif.rs", "decode_heic_to_png", "heifer::decode_rgba8") => Some("validate_heif_decode_budget"),
-        ("core/image_encode.rs", "decode_heic", "heifer::decode_rgba8") => Some("validate_heic_decode_budget"),
+        ("extraction/heif.rs", "decode_heic_to_png", "heifer::decode_srgb_rgba8") => {
+            Some("validate_heif_decode_budget")
+        }
+        ("core/image_encode.rs", "decode_heic", "heifer::decode_srgb_rgba8") => Some("validate_heic_decode_budget"),
         ("ocr/tesseract_wasm_backend.rs", "decode_wasm_ocr_image", "image::ImageReader::new") => {
             Some("wasm_ocr_decode_limits")
         }

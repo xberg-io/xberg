@@ -143,8 +143,6 @@ run = [
   "python3 -m unittest scripts/ci/tessdata/test_generate_best_manifest.py",
   "python3 -m unittest scripts/ci/test_package_notices.py",
   "python3 -m unittest scripts/ci/test_generate_notices.py",
-  "python3 scripts/ci/test_verify_windows_heif_archive.py",
-  "python3 scripts/ci/test_stage_windows_heif_dlls.py",
   "python3 scripts/ci/test_android_jni_guard.py",
   "python3 -m unittest scripts/ci/test_android_aar_notices.py",
   "python3 scripts/ci/test_macos_deployment_target.py",

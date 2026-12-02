@@ -345,7 +345,9 @@ fn heic_and_avif_sources_route_to_heifer() {
         let decoded = decode_heic(&bytes, format, &limits)
             .expect("decode the fixture")
             .to_rgba8();
-        let expected = heifer::decode_rgba8(&bytes, &heifer::Options::default()).expect("heifer decodes the fixture");
+        let expected =
+            heifer::decode_srgb_rgba8(&bytes, &heifer::Options::default().with_fallback_to_coded_color(true))
+                .expect("heifer decodes the fixture");
         assert_eq!(decoded.as_raw(), &expected.data, "{name} must be heifer's pixels");
     }
 }
