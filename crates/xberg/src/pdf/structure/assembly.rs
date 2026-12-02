@@ -176,14 +176,21 @@ fn assemble_page_elements(
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
-    let mut list_item_para: Option<&PdfParagraph> = None;
+    let mut list_anchor: Option<&PdfParagraph> = None;
+    let mut continuation_tail: Option<&PdfParagraph> = None;
+    let mut open_item_element: Option<u32> = None;
 
     for (para_idx, para) in paragraphs.iter().enumerate() {
         if para.caption_for.is_some() {
             continue;
         }
 
-        let continues = in_list && list_item_para.is_some_and(|item| continues_list_item(item, para, hyphen_witnesses));
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str());
+        let continues = in_list
+            && list_anchor
+                .zip(continuation_tail)
+                .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
+        let keep_list = continues || (in_list && no_word);
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -191,33 +198,58 @@ fn assemble_page_elements(
             effective_layout_path(para),
             &mut in_list,
             page,
-            continues,
+            keep_list,
         );
 
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item
-            && in_list
-            && !continues
-            && !carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
-        {
+        } else if !para.is_list_item && in_list && !continues && !no_word {
             builder.end_list();
             in_list = false;
         }
         if para.is_list_item {
-            list_item_para = Some(para);
+            list_anchor = Some(para);
+            continuation_tail = Some(para);
+        } else if in_list && continues {
+            continuation_tail = Some(para);
         } else if !in_list {
-            list_item_para = None;
+            list_anchor = None;
+            continuation_tail = None;
+            open_item_element = None;
+        }
+
+        if continues
+            && !paragraph_has_scripts(para)
+            && !para.is_formula
+            && let Some(index) = open_item_element
+        {
+            let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
+            // A math sentinel must stay in an element of its own to render as math; a plain
+            // paragraph joins the item's text and keeps its formatting annotations.
+            let has_math = text.contains(['$', '\\']) || annotations.iter().any(|a| a.kind.math_display().is_some());
+            if !has_math && annotations.is_empty() {
+                let (text, annotations) = trim_continuation(text, annotations);
+                builder.append_continuation(index, &text, &annotations);
+                paragraph_elem_map.push(ParagraphElementPosition {
+                    paragraph_index: para_idx,
+                    element_index: index,
+                    transition_index,
+                });
+                emit_caption_elements(builder, paragraphs, para_idx, page, index);
+                continue;
+            }
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if para.is_list_item {
+            open_item_element = Some(elem_idx);
+        }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
             element_index: elem_idx,
             transition_index,
         });
-
         emit_caption_elements(builder, paragraphs, para_idx, page, elem_idx);
     }
 
@@ -443,25 +475,99 @@ fn carries_no_word(text: &str) -> bool {
     !text.chars().any(char::is_alphanumeric)
 }
 
-/// Whether `paragraph` is the wrapped remainder of the list item before it. The extractor splits
+/// Whether `paragraph` is the wrapped remainder of the list item `anchor`. The extractor splits
 /// an item whose text runs past one line into a list item and a plain paragraph with no marker of
-/// its own, and a blank line then ended the list and dropped the remainder out of the item. The
-/// continuation starts in lower case, as the sentence it continues does; a new paragraph after a
-/// list starts a sentence.
+/// its own, and a blank line then ended the list and dropped the remainder out of the item.
+///
+/// `tail` is the last substantive paragraph the item already holds, item or continuation: a run
+/// of wrapped lines is judged by the line just above it, not by the item's first line. The
+/// continuation must sit in the same text column and open with a lower-case word or a number
+/// value that is not a list label. ~keep
 fn continues_list_item(
-    previous: &PdfParagraph,
+    anchor: &PdfParagraph,
+    tail: &PdfParagraph,
     paragraph: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> bool {
+    if !anchor.is_list_item
+        || paragraph.is_list_item
+        || paragraph.is_code_block
+        || paragraph.heading_level.is_some()
+        || !same_text_column(tail, paragraph)
+    {
+        return false;
+    }
     let text = paragraph_effective_text(paragraph, hyphen_witnesses);
-    let previous_text = paragraph_effective_text(previous, hyphen_witnesses);
-    previous.is_list_item
-        && !paragraph.is_list_item
-        && !paragraph.is_code_block
-        && paragraph.heading_level.is_none()
-        && words_with_a_letter(&previous_text) >= 4
-        && !ends_a_sentence(previous_text.trim_end())
-        && starts_with_lowercase_word(&text)
+    let tail_text = paragraph_effective_text(tail, hyphen_witnesses);
+    starts_a_continuation(&text)
+        && (!bare_integer_start(&text) || tight_line_gap(tail, paragraph))
+        && words_with_a_letter(&tail_text) >= 4
+        && !ends_a_sentence(tail_text.trim_end())
+}
+
+/// Whether `text` opens with a bare integer (`12 Pursuant...`, `35 cm ...`). A wrapped line can
+/// begin with one; a footnote or a new numbered row also can, and only the line pitch tells them
+/// apart.
+fn bare_integer_start(text: &str) -> bool {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}')
+        .split_whitespace()
+        .find(|token| token.chars().any(|c| c.is_alphabetic() || c.is_ascii_digit()))
+        .is_some_and(|token| token.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether `paragraph` begins on `previous`'s next line rather than a paragraph below it.
+fn tight_line_gap(previous: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+    let (Some(previous_bbox), Some(bbox)) = (previous.block_bbox, paragraph.block_bbox) else {
+        return false;
+    };
+    let gap = previous_bbox.1 - bbox.3;
+    let font = previous.dominant_font_size.max(paragraph.dominant_font_size).max(1.0);
+    gap.abs() <= 1.6 * font
+}
+
+/// Whether `text` opens a continuation: a lower-case word, or a numeric value that is not a
+/// numbered list label. A source glyph that carries nothing (`\u{fffe}`, a checkbox) is skipped.
+fn starts_a_continuation(text: &str) -> bool {
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}');
+    // `100 - pressure` and `100.` are numbered rows, not the rest of the sentence above them.
+    // A separator between digits is a decimal point or a thousands mark (`4.3`, `1,000`).
+    let digits_end = trimmed.find(|c: char| !c.is_ascii_digit()).unwrap_or(trimmed.len());
+    if digits_end > 0 {
+        let after: Vec<char> = trimmed[digits_end..].chars().collect();
+        if let Some(separator_at) = after.iter().position(|c| !c.is_whitespace()) {
+            let separator = after[separator_at];
+            let between_digits =
+                matches!(separator, '.' | ',') && after.get(separator_at + 1).is_some_and(|c| c.is_ascii_digit());
+            if matches!(separator, '-' | '\u{2013}' | '\u{2014}' | '\u{2212}' | '.' | ')' | ':') && !between_digits {
+                return false;
+            }
+        }
+    }
+    let Some(first) = trimmed
+        .split_whitespace()
+        .find(|token| token.chars().any(|c| c.is_alphabetic() || c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    // `4.3 × 10⁻⁹ l` continues `... 4.3 nm/m or`; a bare number (`12 Pursuant...`) or a
+    // field label (`27a.`) starts its own block.
+    if first.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        let digits_end = first.find(|c: char| !c.is_ascii_digit()).unwrap_or(first.len());
+        // `27a.` is a form field label; `4.3` and `100,` are values.
+        if first[digits_end..].chars().any(char::is_alphabetic) {
+            return false;
+        }
+        return true;
+    }
+    let word: String = first.chars().take_while(|c| c.is_alphabetic()).collect();
+    let Some(first_letter) = word.chars().next() else {
+        return false;
+    };
+    let markup = first[word.len()..]
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || matches!(c, '<' | '$' | '^' | '_'));
+    first_letter.is_lowercase() && (word.chars().count() >= 2 || markup)
 }
 
 /// Words of `text` that carry a letter. A bare list label (`A. Background`) is complete and a
@@ -472,31 +578,71 @@ fn words_with_a_letter(text: &str) -> usize {
         .count()
 }
 
-/// Whether `text` ends a sentence. An item that does is complete; a following paragraph that
-/// opens in lower case starts a new sentence of the body, not the wrapped rest of the item.
+/// Whether `text` ends a sentence.
 fn ends_a_sentence(text: &str) -> bool {
     text.ends_with(['.', '!', '?', ':', ';'])
 }
 
-/// Whether the first word of `text` is a lower-case word. A source glyph that carries nothing
-/// (`\u{fffe}`, a checkbox) is skipped, and a line that opens with a number, a sign or a
-/// single-letter chart label (`o 8`) is not a continuation. A single letter that runs into
-/// markup (`m<sup>3</sup>`) is a math variable continuing the sentence, not a chart label.
-fn starts_with_lowercase_word(text: &str) -> bool {
-    text.split_whitespace()
-        .find(|token| token.chars().any(char::is_alphabetic))
-        .is_some_and(|token| {
-            let word: String = token.chars().take_while(|c| c.is_alphabetic()).collect();
-            let mut chars = word.chars();
-            let Some(first) = chars.next() else {
-                return false;
-            };
-            let markup = token[word.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_digit() || matches!(c, '<' | '$' | '^' | '_'));
-            first.is_lowercase() && (word.chars().count() >= 2 || markup)
+/// The left edge of the first segment of `paragraph` that carries a letter: the item's text
+/// starts after its marker, and a wrapped remainder starts at the same place.
+fn text_left(paragraph: &PdfParagraph) -> Option<f32> {
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .filter(|segment| segment.text.chars().any(char::is_alphanumeric))
+        .map(|segment| segment.x)
+        .fold(None, |left: Option<f32>, x| Some(left.map_or(x, |left| left.min(x))))
+}
+
+/// Whether `paragraph` sits in `previous`'s text column. A two-column page interleaves the
+/// columns line by line, and a lower-case paragraph from the other column is not this item's
+/// wrapped rest. Paragraphs without segment geometry keep the text-only decision.
+fn same_text_column(previous: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+    let (Some(previous_left), Some(left)) = (text_left(previous), text_left(paragraph)) else {
+        return true;
+    };
+    let font = previous.dominant_font_size.max(paragraph.dominant_font_size).max(1.0);
+    // The item's marker sits left of its text, so a wrapped remainder may start a little left of
+    // the item's first glyph and a nested remainder a little right. A paragraph in the other
+    // column of a two-column page is far to one side.
+    left >= previous_left - 4.0 * font && left <= previous_left + 8.0 * font
+}
+
+/// The rendered text and annotations of `paragraph`, mirroring the choice
+/// `push_paragraph_element_by_kind` makes for a list item.
+fn paragraph_text_and_annotations(
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> (String, Vec<crate::types::TextAnnotation>) {
+    if paragraph.lines.is_empty() {
+        (paragraph_effective_text(paragraph, hyphen_witnesses), Vec::new())
+    } else {
+        extract_text_and_annotations(paragraph, hyphen_witnesses)
+    }
+}
+
+/// Drop the leading whitespace and checkbox glyphs of a wrapped remainder, moving its
+/// annotations back by the removed bytes.
+fn trim_continuation(
+    text: String,
+    annotations: Vec<crate::types::TextAnnotation>,
+) -> (String, Vec<crate::types::TextAnnotation>) {
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}');
+    let shift = (text.len() - trimmed.len()) as u32;
+    let annotations = annotations
+        .into_iter()
+        .filter_map(|annotation| {
+            let start = annotation.start.saturating_sub(shift);
+            let end = annotation.end.saturating_sub(shift);
+            (start < end).then_some(crate::types::TextAnnotation {
+                start,
+                end,
+                ..annotation
+            })
         })
+        .collect();
+    (trimmed.to_owned(), annotations)
 }
 
 /// Whether `paragraph` (whose rendered text is `paragraph_text`) should be suppressed from
@@ -924,7 +1070,9 @@ fn assemble_page_elements_with_tables(
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
-    let mut list_item_para: Option<&PdfParagraph> = None;
+    let mut list_anchor: Option<&PdfParagraph> = None;
+    let mut continuation_tail: Option<&PdfParagraph> = None;
+    let mut open_item_element: Option<u32> = None;
 
     for (slot, slot_tables) in tables_at_slot.into_iter().enumerate() {
         for table in slot_tables {
@@ -937,7 +1085,12 @@ fn assemble_page_elements_with_tables(
             continue;
         };
 
-        let continues = in_list && list_item_para.is_some_and(|item| continues_list_item(item, para, hyphen_witnesses));
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str());
+        let continues = in_list
+            && list_anchor
+                .zip(continuation_tail)
+                .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
+        let keep_list = continues || (in_list && no_word);
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -945,27 +1098,53 @@ fn assemble_page_elements_with_tables(
             effective_layout_path(para),
             &mut in_list,
             page,
-            continues,
+            keep_list,
         );
 
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item
-            && in_list
-            && !continues
-            && !carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
-        {
+        } else if !para.is_list_item && in_list && !continues && !no_word {
             builder.end_list();
             in_list = false;
         }
         if para.is_list_item {
-            list_item_para = Some(para);
+            list_anchor = Some(para);
+            continuation_tail = Some(para);
+        } else if in_list && continues {
+            continuation_tail = Some(para);
         } else if !in_list {
-            list_item_para = None;
+            list_anchor = None;
+            continuation_tail = None;
+            open_item_element = None;
+        }
+
+        if continues
+            && !paragraph_has_scripts(para)
+            && !para.is_formula
+            && let Some(index) = open_item_element
+        {
+            let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
+            // A math sentinel must stay in an element of its own to render as math; a plain
+            // paragraph joins the item's text and keeps its formatting annotations.
+            let has_math = text.contains(['$', '\\']) || annotations.iter().any(|a| a.kind.math_display().is_some());
+            if !has_math && annotations.is_empty() {
+                let (text, annotations) = trim_continuation(text, annotations);
+                builder.append_continuation(index, &text, &annotations);
+                paragraph_elem_map.push(ParagraphElementPosition {
+                    paragraph_index: para_idx,
+                    element_index: index,
+                    transition_index,
+                });
+                emit_caption_elements(builder, paragraphs, para_idx, page, index);
+                continue;
+            }
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if para.is_list_item {
+            open_item_element = Some(elem_idx);
+        }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
             element_index: elem_idx,
@@ -2471,13 +2650,14 @@ mod tests {
     /// before `recognized`; a chart label (`o 8`) or a numbered row (`100 - a 2`) is not a
     /// continuation.
     #[test]
-    fn a_wrapped_remainder_opens_with_a_lowercase_word() {
-        assert!(starts_with_lowercase_word("\u{fffe} billion, and part per trillion"));
-        assert!(starts_with_lowercase_word("recognized that the symbol % represents"));
-        assert!(!starts_with_lowercase_word("o 8, Balance/wake"));
-        assert!(!starts_with_lowercase_word("100 - a 2, Pressure/wake"));
-        assert!(starts_with_lowercase_word("m<sup>3</sup>, or kilogram per meter"));
-        assert!(starts_with_lowercase_word("m3, or kilogram per meter"));
+    fn a_wrapped_remainder_opens_with_a_lowercase_word_or_a_value() {
+        assert!(starts_a_continuation("\u{fffe} billion, and part per trillion"));
+        assert!(starts_a_continuation("recognized that the symbol % represents"));
+        assert!(!starts_a_continuation("o 8, Balance/wake"));
+        assert!(!starts_a_continuation("100 - a 2, Pressure/wake"));
+        assert!(starts_a_continuation("4.3 × 10–9 l, 7 ps/s"));
+        assert!(starts_a_continuation("m<sup>3</sup>, or kilogram per meter"));
+        assert!(starts_a_continuation("m3, or kilogram per meter"));
         assert!(ends_a_sentence("part per million."));
         assert!(!ends_a_sentence("part per million, part per"));
     }

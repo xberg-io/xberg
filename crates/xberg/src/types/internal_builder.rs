@@ -675,6 +675,39 @@ impl InternalDocumentBuilder {
         }
     }
 
+    /// Append a wrapped remainder to an already-pushed element, joining it to the text before
+    /// it: a line-wrap hyphen is dropped, any other boundary keeps one space. The continuation's
+    /// annotation offsets move past the joined prefix.
+    pub fn append_continuation(&mut self, index: u32, text: &str, annotations: &[TextAnnotation]) {
+        let Some(elem) = self.doc.elements.get_mut(index as usize) else {
+            return;
+        };
+        let text = text.trim_start();
+        if text.is_empty() {
+            return;
+        }
+        let trimmed = elem.text.trim_end();
+        let hyphen_join = trimmed.ends_with('-') && text.starts_with(char::is_lowercase);
+        let separator = if hyphen_join {
+            elem.text.truncate(trimmed.len() - 1);
+            ""
+        } else if elem.text.is_empty() || elem.text.ends_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let offset = elem.text.len() as u32 + separator.len() as u32;
+        elem.text.push_str(separator);
+        elem.text.push_str(text);
+        for annotation in annotations {
+            elem.annotations.push(TextAnnotation {
+                start: annotation.start + offset,
+                end: annotation.end + offset,
+                kind: annotation.kind.clone(),
+            });
+        }
+    }
+
     /// Push a pre-constructed `InternalElement` directly.
     ///
     /// Useful when the caller needs to construct an element with fields
