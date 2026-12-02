@@ -1,6 +1,71 @@
 use super::*;
+use crate::types::document_structure::AnnotationKind;
 use bytes::Bytes;
 use std::borrow::Cow;
+
+#[test]
+fn append_continuation_rebases_annotations_past_trimmed_whitespace() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("A", Vec::new(), None, None);
+    builder.append_continuation(
+        index,
+        " é",
+        &[TextAnnotation {
+            start: 1,
+            end: 3,
+            kind: AnnotationKind::Bold,
+        }],
+    );
+
+    let document = builder.build();
+    let element = &document.elements[index as usize];
+    assert_eq!(element.text, "A é");
+    assert_eq!(
+        element.annotations,
+        vec![TextAnnotation {
+            start: 2,
+            end: 4,
+            kind: AnnotationKind::Bold,
+        }],
+        "the range must move back with the trimmed space, not split the character"
+    );
+}
+
+#[test]
+fn append_continuation_clips_annotations_at_a_removed_hyphen() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph(
+        "ab-",
+        vec![
+            TextAnnotation {
+                start: 0,
+                end: 3,
+                kind: AnnotationKind::Bold,
+            },
+            TextAnnotation {
+                start: 2,
+                end: 3,
+                kind: AnnotationKind::Italic,
+            },
+        ],
+        None,
+        None,
+    );
+    builder.append_continuation(index, "é", &[]);
+
+    let document = builder.build();
+    let element = &document.elements[index as usize];
+    assert_eq!(element.text, "abé");
+    assert_eq!(
+        element.annotations,
+        vec![TextAnnotation {
+            start: 0,
+            end: 2,
+            kind: AnnotationKind::Bold,
+        }],
+        "the bold range ends at the retained prefix and the hyphen-only range is dropped"
+    );
+}
 
 /// A cell keeps its equation, and the equation still reaches the formula
 /// list: a caller asking for the formulas of a document gets all of them.

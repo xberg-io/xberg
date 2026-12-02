@@ -682,14 +682,23 @@ impl InternalDocumentBuilder {
         let Some(elem) = self.doc.elements.get_mut(index as usize) else {
             return;
         };
-        let text = text.trim_start();
-        if text.is_empty() {
+        let continuation = text.trim_start();
+        if continuation.is_empty() {
             return;
         }
+        // Trimming moves the continuation's bytes back, so its ranges must move with them.
+        let removed = u32::try_from(text.len() - continuation.len()).unwrap_or(0);
         let trimmed = elem.text.trim_end();
-        let hyphen_join = trimmed.ends_with('-') && text.starts_with(char::is_lowercase);
+        let hyphen_join = trimmed.ends_with('-') && continuation.starts_with(char::is_lowercase);
         let separator = if hyphen_join {
             elem.text.truncate(trimmed.len() - 1);
+            // The removed hyphen's own ranges end past the retained prefix.
+            let retained = elem.text.len() as u32;
+            elem.annotations.retain_mut(|annotation| {
+                annotation.start = annotation.start.min(retained);
+                annotation.end = annotation.end.min(retained);
+                annotation.start < annotation.end
+            });
             ""
         } else if elem.text.is_empty() || elem.text.ends_with(char::is_whitespace) {
             ""
@@ -698,13 +707,17 @@ impl InternalDocumentBuilder {
         };
         let offset = elem.text.len() as u32 + separator.len() as u32;
         elem.text.push_str(separator);
-        elem.text.push_str(text);
+        elem.text.push_str(continuation);
         for annotation in annotations {
-            elem.annotations.push(TextAnnotation {
-                start: annotation.start + offset,
-                end: annotation.end + offset,
-                kind: annotation.kind.clone(),
-            });
+            let start = annotation.start.saturating_sub(removed);
+            let end = annotation.end.saturating_sub(removed);
+            if start < end {
+                elem.annotations.push(TextAnnotation {
+                    start: start + offset,
+                    end: end + offset,
+                    kind: annotation.kind.clone(),
+                });
+            }
         }
     }
 
