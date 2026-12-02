@@ -35,6 +35,6 @@ The reference distribution for the test statistic is a χ<sup>2</sup> distributi
 
 ## 2.5.4 Test Description
 
-  *n*
+⎢ ⎥ *n*
 
-- (1) Sequentially divide the sequence into *M* · *Q*-bit disjoint blocks; there will exist *N* =   such  *MQ*  blocks. Discarded bits will be reported as not being used in the computation within each block. Collect the *M*<sup>·</sup> *Q* bit segments into *M* by *Q* matrices. Each row of the matrix is filled with successive *Q*-bit blocks of the original sequence ε.
+- (1) Sequentially divide the sequence into *M* · *Q*-bit disjoint blocks; there will exist *N* = ⎢ ⎥ such ⎢⎣ *MQ* ⎥⎦ blocks. Discarded bits will be reported as not being used in the computation within each block. Collect the *M*<sup>·</sup> *Q* bit segments into *M* by *Q* matrices. Each row of the matrix is filled with successive *Q*-bit blocks of the original sequence ε.

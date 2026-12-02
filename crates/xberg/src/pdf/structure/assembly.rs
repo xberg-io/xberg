@@ -2270,6 +2270,7 @@ fn based_segment_script(
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
+                    && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)
                         || (super::pipeline::is_edge_placed(base, script)
                             && !segments
@@ -2477,7 +2478,63 @@ pub(super) fn extract_text_with_glyph_offset(
     }
 
     let glyph_offset = glyph_offset.filter(|&offset| text.as_bytes().get(offset) == Some(&b'V'));
+    merge_adjacent_scripts(&text, &mut annotations);
     ((text, annotations), glyph_offset)
+}
+
+/// Join the runs of one script that Word sets as separate text runs.
+///
+/// Word raises the `−` and the `m` of `2^{−m}` in separate runs, with the minus upright and the
+/// letter italic, so extraction writes two script annotations with a space between them. The
+/// operator alone is refused (it holds no letter or digit) and the letter alone is refused (it
+/// follows a space and has no base), while the joined run is one exponent. Only a run that holds
+/// no letter or digit joins the same-kind run after it, with nothing but whitespace between them.
+fn merge_adjacent_scripts(text: &str, annotations: &mut Vec<TextAnnotation>) {
+    let is_script = |annotation: &TextAnnotation| {
+        matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript)
+    };
+    let mut indices: Vec<usize> = (0..annotations.len())
+        .filter(|&index| is_script(&annotations[index]))
+        .collect();
+    if indices.len() < 2 {
+        return;
+    }
+    indices.sort_by_key(|&index| annotations[index].start);
+    // ~keep The first annotation of each joined run, with the end it now reaches.
+    let mut runs: Vec<(usize, u32)> = Vec::with_capacity(indices.len());
+    let mut joined = 0usize;
+    for index in indices {
+        let (script_start, script_end) = (annotations[index].start, annotations[index].end);
+        match runs.last_mut() {
+            Some((first, end))
+                if annotations[*first].kind == annotations[index].kind
+                    && *end <= script_start
+                    && text[*end as usize..script_start as usize].trim().is_empty()
+                    && !text[annotations[*first].start as usize..*end as usize]
+                        .chars()
+                        .any(char::is_alphanumeric) =>
+            {
+                *end = script_end;
+                joined += 1;
+            }
+            _ => runs.push((index, script_end)),
+        }
+    }
+    if joined == 0 {
+        return;
+    }
+    for (first, end) in runs.iter().copied() {
+        if let Some(annotation) = annotations.get_mut(first) {
+            annotation.end = end;
+        }
+    }
+    let kept: std::collections::HashSet<usize> = runs.into_iter().map(|(first, _)| first).collect();
+    let mut index = 0usize;
+    annotations.retain(|annotation| {
+        let keep = !is_script(annotation) || kept.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 fn clamp_annotations_to(annotations: &mut Vec<TextAnnotation>, len: usize) {
@@ -5718,6 +5775,44 @@ mod tests {
         }];
         assert_eq!(scripts_as_tex(text, &baseless), None);
         assert_eq!(scripts_as_tex("x = 1", &[]).as_deref(), Some("x = 1"));
+    }
+
+    /// Word raises the `−` and the `m` of `2^{−m}` in separate runs, and extraction writes a space
+    /// between them. Neither run reads as an index alone; joined, they are one exponent.
+    #[test]
+    fn a_superscript_run_that_starts_with_an_operator_joins_the_letter_after_it() {
+        let text = "2\u{2212} m";
+        let mut annotations = vec![
+            script_note(text, "\u{2212}", AnnotationKind::Superscript),
+            script_note(text, "m", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 1);
+        assert_eq!(
+            &text[annotations[0].start as usize..annotations[0].end as usize],
+            "\u{2212} m"
+        );
+        assert_eq!(scripts_as_tex(text, &annotations).as_deref(), Some("2^{\u{2212} m}"));
+    }
+
+    /// Two scripts of different kinds, or scripts with a base between them, are not one run.
+    #[test]
+    fn only_scripts_of_one_kind_with_nothing_but_space_between_them_join() {
+        let text = "x2 + y3";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "3", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+
+        let text = "x2 1";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
     }
 
     fn scripted_equation(layout_class: Option<LayoutHintClass>) -> PdfParagraph {

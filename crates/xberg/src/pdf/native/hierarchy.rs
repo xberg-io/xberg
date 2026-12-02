@@ -1214,10 +1214,11 @@ pub(super) fn project_flat_painted_span(span: &xberg_native_pdf::layout::TextSpa
 }
 
 fn project_final_span(
-    span: xberg_native_pdf::layout::TextSpan,
+    mut span: xberg_native_pdf::layout::TextSpan,
     mcid_roles: &HashMap<u32, Option<u8>>,
     script_geometry: ScriptGeometry,
 ) -> SegmentData {
+    span.text = super::symbol_brackets::normalize_brackets(&span.text);
     let is_bold = span.font_weight == xberg_native_pdf::layout::text_block::FontWeight::Bold;
     let bbox = &span.bbox;
 

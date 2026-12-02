@@ -39,6 +39,6 @@ $µ = (M-m+1)/2^{m}$
 
 - (3) Under an assumption of randomness, compute the theoretical mean µ and variance σ<sup>2</sup>:
 
- 1 2*m* −1
+⎛ 1 2*m* −1⎞
 
-$σ^{2} = M$  − . *m*  2 2<sup>2</sup><sup>*m*</sup> 
+$σ^{2} = M$ ⎜ − ⎟. *m* ⎝ 2 2<sup>2</sup><sup>*m*</sup> ⎠

@@ -1,7 +1,7 @@
-|  | ∞  | 1  |
+|  | ∞ ⎡ | 1 ⎤ |
 | --- | --- | --- |
-| p | ≈ ∏  1 − |  = 0.2888... , |
-| M |  | 2 j  |
+| p | ≈ ∏ ⎢ 1 − | ⎥ = 0.2888... , |
+| M | ⎣ | 2 j ⎦ |
 |  | j = 1 |  |
 | p M − 1 ≈ 2 p M ≈ 0.5776... , |  |  |
 |  | 4 pM |  |
@@ -22,7 +22,7 @@ To apply the Χ<sup>2</sup>-test, use the classical statistic
 
 # (*F*<sub>*M*</sub>
 
-− 0.2888 *N*) (<sup>*F*</sup> − 0.5776 *N*) (<sup>*N*</sup> − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub>− 0.1336 *N*)
+− 0.2888 *N*) (*F* − 0.5776 *N*) (*N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub>− 0.1336 *N*)
 
 *M* −1
 
@@ -34,7 +34,7 @@ which, under the null (randomness) hypothesis, has an approximate Χ<sup>2</sup>
 
 freedom. The reported *P-value* is exp (*obs*)/2
 
-{−Χ<sup>2</sup> }<sup>.</sup>
+{−Χ<sup>2</sup> }.
 
 Interpretation of this test: large values of Χ<sup>2</sup>(*obs*) indicate that the deviation of the rank distribution from that corresponding to a random sequence is significant. For example, pseudo random matrices produced by a shift-register generator formed by less than *M* successive vectors systematically have rank *R*<sub>*l*</sub> ≡ *M* , while for truly random data, the proportion of such occurrences should be only about 0.29.
 

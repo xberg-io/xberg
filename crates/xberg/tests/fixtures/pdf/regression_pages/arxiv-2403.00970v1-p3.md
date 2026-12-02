@@ -60,7 +60,7 @@ In this work, we choose $N (ζ ) = ζ^{2}$ cos(*ζ* ) with the ∞*.* (6) proper
 
 managing the uncertainty in control direction, offering ˙ $ζ (t ) = Ψ (t$ ) (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* ))Ψ (*t* )*.* (12) a robust approach to control system design. The above control framework, enhanced by adaptive *Lemma 2:* [16], [17] Let *V* (*t* ) and *ζ* (*t* ) be smooth laws based on the low complexity Nussbaum function functions defined over the interval [0 *,t*<sub>*f*</sub>) with $V (t ) > 0$ PID control, provides us with an effective approach for all $t ∈ &#91;0$ *,t*<sub>*f*</sub>). Given *N* (*ζ* (*t* )) as a Nussbaum-type to robotic manipulator control, as formalized in the function, if for any $t ∈ &#91;0$ *,t*<sub>*f*</sub>), the following condition forthcoming theorem. is met: Z *Theorem 1:* Consider the robot manipulator system *t* ˙ described by (1) with the Properties 1-3, satisfying to
 
-*V* (*t* ) *\< c*<sub>0</sub>+ *e*<sup>−</sup><sup>*c*</sup><sub>1</sub><sup>*t*</sup>
+$V (t ) < c_{0}+ e^{−c}&#95;{1}^{t}$
 
 (*gN* (*ζ* (*τ* )) + 1) *ζ* (*τ* )*e*<sup>*c*</sup><sub>1</sub><sup>*τ*</sup>*dτ,* (7)
 

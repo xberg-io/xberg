@@ -1,4 +1,4 @@
-the matrix inequality in (6) can be written as 
+the matrix inequality in (6) can be written as ⎡
 
 $$
 YB_{d}YB_{u}
@@ -18,11 +18,11 @@ $$
 0\leq0,
 $$
 
- ∗
+⎢ ∗
 
 $$-\gamma\frac{W_{d}^{-2}}{0}$$
 
-
+⎣
 
 $$
 \mathrm{diag}(\kappa_{a})
@@ -94,7 +94,7 @@ $$
 \mathrm{tr}M_{21}X^{-1}M_{21}^{T}
 $$
 
-≤ γ [15], which for the problem considered are the following LMIs   The DC gain matrix of the actuator is minimized, by
+≤ γ [15], which for the problem considered are the following LMIs ⎡ ⎤ The DC gain matrix of the actuator is minimized, by
 
 $$
 YB_{d}YB_{u}
@@ -114,7 +114,7 @@ $$
 \leq0,
 $$
 
-
+⎣
 
 $$
 W_{d}^{-2}
@@ -206,7 +206,7 @@ $$
 
 **subject to**
 
- 
+⎡ ⎤
 
 $$
 YB_{d}YB_{u}
@@ -222,7 +222,7 @@ $$
 \leq0
 $$
 
-
+⎣
 
 $$
 W_{d}^{-2}

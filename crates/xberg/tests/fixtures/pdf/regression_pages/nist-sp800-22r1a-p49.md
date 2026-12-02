@@ -22,33 +22,33 @@ denote the frequency of the *m*-
 
 bit pattern *i*<sub>*1*</sub>*…i*<sub>*m*</sub>*;* let *v*<sub>*i1*</sub> denote the frequency of the (*m-1)*-bit pattern *i*<sub>*1*</sub>*…i*<sub>*m-1*</sub>*;* and let
 
-*...i*<sub>*m*</sub> <sub>−</sub> <sub>*1*</sub>
+*...i*<sub>*m*</sub> <sub>− *1*</sub>
 
 *v*<sub>*i1*</sub> denote the frequency of the (*m-2)*-bit pattern *i*<sub>*1*</sub>*…i*<sub>*m-2*</sub>*.*
 
-*...i*<sub>*m*</sub> <sub>−</sub> <sub>*2*</sub>
+*...i*<sub>*m*</sub> <sub>− *2*</sub>
 
 For the example in this section, when $m = 3$, then $(m-1) = 2$, and $(m-2) = 1$. The frequency of all 3-bit blocks is: *v*<sub>*000*</sub> *= 0, v*<sub>*001*</sub> *= 1, v*<sub>*010*</sub> *= 1, v*<sub>*011*</sub> *= 2, v*<sub>*100*</sub> *= 1, v*<sub>*101*</sub> *= 2*<sub>*, 110*</sub> *v = 2, v*<sub>*111*</sub> *= 0.* The frequency of all possible (*m-1*)-bit blocks is: *v*<sub>*00*</sub> *= 1, v*<sub>*01*</sub> *= 3, v*<sub>*10*</sub> *= 3*<sub>*, 11*</sub> *v = 3.* The frequency of all (*m-2*)-bit blocks is: *v*<sub>*0*</sub> *= 4, v*<sub>*1*</sub> *= 6.*
 
-*m 2* 
+*m 2* ⎛
 
 - (3) Compute: ψ<sup>*2*</sup> <sub>*m*</sub> = ∑
 
- *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> *2 n*  *2*<sup>*m*</sup> *2* −  = ∑ − *n v*<sub>*i1*</sub>*...i*<sub>*m*</sub> *m 2*  *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> *m* − *1 2*
+⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> *n i*<sub>*1*</sub> *...i*<sub>*m*</sub>⎝ *2 n* ⎞ *2*<sup>*m*</sup> *2* − ⎟ = ∑ − *n v*<sub>*i1*</sub>*...i*<sub>*m*</sub> *m 2* ⎠ *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> *m* − *1 2*
 
-ψ<sup>*2*</sup> <sub>*m*</sub> <sub>−</sub> <sub>*1*</sub> = ∑
+ψ<sup>*2*</sup> <sub>*m*</sub> <sub>− *1*</sub> = ∑
 
-*n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−</sub><sub>*1*</sub>  *n*   *v*<sub>*i1*</sub> − *...i*<sub>*m*</sub> <sub>−</sub><sub>*1*</sub> *m* − *1*  *2 2 m* − *1 2*
+*n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> ⎛ *n* ⎞ ⎜ *v*<sub>*i1*</sub> − *...i*<sub>*m*</sub> <sub>−*1*</sub> *m* − *1* ⎝ *2 2 m* − *1 2*
 
- = ∑ − *n v*<sup>*2*</sup> <sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>−</sub><sub>*1*</sub>
+⎟ = ∑ − *n v*<sup>*2*</sup> <sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>−*1*</sub>
 
- *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−</sub><sub>*1*</sub> *m* − *2 2* ψ<sup>*2*</sup> <sub>*m*</sub> <sub>−</sub> <sub>*2*</sub> = ∑
+⎠ *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> *m* − *2 2* ψ<sup>*2*</sup> <sub>*m*</sub> <sub>− *2*</sub> = ∑
 
-*n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>−</sub> <sub>*2*</sub>  *n*   *v*<sub>*i1*</sub> − *...i*<sub>*m*</sub> <sub>−</sub> <sub>*2*</sub> *m* − *2*  *2 2 m* − *2 2*
+*n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> ⎛ *n* ⎞ ⎜ *v*<sub>*i1*</sub> − *...i*<sub>*m*</sub> <sub>− *2*</sub> *m* − *2* ⎝ *2 2 m* − *2 2*
 
- = ∑ − *n v*<sup>*2*</sup> <sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>−</sub> <sub>*2*</sub>
+⎟ = ∑ − *n v*<sup>*2*</sup> <sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub>
 
- *n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>−</sub> <sub>*2*</sub> For the example in this section,
+⎠ *n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> For the example in this section,
 
 *3 2*
 

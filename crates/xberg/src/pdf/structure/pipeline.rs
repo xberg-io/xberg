@@ -3117,6 +3117,44 @@ pub(crate) fn is_script_unit_of(base: &SegmentData, unit: &[&SegmentData]) -> bo
         && is_script_unit_text(&unit.iter().map(|run| run.text.as_str()).collect::<String>())
 }
 
+/// Whether `segment` is one bracket glyph set alone (`(`, `{`, `}`). Word draws a bracket that
+/// spans a fraction at a font size above the text it holds, so the text after it reads as its
+/// script (`(M − m + 1)2^{−m}` on NIST SP 800-22 p. 74 reads `M` as an exponent of the `(`). A
+/// lone bracket is set beside the text that follows it, not under it.
+pub(crate) fn is_lone_bracket(segment: &SegmentData) -> bool {
+    let text = segment.text.trim();
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|ch| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}'))
+        && chars.next().is_none()
+}
+
+/// Largest share of the body size a bracket may add and still be a delimiter of that body rather
+/// than a Word stretchy delimiter set above it.
+const BRACKET_OVER_BODY_SIZE: f32 = 1.05;
+
+/// Whether the run at `index` reads as a script only because a lone bracket at `base` is drawn
+/// larger than the body text it belongs to: Word sets a stretchy delimiter above the body size, so
+/// the body-size text after it is smaller than the delimiter without being its exponent. A
+/// delimiter that is not larger than the body (`(a + b)^2`, `C_p()^T`) keeps its script.
+pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, index: usize) -> bool {
+    if !is_lone_bracket(segments[base]) {
+        return false;
+    }
+    let body = |segment: &SegmentData| {
+        (!is_lone_bracket(segment) && !segment.text.trim().is_empty()).then_some(segment.font_size)
+    };
+    let left = segments[..base].iter().rev().find_map(|segment| body(segment));
+    let right = segments[index + 1..].iter().find_map(|segment| body(segment));
+    let around = match (left, right) {
+        (Some(left), Some(right)) => left.max(right),
+        (Some(size), None) | (None, Some(size)) => size,
+        (None, None) => return false,
+    };
+    segments[base].font_size > around * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= around
+}
+
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
 /// other glyphs, and it is not a stretched glyph. A lone bracket, a large operator and an integral
 /// drawn at display size are set beside the text that follows them, not under it.

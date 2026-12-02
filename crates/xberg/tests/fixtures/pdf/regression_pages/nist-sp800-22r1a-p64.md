@@ -4,11 +4,11 @@ The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the origi
 
 *value* is
 
-|  | N  | 1  2 |
+|  | N ⎡ | 1 ⎤ 2 |
 | --- | --- | --- |
 | Χ (obs) = 4 M ∑ |  |  |
-| 2 |  π − |  |
-|  |  i | 2  |
+| 2 | ⎢ π − | ⎥ |
+|  | ⎣ i | 2 ⎦ |
 |  | i = 1 |  |
 
 under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degrees of freedom. The reported *P-*
