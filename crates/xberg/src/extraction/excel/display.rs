@@ -111,29 +111,30 @@ fn condition_admits(condition: &str, value: f64) -> bool {
     }
 }
 
-fn select_section(sections: &[Section], value: f64) -> &Section {
+/// The index of the section `value` displays with.
+fn select_section(sections: &[Section], value: f64) -> usize {
     if sections.iter().any(|section| section.condition.is_some()) {
         return sections
             .iter()
-            .find(|section| section.condition.as_deref().is_none_or(|c| condition_admits(c, value)))
-            .unwrap_or(&sections[sections.len() - 1]);
+            .position(|section| section.condition.as_deref().is_none_or(|c| condition_admits(c, value)))
+            .unwrap_or(sections.len() - 1);
     }
     match sections.len() {
-        0 | 1 => &sections[0],
+        0 | 1 => 0,
         2 => {
             if value < 0.0 {
-                &sections[1]
+                1
             } else {
-                &sections[0]
+                0
             }
         }
         _ => {
             if value > 0.0 {
-                &sections[0]
+                0
             } else if value < 0.0 {
-                &sections[1]
+                1
             } else {
-                &sections[2]
+                2
             }
         }
     }
@@ -187,11 +188,13 @@ fn format_number(value: f64, code: &str) -> Option<String> {
         return None;
     }
     let sections = split_sections(code);
-    let section = select_section(&sections, value);
-    let chars = section_chars(&section.text);
+    let index = select_section(&sections, value);
+    let chars = section_chars(&sections[index].text);
     let percent = percent_count(&chars);
     let scaled = value.abs() * 100f64.powi(percent as i32);
-    render_number_section(scaled, value < 0.0, &chars)
+    // Only the generic (first) section gets an automatic minus; a negative section or
+    // conditional fallthrough prints its own literal and sign.
+    render_number_section(scaled, value < 0.0 && index == 0, &chars)
 }
 
 /// A date/time format needs the value's date components, not its number placeholders.
@@ -257,27 +260,29 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
     let integer_placeholders: usize = integer.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
     let integer_zeros = integer.chars().filter(|c| *c == '0').count();
     let decimals = fraction.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
-    let optional_decimals = fraction.chars().all(|c| matches!(c, '#' | '?'));
+    let required_decimals = fraction.chars().filter(|c| *c == '0').count();
     if integer_placeholders == 0 {
         return None;
     }
     grouping &= integer.contains(',');
 
     let scaled = value / 1000f64.powi(scale as i32);
-    let formatted = format!("{scaled:.decimals$}");
-    let (integer_text, decimal_text) = formatted.split_once('.').unwrap_or((formatted.as_str(), ""));
-    let mut integer_text = integer_text.to_string();
-    while integer_text.len() < integer_zeros {
-        integer_text.insert(0, '0');
+    if !scaled.is_finite() {
+        return None;
     }
-    if grouping {
-        integer_text = group_thousands(&integer_text);
+    let (integer_digits, mut decimal_text) = round_to_decimals(scaled, decimals);
+    let mut integer_digits = integer_digits;
+    while integer_digits.len() < integer_zeros {
+        integer_digits.insert(0, '0');
     }
-    let mut decimal_text = decimal_text.to_string();
-    if optional_decimals {
-        while decimal_text.ends_with('0') {
-            decimal_text.pop();
-        }
+    if integer_zeros == 0 && integer_digits.chars().all(|digit| digit == '0') {
+        // An integer part of only `#`/`?` shows no digit for a zero value.
+        integer_digits.clear();
+    }
+    let integer_layout = integer_layout(&chars[first..=last]);
+    let integer_text = render_integer(&integer_digits, &integer_layout, grouping);
+    while decimal_text.len() > required_decimals && decimal_text.ends_with('0') {
+        decimal_text.pop();
     }
     let mut number = integer_text;
     if !decimal_text.is_empty() {
@@ -295,6 +300,108 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
     result.push_str(&number);
     result.push_str(&suffix);
     Some(result)
+}
+
+/// Round a non-negative value to `decimals` places on its decimal string.
+///
+/// Excel rounds the displayed decimal digits half away from zero; formatting the
+/// binary float directly rounds its exact binary value instead, which is one unit
+/// off on a tie such as `2.5` with format `0` (Excel: `3`, binary formatting: `2`).
+fn round_to_decimals(value: f64, decimals: usize) -> (String, String) {
+    let text = format!("{value}");
+    let (integer_part, fraction_part) = text.split_once('.').unwrap_or((text.as_str(), ""));
+    if fraction_part.len() <= decimals {
+        let mut fraction = fraction_part.to_owned();
+        fraction.push_str(&"0".repeat(decimals - fraction.len()));
+        return (integer_part.to_owned(), fraction);
+    }
+
+    let kept = &fraction_part[..decimals];
+    let round_up = fraction_part.as_bytes()[decimals] >= b'5';
+    let mut digits: Vec<u8> = integer_part.bytes().chain(kept.bytes()).collect();
+    if round_up {
+        let mut index = digits.len();
+        loop {
+            if index == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            index -= 1;
+            if digits[index] == b'9' {
+                digits[index] = b'0';
+            } else {
+                digits[index] += 1;
+                break;
+            }
+        }
+    }
+    let split = digits.len() - decimals;
+    let integer = String::from_utf8(digits[..split].to_vec()).unwrap_or_default();
+    let fraction = String::from_utf8(digits[split..].to_vec()).unwrap_or_default();
+    (integer, fraction)
+}
+
+enum IntegerItem {
+    Placeholder(char),
+    Literal(char),
+}
+
+/// The integer part's placeholders and literals, in display order.
+///
+/// Unquoted commas are grouping or scaling markers and are not rendered; an unquoted
+/// period starts the fraction. Quoted and escaped characters stay literal, including
+/// text between two placeholders (`0"x"0`).
+fn integer_layout(chars: &[(char, bool)]) -> Vec<IntegerItem> {
+    let mut items = Vec::new();
+    for &(symbol, quoted) in chars {
+        if !quoted && symbol == '.' {
+            break;
+        }
+        if !quoted && symbol == ',' {
+            continue;
+        }
+        if !quoted && matches!(symbol, '0' | '#' | '?') {
+            items.push(IntegerItem::Placeholder(symbol));
+        } else {
+            items.push(IntegerItem::Literal(symbol));
+        }
+    }
+    items
+}
+
+fn render_integer(digits: &str, items: &[IntegerItem], grouping: bool) -> String {
+    if !items.iter().any(|item| matches!(item, IntegerItem::Literal(_))) {
+        return if grouping {
+            group_thousands(digits)
+        } else {
+            digits.to_owned()
+        };
+    }
+
+    // Digits fill placeholders from the right; overflow extends the number to the left.
+    let mut remaining: Vec<char> = digits.chars().collect();
+    let mut slots = vec![None; items.len()];
+    for index in (0..items.len()).rev() {
+        if matches!(items[index], IntegerItem::Placeholder(_))
+            && let Some(digit) = remaining.pop()
+        {
+            slots[index] = Some(digit);
+        }
+    }
+    let mut result: String = remaining.into_iter().collect();
+    for (item, slot) in items.iter().zip(slots) {
+        match item {
+            IntegerItem::Literal(symbol) => result.push(*symbol),
+            IntegerItem::Placeholder('0') => result.push(slot.unwrap_or('0')),
+            IntegerItem::Placeholder('?') => result.push(slot.unwrap_or(' ')),
+            IntegerItem::Placeholder(_) => {
+                if let Some(digit) = slot {
+                    result.push(digit);
+                }
+            }
+        }
+    }
+    result
 }
 
 fn group_thousands(digits: &str) -> String {
@@ -500,5 +607,40 @@ mod tests {
     #[test]
     fn should_keep_a_numeric_value_raw_for_a_text_format() {
         assert_eq!(format_number(7.0, "@"), None);
+    }
+
+    #[test]
+    fn should_round_an_exact_tie_half_away_from_zero() {
+        assert_eq!(format_number(2.5, "0"), Some("3".to_string()));
+        assert_eq!(format_number(1.25, "0.0"), Some("1.3".to_string()));
+        assert_eq!(format_number(1.005, "0.00"), Some("1.01".to_string()));
+    }
+
+    #[test]
+    fn should_keep_a_literal_between_number_placeholders() {
+        assert_eq!(format_number(5.0, "0\"x\"0"), Some("0x5".to_string()));
+        assert_eq!(format_number(1234.0, "0\"x\"0"), Some("123x4".to_string()));
+    }
+
+    #[test]
+    fn should_trim_optional_fraction_zeros_down_to_the_required_placeholders() {
+        assert_eq!(format_number(1.5, "0.0#"), Some("1.5".to_string()));
+        assert_eq!(format_number(1.5, "#,##0.0#"), Some("1.5".to_string()));
+        assert_eq!(format_number(1234.5, "#,##0.0#"), Some("1,234.5".to_string()));
+        assert_eq!(format_number(1.55, "0.0#"), Some("1.55".to_string()));
+        assert_eq!(format_number(1.0, "0.0#"), Some("1.0".to_string()));
+    }
+
+    #[test]
+    fn should_not_add_an_automatic_minus_for_a_negative_section() {
+        assert_eq!(format_number(-1234.0, "#,##0;#,##0"), Some("1,234".to_string()));
+        assert_eq!(format_number(-1234.0, "#,##0"), Some("-1,234".to_string()));
+    }
+
+    #[test]
+    fn should_drop_a_zero_integer_digit_for_optional_placeholders() {
+        assert_eq!(format_number(0.0, "#.##"), Some(String::new()));
+        assert_eq!(format_number(0.5, "#.##"), Some(".5".to_string()));
+        assert_eq!(format_number(0.0, "#"), Some(String::new()));
     }
 }
