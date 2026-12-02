@@ -3998,6 +3998,13 @@ fn admits_generic_reconstruction(
 /// fractions.
 const STACKED_FRACTION_OPERATOR_ROWS: usize = 2;
 
+/// Denominator of the share of a region's multi-cell rows that must be axis rows: one in four.
+/// A column of stacked fractions puts an axis row between every numerator and denominator row, so
+/// two of them are a large share of a short exercise block (Gutenberg 36670 p. 140's six rows).
+/// A long numbered table can hold two item-number runs with a lone operator, which is not a column
+/// of fractions; the share keeps the whole table out of the stacked-fraction refusal.
+const STACKED_FRACTION_AXIS_SHARE: usize = 4;
+
 /// Whether `region` is exercises of stacked fractions, `5. (2a/bc) × (3b/ac) × (5c/ab).`: rows
 /// holding only item numbers and the lone operators set on the fraction axis, between the
 /// numerator and denominator rows. Read as a table they split each fraction across rows and
@@ -4014,7 +4021,8 @@ pub(super) fn is_stacked_fraction_region(region: &[crate::pdf::table_reconstruct
     };
     let is_operator = |word: &str| matches!(word, "×" | "÷" | "+" | "−" | "-" | "=");
     let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
-    rows.iter()
+    let axis_rows = rows
+        .iter()
         .filter(|row| {
             let words: Vec<&str> = row
                 .iter()
@@ -4026,8 +4034,8 @@ pub(super) fn is_stacked_fraction_region(region: &[crate::pdf::table_reconstruct
                     .iter()
                     .all(|word| is_operator(word) || is_item_number(word) || matches!(*word, "." | "," | ";"))
         })
-        .count()
-        >= STACKED_FRACTION_OPERATOR_ROWS
+        .count();
+    axis_rows >= STACKED_FRACTION_OPERATOR_ROWS && axis_rows.saturating_mul(STACKED_FRACTION_AXIS_SHARE) >= rows.len()
 }
 
 /// A vertical rule in image space (y grows down the page), the frame region words are in.

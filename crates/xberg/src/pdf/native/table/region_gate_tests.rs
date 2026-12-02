@@ -456,6 +456,24 @@ fn a_region_of_stacked_fraction_exercises_is_left_to_the_math_pass() {
     assert!(is_stacked_fraction_region(&stacked_fraction_exercises()));
 }
 
+/// A long numbered table can hold two rows whose only cells are an item number and a lone
+/// operator, as a dash placeholder does. Two such rows in thirty are not a column of stacked
+/// fractions, and treating the whole table as one loses every row.
+#[test]
+fn two_axis_rows_in_a_long_numbered_table_are_not_stacked_fractions() {
+    let mut table = Vec::new();
+    for row in 0..30u32 {
+        let top = 100 + row * 20;
+        let label = format!("{}.", row + 1);
+        if row == 9 || row == 19 {
+            cell_row(&mut table, &[(label.as_str(), 20), ("-", 60)], top);
+        } else {
+            cell_row(&mut table, &[(label.as_str(), 20), ("alpha", 100), ("beta", 200)], top);
+        }
+    }
+    assert!(!is_stacked_fraction_region(&table));
+}
+
 /// An answer key whose rows hold item numbers and full stops but no operator, and a table of
 /// numbers, are not stacked fractions.
 #[test]
