@@ -2725,6 +2725,10 @@ mod tests {
         assert!(starts_a_continuation("recognized that the symbol % represents"));
         assert!(!starts_a_continuation("o 8, Balance/wake"));
         assert!(!starts_a_continuation("100 - a 2, Pressure/wake"));
+        assert!(!starts_a_continuation("\u{2610} 100 - a 2, Pressure/wake"));
+        assert!(starts_a_continuation(
+            "\u{2610} recognized that the symbol % represents"
+        ));
         assert!(starts_a_continuation("4.3 × 10–9 l, 7 ps/s"));
         assert!(starts_a_continuation("m<sup>3</sup>, or kilogram per meter"));
         assert!(starts_a_continuation("m3, or kilogram per meter"));
