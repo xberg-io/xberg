@@ -1356,6 +1356,9 @@ public func sparseEmbeddingFromJson<GenericIntoRustString: IntoRustString>(_ jso
 public func sparseEmbeddingConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> SparseEmbeddingConfig {
     try { let val = __swift_bridge__$sparse_embedding_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return SparseEmbeddingConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func spreadsheetConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> SpreadsheetConfig {
+    try { let val = __swift_bridge__$spreadsheet_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return SpreadsheetConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func ssrfPolicyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> SsrfPolicy {
     try { let val = __swift_bridge__$ssrf_policy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return SsrfPolicy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2399,6 +2402,9 @@ public func __alef_phantom_vec_sitemap_url() -> RustVec<SitemapUrl> {
 }
 public func __alef_phantom_vec_sparse_embedding_config() -> RustVec<SparseEmbeddingConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_sparse_embedding_config())
+}
+public func __alef_phantom_vec_spreadsheet_config() -> RustVec<SpreadsheetConfig> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_spreadsheet_config())
 }
 public func __alef_phantom_vec_ssrf_policy() -> RustVec<SsrfPolicy> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ssrf_policy())
@@ -11961,6 +11967,10 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$pdf_options(ptr); if val != nil { return PdfConfig(ptr: val!) } else { return nil } }()
     }
 
+    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
+        { let val = __swift_bridge__$ExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
+    }
+
     public func tokenReduction() -> Optional<TokenReductionOptions> {
         { let val = __swift_bridge__$ExtractionConfig$token_reduction(ptr); if val != nil { return TokenReductionOptions(ptr: val!) } else { return nil } }()
     }
@@ -12747,6 +12757,10 @@ extension FileExtractionConfigRef {
 
     public func pdfOptions() -> Optional<PdfConfig> {
         { let val = __swift_bridge__$FileExtractionConfig$pdf_options(ptr); if val != nil { return PdfConfig(ptr: val!) } else { return nil } }()
+    }
+
+    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
+        { let val = __swift_bridge__$FileExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
     }
 
     public func tokenReduction() -> Optional<TokenReductionOptions> {
@@ -26428,6 +26442,91 @@ extension SparseEmbeddingPreset: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_SparseEmbeddingPreset$len(vecPtr)
+    }
+}
+
+
+public class SpreadsheetConfig: SpreadsheetConfigRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$SpreadsheetConfig$_free(ptr)
+        }
+    }
+}
+extension SpreadsheetConfig {
+    public convenience init(_ final_view: Bool) {
+        self.init(ptr: __swift_bridge__$SpreadsheetConfig$new(final_view))
+    }
+}
+public class SpreadsheetConfigRefMut: SpreadsheetConfigRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class SpreadsheetConfigRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension SpreadsheetConfigRef {
+    public func finalView() -> Bool {
+        __swift_bridge__$SpreadsheetConfig$final_view(ptr)
+    }
+}
+extension SpreadsheetConfig: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_SpreadsheetConfig$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_SpreadsheetConfig$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: SpreadsheetConfig) {
+        __swift_bridge__$Vec_SpreadsheetConfig$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_SpreadsheetConfig$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (SpreadsheetConfig(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<SpreadsheetConfigRef> {
+        let pointer = __swift_bridge__$Vec_SpreadsheetConfig$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return SpreadsheetConfigRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<SpreadsheetConfigRefMut> {
+        let pointer = __swift_bridge__$Vec_SpreadsheetConfig$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return SpreadsheetConfigRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<SpreadsheetConfigRef> {
+        UnsafePointer<SpreadsheetConfigRef>(OpaquePointer(__swift_bridge__$Vec_SpreadsheetConfig$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_SpreadsheetConfig$len(vecPtr)
     }
 }
 
