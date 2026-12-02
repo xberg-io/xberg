@@ -130,6 +130,7 @@ fn should_show_unavailable_formulas_in_a_sparse_sheet_gh3442() {
         false,
         SheetFormulas::new(true, None),
         &mut warnings,
+        XlsxSheetView::Raw,
     )
     .unwrap();
 

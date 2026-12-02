@@ -505,8 +505,15 @@ fn should_preserve_dense_xlsx_output_after_position_only_preflight() {
         XlsxSheetShape::Dense
     );
     let mut warnings = Vec::new();
-    let sheet =
-        process_xlsx_sheet_safe(&mut workbook, "Sheet1", false, SheetFormulas::default(), &mut warnings).unwrap();
+    let sheet = process_xlsx_sheet_safe(
+        &mut workbook,
+        "Sheet1",
+        false,
+        SheetFormulas::default(),
+        &mut warnings,
+        XlsxSheetView::Raw,
+    )
+    .unwrap();
 
     assert_eq!(sheet.row_count, 2);
     assert_eq!(sheet.col_count, 2);
@@ -543,8 +550,15 @@ fn should_preserve_pathological_sparse_xlsx_output_after_reopening_reader() {
         XlsxSheetShape::Sparse
     );
     let mut warnings = Vec::new();
-    let sheet =
-        process_xlsx_sheet_safe(&mut workbook, "Sheet1", false, SheetFormulas::default(), &mut warnings).unwrap();
+    let sheet = process_xlsx_sheet_safe(
+        &mut workbook,
+        "Sheet1",
+        false,
+        SheetFormulas::default(),
+        &mut warnings,
+        XlsxSheetView::Raw,
+    )
+    .unwrap();
 
     assert_eq!(sheet.row_count, 1_048_575);
     assert_eq!(sheet.col_count, 16_384);
@@ -1022,8 +1036,14 @@ fn should_warn_when_named_sheet_range_cannot_be_read() {
     names.push("Definitely-Not-A-Real-Sheet".to_owned());
 
     let mut warnings = Vec::new();
-    let (sheets, _extra_metadata) =
-        process_named_sheets(&mut workbook, &names, &mut warnings, &SkippedSheets::default());
+    let (sheets, _extra_metadata) = process_named_sheets(
+        &mut workbook,
+        &names,
+        &mut warnings,
+        &SkippedSheets::default(),
+        SpreadsheetOptions::default(),
+        None,
+    );
 
     assert_eq!(
         sheets.len(),

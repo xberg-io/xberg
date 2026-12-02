@@ -9,6 +9,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::ExtractedDocument;
 
+/// Spreadsheet extraction options.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+pub struct SpreadsheetConfig {
+    /// Render only what the saved workbook shows (default: `false`).
+    ///
+    /// Hidden and very-hidden sheets, hidden or zero-width columns, and hidden,
+    /// collapsed or zero-height rows are omitted; cells covered by a merged range
+    /// are left blank; and each value is rendered with its saved number format.
+    /// Saved formula results are still used. The default keeps the raw extraction
+    /// behavior, including hidden content and unformatted numeric values.
+    ///
+    /// `.xlsx` reads visibility and formats from the package. Legacy `.xls`
+    /// reads the BIFF records calamine does not expose: row and column visibility,
+    /// cell formats, and merged ranges. A workbook whose BIFF records cannot be
+    /// read falls back to calamine's values and reports the limitation through a
+    /// processing warning.
+    #[serde(default)]
+    pub final_view: bool,
+}
+
 /// ~keep: Selects which evidence is authoritative when Xberg infers a MIME type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]

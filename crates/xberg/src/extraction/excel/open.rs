@@ -442,9 +442,18 @@ pub(crate) fn is_xlsx_family_path(path: &str) -> bool {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn read_excel_file(file_path: &str, limits: &SecurityLimits) -> Result<ExcelReadResult> {
+    read_excel_file_with_options(file_path, limits, SpreadsheetOptions::default())
+}
+
+pub(crate) fn read_excel_file_with_options(
+    file_path: &str,
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
     if is_xlsx_family_path(file_path) {
-        return read_xlsx_family_file(&mut BufReader::new(File::open(file_path)?), limits);
+        return read_xlsx_family_file_with_options(&mut BufReader::new(File::open(file_path)?), limits, options);
     }
     let lower_path = file_path.to_lowercase();
     let supported_extension = [".xlam", ".xla", ".xlsb", ".ods"]
@@ -452,7 +461,7 @@ pub(crate) fn read_excel_file(file_path: &str, limits: &SecurityLimits) -> Resul
         .any(|extension| lower_path.ends_with(extension));
     if !supported_extension {
         // ~keep Never enter calamine's eager auto-detection constructors before format-specific guards (#2296).
-        return read_detected_spreadsheet_file(file_path, limits);
+        return read_detected_spreadsheet_file(file_path, limits, options);
     }
     let warnings: Vec<ProcessingWarning> = Vec::new();
 
@@ -494,21 +503,25 @@ pub(crate) fn read_excel_file(file_path: &str, limits: &SecurityLimits) -> Resul
         if shared_strings_overstated {
             let data = read_bounded_spreadsheet_file(file_path, limits)?;
             let data = drop_overstated_shared_string_counts(&data, limits)?;
-            return read_xlam_bytes(&data, office_metadata, warnings, limits);
+            return read_xlam_bytes(&data, office_metadata, warnings, limits, options);
         }
-        return read_xlam_file(file_path, office_metadata, warnings, limits);
+        return read_xlam_file(file_path, office_metadata, warnings, limits, options);
     }
     if lower_path.ends_with(".xla") {
-        return read_xla_file(file_path, office_metadata, warnings, limits, &skipped);
+        if options.final_view {
+            let data = read_bounded_spreadsheet_file(file_path, limits)?;
+            return read_xla_bytes(&data, office_metadata, warnings, limits, &skipped, options);
+        }
+        return read_xla_file(file_path, office_metadata, warnings, limits, &skipped, options);
     }
     if lower_path.ends_with(".xlsb") {
-        return read_xlsb_file(file_path, office_metadata, warnings, limits);
+        return read_xlsb_file(file_path, office_metadata, warnings, limits, options);
     }
     if lower_path.ends_with(".ods") {
-        return read_ods_file(file_path, office_metadata, warnings, limits, &skipped);
+        return read_ods_file(file_path, office_metadata, warnings, limits, &skipped, options);
     }
 
-    read_detected_spreadsheet_file(file_path, limits)
+    read_detected_spreadsheet_file(file_path, limits, options)
 }
 
 fn read_bounded_spreadsheet_file(file_path: &str, limits: &SecurityLimits) -> Result<Vec<u8>> {
@@ -533,7 +546,11 @@ fn read_bounded_spreadsheet(reader: &mut BufReader<File>, limits: &SecurityLimit
     Ok(data)
 }
 
-fn read_detected_spreadsheet_file(file_path: &str, limits: &SecurityLimits) -> Result<ExcelReadResult> {
+fn read_detected_spreadsheet_file(
+    file_path: &str,
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
     let data = read_bounded_spreadsheet_file(file_path, limits)?;
     const OLE_SIGNATURE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     let extension = if data.starts_with(OLE_SIGNATURE) {
@@ -549,11 +566,20 @@ fn read_detected_spreadsheet_file(file_path: &str, limits: &SecurityLimits) -> R
             ".xlsx"
         }
     };
-    read_excel_bytes(&data, extension, limits)
+    read_excel_bytes_with_options(&data, extension, limits, options)
 }
 
+#[cfg(test)]
 pub(crate) fn read_xlsx_family_file(reader: &mut BufReader<File>, limits: &SecurityLimits) -> Result<ExcelReadResult> {
-    read_xlsx_family(reader, limits, |reader| {
+    read_xlsx_family_file_with_options(reader, limits, SpreadsheetOptions::default())
+}
+
+pub(crate) fn read_xlsx_family_file_with_options(
+    reader: &mut BufReader<File>,
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
+    read_xlsx_family(reader, limits, options, |reader| {
         // Keep the buffering and input-size limits of the correction path.
         let bytes = read_bounded_spreadsheet(reader, limits)?;
         normalize_xlsx_dimensions(&bytes, limits)?
@@ -569,6 +595,7 @@ pub(crate) fn read_xlsx_family_file(reader: &mut BufReader<File>, limits: &Secur
 fn read_xlsx_family<R: Read + Seek>(
     reader: &mut R,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
     normalize: impl FnOnce(&mut R) -> Result<Option<Vec<u8>>>,
 ) -> Result<ExcelReadResult> {
     use super::package_metadata::{
@@ -588,6 +615,17 @@ fn read_xlsx_family<R: Read + Seek>(
     let has_sidecars = has_xlsx_sidecars(&archive);
     let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
     reader.seek(SeekFrom::Start(0))?;
+    let visibility = if options.final_view {
+        let mut bytes = Vec::new();
+        reader
+            .by_ref()
+            .take(limits.max_archive_size as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        reader.seek(SeekFrom::Start(0))?;
+        Some(super::final_view::read_xlsx_visibility(&bytes, limits))
+    } else {
+        None
+    };
 
     let mut warnings = Vec::new();
     let normalized = if needs_normalization { normalize(reader)? } else { None };
@@ -597,9 +635,23 @@ fn read_xlsx_family<R: Read + Seek>(
         ));
     }
     let mut result = if let Some(normalized) = normalized {
-        parse_xlsx_workbook(Cursor::new(normalized), office_metadata, &mut warnings, limits)?
+        parse_xlsx_workbook(
+            Cursor::new(normalized),
+            office_metadata,
+            &mut warnings,
+            limits,
+            options,
+            visibility.as_ref(),
+        )?
     } else {
-        parse_xlsx_workbook(&mut *reader, office_metadata, &mut warnings, limits)?
+        parse_xlsx_workbook(
+            &mut *reader,
+            office_metadata,
+            &mut warnings,
+            limits,
+            options,
+            visibility.as_ref(),
+        )?
     };
     // Read optional sidecars from the original input once the workbook has passed validation.
     if has_sidecars
@@ -619,11 +671,13 @@ fn parse_xlsx_workbook<R: Read + Seek>(
     office_metadata: Option<HashMap<String, String>>,
     warnings: &mut Vec<ProcessingWarning>,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+    visibility: Option<&XlsxVisibilityHints>,
 ) -> Result<ExcelWorkbook> {
     let mut workbook =
         calamine::Xlsx::new(reader).map_err(|e| XbergError::parsing(format!("Failed to parse XLSX: {e}")))?;
     let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-    process_xlsx_workbook(workbook, office_metadata, warnings, &skipped)
+    process_xlsx_workbook(workbook, office_metadata, warnings, &skipped, options, visibility)
 }
 
 /// Read a `.xlam` add-in file via the XLSX reader; on failure return an empty workbook with
@@ -634,12 +688,13 @@ fn read_xlam_file(
     office_metadata: Option<HashMap<String, String>>,
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let file = std::fs::File::open(file_path)?;
     match calamine::Xlsx::new(std::io::BufReader::new(file)) {
         Ok(mut workbook) => {
             let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped)?;
+            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -668,16 +723,22 @@ fn read_xla_file(
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     if !skipped.is_empty() {
         // The skipped sheets are dropped by rewriting the input, so the file is read once under the
         // archive-size bound and that buffer is validated again and parsed.
-        return read_excel_bytes(&read_bounded_spreadsheet_file(file_path, limits)?, ".xla", limits);
+        return read_excel_bytes_with_options(
+            &read_bounded_spreadsheet_file(file_path, limits)?,
+            ".xla",
+            limits,
+            options,
+        );
     }
     let file = std::fs::File::open(file_path)?;
     match calamine::Xls::new(std::io::BufReader::new(file)) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -704,19 +765,30 @@ fn read_xlsb_file(
     office_metadata: Option<HashMap<String, String>>,
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let file = std::fs::File::open(file_path)?;
     let mut workbook = calamine::Xlsb::new(std::io::BufReader::new(file))
         .map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
-    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped)?;
+    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
     Ok((result, warnings))
 }
 
+#[cfg(test)]
 pub(crate) fn read_excel_bytes(data: &[u8], file_extension: &str, limits: &SecurityLimits) -> Result<ExcelReadResult> {
+    read_excel_bytes_with_options(data, file_extension, limits, SpreadsheetOptions::default())
+}
+
+pub(crate) fn read_excel_bytes_with_options(
+    data: &[u8],
+    file_extension: &str,
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
     let extension = file_extension.to_ascii_lowercase();
     if matches!(extension.as_str(), ".xlsx" | ".xlsm" | ".xltm") {
-        return read_xlsx_family(&mut Cursor::new(data), limits, |_| {
+        return read_xlsx_family(&mut Cursor::new(data), limits, options, |_| {
             normalize_xlsx_dimensions(data, limits)
         });
     }
@@ -744,13 +816,13 @@ pub(crate) fn read_excel_bytes(data: &[u8], file_extension: &str, limits: &Secur
     match extension.as_str() {
         ".xlam" if shared_strings_overstated => {
             let data = drop_overstated_shared_string_counts(data, limits)?;
-            read_xlam_bytes(&data, office_metadata, warnings, limits)
+            read_xlam_bytes(&data, office_metadata, warnings, limits, options)
         }
-        ".xlam" => read_xlam_bytes(data, office_metadata, warnings, limits),
-        ".xls" => read_xls_bytes(data, office_metadata, warnings, limits, &skipped),
-        ".xla" => read_xla_bytes(data, office_metadata, warnings, limits, &skipped),
-        ".xlsb" => read_xlsb_bytes(data, office_metadata, warnings, limits),
-        ".ods" => read_ods_bytes(data, office_metadata, warnings, limits, &skipped),
+        ".xlam" => read_xlam_bytes(data, office_metadata, warnings, limits, options),
+        ".xls" => read_xls_bytes(data, office_metadata, warnings, limits, &skipped, options),
+        ".xla" => read_xla_bytes(data, office_metadata, warnings, limits, &skipped, options),
+        ".xlsb" => read_xlsb_bytes(data, office_metadata, warnings, limits, options),
+        ".ods" => read_ods_bytes(data, office_metadata, warnings, limits, &skipped, options),
         _ => Err(XbergError::parsing(format!(
             "Unsupported file extension: {}",
             file_extension
@@ -764,12 +836,13 @@ fn read_xlam_bytes(
     office_metadata: Option<HashMap<String, String>>,
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let cursor = Cursor::new(data);
     match calamine::Xlsx::new(cursor) {
         Ok(mut workbook) => {
             let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped)?;
+            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -797,16 +870,48 @@ fn read_xls_bytes(
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let rewritten = super::table_budget::drop_skipped_xls_sheets(data, skipped, limits)?;
-    let cursor = Cursor::new(rewritten.as_deref().unwrap_or(data));
+    let effective = rewritten.as_deref().unwrap_or(data);
+    let hints = read_xls_final_view_hints(effective, limits, options, &mut warnings);
+    let cursor = Cursor::new(effective);
     let workbook =
         calamine::Xls::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to parse XLS: {}", e)))?;
     if let Some(error) = skipped.name_collision_error(&workbook.sheet_names()) {
         return Err(error);
     }
-    let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+    let result = process_workbook(
+        workbook,
+        office_metadata,
+        &mut warnings,
+        skipped,
+        options,
+        hints.as_ref(),
+    )?;
     Ok((result, warnings))
+}
+
+fn read_xls_final_view_hints(
+    data: &[u8],
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> Option<XlsWorkbookHints> {
+    if !options.final_view {
+        return None;
+    }
+    match super::final_view::read_xls_hints(data, limits) {
+        Ok(hints) => Some(hints),
+        Err(error) => {
+            push_warning(
+                warnings,
+                "excel_final_view",
+                format!("Final-view visibility could not be read from the XLS workbook ({error})"),
+            );
+            None
+        }
+    }
 }
 
 /// Read `.xla` bytes: the byte-slice counterpart of [`read_xla_file`].
@@ -816,15 +921,25 @@ fn read_xla_bytes(
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let rewritten = super::table_budget::drop_skipped_xls_sheets(data, skipped, limits)?;
-    let cursor = Cursor::new(rewritten.as_deref().unwrap_or(data));
+    let effective = rewritten.as_deref().unwrap_or(data);
+    let hints = read_xls_final_view_hints(effective, limits, options, &mut warnings);
+    let cursor = Cursor::new(effective);
     match calamine::Xls::new(cursor) {
         Ok(workbook) => {
             if let Some(error) = skipped.name_collision_error(&workbook.sheet_names()) {
                 return Err(error);
             }
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                hints.as_ref(),
+            )?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -851,12 +966,13 @@ fn read_xlsb_bytes(
     office_metadata: Option<HashMap<String, String>>,
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let cursor = Cursor::new(data);
     let mut workbook =
         calamine::Xlsb::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
-    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped)?;
+    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
     Ok((result, warnings))
 }
 
@@ -866,13 +982,14 @@ fn read_ods_bytes(
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let rewritten = drop_skipped_ods_sheets(data, limits, skipped)?;
     let data = rewritten.as_deref().unwrap_or(data);
     let cursor = Cursor::new(data);
     match calamine::Ods::new(cursor) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
             Ok((result, warnings))
         }
         Err(original_error) => {
@@ -881,7 +998,7 @@ fn read_ods_bytes(
             };
             let workbook = calamine::Ods::new(Cursor::new(normalized))
                 .map_err(|error| XbergError::parsing(format!("Failed to parse ODS: {error}")))?;
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
             Ok((result, warnings))
         }
     }
@@ -893,14 +1010,20 @@ fn read_ods_file(
     mut warnings: Vec<ProcessingWarning>,
     limits: &SecurityLimits,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     if !skipped.is_empty() {
-        return read_excel_bytes(&read_bounded_spreadsheet_file(file_path, limits)?, ".ods", limits);
+        return read_excel_bytes_with_options(
+            &read_bounded_spreadsheet_file(file_path, limits)?,
+            ".ods",
+            limits,
+            options,
+        );
     }
     let file = std::fs::File::open(file_path)?;
     match calamine::Ods::new(std::io::BufReader::new(file)) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
             Ok((result, warnings))
         }
         Err(original_error) => {
@@ -910,7 +1033,7 @@ fn read_ods_file(
             };
             let workbook = calamine::Ods::new(Cursor::new(normalized))
                 .map_err(|error| XbergError::parsing(format!("Failed to parse ODS: {error}")))?;
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped)?;
+            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
             Ok((result, warnings))
         }
     }
