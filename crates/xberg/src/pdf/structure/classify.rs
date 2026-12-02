@@ -332,7 +332,7 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
 /// into a heading font and reads as an all-caps title, but it names no section.
 fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
     for para in paragraphs {
-        let text = paragraph_plain_text(para);
+        let text = effective_text(para);
         if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
             para.heading_level = None;
         }
@@ -524,7 +524,12 @@ fn detect_indentation_based_lists(paragraphs: &mut [PdfParagraph]) {
     for i in 0..paragraphs.len() {
         let para = &paragraphs[i];
 
-        if para.is_list_item || para.is_code_block || para.is_formula || para.heading_level.is_some() {
+        if para.is_list_item
+            || para.is_code_block
+            || para.is_formula
+            || para.heading_level.is_some()
+            || is_matrix_fragment(effective_text(para).trim())
+        {
             continue;
         }
 
