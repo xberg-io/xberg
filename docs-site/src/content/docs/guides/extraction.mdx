@@ -652,7 +652,7 @@ let config = ExtractionConfig {
 XLS and XLSX extraction keeps every saved cell by default, including hidden
 content and stored numeric values. Set `spreadsheet_options.final_view` to
 extract what a reader sees in the saved workbook: hidden and very-hidden
-sheets, hidden or zero-width columns, and hidden, collapsed or zero-height rows
+sheets, hidden or zero-width columns, and hidden or zero-height rows
 are omitted; cells covered by a merged range are blank; and each value is
 rendered with its saved number format (`12.5%` stays `12.5%`, `0007` stays
 `0007`). Saved formula results are still used, so a formula whose result is

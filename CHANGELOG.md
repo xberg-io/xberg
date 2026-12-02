@@ -81,7 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **ocr:** a page recovered from its embedded images on the batched page route and the multi-page pipeline recovery keeps the headings, lists and paragraphs of VLM or candle backend reads parsed from Markdown, alongside its tables, instead of flattening them. Multi-page recovery switches to the structured document only when every page with text kept a parsed document and every recovered table sits on such a page; otherwise the whole result keeps the flat output, as does a plain-text backend (#3579).
-- **xlsx:** `spreadsheet_options.final_view` (default `false`) renders `.xlsx` and `.xls` spreadsheets as a reader sees them: hidden and very-hidden sheets, hidden or zero-width columns, and hidden, collapsed or zero-height rows are omitted; cells covered by a merged range are blank; and values are rendered with their saved number format (`12.5%`, `0007`) while saved formula results are kept. The CLI exposes it as `--spreadsheet-final-view`. Raw extraction is unchanged (#3444).
+- **xlsx:** `spreadsheet_options.final_view` (default `false`) renders `.xlsx` and `.xls` spreadsheets as a reader sees them: hidden and very-hidden sheets, hidden or zero-width columns, and hidden or zero-height rows are omitted; cells covered by a merged range are blank; and values are rendered with their saved number format (`12.5%`, `0007`) while saved formula results are kept. The CLI exposes it as `--spreadsheet-final-view`. Raw extraction is unchanged (#3444).
 
 ### Fixed
 
