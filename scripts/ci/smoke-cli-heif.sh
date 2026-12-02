@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Decode the upstream libheif example HEIC with a staged heic-dynamic CLI (ADR-0019), so an
 # archive whose libheif is missing or does not load fails before upload. The binary does not
-# link libheif; it opens the copy shipped beside it on the first HEIF decode. A run with
-# XBERG_LIBHEIF_PATH pointing at a missing file must fail, proving the decode needs that library.
+# link libheif; it opens the copy shipped beside it on the first HEIF decode. The override names
+# the shipped copy for the first run, so a system libheif cannot stand in for it, and points at a
+# missing file for the second, which must fail to prove the decode needs that library.
 set -euo pipefail
 
 stage="${1:?usage: smoke-cli-heif.sh <staged-cli-directory>}"
@@ -29,6 +30,8 @@ sha256() {
 
 xberg="$stage/xberg"
 [ -x "$xberg" ] || die "no executable xberg in $stage"
+shipped=("$stage"/libheif.*)
+[ -e "${shipped[0]}" ] || die "no libheif staged in $stage"
 
 workdir="$(mktemp -d)"
 [ -n "$workdir" ] && [ -d "$workdir" ] || exit 90
@@ -41,15 +44,21 @@ fixture="$workdir/libheif-$LIBHEIF_VERSION/examples/example.heic"
 [ "$(wc -c <"$fixture" | tr -d ' ')" = "$FIXTURE_SIZE" ] || die "unexpected size for example.heic"
 [ "$(sha256 "$fixture")" = "$FIXTURE_SHA256" ] || die "unexpected checksum for example.heic"
 
-# No loader search path, so only the library beside the binary can satisfy the decode. ~keep
+# Each run gets its own cache directory: a cache hit returns the earlier run's document without
+# decoding, so the run with the library override at a missing file would pass without opening
+# libheif at all. The override is authoritative, so the first run proves the shipped library
+# decodes rather than a system one, and no loader search path is left to fall back on. ~keep
 run_xberg() {
-  env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH -u LD_LIBRARY_PATH "$@" \
+  local label="$1"
+  shift
+  env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH -u LD_LIBRARY_PATH \
+    XBERG_CACHE_DIR="$workdir/$label-cache" "$@" \
     "$xberg" extract "$fixture" --ocr false --format json
 }
 
-run_xberg >"$workdir/decoded.json" 2>"$workdir/decoded.err" || {
+run_xberg decode "XBERG_LIBHEIF_PATH=${shipped[0]}" >"$workdir/decoded.json" 2>"$workdir/decoded.err" || {
   cat "$workdir/decoded.err" >&2
-  die "the staged CLI could not decode example.heic"
+  die "the staged CLI could not decode example.heic through ${shipped[0]}"
 }
 python3 - "$workdir/decoded.json" <<'PY' || die "the staged CLI did not report a decoded HEIF image"
 import json
@@ -61,11 +70,11 @@ if image.get("format") != "HEIF" or not image.get("width") or not image.get("hei
     raise SystemExit(f"unexpected image metadata: {image}")
 PY
 
-if run_xberg "XBERG_LIBHEIF_PATH=$workdir/absent-libheif" >"$workdir/absent.out" 2>&1; then
+if run_xberg absent "XBERG_LIBHEIF_PATH=$workdir/absent-libheif" >"$workdir/absent.out" 2>&1; then
   die "decoding succeeded with XBERG_LIBHEIF_PATH at a missing file; the check cannot tell a loaded libheif apart"
 fi
-grep -q 'libheif not found' "$workdir/absent.out" || {
+grep -q 'HEIF decoding needs libheif' "$workdir/absent.out" || {
   cat "$workdir/absent.out" >&2
   die "a missing libheif failed for another reason than the library search"
 }
-log "decoded example.heic through the libheif shipped in $stage"
+log "decoded example.heic through ${shipped[0]}"
