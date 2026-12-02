@@ -19,8 +19,8 @@ $$
 $$=\frac{2}{a}^{Z}{}&#95;{0}{}^{\infty}f\\{^{p}y^{2}+ab\\}dy.$$
 
 32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of√ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from towards ∞, √ $p{}^{ab}$ $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
-
-∞
+    
+    ∞
 
 $$
 1 y √ f(y) dx_{1} = f(y) √ + 1 dy, √ a

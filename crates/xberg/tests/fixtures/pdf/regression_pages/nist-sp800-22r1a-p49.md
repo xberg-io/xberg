@@ -15,8 +15,8 @@ The reference distribution for the test statistic is the χ<sup>*2*</sup> distri
 For example, given $n = 10$ and $ε = 0011011101$. If $m = 3$, then ε *´* = *001101110100*. If $m = 2$, then ε *´* = *00110111010*. If $m = 1$, then ε *´* = the original sequence *0011011101*.
 
 - (2) Determine the frequency of all possible overlapping *m*-bit blocks, all possible overlapping (*m-1)-bit* blocks and all possible overlapping *(m-2)*-bit blocks. Let *v*<sub>*i1*</sub>
-
-denote the frequency of the *m*-
+  
+  denote the frequency of the *m*-
 
 *...i*<sub>*m*</sub>
 

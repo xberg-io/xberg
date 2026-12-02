@@ -53,8 +53,10 @@ x x
 |  | x |  | x |  |
 
 - (a) TDCNCS, filtered ev- (b) Zoom in near smooth (c) TDCNCS, filtered ev- (d) Zoom in near smooth
+  
+  ery 2 time steps extrema ery 10 time steps extrema
 
-ery 2 time steps extrema ery 10 time steps extrema
+<!-- end list -->
 
 ```
 0

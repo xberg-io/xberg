@@ -28,8 +28,8 @@ The results are in **Table 2.71**. Also, include left endpoint, but not the righ
 ## 2.3 Measures of the Center of the Data
 
 93. The most obese countries in the world have obesity rates that range from 11.4% to 74.6%. This data is summarized in
-
-the following table.
+    
+    the following table.
 
 | Percent of Population Obese | Number of Countries |
 | --- | --- |

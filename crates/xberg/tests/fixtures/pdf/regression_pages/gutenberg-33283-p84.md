@@ -5,8 +5,8 @@
 Examples. 7 √ dv
 
 - (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx.$ We have
-
-dy 1 = √ ;
+  
+  dy 1 = √ ;
 
 $$
 \frac{dv}{dz}=-\frac{14}{z^{3}};
@@ -27,8 +27,8 @@ $$
 1 t 7x<sup>2</sup> $dv.$
 
 - (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ
-
-dv 7x(5x − 6) dt 1 = √ ;
+  
+  dv 7x(5x − 6) dt 1 = √ ;
 
 $$
 \frac{dx}{dt}=3t^{2}+\frac{1}{2};

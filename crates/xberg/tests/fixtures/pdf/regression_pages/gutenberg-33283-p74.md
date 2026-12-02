@@ -21,10 +21,13 @@ Exercises V. (See page 255 for Answers.) dy $d^{2}y.$
 Ans. $\frac{dy}{dt}=2bt+4ct^{3};\frac{d^{2}y}{dt^{2}}=2b+12ct^{2}.$
 
 - (2) A body falling freely in space describes in t seconds a space s,
-
-in feet, expressed by the equation $s=16t^{2}.$ Draw a curve showing the relation between s and t . Also determine the velocity of the body at the following times from its being let drop:
+  
+  in feet, expressed by the equation $s=16t^{2}.$ Draw a curve showing the relation between s and t . Also determine the velocity of the body at the following times from its being let drop:
 
 - t = 2 seconds;
+
 - t = 4 . 6 seconds;
+
 - t = 0 . 01 second.
+
 - (3) If $x=at-\frac{1}{2}gt^{2}$; find x˙ and x¨.

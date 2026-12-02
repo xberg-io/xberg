@@ -203,11 +203,23 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
             .any(|formula| formula.contains("{}^{X^{\\infty}}P_{r}(n)")),
         "the left index is not published"
     );
+    // The raw-span rebuild spells the numerator `xn`: the superscript `n` is a separate span the
+    // plain extraction does not join to its base. The published page binds it, so the snapshot
+    // guards the exponent the rebuild cannot see.
     assert!(
         formulas
             .iter()
             .any(|formula| formula.contains("A_{1}{}^{X^{\\infty}}\\frac{xn}{(n-1)!}")),
         "the factorial denominator is not bound to its numerator: {formulas:?}"
+    );
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/pdf/regression_pages/gutenberg-38769-p490.md"
+    ))
+    .expect("the p490 snapshot is committed");
+    assert!(
+        snapshot.contains("A_{1}{}^{X^{\\infty}}\\frac{x^{n}}{(n-1)!}"),
+        "the published formula lost the numerator's exponent"
     );
 }
 

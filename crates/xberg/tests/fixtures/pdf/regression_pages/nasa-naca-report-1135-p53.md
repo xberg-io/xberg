@@ -1,6 +1,6 @@
 664
 
-I_EP()I{T 1135 NATIONAL AI)VIS{)HY I'()MMITTEE F()t{ *AEI{_)NAI'TI('S*
+I_EP()I{T 1135 NATIONAL AI)VIS{)HY I'()MMITTEE F()t{ *AEI{&#95;)NAI'TI('S*
 
 CO --
 
@@ -35,19 +35,19 @@ I
 |  | .% 5 |
 | 22- | 45 |
 |  | 4.O |
-| 2.0-- | "_ 3.8 |
-|  | "_ 3.6 |
+| 2.0-- | "&#95; 3.8 |
+|  | "&#95; 3.6 |
 | 1.9- | "F 3.4 |
-| 18- | _¢.. 32 |
-| i.7- | _ 3.0 |
+| 18- | &#95;¢.. 32 |
+| i.7- | &#95; 3.0 |
 | .4 |  |
-| \!6- | .._. 2.8 |
+| \!6- | ..&#95;. 2.8 |
 
 1.5-
 
 d *2.6* : *2.4* 14- : 2.2 13-
 
-# \-I:_" .2
+# \-I:&#95;" .2
 
 ## .i
 
@@ -66,12 +66,12 @@ b
 | 0 |  |
 | 1.0- a 0 |  |
 | 0 |  |
-| _D |  |
+| &#95;D |  |
 | .95 - E | : 1.7 |
 |  | i |
 | "£ .90 - 5 | %1 |
 
-_D
+&#95;D
 
 .85 -
 
@@ -101,6 +101,6 @@ I I
 
 **]**
 
-_50
+&#95;50
 
-\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *CnttRT* 7.--Varialion of Math number at the ._urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.
+\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *CnttRT* 7.--Varialion of Math number at the .&#95;urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.

@@ -9,8 +9,8 @@
 ## Table 11.47
 
 113. A 2013 poll in California surveyed people about taxing sugar-sweetened beverages. The results are presented in **Table**
-
-**11.48**, and are classified by ethnic group and response type. Are the poll responses independent of the participants' ethnic group? Conduct a test of independence at the 5% significance level.
+     
+     **11.48**, and are classified by ethnic group and response type. Are the poll responses independent of the participants' ethnic group? Conduct a test of independence at the 5% significance level.
 
 | Opinion/ | Asian- | White/Non- | African- |  | Row |
 | --- | --- | --- | --- | --- | --- |

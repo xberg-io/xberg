@@ -154,9 +154,7 @@ $$
 
 ∗ ∗
 
-**I**
-
-## V I
+**I V I**
 
 h i The actuator noise is maximized by minimizing $k\kappa_{a}k_{2}$, the Similar to theorem 1, $\mathrm{tr}V^{T}V$ $\leq\gamma_{x_{F}}$ is equivalent control rate is minimized by minimizing $k\omega_{c}k_{2}$, and the con-
 
@@ -174,7 +172,7 @@ $,Q≥0 a c x$
 
 where $\lambda_{a},\lambda_{\omega_{c}}$, and $\lambda_{x_{F}}$ are user-defined weights.
 
-## V I
+**V I**
 
 tuator degradation is achieved by minimizing $\lambda_{a}k\kappa_{a}k_{2}+$ $\lambda_{\omega_{c}}k\omega_{c}k_{2}+\lambda_{x_{F}}\gamma_{x_{F}}$ , where $\lambda_{a},\lambda_{\omega_{c}}$, and $\lambda_{x_{F}}$ are user-defined weights.
 
@@ -256,7 +254,7 @@ $$
 0 ≥ 0, ≥ 0,
 $$
 
-## V I
+**V I**
 
 ∗ ∗
 

@@ -12,9 +12,10 @@ Chapter 2 | Descriptive Statistics 91
 ## Table 2.37
 
 5. Using the data from Mrs. Ramirez's math class supplied in **Exercise 2.4**, construct a bar graph showing the percentages.
-6. David County has six high schools. Each school sent students to participate in a county-wide science competition. **Table**
 
-**2.38** shows the percentage breakdown of competitors from each school, and the percentage of the entire student population of the county that goes to each school. Construct a bar graph that shows the population percentage of competitors from each school.
+6. David County has six high schools. Each school sent students to participate in a county-wide science competition. **Table**
+   
+   **2.38** shows the percentage breakdown of competitors from each school, and the percentage of the entire student population of the county that goes to each school. Construct a bar graph that shows the population percentage of competitors from each school.
 
 | High School | Science competition population | Overall student population |
 | --- | --- | --- |
