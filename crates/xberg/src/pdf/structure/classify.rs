@@ -2559,8 +2559,11 @@ pub(super) fn mark_cross_page_repeating_text(
             if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
                 continue;
             }
-            let keeps_band = super::pipeline::running_margin_key(para, frame, None)
-                .is_some_and(|(_, header)| if header { include_headers } else { include_footers });
+            // The inclusion flags are decided by margin position, not by key eligibility:
+            // `running_margin_key` rejects headings as repetition evidence, but a heading in
+            // the kept band must still survive when the caller asked to keep that band.
+            let keeps_band = super::pipeline::running_margin_band(para, frame)
+                .is_some_and(|header| if header { include_headers } else { include_footers });
             if keeps_band {
                 continue;
             }
@@ -4083,6 +4086,33 @@ mod tests {
         assert!(pages[1][0].is_page_furniture);
         assert!(pages[1][0].heading_level.is_none());
         assert!(pages[5][0].is_page_furniture);
+    }
+
+    #[test]
+    fn test_cross_page_repeating_keeps_repeated_margin_headings_when_included() {
+        // A landscape 595pt frame puts a heading at y = 550..570 inside the top band
+        // (top 59.5pt). It is not a repetition key, but include_headers must still keep it.
+        let page_heights = vec![595.0; 6];
+        let mut pages = vec![];
+        for _ in 0..6 {
+            let mut h = make_h1(24.0, "Chapter");
+            h.block_bbox = Some((50.0, 550.0, 300.0, 570.0));
+            let mut body = make_paragraph(12.0, 3);
+            body.block_bbox = Some((50.0, 300.0, 300.0, 320.0));
+            pages.push(vec![h, body]);
+        }
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), true, false);
+        for (index, page) in pages.iter().enumerate() {
+            assert!(
+                !page[0].is_page_furniture,
+                "include_headers keeps the repeated margin heading on page {index}"
+            );
+            assert_eq!(
+                page[0].heading_level,
+                Some(1),
+                "the heading role survives on page {index}"
+            );
+        }
     }
 
     #[test]
