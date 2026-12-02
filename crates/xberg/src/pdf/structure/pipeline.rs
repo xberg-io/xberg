@@ -4471,6 +4471,7 @@ fn names_a_section(text: &str) -> bool {
     text.chars().any(char::is_alphabetic)
         && !opens_with_caption_label(text)
         && !super::classify::reads_as_math_fragment(text)
+        && !super::classify::is_matrix_fragment(text)
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {
@@ -10311,3 +10312,19 @@ mod list_marker_tests;
 
 #[cfg(test)]
 mod accent_line_tests;
+
+#[cfg(test)]
+mod matrix_fragment_tests {
+    use super::super::classify::is_matrix_fragment;
+
+    /// arXiv 2403.01333 p4 sets a bracketed block matrix over two columns, and the reader split
+    /// its rows into `V I` and `I V I`. Neither names a section.
+    #[test]
+    fn a_matrix_column_fragment_is_not_a_section() {
+        assert!(is_matrix_fragment("V I"));
+        assert!(is_matrix_fragment("I V I"));
+        assert!(!is_matrix_fragment("V"));
+        assert!(!is_matrix_fragment("Appendix A"));
+        assert!(!is_matrix_fragment("I N T R O D U C T I O N"));
+    }
+}

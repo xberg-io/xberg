@@ -321,9 +321,33 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
         para.heading_level = Some(level);
     }
 
+    demote_matrix_fragment_headings(paragraphs);
     detect_indentation_based_lists(paragraphs);
 
     detect_monospace_code_blocks(paragraphs);
+}
+
+/// Clear a heading level from a column fragment of a matrix: two or three separated capital
+/// letters (`V I`, `I V I`) that a two-column display split out of a bracketed block. It clusters
+/// into a heading font and reads as an all-caps title, but it names no section.
+fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
+    for para in paragraphs {
+        let text = paragraph_plain_text(para);
+        if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
+            para.heading_level = None;
+        }
+    }
+}
+
+/// Whether `text` is a column fragment of a matrix: two or three separated capital letters
+/// (`V I`, `I V I`). A section title set in spaced capitals runs to more letters, and a real
+/// heading carries a word.
+pub(super) fn is_matrix_fragment(text: &str) -> bool {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    (2..=3).contains(&tokens.len())
+        && tokens
+            .iter()
+            .all(|token| token.len() == 1 && token.as_bytes()[0].is_ascii_uppercase())
 }
 
 /// Whether `text` is a piece of an equation rather than a heading: it carries a math operator and
@@ -2077,7 +2101,8 @@ pub(super) fn reads_as_body_size_bold_heading(para: &PdfParagraph, trimmed: &str
     // Measured on GH#1611: `ARTIKEL 1. TOEPASSELIJKHEID` (3 words) was promoted and
     // `1. TOEPASSELIJKHEID` (2 words) was not, at identical font, weight and body
     // size -- the keyword contributed nothing but the third word. See #1611. ~keep
-    para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed)
+    !is_matrix_fragment(trimmed)
+        && (para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed))
 }
 
 /// A one- or two-word section title must carry a word of at least this many letters:
@@ -2102,6 +2127,7 @@ const SHORT_TITLE_MAX_SEGMENT_GAP_EM: f32 = 2.0;
 pub(super) fn reads_as_short_section_title(para: &PdfParagraph, trimmed: &str) -> bool {
     (1..MIN_BOLD_HEADING_WORD_COUNT).contains(&para.word_count)
         && trimmed.chars().next().is_some_and(char::is_uppercase)
+        && !is_matrix_fragment(trimmed)
         && !trimmed.contains(':')
         && !trimmed.ends_with([')', ',', ';', '.'])
         && trimmed
