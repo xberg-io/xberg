@@ -84,6 +84,27 @@ fn test_create_client_sanitizes_base_url() {
     let _ = create_client(&config).unwrap();
 }
 
+/// The client hint is what liter-llm resolves the construction-time provider from, and it
+/// strips the hint provider's prefix from the request model whenever a `base_url` is set. An
+/// `openai/` model on a gateway must therefore carry no hint — liter-llm then uses its
+/// generic OpenAI-compatible provider, which leaves the `org/model` id untouched — while
+/// OpenAI's own endpoint and the default provider-routed path keep it (#1339, #3590).
+#[test]
+fn test_model_hint_keeps_a_gateway_model_verbatim() {
+    let config = |base_url: Option<&str>| LlmConfig {
+        model: "openai/gpt-4o".to_string(),
+        base_url: base_url.map(str::to_string),
+        ..LlmConfig::default()
+    };
+
+    assert_eq!(model_hint(&config(None)).as_deref(), Some("openai/gpt-4o"));
+    assert_eq!(
+        model_hint(&config(Some("https://eu.api.openai.com/v1/"))).as_deref(),
+        Some("openai/gpt-4o")
+    );
+    assert_eq!(model_hint(&config(Some("https://openrouter.ai/api/v1"))), None);
+}
+
 #[test]
 fn test_create_client_applies_load_env_and_valid_headers() {
     let mut headers = std::collections::HashMap::new();
