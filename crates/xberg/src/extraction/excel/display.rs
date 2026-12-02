@@ -576,6 +576,12 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
     if value.is_duration() {
         return None;
     }
+    // A date format can still carry several `;`-separated sections. Tokenizing the whole code
+    // would render each section and join them, so pick the section a positive serial displays
+    // with first, as Excel does.
+    let sections = split_sections(code);
+    let section = sections.get(select_section(&sections, 1.0))?;
+    let code = section.text.as_str();
     let tokens = date_tokens(code)?;
     if !tokens.iter().any(|token| {
         matches!(
@@ -684,6 +690,19 @@ mod tests {
     fn should_show_a_saved_date_with_its_format() {
         let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
         assert_eq!(format_datetime(&date, "dd/mm/yyyy"), Some("01/01/2024".to_string()));
+    }
+
+    #[test]
+    fn should_render_only_the_selected_date_section() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&date, "yyyy-mm-dd;yyyy-mm-dd"),
+            Some("2024-01-01".to_string())
+        );
+        assert_eq!(
+            format_datetime(&date, "yyyy-mm-dd;@"),
+            Some("2024-01-01".to_string())
+        );
     }
 
     #[test]
