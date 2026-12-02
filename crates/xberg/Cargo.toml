@@ -1427,7 +1427,7 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
-jsonschema = { version = "0.63", optional = true, default-features = false }
+jsonschema = { version = "0.64", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
 # MIT license. Used for metadata extraction independent of the inference backend.
@@ -1492,7 +1492,7 @@ rake = { version = "0.3.6", optional = true }
 rayon = { workspace = true }
 regex = "1.13.2"
 resvg = { workspace = true, optional = true }
-rmcp = { version = "3.12.0", default-features = false, features = [
+rmcp = { version = "3.12.1", default-features = false, features = [
     "server",
     "macros",
     "base64",
@@ -1570,7 +1570,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 tract-onnx = { workspace = true, optional = true }
 # Typst's own parser, used to convert Typst math to LaTeX.
 typst-syntax = { version = "0.15.1", optional = true }
-unhwp = { version = "0.24.1", default-features = false, features = ["hwpx"], optional = true }
+unhwp = { version = "0.24.2", default-features = false, features = ["hwpx"], optional = true }
 unicode-normalization = { version = "0.1.26", optional = true }
 unicode-width = { version = "0.2", optional = true }
 url = { workspace = true }
@@ -1693,7 +1693,7 @@ ureq = { version = "3.5", default-features = false, features = [
     "json",
 ], optional = true }
 # File ID and change time of an open tessdata pack, so its digest memo is as safe as Unix's inode and ctime.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
 xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.5.5", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
@@ -1830,7 +1830,7 @@ image = { workspace = true, default-features = false, features = ["png"] }
 # Test-only: encodes progressive and chroma-subsampled JPEG fixtures. ~keep
 jpeg-encoder = "0.7.1"
 # Test retrieval features prove runtime compilation stays offline under Cargo feature unification. ~keep
-jsonschema = { version = "0.63", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
+jsonschema = { version = "0.64", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
 qrcode = { version = "0.15", default-features = false, features = ["image"] }
 # Test-only: builds an in-memory model2vec fixture (safetensors bytes) for the
 # static_engine unit tests, without a network fetch.

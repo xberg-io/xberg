@@ -589,7 +589,12 @@ fn build_client_config(config: &LlmConfig) -> crate::Result<ClientConfig> {
         validate_cache_backend(cache)?;
     }
 
-    let mut builder = to_liter_llm_config(config).into_client_builder();
+    let mut builder = to_liter_llm_config(config)
+        .into_client_builder()
+        .map_err(|e| crate::XbergError::Validation {
+            message: format!("Failed to build LLM client config: {e}"),
+            source: Some(Box::new(e)),
+        })?;
     #[cfg(not(target_arch = "wasm32"))]
     {
         builder = apply_credential_provider(config, builder)?;

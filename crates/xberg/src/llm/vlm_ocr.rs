@@ -190,12 +190,16 @@ pub(crate) async fn vlm_ocr(
 
     let message = Message::User(UserMessage {
         content: UserContent::Parts(vec![
-            ContentPart::Text { text: prompt },
+            ContentPart::Text {
+                text: prompt,
+                cache_control: None,
+            },
             ContentPart::ImageUrl {
                 image_url: ImageUrl {
                     url: data_url,
                     detail: None,
                 },
+                cache_control: None,
             },
         ]),
         name: None,
