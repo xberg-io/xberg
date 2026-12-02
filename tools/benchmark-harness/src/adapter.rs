@@ -376,6 +376,16 @@ pub trait FrameworkAdapter: Send + Sync {
         Vec::new()
     }
 
+    /// Cold start an adapter measured separately from its steady-state samples.
+    ///
+    /// Adapters that keep a process or engine warm record the one-time initialization here (for a
+    /// persistent server: spawn through readiness plus one discarded warmup request) so a batch
+    /// result can report it without folding it into measured iterations. `None` when the adapter
+    /// has nothing separate to report.
+    async fn recorded_cold_start_duration(&self) -> Option<Duration> {
+        None
+    }
+
     /// Perform any necessary setup before benchmarking
     async fn setup(&self) -> Result<()> {
         Ok(())

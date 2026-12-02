@@ -649,7 +649,7 @@ impl BenchmarkRunner {
         let all_batch_results = run_batch_extraction_iterations(&extraction_context, batch_capability).await?;
 
         let cold_start_duration = match batch_capability.timing_scope {
-            BatchTimingScope::WarmSteadyState => None,
+            BatchTimingScope::WarmSteadyState => adapter.recorded_cold_start_duration().await,
             BatchTimingScope::ColdEndToEndSubprocess => cold_start_duration,
         };
 

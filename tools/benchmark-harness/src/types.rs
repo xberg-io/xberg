@@ -729,6 +729,7 @@ pub enum BatchEntryPoint {
     XbergCliExtractBatch,
     XbergRustEngineExtractBatch,
     DoclingJobkit,
+    DoclingServerBatch,
     LiteparseBatchParse,
     MineruDoParse,
     MineruParser,

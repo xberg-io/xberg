@@ -302,7 +302,7 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
   "p99_memory_bytes": 189000000, // v2.8.0+
   "extraction_duration_ms": 98.0, // Optional, v2.8.0+
   "subprocess_overhead_ms": 27.4, // Optional, v2.8.0+
-  "cold_start_duration_ms": 210.0, // Optional, v2.8.0+; omitted for warm steady-state batch lanes
+  "cold_start_duration_ms": 210.0, // Optional, v2.8.0+; warm-server batch rows report it, xberg warm batch lanes omit it
   "error_message": null, // Optional free-text error, v2.8.0+
   "quality": {
     /* QualityMetrics, including missing_tokens/extra_tokens — Optional, v2.8.0+ */
@@ -604,6 +604,33 @@ results, at the pinned evaluator revision, for the outputs a harness run saved w
 A metric the evaluator reported as `NaN` (no sample) is `null`, never 0. These values are not
 derived from `per_fixture_results` and `validate-artifacts` does not recompute them.
 
+## Warm-server timing (v2.14.0+)
+
+A persistent-server adapter (currently Docling's `server` and `server-batch` wrapper modes) keeps
+one child alive for the whole lane. The harness spawns it once, waits for the wrapper's `READY`
+line, and runs the first request as a discarded warmup.
+
+- Measured `duration_ms` covers only the request round trip (write the request line, read the JSON
+  response line). It never includes process spawn, interpreter imports, readiness, or model
+  loading.
+- `cold_start_duration_ms` records spawn through readiness plus that first discarded request. It is
+  attached once to the lane's rows and never enters iteration durations or their statistics.
+- Memory and CPU are measured per request from the retained child's process tree with the same
+  sampler the cold subprocess path uses; `resource_measurement_scope` stays
+  `isolated_process`. Peak RSS is the absolute child RSS because no `wait4` is available until the
+  child exits.
+- A server that misses `READY` within the startup deadline, exceeds a request timeout, or dies is
+  killed and its request is reported as a failure row (`Timeout` or harness error with the child's
+  stderr tail), never silently reused.
+- The documented `entry_point` for the retained Docling batch manager is `docling_server_batch`
+  with `timing_scope: warm_steady_state`. The cold `docling_jobkit` path and the wrapper's `batch`
+  mode remain available as the separate end-to-end cold batch column.
+
+`timing_regime` is `warm_in_process` for these rows, the same regime the retained Xberg Engine
+rows use. The existing comparison builder ranks only `cold_process` rows, so warm rows stay in
+detailed output/provenance instead of being pooled with cold measurements; the `cold_start_duration_ms`
+field keeps the initialization cost visible rather than dropping it.
+
 ## Migration from v2.13.0 to v2.14.0
 
 Additive only; 2.13.0 aggregates still deserialize (every new field defaults); `validate-artifacts`
@@ -624,6 +651,11 @@ accepts only the current version.
   never 0.
 - **`omnidocbench_official`**: OmniDocBench's official evaluator results per framework, when
   `consolidate --omnidocbench-official` supplies them.
+- **`BatchEntryPoint.docling_server_batch`**: Docling batch rows now come from one retained
+  `server-batch` child (`timing_scope: warm_steady_state`, `timing_regime: warm_in_process`), and
+  carry the spawn-through-warmup `cold_start_duration_ms` that the previous cold lane folded into
+  every measured invocation. The cold `docling_jobkit` path remains available as the separate
+  end-to-end cold column. See "Warm-server timing (v2.14.0+)".
 
 ## Migration from v2.12.0 to v2.13.0
 
@@ -677,9 +709,12 @@ renamed.
 - Each iteration now carries optional `success`, `error_kind`, `subprocess_overhead`,
   `batch_sample_id`, and `batch_performance_sample` fields. Their absence preserves legacy row-level
   behavior when older artifacts are read.
-- Warm steady-state batch rows omit `cold_start_duration`: a single-file CLI probe is not a batch
-  cold-start measurement. Complete warmup batches are discarded, and any failed warmup aborts the
-  run rather than allowing a possibly contaminated retained Engine into measurement.
+- Warm steady-state batch rows separate cold start from the measured steady state. An
+  in-process Xberg Engine lane omits `cold_start_duration` because the only available probe is
+  single-file and therefore not a truthful batch cold-start measurement; a persistent-server lane
+  (Docling `server-batch`) reports its own spawn-through-warmup cold start, which is a real
+  end-to-end batch initialization. Complete warmup batches are discarded, and any failed warmup
+  aborts the run rather than allowing a possibly contaminated retained process into measurement.
 - Xberg multi-result batch inputs fail closed. Neither the CLI envelope nor the typed Engine result
   exposes sufficient per-child accounting to collapse timing and metadata into one honest
   performance row.

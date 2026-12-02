@@ -1,16 +1,15 @@
 """Docling extraction wrapper for benchmark harness.
 
-Supports three modes:
+Supports four modes:
 - sync: DocumentConverter.convert() - synchronous single-file extraction
-- batch: docling-jobkit DoclingConverterManager - in-process batch extraction
-- server: persistent mode reading paths from stdin
+- batch: docling-jobkit DoclingConverterManager - one cold in-process batch extraction
+- server: persistent single-file server, one request per stdin line
+- server-batch: persistent batch server reusing one DoclingConverterManager
 """
 
 from __future__ import annotations
 
 import json
-import multiprocessing as _mp
-import os
 import platform
 import resource
 import sys
@@ -159,6 +158,29 @@ def _render_batch_result(result: Any, output_format: str) -> dict[str, Any]:
     }
 
 
+def _convert_batch(manager: Any, file_paths: list[str], options: Any, output_format: str) -> dict[str, Any]:
+    """Convert and render one batch request with a retained converter manager.
+
+    The timer spans only the conversion/render pass; manager construction and model loading are
+    outside it in every mode, so a warm request reports the same work a cold batch does once the
+    process is already initialized.
+    """
+    start = time.perf_counter()
+    outputs: list[dict[str, Any]] = []
+    # Consume the conversion stream lazily in a single pass: render each document as it arrives
+    # (``convert_all`` under the hood preserves input order and count, so ``outputs`` stays 1:1
+    # with ``file_paths``). ~keep
+    for result in manager.convert_documents(sources=list(file_paths), options=options):
+        outputs.append(_render_batch_result(result, output_format))
+
+    total_duration_ms = (time.perf_counter() - start) * 1000.0
+    return {
+        "results": outputs,
+        "total_ms": total_duration_ms,
+        "per_file_ms": [None] * len(outputs),
+    }
+
+
 def extract_batch(
     file_paths: list[str], ocr_enabled: bool, output_format: str = "markdown", ocr_language: str | None = None
 ) -> dict[str, Any]:
@@ -179,119 +201,111 @@ def extract_batch(
 
     manager = DoclingConverterManager(config=DoclingConverterManagerConfig(options_cache_size=1))
     options = _build_batch_convert_options(ocr_enabled, ocr_language)
+    payload = _convert_batch(manager, file_paths, options, output_format)
+    payload["metadata"] = {
+        "framework": "docling",
+        "batch_api": "docling_jobkit.DoclingConverterManager.convert_documents",
+        "reported_total_timing_scope": "jobkit_convert_documents_iteration_and_render",
+        "benchmark_timing_scope": "cold_end_to_end_subprocess",
+        "per_item_timing": "unavailable",
+    }
+    return payload
 
-    start = time.perf_counter()
-    outputs: list[dict[str, Any]] = []
-    # Consume the conversion stream lazily in a single pass: render each document as it arrives
-    # (``convert_all`` under the hood preserves input order and count, so ``outputs`` stays 1:1
-    # with ``file_paths``). ~keep
-    for result in manager.convert_documents(sources=list(file_paths), options=options):
-        outputs.append(_render_batch_result(result, output_format))
 
-    total_duration_ms = (time.perf_counter() - start) * 1000.0
+def _parse_request(line: str) -> dict[str, Any] | None:
+    """Parse one request line: a JSON object, a JSON string path, or a plain file path."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (json.JSONDecodeError, ValueError):
+        return {"path": stripped}
+    if isinstance(parsed, dict):
+        return parsed
+    if isinstance(parsed, str):
+        return {"path": parsed}
+    return None
+
+
+def run_server(converter: DocumentConverter, output_format: str) -> None:
+    """Persistent single-file server: read one request per stdin line, write one JSON line.
+
+    Requests are ``{"path": ..., "format": ...}`` (a plain path line still works). Extraction runs
+    directly on the retained converter: the harness owns the per-request timeout and kills the
+    server on expiry, so forking here would add copy cost to the measured round trip without
+    protecting anything the parent does not already protect.
+    """
+    print("READY", flush=True)
+    for line in sys.stdin:
+        request = _parse_request(line)
+        if not request:
+            continue
+        file_path = request.get("path") or ""
+        if not file_path:
+            continue
+        request_format = request.get("format") or output_format
+        try:
+            result = extract_sync(file_path, converter, request_format)
+        except Exception as e:
+            result = {"error": str(e), "_extraction_time_ms": 0}
+        print(json.dumps(result), flush=True)
+
+
+def _batch_error_payload(file_paths: list[str], message: str) -> dict[str, Any]:
+    """Per-file error envelope so one failed warm request stays accountable for every input."""
     return {
-        "results": outputs,
-        "total_ms": total_duration_ms,
-        "per_file_ms": [None] * len(outputs),
+        "results": [{"content": "", "error": message} for _ in file_paths],
+        "total_ms": 0.0,
+        "per_file_ms": [None] * len(file_paths),
         "metadata": {
             "framework": "docling",
-            "batch_api": "docling_jobkit.DoclingConverterManager.convert_documents",
-            "reported_total_timing_scope": "jobkit_convert_documents_iteration_and_render",
-            "benchmark_timing_scope": "cold_end_to_end_subprocess",
-            "per_item_timing": "unavailable",
+            "benchmark_timing_scope": "warm_server_request",
+            "error": message,
         },
     }
 
 
-def _worker(fn, args, conn):
-    """Run extraction in a forked child process.
+def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
+    """Persistent batch server reusing one DoclingConverterManager for the process lifetime.
 
-    Closes inherited stdin/stdout so the child cannot corrupt the
-    parent's line-based JSON protocol.
+    Requests are ``{"paths": [...], "ocr": bool, "format": "...", "ocr_language": "..."}`` and each
+    answer is the same envelope ``extract_batch`` produces, so the harness parses both identically.
+    Models load on the first request; the harness treats that request as a discarded warmup and
+    records it as the separate cold-start metric.
     """
-    try:
-        sys.stdin.close()
-        sys.stdout = open(os.devnull, "w")
-    except Exception:
-        pass
-    try:
-        result = fn(*args)
-        conn.send(result)
-    except Exception as e:
-        conn.send({"error": str(e), "_extraction_time_ms": 0})
-    finally:
-        conn.close()
+    from docling_jobkit.convert.manager import (
+        DoclingConverterManager,
+        DoclingConverterManagerConfig,
+    )
 
-
-def _run_with_timeout(fn, args, timeout):
-    """Execute fn(*args) in a forked child with a timeout.
-
-    On timeout the child is killed but the parent stays alive —
-    no expensive process restart is needed.
-    """
-    try:
-        ctx = _mp.get_context("fork")
-        parent_conn, child_conn = ctx.Pipe(duplex=False)
-        p = ctx.Process(target=_worker, args=(fn, args, child_conn))
-        p.start()
-        child_conn.close()
-
-        if parent_conn.poll(timeout=timeout):
-            try:
-                result = parent_conn.recv()
-            except Exception:
-                result = {"error": "worker process crashed", "_extraction_time_ms": 0}
-        else:
-            p.kill()
-            result = {
-                "error": f"extraction timed out after {timeout}s",
-                "_extraction_time_ms": timeout * 1000.0,
-            }
-
-        p.join(timeout=5)
-        if p.is_alive():
-            p.kill()
-            p.join()
-        parent_conn.close()
-        return result
-    except Exception:
-        try:
-            return fn(*args)
-        except Exception as e:
-            return {"error": str(e), "_extraction_time_ms": 0}
-
-
-def _parse_path(line: str) -> str:
-    """Parse a request line: JSON object with path field, or plain file path."""
-    stripped = line.strip()
-    if stripped.startswith("{"):
-        try:
-            return json.loads(stripped).get("path", "")
-        except (json.JSONDecodeError, ValueError):
-            pass
-    return stripped
-
-
-def run_server(converter: DocumentConverter, output_format: str, timeout=None) -> None:
-    """Persistent server mode: read paths from stdin, write JSON to stdout."""
+    manager = DoclingConverterManager(config=DoclingConverterManagerConfig(options_cache_size=1))
     print("READY", flush=True)
     for line in sys.stdin:
-        file_path = _parse_path(line)
-        if not file_path:
+        request = _parse_request(line)
+        if not request:
             continue
-        if timeout is not None:
-            result = _run_with_timeout(extract_sync, (file_path, converter, output_format), timeout)
-        else:
-            try:
-                result = extract_sync(file_path, converter, output_format)
-            except Exception as e:
-                result = {"error": str(e), "_extraction_time_ms": 0}
-        print(json.dumps(result), flush=True)
+        file_paths = request.get("paths") or []
+        if not file_paths:
+            continue
+        request_format = request.get("format") or output_format
+        try:
+            options = _build_batch_convert_options(bool(request.get("ocr", ocr_enabled)), request.get("ocr_language"))
+            payload = _convert_batch(manager, file_paths, options, request_format)
+            payload["metadata"] = {
+                "framework": "docling",
+                "batch_api": "docling_jobkit.DoclingConverterManager.convert_documents",
+                "reported_total_timing_scope": "jobkit_convert_documents_iteration_and_render",
+                "benchmark_timing_scope": "warm_server_request",
+                "per_item_timing": "unavailable",
+            }
+        except Exception as e:
+            payload = _batch_error_payload(file_paths, str(e))
+        print(json.dumps(payload), flush=True)
 
 
 def main() -> None:
     ocr_enabled = False
-    timeout = None
     output_format = "markdown"
     ocr_language = None
     args = []
@@ -301,7 +315,8 @@ def main() -> None:
         elif arg == "--no-ocr":
             ocr_enabled = False
         elif arg.startswith("--timeout="):
-            timeout = int(arg.split("=", 1)[1])
+            # The harness owns request timeouts and kills a warm server that exceeds one.
+            continue
         elif arg.startswith("--format="):
             output_format = arg.split("=", 1)[1]
         elif arg.startswith("--ocr-lang="):
@@ -331,7 +346,7 @@ def main() -> None:
             "Usage: docling_extract.py [--ocr|--no-ocr] [--timeout=SECS] [--format markdown|plaintext] <mode> <file_path> [additional_files...]",
             file=sys.stderr,
         )
-        print("Modes: sync, batch, server", file=sys.stderr)
+        print("Modes: sync, batch, server, server-batch", file=sys.stderr)
         sys.exit(1)
 
     mode = args[0]
@@ -340,7 +355,10 @@ def main() -> None:
     try:
         if mode == "server":
             converter = create_converter(ocr_enabled, ocr_language)
-            run_server(converter, output_format, timeout=timeout)
+            run_server(converter, output_format)
+
+        elif mode == "server-batch":
+            run_server_batch(ocr_enabled, output_format)
 
         elif mode == "sync":
             if len(file_paths) != 1:
@@ -360,7 +378,7 @@ def main() -> None:
             print(json.dumps(payload), end="")
 
         else:
-            print(f"Error: Unknown mode '{mode}'. Use sync, batch, or server", file=sys.stderr)
+            print(f"Error: Unknown mode '{mode}'. Use sync, batch, server, or server-batch", file=sys.stderr)
             sys.exit(1)
 
     except Exception as e:

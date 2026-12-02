@@ -69,7 +69,11 @@ impl FrameworkAdapter for SubprocessAdapter {
         &self.name
     }
     fn timing_regime(&self) -> TimingRegime {
-        TimingRegime::ColdProcess
+        if self.has_warm_server() {
+            TimingRegime::WarmInProcess
+        } else {
+            TimingRegime::ColdProcess
+        }
     }
     fn resource_measurement_scope(&self) -> ResourceMeasurementScope {
         ResourceMeasurementScope::IsolatedProcess
@@ -124,6 +128,7 @@ impl FrameworkAdapter for SubprocessAdapter {
     fn worker_provenance(&self, requested: usize) -> (Option<usize>, Option<usize>) {
         match self.batch_capability.map(|capability| capability.entry_point) {
             Some(crate::types::BatchEntryPoint::DoclingJobkit) => (None, None),
+            Some(crate::types::BatchEntryPoint::DoclingServerBatch) => (None, None),
             Some(crate::types::BatchEntryPoint::MineruDoParse) => (None, None),
             Some(crate::types::BatchEntryPoint::MineruParser) => (None, Some(1)),
             Some(crate::types::BatchEntryPoint::XbergCliExtractBatch) => (Some(requested), None),
@@ -151,10 +156,12 @@ impl FrameworkAdapter for SubprocessAdapter {
 
     fn version(&self) -> String {
         let output = match self.batch_capability.map(|capability| capability.entry_point) {
-            Some(crate::types::BatchEntryPoint::DoclingJobkit) => std::process::Command::new(&self.command)
-                .args(["-c", DOCLING_VERSION_PROBE])
-                .envs(self.env.iter().map(|(key, value)| (key, value)))
-                .output(),
+            Some(crate::types::BatchEntryPoint::DoclingJobkit | crate::types::BatchEntryPoint::DoclingServerBatch) => {
+                std::process::Command::new(&self.command)
+                    .args(["-c", DOCLING_VERSION_PROBE])
+                    .envs(self.env.iter().map(|(key, value)| (key, value)))
+                    .output()
+            }
             Some(crate::types::BatchEntryPoint::LiteparseBatchParse) => {
                 std::process::Command::new(self.liteparse_batch_command())
                     .arg("--version")
@@ -208,6 +215,11 @@ impl FrameworkAdapter for SubprocessAdapter {
         Ok(())
     }
     async fn teardown(&self) -> Result<()> {
+        self.shutdown_warm_server().await;
         Ok(())
+    }
+
+    async fn recorded_cold_start_duration(&self) -> Option<Duration> {
+        self.warm_server_cold_start().await
     }
 }

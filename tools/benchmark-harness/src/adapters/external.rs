@@ -151,6 +151,12 @@ pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     args.push(ocr_flag(ocr_enabled));
     let mut single_file_args = args.clone();
     single_file_args.push("sync".to_string());
+    let mut server_args = args.clone();
+    server_args.push("server".to_string());
+    let mut server_batch_args = args.clone();
+    server_batch_args.push("server-batch".to_string());
+    // The cold `batch` path stays constructed: it is the separate end-to-end cold batch column,
+    // while measured iteration timings come from the retained `server-batch` process. ~keep
     args.push("batch".to_string());
 
     let supported_formats = get_supported_formats("docling");
@@ -161,14 +167,15 @@ pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
         vec![],
         supported_formats,
         BatchCapability {
-            entry_point: BatchEntryPoint::DoclingJobkit,
-            timing_scope: BatchTimingScope::ColdEndToEndSubprocess,
+            entry_point: BatchEntryPoint::DoclingServerBatch,
+            timing_scope: BatchTimingScope::WarmSteadyState,
             per_item_timing: false,
         },
     )
     .with_configured_ocr(ocr_enabled)
     .with_format_aware(true)
     .with_single_file_args(single_file_args)
+    .with_warm_server(server_args, Some(server_batch_args))
     // Docling maps the forwarded Tesseract codes to EasyOCR (kor->ko, jpn->ja); the ~keep
     // ko/ja EasyOCR weights are prefetched and cached in the docling job.
     .with_ocr_language_arg("--ocr-lang")
@@ -915,8 +922,8 @@ exit 2
             assert_eq!(
                 docling.batch_capability(),
                 Some(BatchCapability {
-                    entry_point: BatchEntryPoint::DoclingJobkit,
-                    timing_scope: BatchTimingScope::ColdEndToEndSubprocess,
+                    entry_point: BatchEntryPoint::DoclingServerBatch,
+                    timing_scope: BatchTimingScope::WarmSteadyState,
                     per_item_timing: false,
                 })
             );
