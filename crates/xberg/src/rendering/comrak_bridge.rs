@@ -63,6 +63,32 @@ fn mk_text<'a>(arena: &'a comrak::Arena<'a>, text: &str) -> &'a AstNode<'a> {
     mk(arena, NodeValue::Text(Cow::Owned(normalized)))
 }
 
+/// Append `text` as one or more inline nodes, writing a `_` that would open emphasis as the
+/// numeric character reference `&#95;`. A reader decodes the reference after the inline rules, so
+/// the source's underscore survives; comrak's own writer escapes the `&` of an entity written in a
+/// text node, and `finish_markdown` strips a `\_`, so the reference is a `Raw` node, as the math
+/// escaper writes its own. NACA report 1135 p. 8's `uau2--_a,2=P2--P_` is one such run: read as
+/// prose its underscores vanished. An underscore inside a word (`full_join`) cannot open emphasis
+/// and is left alone.
+fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: &str) {
+    let normalized = normalize_text(text);
+    let mut start = 0usize;
+    let mut before = None;
+    for (index, ch) in normalized.char_indices() {
+        if ch == '_' && !before.is_some_and(char::is_alphanumeric) {
+            if start < index {
+                parent.append(mk_text(arena, &normalized[start..index]));
+            }
+            parent.append(mk(arena, NodeValue::Raw("&#95;".to_string())));
+            start = index + ch.len_utf8();
+        }
+        before = Some(ch);
+    }
+    if start < normalized.len() {
+        parent.append(mk_text(arena, &normalized[start..]));
+    }
+}
+
 /// Collapse multiple consecutive spaces into a single space.
 fn normalize_text(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
@@ -561,12 +587,12 @@ fn append_image_ocr<'a>(
     if let Some(lines) = crate::rendering::common::marked_row_lines(text, &[], attributes) {
         for line in lines {
             let paragraph = mk(arena, NodeValue::Paragraph);
-            paragraph.append(mk_text(arena, line));
+            append_text(arena, paragraph, line);
             parent.append(paragraph);
         }
     } else {
         let paragraph = mk(arena, NodeValue::Paragraph);
-        paragraph.append(mk_text(arena, text));
+        append_text(arena, paragraph, text);
         parent.append(paragraph);
     }
 }
@@ -751,7 +777,7 @@ fn build_inlines<'a>(
 ) {
     if annotations.is_empty() {
         if !text.is_empty() {
-            parent.append(mk_text(arena, text));
+            append_text(arena, parent, text);
         }
         return;
     }
@@ -786,7 +812,7 @@ fn build_inlines<'a>(
         if start > pos {
             let gap = &text[pos as usize..start as usize];
             if !gap.is_empty() {
-                parent.append(mk_text(arena, gap));
+                append_text(arena, parent, gap);
             }
         }
 
@@ -832,7 +858,7 @@ fn build_inlines<'a>(
     if (pos as usize) < text.len() {
         let tail = &text[pos as usize..];
         if !tail.is_empty() {
-            parent.append(mk_text(arena, tail));
+            append_text(arena, parent, tail);
         }
     }
 }
@@ -1024,7 +1050,7 @@ fn append_annotated_span<'a>(
                     .collect();
                 build_inlines(arena, parent, trimmed, &visible_children);
             } else {
-                parent.append(mk_text(arena, trimmed));
+                append_text(arena, parent, trimmed);
             }
         }
     }
@@ -2042,6 +2068,19 @@ mod tests {
     use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
     use crate::types::internal_builder::InternalDocumentBuilder;
     use comrak::{Options, format_commonmark};
+
+    /// An underscore that can open emphasis is written as `&#95;`; one inside a word is literal.
+    #[test]
+    fn an_underscore_that_can_open_emphasis_is_escaped() {
+        let arena = comrak::Arena::new();
+        let paragraph = mk(&arena, NodeValue::Paragraph);
+        append_text(&arena, paragraph, "uau2--_a,2=P2--P_ and full_join and _x_");
+        let mut output = String::new();
+        format_commonmark(paragraph, &Options::default(), &mut output).unwrap();
+        // comrak escapes a `_` it leaves in a text node (`P\_`); `finish_markdown` unescapes it,
+        // while the opening underscore we wrote as a reference stays one.
+        assert_eq!(output.trim(), "uau2--&#95;a,2=P2--P\\_ and full\\_join and &#95;x\\_");
+    }
 
     /// Helper: build AST from doc and render to CommonMark string.
     fn render(doc: &InternalDocument) -> String {
