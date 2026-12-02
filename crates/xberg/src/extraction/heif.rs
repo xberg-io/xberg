@@ -23,9 +23,14 @@ pub(crate) fn heifer_options(limits: &SecurityLimits) -> heifer::Options {
     let rgba_bytes = u64::from(image::ColorType::Rgba8.bytes_per_pixel());
     let max_pixels = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX) / rgba_bytes;
     // heifer reads 0 as "its default limit", so a budget under one pixel stays at one. ~keep
-    heifer::Options::new()
+    let options = heifer::Options::new()
         .with_max_pixels(max_pixels.max(1))
-        .with_fallback_to_coded_color(true)
+        .with_fallback_to_coded_color(true);
+    // heifer 0.10.2 spawns an AV1 alpha worker whenever `max_threads != 1`, which panics on
+    // threadless WASM. Force sequential decoding on wasm32 while leaving native defaults alone. ~keep
+    #[cfg(target_arch = "wasm32")]
+    let options = options.with_max_threads(1);
+    options
 }
 
 /// The displayed size (after crop, rotation and mirror) of a HEIF file, from its headers.
