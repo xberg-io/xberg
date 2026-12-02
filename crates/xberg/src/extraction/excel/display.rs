@@ -21,6 +21,16 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
 /// Render a cell value with its saved number format.
 pub(super) fn display_cell(value: &Data, format_code: Option<&str>, show_zeros: bool) -> String {
     let code = format_code.filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("General"));
@@ -42,8 +52,36 @@ pub(super) fn display_cell(value: &Data, format_code: Option<&str>, show_zeros: 
         Data::DateTime(value) => code
             .and_then(|code| format_datetime(value, code))
             .unwrap_or_else(|| super::format_cell_to_string(&Data::DateTime(*value))),
+        Data::String(text) => display_text(text, code),
         _ => super::format_cell_to_string(value),
     }
+}
+
+/// Render a text cell with the format's text (fourth) section.
+///
+/// Excel shows text unchanged when the format has no fourth section. An empty
+/// fourth section hides the text, and `@` in it stands for the cell's text.
+fn display_text(text: &str, code: Option<&str>) -> String {
+    let Some(code) = code else {
+        return text.to_owned();
+    };
+    let sections = split_sections(code);
+    let Some(section) = sections.get(3) else {
+        return text.to_owned();
+    };
+    let chars = section_chars(&section.text);
+    if chars.is_empty() {
+        return String::new();
+    }
+    let mut result = String::with_capacity(text.len());
+    for (symbol, quoted) in chars {
+        if !quoted && symbol == '@' {
+            result.push_str(text);
+        } else {
+            result.push(symbol);
+        }
+    }
+    result
 }
 
 #[derive(Default)]
@@ -237,7 +275,7 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .iter()
         .rposition(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))?;
     let prefix = render_literal(&chars[..first]);
-    let suffix = render_literal(&chars[last + 1..]);
+    let (scale, suffix) = suffix_and_scale(chars, last + 1);
     let pattern: String = chars[first..=last]
         .iter()
         .filter(|(_, quoted)| !quoted)
@@ -247,24 +285,17 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         return None;
     }
 
-    let (mut integer, fraction) = pattern.split_once('.').map_or((pattern.as_str(), ""), |(a, b)| (a, b));
-    let mut grouping = integer.contains(',');
-    let mut scale = 0u32;
-    while integer.ends_with(',') {
-        scale += 1;
-        integer = &integer[..integer.len() - 1];
-    }
+    let (integer, fraction) = pattern.split_once('.').map_or((pattern.as_str(), ""), |(a, b)| (a, b));
+    let grouping = integer.contains(',');
     if integer.is_empty() {
         return None;
     }
     let integer_placeholders: usize = integer.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
     let integer_zeros = integer.chars().filter(|c| *c == '0').count();
-    let decimals = fraction.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
-    let required_decimals = fraction.chars().filter(|c| *c == '0').count();
+    let (decimals, required_decimals) = fractional_placeholders(fraction);
     if integer_placeholders == 0 {
         return None;
     }
-    grouping &= integer.contains(',');
 
     let scaled = value / 1000f64.powi(scale as i32);
     if !scaled.is_finite() {
@@ -300,6 +331,36 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
     result.push_str(&number);
     result.push_str(&suffix);
     Some(result)
+}
+
+/// Split the characters after the last placeholder into scaling commas and suffix text.
+///
+/// An unquoted comma after the last placeholder divides the value by a thousand; it
+/// is not literal suffix text. Escaped or quoted commas stay literal.
+fn suffix_and_scale(chars: &[(char, bool)], start: usize) -> (u32, String) {
+    let mut index = start;
+    let mut scale = 0u32;
+    while matches!(chars.get(index), Some((',', false))) {
+        scale += 1;
+        index += 1;
+    }
+    (scale, render_literal(&chars[index..]))
+}
+
+/// Count the fractional placeholders and the position of the last required (`0`) one.
+///
+/// Required placeholders occupy positions: `0.#0` keeps the final zero even though
+/// `0.0#` may trim it.
+fn fractional_placeholders(fraction: &str) -> (usize, usize) {
+    let mut decimals = 0usize;
+    let mut required_decimals = 0usize;
+    for symbol in fraction.chars().filter(|symbol| matches!(symbol, '0' | '#' | '?')) {
+        decimals += 1;
+        if symbol == '0' {
+            required_decimals = decimals;
+        }
+    }
+    (decimals, required_decimals)
 }
 
 /// Round a non-negative value to `decimals` places on its decimal string.
@@ -485,13 +546,30 @@ fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
 fn resolve_minutes(tokens: &mut [DateToken]) {
     for index in 0..tokens.len() {
         if let DateToken::Month(width) = tokens[index] {
-            let after_hour = index > 0 && matches!(tokens[index - 1], DateToken::Hour(_));
-            let before_second = matches!(tokens.get(index + 1), Some(DateToken::Second(_)));
+            let after_hour =
+                previous_time_token(tokens, index).is_some_and(|token| matches!(token, DateToken::Hour(_)));
+            let before_second =
+                next_time_token(tokens, index).is_some_and(|token| matches!(token, DateToken::Second(_)));
             if width <= 2 && (after_hour || before_second) {
                 tokens[index] = DateToken::Minute(width);
             }
         }
     }
+}
+
+/// The closest date/time token before `index`, looking across separator literals.
+fn previous_time_token(tokens: &[DateToken], index: usize) -> Option<&DateToken> {
+    tokens[..index]
+        .iter()
+        .rev()
+        .find(|token| !matches!(token, DateToken::Literal(_)))
+}
+
+/// The closest date/time token after `index`, looking across separator literals.
+fn next_time_token(tokens: &[DateToken], index: usize) -> Option<&DateToken> {
+    tokens[index + 1..]
+        .iter()
+        .find(|token| !matches!(token, DateToken::Literal(_)))
 }
 
 fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
@@ -523,6 +601,8 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
             DateToken::Month(3) => result.push_str(&MONTHS[(month - 1) as usize][..3]),
             DateToken::Month(width) if width == 1 => result.push_str(&month.to_string()),
             DateToken::Month(_) => result.push_str(&format!("{month:02}")),
+            DateToken::Day(width) if width >= 4 => result.push_str(weekday_name(year, month, day)),
+            DateToken::Day(3) => result.push_str(&weekday_name(year, month, day)[..3]),
             DateToken::Day(width) if width == 1 => result.push_str(&day.to_string()),
             DateToken::Day(_) => result.push_str(&format!("{day:02}")),
             DateToken::Hour(width) => {
@@ -547,6 +627,18 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
         }
     }
     Some(result)
+}
+
+/// The weekday of a calendar date, from Sakamoto's day-of-week algorithm.
+fn weekday_name(year: u16, month: u8, day: u8) -> &'static str {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let mut year = i32::from(year);
+    let month = usize::from(month);
+    if month < 3 {
+        year -= 1;
+    }
+    let index = year + year / 4 - year / 100 + year / 400 + OFFSETS[month - 1] + i32::from(day);
+    WEEKDAYS[index.rem_euclid(7) as usize]
 }
 
 #[cfg(test)]
@@ -629,6 +721,58 @@ mod tests {
         assert_eq!(format_number(1234.5, "#,##0.0#"), Some("1,234.5".to_string()));
         assert_eq!(format_number(1.55, "0.0#"), Some("1.55".to_string()));
         assert_eq!(format_number(1.0, "0.0#"), Some("1.0".to_string()));
+    }
+
+    #[test]
+    fn should_keep_the_zero_at_a_required_placeholder_after_an_optional_one() {
+        assert_eq!(format_number(1.2, "0.#0"), Some("1.20".to_string()));
+        assert_eq!(format_number(1.0, "0.#0"), Some("1.00".to_string()));
+    }
+
+    #[test]
+    fn should_scale_by_trailing_unquoted_commas() {
+        assert_eq!(format_number(12_000.0, "#,"), Some("12".to_string()));
+        assert_eq!(format_number(12_000.0, "#,##0,"), Some("12".to_string()));
+        assert_eq!(format_number(1_000_000.0, "0.0,,\"M\""), Some("1.0M".to_string()));
+        assert_eq!(format_number(12_000.0, "0\",\""), Some("12000,".to_string()));
+    }
+
+    #[test]
+    fn should_hide_text_with_an_empty_text_section() {
+        assert_eq!(
+            display_cell(&Data::String("archive".to_string()), Some(";;;"), true),
+            ""
+        );
+        assert_eq!(
+            display_cell(&Data::String("shown".to_string()), Some(";;;\"shown\""), true),
+            "shown"
+        );
+        assert_eq!(
+            display_cell(&Data::String("kept".to_string()), Some(";;;@"), true),
+            "kept"
+        );
+        assert_eq!(
+            display_cell(&Data::String("kept".to_string()), Some("0.00"), true),
+            "kept"
+        );
+    }
+
+    #[test]
+    fn should_render_weekday_tokens() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "ddd"), Some("Mon".to_string()));
+        assert_eq!(format_datetime(&date, "dddd"), Some("Monday".to_string()));
+        assert_eq!(format_datetime(&date, "d"), Some("1".to_string()));
+        assert_eq!(format_datetime(&date, "dd"), Some("01".to_string()));
+    }
+
+    #[test]
+    fn should_read_minutes_across_a_time_separator() {
+        let noonish = ExcelDateTime::new(45292.0 + 45_296.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&noonish, "h:mm"), Some("12:34".to_string()));
+        assert_eq!(format_datetime(&noonish, "h:mm:ss"), Some("12:34:56".to_string()));
+        assert_eq!(format_datetime(&noonish, "mm:ss"), Some("34:56".to_string()));
+        assert_eq!(format_datetime(&noonish, "mm/dd/yyyy"), Some("01/01/2024".to_string()));
     }
 
     #[test]
