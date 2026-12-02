@@ -215,7 +215,9 @@ pub struct ExtractionOverrides {
     /// For XLS/XLSX: extract what a reader sees in the saved workbook — visible
     /// sheets, rows and columns, merged ranges, and saved number formats —
     /// instead of the raw saved cells (default: false).
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    ///
+    /// A bare flag enables it; use `--spreadsheet-final-view=false` to disable it.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     pub spreadsheet_final_view: Option<bool>,
 
     /// Enable quality post-processing.
