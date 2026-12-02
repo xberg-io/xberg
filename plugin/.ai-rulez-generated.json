@@ -1,7 +1,15 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:ecced908336a9a16b05ba8da02b6a7496e3bb30e857d2b3727ac1d43520f5bdd",
+  "source_hash": "blake3:cb81623654a463471957b1b96b99b86a66351d6b9252dba164bf228305e052e9",
   "outputs": {
+    ".agents/plugins/marketplace.json": {
+      "content_hash": "blake3:4aa0304ff4c021c282876c972e3135524221a9d11c3a291bd8db4395f2cc1c86",
+      "mode": "0644"
+    },
+    ".claude-plugin/marketplace.json": {
+      "content_hash": "blake3:deb25d106224ac40ccb90ea9472ba3168b516b0745c86b26aa5be47e716c4833",
+      "mode": "0644"
+    },
     ".claude-plugin/plugin.json": {
       "content_hash": "blake3:4e95dafee1e66d4dd4ec9ea50558adcb4f9bae514bd9a07eba30a32f08c04148",
       "mode": "0644"
@@ -16,6 +24,10 @@
     },
     ".cursor-plugin/commands/xberg-ocr.md": {
       "content_hash": "blake3:1715ebd3d000212eb2e4dbfa814d6d5990bcc0c636bae67734a503f2c3ae8be4",
+      "mode": "0644"
+    },
+    ".cursor-plugin/marketplace.json": {
+      "content_hash": "blake3:272990e10e67555d378d36bf378ea6409abd3c06f9a7e6061579be3081107caf",
       "mode": "0644"
     },
     ".cursor-plugin/plugin.json": {
@@ -304,6 +316,10 @@
     },
     ".factory-plugin/plugin.json": {
       "content_hash": "blake3:d8caad671bd63c78c8ded52b42c33b9ebd0f838ad97c6d5666a4f44fb9be6b98",
+      "mode": "0644"
+    },
+    ".github/plugin/marketplace.json": {
+      "content_hash": "blake3:cbda9cff2ca6a41858813c21b9a458d216708160df6d398f930fb2fbeb05be3b",
       "mode": "0644"
     },
     ".hermes/package/pyproject.toml": {

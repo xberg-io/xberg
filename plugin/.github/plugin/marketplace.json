@@ -1,0 +1,34 @@
+{
+  "name": "xberg",
+  "owner": {
+    "name": "Kreuzberg, Inc.",
+    "email": "contact@xberg.io",
+    "url": "https://xberg.io"
+  },
+  "metadata": {
+    "description": "Local document extraction: text, tables, metadata, images from 107 formats with optional OCR."
+  },
+  "plugins": [
+    {
+      "name": "xberg",
+      "description": "Local document extraction: text, tables, metadata, images from 107 formats with optional OCR.",
+      "version": "1.5.5",
+      "source": "./",
+      "category": "document-intelligence",
+      "license": "MIT",
+      "homepage": "https://xberg.io",
+      "keywords": [
+        "document-intelligence",
+        "extraction",
+        "ocr",
+        "pdf",
+        "tables"
+      ],
+      "author": {
+        "name": "Kreuzberg, Inc.",
+        "email": "contact@xberg.io",
+        "url": "https://xberg.io"
+      }
+    }
+  ]
+}

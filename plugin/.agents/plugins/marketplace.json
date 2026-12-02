@@ -1,0 +1,20 @@
+{
+  "name": "xberg",
+  "interface": {
+    "displayName": "xberg"
+  },
+  "plugins": [
+    {
+      "name": "xberg",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "document-intelligence"
+    }
+  ]
+}
