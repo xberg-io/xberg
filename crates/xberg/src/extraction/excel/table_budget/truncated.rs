@@ -1,6 +1,7 @@
 //! Reading the kept leading rows of a truncated XLSX worksheet, split out to keep
 //! `table_budget.rs` under the line-count limit.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use calamine::DataRef;
@@ -160,19 +161,14 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
             let default = SheetVisibilityHints::default();
             let visibility = hints.unwrap_or(&default);
             let merged = workbook.merge_cells_by_sheet_name(name).unwrap_or_default();
-            let styles = workbook.worksheet_style(name).unwrap_or_default();
+            let number_formats = read_kept_number_formats(workbook, name, kept.sheet.row_end);
             let grid = final_view::build_final_view_grid(
                 kept.cells
                     .into_iter()
                     .map(|cell| (cell.get_position(), cell.get_value().clone())),
                 visibility,
                 &merged,
-                |row, col| {
-                    styles
-                        .get((row, col))
-                        .and_then(|style| style.number_format.as_ref())
-                        .map(|format| format.format_code.clone())
-                },
+                |row, col| number_formats.get(&(row, col)).cloned(),
             );
             push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
             final_view::process_display_grid(name, grid)
@@ -180,6 +176,37 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
         XlsxSheetView::Raw => kept.finish(name, warnings),
     };
     Ok((sheet, formulas.metadata()))
+}
+
+/// Number formats of the retained prefix cells, read only up to `row_end`.
+///
+/// `worksheet_style` reopens the sheet and reads all of `sheetData`, which a small
+/// `max_table_cells` does not bound; a parse error in the discarded suffix would
+/// also make it drop every format of the valid prefix.
+fn read_kept_number_formats<R: Read + Seek>(
+    workbook: &mut calamine::Xlsx<R>,
+    name: &str,
+    row_end: u32,
+) -> HashMap<(u32, u32), String> {
+    let Ok(mut reader) = workbook.worksheet_cells_reader(name) else {
+        return HashMap::new();
+    };
+    let mut formats = HashMap::new();
+    loop {
+        match reader.next_cell_with_style_id() {
+            Ok(Some((cell, style_id))) => {
+                if cell.get_position().0 >= row_end {
+                    break;
+                }
+                let style = reader.styles().get(style_id);
+                if let Some(format) = style.and_then(|style| style.number_format.as_ref()) {
+                    formats.insert(cell.get_position(), format.format_code.clone());
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    formats
 }
 
 fn push_truncation_warning(

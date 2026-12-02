@@ -8,9 +8,9 @@
 
 use calamine::{Data, Dimensions, Range};
 use roxmltree::Document;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 
 use crate::error::{Result, XbergError};
 use crate::extractors::security::SecurityLimits;
@@ -48,7 +48,7 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
 #[derive(Debug, Clone)]
 pub(crate) struct SheetVisibilityHints {
     hidden_rows: HashSet<u32>,
-    hidden_cols: HashSet<u32>,
+    hidden_cols: HiddenColumns,
     /// Rows carrying an explicit `ht`; they override `zeroHeight` as the default.
     rows_with_height: HashSet<u32>,
     show_zeros: bool,
@@ -60,11 +60,65 @@ impl Default for SheetVisibilityHints {
     fn default() -> Self {
         Self {
             hidden_rows: HashSet::new(),
-            hidden_cols: HashSet::new(),
+            hidden_cols: HiddenColumns::default(),
             rows_with_height: HashSet::new(),
             show_zeros: true,
             zero_height_by_default: false,
         }
+    }
+}
+
+/// Hidden columns as merged 0-based spans.
+///
+/// A worksheet can repeat a `<col>` element pointing at the same span thousands of
+/// times. Inserting per column would make the visibility pass quadratic in the
+/// attacker-controlled span width, so spans merge on insert and a repeated range
+/// costs one lookup.
+#[derive(Debug, Clone, Default)]
+struct HiddenColumns {
+    spans: BTreeMap<u32, u32>,
+}
+
+impl HiddenColumns {
+    fn insert(&mut self, column: u32) {
+        self.insert_range(column, column);
+    }
+
+    fn insert_range(&mut self, start: u32, end: u32) {
+        if start > end {
+            return;
+        }
+        let mut merged_start = start;
+        let mut merged_end = end;
+        if let Some((&span_start, &span_end)) = self.spans.range(..start).next_back()
+            && span_end.saturating_add(1) >= start
+        {
+            merged_start = span_start;
+            merged_end = merged_end.max(span_end);
+            self.spans.remove(&span_start);
+        }
+        let absorbed: Vec<u32> = self
+            .spans
+            .range(merged_start..=end.saturating_add(1))
+            .map(|(&span_start, _)| span_start)
+            .collect();
+        for span_start in absorbed {
+            if let Some(span_end) = self.spans.remove(&span_start) {
+                merged_end = merged_end.max(span_end);
+            }
+        }
+        self.spans.insert(merged_start, merged_end);
+    }
+
+    fn contains(&self, column: u32) -> bool {
+        self.spans
+            .range(..=column)
+            .next_back()
+            .is_some_and(|(_, &end)| end >= column)
+    }
+
+    fn len(&self) -> usize {
+        self.spans.iter().map(|(&start, &end)| (end - start + 1) as usize).sum()
     }
 }
 
@@ -113,7 +167,7 @@ pub(crate) struct XlsSheetHints {
     cell_formats: HashMap<(u32, u32), u16>,
 }
 
-fn read_zip_member(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, limit: usize) -> Option<Vec<u8>> {
+fn read_zip_member<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str, limit: usize) -> Option<Vec<u8>> {
     let member = archive.by_name(name).ok()?;
     if member.size() > limit as u64 {
         return None;
@@ -123,34 +177,63 @@ fn read_zip_member(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, lim
     (bytes.len() <= limit).then_some(bytes)
 }
 
+/// The workbook part, resolved through the package relationships like calamine does.
+///
+/// A package may store its workbook at any path (`xl/report.xml`); reading a fixed
+/// `xl/workbook.xml` would lose the visibility hints of such a workbook.
+fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
+    let relationships = read_zip_member(archive, "_rels/.rels", limit)?;
+    let relationships = std::str::from_utf8(&relationships).ok()?;
+    let relationships = Document::parse(relationships).ok()?;
+    relationships
+        .descendants()
+        .filter(|node| node.tag_name().name() == "Relationship")
+        .find(|node| {
+            node.attribute("Type")
+                .is_some_and(|kind| kind.ends_with("/officeDocument"))
+        })
+        .and_then(|node| node.attribute("Target"))
+        .map(|target| target.trim_start_matches('/').to_string())
+}
+
+/// Split a package part path into its directory (with trailing slash) and name.
+fn split_part_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(index) => path.split_at(index + 1),
+        None => ("", path),
+    }
+}
+
 /// Read the row/column visibility and zero-display hints from an XLSX package.
+///
+/// The caller passes the already-validated archive: `max_archive_size` bounds the
+/// uncompressed entries, not the container, so a byte prefix of the input can omit
+/// the ZIP end record even when every entry fits.
 ///
 /// A package that cannot be parsed yields no hints; final-view extraction then
 /// still hides hidden sheets, blanks merged cells and applies calamine styles, but
 /// keeps hidden rows and columns and reports why through an `excel_final_view`
 /// processing warning.
-pub(crate) fn read_xlsx_visibility(
-    data: &[u8],
+pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
     limits: &SecurityLimits,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> XlsxVisibilityHints {
-    let mut archive = match zip::ZipArchive::new(Cursor::new(data)) {
-        Ok(archive) => archive,
-        Err(error) => {
-            warn_unreadable_worksheet_visibility(warnings, format!("the package could not be opened ({error})"));
-            return XlsxVisibilityHints::default();
-        }
-    };
-    let Some(workbook) = read_zip_member(&mut archive, "xl/workbook.xml", limits.max_archive_size) else {
-        warn_unreadable_worksheet_visibility(warnings, "xl/workbook.xml could not be read".to_owned());
+    let Some(workbook_part) = workbook_part_path(archive, limits.max_archive_size) else {
+        warn_unreadable_worksheet_visibility(warnings, "the workbook part could not be located".to_owned());
         return XlsxVisibilityHints::default();
     };
-    let Some(relationships) = read_zip_member(&mut archive, "xl/_rels/workbook.xml.rels", limits.max_archive_size)
-    else {
-        warn_unreadable_worksheet_visibility(warnings, "xl/_rels/workbook.xml.rels could not be read".to_owned());
+    let (workbook_dir, workbook_name) = split_part_path(&workbook_part);
+    let relationships_part = format!("{workbook_dir}_rels/{workbook_name}.rels");
+    let Some(workbook) = read_zip_member(archive, &workbook_part, limits.max_archive_size) else {
+        warn_unreadable_worksheet_visibility(warnings, format!("{workbook_part} could not be read"));
         return XlsxVisibilityHints::default();
     };
-    let Some(paths) = sheet_paths(&workbook, &relationships) else {
+    let Some(relationships) = read_zip_member(archive, &relationships_part, limits.max_archive_size) else {
+        warn_unreadable_worksheet_visibility(warnings, format!("{relationships_part} could not be read"));
+        return XlsxVisibilityHints::default();
+    };
+    let Some(paths) = sheet_paths(&workbook, &relationships, workbook_dir) else {
         warn_unreadable_worksheet_visibility(warnings, "the workbook sheet list could not be parsed".to_owned());
         return XlsxVisibilityHints::default();
     };
@@ -158,7 +241,7 @@ pub(crate) fn read_xlsx_visibility(
     let mut sheets = HashMap::with_capacity(paths.len());
     let mut unreadable = 0usize;
     for (name, path) in paths {
-        let Some(xml) = read_zip_member(&mut archive, &path, limits.max_archive_size) else {
+        let Some(xml) = read_zip_member(archive, &path, limits.max_archive_size) else {
             unreadable += 1;
             continue;
         };
@@ -190,7 +273,7 @@ fn warn_unreadable_worksheet_visibility(warnings: &mut Vec<ProcessingWarning>, r
     );
 }
 
-fn sheet_paths(workbook: &[u8], relationships: &[u8]) -> Option<HashMap<String, String>> {
+fn sheet_paths(workbook: &[u8], relationships: &[u8], workbook_dir: &str) -> Option<HashMap<String, String>> {
     let workbook = std::str::from_utf8(workbook).ok()?;
     let relationships = std::str::from_utf8(relationships).ok()?;
     let workbook = Document::parse(workbook).ok()?;
@@ -214,18 +297,16 @@ fn sheet_paths(workbook: &[u8], relationships: &[u8]) -> Option<HashMap<String, 
         let Some(target) = relationship_id.and_then(|id| targets.get(id)) else {
             continue;
         };
-        paths.insert(name.to_string(), worksheet_path(target));
+        paths.insert(name.to_string(), worksheet_path(workbook_dir, target));
     }
     Some(paths)
 }
 
-fn worksheet_path(target: &str) -> String {
+fn worksheet_path(workbook_dir: &str, target: &str) -> String {
     if let Some(path) = target.strip_prefix('/') {
         path.to_string()
-    } else if target.starts_with("xl/") {
-        target.to_string()
     } else {
-        format!("xl/{}", target.trim_start_matches("./"))
+        format!("{workbook_dir}{}", target.trim_start_matches("./"))
     }
 }
 
@@ -236,9 +317,7 @@ fn worksheet_path(target: &str) -> String {
 fn hide_column_range(hints: &mut SheetVisibilityHints, first: u32, last: u32) {
     let start = first.saturating_sub(1).min(MAX_EXCEL_COLUMN_INDEX);
     let end = last.saturating_sub(1).min(MAX_EXCEL_COLUMN_INDEX);
-    for column in start..=end {
-        hints.hidden_cols.insert(column);
-    }
+    hints.hidden_cols.insert_range(start, end);
 }
 
 /// Parse one worksheet's visibility hints without building a DOM.
@@ -249,6 +328,9 @@ fn hide_column_range(hints: &mut SheetVisibilityHints, first: u32, last: u32) {
 fn parse_sheet_visibility(xml: &str) -> Option<SheetVisibilityHints> {
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut hints = SheetVisibilityHints::default();
+    // Rows are in document order and `r` is optional; an omitted index is one past
+    // the previous row, which is the position calamine assigns it.
+    let mut next_row = 1u32;
 
     loop {
         let event = match reader.read_event() {
@@ -276,9 +358,11 @@ fn parse_sheet_visibility(xml: &str) -> Option<SheetVisibilityHints> {
                 }
             }
             "row" => {
-                let Some(row) = element_attribute(&element, "r").and_then(|value| value.parse::<u32>().ok()) else {
-                    continue;
-                };
+                let row = element_attribute(&element, "r")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .filter(|row| *row > 0)
+                    .unwrap_or(next_row);
+                next_row = row.saturating_add(1);
                 let row = row.saturating_sub(1);
                 // `collapsed` marks an outline summary, not a hidden row.
                 let hidden = is_true_attribute(&element, "hidden");
@@ -333,7 +417,7 @@ pub(crate) fn build_final_view_grid(
 ) -> Vec<Vec<String>> {
     let mut displayed: HashMap<(u32, u32), String> = HashMap::new();
     for ((row, col), value) in cells {
-        if visibility.row_is_hidden(row) || visibility.hidden_cols.contains(&col) || matches!(value, Data::Empty) {
+        if visibility.row_is_hidden(row) || visibility.hidden_cols.contains(col) || matches!(value, Data::Empty) {
             continue;
         }
         let code = format_code(row, col);
@@ -347,7 +431,13 @@ pub(crate) fn build_final_view_grid(
     // would let one huge A1:XFD1048576 range pin the extractor on cells that don't exist.
     let mut positions: Vec<(u32, u32)> = displayed.keys().copied().collect();
     positions.sort_unstable();
+    let min_col = positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
+    let max_col = positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
     for region in merged {
+        // A merge entirely outside the retained columns cannot clear a stored cell.
+        if region.end.1 < min_col || region.start.1 > max_col {
+            continue;
+        }
         let start = positions.partition_point(|(row, _)| *row < region.start.0);
         let end = positions.partition_point(|(row, _)| *row <= region.end.0);
         for position in &positions[start..end] {
@@ -506,7 +596,11 @@ impl XlsRecordParser {
     fn start_sheet(&mut self, offset: usize) {
         if let Some(index) = self.sheet_starts.iter().position(|start| *start as usize == offset) {
             self.current_sheet = Some(index);
-            self.sheets.resize_with(index + 1, XlsSheetHints::default);
+            // Sheets need not appear in tab order; a later tab must never drop the
+            // hints already collected for a sheet parsed earlier.
+            if self.sheets.len() <= index {
+                self.sheets.resize_with(index + 1, XlsSheetHints::default);
+            }
         }
     }
 
@@ -552,9 +646,7 @@ impl XlsRecordParser {
         let flags = u16::from_le_bytes([data[8], data[9]]);
         if width == 0 || flags & 0x0001 != 0 {
             if let Some(sheet) = self.sheet() {
-                for column in first..=last {
-                    sheet.visibility.hidden_cols.insert(column);
-                }
+                sheet.visibility.hidden_cols.insert_range(first, last);
             }
         }
     }
@@ -654,7 +746,9 @@ fn parse_bi_format(data: &[u8]) -> Option<(u16, String)> {
     } else {
         let end = start.checked_add(length)?;
         let bytes = data.get(start..end)?;
-        Some((id, String::from_utf8_lossy(bytes).into_owned()))
+        // A compressed BIFF8 string stores each character as its Unicode low byte,
+        // not as UTF-8.
+        Some((id, bytes.iter().map(|byte| char::from(*byte)).collect()))
     }
 }
 
@@ -720,6 +814,31 @@ mod tests {
     }
 
     #[test]
+    fn should_infer_a_row_position_when_the_index_is_omitted() {
+        let xml = r#"<worksheet>
+            <sheetData><row><c r="A1"/></row><row hidden="1"><c r="A2"/></row></sheetData>
+        </worksheet>"#;
+        let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
+        assert!(!hints.row_is_hidden(0));
+        assert!(hints.row_is_hidden(1), "an omitted index continues the row sequence");
+    }
+
+    #[test]
+    fn should_ignore_a_merge_outside_the_retained_columns() {
+        let merged = vec![Dimensions::new((0, 5), (1, 6))];
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("keep".to_string())),
+                ((1, 0), Data::String("also".to_string())),
+            ],
+            &SheetVisibilityHints::default(),
+            &merged,
+            |_, _| None,
+        );
+        assert_eq!(grid, vec![vec!["keep".to_string()], vec!["also".to_string()]]);
+    }
+
+    #[test]
     fn should_not_hide_collapsed_rows_or_columns_without_hidden() {
         let xml = r#"<worksheet>
             <cols><col min="1" max="1" collapsed="1" width="9"/></cols>
@@ -727,7 +846,7 @@ mod tests {
         </worksheet>"#;
         let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
         assert!(!hints.row_is_hidden(0), "collapsed alone is an outline summary");
-        assert!(!hints.hidden_cols.contains(&0), "collapsed alone is an outline summary");
+        assert!(!hints.hidden_cols.contains(0), "collapsed alone is an outline summary");
     }
 
     #[test]
@@ -746,8 +865,8 @@ mod tests {
         let xml = r#"<worksheet><cols><col min="1" max="4000000000" hidden="1"/></cols></worksheet>"#;
         let hints = parse_sheet_visibility(xml).expect("the worksheet parses");
         assert_eq!(hints.hidden_cols.len(), 16_384);
-        assert!(hints.hidden_cols.contains(&16_383));
-        assert!(!hints.hidden_cols.contains(&16_384));
+        assert!(hints.hidden_cols.contains(16_383));
+        assert!(!hints.hidden_cols.contains(16_384));
     }
 
     #[test]
@@ -792,12 +911,88 @@ mod tests {
 
     #[test]
     fn should_warn_when_xlsx_visibility_cannot_be_read() {
+        let bytes = zip_with(&[("xl/workbook.xml", "<workbook/>")]);
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
         let mut warnings = Vec::new();
-        let hints = read_xlsx_visibility(b"not a zip", &SecurityLimits::default(), &mut warnings);
+        let hints = read_xlsx_visibility(&mut archive, &SecurityLimits::default(), &mut warnings);
         assert!(hints.sheets.is_empty());
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].source, "excel_final_view");
         assert!(warnings[0].message.contains("hidden rows and columns are kept"));
+    }
+
+    fn zip_with(entries: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut buffer = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for (name, contents) in entries {
+                zip.start_file(*name, options).expect("start a synthetic member");
+                zip.write_all(contents.as_bytes()).expect("write a synthetic member");
+            }
+            zip.finish().expect("finish the synthetic archive");
+        }
+        buffer
+    }
+
+    #[test]
+    fn should_resolve_the_workbook_part_through_the_package_relationship() {
+        let bytes = zip_with(&[
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/report.xml"/>
+                </Relationships>"#,
+            ),
+            (
+                "xl/report.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                    xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                    <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>"#,
+            ),
+            (
+                "xl/_rels/report.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                </Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                    <sheetData><row r="1" hidden="1"><c r="A1"><v>1</v></c></row></sheetData>
+                </worksheet>"#,
+            ),
+        ]);
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
+        let mut warnings = Vec::new();
+        let hints = read_xlsx_visibility(&mut archive, &SecurityLimits::default(), &mut warnings);
+
+        let sheet = hints
+            .get("Sheet1")
+            .expect("the workbook part resolves through the package relationship");
+        assert!(sheet.row_is_hidden(0));
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_merge_repeated_hidden_column_ranges_without_per_column_work() {
+        let mut xml = String::from("<worksheet><cols>");
+        for _ in 0..30_000 {
+            xml.push_str(r#"<col min="1" max="16384" hidden="1"/>"#);
+        }
+        xml.push_str("</cols></worksheet>");
+
+        let started = std::time::Instant::now();
+        let hints = parse_sheet_visibility(&xml).expect("the worksheet parses");
+        assert_eq!(hints.hidden_cols.len(), 16_384);
+        assert!(hints.hidden_cols.contains(0));
+        assert!(hints.hidden_cols.contains(16_383));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "repeated hidden ranges must not insert every column of every range"
+        );
     }
 
     #[test]
@@ -854,5 +1049,28 @@ mod tests {
         // Only records carrying row, column and style fields are cell records.
         parser.record(0x00FD, &[2, 0, b'o', b'k'], 0);
         assert!(parser.sheets[0].cell_formats.is_empty());
+    }
+
+    #[test]
+    fn should_keep_hints_of_a_sheet_parsed_before_an_earlier_tab() {
+        let mut parser = XlsRecordParser::default();
+        parser.sheet_starts = vec![100, 50];
+        // Tab 1 starts before tab 0 in the stream; starting tab 0 must not shrink the table.
+        parser.record(0x0809, &[], 50);
+        let mut row = [0u8; 14];
+        row[12] = 0x20;
+        parser.record(0x0208, &row, 0);
+        parser.record(0x0809, &[], 100);
+
+        assert_eq!(parser.sheets.len(), 2);
+        assert!(parser.sheets[1].visibility.row_is_hidden(0));
+        assert!(!parser.sheets[0].visibility.row_is_hidden(0));
+    }
+
+    #[test]
+    fn should_decode_a_compressed_biff8_format_as_unicode_low_bytes() {
+        // id 0, length 5, compressed flags, "0.00" plus the low byte of `£`.
+        let data = [0u8, 0u8, 5u8, 0u8, 0u8, b'0', b'.', b'0', b'0', 0xA3];
+        assert_eq!(parse_bi_format(&data), Some((0, "0.00£".to_string())));
     }
 }

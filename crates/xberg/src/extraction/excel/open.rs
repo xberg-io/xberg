@@ -613,20 +613,20 @@ fn read_xlsx_family<R: Read + Seek>(
     #[cfg(not(feature = "office"))]
     let office_metadata = None;
     let has_sidecars = has_xlsx_sidecars(&archive);
-    let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
-    reader.seek(SeekFrom::Start(0))?;
     let mut warnings = Vec::new();
+    // Read visibility from the validated archive: `max_archive_size` bounds the
+    // uncompressed entries, so a byte prefix of the input can omit the ZIP end record.
     let visibility = if options.final_view {
-        let mut bytes = Vec::new();
-        reader
-            .by_ref()
-            .take(limits.max_archive_size as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        reader.seek(SeekFrom::Start(0))?;
-        Some(super::final_view::read_xlsx_visibility(&bytes, limits, &mut warnings))
+        Some(super::final_view::read_xlsx_visibility(
+            &mut archive,
+            limits,
+            &mut warnings,
+        ))
     } else {
         None
     };
+    let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
+    reader.seek(SeekFrom::Start(0))?;
 
     let normalized = if needs_normalization { normalize(reader)? } else { None };
     if shared_strings_overstated && normalized.is_none() {

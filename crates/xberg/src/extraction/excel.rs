@@ -160,15 +160,17 @@ fn process_xlsx_workbook<RS: Read + Seek>(
     };
 
     for (index, name) in sheet_names.iter().enumerate() {
-        if options.final_view && hidden_sheets.contains(name) {
-            continue;
-        }
+        let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
-            sheets.push(sheet);
+            if !hidden {
+                sheets.push(sheet);
+            }
             continue;
         }
+        // Final view filters rendered content, not workbook metadata: a hidden sheet
+        // is still read so its `formulas_<sheet>` and `hyperlinks_<sheet>` survive.
         let (sheet, formulas) = read_xlsx_sheet(&mut reader, index, name, warnings);
-        if let Some(sheet) = sheet {
+        if !hidden && let Some(sheet) = sheet {
             sheets.push(sheet);
         }
         if let Some(formulas) = formulas {
@@ -650,11 +652,11 @@ where
         .collect();
 
     for (index, name) in sheet_names.iter().enumerate() {
-        if options.final_view && hidden_sheets.contains(name) {
-            continue;
-        }
+        let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
-            sheets.push(sheet);
+            if !hidden {
+                sheets.push(sheet);
+            }
             continue;
         }
         let formulas = read_sheet_formulas(workbook, name);
@@ -670,11 +672,13 @@ where
                         range
                     }
                 };
-                if options.final_view {
-                    let merged = workbook.merged_regions(name);
-                    sheets.push(process_final_view_sheet(name, &range, &merged, xls_hints, index));
-                } else {
-                    sheets.push(process_sheet(name, &range, warnings));
+                if !hidden {
+                    if options.final_view {
+                        let merged = workbook.merged_regions(name);
+                        sheets.push(process_final_view_sheet(name, &range, &merged, xls_hints, index));
+                    } else {
+                        sheets.push(process_sheet(name, &range, warnings));
+                    }
                 }
             }
             Err(e) => {

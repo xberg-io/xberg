@@ -834,6 +834,50 @@ fn should_record_hidden_sheets_in_workbook_metadata() {
     assert!(hidden_sheet.markdown.contains("Secret"));
 }
 
+#[test]
+fn should_keep_hidden_sheet_metadata_when_final_view_filters_content() {
+    let sheet_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <dimension ref="A1:B1"/>
+  <sheetData><row r="1"><c r="A1"><f>SUM(B1:B1)</f><v>5</v></c><c r="B1"><v>5</v></c></row></sheetData>
+  <hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>
+</worksheet>"#;
+    let sheet_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1"
+Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+Target="https://example.com/" TargetMode="External"/>
+</Relationships>"#;
+
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Hidden" sheetId="1" state="hidden" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.to_vec()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.to_vec()),
+        ],
+    );
+
+    let (workbook, _warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &test_limits(10_000),
+        SpreadsheetOptions { final_view: true },
+    )
+    .expect("workbook must parse");
+
+    assert!(workbook.sheets.is_empty(), "final view omits hidden sheet content");
+    assert_eq!(
+        workbook.metadata.get("formulas_Hidden").map(String::as_str),
+        Some("A1=SUM(B1:B1)")
+    );
+    assert_eq!(
+        workbook.metadata.get("hyperlinks_Hidden").map(String::as_str),
+        Some("A1=https://example.com/")
+    );
+}
+
 /// xberg-io/xberg#89 / #119: non-empty cell formulas must be recoverable from
 /// the workbook, not silently discarded once calamine resolves them to a
 /// cached value.
@@ -1083,6 +1127,48 @@ fn should_truncate_xlsx_before_reading_cells_after_an_oversized_box_gh2296() {
 }
 
 #[test]
+fn should_keep_retained_prefix_formats_when_a_discarded_cell_is_unreadable() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" s="1"><v>0.125</v></c></row>
+        <row r="2"><c r="E2"><v>2</v></c><c r="INVALID"><v>3</v></c></row></sheetData>
+        </worksheet>"#;
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
+  <fonts count="1"><font/></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border/></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>"#;
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
+            ("xl/styles.xml", styles_xml.as_bytes().to_vec()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 8,
+        ..Default::default()
+    };
+
+    let (workbook, _warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a truncated sheet must still extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["12.5%".to_string()]],
+        "the retained cell keeps its format even though the discarded suffix is unreadable"
+    );
+}
+
+#[test]
 fn should_filter_hidden_rows_from_a_truncated_final_view_sheet() {
     let bytes = make_xlsx_with_worksheet(
         r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -1120,6 +1206,52 @@ fn should_filter_hidden_rows_from_a_truncated_final_view_sheet() {
             .iter()
             .any(|warning| warning.message.contains("was truncated to its first 2 rows")),
         "{warnings:?}"
+    );
+}
+
+#[test]
+fn should_read_final_view_visibility_when_the_container_exceeds_the_archive_budget() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>header</t></is></c></row>
+        <row r="2" hidden="true"><c r="A2" t="inlineStr"><is><t>secret</t></is></c></row>
+        </sheetData></worksheet>"#;
+    // Long-named empty members push the ZIP container over the budget while the
+    // uncompressed payload stays under it.
+    let filler_names: Vec<String> = (0..20)
+        .map(|index| format!("xl/padding/{}_{index}.xml", "a".repeat(90)))
+        .collect();
+    let mut parts: Vec<(&str, Vec<u8>)> = vec![("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec())];
+    for name in &filler_names {
+        parts.push((name.as_str(), Vec::new()));
+    }
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &parts,
+    );
+    assert!(
+        bytes.len() > 4096,
+        "the fixture must exceed the archive budget: {} bytes",
+        bytes.len()
+    );
+    let limits = SecurityLimits {
+        max_archive_size: 4096,
+        ..Default::default()
+    };
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("the workbook must extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()]],
+        "visibility must come from the validated archive, not a byte prefix"
+    );
+    assert!(
+        !warnings.iter().any(|warning| warning.source == "excel_final_view"),
+        "the visible ZIP must not report an unreadable visibility pass: {warnings:?}"
     );
 }
 
