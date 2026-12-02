@@ -34,6 +34,15 @@ pub(crate) fn symbol_bracket(ch: char) -> Option<char> {
     })
 }
 
+/// Whether `font_name` names a Symbol font. A subset name carries the base font after its tag
+/// (`FDXEPR+Symbol`), and the Microsoft variants add a suffix (`SymbolMT`, `Symbol,Bold`).
+pub(crate) fn is_symbol_font(font_name: &str) -> bool {
+    font_name.rsplit('+').next().is_some_and(|base| {
+        base.get(.."symbol".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("symbol"))
+    })
+}
+
 /// `text` with every Symbol-font bracket piece replaced by the piece it draws.
 pub(crate) fn normalize_brackets(text: &str) -> String {
     if !text.chars().any(|ch| symbol_bracket(ch).is_some()) {
@@ -44,7 +53,17 @@ pub(crate) fn normalize_brackets(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_brackets, symbol_bracket};
+    use super::{is_symbol_font, normalize_brackets, symbol_bracket};
+
+    #[test]
+    fn should_recognize_symbol_fonts_by_their_subset_base_name() {
+        for font in ["Symbol", "FDXEPR+Symbol", "SymbolMT", "Symbol,Bold"] {
+            assert!(is_symbol_font(font), "{font}");
+        }
+        for font in ["HIOWEK+TimesNewRomanPSMT", "Arial", "BVNBEP+ArialMT", ""] {
+            assert!(!is_symbol_font(font), "{font}");
+        }
+    }
 
     #[test]
     fn should_map_every_piece_of_a_stretchy_bracket_to_the_piece_it_draws() {

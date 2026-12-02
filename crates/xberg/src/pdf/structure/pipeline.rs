@@ -3134,25 +3134,54 @@ pub(crate) fn is_lone_bracket(segment: &SegmentData) -> bool {
 /// than a Word stretchy delimiter set above it.
 const BRACKET_OVER_BODY_SIZE: f32 = 1.05;
 
+/// The font size that sets the most non-bracket characters on `bracket`'s row, the larger size on a
+/// tie; `None` when the row holds no other text. Character count, not the nearest run, keeps a
+/// subscript or a lone math glyph from standing in for the body.
+fn row_body_size(segments: &[&SegmentData], bracket: &SegmentData) -> Option<f32> {
+    let line = bracket.upright_baseline();
+    let reach = bracket.font_size * crate::script_run::SCRIPT_ROW_MAX_BASELINE_FONT_FACTOR;
+    let mut sizes: Vec<(f32, usize)> = Vec::new();
+    for segment in segments {
+        if is_lone_bracket(segment) || segment.text.trim().is_empty() {
+            continue;
+        }
+        if (segment.upright_baseline() - line).abs() > reach {
+            continue;
+        }
+        let characters = segment.text.chars().filter(|ch| !ch.is_whitespace()).count();
+        match sizes
+            .iter_mut()
+            .find(|(size, _)| (*size - segment.font_size).abs() <= DOMINANT_SIZE_TOLERANCE)
+        {
+            Some((_, count)) => *count += characters,
+            None => sizes.push((segment.font_size, characters)),
+        }
+    }
+    sizes
+        .into_iter()
+        .max_by(|(left_size, left_count), (right_size, right_count)| {
+            left_count.cmp(right_count).then(left_size.total_cmp(right_size))
+        })
+        .map(|(size, _)| size)
+}
+
 /// Whether the run at `index` reads as a script only because a lone bracket at `base` is drawn
 /// larger than the body text it belongs to: Word sets a stretchy delimiter above the body size, so
 /// the body-size text after it is smaller than the delimiter without being its exponent. A
 /// delimiter that is not larger than the body (`(a + b)^2`, `C_p()^T`) keeps its script.
+///
+/// The body size is the size that sets most of the row's non-bracket text. The nearest run is often
+/// a subscript (`(a_{i})^{2}` sets `i` at 6 pt beside a 12 pt `)`), and reading that as the body
+/// would make the bracket look oversized.
 pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, index: usize) -> bool {
     if !is_lone_bracket(segments[base]) {
         return false;
     }
-    let body = |segment: &SegmentData| {
-        (!is_lone_bracket(segment) && !segment.text.trim().is_empty()).then_some(segment.font_size)
+    let bracket = segments[base];
+    let Some(body) = row_body_size(segments, bracket) else {
+        return false;
     };
-    let left = segments[..base].iter().rev().find_map(|segment| body(segment));
-    let right = segments[index + 1..].iter().find_map(|segment| body(segment));
-    let around = match (left, right) {
-        (Some(left), Some(right)) => left.max(right),
-        (Some(size), None) | (None, Some(size)) => size,
-        (None, None) => return false,
-    };
-    segments[base].font_size > around * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= around
+    body <= bracket.font_size && bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
 }
 
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after

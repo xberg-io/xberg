@@ -6,7 +6,7 @@ To implement this test, parameters *M* and *N* are determined so that *n* = *MN*
 
 Let *W*<sub>*j*</sub> ˜ = *W*<sub>*j*</sub> ˜ *m* in the jth block.
 
-(*m*, *n*) <sup>be the number of (possibly overlapping) runs of ones of length</sup>
+(*m*, *n*) be the number of (possibly overlapping) runs of ones of length
 
 The asymptotic distribution of *W*<sub>*j*</sub> is the compound Poisson distribution (the so-called Pòlya-Aeppli law, see[1]):
 

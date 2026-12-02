@@ -20,13 +20,13 @@ Algorithm I: DIFNet's pipeline
 
 *s t* 2πβ *ft* + sin π *ft*
 
-( )<sup>=</sup>
+( )=
 
 exp(*j*
 
-( <sup>2</sup> ))
+( 2 ))
 
-## (<sup>*C*</sup> )
+## ( C )
 
 wbi<sub>sm</sub>
 
@@ -132,7 +132,7 @@ Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate
 
 ### ( j 2
 
-( 2π)) <sup>(3)</sup>
+( 2π)) (3)
 
 wbi<sub>sm</sub>
 

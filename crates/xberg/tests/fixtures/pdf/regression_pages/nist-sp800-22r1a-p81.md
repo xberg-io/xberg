@@ -24,7 +24,7 @@ Cambridge Philos. Soc.. 47, pp. 276-284.
 
 ,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>
 
-# )<sup>, set</sup>
+# ), set
 
 1
 
