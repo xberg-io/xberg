@@ -24,7 +24,7 @@ The entropy is defined by (21) (10a) It follows that (lOb) *ds [_du+dw'_ iZdu+pd
 
 =c°_-- --;
 
-$c &#95;&#95;k_r&#93; =k_), (11)$ [therm peril (221)) _ *dT o dp*
+*c* __k_r] *=k_),* (11) [therm peril (221)) _ *dT o dp*
 
 It can be shown that ----c_
 
@@ -34,7 +34,7 @@ It can be shown that ----c_
 
 ## _T\\_/.
 
-$T c_c,=&#91;(&#95;)r+p&#93;$ _(Op,_ (13a) *s--s,----c,* In _/,_, *R* In --Pp, \\bv/r *c_--co=R* [therm peril (13b) ----c_ In *T--Rln* -p [peg] (23a) *Ir p_* The ratio of specific heats is defined as =C, In *P--c_.ln* --P
+*T c_c,=[(_)r+p] _(Op,_* (13a) *s--s,----c,* In _/,_, *R* In --Pp, \\bv/r *c_--co=R* [therm peril (13b) ----c_ In *T--Rln* -p [peg] (23a) *Ir p_* The ratio of specific heats is defined as =C, In *P--c_.ln* --P
 
 *Pr.*
 
@@ -50,7 +50,7 @@ where *n* is the number of effective degrees of freedom of the gas molecule. Use
 
 ***p_***
 
-*dh* _ n *.yR pr* _ $c_=&#95;T=C,&#95;=&#95;- 1$ [therm perf] (16) The second law of thermodynamics requires that *du R* [therm peril
+*dh* _ n *.yR pr* _ *c_=_T=C,_=_-* 1 [therm perf] (16) The second law of thermodynamics requires that *du R* [therm peril
 
 **(17)**
 

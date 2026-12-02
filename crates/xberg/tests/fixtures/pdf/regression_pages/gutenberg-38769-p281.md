@@ -14,15 +14,7 @@ Theorem C. A **necessary** condition for a maximum or minimum
 
 ?
 
-value of ϕ(x) at x = ξ is that $\phi'(\xi)=0.$ This follows at once from Theorem A. That the condition is not sufficient is evident from a glance at the point C in the figure. Thus if $y=x^{3}$ then $\phi'(x)=3x^{2}$, which vanishes when x = 0. But x = 0 does not give either a maximum or a minimum of $x^{3}$, as is obvious from the form of the graph of $x^{3}$ (Fig. 10, p. 51).
-
-′ ′
-
-But there will certainly be a maximum at $x = ξ$ if $ϕ (ξ) = 0, ϕ (x) > 0$
-
-′
-
-for all values of x less than but near to ξ, and $ϕ (x) < 0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
+value of ϕ(x) at x = ξ is that $\phi'(\xi)=0.$ This follows at once from Theorem A. That the condition is not sufficient is evident from a glance at the point C in the figure. Thus if $y=x^{3}$ then $\phi'(x)=3x^{2}$, which vanishes when x = 0. But x = 0 does not give either a maximum or a minimum of $x^{3}$, as is obvious from the form of the graph of $x^{3}$ (Fig. 10, p. 51). But there will certainly be a maximum at x = ξ if $\phi'(\xi)=0,\phi'(x)>0$ for all values of x less than but near to ξ, and $\phi'(x)<0$ for all values of x greater than but near to ξ: and if the signs of these two inequalities are reversed there will certainly be a minimum. For then we can (by Cor. 3 of ? 121) determine an interval [ξ − δ, ξ] throughout which ϕ(x) increases with x, and an interval [ξ, ξ + δ] throughout which it decreases as x increases: and obviously this ensures that ϕ(ξ) shall be a maximum.
 
 ?
 

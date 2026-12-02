@@ -53,11 +53,8 @@ or 2(a − 4b − 4c) = the sum of the numerators. ∴ sum of fractions = 2(a �
 
 **Exercise 46.**
 
-| Find the sum of: |  |  |  |
-| --- | --- | --- | --- |
-| x + 1 | x − 3 | x + 5 |  |
-| 1. + |  | + | . |
-| 2 | 5 | 10 |  |
-| 2x − 1 | x + 5 | x − 4 |  |
-| 2. | + | + | . |
-| 3 | 4 | 6 |  |
+Find the sum of:
+
+$$1.\ \frac{x+1}{2}+\frac{x-3}{5}+\frac{x+5}{10}.$$
+
+$$2.\ \frac{2x-1}{3}+\frac{x+5}{4}+\frac{x-4}{6}.$$

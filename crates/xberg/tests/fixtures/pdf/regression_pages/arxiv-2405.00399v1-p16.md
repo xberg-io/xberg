@@ -1,4 +1,4 @@
-And considering (3.22), we have the following estimate s ¯$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ<sub>i,h</sub> 1 +
+And considering (3.22), we have the following estimate √ ¯$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ<sub>i,h</sub> 1 +
 
 a,h
 
@@ -74,7 +74,7 @@ $$
 
 (3.26)
 
-where s \! η<sup>2</sup>(W<sub>H</sub>) 1 ¯ ¯
+where √ \! η<sup>2</sup>(W<sub>H</sub>) 1 ¯ ¯
 
 a 2
 
@@ -97,10 +97,10 @@ Since the coarse space $W_{H}$ is the conforming linear finite element space def
 v
 
 $$
-\in W
+\in W_{H}
 $$
 
-f∈L<sup>2</sup>(Ω),∥f∥<sub>b</sub>=1 H H
+f∈L<sup>2</sup>(Ω)$,\parallel f\parallel_{b}$=1 H
 
 $$
 \leq CH,

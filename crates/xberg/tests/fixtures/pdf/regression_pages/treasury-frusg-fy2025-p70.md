@@ -1,9 +1,10 @@
-| United States Government |  |
-| --- | --- |
-| Reconciliations of Net Operating Cost and Budget Deficit |  |
-| for the Years Ended September 30, 2025, and 2024 |  |
-|  | Restated |
-| (In billions of dollars) | 2025 2024 |
+# United States Government Reconciliations of Net Operating Cost and Budget Deficit for the Years Ended September 30, 2025, and 2024
+
+**Restated**
+
+(In billions of dollars)
+
+**2025 2024**
 
 | Net operating cost |  | (2,093.2) | (2,385.2) |
 | --- | --- | --- | --- |

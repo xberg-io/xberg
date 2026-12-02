@@ -3,14 +3,10 @@
 then
 
 $$
-{}^{1+y}{}^{6}=\frac{(1+x)^{3}}{(1-x)^{2}};
+\frac{1+y}{1-y}{}^{6}=\frac{(1+x)^{3}}{(1-x)^{2}};
 $$
 
-$$
-1-y
-$$
-
-or if $q √ √ y = x + x + x$, then
+or if √ √ √ $y = x + x + x$, then
 
 $$
 y^{4}-(4y^{2}+4y+1)x=0.
@@ -22,11 +18,11 @@ $$
 y^{m}+R_{1}y^{m-1}+\cdot\cdot\cdot+R_{m}=0,
 $$
 
-(1) where $R_{1},R_{2},...,R_{m}$ are rational functions of x: and the reader will easily verify that, if y is any one of the functions considered in the last set of examples, y satisfies an equation of this form. It is naturally suggested that the same is true of any explicit algebraic function. And this is in fact true, and indeed not difficult to prove, though we shall not delay to write out a formal proof here. An example should make clear to the reader the lines on which such a proof would proceed. Let √ p √ √
+(1) where $R_{1},R_{2},...,R_{m}$ are rational functions of x: and the reader will easily verify that, if y is any one of the functions considered in the last set of examples, y satisfies an equation of this form. It is naturally suggested that the same is true of any explicit algebraic function. And this is in fact true, and indeed not difficult to prove, though we shall not delay to write out a formal proof here. An example should make clear to the reader the lines on which such a proof would proceed. Let √ √ √ √
 
 3
 
-x + x + x + x + 1 + x y = √ p x − x + Then we have the equations
+x + x + x + x + 1 + x y = √ √ x − x + Then we have the equations
 
 $$
 y=\frac{x+u+v+w}{x-u+v-w},

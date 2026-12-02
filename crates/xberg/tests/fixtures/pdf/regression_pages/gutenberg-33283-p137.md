@@ -10,19 +10,13 @@ $$
 \frac{4(z-1)+1}{z^{3}}=\frac{4z-3}{z^{3}}=\frac{4}{z^{2}}-\frac{3}{z^{3}}.
 $$
 
-The partial fractions are, therefore, 4 3
+The partial fractions are, therefore, 4 3 −
 
 $$
-(x+1)^{2}{}^{-}(x+1)^{{}_{3}.}
+(x+1)^{2}(x+1)^{{}_{3}.}
 $$
 
-| Application to differentiation. Let it be required to differentiate |  |
-| --- | --- |
-| 5 − 4x |  |
-| y = | ; we have |
-| 6x2 + 7x − 3 |  |
-
-$y=\frac{5-}{6x^{2}+7x-3}$
+Application to differentiation. Let it be required to differentiate 4x $y=\frac{5-}{6x^{2}+7x-3}$; we have
 
 $$
 \frac{dy}{dx}=-\frac{(6x^{2}+7x-3)\times4+(5-4x)(12x+7)}{(6x^{2}+7x-3)^{2}}
@@ -38,4 +32,8 @@ $$
 
 1 2
 
-we get, however, dy 3 4 = − + , dx (3x − 1)<sup>2</sup> (2x + 3)<sup>2</sup>
+we get, however,
+
+$$
+\frac{dy}{dx}=-\frac{3}{(3x-1)^{2}}+\frac{4}{(2x+3)^{2}},
+$$

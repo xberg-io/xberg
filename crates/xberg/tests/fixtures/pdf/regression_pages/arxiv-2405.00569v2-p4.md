@@ -7,8 +7,10 @@ $$
 $$
 
 $$
-{}_{+c}f_{j+4}-4f_{j+1}+4f_{j-1}-f_{{}^{j-4}.}
+f_{j+4}-4f_{j+1}+4f_{j-1}-f_{j-4}.
 $$
+
+$$+c$$
 
 $$
 20h^{3}
@@ -22,7 +24,9 @@ The third derivative cell-centered compact scheme (TDCCCS) is given by (2.5) f
 
 7 j+ j+ j− − 2 2 <sub>2 2</sub>
 
-\+ c .
+$$+c$$
+
+.
 
 $$
 14h^{3}

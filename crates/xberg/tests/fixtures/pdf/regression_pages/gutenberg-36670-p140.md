@@ -2,58 +2,32 @@ FIRST STEPS IN ALGEBRA.
 
 132
 
-| 2a | 3b | 5c |  | x2 y2 + 3xy | 2c + 1 |  |
-| --- | --- | --- | --- | --- | --- | --- |
-| 5. | × | × . |  | 9. | × | . |
-| bc | ac | ab |  | 4c 2 − 1 | xy + 3 |  |
-| 2a 3 | 3b 3 | 5c 3 |  | a2 − 100 | a − 3 |  |
-| 6. | × | × | . | 10. | × | . |
-| 3bc | 5ac | 2ab |  | a2 − 9 | a − 10 |  |
-| 5abc 3 |  | 10ac 3 |  | 9x 2 − 4y2 | x + 2 |  |
-| 7. | ÷ | . |  | 11. | × | . |
-| 3x 2 |  | 6bx 2 |  | x2 − 4 | 3x − 2y |  |
-| x2 − a2 |  | x + 2a |  | 25a 2 − b2 | 5a − b |  |
-| 8. |  | × | . | 12. | ÷ | . |
-| x2 − 4a2 |  | x − a |  | 16a 2 − 9b2 | 4a − 3b |  |
+$$5.\ \frac{2a}{bc}\times\frac{3b}{ac}\times\frac{5c}{ab}.$$
 
-$$9.\frac{x^{2}y^{2}+3xy}{4c^{2}-1}\times\frac{2c+1}{xy+3}.$$
+$$9.\ \frac{x^{2}y^{2}+3xy}{4c^{2}-1}\times\frac{2c+1}{xy+3}.$$
 
-$$10.\frac{a^{2}-100}{a^{2}-9}\times\frac{a-3}{a-10}.$$
+$$6.\ \frac{2a^{3}}{3bc}\times\frac{3b^{3}}{5ac}\times\frac{5c^{3}}{2ab}.$$
 
-$$11.\frac{9x^{2}-4y^{2}}{x^{2}-4}\times\frac{x+2}{3x-2y}.$$
+$$10.\ \frac{a^{2}-100}{a^{2}-9}\times\frac{a-3}{a-10}.$$
 
-$$12.\frac{25a^{2}-b^{2}}{16a^{2}-9b^{2}}\div\frac{5a-b}{4a-3b}.$$
+$$7.\ \frac{5abc^{3}}{3x^{2}}\div\frac{10ac^{3}}{6bx^{2}}.$$
 
-x<sup>2</sup> − 49 x + 7
+$$11.\ \frac{9x^{2}-4y^{2}}{x^{2}-4}\times\frac{x+2}{3x-2y}.$$
 
-**13.**
+$$8.\ \frac{x^{2}-a^{2}}{x^{2}-4a^{2}}\times\frac{x+2a}{x-a}.$$
 
-÷ . (a + b)<sup>2</sup> − c<sup>2</sup> (a + b) − c
+$$12.\ \frac{25a^{2}-b^{2}}{16a^{2}-9b^{2}}\div\frac{5a-b}{4a-3b}.$$
 
-x<sup>2</sup> + 2x + 1 x + 1
+$$13.\ \frac{x^{2}-49}{(a+b)^{2}-c^{2}}\div\frac{x+7}{(a+b)-c}.$$
 
-14. ÷ . x<sup>2</sup> − 25 x<sup>2</sup> + 5x
+$$14.\ \frac{x^{2}+2x+1}{x^{2}-25}\div\frac{x+1}{x^{2}+5x}.$$
 
-a<sup>2</sup> + 3a + 2 a<sup>2</sup> + 7a + 12
+$$15.\ \frac{a^{2}+3a+2}{a^{2}+5a+6}\times\frac{a^{2}+7a+12}{a^{2}+9a+20}.$$
 
-15. × . a<sup>2</sup> + 5a + 6 a<sup>2</sup> + 9a + 20
+$$16.\ \frac{y^{2}-y-30}{y^{2}-36}\times\frac{y^{2}-y-2}{y^{2}+3y-10}\times\frac{y^{2}+6y}{y^{2}+y}.$$
 
-y<sup>2</sup> − y − 30 y<sup>2</sup> − y − 2 y<sup>2</sup> + 6y
+$$17.\ \frac{x^{2}-2x+1}{x^{2}-y^{2}}\times\frac{x^{2}+2xy+y^{2}}{x-1}\div\frac{x^{2}-1}{x^{2}-xy}.$$
 
-16. × × . y<sup>2</sup> − 36 y<sup>2</sup> + 3y − 10 y<sup>2</sup> + y
+$$18.\ \frac{a^{2}-b^{2}}{a^{2}-3ab+2b^{2}}\times\frac{ab-2b^{2}}{a^{2}+ab}\div\frac{(a-b)^{2}}{a(a-b)}.$$
 
-x<sup>2</sup> − 2x + 1 x<sup>2</sup> + 2xy + y<sup>2</sup> x<sup>2</sup> − 1
-
-17. × ÷ . x<sup>2</sup> − y<sup>2</sup> x − 1 x<sup>2</sup> − xy
-
-a<sup>2</sup> − b<sup>2</sup> ab − 2b<sup>2</sup> (a − b)<sup>2</sup>
-
-**18.**
-
-× ÷ . a<sup>2</sup> − 3ab + 2b<sup>2</sup> a<sup>2</sup> + ab a(a − b)
-
-(a + b)<sup>2</sup> − c<sup>2</sup> a<sup>2</sup>b<sup>2</sup>c<sup>2</sup> b<sup>2</sup>c<sup>2</sup>
-
-**19.**
-
-× ÷ . a<sup>2</sup> + ab − ac a<sup>2</sup> + ab + ac abc
+$$19.\ \frac{(a+b)^{2}-c^{2}}{a^{2}+ab-ac}\times\frac{a^{2}b^{2}c^{2}}{a^{2}+ab+ac}\div\frac{b^{2}c^{2}}{abc}.$$

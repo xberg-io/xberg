@@ -61,7 +61,7 @@ Mach number
 
 \!
 
-$V M-=-- (30)$
+*V M-=--* (30)
 
 *V* 2 _--1
 
@@ -95,7 +95,7 @@ On the basis of the above results, useful relations can be
 
 3" 2 3" (P')
 
-### 3"-1<sup>*/p\\.V*</sup>(,-; *)* +
+## 3"-1<sup>*/p\\.V*</sup>(,-; *)* +
 
 derived expressing various dimensionless ratios as functions of a single parameter. These relations are given below,
 
@@ -133,7 +133,7 @@ The three reference speeds *at, a,,* and *V,,* are related by
 
 **[isen, perf]**
 
-$.P={I+$ 3"-1 *M* _) _'-_ */ M_\\-i "* (44) *p,* \\
+$.P=\\{I+$ 3"-1 *M* _) _'-_ */ M_\\-i "* (44) *p,* \\
 
 ***2***
 
@@ -151,10 +151,10 @@ $.P={I+$ 3"-1 *M* _) _'-_ */ M_\\-i "* (44) *p,* \\
 
 1 1
 
-### (v.y= z
+## (v.y= z
 
-[adiab, pert] $(46) &#95;=(1--I-&#95;-$
+[adiab, pert] (46) _=(1--I-_-
 
-## ) %1+w)
+*)* %1+w)
 
 *at]* 3"--1

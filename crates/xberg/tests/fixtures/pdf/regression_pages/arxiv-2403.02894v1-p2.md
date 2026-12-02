@@ -30,7 +30,7 @@ exp(<sup>*j*</sup>
 
 wbi<sub>sm</sub>
 
-#### ∑ n
+∑ *n*
 
 *c n n*
 
@@ -46,17 +46,17 @@ $$
 
  (4) *J* sin ππ *f t* + 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( <sup>β</sup>) (<sup>2</sup> )
 
 *Nm* =∞ 2 *m n c n*
 
  *C*<sub>*n*</sub>
 
-#### ∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
+∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
 
 \++ *J* cos ππ *f t* 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( <sup>β</sup>) (<sup>2</sup> )
 
 2 *m n c n*
 
@@ -72,7 +72,7 @@ $$
 
 *s A* exp + *jf* 2πτ (1) . According to
 
-##### (<sup>τ</sup>)<sup>=</sup> (<sup>*jf*</sup> 2πτ )
+#### (<sup>τ</sup>)<sup>=</sup> (<sup>*jf*</sup> 2πτ )
 
 2 *mn*∑
 
@@ -80,7 +80,7 @@ $$
 
 nbi
 
-## ∑ n
+∑ *n*
 
 *c n k* =0 *n* =1
 
@@ -90,9 +90,9 @@ nbi
 
 Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the amplitude, *f*<sub>*n*</sub> is (4), sinusoidally modulated broadband interference is the frequency offset, and *N* is the number of interference composed of a series of narrowband interferences, signals. approximating a specific form of chirp modulated broadband The chirp modulation interference can be expressed as: interference.
 
-*N* 2
+*N*
 
-Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ (2)
+Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ<sup>2</sup> (2)
 
 (<sup>τ</sup>)<sup>=</sup>
 
@@ -100,11 +100,11 @@ Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ 
 
 wbi<sub>cm</sub>
 
-## ∑ n
+∑ *n*
 
 *cn n* =1 *N*
 
-*s D* exp ππ *ft* + *j k t*<sup>2</sup> (5)
+*s D*<sub>*n*</sub>exp ππ *ft* + *j k t*<sup>2</sup> (5)
 
 ( <sup>*t*</sup>)<sup>=</sup>
 
@@ -112,7 +112,7 @@ wbi<sub>cm</sub>
 
 *RFI*
 
-## ∑ n
+∑
 
 *c RFI*
 
@@ -136,7 +136,7 @@ Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate
 
 wbi<sub>sm</sub>
 
-## ∑ n
+∑ *n*
 
 $c n n n =1$
 
