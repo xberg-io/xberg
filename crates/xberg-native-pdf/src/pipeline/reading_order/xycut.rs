@@ -3172,10 +3172,7 @@ impl XYCutStrategy {
         // up row by row across the cut, or the operator column of a display formula (`lim P(`
         // over `n→∞`), is read before what it stands beside, as a column is. A label strip's
         // labels sit beside long lines, and its lone words beside nothing. ~keep
-        let data_values = strip
-            .iter()
-            .filter(|line| line.iter().all(|&i| is_decimal_value(&all_spans[i].text)))
-            .count();
+        let data_values = strip.iter().filter(|line| is_decimal_value(&text(line))).count();
         let data_rows = body.iter().filter(|line| is_dense_numeric_line(&text(line))).count();
         let cell_rows = strip
             .iter()
@@ -7128,6 +7125,9 @@ mod tests {
         for value in ["9.35", "9, 39", "9. 51", "0,5", "9.35 9.36 9.37", ".3683"] {
             assert!(is_decimal_value(value), "{value}");
         }
+        // A value split into adjacent `9` and `.35` spans is one decimal once the line joins.
+        assert!(!is_decimal_value("9"));
+        assert!(is_decimal_value("9 .35"));
         for text in ["908", "D.3", "1544SP", "3.12 Approximate", "(EN/SP)", "9.2_"] {
             assert!(!is_decimal_value(text), "{text}");
         }
