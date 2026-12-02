@@ -2908,6 +2908,54 @@ mod full_page_image_ocr_tests {
 
         assert!(!should_skip_pdf_image_ocr(&document, &full_page_image));
     }
+
+    fn budget_refused_page_failure(page: u32, recovered: bool) -> crate::types::OcrPageFailure {
+        crate::types::OcrPageFailure {
+            page,
+            error: "Parsing error: Failed to render PDF page 2: Image error: JPEG source image rasters and \
+                    retained canvas require 92857078 bytes, exceeding image working budget 83886080; \
+                    embedded-image retry recovered no text (the retry read was rejected as noise)"
+                .to_string(),
+            recovered,
+        }
+    }
+
+    #[test]
+    fn should_not_read_again_a_picture_whose_page_ocr_rejected_the_embedded_retry() {
+        let mut document = pdf_document();
+        document.images = vec![image(0, 2, full_page_box())];
+        document.push_element(InternalElement::image_ocr_text_anchor(0, Some(2)));
+        document.ocr_page_failures.push(budget_refused_page_failure(2, false));
+
+        let read = image_ocr_positions_with_a_reader(&document, &ExtractionConfig::default(), vec![0]);
+
+        assert_eq!(read, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn should_read_a_picture_when_the_page_retry_recovered_its_text() {
+        let mut document = pdf_document();
+        document.images = vec![image(0, 2, full_page_box())];
+        document.push_element(InternalElement::image_ocr_text_anchor(0, Some(2)));
+        document.ocr_page_failures.push(budget_refused_page_failure(2, true));
+
+        let read = image_ocr_positions_with_a_reader(&document, &ExtractionConfig::default(), vec![0]);
+
+        assert_eq!(read, vec![0]);
+    }
+
+    #[test]
+    fn should_read_a_picture_beside_native_text_after_the_page_retry_failed() {
+        let mut document = pdf_document();
+        document.push_element(InternalElement::text(ElementKind::Paragraph, "native page text", 0).with_page(2));
+        document.images = vec![image(0, 2, full_page_box())];
+        document.push_element(InternalElement::image_ocr_text_anchor(0, Some(2)));
+        document.ocr_page_failures.push(budget_refused_page_failure(2, false));
+
+        let read = image_ocr_positions_with_a_reader(&document, &ExtractionConfig::default(), vec![0]);
+
+        assert_eq!(read, vec![0]);
+    }
 }
 
 /// Smoke tests for `apply_output_format_pass`.

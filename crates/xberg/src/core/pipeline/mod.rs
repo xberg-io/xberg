@@ -67,6 +67,12 @@ pub(crate) async fn prepare_extraction_cache_lifecycle(config: &ExtractionConfig
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) const FULL_PAGE_IMAGE_AREA_RATIO: f64 = 0.85;
 
+/// The render refusal a page's OCR failure names when the rasterizer's working budget refused the
+/// page, from `xberg-native-pdf`'s image budget error. A page that failed on it already retried its
+/// embedded images at the proven source resolution. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+const IMAGE_BUDGET_REFUSAL: &str = "image working budget";
+
 type PostProcessorHandle = std::sync::Arc<dyn crate::plugins::PostProcessor>;
 
 /// Where [`run_pipeline_impl`] reads its post-processor registry, cache and registration gate
@@ -107,6 +113,10 @@ fn image_ocr_positions_with_a_reader(
     config: &ExtractionConfig,
     positions: Vec<usize>,
 ) -> Vec<usize> {
+    let positions = positions
+        .into_iter()
+        .filter(|&position| !page_ocr_retry_recovered_nothing(doc, &doc.images[position]))
+        .collect();
     if doc.source_format != "pdf" || image_ocr_reads_reach_the_result(config) || has_inline_image_placeholder(doc) {
         return positions;
     }
@@ -179,6 +189,20 @@ fn image_file_text_is_already_extracted(doc: &InternalDocument) -> bool {
         .iter()
         .any(|table| table.cells.iter().flatten().any(|cell| !cell.trim().is_empty()));
     has_text || has_table
+}
+
+/// Whether the page's OCR failed because the render budget refused the page and it has no text of
+/// its own. Its embedded images are the same bytes the refused page's retry read at the proven source
+/// resolution, and reading them here at an unproven scale would present a rejected read as page text.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn page_ocr_retry_recovered_nothing(doc: &InternalDocument, image: &crate::types::ExtractedImage) -> bool {
+    let Some(page_number) = image.page_number else {
+        return false;
+    };
+    !page_has_extracted_text(doc, Some(page_number))
+        && doc.ocr_page_failures.iter().any(|failure| {
+            !failure.recovered && failure.page == page_number && failure.error.contains(IMAGE_BUDGET_REFUSAL)
+        })
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
