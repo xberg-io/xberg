@@ -18,10 +18,7 @@ May 2019.
 - [9] Nuno-Maganda,˜ Marco Aurelio, et al. "On-Device learning of indoor location for WiFi fingerprint approach." Sensors 18.7 (2018): 2202.
 - [10] Wang, Qian, et al. "PLAP: CSI-Based Passive Localization with Amplitude and Phase Information Using CNN and BGRU." Mobile Information Systems 2023 (2023).
 - [11] D. Halperin, W. Hu, A. Sheth, and D. Wetherall, "Tool release: Gathering 802.11n traces with channel state information," ACM SIGCOMM Comput. Commun. Rev., vol. 41, no. 1, p. 53, Jan. 2011.
-- [12] Ma, Yongsen, Gang Zhou, and Shuangquan Wang. "WiFi sensing with channel state information: A survey." ACM Computing Surveys (CSUR)
-
-52.3 (2019): 1-36.
-
+- [12] Ma, Yongsen, Gang Zhou, and Shuangquan Wang. "WiFi sensing with channel state information: A survey." ACM Computing Surveys (CSUR) 52.3 (2019): 1-36.
 - [13] Lee, Suk, Kyoung Nam Ha, and Kyung Chang Lee. "A pyroelectric infrared sensor-based indoor location-aware system for the smart home." IEEE Transactions on Consumer Electronics 52.4 (2006): 1311-1317.
 - [14] Q. Song, S. Guo, X. Liu, and Y. Yang, "Csi amplitude fingerprinting-based nb-iot indoor localization," IEEE Internet of Things Journal, vol. 5, no. 3, pp. 1494–1504, 2018.
 - [15] J. Tian, T. Zhang, F. Ji, Y. Xu, and Y. Wang, "A centroid localization algorithm for wireless sensor networks based on finite element method," in Proceedings of the 2019 IEEE 8th Joint International Information Technology and Artificial Intelligence Conference (ITAIC), pp. 139–143, IEEE, Chongqing, China, May 2019.

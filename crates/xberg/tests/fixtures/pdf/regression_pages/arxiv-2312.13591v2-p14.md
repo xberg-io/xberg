@@ -67,10 +67,10 @@
 **108**, 114014 (2023).
 
 - [35] A. Feijoo, V. K. Magas, A. Ramos, and E. Oset, A hidden-charm S = −1 pentaquark from the decay of $\Lambda_{b}$ into J/ψηΛ states, Eur. Phys. J. C
-  
-  **76**, 446 (2016), arXiv:1512.08152 [hep-
-  
-  14 ph].
+
+**76**, 446 (2016), arXiv:1512.08152 [hep-
+
+14 ph].
 
 - [36] H.-X. Chen, L.-S. Geng, W.-H. Liang, E. Oset, E. Wang, and J.-J. Xie, Looking for a hidden-charm pentaquark state with strangeness S = −1 from $\Xi_{b}^{-}$ decay into $J/\psi K^{-}\Lambda$, Phys. Rev. C
   

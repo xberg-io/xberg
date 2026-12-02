@@ -22,5 +22,5 @@ Thus, $a,5xy,2ab\times4cd,\frac{3ab}{4cd}$ are algebraic expressions of one term
     **trinomial**. Thus, 3a − b is a binomial; and 3a − b + c is a trinomial.
 
 29. **Positive and Negative Terms.** The terms of a compound expression preceded by the sign + are called
-    
-    **positive**
+
+**positive**

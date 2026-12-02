@@ -15,16 +15,16 @@
 - [96] F.-L. Wang and X. Liu, Surveying the mass spectra and the electromagnetic properties of the $\Xi_{c}^{(',&#42;)}D^{(&#42;)}$ molecular pentaquarks, (2023), arXiv:2311.13968 [hep-ph].
 
 - [97] B. Wang and S.-L. Zhu, How to understand the X(2900)?, Eur. Phys. J. C
-  
-  **82**, 419 (2022), arXiv:2107.09275 [hep-ph].
+
+**82**, 419 (2022), arXiv:2107.09275 [hep-ph].
 
 - [98] R. Chen and Q. Huang, Possible open charm molecular pentaquarks from $\Lambda_{c}K^{(&#42;)}/\Sigma_{c}K^{(&#42;)}$ interactions, Phys. Rev. D
   
   **108**, 054011 (2023), arXiv:2307.04168 [hep-ph].
 
 - [99] X. Liu, Y. Tan, X. Chen, D. Chen, H. Huang, and J. Ping, Possible charmed-strange molecular pentaquarks in quark delocalization color screening model, Phys. Rev. D
-
-**108**, 094008 (2023).
+  
+  **108**, 094008 (2023).
 
 - [100] R. Chen, A. Hosaka, and X. Liu, Searching for possible Ω${}&#95;{c}-$ like molecular states from meson-baryon interaction, Phys. Rev. D
   
@@ -69,8 +69,8 @@
   **98**, 014014 (2018), arXiv:1805.08384 [hep-ph].
 
 - [111] F.-L. Wang, R. Chen, Z.-W. Liu, and X. Liu, Possible triple-charm molecular pentaquarks from $\Xi_{cc}D_{1}/\Xi_{cc}D_{2}^{&#42;}$ interac-
-  
-  16 tions, Phys. Rev. D **99**, 054021 (2019), arXiv:1901.01542 [hep-ph].
+
+16 tions, Phys. Rev. D **99**, 054021 (2019), arXiv:1901.01542 [hep-ph].
 
 - [112] Y. Yan, H. Huang, X. Zhu, and J. Ping, Prediction of $P_{cc}$ states in quark model, (2023), arXiv:2312.04977 [hep-ph].
 
@@ -103,12 +103,10 @@
 **118**, 182001 (2017), arXiv:1703.04639 [hep-ex].
 
 - [120] G. Montana,˜ A. Feijoo, and A. Ramos, A meson-baryon molecular interpretation for some Ω<sub>c</sub> excited states, Eur. Phys.
-
 - J. A **54**, 64 (2018), arXiv:1709.08737 [hep-ph].
-
 - [121] V. R. Debastiani, J. M. Dias, W. H. Liang, and E. Oset, Molecular Ω<sub>c</sub> states generated from coupled meson-baryon channels, Phys. Rev. D
-  
-  **97**, 094035 (2018), arXiv:1710.04231 [hep-ph].
+
+**97**, 094035 (2018), arXiv:1710.04231 [hep-ph].
 
 - [122] J. Nieves, R. Pavao, and L. Tolos, Ω<sub>c</sub> excited states within a SU(6)<sub>lsf</sub>× HQSS model, Eur. Phys. J. C
   
@@ -133,8 +131,8 @@
   **63**, 022201 (2001), arXiv:nucl-th/0010042.
 
 - [128] F. Huang, Z. Y. Zhang, and Y. W. Yu, Nϕ state in chiral quark model, Phys. Rev. C
-  
-  **73**, 025207 (2006), arXiv:nuclth/0512079.
+
+**73**, 025207 (2006), arXiv:nuclth/0512079.
 
 - [129] X. Liu, H. Huang, and J. Ping, Hidden strange pentaquark states in constituent quark models, Phys. Rev. C
   
