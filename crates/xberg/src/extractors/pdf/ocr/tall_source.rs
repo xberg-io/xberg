@@ -135,7 +135,15 @@ pub(super) async fn try_replace(
 ) -> crate::Result<bool> {
     let source = (document, page);
     let raster = (*width, *height);
-    if !original.tables.is_empty() || !original.formulas.is_empty() {
+    // A table or formula detected in a render too small to read reliably is not evidence the page
+    // has one: the grid it classified came from an illegible raster, and the source strips carry
+    // the page's real text. A legible read keeps the veto, so its tables survive. ~keep
+    let read_is_illegible = original
+        .metadata
+        .image_preprocessing
+        .as_ref()
+        .is_some_and(super::rendering::read_is_from_an_illegible_render);
+    if (!original.tables.is_empty() || !original.formulas.is_empty()) && !read_is_illegible {
         note_unrecovered(original, ocr, source, raster, Unrecovered::TablesOrFormulas);
         return Ok(false);
     }
@@ -162,6 +170,12 @@ pub(super) async fn try_replace(
             ) =>
         {
             read_geometry::record_original_frame(original, raster, page);
+            if read_is_illegible {
+                // The table or formula this read classified came from the illegible raster; it would
+                // be rendered beside the recovered strips as text the page does not say. ~keep
+                original.tables.clear();
+                original.formulas.clear();
+            }
             apply_recovery(original, recovered, page, strips);
             note_flat_structure(original, config, page);
             return Ok(true);

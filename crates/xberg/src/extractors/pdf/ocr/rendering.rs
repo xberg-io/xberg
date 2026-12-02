@@ -846,10 +846,16 @@ pub(super) const MIN_LEGIBLE_PROVEN_DPI: i32 = 100;
 /// at or above the floor is not suspect.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn read_may_be_illegible(metadata: Option<&crate::types::ImagePreprocessingMetadata>) -> bool {
-    metadata.is_none_or(|metadata| {
-        // `final_dpi` is stale after a clamp on the non-budget route, so the clamp is judged on its own. ~keep
-        metadata.dimension_clamped || (metadata.scale_factor < 1.0 && metadata.final_dpi < MIN_LEGIBLE_PROVEN_DPI)
-    })
+    metadata.is_none_or(read_is_from_an_illegible_render)
+}
+
+/// [`read_may_be_illegible`] with a recorded preparation: a dimension clamp, or a shrink that left
+/// the effective resolution below [`MIN_LEGIBLE_PROVEN_DPI`]. A missing record is not judged here,
+/// because a caller that treats it as illegible would also discard tables read at full size.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn read_is_from_an_illegible_render(metadata: &crate::types::ImagePreprocessingMetadata) -> bool {
+    // `final_dpi` is stale after a clamp on the non-budget route, so the clamp is judged on its own. ~keep
+    metadata.dimension_clamped || (metadata.scale_factor < 1.0 && metadata.final_dpi < MIN_LEGIBLE_PROVEN_DPI)
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn append_xobject_text(
