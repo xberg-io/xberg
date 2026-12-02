@@ -584,7 +584,7 @@ impl XlsRecordParser {
             0x00E0 => self.xf_record(data),
             0x0208 => self.row_record(data),
             0x007D => self.column_record(data),
-            0x0203 | 0x027E | 0x0006 | 0x0205 | 0x0204 | 0x0201 => {
+            0x0203 | 0x027E | 0x0006 | 0x0205 | 0x0204 | 0x0201 | 0x00FD => {
                 self.cell_record(data, 0);
             }
             0x00BD => self.multi_rk_record(data, 0),
@@ -1044,11 +1044,31 @@ mod tests {
     }
 
     #[test]
-    fn should_not_treat_a_zero_fd_record_as_a_cell_record() {
+    fn should_reject_a_labelsst_record_without_row_column_and_style_fields() {
         let mut parser = parser_for_sheet();
-        // Only records carrying row, column and style fields are cell records.
+        // A valid LABELSST carries row, column and XF fields; the length guard rejects shorter ones.
         parser.record(0x00FD, &[2, 0, b'o', b'k'], 0);
         assert!(parser.sheets[0].cell_formats.is_empty());
+    }
+
+    #[test]
+    fn should_hide_labelsst_text_when_its_xf_selects_an_empty_text_section() {
+        let mut parser = parser_for_sheet();
+        // XF 0 is General; XF 1 selects custom format 164, the hide-all format.
+        parser.record(0x00E0, &[0, 0, 0, 0], 0);
+        parser.record(0x00E0, &[0, 0, 164, 0], 0);
+        parser.record(0x041E, &[164, 0, 3, 0, 0, b';', b';', b';'], 0);
+        // LABELSST: row 0, column 0, XF 1, shared-string index 0.
+        parser.record(0x00FD, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0], 0);
+        assert_eq!(parser.sheets[0].cell_formats.get(&(0, 0)), Some(&1));
+
+        let hints = parser.finish();
+        assert_eq!(hints.format_code(0, 0, 0), Some(";;;"));
+        assert_eq!(
+            display_cell(&Data::String("secret".to_string()), hints.format_code(0, 0, 0), true),
+            "",
+            "a LABELSST whose XF hides text must not reach the final view"
+        );
     }
 
     #[test]
