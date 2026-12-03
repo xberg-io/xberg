@@ -3,8 +3,8 @@
 
 use super::percentiles::{parse_aggregate_key, weighted_avg};
 use super::types::{
-    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, PerformancePercentiles, RankedFramework,
-    RegimeComparison, UnrankedFramework,
+    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, Percentiles, PerformancePercentiles,
+    RankedFramework, RegimeComparison, UnrankedFramework,
 };
 use crate::types::OutputFormat;
 use std::collections::HashMap;
@@ -299,9 +299,59 @@ pub fn apply_pinned_cohort_comparison(aggregate: &mut super::types::NewConsolida
 struct CollectedComparisonMetrics {
     /// Key, throughput p50, memory p50, output format, mode.
     metrics: Vec<(String, f64, f64, OutputFormat, String)>,
+    /// Key, memory p50, output format, mode; only frameworks with memory samples.
+    memory_metrics: Vec<(String, f64, OutputFormat, String)>,
     cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)>,
     pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)>,
     unranked_frameworks: Vec<UnrankedFramework>,
+}
+
+/// Record a framework's memory metric for the warm/cold memory table, or its explicit exclusion
+/// when the measurement scope collects no RSS samples. ~keep
+fn push_memory_metric(
+    key: &str,
+    memory: &Percentiles,
+    agg: &FrameworkModeAggregation,
+    memory_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
+    unranked_frameworks: &mut Vec<UnrankedFramework>,
+) {
+    if memory.sample_count > 0 {
+        memory_metrics.push((key.to_string(), memory.p50, agg.output_format, agg.mode.clone()));
+    } else {
+        unranked_frameworks.push(UnrankedFramework {
+            framework_mode: key.to_string(),
+            reason: "no memory samples (measured as harness process latency only); \
+                     excluded from memory_ranking"
+                .to_string(),
+        });
+    }
+}
+
+/// Record a framework's CPU-seconds metric, or its explicit exclusion when every sample measured
+/// the monitoring-resolution floor.
+///
+/// A `cpu_seconds.sample_count == 0` framework had every performance sample measure exactly `0.0`
+/// core-seconds (Defect S2), and `build_percentiles`/`calculate_percentiles` already excluded
+/// those rows from the distribution. Excluding it from `cpu_seconds_ranking` avoids a fabricated
+/// `0.0` p50 ranking first; it still appears in every other ranking, since only its CPU-time
+/// measurement is unusable. ~keep
+fn push_cpu_seconds_metric(
+    key: &str,
+    cpu_seconds: &Percentiles,
+    agg: &FrameworkModeAggregation,
+    cpu_seconds_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
+    unranked_frameworks: &mut Vec<UnrankedFramework>,
+) {
+    if cpu_seconds.sample_count > 0 {
+        cpu_seconds_metrics.push((key.to_string(), cpu_seconds.p50, agg.output_format, agg.mode.clone()));
+    } else {
+        unranked_frameworks.push(UnrankedFramework {
+            framework_mode: key.to_string(),
+            reason: "every performance sample measured 0.0 CPU-seconds (below monitoring \
+                      resolution, not a real measurement); excluded from cpu_seconds_ranking"
+                .to_string(),
+        });
+    }
 }
 
 /// One pass over `by_framework_mode` collecting the raw metric tuples every ranking below is
@@ -313,6 +363,7 @@ fn collect_comparison_metrics(
     // `cpu_seconds_ranking`, and `pages_per_sec_ranking` must never pool across
     // `(output_format, mode)` segments — see `build_segmented_ranking`. ~keep
     let mut metrics: Vec<(String, f64, f64, OutputFormat, String)> = Vec::new();
+    let mut memory_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     // Frameworks attempted (present in `by_framework_mode`) but excluded from a ranking below,
@@ -348,28 +399,25 @@ fn collect_comparison_metrics(
             agg.output_format,
             agg.mode.clone(),
         ));
-        // A `cpu_seconds.sample_count == 0` framework had every performance sample measure
-        // exactly `0.0` core-seconds — the monitoring-resolution floor (Defect S2), not a real
-        // measurement — and `build_percentiles`/`calculate_percentiles` already excluded those
-        // rows from the distribution. Exclude the framework from `cpu_seconds_ranking` too
-        // (it would otherwise report a fabricated `0.0` p50 and rank first), and record why
-        // instead of letting it silently vanish. It still appears in every other ranking, since
-        // only its CPU-time measurement is unusable. ~keep
-        if performance.cpu_seconds.sample_count > 0 {
-            cpu_seconds_metrics.push((
-                key.clone(),
-                performance.cpu_seconds.p50,
-                agg.output_format,
-                agg.mode.clone(),
-            ));
-        } else {
-            unranked_frameworks.push(UnrankedFramework {
-                framework_mode: key.clone(),
-                reason: "every performance sample measured 0.0 CPU-seconds (below monitoring \
-                          resolution, not a real measurement); excluded from cpu_seconds_ranking"
-                    .to_string(),
-            });
-        }
+        // A framework measured inside the long-lived harness (`HarnessProcessLatencyOnly`) has no
+        // process RSS samples: `build_percentiles` leaves `memory.p50` at `0.0` with
+        // `sample_count == 0`. Ranking that fabricated zero would place the unmeasured framework
+        // first in the ascending memory table, so exclude it there and record why. Throughput and
+        // pages-per-second keep the framework. ~keep
+        push_memory_metric(
+            key,
+            &performance.memory,
+            agg,
+            &mut memory_metrics,
+            &mut unranked_frameworks,
+        );
+        push_cpu_seconds_metric(
+            key,
+            &performance.cpu_seconds,
+            agg,
+            &mut cpu_seconds_metrics,
+            &mut unranked_frameworks,
+        );
         if let Some(pages_per_sec) = &performance.pages_per_sec {
             pages_per_sec_metrics.push((key.clone(), pages_per_sec.p50, agg.output_format, agg.mode.clone()));
         }
@@ -377,6 +425,7 @@ fn collect_comparison_metrics(
 
     CollectedComparisonMetrics {
         metrics,
+        memory_metrics,
         cpu_seconds_metrics,
         pages_per_sec_metrics,
         unranked_frameworks,
@@ -750,15 +799,7 @@ fn build_regime_comparison(
         SortDirection::Descending,
         &optional_keys,
     );
-    let memory_ranking = build_segmented_ranking(
-        collected
-            .metrics
-            .iter()
-            .map(|(k, _, mem, fmt, mode)| (k.clone(), *mem, *fmt, mode.clone()))
-            .collect(),
-        SortDirection::Ascending,
-        &optional_keys,
-    );
+    let memory_ranking = build_segmented_ranking(collected.memory_metrics, SortDirection::Ascending, &optional_keys);
 
     let quality_ranking_markdown =
         build_shared_corpus_quality_ranking(by_framework_mode, OutputFormat::Markdown, &optional_keys);

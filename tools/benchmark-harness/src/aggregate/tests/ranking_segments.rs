@@ -357,6 +357,53 @@ fn memory_ranking_segments_independently_by_output_format_and_mode() {
     assert_eq!(b_high.relative, 4.0);
 }
 
+/// A warm row measured as harness-process latency only collects no memory samples, so
+/// `build_percentiles` leaves a fabricated `0.0` p50 with `sample_count == 0`. Ranking that value
+/// would put the unmeasured framework first in the ascending memory table; it must be excluded
+/// and recorded, while staying in throughput and pages-per-second.
+#[test]
+fn warm_memory_ranking_excludes_frameworks_without_memory_samples() {
+    let mut unmeasured = create_test_result(
+        "warm-unmeasured",
+        "pdf",
+        OcrStatus::NotUsed,
+        100,
+        10_000_000.0,
+        4_000_000,
+    );
+    unmeasured.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+    unmeasured.framework_capabilities.resource_measurement_scope =
+        crate::types::ResourceMeasurementScope::HarnessProcessLatencyOnly;
+    let mut measured = create_test_result("warm-measured", "pdf", OcrStatus::NotUsed, 120, 8_000_000.0, 6_000_000);
+    measured.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+
+    let aggregated = aggregate_new_format(&[unmeasured, measured]);
+    let warm = aggregated.comparison.warm.as_ref().expect("warm table");
+
+    assert_eq!(
+        ranking_keys(&warm.memory_ranking),
+        vec![warm.memory_ranking[0].framework_mode.clone()],
+        "only the framework with memory samples may rank"
+    );
+    assert!(
+        warm.memory_ranking[0].framework_mode.contains("warm-measured"),
+        "the measured framework must hold the only memory rank: {:?}",
+        warm.memory_ranking
+    );
+    assert!(
+        warm.throughput_ranking
+            .iter()
+            .any(|entry| entry.framework_mode.contains("warm-unmeasured")),
+        "excluding memory must not remove the framework from throughput"
+    );
+    let memory_exclusion = warm
+        .unranked_frameworks
+        .iter()
+        .find(|entry| entry.framework_mode.contains("warm-unmeasured") && entry.reason.contains("memory_ranking"))
+        .expect("the memory exclusion must be recorded, not silent");
+    assert!(memory_exclusion.reason.contains("memory samples"));
+}
+
 /// A successful sample with zero throughput is dropped from the `throughput` percentile
 /// calculation (unchanged pre-v2.8.0 behavior), but the exclusion must now be visible via
 /// `throughput_excluded_sample_count` instead of silent.
