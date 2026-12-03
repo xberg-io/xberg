@@ -62,13 +62,17 @@ impl PendingTable {
             self.close_innermost(budget)?;
         }
         if depth > self.stack.len() + 2 {
-            // The depth jumps a level, so there is no table to hold the text.
-            // Keep it in the outer cell, as the flat reader always did.
+            // The depth jumps a level, so no table of its own holds the text.
+            // Add it to the innermost open cell, which keeps document order:
+            // a still-open nested table is flattened there only when it closes.
             let flat = DocTableMark {
                 cell_end: false,
                 row_end: false,
                 depth: mark.depth,
             };
+            if let Some((table, _)) = self.stack.last_mut() {
+                return table.add_own(paragraph, flat, budget);
+            }
             return self.add_own(paragraph, flat, budget);
         }
         if depth == self.stack.len() + 2 {

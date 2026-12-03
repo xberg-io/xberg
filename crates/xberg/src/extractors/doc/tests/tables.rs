@@ -479,6 +479,25 @@ fn should_link_a_level_three_table_to_the_level_two_table_that_holds_it_gh3438()
 }
 
 #[test]
+fn should_keep_skipped_depth_text_in_document_order_gh3673() {
+    // A depth-two table is still open when the depth-four paragraph arrives.
+    // Its skipped-level text must follow the depth-two text, not precede it
+    // when that table is later flattened.
+    let paragraphs = [
+        paragraph("start", IN_CELL),
+        paragraph("early", inner(false, false, 2)),
+        paragraph("late", inner(false, false, 4)),
+        paragraph("end", CELL),
+        paragraph("", ROW),
+    ];
+
+    let doc = push_all(&paragraphs);
+
+    assert_eq!(doc.tables.len(), 1);
+    assert_eq!(doc.tables[0].cells, [row(&["start\nearly\nlate\nend"])]);
+}
+
+#[test]
 fn should_keep_only_the_flattened_text_for_a_depth_that_skips_a_level_gh3438() {
     let paragraphs = [
         paragraph("start", IN_CELL),
