@@ -345,20 +345,9 @@ fn heic_and_avif_sources_route_to_heifer() {
         let decoded = decode_heic(&bytes, format, &limits)
             .expect("decode the fixture")
             .to_rgba8();
-        let expected = match heifer::decode_srgb_rgba8(&bytes, &heifer::Options::default()) {
-            Ok(image) => image.data,
-            Err(ref err) if crate::extraction::heif::is_hdr_transfer_error(err) => {
-                let hdr = heifer::decode_hdr_with_options(
-                    &bytes,
-                    &heifer::Options::default(),
-                    crate::extraction::heif::HDR_MAX_HEADROOM,
-                )
-                .expect("heifer decodes HDR fixture");
-                crate::extraction::heif::hdr_to_srgb_rgba8(&hdr)
-            }
-            Err(error) => panic!("heifer decodes the fixture: {error}"),
-        };
-        assert_eq!(decoded.as_raw(), &expected, "{name} must be heifer's pixels");
+        let expected =
+            heifer::decode_srgb_rgba8(&bytes, &heifer::Options::default()).expect("heifer decodes the fixture");
+        assert_eq!(decoded.as_raw(), &expected.data, "{name} must be heifer's pixels");
     }
 }
 
