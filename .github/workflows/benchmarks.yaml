@@ -1353,8 +1353,9 @@ jobs:
         mode: [single-file]
         output_format: [markdown, plaintext]
         # This comparison measures PyMuPDF4LLM's text-layer path, so it runs the PDF and ebook
-        # families and explicitly keeps its optional OCR path disabled.
-        cohort: [native-pdf-fast-b8, native-ebook-fast]
+        # families plus the OmniDocBench text-layer cohort (reference-only, hence the separate
+        # fixtures root below) and explicitly keeps its optional OCR path disabled.
+        cohort: [native-pdf-fast-b8, native-ebook-fast, omnidocbench-native-v1]
         exclude:
           - output_format: plaintext
     steps:
@@ -1434,6 +1435,7 @@ jobs:
           TIMEOUT: ${{ github.event.inputs.timeout }}
           TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
         run: scripts/benchmarks/run-benchmark.sh
 
@@ -2081,11 +2083,31 @@ jobs:
               --profile "$MATRIX_PROFILE"
           done
 
+      # A cohort that produced no artifacts at all is an optional cell that legitimately did not
+      # run, so consolidation, aggregate validation and release-asset preparation walk only the
+      # cohorts that did produce artifacts. The raw-artifact validator above is the gate that
+      # decides whether an absent cohort is allowed (all-optional OmniDocBench-native: yes; a
+      # required cohort: it already failed). A cohort with artifacts but no aggregate is still
+      # selected here, so its missing `aggregated.json` fails the aggregate validator. ~keep
+      - name: Select cohorts with artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          selected=""
+          for clicohort in $PROFILE_COHORTS; do
+            if [ -n "$(find "benchmark-artifacts/$clicohort" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ]; then
+              selected="${selected:+$selected }$clicohort"
+            else
+              echo "::warning::no ${clicohort} artifacts; skipping its consolidation, aggregate validation and release assets"
+            fi
+          done
+          echo "COHORTS_WITH_ARTIFACTS=${selected}" >>"$GITHUB_ENV"
+
       - name: Consolidate results (all cohorts)
         if: ${{ always() && steps.validate-artifacts.outcome == 'success' }}
         run: |
           set -euo pipefail
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
             INPUTS=$(find "benchmark-artifacts/$clicohort" -mindepth 1 -maxdepth 1 -type d | sort | paste -sd, -)
             ./target/release/benchmark-harness consolidate \
               --inputs "$INPUTS" \
@@ -2097,7 +2119,7 @@ jobs:
         if: ${{ always() && steps.validate-artifacts.outcome == 'success' }}
         run: |
           set -euo pipefail
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
             fixtures_root="tools/benchmark-harness/fixtures"
             if [[ "$clicohort" == omnidocbench-* ]]; then
               fixtures_root="tools/benchmark-harness/fixtures-reference"
@@ -2126,7 +2148,7 @@ jobs:
           # straight from the pinned bench_matrix contract via `cohort-contract`, so the release
           # metadata can never drift from the validator (no hand-copied hashes/counts here).
           index_cohorts='{}'
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
             cp "consolidated-output/$clicohort/aggregated.json" "release-assets/benchmarks-$clicohort-aggregated.json"
             contract="$(./target/release/benchmark-harness cohort-contract --cohort "$clicohort")"
             jq -n \

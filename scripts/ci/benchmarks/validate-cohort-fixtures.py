@@ -27,7 +27,7 @@ SIDECAR_KEYS = (
     "structural_ground_truth",
     "layout_ground_truth",
 )
-CACHE_MARKER = ".reference-ocr-cache/"
+CACHE_DIRECTORY = Path("test_documents") / ".reference-ocr-cache"
 HASH_CHUNK_SIZE = 1024 * 1024
 DEFAULT_LOCK = Path("tools/benchmark-harness/scripts/data/omnidocbench-reference-lock.json")
 
@@ -44,11 +44,22 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def cache_key(relative: str) -> str:
-    index = relative.find(CACHE_MARKER)
-    if index < 0:
-        raise ValueError(f"{relative}: not under {CACHE_MARKER}")
-    return relative[index + len(CACHE_MARKER) :]
+def cache_key(descriptor_path: Path, relative: str, cache_root: Path) -> str:
+    """Resolve a descriptor asset the way the harness does and return its reference-lock key.
+
+    The harness resolves a fixture path against the descriptor's own directory and rejects an
+    absolute one, so this does the same instead of discarding everything before a cache marker: a
+    path such as `/missing/.reference-ocr-cache/<locked key>` must fail here, not pass because a
+    same-suffixed object happens to be in the lock, and only be rejected later by the benchmark.
+    """
+    asset = Path(relative)
+    if asset.is_absolute():
+        raise ValueError(f"{relative}: absolute asset paths are not allowed")
+    resolved = (descriptor_path.parent / asset).resolve()
+    try:
+        return resolved.relative_to(cache_root).as_posix()
+    except ValueError:
+        raise ValueError(f"{relative}: does not resolve under {CACHE_DIRECTORY}") from None
 
 
 def descriptor_assets(descriptor: dict) -> list[str]:
@@ -75,7 +86,7 @@ def main() -> int:
     root = args.root.resolve()
     lock_path = args.lock if args.lock.is_absolute() else root / args.lock
     fixtures_root = root / "tools/benchmark-harness/fixtures-reference"
-    cache_root = root / "test_documents/.reference-ocr-cache"
+    cache_root = (root / CACHE_DIRECTORY).resolve()
 
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     if lock.get("schema") != 1 or not isinstance(lock.get("objects"), dict):
@@ -102,7 +113,11 @@ def main() -> int:
             descriptor = json.loads(descriptor_path.read_text(encoding="utf-8"))
             fixtures += 1
             for asset in descriptor_assets(descriptor):
-                key = cache_key(asset)
+                try:
+                    key = cache_key(descriptor_path, asset, cache_root)
+                except ValueError as error:
+                    failures.append(f"{cohort}: {relative}: {error}")
+                    continue
                 if key not in objects:
                     failures.append(f"{cohort}: {relative} names {key}, absent from {lock_path.name}")
                     continue

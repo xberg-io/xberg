@@ -16,7 +16,7 @@ const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 13] = [
     (Cohort::NativeStructured, 23, 22),
     (Cohort::OcrStructured, 41, 30),
     (Cohort::ImagesStructured, 23, 12),
-    (Cohort::OmnidocbenchNative, 8, 0),
+    (Cohort::OmnidocbenchNative, 9, 0),
     (Cohort::OmnidocbenchOcr, 8, 2),
 ];
 
@@ -483,13 +483,49 @@ fn omnidocbench_contracts_stay_markdown_single_file() {
             .filter(|entry| !entry.framework.starts_with("xberg-"))
             .map(|entry| entry.framework.as_str())
             .collect();
+        let expected_competitors: HashSet<&str> = if cohort == Cohort::OmnidocbenchNative {
+            HashSet::from([
+                "docling",
+                "liteparse",
+                "markitdown",
+                "mineru",
+                "pymupdf4llm",
+                "tika",
+                "unstructured",
+            ])
+        } else {
+            HashSet::from(["docling", "liteparse", "markitdown", "mineru", "tika", "unstructured"])
+        };
         assert_eq!(
             competitors,
-            HashSet::from(["docling", "liteparse", "markitdown", "mineru", "tika", "unstructured"]),
+            expected_competitors,
             "{}: competitor cells",
             cohort.as_str()
         );
     }
+}
+
+/// pymupdf4llm's only path reads an existing text layer, so it belongs to the text-layer cohort
+/// and never the scans -- the same exclusion the image cohort carries. ~keep
+#[test]
+fn pymupdf4llm_runs_the_text_layer_omnidocbench_cohort_only() {
+    let cell = |cohort: Cohort| {
+        cohort
+            .contract()
+            .matrix
+            .into_iter()
+            .find(|entry| entry.framework == "pymupdf4llm")
+    };
+
+    let native = cell(Cohort::OmnidocbenchNative).expect("the text-layer cohort runs pymupdf4llm");
+    assert_eq!(
+        native.artifact,
+        "benchmarks-pymupdf4llm-markdown-single-file-omnidocbench-native-v1"
+    );
+    assert_eq!(native.output_format, OutputFormat::Markdown);
+    assert_eq!(native.mode, ExecutionMode::SingleFile);
+    assert!(native.optional, "competitor cells are best-effort");
+    assert!(cell(Cohort::OmnidocbenchOcr).is_none(), "the scans have no text layer");
 }
 
 /// Rewrite a descriptor path (`../../../test_documents/.reference-ocr-cache/omnidocbench/...`)

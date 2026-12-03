@@ -382,6 +382,10 @@ fn omnidocbench_native_matrix(cohort: &str) -> Vec<MatrixEntry> {
     .map(MatrixEntry::into_optional)
     .collect();
     matrix.extend(omnidocbench_competitor_entries(cohort));
+    // pymupdf4llm has no OCR path (`pymupdf4llm.to_markdown` only reads an existing text layer),
+    // so it runs the text-layer cohort only: on the scans it would always return empty content
+    // and could never clear the min-success-rate gate. ~keep
+    matrix.push(markdown_single_file_entry("pymupdf4llm", cohort).into_optional());
     matrix
 }
 

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,6 +14,33 @@ assert SPEC is not None and SPEC.loader is not None
 VALIDATOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VALIDATOR)
 WORKFLOW = (REPOSITORY_ROOT / ".github/workflows/benchmarks.yaml").read_text()
+STEP_INDENT = " " * 10
+
+
+def step_scripts(workflow: str) -> dict[str, str]:
+    """Map each named step's `run: |` block to its de-indented shell script."""
+    scripts: dict[str, str] = {}
+    lines = workflow.splitlines()
+    for index, line in enumerate(lines):
+        name = line.removeprefix("      - name: ")
+        if name == line:
+            continue
+        body: list[str] = []
+        collecting = False
+        for candidate in lines[index + 1 :]:
+            if candidate.startswith("      - "):
+                break
+            if candidate.strip() == "run: |":
+                collecting = True
+                continue
+            if collecting:
+                body.append(candidate.removeprefix(STEP_INDENT))
+        if collecting:
+            scripts[name] = "\n".join(body)
+    return scripts
+
+
+STEP_SCRIPTS = step_scripts(WORKFLOW)
 
 
 class TestWorkflowMatrixValidation(unittest.TestCase):
@@ -35,14 +65,14 @@ class TestWorkflowMatrixValidation(unittest.TestCase):
     def test_expands_every_exact_contract_cell_once(self) -> None:
         cells = VALIDATOR.workflow_cells(WORKFLOW)
 
-        assert len(cells) == 158
-        assert len({VALIDATOR.cell_key(cell) for cell in cells}) == 158
+        assert len(cells) == 159
+        assert len({VALIDATOR.cell_key(cell) for cell in cells}) == 159
         assert sum(not cell["optional"] for cell in cells) == 86
 
         # OmniDocBench is bounded to markdown/single-file, and only the scan cohort's xberg cells
         # are required; the text-layer cohort's cells are best-effort. ~keep
         omni = [cell for cell in cells if cell["cohort"].startswith("omnidocbench-")]
-        assert len(omni) == 16
+        assert len(omni) == 17
         assert all(cell["mode"] == "single-file" for cell in omni)
         assert all(cell["output_format"] == "markdown" for cell in omni if cell["framework"].startswith("xberg-"))
         assert sum(not cell["optional"] for cell in omni) == 2
@@ -51,6 +81,80 @@ class TestWorkflowMatrixValidation(unittest.TestCase):
         assert len(pdfium_cells) == 4
         assert all(cell["cohort"] == "native-pdf-fast-b8" for cell in pdfium_cells)
         assert all(not cell["optional"] for cell in pdfium_cells)
+
+    def test_pymupdf4llm_runs_the_text_layer_omnidocbench_cohort(self) -> None:
+        cells = VALIDATOR.workflow_cells(WORKFLOW)
+        native = [
+            cell for cell in cells if cell["framework"] == "pymupdf4llm" and cell["cohort"] == "omnidocbench-native-v1"
+        ]
+
+        assert len(native) == 1
+        cell = native[0]
+        assert cell["artifact"] == "benchmarks-pymupdf4llm-markdown-single-file-omnidocbench-native-v1"
+        assert (cell["output_format"], cell["mode"], cell["optional"]) == ("markdown", "single-file", True)
+        # pymupdf4llm reads an existing text layer only, so the scans must stay out of its matrix.
+        assert not [c for c in cells if c["framework"] == "pymupdf4llm" and c["cohort"] == "omnidocbench-ocr-v1"]
+        # The descriptors live in the reference fixtures root; the job must read that one.
+        job = "\n".join(VALIDATOR.split_jobs(WORKFLOW)["bench-pymupdf4llm"])
+        assert (
+            "FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference'"
+            in job
+        )
+
+    def test_cohort_selection_skips_a_cohort_that_produced_no_artifacts(self) -> None:
+        script = STEP_SCRIPTS["Select cohorts with artifacts"]
+        environment = {"PROFILE_COHORTS": "native omnidocbench-native"}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (
+                root / "benchmark-artifacts/native/benchmarks-rust-baseline-markdown-single-file-native-pdf-fast-b8-1"
+            ).mkdir(parents=True)
+            # Raw validation mkdirs every cohort, so an absent one still has an (empty) root.
+            (root / "benchmark-artifacts/omnidocbench-native").mkdir(parents=True)
+            github_env = root / "github-env"
+
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=root,
+                env={**os.environ, **environment, "GITHUB_ENV": str(github_env)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            assert result.returncode == 0, result.stderr
+            assert github_env.read_text() == "COHORTS_WITH_ARTIFACTS=native\n"
+            assert "no omnidocbench-native artifacts" in result.stdout
+
+    def test_cohort_selection_keeps_a_cohort_whose_aggregate_is_missing(self) -> None:
+        script = STEP_SCRIPTS["Select cohorts with artifacts"]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for cohort in ("native", "omnidocbench-native"):
+                (root / "benchmark-artifacts" / cohort / "run").mkdir(parents=True)
+
+            github_env = root / "github-env"
+            subprocess.run(
+                ["bash", "-c", script],
+                cwd=root,
+                env={
+                    **os.environ,
+                    "PROFILE_COHORTS": "native omnidocbench-native",
+                    "GITHUB_ENV": str(github_env),
+                },
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            # Selection is about raw artifacts only: the aggregate validator is what must fail a
+            # selected cohort whose `aggregated.json` never appeared.
+            assert github_env.read_text() == "COHORTS_WITH_ARTIFACTS=native omnidocbench-native\n"
+            assert "for clicohort in $COHORTS_WITH_ARTIFACTS; do" in STEP_SCRIPTS["Consolidate results (all cohorts)"]
+            assert "for clicohort in $COHORTS_WITH_ARTIFACTS; do" in STEP_SCRIPTS["Validate aggregates (all cohorts)"]
+            assert "for clicohort in $COHORTS_WITH_ARTIFACTS; do" in STEP_SCRIPTS["Prepare cohort release assets"]
 
     def test_smoke_profile_expands_exactly_the_smoke_cells(self) -> None:
         cells = VALIDATOR.workflow_cells(WORKFLOW, "smoke")
