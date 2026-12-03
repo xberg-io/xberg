@@ -1,0 +1,997 @@
+//! Render a cell value the way a spreadsheet viewer shows it.
+//!
+//! Only the number formats a saved workbook commonly carries are rendered: the
+//! `General` format keeps the raw value, and an unsupported format falls back to
+//! it rather than printing a guess.
+
+use calamine::{Data, ExcelDateTime};
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+/// Render a cell value with its saved number format.
+pub(super) fn display_cell(value: &Data, format_code: Option<&str>, show_zeros: bool) -> String {
+    let code = format_code.filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("General"));
+    match value {
+        Data::Float(number) => {
+            if !show_zeros && *number == 0.0 {
+                return String::new();
+            }
+            code.and_then(|code| format_number(*number, code))
+                .unwrap_or_else(|| super::format_cell_to_string(value))
+        }
+        Data::Int(number) => {
+            if !show_zeros && *number == 0 {
+                return String::new();
+            }
+            code.and_then(|code| format_number(*number as f64, code))
+                .unwrap_or_else(|| super::format_cell_to_string(value))
+        }
+        Data::DateTime(value) => code
+            .and_then(|code| format_datetime(value, code))
+            .unwrap_or_else(|| super::format_cell_to_string(&Data::DateTime(*value))),
+        Data::String(text) => display_text(text, code),
+        _ => super::format_cell_to_string(value),
+    }
+}
+
+/// Render a text cell with the format's text (fourth) section.
+///
+/// Excel shows text unchanged when the format has no fourth section. An empty
+/// fourth section hides the text, and `@` in it stands for the cell's text.
+fn display_text(text: &str, code: Option<&str>) -> String {
+    let Some(code) = code else {
+        return text.to_owned();
+    };
+    let sections = split_sections(code);
+    let Some(section) = sections.get(3) else {
+        return text.to_owned();
+    };
+    let chars = section_chars(&section.text);
+    if chars.is_empty() {
+        return String::new();
+    }
+    let mut result = String::with_capacity(text.len());
+    for (symbol, quoted) in chars {
+        if !quoted && symbol == '@' {
+            result.push_str(text);
+        } else {
+            result.push(symbol);
+        }
+    }
+    result
+}
+
+#[derive(Default)]
+struct Section {
+    condition: Option<String>,
+    text: String,
+}
+
+fn split_sections(code: &str) -> Vec<Section> {
+    let mut sections = vec![Section::default()];
+    let mut chars = code.chars().peekable();
+    while let Some(symbol) = chars.next() {
+        let section = sections.last_mut().expect("at least one section");
+        match symbol {
+            '\\' => {
+                section.text.push(symbol);
+                if let Some(next) = chars.next() {
+                    section.text.push(next);
+                }
+            }
+            '"' => {
+                section.text.push(symbol);
+                for next in chars.by_ref() {
+                    section.text.push(next);
+                    if next == '"' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                let mut bracket = String::new();
+                for next in chars.by_ref() {
+                    if next == ']' {
+                        break;
+                    }
+                    bracket.push(next);
+                }
+                if bracket.starts_with(['<', '>', '=']) {
+                    section.condition = Some(bracket);
+                } else if let Some(symbol) = currency_symbol(&bracket) {
+                    // `[$€-407]` names the currency symbol and its locale. Keep the symbol
+                    // as escaped literal text; the locale suffix is not displayed.
+                    for symbol in symbol.chars() {
+                        section.text.push('\\');
+                        section.text.push(symbol);
+                    }
+                }
+            }
+            ';' => sections.push(Section::default()),
+            _ => section.text.push(symbol),
+        }
+    }
+    sections
+}
+
+/// The symbol of a `[$<symbol>-<locale>]` currency token, or `None` for any other bracket.
+///
+/// Excel writes `[$$-409]`, `[$€-407]` or `[$USD-409]`; the trailing locale id is not
+/// part of the displayed text. A token without a symbol (`[$-409]`) adds nothing.
+fn currency_symbol(bracket: &str) -> Option<&str> {
+    let rest = bracket.strip_prefix('$')?;
+    let symbol = match rest.split_once('-') {
+        Some((symbol, _locale)) => symbol,
+        None => rest,
+    };
+    (!symbol.is_empty()).then_some(symbol)
+}
+
+fn condition_admits(condition: &str, value: f64) -> bool {
+    let operator_len = condition
+        .find(|c: char| !matches!(c, '<' | '>' | '='))
+        .unwrap_or(condition.len());
+    let (operator, operand) = condition.split_at(operator_len);
+    let Ok(operand) = operand.trim().parse::<f64>() else {
+        return false;
+    };
+    match operator {
+        "<" => value < operand,
+        "<=" => value <= operand,
+        ">" => value > operand,
+        ">=" => value >= operand,
+        "=" => value == operand,
+        "<>" => value != operand,
+        _ => false,
+    }
+}
+
+/// The index of the section `value` displays with.
+fn select_section(sections: &[Section], value: f64) -> usize {
+    if sections.iter().any(|section| section.condition.is_some()) {
+        return sections
+            .iter()
+            .position(|section| section.condition.as_deref().is_none_or(|c| condition_admits(c, value)))
+            .unwrap_or(sections.len() - 1);
+    }
+    match sections.len() {
+        0 | 1 => 0,
+        2 => {
+            if value < 0.0 {
+                1
+            } else {
+                0
+            }
+        }
+        _ => {
+            if value > 0.0 {
+                0
+            } else if value < 0.0 {
+                1
+            } else {
+                2
+            }
+        }
+    }
+}
+
+/// Raw section characters as `(symbol, quoted)` pairs, with quoted/escaped text
+/// kept as one literal unit.
+fn section_chars(text: &str) -> Vec<(char, bool)> {
+    let mut result = Vec::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(symbol) = chars.next() {
+        match symbol {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    result.push((next, true));
+                }
+            }
+            '?' if chars.peek() == Some(&'/') => {
+                result.push((symbol, false));
+            }
+            '_' | '*' => {
+                chars.next();
+            }
+            '"' => {
+                for next in chars.by_ref() {
+                    if next == '"' {
+                        break;
+                    }
+                    result.push((next, true));
+                }
+            }
+            _ => result.push((symbol, false)),
+        }
+    }
+    result
+}
+
+fn percent_count(chars: &[(char, bool)]) -> u32 {
+    chars
+        .iter()
+        .filter(|(symbol, quoted)| !quoted && *symbol == '%')
+        .count() as u32
+}
+
+fn render_literal(chars: &[(char, bool)]) -> String {
+    chars.iter().map(|(symbol, _)| *symbol).collect()
+}
+
+fn format_number(value: f64, code: &str) -> Option<String> {
+    let sections = split_sections(code);
+    let index = select_section(&sections, value);
+    // Only the section the value displays with decides whether the format needs date
+    // components; a date-looking section that is not selected is not used.
+    if looks_like_date_code(&sections[index].text) {
+        return None;
+    }
+    let chars = section_chars(&sections[index].text);
+    let percent = percent_count(&chars);
+    let scaled = value.abs() * 100f64.powi(percent as i32);
+    // Only the generic (first) section gets an automatic minus; a negative section or
+    // conditional fallthrough prints its own literal and sign.
+    render_number_section(scaled, value < 0.0 && index == 0, &chars)
+}
+
+/// A date/time format needs the value's date components, not its number placeholders.
+fn looks_like_date_code(code: &str) -> bool {
+    let mut quoted = false;
+    let mut bracketed = false;
+    let mut escaped = false;
+    for symbol in code.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match symbol {
+            '\\' => escaped = true,
+            '"' => quoted = !quoted,
+            '[' => bracketed = true,
+            ']' => bracketed = false,
+            _ if !quoted && !bracketed => {
+                if matches!(symbol.to_ascii_lowercase(), 'y' | 'd' | 'h' | 's') {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    code.to_ascii_uppercase().contains("AM/PM")
+}
+
+fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> Option<String> {
+    let Some(first) = chars
+        .iter()
+        .position(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))
+    else {
+        if chars.iter().any(|(symbol, _)| *symbol == '@') {
+            return None;
+        }
+        return Some(render_literal(chars));
+    };
+    let last = chars
+        .iter()
+        .rposition(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))?;
+    let prefix = render_literal(&chars[..first]);
+    let (scale, suffix) = suffix_and_scale(chars, last + 1);
+    let pattern: String = chars[first..=last]
+        .iter()
+        .filter(|(_, quoted)| !quoted)
+        .map(|(symbol, _)| *symbol)
+        .collect();
+    if pattern.contains(['E', 'e', '/']) {
+        return None;
+    }
+
+    let (integer, fraction) = pattern.split_once('.').map_or((pattern.as_str(), ""), |(a, b)| (a, b));
+    let grouping = integer.contains(',');
+    if integer.is_empty() {
+        return None;
+    }
+    let integer_placeholders: usize = integer.chars().filter(|c| matches!(c, '0' | '#' | '?')).count();
+    let integer_zeros = integer.chars().filter(|c| *c == '0').count();
+    let (decimals, required_decimals) = fractional_placeholders(fraction);
+    if integer_placeholders == 0 {
+        return None;
+    }
+
+    let scaled = value / 1000f64.powi(scale as i32);
+    if !scaled.is_finite() {
+        return None;
+    }
+    let (integer_digits, mut decimal_text) = round_to_decimals(scaled, decimals);
+    let mut integer_digits = integer_digits;
+    while integer_digits.len() < integer_zeros {
+        integer_digits.insert(0, '0');
+    }
+    if integer_zeros == 0 && integer_digits.chars().all(|digit| digit == '0') {
+        // An integer part of only `#`/`?` shows no digit for a zero value.
+        integer_digits.clear();
+    }
+    let integer_layout = integer_layout(&chars[first..=last]);
+    let integer_text = render_integer(&integer_digits, &integer_layout, grouping);
+    while decimal_text.len() > required_decimals && decimal_text.ends_with('0') {
+        decimal_text.pop();
+    }
+    let mut number = integer_text;
+    if !decimal_text.is_empty() {
+        number.push('.');
+        number.push_str(&decimal_text);
+    }
+
+    let parentheses = prefix.contains('(') || suffix.contains(')');
+    let explicit_sign = prefix.contains('-') || prefix.contains('+');
+    let mut result = String::with_capacity(prefix.len() + number.len() + suffix.len() + 1);
+    result.push_str(&prefix);
+    if negative && !explicit_sign && !parentheses {
+        result.push('-');
+    }
+    result.push_str(&number);
+    result.push_str(&suffix);
+    Some(result)
+}
+
+/// Split the characters after the last placeholder into scaling commas and suffix text.
+///
+/// An unquoted comma after the last placeholder divides the value by a thousand; it
+/// is not literal suffix text. Escaped or quoted commas stay literal.
+fn suffix_and_scale(chars: &[(char, bool)], start: usize) -> (u32, String) {
+    let mut index = start;
+    let mut scale = 0u32;
+    while matches!(chars.get(index), Some((',', false))) {
+        scale += 1;
+        index += 1;
+    }
+    (scale, render_literal(&chars[index..]))
+}
+
+/// Count the fractional placeholders and the position of the last required (`0`) one.
+///
+/// Required placeholders occupy positions: `0.#0` keeps the final zero even though
+/// `0.0#` may trim it.
+fn fractional_placeholders(fraction: &str) -> (usize, usize) {
+    let mut decimals = 0usize;
+    let mut required_decimals = 0usize;
+    for symbol in fraction.chars().filter(|symbol| matches!(symbol, '0' | '#' | '?')) {
+        decimals += 1;
+        if symbol == '0' {
+            required_decimals = decimals;
+        }
+    }
+    (decimals, required_decimals)
+}
+
+/// Round a non-negative value to `decimals` places on its decimal string.
+///
+/// Excel rounds the displayed decimal digits half away from zero; formatting the
+/// binary float directly rounds its exact binary value instead, which is one unit
+/// off on a tie such as `2.5` with format `0` (Excel: `3`, binary formatting: `2`).
+fn round_to_decimals(value: f64, decimals: usize) -> (String, String) {
+    let text = format!("{value}");
+    let (integer_part, fraction_part) = text.split_once('.').unwrap_or((text.as_str(), ""));
+    if fraction_part.len() <= decimals {
+        let mut fraction = fraction_part.to_owned();
+        fraction.push_str(&"0".repeat(decimals - fraction.len()));
+        return (integer_part.to_owned(), fraction);
+    }
+
+    let kept = &fraction_part[..decimals];
+    let round_up = fraction_part.as_bytes()[decimals] >= b'5';
+    let mut digits: Vec<u8> = integer_part.bytes().chain(kept.bytes()).collect();
+    if round_up {
+        let mut index = digits.len();
+        loop {
+            if index == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            index -= 1;
+            if digits[index] == b'9' {
+                digits[index] = b'0';
+            } else {
+                digits[index] += 1;
+                break;
+            }
+        }
+    }
+    let split = digits.len() - decimals;
+    let integer = String::from_utf8(digits[..split].to_vec()).unwrap_or_default();
+    let fraction = String::from_utf8(digits[split..].to_vec()).unwrap_or_default();
+    (integer, fraction)
+}
+
+enum IntegerItem {
+    Placeholder(char),
+    Literal(char),
+}
+
+/// The integer part's placeholders and literals, in display order.
+///
+/// Unquoted commas are grouping or scaling markers and are not rendered; an unquoted
+/// period starts the fraction. Quoted and escaped characters stay literal, including
+/// text between two placeholders (`0"x"0`).
+fn integer_layout(chars: &[(char, bool)]) -> Vec<IntegerItem> {
+    let mut items = Vec::new();
+    for &(symbol, quoted) in chars {
+        if !quoted && symbol == '.' {
+            break;
+        }
+        if !quoted && symbol == ',' {
+            continue;
+        }
+        if !quoted && matches!(symbol, '0' | '#' | '?') {
+            items.push(IntegerItem::Placeholder(symbol));
+        } else {
+            items.push(IntegerItem::Literal(symbol));
+        }
+    }
+    items
+}
+
+fn render_integer(digits: &str, items: &[IntegerItem], grouping: bool) -> String {
+    if !items.iter().any(|item| matches!(item, IntegerItem::Literal(_))) {
+        return if grouping {
+            group_thousands(digits)
+        } else {
+            digits.to_owned()
+        };
+    }
+
+    // Digits fill placeholders from the right; overflow extends the number to the left.
+    let mut remaining: Vec<char> = digits.chars().collect();
+    let mut slots = vec![None; items.len()];
+    for index in (0..items.len()).rev() {
+        if matches!(items[index], IntegerItem::Placeholder(_))
+            && let Some(digit) = remaining.pop()
+        {
+            slots[index] = Some(digit);
+        }
+    }
+    let mut result: String = remaining.into_iter().collect();
+    for (item, slot) in items.iter().zip(slots) {
+        match item {
+            IntegerItem::Literal(symbol) => result.push(*symbol),
+            IntegerItem::Placeholder('0') => result.push(slot.unwrap_or('0')),
+            IntegerItem::Placeholder('?') => result.push(slot.unwrap_or(' ')),
+            IntegerItem::Placeholder(_) => {
+                if let Some(digit) = slot {
+                    result.push(digit);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn group_thousands(digits: &str) -> String {
+    let mut result = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(digit);
+    }
+    result
+}
+
+#[derive(Clone, Copy)]
+enum DateToken {
+    Year(usize),
+    Month(usize),
+    Day(usize),
+    Hour(usize),
+    Minute(usize),
+    Second(usize),
+    FractionalSecond(usize),
+    Meridiem(Meridiem),
+    Literal(char),
+}
+
+/// An `AM/PM`, `am/pm`, `A/P` or `a/p` token, in the case the saved format uses.
+#[derive(Clone, Copy)]
+struct Meridiem {
+    morning: [char; 2],
+    evening: [char; 2],
+    width: usize,
+}
+
+impl Meridiem {
+    fn parse(token: &str) -> Option<Self> {
+        let (morning, evening) = token.split_once('/')?;
+        let width = morning.chars().count();
+        if width != evening.chars().count() || !(1..=2).contains(&width) {
+            return None;
+        }
+        let mut sides = ([char::default(); 2], [char::default(); 2]);
+        for (index, symbol) in morning.chars().enumerate() {
+            sides.0[index] = symbol;
+        }
+        for (index, symbol) in evening.chars().enumerate() {
+            sides.1[index] = symbol;
+        }
+        Some(Self {
+            morning: sides.0,
+            evening: sides.1,
+            width,
+        })
+    }
+
+    fn text(self, hour: u8) -> [char; 2] {
+        if hour < 12 { self.morning } else { self.evening }
+    }
+}
+
+fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
+    let mut tokens = Vec::new();
+    let mut chars = code.chars().peekable();
+    while let Some(symbol) = chars.next() {
+        match symbol {
+            '\\' => tokens.push(DateToken::Literal(chars.next()?)),
+            '_' | '*' => {
+                chars.next();
+            }
+            '"' => {
+                for next in chars.by_ref() {
+                    if next == '"' {
+                        break;
+                    }
+                    tokens.push(DateToken::Literal(next));
+                }
+            }
+            '[' => {
+                for next in chars.by_ref() {
+                    if next == ']' {
+                        break;
+                    }
+                }
+            }
+            'A' | 'a' => {
+                let token = meridiem_at(symbol, &chars)?;
+                for _ in 1..token.chars().count() {
+                    chars.next()?;
+                }
+                tokens.push(DateToken::Meridiem(Meridiem::parse(&token)?));
+            }
+            '.' if matches!(tokens.last(), Some(DateToken::Second(_))) => {
+                let mut width = 0;
+                while chars.peek() == Some(&'0') {
+                    chars.next();
+                    width += 1;
+                }
+                tokens.push(DateToken::Literal('.'));
+                if width > 0 {
+                    tokens.push(DateToken::FractionalSecond(width));
+                }
+            }
+            symbol if symbol.is_ascii_alphabetic() => {
+                let mut width = 1;
+                while chars.peek().is_some_and(|next| next.eq_ignore_ascii_case(&symbol)) {
+                    chars.next();
+                    width += 1;
+                }
+                tokens.push(match symbol.to_ascii_lowercase() {
+                    'y' => DateToken::Year(width),
+                    'm' => DateToken::Month(width),
+                    'd' => DateToken::Day(width),
+                    'h' => DateToken::Hour(width),
+                    's' => DateToken::Second(width),
+                    _ => return None,
+                });
+            }
+            other => tokens.push(DateToken::Literal(other)),
+        }
+    }
+    resolve_minutes(&mut tokens);
+    Some(tokens)
+}
+
+/// The meridiem token starting at `first`, matched case-insensitively at this position.
+fn meridiem_at(first: char, chars: &std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let token: String = std::iter::once(first).chain(chars.clone().take(4)).collect();
+    let upper = token.to_ascii_uppercase();
+    let width = if upper.starts_with("AM/PM") {
+        5
+    } else if upper.starts_with("A/P") {
+        3
+    } else {
+        return None;
+    };
+    Some(token.chars().take(width).collect())
+}
+
+fn resolve_minutes(tokens: &mut [DateToken]) {
+    for index in 0..tokens.len() {
+        if let DateToken::Month(width) = tokens[index] {
+            let after_hour =
+                previous_time_token(tokens, index).is_some_and(|token| matches!(token, DateToken::Hour(_)));
+            let before_second =
+                next_time_token(tokens, index).is_some_and(|token| matches!(token, DateToken::Second(_)));
+            if width <= 2 && (after_hour || before_second) {
+                tokens[index] = DateToken::Minute(width);
+            }
+        }
+    }
+}
+
+/// The closest date/time token before `index`, looking across separator literals.
+fn previous_time_token(tokens: &[DateToken], index: usize) -> Option<&DateToken> {
+    tokens[..index]
+        .iter()
+        .rev()
+        .find(|token| !matches!(token, DateToken::Literal(_)))
+}
+
+/// The closest date/time token after `index`, looking across separator literals.
+fn next_time_token(tokens: &[DateToken], index: usize) -> Option<&DateToken> {
+    tokens[index + 1..]
+        .iter()
+        .find(|token| !matches!(token, DateToken::Literal(_)))
+}
+
+fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
+    if value.is_duration() {
+        return None;
+    }
+    // A date format can still carry several `;`-separated sections. Tokenizing the whole code
+    // would render each section and join them, so pick the section a positive serial displays
+    // with first, as Excel does.
+    let sections = split_sections(code);
+    let section = sections.get(select_section(&sections, value.as_f64()))?;
+    let code = section.text.as_str();
+    if code.trim().is_empty() {
+        return Some(String::new());
+    }
+    let tokens = date_tokens(code)?;
+    let has_date_token = tokens.iter().any(|token| {
+        matches!(
+            token,
+            DateToken::Year(_)
+                | DateToken::Month(_)
+                | DateToken::Day(_)
+                | DateToken::Hour(_)
+                | DateToken::Minute(_)
+                | DateToken::Second(_)
+        )
+    });
+    if !has_date_token {
+        // A selected conditional section can be literal-only (`;` then `"archived"`), which
+        // Excel shows as that text rather than falling back to the raw serial.
+        return Some(
+            tokens
+                .iter()
+                .filter_map(|token| match token {
+                    DateToken::Literal(symbol) => Some(*symbol),
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
+    let (year, month, day, hour, minute, second, millis) = value.to_ymd_hms_milli();
+    let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem(_)));
+    let mut result = String::with_capacity(code.len() + 8);
+    for token in tokens {
+        match token {
+            DateToken::Year(width) if width <= 2 => result.push_str(&format!("{:02}", year % 100)),
+            DateToken::Year(_) => result.push_str(&format!("{year:04}")),
+            DateToken::Month(width) if width >= 5 => result.push_str(&MONTHS[(month - 1) as usize][..1]),
+            DateToken::Month(width) if width >= 4 => result.push_str(MONTHS[(month - 1) as usize]),
+            DateToken::Month(3) => result.push_str(&MONTHS[(month - 1) as usize][..3]),
+            DateToken::Month(1) => result.push_str(&month.to_string()),
+            DateToken::Month(_) => result.push_str(&format!("{month:02}")),
+            DateToken::Day(width) if width >= 4 => result.push_str(weekday_name(year, month, day)),
+            DateToken::Day(3) => result.push_str(&weekday_name(year, month, day)[..3]),
+            DateToken::Day(1) => result.push_str(&day.to_string()),
+            DateToken::Day(_) => result.push_str(&format!("{day:02}")),
+            DateToken::Hour(width) => {
+                let shown = if meridiem {
+                    let hour = hour % 12;
+                    if hour == 0 { 12 } else { hour }
+                } else {
+                    hour
+                };
+                if width == 1 {
+                    result.push_str(&shown.to_string());
+                } else {
+                    result.push_str(&format!("{shown:02}"));
+                }
+            }
+            DateToken::Minute(1) => result.push_str(&minute.to_string()),
+            DateToken::Minute(_) => result.push_str(&format!("{minute:02}")),
+            DateToken::Second(1) => result.push_str(&second.to_string()),
+            DateToken::Second(_) => result.push_str(&format!("{second:02}")),
+            DateToken::FractionalSecond(width) => {
+                let mut fraction = format!("{millis:03}");
+                while fraction.len() < width {
+                    fraction.push('0');
+                }
+                result.push_str(&fraction[..width]);
+            }
+            DateToken::Meridiem(meridiem) => {
+                for symbol in &meridiem.text(hour)[..meridiem.width] {
+                    result.push(*symbol);
+                }
+            }
+            DateToken::Literal(symbol) => result.push(symbol),
+        }
+    }
+    Some(result)
+}
+
+/// The weekday of a calendar date, from Sakamoto's day-of-week algorithm.
+fn weekday_name(year: u16, month: u8, day: u8) -> &'static str {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let mut year = i32::from(year);
+    let month = usize::from(month);
+    if month < 3 {
+        year -= 1;
+    }
+    let index = year + year / 4 - year / 100 + year / 400 + OFFSETS[month - 1] + i32::from(day);
+    WEEKDAYS[index.rem_euclid(7) as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calamine::ExcelDateTimeType;
+
+    #[test]
+    fn should_apply_grouping_and_fixed_decimals() {
+        assert_eq!(format_number(1234.5, "#,##0.00"), Some("1,234.50".to_string()));
+    }
+
+    #[test]
+    fn should_apply_percentage_formats() {
+        assert_eq!(format_number(0.125, "0.0%"), Some("12.5%".to_string()));
+    }
+
+    #[test]
+    fn should_pad_leading_zeros() {
+        assert_eq!(format_number(7.0, "0000"), Some("0007".to_string()));
+    }
+
+    #[test]
+    fn should_render_literal_zero_section() {
+        assert_eq!(format_number(0.0, "0;-0;\"-\""), Some("-".to_string()));
+    }
+
+    #[test]
+    fn should_hide_values_with_empty_sections() {
+        assert_eq!(format_number(12.5, ";;;"), Some(String::new()));
+    }
+
+    #[test]
+    fn should_add_a_sign_for_a_negative_value() {
+        assert_eq!(format_number(-1234.5, "#,##0.00"), Some("-1,234.50".to_string()));
+        assert_eq!(
+            format_number(-1234.5, "#,##0.00;(#,##0.00)"),
+            Some("(1,234.50)".to_string())
+        );
+    }
+
+    #[test]
+    fn should_show_a_saved_date_with_its_format() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "dd/mm/yyyy"), Some("01/01/2024".to_string()));
+    }
+
+    #[test]
+    fn should_render_only_the_selected_date_section() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&date, "yyyy-mm-dd;yyyy-mm-dd"),
+            Some("2024-01-01".to_string())
+        );
+        assert_eq!(format_datetime(&date, "yyyy-mm-dd;@"), Some("2024-01-01".to_string()));
+    }
+
+    #[test]
+    fn should_select_a_date_section_with_the_stored_serial() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&date, "[>=45000]yyyy-mm-dd;dd/mm/yyyy"),
+            Some("2024-01-01".to_string())
+        );
+        assert_eq!(
+            format_datetime(&date, "[>=46000]yyyy-mm-dd;dd/mm/yyyy"),
+            Some("01/01/2024".to_string())
+        );
+    }
+
+    #[test]
+    fn should_hide_a_date_whose_selected_section_is_empty() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "[<45000]yyyy-mm-dd;"), Some(String::new()));
+    }
+
+    #[test]
+    fn should_render_a_literal_only_selected_date_section() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&date, "[<45000]yyyy-mm-dd;\"archived\""),
+            Some("archived".to_string())
+        );
+    }
+
+    #[test]
+    fn should_keep_raw_values_for_general_format() {
+        assert_eq!(display_cell(&Data::Float(12.5), Some("General"), true), "12.5");
+    }
+
+    #[test]
+    fn should_hide_zero_when_the_sheet_hides_zeros() {
+        assert_eq!(display_cell(&Data::Float(0.0), Some("0"), false), "");
+    }
+
+    #[test]
+    fn should_keep_a_numeric_value_raw_for_a_text_format() {
+        assert_eq!(format_number(7.0, "@"), None);
+    }
+
+    #[test]
+    fn should_round_an_exact_tie_half_away_from_zero() {
+        assert_eq!(format_number(2.5, "0"), Some("3".to_string()));
+        assert_eq!(format_number(1.25, "0.0"), Some("1.3".to_string()));
+        assert_eq!(format_number(1.005, "0.00"), Some("1.01".to_string()));
+    }
+
+    #[test]
+    fn should_keep_a_literal_between_number_placeholders() {
+        assert_eq!(format_number(5.0, "0\"x\"0"), Some("0x5".to_string()));
+        assert_eq!(format_number(1234.0, "0\"x\"0"), Some("123x4".to_string()));
+    }
+
+    #[test]
+    fn should_trim_optional_fraction_zeros_down_to_the_required_placeholders() {
+        assert_eq!(format_number(1.5, "0.0#"), Some("1.5".to_string()));
+        assert_eq!(format_number(1.5, "#,##0.0#"), Some("1.5".to_string()));
+        assert_eq!(format_number(1234.5, "#,##0.0#"), Some("1,234.5".to_string()));
+        assert_eq!(format_number(1.55, "0.0#"), Some("1.55".to_string()));
+        assert_eq!(format_number(1.0, "0.0#"), Some("1.0".to_string()));
+    }
+
+    #[test]
+    fn should_keep_the_zero_at_a_required_placeholder_after_an_optional_one() {
+        assert_eq!(format_number(1.2, "0.#0"), Some("1.20".to_string()));
+        assert_eq!(format_number(1.0, "0.#0"), Some("1.00".to_string()));
+    }
+
+    #[test]
+    fn should_scale_by_trailing_unquoted_commas() {
+        assert_eq!(format_number(12_000.0, "#,"), Some("12".to_string()));
+        assert_eq!(format_number(12_000.0, "#,##0,"), Some("12".to_string()));
+        assert_eq!(format_number(1_000_000.0, "0.0,,\"M\""), Some("1.0M".to_string()));
+        assert_eq!(format_number(12_000.0, "0\",\""), Some("12000,".to_string()));
+    }
+
+    #[test]
+    fn should_hide_text_with_an_empty_text_section() {
+        assert_eq!(
+            display_cell(&Data::String("archive".to_string()), Some(";;;"), true),
+            ""
+        );
+        assert_eq!(
+            display_cell(&Data::String("shown".to_string()), Some(";;;\"shown\""), true),
+            "shown"
+        );
+        assert_eq!(
+            display_cell(&Data::String("kept".to_string()), Some(";;;@"), true),
+            "kept"
+        );
+        assert_eq!(
+            display_cell(&Data::String("kept".to_string()), Some("0.00"), true),
+            "kept"
+        );
+    }
+
+    #[test]
+    fn should_render_weekday_tokens() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "ddd"), Some("Mon".to_string()));
+        assert_eq!(format_datetime(&date, "dddd"), Some("Monday".to_string()));
+        assert_eq!(format_datetime(&date, "d"), Some("1".to_string()));
+        assert_eq!(format_datetime(&date, "dd"), Some("01".to_string()));
+    }
+
+    #[test]
+    fn should_read_minutes_across_a_time_separator() {
+        let noonish = ExcelDateTime::new(45292.0 + 45_296.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&noonish, "h:mm"), Some("12:34".to_string()));
+        assert_eq!(format_datetime(&noonish, "h:mm:ss"), Some("12:34:56".to_string()));
+        assert_eq!(format_datetime(&noonish, "mm:ss"), Some("34:56".to_string()));
+        assert_eq!(format_datetime(&noonish, "mm/dd/yyyy"), Some("01/01/2024".to_string()));
+    }
+
+    #[test]
+    fn should_not_add_an_automatic_minus_for_a_negative_section() {
+        assert_eq!(format_number(-1234.0, "#,##0;#,##0"), Some("1,234".to_string()));
+        assert_eq!(format_number(-1234.0, "#,##0"), Some("-1,234".to_string()));
+    }
+
+    #[test]
+    fn should_drop_a_zero_integer_digit_for_optional_placeholders() {
+        assert_eq!(format_number(0.0, "#.##"), Some(String::new()));
+        assert_eq!(format_number(0.5, "#.##"), Some(".5".to_string()));
+        assert_eq!(format_number(0.0, "#"), Some(String::new()));
+    }
+
+    #[test]
+    fn should_keep_the_currency_symbol_from_a_locale_token() {
+        assert_eq!(format_number(12.5, "[$€-407]0.00"), Some("€12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$$-409]#,##0.00"), Some("$12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$USD-409]0.00"), Some("USD12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$€]0.00"), Some("€12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$-409]0.00"), Some("12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$-x-sysdate]0.00"), Some("12.50".to_string()));
+    }
+
+    #[test]
+    fn should_reject_lowercase_scientific_notation() {
+        assert_eq!(format_number(12.25, "0.00e+00"), None);
+        assert_eq!(format_number(12.25, "0.00E+00"), None);
+        assert_eq!(format_number(12.25, "##0.0e-0"), None);
+    }
+
+    #[test]
+    fn should_render_the_saved_meridiem_in_its_own_case_and_length() {
+        let afternoon = ExcelDateTime::new(45292.0 + 59_760.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&afternoon, "h:mm AM/PM"), Some("4:36 PM".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm am/pm"), Some("4:36 pm".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm A/P"), Some("4:36 P".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm a/p"), Some("4:36 p".to_string()));
+        let morning = ExcelDateTime::new(45292.0 + 9_000.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&morning, "h:mm am/pm"), Some("2:30 am".to_string()));
+        assert_eq!(format_datetime(&morning, "h:mm A/P"), Some("2:30 A".to_string()));
+    }
+
+    #[test]
+    fn should_render_saved_fractional_seconds() {
+        let timestamp = ExcelDateTime::new(45292.0 + 45_296.75 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&timestamp, "h:mm:ss.00"),
+            Some("12:34:56.75".to_string())
+        );
+        assert_eq!(format_datetime(&timestamp, "mm:ss.0"), Some("34:56.7".to_string()));
+        assert_eq!(
+            format_datetime(&timestamp, "h:mm:ss.000"),
+            Some("12:34:56.750".to_string())
+        );
+        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:56".to_string()));
+    }
+
+    #[test]
+    fn should_render_the_month_initial_for_five_month_letters() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "mmmm"), Some("January".to_string()));
+        assert_eq!(format_datetime(&date, "mmmmm"), Some("J".to_string()));
+    }
+
+    #[test]
+    fn should_ignore_date_tokens_in_an_unselected_number_section() {
+        assert_eq!(format_number(12.5, "0.00;yyyy-mm-dd"), Some("12.50".to_string()));
+        assert_eq!(format_number(-12.5, "0.00;yyyy-mm-dd"), None);
+    }
+}
