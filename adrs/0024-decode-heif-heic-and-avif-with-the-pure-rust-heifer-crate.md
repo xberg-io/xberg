@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-01
-decision-makers: []
+decision-makers: ["Na'aman Hirschfeld"]
 consulted: []
 informed: []
 ---
@@ -42,16 +42,13 @@ is the only option that removes the native stack and its licensing from every
 channel. The hybrid option keeps all the plumbing and the LGPL obligations for
 the few files heifer rejects.
 
-`heic` depends on `heifer` 0.10.2. `extraction/heif.rs` reads the image with
+`heic` depends on `heifer` 0.11.0. `extraction/heif.rs` reads the image with
 `heifer::read_info`, checks its dimensions against `SecurityLimits` before any
-pixel is decoded, and decodes to sRGB with `heifer::decode_srgb_rgba8` under
-`Options::with_max_pixels` (scaled to one-quarter of `max_content_size / 4` to
-account for `heifer`'s 4x derived-image pixel allowance, without enabling
-`with_fallback_to_coded_color`). Because `heifer` 0.10.2 rejects PQ/HLG HDR
-transfer characteristics on the strict sRGB path, `extraction/heif.rs` and
-`core/image_encode.rs` fall back to `heifer::decode_hdr_with_options` with
-Reinhard shoulder tone-mapping only when that HDR error occurs, and re-encode
-PNG as before. HEIF output (`ImageOutputFormat::Heif`) is encoded with
+pixel is decoded, decodes to sRGB with `heifer::decode_srgb_rgba8` (PQ and HLG
+images are tone-mapped, colour it cannot convert is refused), and re-encodes PNG
+as before. `Options::with_max_pixels` is `max_content_size / 12`: one image fits
+its three RGBA buffers in the budget, and so do the canvas and layers of a
+derived image, which heifer limits to three times that cap. HEIF output (`ImageOutputFormat::Heif`) is encoded with
 `heifer::EncodeOptions` via `encode_rgba8`. The `xberg-libheif` crate is removed and
 no longer published. `heic-dynamic` stays as an alias of `heic` so existing
 feature lists still build.
@@ -73,10 +70,9 @@ The Windows `-no-gpl-lgpl` CLI archive and its licence audit are removed: with n
 codec to compile out it would match the default archive. The x265 archive and
 image checks stay, as guards against a native codec coming back.
 
-Accepting this decision will supersede ADR-0015 (no artifact links x265 or
-libheif, so the NIF needs no GPL licence or source offer), ADR-0016 (no Windows
-libheif to link) and ADR-0019 (no libheif to open). Their status stays
-`accepted` until this record moves from `proposed` to `accepted`.
+This supersedes ADR-0015 (no artifact links x265 or libheif, so the NIF needs no
+GPL licence or source offer), ADR-0016 (no Windows libheif to link) and ADR-0019
+(no libheif to open).
 
 ### Consequences
 
@@ -130,4 +126,4 @@ stages or verifies a native HEIF codec again.
 * Supersedes [ADR-0015](0015-publish-the-encoder-enabled-elixir-nif-under-gpl-3-0-or-later.md),
   [ADR-0016](0016-link-the-windows-libheif-decoders-dynamically-to-meet-lgpl-3-0.md) and
   [ADR-0019](0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md).
-  Their status is `superseded by ADR-0024`.
+  ADR-0015 and ADR-0016 are locked and stay unedited; the decisions index shows them as superseded.
