@@ -1394,7 +1394,7 @@ geo = { workspace = true, optional = true }
 hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"], optional = true }
 hayro-jpeg2000 = { version = "0.5.0", default-features = false, features = ["std", "simd"], optional = true }
 # Pure-Rust HEIC/HEIF/AVIF decoder and HEVC encoder behind `heic` (xberg-io/xberg#3478). ~keep
-heifer = { version = "0.10.2", default-features = false, features = ["avif", "encoder"], optional = true }
+heifer = { version = "0.11.0", default-features = false, features = ["avif", "encoder"], optional = true }
 hex = { workspace = true }
 html-escape = { version = "0.3.1", optional = true }
 html-to-markdown-rs = { workspace = true, features = ["inline-images", "metadata"], optional = true }
