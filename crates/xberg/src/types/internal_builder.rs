@@ -22,11 +22,12 @@
 
 use ahash::AHashMap;
 
+use self::continuation::continuation_join;
 use super::document_structure::{ContentLayer, TextAnnotation};
 use super::extraction::BoundingBox;
 use super::internal::{
-    ElementKind, InternalDocument, InternalElement, InternalElementId, RECORD_GROUP_LABEL, Relationship,
-    RelationshipKind, RelationshipTarget,
+    ElementKind, InternalDocument, InternalElement, InternalElementId, MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
+    RECORD_GROUP_LABEL, Relationship, RelationshipKind, RelationshipTarget,
 };
 use super::metadata::Metadata;
 use super::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElementLevel, OcrRotation};
@@ -676,8 +677,9 @@ impl InternalDocumentBuilder {
     }
 
     /// Append a wrapped remainder to an already-pushed element, joining it to the text before
-    /// it: a line-wrap hyphen is dropped, any other boundary keeps one space. The continuation's
-    /// annotation offsets move past the joined prefix.
+    /// it: a genuine line-wrap hyphen is dropped, a lexical or suspended hyphen is kept, and any
+    /// other boundary keeps one space. The continuation's annotation offsets move past the joined
+    /// prefix, and the plain-text mirror of a native-math element is joined the same way.
     pub fn append_continuation(&mut self, index: u32, text: &str, annotations: &[TextAnnotation]) {
         let Some(elem) = self.doc.elements.get_mut(index as usize) else {
             return;
@@ -688,10 +690,12 @@ impl InternalDocumentBuilder {
         }
         // Trimming moves the continuation's bytes back, so its ranges must move with them.
         let removed = u32::try_from(text.len() - continuation.len()).unwrap_or(0);
-        let trimmed = elem.text.trim_end();
-        let hyphen_join = trimmed.ends_with('-') && continuation.starts_with(char::is_lowercase);
-        let separator = if hyphen_join {
-            elem.text.truncate(trimmed.len() - 1);
+        let join = continuation_join(&elem.text, continuation);
+        if join.welded {
+            let trimmed = elem.text.trim_end().len();
+            if let Some(hyphen) = elem.text[..trimmed].chars().next_back() {
+                elem.text.truncate(trimmed - hyphen.len_utf8());
+            }
             // The removed hyphen's own ranges end past the retained prefix.
             let retained = elem.text.len() as u32;
             elem.annotations.retain_mut(|annotation| {
@@ -699,15 +703,27 @@ impl InternalDocumentBuilder {
                 annotation.end = annotation.end.min(retained);
                 annotation.start < annotation.end
             });
-            ""
-        } else if elem.text.is_empty() || elem.text.ends_with(char::is_whitespace) {
-            ""
-        } else {
-            " "
-        };
-        let offset = elem.text.len() as u32 + separator.len() as u32;
-        elem.text.push_str(separator);
+        }
+        let offset = elem.text.len() as u32 + join.separator.len() as u32;
+        elem.text.push_str(join.separator);
         elem.text.push_str(continuation);
+        // A native-math item renders its plain form from this attribute, so a continuation
+        // appended only to `text` would be missing from plain output.
+        if let Some(plain) = elem
+            .attributes
+            .as_mut()
+            .and_then(|attributes| attributes.get_mut(MARKDOWN_PLAIN_TEXT_ATTRIBUTE))
+        {
+            let plain_join = continuation_join(plain, continuation);
+            if plain_join.welded {
+                let trimmed = plain.trim_end().len();
+                if let Some(hyphen) = plain[..trimmed].chars().next_back() {
+                    plain.truncate(trimmed - hyphen.len_utf8());
+                }
+            }
+            plain.push_str(plain_join.separator);
+            plain.push_str(continuation);
+        }
         for annotation in annotations {
             let start = annotation.start.saturating_sub(removed);
             let end = annotation.end.saturating_sub(removed);
@@ -943,5 +959,6 @@ pub(crate) fn display_math_spans(cell: &str) -> Vec<String> {
     out
 }
 
+mod continuation;
 #[cfg(test)]
 mod tests;
