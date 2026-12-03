@@ -893,7 +893,12 @@ impl PageOcrContext<'_> {
                         stored_jpegs: None,
                         cancel_token: config.cancel_token.as_ref(),
                         use_proven_source_dpi: false,
-                        proven_read: None,
+                        // The caller's thresholds reach the page-level gate. With no proven
+                        // resolution the per-image judge stays off. ~keep
+                        proven_read: Some(ProvenReadPolicy {
+                            thresholds: &ocr_output_thresholds,
+                            warn_when_kept: false,
+                        }),
                         emit_progress: true,
                     },
                 )

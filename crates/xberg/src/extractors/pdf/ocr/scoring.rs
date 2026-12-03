@@ -1191,6 +1191,16 @@ pub(super) fn accept_or_reject_ocr_page(
     }
 }
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const RETAINED_NOISE_DISPOSITION: &str =
+    "its text was retained. Set discard_suspected_ocr_noise to true to discard suspected noise.";
+
+/// Whether a warning says that the noisy text of its page was kept.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn is_retained_noise_warning(warning: &crate::types::ProcessingWarning) -> bool {
+    warning.message.ends_with(RETAINED_NOISE_DISPOSITION)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_noise_warning(
     verdict: &OcrPageNoiseVerdict,
     thresholds: &OcrQualityThresholds,
@@ -1231,7 +1241,7 @@ pub(super) fn ocr_noise_warning(
     let disposition = if verdict.discarded {
         "its text was discarded because discard_suspected_ocr_noise is enabled."
     } else {
-        "its text was retained. Set discard_suspected_ocr_noise to true to discard suspected noise."
+        RETAINED_NOISE_DISPOSITION
     };
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("ocr"),
