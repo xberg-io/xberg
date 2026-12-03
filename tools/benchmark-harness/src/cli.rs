@@ -66,6 +66,10 @@ pub(crate) enum CliCohort {
     OcrStructured,
     /// OCR structured document-image cohort (ocr-images-structured-v2)
     ImagesStructured,
+    /// OmniDocBench text-layer pages (omnidocbench-native-v1)
+    OmnidocbenchNative,
+    /// OmniDocBench scans (omnidocbench-ocr-v1)
+    OmnidocbenchOcr,
 }
 
 impl From<CliCohort> for benchmark_harness::bench_matrix::Cohort {
@@ -83,6 +87,8 @@ impl From<CliCohort> for benchmark_harness::bench_matrix::Cohort {
             CliCohort::NativeStructured => Cohort::NativeStructured,
             CliCohort::OcrStructured => Cohort::OcrStructured,
             CliCohort::ImagesStructured => Cohort::ImagesStructured,
+            CliCohort::OmnidocbenchNative => Cohort::OmnidocbenchNative,
+            CliCohort::OmnidocbenchOcr => Cohort::OmnidocbenchOcr,
         }
     }
 }

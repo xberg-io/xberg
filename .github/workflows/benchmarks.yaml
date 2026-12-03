@@ -182,8 +182,14 @@ jobs:
           scripts/ci/benchmarks/validate-workflow-matrix.py --profile full
           scripts/ci/benchmarks/validate-workflow-matrix.py --profile smoke
 
+      - name: Validate OmniDocBench cohort fixtures resolve
+        run: scripts/ci/benchmarks/validate-cohort-fixtures.py
+
       - name: Package reference corpus cache
-        run: tar -C test_documents -cf corpus-cache.tar .corpus-cache/pdf .corpus-cache/ground_truth
+        run: >-
+          tar -C test_documents -cf corpus-cache.tar
+          --exclude='.reference-ocr-cache/omnidocbench/corpus.lock.fragment.json'
+          .corpus-cache/pdf .corpus-cache/ground_truth .reference-ocr-cache/omnidocbench
 
       - name: Upload reference corpus cache
         uses: actions/upload-artifact@v7
@@ -267,6 +273,9 @@ jobs:
         env:
           GCP_BENCHMARK_BUCKET: ${{ secrets.GCP_BENCHMARK_BUCKET }}
         run: scripts/benchmarks/restore-corpus-cache.sh
+
+      - name: Validate OmniDocBench cohort fixtures resolve
+        run: scripts/ci/benchmarks/validate-cohort-fixtures.py
 
       # ~keep These deterministic tests validate configuration and artifact contracts; they do
       # ~keep not measure the release binaries built by setup and must not trigger another fat-LTO link.
@@ -352,6 +361,8 @@ jobs:
           - native-email-fast
           - native-data-fast
           - ocr-images-fast
+          - omnidocbench-native-v1
+          - omnidocbench-ocr-v1
         # One value per run; `exclude` entries keyed on `profile: smoke` trim a smoke run to the
         # cells in bench_matrix's SMOKE_ARTIFACTS (validate-workflow-matrix.py --profile smoke). ~keep
         profile: ["${{ inputs.profile || 'full' }}"]
@@ -364,6 +375,9 @@ jobs:
         # Layout pipelines run markdown only (plain output discards layout structure). The auto-OCR
         # variants leave force_ocr unset and run only on the OCR PDF cohort (image fixtures are OCR'd
         # regardless, so an image cell would duplicate the baseline); they are optional cells.
+        # OmniDocBench is a 100/50-page reference corpus (test_documents/.reference-ocr-cache):
+        # run it markdown/single-file only, the native pages on baseline+layout and the scans on
+        # auto-ocr+sceptre-ort, so the matrix stays bounded. Smoke never runs it.
         # NOTE: keep this block a clean list of `- {...}` entries — the validate-workflow-matrix.py
         # exclude parser stops at the first non-entry line, so do not intersperse comments here.
         exclude:
@@ -438,6 +452,26 @@ jobs:
           - { profile: smoke, cohort: native-data-fast }
           - { profile: smoke, mode: batch, cohort: ocr-pdf-fast-b4 }
           - { profile: smoke, mode: batch, cohort: ocr-images-fast }
+          - { cohort: omnidocbench-native-v1, pipeline: baseline-paddle }
+          - { cohort: omnidocbench-native-v1, pipeline: layout-paddle }
+          - { cohort: omnidocbench-native-v1, pipeline: sceptre-ort }
+          - { cohort: omnidocbench-native-v1, pipeline: sceptre-ort-layout }
+          - { cohort: omnidocbench-native-v1, pipeline: sceptre-ort-autorotate }
+          - { cohort: omnidocbench-native-v1, pipeline: auto-ocr }
+          - { cohort: omnidocbench-native-v1, pipeline: auto-ocr-paddle }
+          - { cohort: omnidocbench-native-v1, output_format: plaintext }
+          - { cohort: omnidocbench-native-v1, mode: batch }
+          - { cohort: omnidocbench-ocr-v1, pipeline: baseline }
+          - { cohort: omnidocbench-ocr-v1, pipeline: layout }
+          - { cohort: omnidocbench-ocr-v1, pipeline: baseline-paddle }
+          - { cohort: omnidocbench-ocr-v1, pipeline: layout-paddle }
+          - { cohort: omnidocbench-ocr-v1, pipeline: sceptre-ort-layout }
+          - { cohort: omnidocbench-ocr-v1, pipeline: sceptre-ort-autorotate }
+          - { cohort: omnidocbench-ocr-v1, pipeline: auto-ocr-paddle }
+          - { cohort: omnidocbench-ocr-v1, output_format: plaintext }
+          - { cohort: omnidocbench-ocr-v1, mode: batch }
+          - { profile: smoke, cohort: omnidocbench-native-v1 }
+          - { profile: smoke, cohort: omnidocbench-ocr-v1 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -600,6 +634,11 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          # OmniDocBench descriptors live beside the committed corpus, not under fixtures/. ~keep
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
+          # One locked text-layer page has a known native extraction gap (99/100), and its cells
+          # are contractually optional; every other xberg cohort keeps the strict 1.0 default. ~keep
+          MIN_SUCCESS_RATE: ${{ matrix.cohort == 'omnidocbench-native-v1' && '0.99' || '' }}
         run: scripts/benchmarks/run-benchmark.sh
 
       - name: Upload artifacts
@@ -835,6 +874,8 @@ jobs:
           - native-markup-fast
           - native-data-fast
           - ocr-images-fast
+          - omnidocbench-native-v1
+          - omnidocbench-ocr-v1
         # One value per run; `exclude` entries keyed on `profile: smoke` trim a smoke run to the
         # cells in bench_matrix's SMOKE_ARTIFACTS (validate-workflow-matrix.py --profile smoke). ~keep
         profile: ["${{ inputs.profile || 'full' }}"]
@@ -846,6 +887,12 @@ jobs:
           - { profile: smoke, cohort: native-markup-fast }
           - { profile: smoke, cohort: native-data-fast }
           - { profile: smoke, cohort: ocr-images-fast }
+          - { profile: smoke, cohort: omnidocbench-native-v1 }
+          - { profile: smoke, cohort: omnidocbench-ocr-v1 }
+          - { cohort: omnidocbench-native-v1, mode: batch }
+          - { cohort: omnidocbench-native-v1, output_format: plaintext }
+          - { cohort: omnidocbench-ocr-v1, mode: batch }
+          - { cohort: omnidocbench-ocr-v1, output_format: plaintext }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -944,6 +991,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
         run: scripts/benchmarks/run-benchmark.sh
 
@@ -976,7 +1024,16 @@ jobs:
         output_format: [markdown, plaintext]
         # MarkItDown emits markdown; run it over PDF plus the office/markup/ebook/data families it
         # supports (EPUB only within ebook).
-        cohort: [native-pdf-fast-b8, native-office-fast, native-markup-fast, native-ebook-fast, native-data-fast]
+        cohort:
+          [
+            native-pdf-fast-b8,
+            native-office-fast,
+            native-markup-fast,
+            native-ebook-fast,
+            native-data-fast,
+            omnidocbench-native-v1,
+            omnidocbench-ocr-v1,
+          ]
         exclude:
           - output_format: plaintext
     steps:
@@ -1047,6 +1104,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
         run: scripts/benchmarks/run-benchmark.sh
 
@@ -1089,6 +1147,8 @@ jobs:
             native-data-fast,
             ocr-pdf-fast-b4,
             ocr-images-fast,
+            omnidocbench-native-v1,
+            omnidocbench-ocr-v1,
           ]
     steps:
       - uses: actions/checkout@v7
@@ -1163,6 +1223,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
         run: scripts/benchmarks/run-benchmark.sh
 
@@ -1198,6 +1259,8 @@ jobs:
           - native-data-fast
           - ocr-pdf-fast-b4
           - ocr-images-fast
+          - omnidocbench-native-v1
+          - omnidocbench-ocr-v1
         exclude:
           - output_format: markdown
     steps:
@@ -1259,6 +1322,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
         run: scripts/benchmarks/run-benchmark.sh
 
       - name: Upload artifacts
@@ -1289,8 +1353,9 @@ jobs:
         mode: [single-file]
         output_format: [markdown, plaintext]
         # This comparison measures PyMuPDF4LLM's text-layer path, so it runs the PDF and ebook
-        # families and explicitly keeps its optional OCR path disabled.
-        cohort: [native-pdf-fast-b8, native-ebook-fast]
+        # families plus the OmniDocBench text-layer cohort (reference-only, hence the separate
+        # fixtures root below) and explicitly keeps its optional OCR path disabled.
+        cohort: [native-pdf-fast-b8, native-ebook-fast, omnidocbench-native-v1]
         exclude:
           - output_format: plaintext
     steps:
@@ -1370,6 +1435,7 @@ jobs:
           TIMEOUT: ${{ github.event.inputs.timeout }}
           TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
         run: scripts/benchmarks/run-benchmark.sh
 
@@ -1527,7 +1593,7 @@ jobs:
         mode: [single-file]
         output_format: [markdown, plaintext]
         # MinerU handles PDF (native + OCR) and document images.
-        cohort: [native-pdf-fast-b8, ocr-pdf-fast-b4, ocr-images-fast]
+        cohort: [native-pdf-fast-b8, ocr-pdf-fast-b4, ocr-images-fast, omnidocbench-native-v1, omnidocbench-ocr-v1]
         exclude:
           - output_format: plaintext
     steps:
@@ -1652,6 +1718,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
           UV_NO_SYNC: "1"
           # Belt-and-suspenders: cap any stray unbounded network call (offline) so it
           # fails fast and loud instead of hanging the full timeout. Bench-only, so the
@@ -1683,7 +1750,16 @@ jobs:
         output_format: [markdown, plaintext]
         # lit converts office, csv and tsv through LibreOffice (installed below) and rasterizes
         # images itself. Markup, ebook and email hold no format lit accepts. ~keep
-        cohort: [native-pdf-fast-b8, ocr-pdf-fast-b4, native-office-fast, native-data-fast, ocr-images-fast]
+        cohort:
+          [
+            native-pdf-fast-b8,
+            ocr-pdf-fast-b4,
+            native-office-fast,
+            native-data-fast,
+            ocr-images-fast,
+            omnidocbench-native-v1,
+            omnidocbench-ocr-v1,
+          ]
         # One value per run; `exclude` entries keyed on `profile: smoke` trim a smoke run to the
         # cells in bench_matrix's SMOKE_ARTIFACTS (validate-workflow-matrix.py --profile smoke). ~keep
         profile: ["${{ inputs.profile || 'full' }}"]
@@ -1694,6 +1770,12 @@ jobs:
           - { profile: smoke, cohort: native-office-fast }
           - { profile: smoke, cohort: native-data-fast }
           - { profile: smoke, cohort: ocr-images-fast }
+          - { profile: smoke, cohort: omnidocbench-native-v1 }
+          - { profile: smoke, cohort: omnidocbench-ocr-v1 }
+          - { cohort: omnidocbench-native-v1, mode: batch }
+          - { cohort: omnidocbench-native-v1, output_format: plaintext }
+          - { cohort: omnidocbench-ocr-v1, mode: batch }
+          - { cohort: omnidocbench-ocr-v1, output_format: plaintext }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1791,6 +1873,7 @@ jobs:
           ITERATIONS: ${{ env.ITERATIONS }}
           TIMEOUT: ${{ github.event.inputs.timeout }}
           COHORT: tools/benchmark-harness/cohorts/${{ matrix.cohort }}.json
+          FIXTURES_DIR: ${{ contains(matrix.cohort, 'omnidocbench') && 'tools/benchmark-harness/fixtures-reference' || 'tools/benchmark-harness/fixtures' }}
         run: scripts/benchmarks/run-benchmark.sh
 
       - name: Upload artifacts
@@ -1829,7 +1912,7 @@ jobs:
     env:
       MATRIX_PROFILE: ${{ inputs.profile || 'full' }}
       # The cohorts this profile produces cells for (bench_matrix's contract_for). ~keep
-      PROFILE_COHORTS: ${{ inputs.profile == 'smoke' && 'native ocr images' || 'native ocr office markup ebook email data images' }}
+      PROFILE_COHORTS: ${{ inputs.profile == 'smoke' && 'native ocr images' || 'native ocr office markup ebook email data images omnidocbench-native omnidocbench-ocr' }}
     steps:
       - name: Require the setup job
         if: needs.setup.result != 'success'
@@ -1926,6 +2009,8 @@ jobs:
             [email]=native-email-fast
             [data]=native-data-fast
             [images]=ocr-images-fast
+            [omnidocbench-native]=omnidocbench-native-v1
+            [omnidocbench-ocr]=omnidocbench-ocr-v1
           )
           shopt -s nullglob
           for dir in benchmark-artifacts/_all/*/; do
@@ -1973,9 +2058,16 @@ jobs:
             [email]=native-email-fast
             [data]=native-data-fast
             [images]=ocr-images-fast
+            [omnidocbench-native]=omnidocbench-native-v1
+            [omnidocbench-ocr]=omnidocbench-ocr-v1
           )
           for clicohort in $PROFILE_COHORTS; do
             base="${COHORT_BASENAME[$clicohort]}"
+            # OmniDocBench descriptors live in fixtures-reference/; everything else in fixtures/. ~keep
+            fixtures_root="tools/benchmark-harness/fixtures"
+            if [[ "$base" == omnidocbench-* ]]; then
+              fixtures_root="tools/benchmark-harness/fixtures-reference"
+            fi
             # mkdir so a cohort whose required producer emitted nothing yields the validator's
             # "missing artifacts" contract error rather than an opaque read_dir failure.
             mkdir -p "benchmark-artifacts/$clicohort"
@@ -1984,18 +2076,38 @@ jobs:
               --cohort "$clicohort" \
               --artifacts-dir "benchmark-artifacts/$clicohort" \
               --cohort-manifest "tools/benchmark-harness/cohorts/$base.json" \
-              --fixtures-root tools/benchmark-harness/fixtures \
+              --fixtures-root "$fixtures_root" \
               --source-sha '${{ needs.setup.outputs.source-sha }}' \
               --run-id '${{ github.run_id }}' \
               --iterations '${{ env.ITERATIONS }}' \
               --profile "$MATRIX_PROFILE"
           done
 
+      # A cohort that produced no artifacts at all is an optional cell that legitimately did not
+      # run, so consolidation, aggregate validation and release-asset preparation walk only the
+      # cohorts that did produce artifacts. The raw-artifact validator above is the gate that
+      # decides whether an absent cohort is allowed (all-optional OmniDocBench-native: yes; a
+      # required cohort: it already failed). A cohort with artifacts but no aggregate is still
+      # selected here, so its missing `aggregated.json` fails the aggregate validator. ~keep
+      - name: Select cohorts with artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          selected=""
+          for clicohort in $PROFILE_COHORTS; do
+            if [ -n "$(find "benchmark-artifacts/$clicohort" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ]; then
+              selected="${selected:+$selected }$clicohort"
+            else
+              echo "::warning::no ${clicohort} artifacts; skipping its consolidation, aggregate validation and release assets"
+            fi
+          done
+          echo "COHORTS_WITH_ARTIFACTS=${selected}" >>"$GITHUB_ENV"
+
       - name: Consolidate results (all cohorts)
         if: ${{ always() && steps.validate-artifacts.outcome == 'success' }}
         run: |
           set -euo pipefail
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
             INPUTS=$(find "benchmark-artifacts/$clicohort" -mindepth 1 -maxdepth 1 -type d | sort | paste -sd, -)
             ./target/release/benchmark-harness consolidate \
               --inputs "$INPUTS" \
@@ -2007,13 +2119,17 @@ jobs:
         if: ${{ always() && steps.validate-artifacts.outcome == 'success' }}
         run: |
           set -euo pipefail
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
+            fixtures_root="tools/benchmark-harness/fixtures"
+            if [[ "$clicohort" == omnidocbench-* ]]; then
+              fixtures_root="tools/benchmark-harness/fixtures-reference"
+            fi
             # Pass --fixtures-root explicitly (as the raw-artifact step above does): without it the
             # binary falls back to a compile-time env!("CARGO_MANIFEST_DIR") path baked on the
             # bench-rust build runner (/home/runner/_work/...), which does not exist on this runner.
             ./target/release/benchmark-harness validate-artifacts \
               --cohort "$clicohort" \
-              --fixtures-root tools/benchmark-harness/fixtures \
+              --fixtures-root "$fixtures_root" \
               --aggregated-file "consolidated-output/$clicohort/aggregated.json" \
               --profile "$MATRIX_PROFILE"
           done
@@ -2032,7 +2148,7 @@ jobs:
           # straight from the pinned bench_matrix contract via `cohort-contract`, so the release
           # metadata can never drift from the validator (no hand-copied hashes/counts here).
           index_cohorts='{}'
-          for clicohort in $PROFILE_COHORTS; do
+          for clicohort in $COHORTS_WITH_ARTIFACTS; do
             cp "consolidated-output/$clicohort/aggregated.json" "release-assets/benchmarks-$clicohort-aggregated.json"
             contract="$(./target/release/benchmark-harness cohort-contract --cohort "$clicohort")"
             jq -n \

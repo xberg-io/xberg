@@ -10,7 +10,18 @@ import re
 import subprocess
 from pathlib import Path
 
-COHORTS = ("native", "ocr", "office", "markup", "ebook", "email", "data", "images")
+COHORTS = (
+    "native",
+    "ocr",
+    "office",
+    "markup",
+    "ebook",
+    "email",
+    "data",
+    "images",
+    "omnidocbench-native",
+    "omnidocbench-ocr",
+)
 COHORT_FILES = {
     "native": "native-pdf-fast-b8",
     "ocr": "ocr-pdf-fast-b4",
@@ -20,6 +31,8 @@ COHORT_FILES = {
     "email": "native-email-fast",
     "data": "native-data-fast",
     "images": "ocr-images-fast",
+    "omnidocbench-native": "omnidocbench-native-v1",
+    "omnidocbench-ocr": "omnidocbench-ocr-v1",
 }
 PROFILES = ("full", "smoke")
 # The one value a profile-aware job's `profile` matrix dimension may hold: a run's profile input.
@@ -247,6 +260,13 @@ def interpolate(job: str, template: str, cell: dict[str, str]) -> str:
 
 
 def is_optional_cell(framework: str, cohort: str) -> bool:
+    # The bounded OmniDocBench cohorts keep the scan cohort's xberg cells required (proven 50/50),
+    # while the text-layer cohort's cells are best-effort: one locked page has a native text-layer
+    # gap, and the setup job still fails if any page is missing. ~keep
+    if cohort == "omnidocbench-native-v1":
+        return True
+    if cohort == "omnidocbench-ocr-v1":
+        return not framework.startswith("xberg-")
     if framework == "mineru" or "-auto-ocr" in framework:
         return True
     if cohort in {"native-pdf-fast-b8", "ocr-pdf-fast-b4"}:

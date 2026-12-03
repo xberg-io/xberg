@@ -245,7 +245,13 @@ fn repository_fixture_boundary_is_derived_from_the_runtime_path() {
     let fixture_dir = manifest_dir.join("fixtures/pdf").canonicalize().unwrap();
     let expected_root = manifest_dir.join("../..").canonicalize().unwrap();
 
-    assert_eq!(repository_fixture_root(&fixture_dir), Some(expected_root));
+    assert_eq!(repository_fixture_root(&fixture_dir), Some(expected_root.clone()));
+
+    let reference_dir = manifest_dir
+        .join("fixtures-reference/omnidocbench")
+        .canonicalize()
+        .unwrap();
+    assert_eq!(repository_fixture_root(&reference_dir), Some(expected_root));
 }
 
 #[test]
