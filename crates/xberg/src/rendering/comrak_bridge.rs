@@ -347,7 +347,9 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
     } else {
         let tex = std::mem::take(&mut math.literal);
         match dollar_math_display(&tex, block_ok) {
-            Some(DisplayTex::Block(literal)) => math.literal = literal,
+            // comrak 1.3 stops writing a math node verbatim when the math extensions are off: it joins its lines
+            // and escapes it as text, so the block is written as raw text like every other math form here. ~keep
+            Some(DisplayTex::Block(literal)) => data.value = NodeValue::Raw(format!("$${literal}$$")),
             Some(DisplayTex::Line(tex)) => {
                 drop(data);
                 write_escaped_math(node, "$$", &tex);
@@ -2087,7 +2089,11 @@ mod tests {
         let arena = comrak::Arena::new();
         let root = build_comrak_ast(doc, &arena);
         let mut output = String::new();
-        format_commonmark(root, &Options::default(), &mut output).unwrap();
+        // comrak 1.3 writes a footnote reference as escaped text when the footnotes extension is off; production
+        // turns it on in `comrak_options`.
+        let mut options = Options::default();
+        options.extension.footnotes = true;
+        format_commonmark(root, &options, &mut output).unwrap();
         output
     }
 

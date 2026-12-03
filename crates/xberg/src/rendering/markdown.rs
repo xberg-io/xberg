@@ -146,8 +146,8 @@ pub(crate) fn render_markdown_observed(
     options.render.width = 0;
     // ~keep comrak 1.0's writer escapes every `$` in Text when a math extension is on, and a line-leading `:` when
     // description lists are. `escape_dollars` already writes the dollars a math reader could pair as raw `\$`, and
-    // these options change nothing else in the writer, so formatting without them keeps prose `$` and `:` as earlier
-    // releases wrote them.
+    // since `keep_code_literal` leaves no math node for the writer, these options change nothing else in what it
+    // writes, so formatting without them keeps prose `$` and `:` as earlier releases wrote them.
     options.extension.math_dollars = false;
     options.extension.math_code = false;
     options.extension.description_lists = false;
