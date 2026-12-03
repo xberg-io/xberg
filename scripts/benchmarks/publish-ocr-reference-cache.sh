@@ -54,6 +54,35 @@ KEY="$(python3 "$OCR_MANIFEST" digest --manifest "$OCR_LOCK")"
 OBJECT="${PREFIX}/${KEY}.tar.zst"
 MANIFEST_OBJECT="${PREFIX}/${KEY}.lock.json"
 
+# MD5 of a local path or a gs:// object, hex, or empty with a nonzero status when unreadable.
+# `--skip-crc32c` keeps this working where google-crc32c is not installed.
+object_md5() {
+  gcloud storage hash "$1" --skip-crc32c --hex 2>/dev/null | sed -n 's/^md5_hash: //p'
+}
+
+# Publish one content-addressed object. A retry after a partial upload (the archive landed, the
+# lock did not) must resume instead of wedging at `--if-generation-match=0`, so an existing object
+# whose digest matches the source counts as published while one that differs is a conflict and is
+# never overwritten.
+publish_immutable() {
+  local source="$1" destination="$2" existing expected error_output
+  if error_output="$(gcloud storage cp "$source" "$destination" --if-generation-match=0 2>&1)"; then
+    return 0
+  fi
+  existing="$(object_md5 "$destination")" || existing=""
+  if [ -z "$existing" ]; then
+    echo "::error::Failed to publish ${destination}." >&2
+    echo "$error_output" >&2
+    return 1
+  fi
+  expected="$(object_md5 "$source")"
+  if [ "$existing" != "$expected" ]; then
+    echo "::error::${destination} already exists with different content; refusing to overwrite an immutable object." >&2
+    return 1
+  fi
+  echo "${destination} already holds the expected content; continuing."
+}
+
 python3 "$OCR_MANIFEST" verify --manifest "$OCR_LOCK" --cache-root "$OCR_CACHE"
 echo "Packaging OmniDocBench reference cache ${KEY:0:12}..."
 COPYFILE_DISABLE=1 tar -C "$TEST_DOCS" -cf "$RAW_TAR" \
@@ -63,6 +92,6 @@ python3 "$OCR_MANIFEST" verify-archive --manifest "$OCR_LOCK" --archive "$RAW_TA
 zstd -19 -T0 -f "$RAW_TAR" -o "$TARBALL"
 
 echo "Uploading $(du -h "$TARBALL" | cut -f1) → ${OBJECT}"
-gcloud storage cp "$TARBALL" "$OBJECT" --if-generation-match=0
-gcloud storage cp "$OCR_LOCK" "$MANIFEST_OBJECT" --if-generation-match=0
+publish_immutable "$TARBALL" "$OBJECT"
+publish_immutable "$OCR_LOCK" "$MANIFEST_OBJECT"
 echo "✓ Published OmniDocBench reference cache ${KEY:0:12} (manifest: ${MANIFEST_OBJECT})."
