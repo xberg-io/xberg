@@ -9377,6 +9377,42 @@ fn finalize_paragraph_does_not_make_a_folio_or_a_table_title_a_heading() {
     );
 }
 
+/// A statute titles its sections with the section sign and the number alone. The letter test
+/// that keeps folios out of the heading tiers demoted `§ 2.1` (13pt bold over an 11pt body)
+/// to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
+#[test]
+fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
+    let heading_map = vec![(11.0, Some(1)), (10.0, Some(2)), (9.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let level = |text: &str| {
+        let mut segment = seg_at(text, 45.0, 400.0, 10.0, false);
+        segment.is_bold = true;
+        finalize_paragraph(&[&segment], &heading_map, &gap_info)
+            .expect("paragraph")
+            .heading_level
+    };
+    for label in ["\u{a7} 2.1", "\u{a7}2", "\u{a7}\u{a7} 12\u{2013}14", "\u{b6} 3"] {
+        assert_eq!(level(label), Some(2), "{label:?} names a section");
+    }
+    assert_eq!(level("\u{c4}3"), Some(2), "control: a label holding a letter");
+    for not_a_section in ["42399", "1.204", "\u{a7}", "\u{a7} *"] {
+        assert_eq!(level(not_a_section), None, "{not_a_section:?} names no section");
+    }
+}
+
+/// A heading level taken from an authored structure-tree role is kept whatever its text: the
+/// letter test applies only to levels inferred from font tiers.
+#[test]
+fn finalize_paragraph_keeps_a_letterless_structure_tree_heading() {
+    let heading_map = vec![(11.0, Some(1)), (9.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    for text in ["2.1", "IV", "\u{a7} 2.1"] {
+        let segment = role_seg(text, 9.0, false, Some(3));
+        let paragraph = finalize_paragraph(&[&segment], &heading_map, &gap_info).expect("paragraph");
+        assert_eq!(paragraph.heading_level, Some(3), "{text:?}");
+    }
+}
+
 /// 2212.11694 sets each word of its 14pt bold title as its own run on one baseline; the
 /// bold-title test counted runs, not visual lines, and the title stayed bold prose.
 #[test]

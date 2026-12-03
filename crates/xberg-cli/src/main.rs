@@ -1492,6 +1492,36 @@ mod feature_profile_tests {
         }
     }
 
+    #[test]
+    fn spreadsheet_final_view_flag_does_not_consume_the_document_path() {
+        let cli = Cli::try_parse_from([
+            "xberg",
+            "extract",
+            "--spreadsheet-final-view",
+            "book.xlsx",
+            "--no-config-discovery",
+        ])
+        .expect("a bare --spreadsheet-final-view must leave the path as the positional argument");
+        let Commands::Extract { uri, overrides, .. } = cli.command else {
+            panic!("expected Commands::Extract");
+        };
+        assert_eq!(uri.as_deref(), Some("book.xlsx"));
+        assert_eq!(overrides.spreadsheet_final_view, Some(true));
+
+        let cli = Cli::try_parse_from([
+            "xberg",
+            "extract",
+            "book.xlsx",
+            "--spreadsheet-final-view=false",
+            "--no-config-discovery",
+        ])
+        .expect("the explicit equals form must still parse");
+        let Commands::Extract { overrides, .. } = cli.command else {
+            panic!("expected Commands::Extract");
+        };
+        assert_eq!(overrides.spreadsheet_final_view, Some(false));
+    }
+
     #[cfg(feature = "ocr-surface")]
     #[test]
     fn should_hard_disable_ocr_when_extract_parses_ocr_false() {

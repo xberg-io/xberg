@@ -229,6 +229,7 @@ async fn warm_adapter_lifecycle_accounts_for_probe_discarded_warmup_and_measurem
         .register(Arc::new(super::support::StatefulWarmAdapter {
             calls: Arc::clone(&calls),
             timeout_on_call: None,
+            recorded_cold_start: None,
         }))
         .unwrap();
     let config = BenchmarkConfig {
@@ -246,6 +247,41 @@ async fn warm_adapter_lifecycle_accounts_for_probe_discarded_warmup_and_measurem
     assert_eq!(results[0].extracted_text.as_deref(), Some("call-3"));
 }
 
+/// A warm adapter that records its cold start separately must have that value stored, not the
+/// `warmup()` return, which also counts the warmup file's own measured round trip.
+#[tokio::test]
+async fn single_file_warmup_records_the_adapters_separate_cold_start() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    write_pdf_fixtures(temp_dir.path(), 1, "stateful-warm");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let recorded = std::time::Duration::from_millis(7);
+    let mut registry = AdapterRegistry::new();
+    registry
+        .register(Arc::new(super::support::StatefulWarmAdapter {
+            calls: Arc::clone(&calls),
+            timeout_on_call: None,
+            recorded_cold_start: Some(recorded),
+        }))
+        .unwrap();
+    let config = BenchmarkConfig {
+        benchmark_mode: BenchmarkMode::SingleFile,
+        warmup_iterations: 1,
+        benchmark_iterations: 1,
+        ..Default::default()
+    };
+    let mut runner = BenchmarkRunner::new(config, registry);
+    runner.load_fixtures(&temp_dir.path().to_path_buf()).unwrap();
+
+    let results = runner.run(&["stateful-warm".to_string()]).await.unwrap();
+
+    let cold_starts: Vec<_> = results.iter().filter_map(|result| result.cold_start_duration).collect();
+    assert_eq!(
+        cold_starts,
+        vec![recorded],
+        "the adapter's recorded cold start must win over the warmup round trip"
+    );
+}
+
 #[tokio::test]
 async fn warm_adapter_timeout_aborts_before_later_fixture_starts() {
     let temp_dir = tempfile::tempdir().unwrap();
@@ -256,6 +292,7 @@ async fn warm_adapter_timeout_aborts_before_later_fixture_starts() {
         .register(Arc::new(super::support::StatefulWarmAdapter {
             calls: Arc::clone(&calls),
             timeout_on_call: Some(3),
+            recorded_cold_start: None,
         }))
         .unwrap();
     let config = BenchmarkConfig {

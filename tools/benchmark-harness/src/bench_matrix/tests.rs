@@ -4,7 +4,7 @@ use std::collections::HashSet;
 /// (cohort, total cells, required (non-optional) cells). The required count is what the raw
 /// artifact / aggregate validators gate publication on; optional competitor cells are allowed
 /// but never required for the per-format-family cohorts.
-const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 11] = [
+const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 13] = [
     (Cohort::Native, 23, 22),
     (Cohort::Ocr, 41, 30),
     (Cohort::Office, 15, 4),
@@ -16,6 +16,8 @@ const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 11] = [
     (Cohort::NativeStructured, 23, 22),
     (Cohort::OcrStructured, 41, 30),
     (Cohort::ImagesStructured, 23, 12),
+    (Cohort::OmnidocbenchNative, 9, 0),
+    (Cohort::OmnidocbenchOcr, 8, 2),
 ];
 
 #[test]
@@ -159,7 +161,7 @@ fn only_rendered_page_cohorts_run_the_layout_pipeline() {
             .filter(|entry| {
                 entry.framework.starts_with("xberg-")
                     && !entry.framework.ends_with("-pdfium")
-                    && !entry.framework.contains("-auto-ocr")
+                    && (cohort.is_omnidocbench() || !entry.framework.contains("-auto-ocr"))
             })
             .count();
         // 4 cells (md/plain x single/batch) per enabled pipeline, 2 (markdown only) for a
@@ -180,12 +182,14 @@ fn only_rendered_page_cohorts_run_the_layout_pipeline() {
             full_pipelines += 2;
             layout_pipelines += 1;
         }
-        assert_eq!(
-            xberg_required,
-            full_pipelines * 4 + layout_pipelines * 2,
-            "{}: xberg cell count",
-            cohort.as_str()
-        );
+        // The OmniDocBench cohorts keep a bounded cell shape: exactly the markdown/single-file
+        // cell for each pipeline they name, not the full format x mode grid.
+        let expected = if cohort.is_omnidocbench() {
+            2
+        } else {
+            full_pipelines * 4 + layout_pipelines * 2
+        };
+        assert_eq!(xberg_required, expected, "{}: xberg cell count", cohort.as_str());
     }
 }
 
@@ -212,7 +216,19 @@ fn auto_ocr_cells_are_optional_and_only_in_the_ocr_pdf_cohort() {
             .into_iter()
             .filter(|entry| entry.framework.starts_with("xberg-") && entry.framework.contains("-auto-ocr"))
             .collect();
-        if matches!(cohort, Cohort::Ocr | Cohort::OcrStructured) {
+        if matches!(cohort, Cohort::OmnidocbenchOcr) {
+            assert_eq!(
+                cells.len(),
+                1,
+                "{}: auto-ocr runs markdown single-file only",
+                cohort.as_str()
+            );
+            assert!(
+                cells.iter().all(|entry| !entry.optional),
+                "{}: xberg is the subject under test",
+                cohort.as_str()
+            );
+        } else if matches!(cohort, Cohort::Ocr | Cohort::OcrStructured) {
             assert_eq!(
                 cells.len(),
                 8,
@@ -424,4 +440,163 @@ fn smoke_profile_keeps_exactly_the_smoke_cells_all_required() {
     }
     let listed: HashSet<String> = SMOKE_ARTIFACTS.iter().map(|artifact| (*artifact).to_string()).collect();
     assert_eq!(seen, listed, "every smoke artifact must name a release-contract cell");
+}
+
+#[test]
+fn omnidocbench_contracts_stay_markdown_single_file() {
+    for cohort in [Cohort::OmnidocbenchNative, Cohort::OmnidocbenchOcr] {
+        let contract = cohort.contract();
+        assert!(
+            contract
+                .matrix
+                .iter()
+                .all(|entry| entry.mode == ExecutionMode::SingleFile),
+            "{}: the bounded cohorts run single-file only",
+            cohort.as_str()
+        );
+        assert!(
+            contract
+                .matrix
+                .iter()
+                .filter(|entry| entry.framework.starts_with("xberg-"))
+                .all(|entry| entry.output_format == OutputFormat::Markdown),
+            "{}: every xberg cell runs markdown",
+            cohort.as_str()
+        );
+
+        let pipelines: HashSet<&str> = contract
+            .matrix
+            .iter()
+            .filter(|entry| entry.framework.starts_with("xberg-"))
+            .map(|entry| entry.framework.as_str())
+            .collect();
+        let expected: HashSet<&str> = if cohort == Cohort::OmnidocbenchNative {
+            HashSet::from(["xberg-markdown-baseline", "xberg-markdown-layout"])
+        } else {
+            HashSet::from(["xberg-markdown-auto-ocr", "xberg-markdown-sceptre-ort"])
+        };
+        assert_eq!(pipelines, expected, "{}: xberg pipelines", cohort.as_str());
+
+        let competitors: HashSet<&str> = contract
+            .matrix
+            .iter()
+            .filter(|entry| !entry.framework.starts_with("xberg-"))
+            .map(|entry| entry.framework.as_str())
+            .collect();
+        let expected_competitors: HashSet<&str> = if cohort == Cohort::OmnidocbenchNative {
+            HashSet::from([
+                "docling",
+                "liteparse",
+                "markitdown",
+                "mineru",
+                "pymupdf4llm",
+                "tika",
+                "unstructured",
+            ])
+        } else {
+            HashSet::from(["docling", "liteparse", "markitdown", "mineru", "tika", "unstructured"])
+        };
+        assert_eq!(
+            competitors,
+            expected_competitors,
+            "{}: competitor cells",
+            cohort.as_str()
+        );
+    }
+}
+
+/// pymupdf4llm's only path reads an existing text layer, so it belongs to the text-layer cohort
+/// and never the scans -- the same exclusion the image cohort carries. ~keep
+#[test]
+fn pymupdf4llm_runs_the_text_layer_omnidocbench_cohort_only() {
+    let cell = |cohort: Cohort| {
+        cohort
+            .contract()
+            .matrix
+            .into_iter()
+            .find(|entry| entry.framework == "pymupdf4llm")
+    };
+
+    let native = cell(Cohort::OmnidocbenchNative).expect("the text-layer cohort runs pymupdf4llm");
+    assert_eq!(
+        native.artifact,
+        "benchmarks-pymupdf4llm-markdown-single-file-omnidocbench-native-v1"
+    );
+    assert_eq!(native.output_format, OutputFormat::Markdown);
+    assert_eq!(native.mode, ExecutionMode::SingleFile);
+    assert!(native.optional, "competitor cells are best-effort");
+    assert!(cell(Cohort::OmnidocbenchOcr).is_none(), "the scans have no text layer");
+}
+
+/// Rewrite a descriptor path (`../../../test_documents/.reference-ocr-cache/omnidocbench/...`)
+/// to the lock manifest's key (`omnidocbench/...`).
+fn reference_lock_key(path: &str) -> String {
+    const MARKER: &str = ".reference-ocr-cache/";
+    let index = path
+        .find(MARKER)
+        .unwrap_or_else(|| panic!("{path}: not under .reference-ocr-cache"));
+    path[index + MARKER.len()..].to_string()
+}
+
+#[test]
+fn omnidocbench_descriptors_and_reference_lock_cover_every_fixture() {
+    let crate_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lock: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(crate_root.join("scripts/data/omnidocbench-reference-lock.json")).expect("reference lock"),
+    )
+    .expect("reference lock is JSON");
+    let objects = lock["objects"].as_object().expect("reference lock objects");
+    assert_eq!(lock["schema"].as_u64(), Some(1));
+    assert_eq!(
+        objects.len(),
+        960,
+        "150 pages x (pdf, md, txt, layout, ignorable, structural) + 50 tables + 10 formulas"
+    );
+
+    let mut referenced = 0usize;
+    for cohort in [Cohort::OmnidocbenchNative, Cohort::OmnidocbenchOcr] {
+        let contract = cohort.contract();
+        for fixture in contract.fixtures {
+            let descriptor_path = crate_root.join("fixtures-reference").join(fixture);
+            let descriptor: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(&descriptor_path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", descriptor_path.display())),
+            )
+            .unwrap_or_else(|error| panic!("{}: {error}", descriptor_path.display()));
+
+            let mut assets = vec![descriptor["document"].as_str().expect("document").to_string()];
+            for key in ["markdown_file", "text_file", "formulas_json"] {
+                if let Some(path) = descriptor["ground_truth"][key].as_str() {
+                    assets.push(path.to_string());
+                }
+            }
+            for key in [
+                "table_html_ground_truth",
+                "ignorable_ground_truth",
+                "structural_ground_truth",
+                "layout_ground_truth",
+            ] {
+                if let Some(path) = descriptor["metadata"][key]["file"].as_str() {
+                    assets.push(path.to_string());
+                }
+            }
+            for asset in assets {
+                let key = reference_lock_key(&asset);
+                assert!(
+                    objects.contains_key(&key),
+                    "{}: {key} is missing from the reference lock",
+                    cohort.as_str()
+                );
+                referenced += 1;
+            }
+        }
+    }
+    let formulas = objects.keys().filter(|key| key.ends_with(".formulas.json")).count();
+    let tables = objects.keys().filter(|key| key.ends_with(".html")).count();
+    assert_eq!((tables, formulas), (50, 10), "50 table pages and 10 formula pages");
+    assert_eq!(
+        referenced,
+        objects.len(),
+        "every descriptor asset is pinned in the lock"
+    );
 }

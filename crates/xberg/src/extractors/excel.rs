@@ -3,7 +3,10 @@
 use crate::Result;
 use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
-use crate::extraction::excel::{is_xlsx_family_path, read_excel_bytes, read_excel_file, read_xlsx_family_file};
+use crate::extraction::excel::{
+    SpreadsheetOptions, is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
+    read_xlsx_family_file_with_options,
+};
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
@@ -421,6 +424,12 @@ impl InternalDocumentExtractor for ExcelExtractor {
         };
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
+        let options = SpreadsheetOptions {
+            final_view: config
+                .spreadsheet_options
+                .as_ref()
+                .is_some_and(|options| options.final_view),
+        };
 
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
@@ -429,15 +438,15 @@ impl InternalDocumentExtractor for ExcelExtractor {
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let content = content.to_vec();
                 run_excel_read(&runtime, cancel, move || {
-                    read_excel_bytes(&content, extension, &security_limits)
+                    read_excel_bytes_with_options(&content, extension, &security_limits, options)
                 })
                 .await?
             } else {
-                read_excel_bytes(content, extension, &security_limits)?
+                read_excel_bytes_with_options(content, extension, &security_limits, options)?
             }
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            read_excel_bytes(content, extension, &security_limits)?
+            read_excel_bytes_with_options(content, extension, &security_limits, options)?
         };
 
         let mut budget = SecurityBudget::from_config(config);
@@ -479,6 +488,12 @@ impl InternalDocumentExtractor for ExcelExtractor {
         use std::io::BufReader;
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
+        let options = SpreadsheetOptions {
+            final_view: config
+                .spreadsheet_options
+                .as_ref()
+                .is_some_and(|options| options.final_view),
+        };
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let path_str = path_str.to_owned();
@@ -489,8 +504,8 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 None
             };
             let result = match &mut reader {
-                Some(reader) => read_xlsx_family_file(reader, &security_limits)?,
-                None => read_excel_file(&path_str, &security_limits)?,
+                Some(reader) => read_xlsx_family_file_with_options(reader, &security_limits, options)?,
+                None => read_excel_file_with_options(&path_str, &security_limits, options)?,
             };
             Ok::<_, crate::XbergError>((result, reader))
         };
@@ -558,6 +573,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extraction::excel::read_excel_bytes;
     use crate::types::{ExcelSheet, ExcelWorkbook};
     use std::collections::HashMap;
 

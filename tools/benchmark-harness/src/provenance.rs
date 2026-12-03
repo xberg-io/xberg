@@ -535,6 +535,9 @@ fn worker_semantics(mode: BenchmarkMode, capability: Option<BatchCapability>) ->
         (BenchmarkMode::Batch, Some(BatchEntryPoint::DoclingJobkit)) => {
             "docling-jobkit convert_documents in-process; single-process, jobkit multiprocessing disabled"
         }
+        (BenchmarkMode::Batch, Some(BatchEntryPoint::DoclingServerBatch)) => {
+            "one retained docling-jobkit converter manager serving request lines; models loaded once"
+        }
         (BenchmarkMode::Batch, Some(BatchEntryPoint::LiteparseBatchParse)) => {
             "OCR page workers; not document-level concurrency"
         }

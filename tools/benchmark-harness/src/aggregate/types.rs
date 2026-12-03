@@ -366,67 +366,153 @@ pub struct PerFixtureRow {
 
 /// Cross-framework comparison rankings and deltas.
 ///
+/// Rankings are segmented by timing regime before anything is ranked: warm steady-state rows
+/// (a retained engine or server) compete only with other warm rows, and cold end-to-end rows
+/// compete only with other cold rows. [`Self::headline`] is the published table and is warm-first
+/// (warm whenever the run contains a warm lane); [`Self::cold`] keeps the cold-start story
+/// available. The flat ranking fields below mirror [`Self::cold`] for older consumers.
+///
 /// Quality-based ranking values, including Pareto SF1, are the reported median multiplied by
 /// accountable success coverage. Raw quality percentiles remain available in
 /// [`PerformancePercentiles::quality`]. ~keep
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComparisonData {
+    /// Regime the headline table covers: `warm_in_process` when any warm lane ran, otherwise
+    /// `cold_process`. A framework that ran in only one regime appears only in that regime's
+    /// table; its absence from the other is explicit (there is no pooled row).
+    #[serde(default = "default_headline_timing_regime")]
+    pub headline_timing_regime: TimingRegime,
+    /// The published headline table: [`Self::warm`] when it exists, otherwise [`Self::cold`].
+    #[serde(default)]
+    pub headline: RegimeComparison,
+    /// Warm steady-state table (retained engine or persistent server). `None` when no framework
+    /// measured that regime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm: Option<RegimeComparison>,
+    /// Cold end-to-end table (a fresh process per measured invocation). `None` when no framework
+    /// measured that regime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cold: Option<RegimeComparison>,
+    /// Aggregations whose lifecycle was Mixed or Unknown. They cannot be assigned to the warm or
+    /// cold table without misrepresenting how they were measured, so they are recorded here
+    /// explicitly instead of vanishing from both tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_timing_regimes: Vec<UnrankedFramework>,
+    /// Legacy mirrors of [`Self::cold`]'s rankings. Kept so aggregates produced before the
+    /// regime split, and consumers of those fields, still read the cold comparison unchanged.
+    #[serde(default)]
+    pub throughput_ranking: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`] (see above).
+    #[serde(default)]
+    pub memory_ranking: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`] (see above).
+    #[serde(default)]
+    pub quality_ranking_markdown: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`] (see above).
+    #[serde(default)]
+    pub quality_ranking_plaintext: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_quality_ranking_markdown: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_quality_ranking_plaintext: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_tf1_ranking_markdown: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_tf1_ranking_plaintext: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_sf1_ranking_markdown: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_reading_order_ranking_markdown: Vec<RankedFramework>,
+    /// PDF-only: legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_reading_order_ranking_plaintext: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages_per_sec_ranking: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cpu_seconds_ranking: Vec<RankedFramework>,
+    /// Legacy mirror of [`Self::cold`].
+    #[serde(default)]
+    pub deltas_vs_baseline: HashMap<String, DeltaMetrics>,
+    /// Legacy mirror of [`Self::cold`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pareto_frontier: Vec<ParetoPoint>,
+    /// Legacy mirror of [`Self::cold`]'s exclusions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unranked_frameworks: Vec<UnrankedFramework>,
+}
+
+/// Backward-compatible default: pre-split aggregates had no warm table, so the headline was cold.
+pub(crate) const fn default_headline_timing_regime() -> TimingRegime {
+    TimingRegime::ColdProcess
+}
+
+impl ComparisonData {
+    /// The table published as the headline: warm when the run contains a warm lane, else cold.
+    pub fn headline_table(&self) -> &RegimeComparison {
+        &self.headline
+    }
+}
+
+/// One timing-regime-scoped comparison table.
+///
+/// Every ranking inside is built only from `by_framework_mode` entries whose
+/// `timing_regime` equals [`Self::timing_regime`], so rank/relative values never pool a warm
+/// steady-state measurement with a cold end-to-end one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RegimeComparison {
+    /// Regime this table covers.
+    #[serde(default)]
+    pub timing_regime: TimingRegime,
     /// Frameworks ranked by median throughput (highest first)
     pub throughput_ranking: Vec<RankedFramework>,
     /// Frameworks ranked by median memory usage (lowest first)
     pub memory_ranking: Vec<RankedFramework>,
-    /// Frameworks ranked by quality score (highest first) — markdown only. Plaintext-only
-    /// frameworks are never scored against layout-inclusive quality, so they are excluded
-    /// here (see module-level docs).
+    /// Frameworks ranked by quality score (highest first) — markdown only.
     pub quality_ranking_markdown: Vec<RankedFramework>,
     /// Frameworks ranked by quality score (highest first) — plaintext only.
     pub quality_ranking_plaintext: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by overall quality score (highest first) — markdown only
+    /// PDF-only: overall quality (markdown).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_quality_ranking_markdown: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by overall quality score (highest first) — plaintext only
+    /// PDF-only: overall quality (plaintext).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_quality_ranking_plaintext: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by text F1 / TF1 (highest first) — markdown only
+    /// PDF-only: text F1 (markdown).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_tf1_ranking_markdown: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by text F1 / TF1 (highest first) — plaintext only
+    /// PDF-only: text F1 (plaintext).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_tf1_ranking_plaintext: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by structural F1 / SF1 (highest first) — markdown only
+    /// PDF-only: structural F1 (markdown).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_sf1_ranking_markdown: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by reading-order score (highest first) — markdown only. Report
-    /// only: reading order is not part of `quality_score` (v2.12.0+).
+    /// PDF-only: reading order (markdown).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_reading_order_ranking_markdown: Vec<RankedFramework>,
-    /// PDF-only: frameworks ranked by reading-order score (highest first) — plaintext only
-    /// (v2.12.0+).
+    /// PDF-only: reading order (plaintext).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_reading_order_ranking_plaintext: Vec<RankedFramework>,
-    /// Frameworks ranked by median pages/sec (highest first). Only frameworks with at least one
-    /// PDF pages/sec observation are included (see `PerformancePercentiles.pages_per_sec`).
+    /// Frameworks ranked by median pages/sec (highest first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages_per_sec_ranking: Vec<RankedFramework>,
     /// Frameworks ranked by median CPU-seconds consumed (lowest first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cpu_seconds_ranking: Vec<RankedFramework>,
-    /// Performance deltas relative to the fastest framework (throughput-based)
+    /// Performance deltas relative to the fastest framework in this regime.
+    #[serde(default)]
     pub deltas_vs_baseline: HashMap<String, DeltaMetrics>,
-    /// Non-dominated frontier over (pages/sec ↑, SF1 ↑, peak-RSS ↓), markdown frameworks only.
-    /// See [`ParetoPoint`] for the dominance rule and eligibility criteria.
+    /// Non-dominated frontier within this regime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pareto_frontier: Vec<ParetoPoint>,
-    /// Frameworks that were attempted (present in `by_framework_mode`) but produced no ranked
-    /// entry in one or more of `throughput_ranking`/`memory_ranking`/`cpu_seconds_ranking`/
-    /// `pages_per_sec_ranking`/`pareto_frontier`, with a human-readable reason.
-    ///
-    /// Every one of those rankings is gated on having at least one usable performance sample; a
-    /// framework whose every row failed or was reclassified simply has none, and used to vanish
-    /// from all five with nothing in this struct recording that it ran at all — a reader saw only
-    /// however many frameworks made it into the charts, with no way to tell a framework was
-    /// attempted and excluded from one that was never run. This makes that absence explicit
-    /// instead of silent (Defect S4). ~keep
+    /// Frameworks excluded from one or more rankings in this regime, with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unranked_frameworks: Vec<UnrankedFramework>,
 }

@@ -175,7 +175,8 @@ fn rejects_aggregate_row_when_tf1_or_sf1_scalar_projection_is_removed() {
 fn accepts_exact_aggregate_contract_for_every_format_cohort() {
     // ~keep This guards supported-subset cardinality and format-support validation across all
     // rendered-page and heterogeneous format families, not only the PDF release cohorts.
-    for cohort in Cohort::ALL {
+    // See results_tests: reference-only OmniDocBench has its own fixture-resolution gate. ~keep
+    for cohort in Cohort::ALL.into_iter().filter(|cohort| !cohort.is_omnidocbench()) {
         let contract = cohort.contract();
         let aggregate = build_aggregate(&contract, cohort);
         let (_root, path) = write_aggregate(&aggregate);

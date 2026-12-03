@@ -9,6 +9,45 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::ExtractedDocument;
 
+/// Spreadsheet extraction options.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+pub struct SpreadsheetConfig {
+    /// Render only what the saved workbook shows (default: `false`).
+    ///
+    /// Hidden and very-hidden sheets, hidden or zero-width columns, and hidden or
+    /// zero-height rows are omitted; cells covered by a merged range are left blank;
+    /// and each value is rendered with its saved number format. Saved formula results
+    /// are still used. The default keeps the raw extraction behavior, including hidden
+    /// content and unformatted numeric values.
+    ///
+    /// This applies to extracted content only. Workbook metadata keeps the raw
+    /// workbook's data: `formulas_<sheet>`, `hyperlinks_<sheet>` and `hidden_sheets`
+    /// still describe hidden sheets, rows and columns.
+    ///
+    /// `.xls` and `.xlsx` (including `.xlsm` and `.xltm`) read visibility and formats
+    /// from the workbook. Legacy `.xls` reads the BIFF records calamine does not expose:
+    /// row and column visibility, cell formats, and merged ranges. A workbook whose
+    /// visibility records cannot be read keeps the hidden content and reports the
+    /// limitation through an `excel_final_view` processing warning.
+    ///
+    /// Other spreadsheet containers apply final view only in part. `.xlam` hides hidden
+    /// sheets, blanks merged ranges and applies saved number formats, but keeps hidden
+    /// rows and columns. `.xlsb` hides hidden sheets and blanks merged ranges only;
+    /// `.ods` hides hidden sheets only. Hidden rows, hidden columns and number formats
+    /// are not applied there.
+    ///
+    /// Number formats are rendered best-effort. `.xls` reads BIFF8 `FORMAT` records
+    /// only; `CONTINUE` strings are not merged, so a format split across records falls
+    /// back to the raw value. Exotic formats (fractions, scientific notation, and
+    /// conditions or colours beyond simple sections) also fall back to the raw value
+    /// rather than printing a guess.
+    #[serde(default)]
+    pub final_view: bool,
+}
+
 /// ~keep: Selects which evidence is authoritative when Xberg infers a MIME type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]

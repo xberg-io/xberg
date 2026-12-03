@@ -30,7 +30,7 @@
 //! # }
 //! ```
 use calamine::{Data, DataRef, Range, Reader, SheetVisible};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
@@ -93,18 +93,37 @@ use package_metadata::{
 use package_metadata::{extract_xlsx_comments_from_bytes, extract_xlsx_revisions_from_bytes};
 
 mod datetime;
+mod display;
+mod final_view;
 mod table_budget;
 mod unavailable_formulas;
+mod xlsx_sheet;
+
+use final_view::{FinalViewBudget, SheetVisibilityHints, XlsWorkbookHints, XlsxVisibilityHints};
 use table_budget::SkippedSheets;
+use xlsx_sheet::{XlsxSheetReader, hidden_sheet_names, read_xlsx_sheet};
+
+/// Options that change how a spreadsheet is rendered.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SpreadsheetOptions {
+    /// Render only what the saved workbook shows: visible sheets, rows and
+    /// columns, merged ranges, and saved number formats.
+    pub final_view: bool,
+}
 use unavailable_formulas::{
     SheetFormulas, format_sheet_formulas, read_sheet_formulas, show_unavailable_formulas, unavailable_formula_value,
-    warn_suppressed_formulas, warn_unavailable_formulas, warn_unreadable_formulas,
+    warn_unavailable_formulas, warn_unreadable_formulas,
 };
 
 /// Format dispatch and the `read_excel_file`/`read_excel_bytes` entry points, split out to
 /// keep this file under the line-count limit.
 mod open;
-pub(crate) use open::{is_xlsx_family_path, read_excel_bytes, read_excel_file, read_xlsx_family_file};
+pub(crate) use open::{
+    is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
+    read_xlsx_family_file_with_options,
+};
+#[cfg(test)]
+pub(crate) use open::{read_excel_bytes, read_excel_file, read_xlsx_family_file};
 
 /// Result of reading a spreadsheet: the parsed workbook plus any
 /// [`ProcessingWarning`]s accumulated while reading it (a sheet that failed
@@ -124,70 +143,49 @@ fn process_xlsx_workbook<RS: Read + Seek>(
     office_metadata: Option<HashMap<String, String>>,
     warnings: &mut Vec<ProcessingWarning>,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
+    visibility: Option<&XlsxVisibilityHints>,
+    max_content_size: usize,
 ) -> Result<ExcelWorkbook> {
     let sheet_names = workbook.sheet_names();
     let epoch_1904 = workbook.has_1904_epoch();
+    let hidden_sheets = hidden_sheet_names(&workbook);
     let mut sheets = Vec::with_capacity(sheet_names.len());
     let mut extra_metadata: HashMap<String, String> = HashMap::new();
+    let mut budget = FinalViewBudget::new(max_content_size);
+    let mut reader = XlsxSheetReader {
+        workbook: &mut workbook,
+        epoch_1904,
+        skipped,
+        options,
+        visibility,
+        budget: &mut budget,
+    };
 
     for (index, name) in sheet_names.iter().enumerate() {
+        let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
-            sheets.push(sheet);
-            continue;
-        }
-        let truncated = skipped.truncated(index);
-        let suppressed = skipped.suppressed_formulas(index);
-        // A truncated sheet's formula range would be built in full, past the cell budget.
-        let formula_read =
-            (truncated.is_none() && suppressed.is_none()).then(|| read_sheet_formulas(&mut workbook, name));
-        let formula_range = formula_read.as_ref().and_then(|read| read.as_ref().ok());
-        let show_formulas = suppressed.is_none();
-        let mut formula_metadata = formula_range.and_then(format_sheet_formulas);
-        let sheet = match truncated {
-            Some(truncated) => table_budget::read_truncated_xlsx_sheet(
-                &mut workbook,
-                name,
-                truncated,
-                epoch_1904,
-                show_formulas,
-                warnings,
-            )
-            .map(|(sheet, kept_formulas)| {
-                formula_metadata = kept_formulas;
-                sheet
-            }),
-            None => process_xlsx_sheet_safe(
-                &mut workbook,
-                name,
-                epoch_1904,
-                SheetFormulas::new(show_formulas, formula_range),
-                warnings,
-            ),
-        };
-        if let Some(count) = suppressed {
-            warn_suppressed_formulas(warnings, name, count);
-        }
-        match sheet {
-            Ok(sheet) => {
-                if let Some(Err(error)) = &formula_read {
-                    warn_unreadable_formulas(warnings, name, error);
-                }
+            if !hidden {
                 sheets.push(sheet);
             }
-            Err(e) => {
-                tracing::warn!("Failed to process sheet '{}': {}", name, e);
-                push_warning(
-                    warnings,
-                    "excel",
-                    format!("Sheet '{name}' could not be processed and was skipped ({e})"),
-                );
-            }
+            continue;
         }
-
-        if let Some(formulas) = formula_metadata {
+        // Final view filters rendered content, not workbook metadata: a hidden sheet
+        // is still read so its `formulas_<sheet>` and `hyperlinks_<sheet>` survive.
+        let checkpoint = reader.budget.checkpoint();
+        let (sheet, formulas) = read_xlsx_sheet(&mut reader, index, name, warnings);
+        if hidden {
+            // The sheet is discarded, so its rendered text must not reduce the budget
+            // available to visible sheets.
+            reader.budget.restore(checkpoint);
+        }
+        if !hidden && let Some(sheet) = sheet {
+            sheets.push(sheet);
+        }
+        if let Some(formulas) = formulas {
             extra_metadata.insert(format!("formulas_{name}"), formulas);
         }
-        if let Some(hyperlinks) = collect_sheet_hyperlinks(&mut workbook, name) {
+        if let Some(hyperlinks) = collect_sheet_hyperlinks(reader.workbook, name) {
             extra_metadata.insert(format!("hyperlinks_{name}"), hyperlinks);
         }
     }
@@ -211,7 +209,14 @@ fn process_xlsx_sheet_safe<RS: Read + Seek>(
     epoch_1904: bool,
     formulas: SheetFormulas<'_>,
     warnings: &mut Vec<ProcessingWarning>,
+    view: XlsxSheetView<'_>,
+    budget: &mut FinalViewBudget,
 ) -> Result<ExcelSheet> {
+    if let XlsxSheetView::Final(visibility) = view {
+        return final_view::process_xlsx_final_view_sheet(
+            workbook, sheet_name, epoch_1904, formulas, warnings, visibility, budget,
+        );
+    }
     match classify_xlsx_sheet_shape(workbook, sheet_name)? {
         XlsxSheetShape::Empty => return Ok(empty_excel_sheet(sheet_name)),
         XlsxSheetShape::Dense => {}
@@ -254,6 +259,13 @@ enum XlsxSheetShape {
     Empty,
     Dense,
     Sparse,
+}
+
+/// How one XLSX worksheet should be rendered.
+#[derive(Clone, Copy)]
+enum XlsxSheetView<'a> {
+    Raw,
+    Final(Option<&'a SheetVisibilityHints>),
 }
 
 fn classify_xlsx_sheet_shape<RS: Read + Seek>(
@@ -550,17 +562,30 @@ fn process_sparse_sheet_from_cells(
 /// Whether a workbook uses the 1904 date system, which calamine exposes per backend rather than on `Reader`.
 trait DateSystem {
     fn is_1904(&self) -> bool;
+
+    /// Merged regions for a sheet; backends that do not expose them return none.
+    fn merged_regions(&mut self, _sheet_name: &str) -> Vec<calamine::Dimensions> {
+        Vec::new()
+    }
 }
 
 impl<RS: Read + Seek> DateSystem for calamine::Xls<RS> {
     fn is_1904(&self) -> bool {
         self.has_1904_epoch()
     }
+
+    fn merged_regions(&mut self, sheet_name: &str) -> Vec<calamine::Dimensions> {
+        self.merge_cells_by_sheet_name(sheet_name).unwrap_or_default()
+    }
 }
 
 impl<RS: Read + Seek> DateSystem for calamine::Xlsb<RS> {
     fn is_1904(&self) -> bool {
         self.has_1904_epoch()
+    }
+
+    fn merged_regions(&mut self, sheet_name: &str) -> Vec<calamine::Dimensions> {
+        self.merge_cells_by_sheet_name(sheet_name).unwrap_or_default()
     }
 }
 
@@ -575,6 +600,9 @@ fn process_workbook<RS, R>(
     office_metadata: Option<HashMap<String, String>>,
     warnings: &mut Vec<ProcessingWarning>,
     skipped: &SkippedSheets,
+    options: SpreadsheetOptions,
+    xls_hints: Option<&XlsWorkbookHints>,
+    max_content_size: usize,
 ) -> Result<ExcelWorkbook>
 where
     RS: std::io::Read + std::io::Seek,
@@ -583,7 +611,16 @@ where
     R::Error: std::fmt::Display,
 {
     let sheet_names = workbook.sheet_names();
-    let (sheets, extra_metadata) = process_named_sheets(&mut workbook, &sheet_names, warnings, skipped);
+    let mut budget = FinalViewBudget::new(max_content_size);
+    let (sheets, extra_metadata) = process_named_sheets(
+        &mut workbook,
+        &sheet_names,
+        warnings,
+        skipped,
+        options,
+        xls_hints,
+        &mut budget,
+    )?;
 
     let mut metadata = extract_metadata(&workbook, &sheet_names, office_metadata);
     metadata.extend(extra_metadata);
@@ -612,7 +649,10 @@ fn process_named_sheets<RS, R>(
     sheet_names: &[String],
     warnings: &mut Vec<ProcessingWarning>,
     skipped: &SkippedSheets,
-) -> (Vec<ExcelSheet>, HashMap<String, String>)
+    options: SpreadsheetOptions,
+    xls_hints: Option<&XlsWorkbookHints>,
+    budget: &mut FinalViewBudget,
+) -> Result<(Vec<ExcelSheet>, HashMap<String, String>)>
 where
     RS: std::io::Read + std::io::Seek,
     R: Reader<RS> + DateSystem,
@@ -623,10 +663,19 @@ where
     let mut sheets = Vec::with_capacity(sheet_names.len());
     let mut extra_metadata: HashMap<String, String> = HashMap::new();
     let epoch_1904 = workbook.is_1904();
+    let hidden_sheets: HashSet<String> = workbook
+        .sheets_metadata()
+        .iter()
+        .filter(|sheet| !matches!(sheet.visible, SheetVisible::Visible))
+        .map(|sheet| sheet.name.clone())
+        .collect();
 
     for (index, name) in sheet_names.iter().enumerate() {
+        let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
-            sheets.push(sheet);
+            if !hidden {
+                sheets.push(sheet);
+            }
             continue;
         }
         let formulas = read_sheet_formulas(workbook, name);
@@ -642,7 +691,16 @@ where
                         range
                     }
                 };
-                sheets.push(process_sheet(name, &range, warnings));
+                if !hidden {
+                    if options.final_view {
+                        let merged = workbook.merged_regions(name);
+                        sheets.push(process_final_view_sheet(
+                            name, &range, &merged, xls_hints, index, budget,
+                        )?);
+                    } else {
+                        sheets.push(process_sheet(name, &range, warnings));
+                    }
+                }
             }
             Err(e) => {
                 tracing::warn!("Failed to read worksheet range '{}': {}", name, e);
@@ -659,7 +717,34 @@ where
         }
     }
 
-    (sheets, extra_metadata)
+    Ok((sheets, extra_metadata))
+}
+
+fn process_final_view_sheet(
+    name: &str,
+    range: &Range<Data>,
+    merged: &[calamine::Dimensions],
+    xls_hints: Option<&XlsWorkbookHints>,
+    index: usize,
+    budget: &mut FinalViewBudget,
+) -> Result<ExcelSheet> {
+    let default_visibility = SheetVisibilityHints::default();
+    let visibility = xls_hints
+        .and_then(|hints| hints.sheet(index))
+        .map(|hints| &hints.visibility)
+        .unwrap_or(&default_visibility);
+    let grid = final_view::build_final_view_grid(
+        final_view::range_cells(range),
+        visibility,
+        merged,
+        |row, col| {
+            xls_hints
+                .and_then(|hints| hints.format_code(index, row, col))
+                .map(str::to_string)
+        },
+        budget,
+    )?;
+    Ok(final_view::process_display_grid(name, grid))
 }
 
 #[inline]

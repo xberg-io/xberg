@@ -92,11 +92,16 @@ fi
 if [ "$OCR_ENABLED" = "true" ]; then
   EXTRA_ARGS+=("--ocr")
 fi
-# Xberg is the subject under test and stays strict (the CLI default of 1.0). ~keep
-# Competitor runs may retain useful measurements when isolated supported-document
-# extractions fail, but still reject a framework that fails most attempted documents.
+# Xberg is the subject under test and stays strict (the CLI default of 1.0) unless a cohort
+# explicitly pins a lower bound for a documented extraction gap. Competitor runs may retain
+# useful measurements when isolated supported-document extractions fail, but still reject a
+# framework that fails most attempted documents.
 case "$FRAMEWORK" in
-xberg | xberg-*) ;;
+xberg | xberg-*)
+  if [ -n "${MIN_SUCCESS_RATE:-}" ]; then
+    EXTRA_ARGS+=("--min-success-rate" "$MIN_SUCCESS_RATE")
+  fi
+  ;;
 *) EXTRA_ARGS+=("--min-success-rate" "${MIN_SUCCESS_RATE:-0.5}") ;;
 esac
 if [ -n "$SHARD" ]; then

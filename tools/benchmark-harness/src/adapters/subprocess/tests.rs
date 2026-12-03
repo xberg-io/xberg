@@ -13,4 +13,6 @@ mod liteparse_staging_tests;
 mod ocr_args_tests;
 mod parse_output_and_timeout;
 mod process_exec_tests;
+#[cfg(unix)]
+mod warm_server;
 mod xberg_batch_threading;

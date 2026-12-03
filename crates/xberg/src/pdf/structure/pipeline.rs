@@ -4538,12 +4538,30 @@ const CAPTION_LABELS: &[&str] = &["table", "figure", "fig.", "fig", "chart", "ex
 /// page numbers in 11pt bold and its table titles (`TABLE 1—SAN JOAQUIN VALLEY ...`) at
 /// 10pt over a 9pt body, so both became H1s, and the dozen false headings then outnumbered
 /// the bold body-size section titles enough to block their promotion. A piece of a display
-/// formula ([`super::classify::reads_as_math_fragment`]) names none either.
+/// formula ([`super::classify::reads_as_math_fragment`]) names none either. A section or
+/// paragraph sign followed by its number (`§ 2.1`) names a section without a letter
+/// ([`is_sign_led_section_label`]).
 fn names_a_section(text: &str) -> bool {
-    text.chars().any(char::is_alphabetic)
+    (text.chars().any(char::is_alphabetic) || is_sign_led_section_label(text))
         && !opens_with_caption_label(text)
         && !super::classify::reads_as_math_fragment(text)
         && !super::classify::is_matrix_fragment(text)
+}
+
+/// Whether `text` is a section or paragraph sign and its number alone (`§ 2.1`, `§§ 12–14`,
+/// `¶ 3`). Statutes and regulations title sections this way; the sign is what a folio or a
+/// figure value never carries, so the label stays a heading although it holds no letter.
+fn is_sign_led_section_label(text: &str) -> bool {
+    let text = text.trim();
+    let number = text.trim_start_matches(['§', '¶']);
+    if number.len() == text.len() {
+        return false;
+    }
+    let number = number.trim_start();
+    number.starts_with(|c: char| c.is_ascii_digit())
+        && number
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ',' | '-' | '\u{2013}'))
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {

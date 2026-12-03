@@ -70,7 +70,10 @@ pub(crate) fn extraction_timeout_secs(run_timeout: Duration) -> u64 {
 }
 
 fn native_benchmark_config_json(extraction_timeout_secs: u64) -> String {
-    format!(r#"{{"extraction_timeout_secs":{extraction_timeout_secs},"use_cache":false}}"#)
+    // A non-OCR cohort's contract requires `OcrStatus::NotUsed`. Without the hard disable, xberg's
+    // default image/scanned-page fallback can still OCR an individual PDF and report `Used`, which
+    // makes the native text-layer measurement disagree with its own contract.
+    format!(r#"{{"extraction_timeout_secs":{extraction_timeout_secs},"use_cache":false,"disable_ocr":true}}"#)
 }
 
 fn tesseract_benchmark_config_json(extraction_timeout_secs: u64) -> String {

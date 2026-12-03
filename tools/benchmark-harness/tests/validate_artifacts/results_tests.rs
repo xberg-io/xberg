@@ -20,7 +20,10 @@ fn accepts_exact_ocr_contract() {
 fn accepts_exact_raw_contract_for_every_format_cohort() {
     // ~keep Every cohort exercises the same optional-present validation path, including family
     // cohorts where competitors intentionally cover only a supported subset of extensions.
-    for cohort in Cohort::ALL {
+    // The reference-only OmniDocBench cohorts are covered by bench_matrix's contract tests and
+    // scripts/ci/benchmarks/validate-cohort-fixtures.py; their synthetic scenario would require the
+    // private reference cache in every plain `cargo test` checkout. ~keep
+    for cohort in Cohort::ALL.into_iter().filter(|cohort| !cohort.is_omnidocbench()) {
         let scenario = artifact_scenario(cohort);
         validate(&scenario.args).unwrap_or_else(|error| panic!("{} raw contract failed: {error}", cohort.as_str()));
     }
