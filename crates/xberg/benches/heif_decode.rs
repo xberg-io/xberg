@@ -43,15 +43,10 @@ fn bench_heif_decode(criterion: &mut Criterion) {
 
     for (name, path) in files() {
         let bytes = std::fs::read(&path).expect("read the file");
-        let decode_srgb = |input: &[u8], opts: &heifer::Options| match heifer::decode_srgb_rgba8(black_box(input), opts)
-        {
-            Ok(img) => img.width,
-            Err(heifer::Error::Unsupported(msg)) if msg.contains("HDR") => {
-                heifer::decode_hdr_with_options(black_box(input), opts, 4.0)
-                    .expect("heifer decodes HDR file")
-                    .width
-            }
-            Err(err) => panic!("heifer decodes the file: {err}"),
+        let decode_srgb = |input: &[u8], options: &heifer::Options| {
+            heifer::decode_srgb_rgba8(black_box(input), options)
+                .expect("heifer decodes the file")
+                .width
         };
         group.bench_with_input(BenchmarkId::new("heifer", &name), &bytes, |bencher, input| {
             bencher.iter(|| decode_srgb(input, &all_threads));
