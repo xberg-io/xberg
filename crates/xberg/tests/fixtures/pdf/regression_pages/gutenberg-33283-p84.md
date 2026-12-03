@@ -4,23 +4,27 @@
 
 Examples. 7 √ dv
 
-- (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx.$ We have
+- (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx.$ We have dy 1 = √ ;
 
-dy 1 dv 14 = √ ; = − ;
+$$
+\frac{dv}{dz}=-\frac{14}{z^{3}};
+$$
 
 $$
 \frac{dz}{dx}=12x^{3}.
 $$
 
-dv 2 1 + v dz z<sup>3</sup>
+dv 2 1 + v dy
 
-dy 168x<sup>3</sup> 28 = − √ = − √ . dx (2 1 + v)z<sup>3</sup> 3x<sup>5</sup> 9x<sup>8</sup> + 7
+$$
+168x^{3}
+$$
+
+28 = − √ = − √ . dx (2 1 + v)z<sup>3</sup> 3x<sup>5</sup> 9x<sup>8</sup> + 7
 
 1 t 7x<sup>2</sup> $dv.$
 
-- (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ
-
-dv 7x(5x − 6) dt 1 = √ ;
+- (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ dv 7x(5x − 6) dt 1 = √ ;
 
 $$
 \frac{dx}{dt}=3t^{2}+\frac{1}{2};
@@ -38,9 +42,7 @@ dv 7x(5x − 6)(3t<sup>2</sup> + )2 Hence = − √ √ , dθ
 
 3
 
-30 (x − 1)<sup>4</sup> θ<sup>3</sup> an expression in which x must be replaced by its value, and t by its value in terms of θ. √
-
-√ 3a<sup>2</sup> 1 $d\phi.$
+30 (x − 1)<sup>4</sup> θ<sup>3</sup> an expression in which x must be replaced by its value, and t by its value in terms of θ. √ √$3a^{2}$ 1 $d\phi.$
 
 - (3) If $\theta=\sqrt{x^{3}x};\omega=\frac{1-\theta^{2}}{1+\theta};$ and ϕ = 3 − √ , find ω 2 dx We get
 

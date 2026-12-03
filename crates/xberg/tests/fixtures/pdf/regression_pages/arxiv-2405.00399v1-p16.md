@@ -97,10 +97,10 @@ Since the coarse space $W_{H}$ is the conforming linear finite element space def
 v
 
 $$
-\in W
+\in W_{H}
 $$
 
-f∈L<sup>2</sup>(Ω),∥f∥<sub>b</sub>=1 H H
+f∈L<sup>2</sup>(Ω)$,\parallel f\parallel_{b}$=1 H
 
 $$
 \leq CH,

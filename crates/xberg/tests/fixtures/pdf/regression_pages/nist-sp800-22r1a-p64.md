@@ -48,7 +48,7 @@ $$
 
 *V*<sub>*n*</sub> = *r*( *k* ) + 1. The *P-value* reported is
 
-# ∑<sub>*k*</sub> <sub>=</sub>1
+∑<sub>*k*</sub> <sub>=</sub>1
 
 *V*<sub>*n*</sub>(*obs*) − 2 *nπ* (1− π)
 

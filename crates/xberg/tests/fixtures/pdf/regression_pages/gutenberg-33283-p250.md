@@ -14,13 +14,7 @@ $$
 \cos\phi=\sqrt{a^{2}+4\pi^{2}n^{2}b^{2}}.
 $$
 
-Substituting these, we get:
-
-$$
-y=g^{\cos\phi\cdot}\sqrt{a^{2}+4\pi^{2}n^{2}b^{2}\pi nt-\sin\phi\cdot\cos2\pi nt},
-$$
-
-which may be written
+Substituting these, we get: $y = g$ which may be written
 
 which is the solution desired.
 
@@ -30,12 +24,18 @@ which is the solution desired.
 
 a
 
-sin 2
+$$
+\cos\phi\cdot\sin2\pi nt-\sin\phi\cdot\cos2\pi nt
+$$
 
-sin(2
+√ , a<sup>2</sup> + 4π<sup>2</sup>n<sup>2</sup>b<sup>2</sup>
 
 $$
-y=g\sqrt{a^{2}+4\pi^{2}n^{2}b^{2}}{}^{\pi nt-\phi)},
+\sin(2\pi nt-\phi)
+$$
+
+$$
+y=g\sqrt{a^{2}+4\pi^{2}n^{2}b^{2}},
 $$
 
 This is indeed none other than the equation of an alternating electric current, where g represents the amplitude of the electromotive force, n the frequency, a the resistance, b the coefficient of self-induction of

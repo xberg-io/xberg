@@ -16,10 +16,7 @@ Bernhard Kainz received support by the ERC - project MIA-NORMAL 101083647, Matth
 
 - [4] Cosmin I. Bercea et al., "Reversing the Abnormal: Pseudo-Healthy Generative Networks for Anomaly Detection," in Medical Image Computing and Computer Assisted Intervention – MICCAI 2023, Cham, 2023, pp. 293–303.
 - [5] Xiaoran Chen et al., "Unsupervised lesion detection via image restoration with a normative prior," Medical Image Analysis, vol. 64, pp. 101713, Aug. 2020.
-- [6] Sergio Naval Marimont and Giacomo Tarroni, "Anomaly detection through latent space restora-
-
-tion using vector quantized variational autoencoders," in 2021 IEEE 18th International Symposium on Biomedical Imaging (ISBI), 2021.
-
+- [6] Sergio Naval Marimont and Giacomo Tarroni, "Anomaly detection through latent space restoration using vector quantized variational autoencoders," in 2021 IEEE 18th International Symposium on Biomedical Imaging (ISBI), 2021.
 - [7] Jonathan Ho et al., "Denoising diffusion probabilistic models," Advances in neural information processing systems, vol. 33, pp. 6840–6851, 2020.
 - [8] Julian Wyatt et al., "AnoDDPM: Anomaly Detection with Denoising Diffusion Probabilistic Models using Simplex Noise," in 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW), New Orleans, LA, USA, June 2022, pp. 649– 655.
 - [9] Antanas Kascenas et al., "Denoising autoencoders for unsupervised anomaly detection in brain mri," in International Conference on Medical Imaging with Deep Learning. PMLR, 2022, pp. 653–664.

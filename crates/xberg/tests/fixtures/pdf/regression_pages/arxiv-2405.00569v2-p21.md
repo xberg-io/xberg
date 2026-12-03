@@ -1,6 +1,6 @@
-## Central compact schemes for third derivatives 21
+# Central compact schemes for third derivatives 21
 
-# (d) t=4
+- (d) t=4
 
 | (a) t=0 |  | (b) t=1 |  | (c) t=2 |
 | --- | --- | --- | --- | --- |
@@ -33,11 +33,11 @@
 | 0 0.2 0.4 0.6 0.8 1 1.2 1.4 1.6 1.8 | 2 | 0 0.2 0.4 0.6 0.8 1 1.2 1.4 1.6 1.8 | 2 | 0 0.2 0.4 0.6 0.8 1 1.2 1.4 1.6 1.8 2 |
 | x |  | x |  | x |
 
-# (e) t=0 (f) t=1 (g) t=2 (h) t=4
+- (e) t=0 (f) t=1 (g) t=2 (h) t=4
 
 Figure 11. Numerical solutions for initial condition 7.5 of Example 7.3. The first row of four graphs is computed using TDCNCS and the second row of four graphs is computed using TDCCS.
 
-# (d) t=4
+- (d) t=4
 
 | (a) t=0 |  | (b) t=1 |  | (c) t=2 |
 | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Figure 11. Numerical solutions for initial condition 7.5 of Example 7.3. The fir
 | 0 0.5 1 1.5 2 2.5 | 3 | 0 0.5 1 1.5 2 2.5 | 3 | 0 0.5 1 1.5 2 2.5 3 |
 | x |  | x |  | x |
 
-# (e) t=0 (f) t=1 (g) t=2 (h) t=4
+- (e) t=0 (f) t=1 (g) t=2 (h) t=4
 
 Figure 12. Numerical solutions for initial condition 7.6 of Example 7.3. The first row of four graphs is computed using TDCNCS with (red) and without (blue) filter and the second row of four graphs is computed using TDCCS with (red) and without (blue) filter.
 

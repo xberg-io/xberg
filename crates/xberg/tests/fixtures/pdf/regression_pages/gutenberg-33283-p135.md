@@ -10,13 +10,15 @@ $$
 
 If, however, we try to find A, B, C and D in this case, we fail, because we get four unknowns; and we have only three relations connecting them, yet
 
-3x<sup>2</sup> − 2x + 1 x − 1 = (x + 1)<sup>2</sup>(x − 2) (x + 1)<sup>2</sup> But if we write
+$$
+\frac{3x^{2}-2x+1}{(x+1)^{2}(x-2)}=\frac{x-1}{(x+1)^{2}}+\frac{1}{x+1}+\frac{1}{x-2}.
+$$
+
+But if we write
 
 $$
 \frac{3x^{2}-2x+1}{(x+1)^{2}(x-2)}=\frac{A}{(x+1)^{2}}+\frac{B}{x+1}+\frac{C}{x-2},
 $$
-
-\+ x 1 + 1 + x 1 − 2 .
 
 we get
 

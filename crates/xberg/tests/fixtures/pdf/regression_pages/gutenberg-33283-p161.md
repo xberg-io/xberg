@@ -15,7 +15,11 @@ $$
 $(11)y=\sqrt&#91;3&#93;{\log_{\epsilon}x}=(\log_{\epsilon}x)^{\frac{1}{3}}$. Let $z=\log_{\epsilon}x;y=z^{\frac{1}{3}}.$ dy 1
 
 $$
-\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};\frac{dz}{dx}=\frac{1}{x};
+\frac{dy}{dz}=\frac{1}{3}z^{-\frac{2}{3}};
+$$
+
+$$
+\frac{dz}{dx}=\frac{1}{x};
 $$
 
 = √ .

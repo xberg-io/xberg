@@ -16,7 +16,7 @@ Decay channels
 
 **Ä ä**
 
-$11^{-}$
+$1\\;1^{-}$
 
 ¯
 
@@ -486,6 +486,6 @@ $$&#91;4646.6,4653.7&#93;&#95;{B}^{\dagger}$$
 
 $$&#91;4459.3,4648.1&#93;&#95;{V}$$
 
-− − − ¯$\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯$\Xi_{c}D,\Xi_{cc_{&#42;}}K,$ Ω${}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,{}&#95;{cc}\pi,$Ω Ω${}&#95;{cc}\rho$ −
+− − − ¯$\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯$\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi,$ Ω${}&#95;{cc}\rho$ −
 
 Chen et al. obtained two molecular states with $\frac{1}{2}(\frac{{}&#95;{1}-}{2})$ and in the coupled $\Lambda_{c}K^{&#42;}-\Sigma_{c}K^{&#42;}$ system through the OBE model [98]. Additionally, Liu et al. predicted two isospinresonances in the $\Sigma_{c}K^{&#42;}$ system employing a chiral quark

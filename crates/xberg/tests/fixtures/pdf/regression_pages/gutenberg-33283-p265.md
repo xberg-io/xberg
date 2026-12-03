@@ -14,13 +14,11 @@ $$
 (2)\frac{x^{2}+2ax-a}{(x+a)^{2}};\frac{2a(a+1)}{(x+a)^{3}}.
 $$
 
-(3) 1 + x + 1 x<sup>2</sup> × 2 + 1
-
 $$
-x^{3}
+(3)1+x+\frac{x^{2}}{1\times2}+\frac{x^{3}}{1\times2\times3};1+x+\frac{x^{2}}{1\times2}.
 $$
 
-× 2 × 3 ; 1 + x + 1 x<sup>2</sup> × 2 . (4) (Exercises III.):
+(4) (Exercises III.):
 
 $$
 (1)(a)\frac{d^{2}y}{dx^{2}}=\frac{d^{3}y}{dx^{3}}=1+x+\frac{1}{2}x^{2}+\frac{1}{6}x^{3}+....
@@ -70,12 +68,4 @@ $$
 
 $$
 (1)\frac{6a}{b^{2}}x,\frac{6a}{b^{2}}.
-$$
-
-$$
-(7)\frac{3}{4}\sqrt{\theta}+\sqrt{\theta^{5}}+\frac{1}{4}\sqrt{\theta^{7}}-\sqrt{\theta^{3}}.
-$$
-
-$$
-\frac{3}{8}\sqrt{\theta^{5}}-\sqrt{\theta^{3}}-\frac{15}{8}\sqrt{\theta^{9}}+\sqrt{\theta^{7}}.
 $$

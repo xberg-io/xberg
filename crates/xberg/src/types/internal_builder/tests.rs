@@ -1,6 +1,130 @@
 use super::*;
+use crate::types::document_structure::AnnotationKind;
 use bytes::Bytes;
 use std::borrow::Cow;
+
+#[test]
+fn append_continuation_rebases_annotations_past_trimmed_whitespace() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("A", Vec::new(), None, None);
+    builder.append_continuation(
+        index,
+        " é",
+        &[TextAnnotation {
+            start: 1,
+            end: 3,
+            kind: AnnotationKind::Bold,
+        }],
+    );
+
+    let document = builder.build();
+    let element = &document.elements[index as usize];
+    assert_eq!(element.text, "A é");
+    assert_eq!(
+        element.annotations,
+        vec![TextAnnotation {
+            start: 2,
+            end: 4,
+            kind: AnnotationKind::Bold,
+        }],
+        "the range must move back with the trimmed space, not split the character"
+    );
+}
+
+#[test]
+fn append_continuation_clips_annotations_at_a_removed_hyphen() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph(
+        "ab-",
+        vec![
+            TextAnnotation {
+                start: 0,
+                end: 3,
+                kind: AnnotationKind::Bold,
+            },
+            TextAnnotation {
+                start: 2,
+                end: 3,
+                kind: AnnotationKind::Italic,
+            },
+        ],
+        None,
+        None,
+    );
+    builder.append_continuation(index, "é", &[]);
+
+    let document = builder.build();
+    let element = &document.elements[index as usize];
+    assert_eq!(element.text, "abé");
+    assert_eq!(
+        element.annotations,
+        vec![TextAnnotation {
+            start: 0,
+            end: 2,
+            kind: AnnotationKind::Bold,
+        }],
+        "the bold range ends at the retained prefix and the hyphen-only range is dropped"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn append_continuation_keeps_a_lexical_hyphen() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("this is a long-", Vec::new(), None, None);
+    builder.append_continuation(index, "term contract", &[]);
+
+    assert_eq!(
+        builder.build().elements[index as usize].text,
+        "this is a long-term contract"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn append_continuation_keeps_a_suspended_hyphen() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("both pre-", Vec::new(), None, None);
+    builder.append_continuation(index, "and post-processing", &[]);
+
+    assert_eq!(
+        builder.build().elements[index as usize].text,
+        "both pre- and post-processing"
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn append_continuation_welds_a_genuine_word_wrap() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("demonstra-", Vec::new(), None, None);
+    builder.append_continuation(index, "tion", &[]);
+
+    assert_eq!(builder.build().elements[index as usize].text, "demonstration");
+}
+
+#[test]
+fn append_continuation_joins_the_plain_mirror_of_a_math_item() {
+    let mut builder = InternalDocumentBuilder::new("pdf");
+    let index = builder.push_paragraph("The speed $v$", Vec::new(), None, None);
+    builder.doc.elements[index as usize].attributes = Some(AHashMap::from_iter([(
+        MARKDOWN_PLAIN_TEXT_ATTRIBUTE.to_string(),
+        "The speed v".to_string(),
+    )]));
+
+    builder.append_continuation(index, "meters per second.", &[]);
+
+    let element = &builder.build().elements[index as usize];
+    assert_eq!(element.text, "The speed $v$ meters per second.");
+    assert_eq!(
+        element
+            .attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get(MARKDOWN_PLAIN_TEXT_ATTRIBUTE))
+            .map(String::as_str),
+        Some("The speed v meters per second.")
+    );
+}
 
 /// A cell keeps its equation, and the equation still reaches the formula
 /// list: a caller asking for the formulas of a document gets all of them.

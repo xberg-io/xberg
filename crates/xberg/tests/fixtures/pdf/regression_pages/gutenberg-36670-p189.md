@@ -27,7 +27,7 @@ $$
 The roots are 6 and $-\frac{1}{3}.$ Verify by putting these numbers for x in the original equation.
 
 $$
-x=6._{-3}
+x=6.
 $$
 
 $$
@@ -37,7 +37,7 @@ $$
 1 4
 
 $$
-\frac{6+1}{6-1}=\frac{24}{6+9}.
+\frac{6+1}{6-1}=\frac{24-3}{6+9}.
 $$
 
 − + 1 − − 3 7 5 = 21 15 − 3 1 − 1 = − 3 1 + 9 . 7 7 3 3 5 = 5

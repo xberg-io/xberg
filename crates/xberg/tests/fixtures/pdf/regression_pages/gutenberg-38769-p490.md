@@ -16,7 +16,7 @@ $$
 |  | = (A 0 + A 1 x + A2 x2 + · · · + Ar xr ) ex. ] |  |  |  |
 
 $$
-{}^{X^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{X_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{X^{\infty}}{}_{(n-1)!}+\cdot\cdot\cdot+A_{r}^{X^{\infty}}
+{}^{X^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{X_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{X^{\infty}}\frac{x^{n}}{(n-1)!}+\cdot\cdot\cdot+A_{r}^{X^{\infty}}
 $$
 
 8. Show that
@@ -30,7 +30,7 @@ $$
 and that if $S_{n}=1^{3}+2^{3}+\cdot\cdot\cdot+n^{3}$ then
 
 $$
-{}^{X^{\infty}}S_{{}^{n}n!}{}^{x^{n}}=\frac{1}{4}(4x+14x^{2}+8x^{3}+x^{4})e^{x}.
+{}^{X^{\infty}}S_{n}\frac{x^{n}}{n!}=\frac{1}{4}(4x+14x^{2}+8x^{3}+x^{4})e^{x}.
 $$
 
 1
@@ -45,9 +45,9 @@ ${}^{P}(n^{k}/n$\!), where k is any positive integer, is a positive integral mul
 
 [Multiply numerator and denominator by n + 1, and proceed as in Ex. 7.]
 
-11. Determine a, b, c so that $\\{(x+a)e^{x}+(bx+c)\\}/x^{3}$ tends to a limit as ${}&#95;{e^{x}+}bx+c.$ x → 0, evaluate the limit, and draw the graph of the function $$x+a$$
+11. Determine a, b, c so that $\\{(x+a)e^{x}+(bx+c)\\}/x^{3}$ tends to a limit as $$bx+c.$$ x → 0, evaluate the limit, and draw the graph of the function $e^{x}+$ $$x+a$$
 12. Draw the graphs of 1 $+x,1+x+\frac{1}{2}x^{2},1+x+\frac{1}{2}x^{2}+\frac{1}{6}x^{3}$, and compare them with that of $e^{x}.$
-13. Prove that $e^{-x}-1+x-\frac{x^{n}}{2!}+\cdot\cdot\cdot-(-1)^{{}&#95;{n}x}\frac{n}{n!}$ is positive or negative according as n is odd or even. Deduce the exponential theorem.
+13. Prove that $e^{-x}-1+x-\frac{x^{n}}{2!}+\cdot\cdot\cdot-(-1)^{n}\frac{x^{n}}{n!}$ is positive or negative according as n is odd or even. Deduce the exponential theorem.
 14. If
 
 $$

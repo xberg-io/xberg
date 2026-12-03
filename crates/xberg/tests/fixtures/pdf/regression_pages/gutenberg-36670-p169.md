@@ -3,13 +3,17 @@ FRACTIONAL EQUATIONS.
 161
 
 3. Find the principal that will amount to ?2280 in 3 years and 6 months at 4%.
-4. Find the principal that will produce ?280 interest in 2 years and 4 months at 3%.
-5. Find the principal that will produce ?270 interest in 1 year and 6 months at 6%.
-6. Find the principal that will amount to ?590 in 4 years
 
-at 4<sup>1</sup> <sub>2</sub>%.
+4. Find the principal that will produce ?280 interest in 2 years and 4 months at 3%.
+
+5. Find the principal that will produce ?270 interest in 1 year and 6 months at 6%.
+
+6. Find the principal that will amount to ?590 in 4 years
+   
+   at 4<sup>1</sup> <sub>2</sub>%.
 
 7. Find the rate if the amount of ?250 for 4 years is ?300.
+
 8. Find the rate if ?1000 amounts to ?2000 in 16 years and 8 months.
 
 at 4<sup>1</sup> <sub>2</sub>%.

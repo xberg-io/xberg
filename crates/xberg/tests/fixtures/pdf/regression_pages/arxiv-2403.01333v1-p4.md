@@ -41,10 +41,8 @@ YB_{u}
 $$
 
 $$
-P:={}^{YA}
+P:=\frac{YA}{V}
 $$
-
-**V**
 
 $$-\mathrm{diag}(\omega_{c}).$$
 
@@ -67,14 +65,30 @@ is given by
 $XM_{11}+$ $w_{a}$¯
 
 $$
-M_{11}^{T}X+XM_{i^{12}}\frac{W_{d}^{2}}{0}{}_{W_{a}^{2}}{}^{0}M_{12}^{T}X
+W_{d}^{2}
+$$
+
+0
+
+$$
+M_{11}^{T}X+XM_{i^{12}}
+$$
+
+$$
+M_{12}^{T}X
 $$
 
 $$
 \leq
 $$
 
-0, and h
+0, and 0
+
+$$
+W_{a}^{2}
+$$
+
+h
 
 $$
 \mathrm{tr}M_{21}X^{-1}M_{21}^{T}
@@ -103,12 +117,12 @@ $$
 
 
 $$
-{}_{-}W_{d}^{-2}
+W_{d}^{-2}
 $$
 
 **0**
 
-such that $V^{T}V\leq Q$ and $\mathrm{tr}&#91;Q&#93;\leq\gamma_{x_{F}}$ and **Q** ≥ 0. The ∗
+such that $V^{T}V\leq Q$ and $\mathrm{tr}&#91;Q&#93;\leq\gamma_{x_{F}}$ and **Q** ≥ 0. The ∗ −
 
 **0**
 
@@ -119,10 +133,16 @@ $$
 constraint on **V** can be expressed as the following LMI using Schur complement,
 
 $$
-QC0
+Q_{1}C_{z}0
 $$
 
-$$&#42;^{1}Y^{z}0\geq0,\mathrm{tr}&#91;Q_{1}&#93;\leq\gamma.$$
+ ∗ 
+
+**Y**
+
+$$
+0 ≥ 0, tr [Q_{1}] ≤ γ.
+$$
 
 $$
 QV^{T}
@@ -140,15 +160,15 @@ h i The actuator noise is maximized by minimizing $k\kappa_{a}k_{2}$, the Simila
 
 $Q_{2}V^{T}$
 
-to ≥ 0 and $\mathrm{tr}&#91;Q_{2}&#93;\leq\gamma_{xF}$ . Maximum actrol magnitude is minimized by minimizing $\gamma_{x_{F}}$ . Therefore, the cost function for the optimization is
+to ≥ 0 and $\mathrm{tr}&#91;Q_{2}&#93;\leq\gamma_{xF}$ . Maximum actrol magnitude is minimized by minimizing $\gamma_{x_{F}}$ . Therefore, the cost function for the optimization is min λ<sub>a</sub>kκ<sub>a</sub>k + λ<sub>**ω**</sub> kω<sub>c</sub>k + λ<sub>**x**</sub> γ , 2 c 2 F **x**<sub>F</sub>
+
+**κ** ,**ω** ,γ
 
 $$
-{}_{\kappa_{a},\omega_{c},\gamma_{x}}\min{}_{\geq0,Q\geq0}\lambda_{a}k\kappa_{a}k_{2}+\lambda_{\omega_{c}}k\omega_{c}k_{2}+\lambda_{x_{F}}\gamma_{x_{F}},
+{}_{F},V,Y\geq0
 $$
 
-$$
-{}_{F},V,Y
-$$
+$,Q≥0 a c x$
 
 where $\lambda_{a},\lambda_{\omega_{c}}$, and $\lambda_{x_{F}}$ are user-defined weights.
 
@@ -205,12 +225,12 @@ $$
 
 
 $$
-{}_{-}W_{d}^{-2}
+W_{d}^{-2}
 $$
 
 **0**
 
-∗
+∗ −
 
 **0**
 
@@ -219,12 +239,22 @@ $$
 $$
 
 $$
-QC0
+Q_{1}C_{z}0
 $$
 
-$$&#42;^{1}Y^{z}0\geq0,\frac{Q_{2}}{V}{}^{V^{T}}\geq0,$$
+T
 
-**I**
+**Q**<sub>2</sub> **V**
+
+ ∗ 
+
+**Y**
+
+$$
+0 ≥ 0, ≥ 0,
+$$
+
+**V I**
 
 ∗ ∗
 
@@ -245,10 +275,8 @@ YB_{u}
 $$
 
 $$
-P:={}^{YA}
+P:=\frac{YA}{V}
 $$
-
-**V**
 
 $$-\mathrm{diag}(\omega_{c}),$$
 

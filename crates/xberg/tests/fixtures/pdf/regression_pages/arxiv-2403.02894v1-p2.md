@@ -30,7 +30,7 @@ exp(<sup>*j*</sup>
 
 wbi<sub>sm</sub>
 
-#### ∑ n
+∑ *n*
 
 *c n n*
 
@@ -46,17 +46,17 @@ $$
 
  (4) *J* sin ππ *f t* + 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( <sup>β</sup>) (<sup>2</sup> )
 
 *Nm* =∞ 2 *m n c n*
 
  *C*<sub>*n*</sub>
 
-#### ∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
+∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
 
 \++ *J* cos ππ *f t* 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( <sup>β</sup>) (<sup>2</sup> )
 
 2 *m n c n*
 
@@ -72,7 +72,7 @@ $$
 
 *s A* exp + *jf* 2πτ (1) . According to
 
-##### (<sup>τ</sup>)<sup>=</sup> (<sup>*jf*</sup> 2πτ )
+#### (<sup>τ</sup>)<sup>=</sup> (<sup>*jf*</sup> 2πτ )
 
 2 *mn*∑
 
@@ -80,7 +80,7 @@ $$
 
 nbi
 
-## ∑ n
+∑ *n*
 
 *c n k* =0 *n* =1
 
@@ -100,7 +100,7 @@ Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ<
 
 wbi<sub>cm</sub>
 
-## ∑ n
+∑ *n*
 
 *cn n* =1 *N*
 
@@ -112,7 +112,7 @@ wbi<sub>cm</sub>
 
 *RFI*
 
-## ∑
+∑
 
 *c RFI*
 
@@ -136,7 +136,7 @@ Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate
 
 wbi<sub>sm</sub>
 
-## ∑ n
+∑ *n*
 
 $c n n n =1$
 

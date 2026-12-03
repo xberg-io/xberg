@@ -80,10 +80,10 @@ $$
 
 *m m* − *1 2 2 2 2 2* ∇ = − *2* +
 
-ψ ψ ψ<sub>*m*</sub> ψ *m m* − *1* .
+ψ ψ ψ<sub>*m*</sub> ψ *m m* − *1* For the example in this section, ∇ψ<sup>2</sup> <sub>*m*</sub> =ψ<sup>2</sup> <sub>*m*</sub> −ψ<sup>2</sup> <sub>*m*</sub> <sub>−1</sub>
+
+.
 
 *m* − *2*
 
-| For the example in ∇ ψ 2 = ψ 2 − ψ 2 = Ψ 2 − Ψ 2 = 2.8 − 1.2 = 1.6 | this | section, |  |  |
-| --- | --- | --- | --- | --- |
-| m | m | m − 1 | 3 | 2 |
+= Ψ<sub>3</sub> <sup>2</sup> − Ψ<sub>2</sub> <sup>2</sup> = 2.8 −1.2 =1.6

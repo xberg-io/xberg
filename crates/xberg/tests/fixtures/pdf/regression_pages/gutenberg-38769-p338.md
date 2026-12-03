@@ -4,10 +4,8 @@ the corresponding formula for cos(x + h), and similar formulae involving powers 
 
 4. Show that if m is a positive integer, and n a positive integer not greater
 
-m
-
 $$
-(x+h)^{m}=x^{m}+\frac{m}{1}x^{m-1}h+\cdot\cdot\cdot+{}_{n-1}x^{m-n+1}h^{n-1}+\frac{m}{n}(x+\theta_{n}h)^{m-n}h^{n}.
+(x+h)^{m}=x^{m}+\frac{m}{1}x^{m-1}h+\cdot\cdot\cdot+\frac{m}{n-1}x^{m-n+1}h^{n-1}+\frac{m}{n}(x+\theta_{n}h)^{m-n}h^{n}.
 $$
 
 Show also that, if the interval [x, x + h] does not include $x = 0$, the formula holds for all real values of m and all positive integral values of n; and that, even if $x < 0 < x + h$ or $x + h < 0 < x$, the formula still holds if m − n is positive.
@@ -35,13 +33,11 @@ $$
 
 so that
 
-′′
+$$
+h=-\frac{f(\xi)}{f'(\xi)}-\frac{1}{2}h^{2}\frac{f''(\xi+\theta_{2}h)}{f'(\xi)}.
+$$
 
-f(ξ)
-
-f (ξ + θ<sub>2</sub>h) 1
-
-$h = − − h^{2}$ . 2 f<sup>′</sup>(ξ) f<sup>′</sup>(ξ) It follows that in general a better approximation than $x = ξ$ is
+It follows that in general a better approximation than $x = ξ$ is
 
 $$
 x=\xi-\frac{f(\xi)}{f'(\xi)}.

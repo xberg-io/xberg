@@ -321,9 +321,88 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
         para.heading_level = Some(level);
     }
 
+    demote_matrix_fragment_headings(paragraphs);
     detect_indentation_based_lists(paragraphs);
 
     detect_monospace_code_blocks(paragraphs);
+}
+
+/// Clear a heading level from a column fragment of a matrix: two or three separated capital
+/// letters (`V I`, `I V I`) that a two-column display split out of a bracketed block. It clusters
+/// into a heading font and reads as an all-caps title, but it names no section.
+fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
+    // A matrix is a stack of rows, so more than one fragment must show the display that split
+    // them. A lone `U S` is a title, and demoting it loses a real heading.
+    let fragments = paragraphs
+        .iter()
+        .filter(|para| is_matrix_fragment(effective_text(para).trim()))
+        .count();
+    if fragments < 2 {
+        return;
+    }
+    for para in paragraphs {
+        let text = effective_text(para);
+        if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
+            para.heading_level = None;
+        }
+    }
+}
+
+/// Whether `text` is a column fragment of a matrix: two or three separated capital letters
+/// (`V I`, `I V I`). A section title set in spaced capitals runs to more letters, and a real
+/// heading carries a word.
+pub(super) fn is_matrix_fragment(text: &str) -> bool {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    (2..=3).contains(&tokens.len())
+        && tokens
+            .iter()
+            .all(|token| token.len() == 1 && token.as_bytes()[0].is_ascii_uppercase())
+}
+
+/// Whether `text` is a piece of an equation rather than a heading: it carries a math operator and
+/// either opens with one, holds no word of two or more letters, or is mostly operators and
+/// brackets. A display formula sets its large glyphs (a big `∑`, `Φ =`) above the body size, so a
+/// line of them clusters into a heading font; each false heading then adds a font tier that
+/// demotes the real headings by a level. Text with no operator is left alone, so a year or a
+/// chapter number set as a heading is unaffected. ~keep
+pub(super) fn reads_as_math_fragment(text: &str) -> bool {
+    let text = text.trim();
+    let mut operators = 0usize;
+    let mut symbols = 0usize;
+    let mut visible = 0usize;
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        visible += 1;
+        if is_math_operator(c) {
+            operators += 1;
+            symbols += 1;
+        } else if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+            symbols += 1;
+        }
+    }
+    if operators == 0 {
+        return false;
+    }
+    let opens_with_operator = text.chars().next().is_some_and(is_math_operator);
+    let has_word = text
+        .split_whitespace()
+        .any(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2);
+    opens_with_operator || !has_word || symbols.saturating_mul(2) >= visible
+}
+
+/// An arithmetic, relation or n-ary operator: ASCII `+ < = >`, `± × ÷` and the Mathematical
+/// Operators blocks (`∑ − ≤ ∫` and the rest).
+fn is_math_operator(c: char) -> bool {
+    matches!(
+        c,
+        '+' | '<'
+            | '='
+            | '>'
+            | '\u{00B1}'
+            | '\u{00D7}'
+            | '\u{00F7}'
+            | '\u{2200}'..='\u{22FF}'
+            | '\u{2A00}'..='\u{2AFF}'
+    )
 }
 
 /// Longest text that may read as an equation rather than as prose carrying symbols.
@@ -454,7 +533,12 @@ fn detect_indentation_based_lists(paragraphs: &mut [PdfParagraph]) {
     for i in 0..paragraphs.len() {
         let para = &paragraphs[i];
 
-        if para.is_list_item || para.is_code_block || para.is_formula || para.heading_level.is_some() {
+        if para.is_list_item
+            || para.is_code_block
+            || para.is_formula
+            || para.heading_level.is_some()
+            || is_matrix_fragment(effective_text(para).trim())
+        {
             continue;
         }
 
@@ -2031,7 +2115,8 @@ pub(super) fn reads_as_body_size_bold_heading(para: &PdfParagraph, trimmed: &str
     // Measured on GH#1611: `ARTIKEL 1. TOEPASSELIJKHEID` (3 words) was promoted and
     // `1. TOEPASSELIJKHEID` (2 words) was not, at identical font, weight and body
     // size -- the keyword contributed nothing but the third word. See #1611. ~keep
-    para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed)
+    !is_matrix_fragment(trimmed)
+        && (para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed))
 }
 
 /// A one- or two-word section title must carry a word of at least this many letters:
@@ -2056,6 +2141,7 @@ const SHORT_TITLE_MAX_SEGMENT_GAP_EM: f32 = 2.0;
 pub(super) fn reads_as_short_section_title(para: &PdfParagraph, trimmed: &str) -> bool {
     (1..MIN_BOLD_HEADING_WORD_COUNT).contains(&para.word_count)
         && trimmed.chars().next().is_some_and(char::is_uppercase)
+        && !is_matrix_fragment(trimmed)
         && !trimmed.contains(':')
         && !trimmed.ends_with([')', ',', ';', '.'])
         && trimmed
@@ -3515,6 +3601,27 @@ mod tests {
         assert!(page.iter().all(|paragraph| paragraph.heading_level == Some(2)));
     }
 
+    /// A lone line of separated capitals is a title (`U S` for United States), not a matrix row:
+    /// only a page with more than one such fragment shows the display that split them.
+    #[test]
+    fn a_spaced_initials_heading_survives_without_matrix_context() {
+        let mut heading = paragraph_with_text("U S");
+        heading.heading_level = Some(2);
+        demote_matrix_fragment_headings(std::slice::from_mut(&mut heading));
+        assert_eq!(heading.heading_level, Some(2));
+    }
+
+    #[test]
+    fn stacked_matrix_row_fragments_lose_their_heading_level() {
+        let mut rows = ["V I", "I V I"].map(|text| {
+            let mut row = paragraph_with_text(text);
+            row.heading_level = Some(2);
+            row
+        });
+        demote_matrix_fragment_headings(&mut rows);
+        assert!(rows.iter().all(|row| row.heading_level.is_none()));
+    }
+
     #[test]
     fn test_classify_heading() {
         let heading_map = vec![(18.0, Some(1)), (12.0, None)];
@@ -4642,6 +4749,35 @@ mod tests {
         assert!(is_greek_letter('Ω'));
         assert!(!is_greek_letter('a'));
         assert!(!is_greek_letter('Z'));
+    }
+
+    #[test]
+    fn a_line_of_formula_glyphs_reads_as_a_math_fragment() {
+        // nist-sp800-22r1a p81 and nasa-naca-report-1135 p8: display-formula pieces set above
+        // the body size.
+        for text in [
+            "\u{2211} logC i",
+            "\u{3a6} =",
+            "\u{2212} \u{3a6}",
+            "( m) =( \u{3b5}i",
+            "M,2+ 5",
+        ] {
+            assert!(reads_as_math_fragment(text), "{text:?} is a formula piece");
+        }
+    }
+
+    #[test]
+    fn a_heading_does_not_read_as_a_math_fragment() {
+        for text in [
+            "3.12 Approximate Entropy Test",
+            "Introduction",
+            "2025",
+            "C++ Programming",
+            "Results for n \u{2265} 10",
+            "Appendix A",
+        ] {
+            assert!(!reads_as_math_fragment(text), "{text:?} is a heading");
+        }
     }
 
     #[test]
