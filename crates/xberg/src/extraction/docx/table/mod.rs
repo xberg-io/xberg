@@ -230,13 +230,22 @@ pub(crate) fn parse_table_properties(
 ) -> Result<TableProperties, SecurityError> {
     let mut props = TableProperties::default();
     let mut buf = Vec::new();
+    // Open elements inside `w:tblPrChange`, which holds the table's previous properties
+    // (including a nested `w:tblPr`); none of them describe the table as it is now.
+    let mut change_depth: usize = 0;
 
     loop {
         budget.step()?;
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 budget.enter()?;
+                if change_depth > 0 {
+                    change_depth += 1;
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
+                    "tblPrChange" => change_depth = 1,
                     "tblBorders" => {
                         props.borders = Some(parse_table_borders(reader));
                         // `parse_table_borders` reads through its own `</w:tblBorders>`
@@ -254,6 +263,10 @@ pub(crate) fn parse_table_properties(
                 buf.clear();
             }
             Ok(Event::Empty(e)) => {
+                if change_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
                 match e.local_name().as_ref() {
                     "tblBorders" => props.borders = Some(TableBorders::default()),
                     "tblCellMar" => props.cell_margins = Some(CellMargins::default()),
@@ -263,6 +276,11 @@ pub(crate) fn parse_table_properties(
             }
             Ok(Event::End(e)) => {
                 budget.leave();
+                if change_depth > 0 {
+                    change_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 if e.local_name().as_ref() == "tblPr" {
                     break;
                 }
@@ -495,13 +513,20 @@ pub(crate) fn parse_table_grid(
 ) -> Result<TableGrid, SecurityError> {
     let mut grid = TableGrid::default();
     let mut buf = Vec::new();
+    // Open elements inside `w:tblGridChange`, which holds the table's previous grid
+    // (a nested `w:tblGrid`); none of its columns are the table's columns now.
+    let mut change_depth: usize = 0;
 
     loop {
         budget.step()?;
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 budget.enter()?;
-                if e.local_name().as_ref() == "gridCol"
+                if change_depth > 0 {
+                    change_depth += 1;
+                } else if e.local_name().as_ref() == "tblGridChange" {
+                    change_depth = 1;
+                } else if e.local_name().as_ref() == "gridCol"
                     && let Some(width) = get_attribute_int(&e, "w")
                 {
                     grid.columns.push(width);
@@ -509,7 +534,8 @@ pub(crate) fn parse_table_grid(
                 buf.clear();
             }
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == "gridCol"
+                if change_depth == 0
+                    && e.local_name().as_ref() == "gridCol"
                     && let Some(width) = get_attribute_int(&e, "w")
                 {
                     grid.columns.push(width);
@@ -518,6 +544,11 @@ pub(crate) fn parse_table_grid(
             }
             Ok(Event::End(e)) => {
                 budget.leave();
+                if change_depth > 0 {
+                    change_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
                 if e.local_name().as_ref() == "tblGrid" {
                     break;
                 }
