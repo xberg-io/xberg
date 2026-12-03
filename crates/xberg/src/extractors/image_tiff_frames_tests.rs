@@ -1,7 +1,26 @@
 use super::*;
+use crate::extraction::image_tiff::walk_tiff_ifds;
 use crate::types::internal::InternalElement;
 use crate::types::{ExtractedImage, Table};
 use std::sync::Arc;
+
+/// A little-endian grayscale TIFF with one 1×1 frame per value.
+fn grayscale_tiff(frames: &[u8]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut cursor).expect("tiff encoder");
+        for value in frames {
+            encoder
+                .write_image::<tiff::encoder::colortype::Gray8>(1, 1, &[*value])
+                .expect("write frame");
+        }
+    }
+    cursor.into_inner()
+}
+
+fn walk(bytes: &[u8]) -> TiffIfdWalk {
+    walk_tiff_ifds(bytes, 100).expect("TIFF header")
+}
 
 /// A frame as the per-image OCR path returns it: one paragraph, one table with its element, one image.
 fn frame_with_table_and_image(text: &str) -> InternalDocument {
@@ -101,6 +120,144 @@ fn a_walk_with_one_frame_reads_by_frame_only_when_the_chain_is_broken() {
     let warning = walk_warning(&one(TiffWalkEnd::Broken("cut"))).expect("broken chain warns");
     assert!(warning.message.contains("frame 2"), "{}", warning.message);
     assert!(walk_warning(&one(TiffWalkEnd::Complete)).is_none());
+}
+
+#[test]
+fn each_frame_becomes_its_own_compact_image() {
+    let tiff = grayscale_tiff(&[0, 128, 255]);
+    let spec = FrameImageSpec {
+        format: "TIFF",
+        dimensions: (1, 1),
+        image_kind: None,
+        kind_confidence: None,
+        limits: &crate::extractors::security::SecurityLimits::default(),
+    };
+    let images = frame_images(&tiff, &walk(&tiff), &spec);
+
+    assert_eq!(images.len(), 3);
+    for (index, image) in images.iter().enumerate() {
+        assert_eq!(image.page_number, Some(index as u32 + 1));
+        assert_eq!(image.image_index, index as u32);
+        assert_eq!(image.format, "png");
+        assert_eq!((image.width, image.height), (Some(1), Some(1)));
+        assert_eq!(
+            &image.data[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "frame {} must be its own encoded image",
+            index + 1
+        );
+        assert!(
+            image.data.as_ref() != tiff.as_slice(),
+            "frame {} must not carry the whole multi-frame file",
+            index + 1
+        );
+    }
+    assert!(
+        images.windows(2).all(|pair| pair[0].data != pair[1].data),
+        "each frame must keep its own bytes"
+    );
+}
+
+#[test]
+fn frame_images_get_one_placeholder_each_and_list_their_pages() {
+    let tiff = grayscale_tiff(&[0, 128, 255]);
+    let spec = FrameImageSpec {
+        format: "TIFF",
+        dimensions: (1, 1),
+        image_kind: None,
+        kind_confidence: None,
+        limits: &crate::extractors::security::SecurityLimits::default(),
+    };
+    let images = frame_images(&tiff, &walk(&tiff), &spec);
+    let mut doc = InternalDocument::new("image");
+    doc.prebuilt_pages = Some(vec![blank_page(1), blank_page(2), blank_page(3)]);
+
+    attach_frame_images(&mut doc, images);
+
+    let placeholders: Vec<(Option<u32>, u32)> = doc
+        .elements
+        .iter()
+        .filter_map(|element| match element.kind {
+            ElementKind::Image { image_index } => Some((element.page, image_index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(placeholders, vec![(Some(1), 0), (Some(2), 1), (Some(3), 2)]);
+    assert_eq!(doc.page_numbers, vec![1, 2, 3]);
+    assert_eq!(
+        doc.images.iter().map(|image| image.image_index).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    let page_images: Vec<Vec<u32>> = doc
+        .prebuilt_pages
+        .unwrap()
+        .iter()
+        .map(|page| page.image_indices.clone())
+        .collect();
+    assert_eq!(page_images, vec![vec![0], vec![1], vec![2]]);
+}
+
+#[test]
+fn inserting_a_placeholder_shifts_relationship_endpoints_after_it() {
+    use crate::types::internal::{Relationship, RelationshipKind, RelationshipTarget};
+
+    let mut doc = InternalDocument::new("image");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "second page", 0).with_page(2));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "third page", 0).with_page(3));
+    doc.push_relationship(Relationship {
+        source: 0,
+        target: RelationshipTarget::Index(1),
+        kind: RelationshipKind::Caption,
+    });
+
+    attach_frame_images(
+        &mut doc,
+        vec![ExtractedImage {
+            page_number: Some(1),
+            ..Default::default()
+        }],
+    );
+
+    assert_eq!(doc.elements.len(), 3);
+    assert_eq!(doc.elements[0].kind, ElementKind::Image { image_index: 0 });
+    assert_eq!(doc.elements[1].text, "second page");
+    assert_eq!(doc.elements[2].text, "third page");
+    assert_eq!(doc.relationships.len(), 1);
+    assert_eq!(doc.relationships[0].source, 1);
+    assert_eq!(doc.relationships[0].target, RelationshipTarget::Index(2));
+}
+
+#[test]
+fn dropping_an_unbacked_placeholder_remaps_surviving_relationships() {
+    use crate::types::internal::{Relationship, RelationshipKind, RelationshipTarget};
+
+    let mut doc = InternalDocument::new("image");
+    doc.push_element(InternalElement::text(ElementKind::Image { image_index: 1 }, "", 0));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "first kept", 0));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "second kept", 0));
+    doc.push_relationship(Relationship {
+        source: 1,
+        target: RelationshipTarget::Index(2),
+        kind: RelationshipKind::Caption,
+    });
+    doc.push_relationship(Relationship {
+        source: 0,
+        target: RelationshipTarget::Index(1),
+        kind: RelationshipKind::Caption,
+    });
+
+    drop_unbacked_image_elements(&mut doc);
+
+    assert_eq!(doc.elements.len(), 2);
+    assert_eq!(doc.elements[0].text, "first kept");
+    assert_eq!(doc.elements[1].text, "second kept");
+    assert_eq!(
+        doc.relationships.len(),
+        1,
+        "the relationship sourced at the placeholder is dropped"
+    );
+    assert_eq!(doc.relationships[0].source, 0);
+    assert_eq!(doc.relationships[0].target, RelationshipTarget::Index(1));
 }
 
 #[test]

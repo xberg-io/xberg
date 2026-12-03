@@ -4,9 +4,9 @@ use super::ImageExtractor;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::image_tiff::{TiffIfdWalk, TiffWalkEnd, single_frame_tiff};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElementId, RelationshipTarget};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, InternalElementId, RelationshipTarget};
 use crate::types::page::{PageStructure, PageUnitType};
-use crate::types::{OcrPageFailure, ProcessingWarning};
+use crate::types::{ExtractedImage, OcrPageFailure, ProcessingWarning};
 
 const WARNING_SOURCE: &str = "tiff_frames";
 
@@ -41,6 +41,175 @@ pub(super) fn page_count_metadata(total: usize) -> PageStructure {
     }
 }
 
+/// The document-level properties every frame image shares.
+pub(super) struct FrameImageSpec<'a> {
+    pub format: &'a str,
+    pub dimensions: (u32, u32),
+    pub image_kind: Option<crate::types::ImageKind>,
+    pub kind_confidence: Option<f32>,
+    pub limits: &'a crate::extractors::security::SecurityLimits,
+}
+
+/// One compact image per frame of a multi-frame TIFF (#3669).
+///
+/// A multi-frame TIFF returned whole is read as only its first frame by most consumers. Each
+/// frame is isolated with the same single-frame slice `ocr_tiff_frames` builds and re-encoded
+/// into its own buffer, so every page gets its own image with its `page_number` set, as a PDF's
+/// per-page images do, without retaining a copy of the whole file per frame.
+pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImageSpec<'_>) -> Vec<ExtractedImage> {
+    walk.offsets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, offset)| {
+            let data = single_frame_tiff(content, *offset)?;
+            let (width, height) = frame_dimensions(&data).unwrap_or(spec.dimensions);
+            let mut image = ExtractedImage {
+                data: bytes::Bytes::from(data),
+                format: std::borrow::Cow::Owned(spec.format.to_string()),
+                image_index: u32::try_from(index).unwrap_or(u32::MAX),
+                page_number: Some(u32::try_from(index + 1).unwrap_or(u32::MAX)),
+                width: Some(width),
+                height: Some(height),
+                colorspace: None,
+                bits_per_component: None,
+                is_mask: false,
+                description: None,
+                ocr_result: None,
+                bounding_box: None,
+                source_path: None,
+                image_kind: spec.image_kind,
+                kind_confidence: spec.kind_confidence,
+                cluster_id: None,
+                caption: None,
+                qr_codes: None,
+                data_base64: None,
+            };
+            compact_frame(&mut image, spec.limits);
+            Some(image)
+        })
+        .collect()
+}
+
+/// Re-encode a frame into its own compact buffer so holding every frame in the result does not
+/// retain one full copy of the source file per frame. A frame that cannot be re-encoded keeps
+/// its single-frame slice; its bytes are still the only image for that page.
+fn compact_frame(image: &mut ExtractedImage, limits: &crate::extractors::security::SecurityLimits) {
+    if let Err(error) = crate::core::image_encode::re_encode(
+        image,
+        crate::core::config::extraction::ImageOutputFormat::Png,
+        limits,
+        #[cfg(feature = "svg")]
+        &crate::core::config::extraction::SvgOptions::default(),
+    ) {
+        tracing::debug!(%error, "TIFF frame could not be re-encoded; keeping its single-frame TIFF slice");
+    }
+}
+
+/// The frame's pixel dimensions from its directory, without decoding the raster.
+fn frame_dimensions(frame: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(frame)).ok()?;
+    decoder.dimensions().ok()
+}
+
+/// Give every frame image its element on its own page, and list the pages so the renderer
+/// emits a page marker for each. Images already on the document keep their indices.
+pub(super) fn attach_frame_images(target: &mut InternalDocument, images: Vec<ExtractedImage>) {
+    if images.is_empty() {
+        return;
+    }
+    let mut last_page = 0;
+    for (offset, mut image) in images.into_iter().enumerate() {
+        let page_number = image
+            .page_number
+            .unwrap_or_else(|| u32::try_from(offset + 1).unwrap_or(u32::MAX));
+        let image_index = target.images.len() as u32;
+        image.image_index = image_index;
+        image.page_number = Some(page_number);
+        target.images.push(image);
+        // Keep the placeholder with its page's content rather than after every later page.
+        let placeholder = InternalElement::text(ElementKind::Image { image_index }, "", 0).with_page(page_number);
+        let insert_at = target
+            .elements
+            .iter()
+            .rposition(|element| element.page == Some(page_number))
+            .map(|index| index + 1)
+            .or_else(|| {
+                target
+                    .elements
+                    .iter()
+                    .position(|element| element.page.is_some_and(|page| page > page_number))
+            })
+            .unwrap_or(target.elements.len());
+        target.elements.insert(insert_at, placeholder);
+        shift_relationship_indices(&mut target.relationships, insert_at);
+        if let Some(page) = target
+            .prebuilt_pages
+            .as_mut()
+            .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
+        {
+            page.image_indices.push(image_index);
+        }
+        last_page = last_page.max(page_number);
+    }
+    if target.page_numbers.is_empty() {
+        target.page_numbers = (1..=last_page).collect();
+    }
+}
+
+/// Move every relationship endpoint at or after `insert_at` one element later.
+fn shift_relationship_indices(relationships: &mut [crate::types::internal::Relationship], insert_at: usize) {
+    for relationship in relationships {
+        if relationship.source as usize >= insert_at {
+            relationship.source += 1;
+        }
+        if let RelationshipTarget::Index(target) = &mut relationship.target
+            && *target as usize >= insert_at
+        {
+            *target += 1;
+        }
+    }
+}
+
+/// Drop image elements that point at no image, so a frame's placeholder can be replaced by its
+/// own frame image without leaving a second reference behind.
+///
+/// Removing elements shifts the indices of every element after them, so surviving relationships
+/// are remapped through the old-to-new index map. A relationship whose source or index target is
+/// removed goes with it, as the PDF OCR path's `remap_relationships` does.
+fn drop_unbacked_image_elements(doc: &mut InternalDocument) {
+    let image_count = doc.images.len() as u32;
+    let mut next = 0u32;
+    let old_to_new: Vec<Option<u32>> = doc
+        .elements
+        .iter()
+        .map(|element| {
+            let removed = matches!(element.kind, ElementKind::Image { image_index } if image_index >= image_count);
+            if removed {
+                None
+            } else {
+                let index = next;
+                next += 1;
+                Some(index)
+            }
+        })
+        .collect();
+    let mut flags = old_to_new.iter().map(Option::is_none);
+    doc.elements.retain(|_| !flags.next().unwrap_or(false));
+    doc.relationships.retain_mut(|relationship| {
+        let Some(source) = old_to_new.get(relationship.source as usize).copied().flatten() else {
+            return false;
+        };
+        relationship.source = source;
+        if let RelationshipTarget::Index(target) = &mut relationship.target {
+            let Some(remapped) = old_to_new.get(*target as usize).copied().flatten() else {
+                return false;
+            };
+            *target = remapped;
+        }
+        true
+    });
+}
+
 impl ImageExtractor {
     /// OCR each frame as its own single-frame TIFF and join the results in frame order, tagging
     /// every element, table, page and OCR element with its frame number.
@@ -55,6 +224,7 @@ impl ImageExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
         walk: &TiffIfdWalk,
+        images: Vec<ExtractedImage>,
     ) -> Result<InternalDocument> {
         let mut doc = InternalDocument::new("image");
         let mut pages = Vec::with_capacity(walk.offsets.len());
@@ -111,9 +281,14 @@ impl ImageExtractor {
         stats.write_into(&mut doc.metadata);
         doc.processing_warnings.extend(walk_warning(walk));
         doc.metadata.pages = Some(page_count_metadata(pages.len()));
+        doc.page_numbers = (1..=u32::try_from(pages.len()).unwrap_or(u32::MAX)).collect();
         doc.prebuilt_pages = Some(pages);
         doc.ocr_text_pages = text_pages;
         doc.prebuilt_ocr_elements = (!ocr_elements.is_empty()).then_some(ocr_elements);
+        if !images.is_empty() {
+            drop_unbacked_image_elements(&mut doc);
+            attach_frame_images(&mut doc, images);
+        }
         doc.mime_type = mime_type.to_string();
         Ok(doc)
     }

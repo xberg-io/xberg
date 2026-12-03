@@ -7,7 +7,7 @@
 
 mod helpers;
 use helpers::extract_bytes_document_blocking;
-use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat, PageConfig};
 use xberg::extractors::security::SecurityLimits;
 use xberg::types::TesseractConfig;
 
@@ -56,6 +56,100 @@ fn ocr_config(max_pages: Option<usize>) -> ExtractionConfig {
         }),
         ..Default::default()
     }
+}
+
+fn image_extraction_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        images: Some(ImageExtractionConfig {
+            extract_images: true,
+            inject_placeholders: true,
+            ..Default::default()
+        }),
+        pages: Some(PageConfig {
+            extract_pages: true,
+            insert_page_markers: true,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    }
+}
+
+fn assert_one_image_per_frame(result: &xberg::types::ExtractedDocument) {
+    let images = result.images.as_ref().expect("images must be returned");
+    assert_eq!(images.len(), 3, "one image per frame, got {images:#?}");
+    assert_eq!(
+        images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    assert!(
+        images.iter().all(|image| image.format == "png"),
+        "each frame must be its own compact image: {:?}",
+        images.iter().map(|image| image.format.as_ref()).collect::<Vec<_>>()
+    );
+    for page in 1..=3 {
+        assert!(
+            result.content.contains(&format!("<!-- PAGE {page} -->")),
+            "page {page} marker missing from {:?}",
+            result.content
+        );
+        assert!(
+            result.content.contains(&format!("image_{}.png", page - 1)),
+            "page {page} placeholder missing from {:?}",
+            result.content
+        );
+    }
+    assert_eq!(
+        result.content.matches("![](").count(),
+        3,
+        "one placeholder per frame, got {:?}",
+        result.content
+    );
+    let at = |needle: &str| {
+        result
+            .content
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle} missing from {:?}", result.content))
+    };
+    let ordered = [
+        "image_0.png",
+        "<!-- PAGE 2 -->",
+        "image_1.png",
+        "<!-- PAGE 3 -->",
+        "image_2.png",
+    ];
+    assert!(
+        ordered.windows(2).all(|pair| at(pair[0]) < at(pair[1])),
+        "each placeholder must stay on its page: {:?}",
+        result.content
+    );
+    let pages = result.pages.as_ref().expect("pages must be returned");
+    assert_eq!(pages.len(), 3);
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(page.page_number, index as u32 + 1);
+        assert_eq!(page.image_indices, vec![index as u32]);
+        assert_eq!(page.content.matches("![](").count(), 1, "{:?}", page.content);
+    }
+}
+
+#[test]
+fn multi_frame_tiff_images_are_extracted_one_per_frame_with_ocr() {
+    let tiff = multi_page_tiff(3);
+    let mut config = image_extraction_config();
+    config.ocr = ocr_config(None).ocr;
+    config.force_ocr = true;
+    let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("OCR must not error");
+    assert_one_image_per_frame(&result);
+}
+
+#[test]
+fn multi_frame_tiff_images_are_extracted_one_per_frame_without_ocr() {
+    let tiff = multi_page_tiff(3);
+    let mut config = image_extraction_config();
+    config.disable_ocr = true;
+    let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("metadata extraction");
+    assert_one_image_per_frame(&result);
 }
 
 #[test]

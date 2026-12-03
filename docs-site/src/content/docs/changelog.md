@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **tiff:** with `images.extract_images` on, a multi-frame TIFF returns one compact image per frame, each re-encoded from its own single-frame slice with its `page_number`, its own placeholder on its own page and a page marker for every page, instead of the whole file as one image with no page number. (#3669)
 - **config:** layout detection with plaintext output is rejected with a validation error, since plaintext discards the headings, lists and tables layout detection produces. The benchmark harness refuses the combination in its in-process config builder too.
 - **layout:** when layout assembly drops elements no detection covers, the pipeline keeps the plain image read instead of publishing the assembly, on both the cached-element and region paths; the comparison candidate is read with layout cleared, so it measures what the plain route reads.
 - **ocr:** a table or formula detected in a render below the legibility floor no longer vetoes the source strips that read the page; a retry read from a dimension-clamped render is refused; and the embedded-image pass no longer re-reads a picture whose page retry already recovered nothing.
