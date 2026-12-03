@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.6.0] - Unreleased
 
+### Added
+
+- **ocr:** a page recovered from its embedded images on the batched page route and the multi-page pipeline recovery keeps the headings, lists and paragraphs of VLM or candle backend reads parsed from Markdown, alongside its tables, instead of flattening them. Multi-page recovery switches to the structured document only when every page with text kept a parsed document and every recovered table sits on such a page; otherwise the whole result keeps the flat output, as does a plain-text backend (#3579).
+
 ### Fixed
 
 - **config:** layout detection with plaintext output is rejected with a validation error, since plaintext discards the headings, lists and tables layout detection produces. The benchmark harness refuses the combination in its in-process config builder too.
@@ -103,7 +107,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** with Djot or HTML output, a VLM OCR response and the GLM-OCR, PaddleOCR-VL and DeepSeek-OCR candle backends' Markdown are parsed into headings, lists and tables as with Markdown output, instead of entering the page as escaped paragraphs; plain and other output formats keep the response text (#3494)
 - **ocr:** an HTML `<table>` that is a whole HTML block inside a list item or blockquote of a VLM, region VLM or candle backend OCR response is parsed into a table in place, as one at the start of a line is, merged cells and `max_table_cells` included, instead of staying escaped text; a block with other text beside the table stays text (#3495)
 - **ocr:** a PDF page recovered from its embedded images, after its OCR came back blank or failed on the single-backend route or the render budget refused it on the pipeline route, keeps the headings, lists and tables of VLM or candle backend reads parsed from Markdown, joined in paint order, instead of flat paragraphs; when any kept read has no parsed document the page keeps the flat text as before, and table boxes, which are in each image's own pixels, are dropped. The batched page route and multi-page pipeline recovery still use flat text, tracked in #3579 (#3499)
-- **ocr:** a page recovered from its embedded images on the batched page route and the multi-page pipeline recovery keeps the headings, lists and paragraphs of VLM or candle backend reads parsed from Markdown, alongside its tables, instead of flattening them; a page without a parsed document keeps the flat text, and plain-text backends keep the same output (#3579)
 - **html:** `html_options` reaches `html-to-markdown-rs`'s new `underline_symbol`, which wraps the Markdown output for `<u>` and `<ins>` text in that notation. It defaults to the empty string, which keeps the text and drops the underline as before, so output does not change until it is set.
 
 ### Changed
