@@ -80,6 +80,7 @@ struct HiddenColumns {
 }
 
 impl HiddenColumns {
+    #[cfg(test)]
     fn insert(&mut self, column: u32) {
         self.insert_range(column, column);
     }
@@ -117,6 +118,7 @@ impl HiddenColumns {
             .is_some_and(|(_, &end)| end >= column)
     }
 
+    #[cfg(test)]
     fn len(&self) -> usize {
         self.spans.iter().map(|(&start, &end)| (end - start + 1) as usize).sum()
     }
@@ -629,10 +631,10 @@ impl XlsRecordParser {
         let row = u16::from_le_bytes([data[0], data[1]]) as u32;
         let height = u16::from_le_bytes([data[6], data[7]]);
         let flags = u16::from_le_bytes([data[12], data[13]]);
-        if height == 0 || flags & 0x0020 != 0 {
-            if let Some(sheet) = self.sheet() {
-                sheet.visibility.hidden_rows.insert(row);
-            }
+        if (height == 0 || flags & 0x0020 != 0)
+            && let Some(sheet) = self.sheet()
+        {
+            sheet.visibility.hidden_rows.insert(row);
         }
     }
 
@@ -644,10 +646,10 @@ impl XlsRecordParser {
         let last = u16::from_le_bytes([data[2], data[3]]) as u32;
         let width = u16::from_le_bytes([data[4], data[5]]);
         let flags = u16::from_le_bytes([data[8], data[9]]);
-        if width == 0 || flags & 0x0001 != 0 {
-            if let Some(sheet) = self.sheet() {
-                sheet.visibility.hidden_cols.insert_range(first, last);
-            }
+        if (width == 0 || flags & 0x0001 != 0)
+            && let Some(sheet) = self.sheet()
+        {
+            sheet.visibility.hidden_cols.insert_range(first, last);
         }
     }
 
@@ -739,8 +741,10 @@ fn parse_bi_format(data: &[u8]) -> Option<(u16, String)> {
         let end = start.checked_add(length.checked_mul(2)?)?;
         let bytes = data.get(start..end)?;
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         Some((id, String::from_utf16_lossy(&units)))
     } else {
@@ -1011,10 +1015,11 @@ mod tests {
     }
 
     fn parser_for_sheet() -> XlsRecordParser {
-        let mut parser = XlsRecordParser::default();
-        parser.current_sheet = Some(0);
-        parser.sheets.push(XlsSheetHints::default());
-        parser
+        XlsRecordParser {
+            current_sheet: Some(0),
+            sheets: vec![XlsSheetHints::default()],
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1073,8 +1078,10 @@ mod tests {
 
     #[test]
     fn should_keep_hints_of_a_sheet_parsed_before_an_earlier_tab() {
-        let mut parser = XlsRecordParser::default();
-        parser.sheet_starts = vec![100, 50];
+        let mut parser = XlsRecordParser {
+            sheet_starts: vec![100, 50],
+            ..Default::default()
+        };
         // Tab 1 starts before tab 0 in the stream; starting tab 0 must not shrink the table.
         parser.record(0x0809, &[], 50);
         let mut row = [0u8; 14];

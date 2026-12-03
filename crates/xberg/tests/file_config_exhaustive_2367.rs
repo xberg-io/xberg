@@ -27,6 +27,7 @@ fn old_exhaustive_input_and_file_config_literals_still_compile() {
         html_output: None,
         result_format: None,
         output_format: None,
+        spreadsheet_options: None,
         include_document_structure: None,
         strict_parse: None,
         #[cfg(feature = "layout-types")]

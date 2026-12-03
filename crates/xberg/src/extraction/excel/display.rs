@@ -468,7 +468,7 @@ fn render_integer(digits: &str, items: &[IntegerItem], grouping: bool) -> String
 fn group_thousands(digits: &str) -> String {
     let mut result = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             result.push(',');
         }
         result.push(digit);
@@ -498,7 +498,7 @@ fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
                 chars.next();
             }
             '"' => {
-                while let Some(next) = chars.next() {
+                for next in chars.by_ref() {
                     if next == '"' {
                         break;
                     }
@@ -582,8 +582,11 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
     let sections = split_sections(code);
     let section = sections.get(select_section(&sections, value.as_f64()))?;
     let code = section.text.as_str();
+    if code.trim().is_empty() {
+        return Some(String::new());
+    }
     let tokens = date_tokens(code)?;
-    if !tokens.iter().any(|token| {
+    let has_date_token = tokens.iter().any(|token| {
         matches!(
             token,
             DateToken::Year(_)
@@ -593,8 +596,19 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
                 | DateToken::Minute(_)
                 | DateToken::Second(_)
         )
-    }) {
-        return None;
+    });
+    if !has_date_token {
+        // A selected conditional section can be literal-only (`;` then `"archived"`), which
+        // Excel shows as that text rather than falling back to the raw serial.
+        return Some(
+            tokens
+                .iter()
+                .filter_map(|token| match token {
+                    DateToken::Literal(symbol) => Some(*symbol),
+                    _ => None,
+                })
+                .collect(),
+        );
     }
     let (year, month, day, hour, minute, second, _) = value.to_ymd_hms_milli();
     let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem));
@@ -605,11 +619,11 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
             DateToken::Year(_) => result.push_str(&format!("{year:04}")),
             DateToken::Month(width) if width >= 4 => result.push_str(MONTHS[(month - 1) as usize]),
             DateToken::Month(3) => result.push_str(&MONTHS[(month - 1) as usize][..3]),
-            DateToken::Month(width) if width == 1 => result.push_str(&month.to_string()),
+            DateToken::Month(1) => result.push_str(&month.to_string()),
             DateToken::Month(_) => result.push_str(&format!("{month:02}")),
             DateToken::Day(width) if width >= 4 => result.push_str(weekday_name(year, month, day)),
             DateToken::Day(3) => result.push_str(&weekday_name(year, month, day)[..3]),
-            DateToken::Day(width) if width == 1 => result.push_str(&day.to_string()),
+            DateToken::Day(1) => result.push_str(&day.to_string()),
             DateToken::Day(_) => result.push_str(&format!("{day:02}")),
             DateToken::Hour(width) => {
                 let shown = if meridiem {
@@ -624,9 +638,9 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
                     result.push_str(&format!("{shown:02}"));
                 }
             }
-            DateToken::Minute(width) if width == 1 => result.push_str(&minute.to_string()),
+            DateToken::Minute(1) => result.push_str(&minute.to_string()),
             DateToken::Minute(_) => result.push_str(&format!("{minute:02}")),
-            DateToken::Second(width) if width == 1 => result.push_str(&second.to_string()),
+            DateToken::Second(1) => result.push_str(&second.to_string()),
             DateToken::Second(_) => result.push_str(&format!("{second:02}")),
             DateToken::Meridiem => result.push_str(if hour < 12 { "AM" } else { "PM" }),
             DateToken::Literal(symbol) => result.push(symbol),
@@ -712,6 +726,21 @@ mod tests {
         assert_eq!(
             format_datetime(&date, "[>=46000]yyyy-mm-dd;dd/mm/yyyy"),
             Some("01/01/2024".to_string())
+        );
+    }
+
+    #[test]
+    fn should_hide_a_date_whose_selected_section_is_empty() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "[<45000]yyyy-mm-dd;"), Some(String::new()));
+    }
+
+    #[test]
+    fn should_render_a_literal_only_selected_date_section() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&date, "[<45000]yyyy-mm-dd;\"archived\""),
+            Some("archived".to_string())
         );
     }
 

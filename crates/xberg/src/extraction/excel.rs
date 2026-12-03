@@ -180,7 +180,6 @@ fn process_xlsx_workbook<RS: Read + Seek>(
             extra_metadata.insert(format!("hyperlinks_{name}"), hyperlinks);
         }
     }
-    drop(reader);
 
     let mut metadata = extract_metadata(&workbook, &sheet_names, office_metadata);
     metadata.extend(extra_metadata);

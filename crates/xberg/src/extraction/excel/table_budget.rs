@@ -17,7 +17,7 @@ mod xlsb_framing;
 mod zip_metadata;
 pub(super) use legacy::{drop_skipped_sheets as drop_skipped_xls_sheets, validate_xls};
 pub(super) use ods::{drop_skipped_sheets as drop_skipped_ods_sheets, validate_ods};
-pub(super) use truncated::{TruncatedRange, TruncatedSheetRead, read_truncated_xlsx_sheet};
+pub(super) use truncated::{TruncatedSheetRead, read_truncated_xlsx_sheet};
 pub(super) use xlsb_framing::validate_xlsb_parts;
 pub(super) use zip_metadata::{is_shared_strings_part, remove_unique_count, validate_xlsx_string_parts};
 
@@ -694,6 +694,7 @@ fn validate_cell_reserve(dimensions: calamine::Dimensions, xlsb: bool, limits: &
 
 #[cfg(test)]
 mod tests {
+    use super::truncated::TruncatedRange;
     use super::*;
 
     /// `calamine` 0.39 refuses a dense range over its 100-million-cell cap instead of allocating

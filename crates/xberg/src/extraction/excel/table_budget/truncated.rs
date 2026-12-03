@@ -192,18 +192,13 @@ fn read_kept_number_formats<R: Read + Seek>(
         return HashMap::new();
     };
     let mut formats = HashMap::new();
-    loop {
-        match reader.next_cell_with_style_id() {
-            Ok(Some((cell, style_id))) => {
-                if cell.get_position().0 >= row_end {
-                    break;
-                }
-                let style = reader.styles().get(style_id);
-                if let Some(format) = style.and_then(|style| style.number_format.as_ref()) {
-                    formats.insert(cell.get_position(), format.format_code.clone());
-                }
-            }
-            Ok(None) | Err(_) => break,
+    while let Ok(Some((cell, style_id))) = reader.next_cell_with_style_id() {
+        if cell.get_position().0 >= row_end {
+            break;
+        }
+        let style = reader.styles().get(style_id);
+        if let Some(format) = style.and_then(|style| style.number_format.as_ref()) {
+            formats.insert(cell.get_position(), format.format_code.clone());
         }
     }
     formats
