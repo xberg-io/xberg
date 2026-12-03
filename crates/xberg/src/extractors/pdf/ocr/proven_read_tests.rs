@@ -535,19 +535,57 @@ mod collected_reads {
         }
     }
 
-    /// A refused read is not kept, so no "text was retained" warning stays for the read that
-    /// shares its page.
+    /// The gate answers for the caller: a confident fragmented read is left to the page policy
+    /// even when the caller discards noise, because only low confidence refuses it here.
     #[tokio::test]
-    async fn a_refused_read_leaves_no_retained_warning() {
+    async fn a_confident_fragmented_read_is_not_refused_when_the_caller_discards_noise() {
+        for discard in [false, true] {
+            let outcome = recover_with(vec![read_at(fragmented_text(), None, 90.0)], discard, None, Some(false)).await;
+            assert!(!outcome.read_is_noise, "discard {discard}");
+            assert_eq!(outcome.text, fragmented_text());
+        }
+        let low = recover_with(vec![read_at(fragmented_text(), None, 40.0)], true, None, Some(false)).await;
+        assert!(low.read_is_noise);
+    }
+
+    fn retained_warning() -> crate::types::ProcessingWarning {
+        crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed(
+                "Page 1 reads as noise; its text was retained. Set discard_suspected_ocr_noise to true to discard suspected noise.",
+            ),
+        }
+    }
+
+    /// A caller that refuses the read drops the "text was retained" warnings; a caller that keeps
+    /// it keeps them, and an unrelated warning stays either way.
+    #[test]
+    fn only_a_caller_that_refuses_a_read_drops_its_retained_warnings() {
+        let other = crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed("another warning"),
+        };
+        let warnings = || vec![retained_warning(), other.clone()];
+        let refused = super::super::rendering::warnings_after_gate(true, warnings());
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].message, "another warning");
+        let kept = super::super::rendering::warnings_after_gate(false, warnings());
+        assert_eq!(kept.len(), 2, "{kept:?}");
+    }
+
+    /// The shared retry reports a refused read with the warnings of its per-image verdict; the
+    /// callers decide what to do with them.
+    #[tokio::test]
+    async fn the_shared_retry_reports_the_warning_of_a_read_it_flags_as_noise() {
         let reads = || {
             vec![
                 read_at(legible(), Some(Suspect::Clamped), 40.0),
                 read(fragmented_text(), None, false),
             ]
         };
-        let refused = recover_with(reads(), false, Some(300.0), Some(true)).await;
-        assert!(refused.read_is_noise);
-        assert!(refused.warnings.is_empty(), "{:?}", refused.warnings);
+        let flagged = recover_with(reads(), false, Some(300.0), Some(true)).await;
+        assert!(flagged.read_is_noise);
+        assert_eq!(flagged.warnings.len(), 1, "{:?}", flagged.warnings);
 
         let kept = recover_with(
             vec![read(fragmented_text(), None, false)],
