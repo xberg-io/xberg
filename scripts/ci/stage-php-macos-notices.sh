@@ -43,7 +43,7 @@ done < <(cd "$workdir" && find . -mindepth 1 -maxdepth 1 -type f -exec basename 
 [ "${#entries[@]}" -ge 3 ] || die "refusing to repack ${#entries[@]} entries"
 
 rm -f "$archive"
-COPYFILE_DISABLE=1 tar -czf "$archive" -C "$workdir" "${entries[@]}"
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$archive" -C "$workdir" "${entries[@]}"
 if command -v shasum >/dev/null 2>&1; then
   checksum="$(shasum -a 256 "$archive" | awk '{print $1}')"
 else
