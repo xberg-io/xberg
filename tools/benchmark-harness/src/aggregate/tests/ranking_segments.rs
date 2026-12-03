@@ -65,6 +65,16 @@ fn default_capabilities_are_unknown_and_unranked() {
     );
     assert!(aggregated.comparison.throughput_ranking.is_empty());
     assert!(aggregated.comparison.memory_ranking.is_empty());
+    assert!(aggregated.comparison.warm.is_none());
+    assert!(aggregated.comparison.cold.is_none());
+    assert_eq!(
+        aggregated.comparison.headline_timing_regime, aggregated.comparison.headline.timing_regime,
+        "the advertised headline regime must match the empty headline it describes"
+    );
+    assert_eq!(
+        aggregated.comparison.headline_timing_regime,
+        crate::types::TimingRegime::Unknown
+    );
     assert_eq!(aggregated.comparison.excluded_timing_regimes.len(), 1);
 }
 
@@ -180,6 +190,14 @@ fn mixed_regimes_are_recorded_as_excluded_instead_of_vanishing() {
 
     assert!(aggregated.comparison.warm.is_none());
     assert!(aggregated.comparison.cold.is_none());
+    assert_eq!(
+        aggregated.comparison.headline_timing_regime,
+        crate::types::TimingRegime::Unknown
+    );
+    assert_eq!(
+        aggregated.comparison.headline.timing_regime,
+        crate::types::TimingRegime::Unknown
+    );
     assert_eq!(aggregated.comparison.excluded_timing_regimes.len(), 1);
     assert!(
         aggregated.comparison.excluded_timing_regimes[0]

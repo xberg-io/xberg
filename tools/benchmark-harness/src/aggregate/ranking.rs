@@ -734,12 +734,13 @@ pub(super) fn build_comparison(
         .then(|| build_regime_comparison(&warm_rows, crate::types::TimingRegime::WarmInProcess, cohort));
     let cold = (!cold_rows.is_empty())
         .then(|| build_regime_comparison(&cold_rows, crate::types::TimingRegime::ColdProcess, cohort));
-    let headline_timing_regime = if warm.is_some() {
-        crate::types::TimingRegime::WarmInProcess
-    } else {
-        crate::types::TimingRegime::ColdProcess
-    };
-    let headline = warm.clone().or_else(|| cold.clone()).unwrap_or_default();
+    // Both tables can be absent (every aggregation is Mixed/Unknown); advertise the same regime
+    // the empty headline itself reports instead of claiming a cold table that does not exist. ~keep
+    let headline = warm.clone().or_else(|| cold.clone());
+    let headline_timing_regime = headline
+        .as_ref()
+        .map_or(crate::types::TimingRegime::Unknown, |table| table.timing_regime);
+    let headline = headline.unwrap_or_default();
     let legacy = cold.clone().unwrap_or_default();
     let mut excluded_timing_regimes = excluded_regime_entries(by_framework_mode);
     excluded_timing_regimes.sort_by(compare_unranked);
