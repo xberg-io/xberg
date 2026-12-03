@@ -303,9 +303,9 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "comrak"
-version = "1.2.0"
+version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a253d04a12dff46b9ff641890e76bad5f6475afa891faac93d736a04fed5804e"
+checksum = "ac4aefd153647d94f9092ad84c36c0551355375d37ae16f9c1d744aa8b1c6972"
 dependencies = [
  "caseless",
  "entities",
@@ -732,9 +732,9 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "heifer"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f56f259fe336eda454c55130b48ffd470304ad33368c11a37a0fd571a33b831"
+checksum = "d2541babc405f7e2b09f58ba9a4f3a9c436c4e8fe62ef0403bbeeb619085ab3f"
 dependencies = [
  "heifer-av1-dec",
  "heifer-hevc-dec",
@@ -745,27 +745,27 @@ dependencies = [
 
 [[package]]
 name = "heifer-av1-dec"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc9730676b57bf0e103cb6ffe8aa11a646dd7b94a8d9e63a1a8bab5e1e6b7826"
+checksum = "4b605a6d3a8d1fd104d567818dc7ada89ea74a20c59f460d2395508036883052"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "heifer-hevc-dec"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f5c50a07c2485dc1defdcbd5e61c030f1bcde127e49f1e952925762795c1b42"
+checksum = "22b82e6ae19f53aa40e5066e26547402e6f3c06c14a352608eca054bc6148262"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "heifer-hevc-enc"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a2f4da7b8ca2ffe5b256a3cb590ead49ef8772849e73508da14712bc8032f5"
+checksum = "cad4549704e97b9ce4f370bc444f34960ec17522121fd526db8bbecb88833d00"
 dependencies = [
  "heifer-hevc-dec",
  "thiserror",
@@ -773,9 +773,9 @@ dependencies = [
 
 [[package]]
 name = "heifer-isobmff"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6d2df240c6a94f09dbf077f313ae2960baa7ea8cf24b25a53bb6707e3b1cdad"
+checksum = "118e9d3075dac1147d0c48b5919175f92510af995df35105ba2d1b50588a4255"
 dependencies = [
  "thiserror",
 ]
@@ -2348,7 +2348,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xberg"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "ahash",
  "aho-corasick",
@@ -2394,7 +2394,7 @@ dependencies = [
  "tracing",
  "url",
  "whatlang",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "yaml_serde",
 ]
 
