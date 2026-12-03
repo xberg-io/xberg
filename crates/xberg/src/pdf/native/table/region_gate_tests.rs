@@ -491,3 +491,74 @@ fn item_number_rows_without_operators_are_not_stacked_fractions() {
     assert!(!is_stacked_fraction_region(&answers));
     assert!(!is_stacked_fraction_region(&sparse_table(true)));
 }
+
+/// Rows of single-word cells placed on `columns`, one row every 20 units from `top`.
+fn word_grid(rows: &[&[&str]], columns: &[u32], top: u32) -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for (row, cells) in rows.iter().enumerate() {
+        for (cell, text) in cells.iter().enumerate() {
+            words.push(word(text, columns[cell], top + 20 * row as u32));
+        }
+    }
+    words
+}
+
+fn unruled_table_count(region: Vec<HocrWord>) -> usize {
+    reconstruct_page(std::slice::from_ref(&region), &[0]).len()
+}
+
+#[test]
+fn an_unruled_header_over_one_text_row_stays_a_table() {
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 1);
+}
+
+#[test]
+fn an_unruled_header_over_one_numeric_row_stays_a_table() {
+    let region = word_grid(
+        &[&["Item", "Q1", "Q2", "Q3"], &["Total", "12", "34.5", "6"]],
+        &[40, 160, 260, 360],
+        100,
+    );
+
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 1);
+}
+
+#[test]
+fn two_unruled_rows_whose_cells_do_not_line_up_are_not_a_table() {
+    // The data cell of the second column sits right of the header cell, with no overlap.
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100)
+        .into_iter()
+        .map(|word| if word.text == "Animal" { HocrWord { left: 300, ..word } } else { word })
+        .collect::<Vec<_>>();
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 0);
+}
+
+#[test]
+fn two_unruled_rows_with_different_cell_counts_are_not_a_table() {
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal", "Pet"]], &[40, 200, 360], 100);
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn two_unruled_rows_under_a_numeric_first_row_are_not_a_table() {
+    let region = word_grid(&[&["12", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn an_indented_two_line_paragraph_is_not_a_table() {
+    let mut words = Vec::new();
+    prose_line(&mut words, "The committee met on the fourth day", 60, 100);
+    prose_line(&mut words, "of the month and reviewed the budget.", 40, 112);
+
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+    assert_eq!(unruled_table_count(words), 0);
+}
