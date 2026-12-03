@@ -5,10 +5,8 @@ use crate::types::PageBoundary;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
-use xberg_native_pdf::layout::{Color, TextSpan};
+use xberg_native_pdf::layout::TextSpan;
 
-// The channel value from which a fill counts as white, as the text reader reads it.
-const WHITE_CHANNEL_MIN: f32 = 0.999;
 const MAX_NATIVE_NONSPACE: usize = 200;
 const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
@@ -86,7 +84,8 @@ fn native_allowance(body: Option<usize>, nonspace: usize) -> (usize, bool) {
 /// Non-space characters of the page's own text: spans that are not artifact-typed and do not lie
 /// wholly inside the top or bottom margin band. Text the reader cannot see counts as the page's own
 /// wherever it sits, so a page whose margin holds only hidden text is not margin-only: OCR cannot
-/// read that text, so that page keeps the check that the OCR read holds every native line. `None` when the page cannot be read or has no spans.
+/// read that text, so that page keeps the check that the OCR read holds every native line. `None`
+/// when the page cannot be read or has no spans.
 fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
     let (_, bottom, _, top) = doc.get_page_media_box(index).ok()?;
     let spans = doc.extract_spans(index).ok()?;
@@ -94,40 +93,33 @@ fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
         return None;
     }
     let band = (top - bottom) * RUNNING_MARGIN_BAND_FRACTION;
-    let nonspace = |span: &&TextSpan| span.text.chars().filter(|c| !c.is_whitespace()).count();
-    let own = || spans.iter().filter(|span| span.artifact_type.is_none());
-    let body: usize = own()
-        .filter(|span| span.bbox.y < top - band && span.bbox.y + span.bbox.height > bottom + band)
-        .map(|span| nonspace(&span))
-        .sum();
+    let body = nonspace(
+        own_spans(&spans).filter(|span| span.bbox.y < top - band && span.bbox.y + span.bbox.height > bottom + band),
+    );
     if body == 0 && hides_text(doc, index, &spans) {
-        return Some(own().map(|span| nonspace(&span)).sum());
+        return Some(nonspace(own_spans(&spans)));
     }
     Some(body)
+}
+
+/// Spans that are not artifact-typed.
+fn own_spans(spans: &[TextSpan]) -> impl Iterator<Item = &TextSpan> {
+    spans.iter().filter(|span| span.artifact_type.is_none())
+}
+
+fn nonspace<'a>(spans: impl Iterator<Item = &'a TextSpan>) -> usize {
+    spans
+        .map(|span| span.text.chars().filter(|c| !c.is_whitespace()).count())
+        .sum()
 }
 
 /// Whether the page holds non-artifact text that paints nothing: white text, or text in render mode 3
 /// or 7. The painting read leaves out the render-mode text, so its shorter count shows that text.
 fn hides_text(doc: &PdfDocument, index: usize, spans: &[TextSpan]) -> bool {
-    let count = |spans: &[TextSpan]| -> usize {
-        spans
-            .iter()
-            .filter(|span| span.artifact_type.is_none())
-            .map(|span| span.text.chars().filter(|c| !c.is_whitespace()).count())
-            .sum()
-    };
-    spans
-        .iter()
-        .any(|span| span.artifact_type.is_none() && is_white(span.color))
+    own_spans(spans).any(|span| span.color.is_white())
         || doc
             .extract_painting_text_and_spans(index)
-            .is_ok_and(|(_, painting)| count(&painting) < count(spans))
-}
-
-fn is_white(color: Color) -> bool {
-    [color.r, color.g, color.b]
-        .iter()
-        .all(|channel| *channel >= WHITE_CHANNEL_MIN)
+            .is_ok_and(|(_, painting)| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
 }
 
 fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
