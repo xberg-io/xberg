@@ -8663,6 +8663,47 @@ mod tests {
     }
 
     #[test]
+    fn a_table_keeps_its_current_properties_and_grid_over_tracked_older_ones() {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_nesting_depth: 64,
+            max_xml_depth: 64,
+            ..Default::default()
+        };
+        let mut budget = SecurityBudget::from_limits(&limits);
+        let xml = wrap_body(
+            r#"<w:tbl>
+                <w:tblPr>
+                    <w:tblStyle w:val="NewStyle"/>
+                    <w:tblCaption w:val="NEW_CAPTION"/>
+                    <w:tblPrChange w:id="1" w:author="A"><w:tblPr><w:tblStyle w:val="OldStyle"/><w:tblCaption w:val="OLD_CAPTION"/></w:tblPr></w:tblPrChange>
+                </w:tblPr>
+                <w:tblGrid>
+                    <w:gridCol w:w="2500"/>
+                    <w:tblGridChange w:id="2"><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid></w:tblGridChange>
+                </w:tblGrid>
+                <w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_budget(&xml, &mut budget);
+
+        let table = &doc.tables[0];
+        let properties = table.properties.as_ref().expect("table properties");
+        assert_eq!(properties.style_id.as_deref(), Some("NewStyle"));
+        assert_eq!(properties.caption.as_deref(), Some("NEW_CAPTION"));
+        assert_eq!(table.grid.as_ref().map(|grid| grid.columns.clone()), Some(vec![2500]));
+        let markdown = doc.to_markdown(true);
+        assert!(markdown.starts_with("NEW_CAPTION\n"), "{markdown}");
+        assert!(!markdown.contains("OLD_CAPTION"), "{markdown}");
+        assert!(markdown.trim_end().ends_with("After"), "{markdown}");
+        assert_eq!(
+            probe_remaining_depth(&mut budget, 64),
+            64,
+            "a tracked table change must not leak a depth level"
+        );
+    }
+
+    #[test]
     fn test_table_with_caption() {
         let xml = wrap_body(
             r#"<w:tbl>

@@ -433,3 +433,62 @@ fn test_cell_properties_round_trip_serialize() {
 
     assert_eq!(props, deserialized);
 }
+
+/// Runs `parse` on the element that opens `xml`'s first child, then returns what it parsed
+/// and the name of the element that follows, so a test can check where the parse stopped.
+fn parse_first_child<T>(
+    xml: &str,
+    parse: impl Fn(&mut Reader<&[u8]>, &mut SecurityBudget) -> Result<T, SecurityError>,
+) -> (T, String) {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    for _ in 0..2 {
+        reader.read_event_into(&mut buf).unwrap();
+        buf.clear();
+    }
+    let mut budget = SecurityBudget::with_defaults();
+    let parsed = parse(&mut reader, &mut budget).unwrap();
+    let next = match reader.read_event_into(&mut buf).unwrap() {
+        Event::Empty(e) | Event::Start(e) => e.name().as_ref().to_string(),
+        other => format!("{other:?}"),
+    };
+    (parsed, next)
+}
+
+const CURRENT_TABLE_PROPERTIES: &str = r#"<w:tblStyle w:val="NewStyle"/><w:tblW w:w="5000" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/><w:tblLook w:val="0460"/><w:tblBorders><w:top w:val="single" w:sz="12" w:color="000000" w:space="0"/></w:tblBorders><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar><w:tblInd w:w="108" w:type="dxa"/>"#;
+
+#[test]
+fn test_parse_table_properties_ignores_a_tracked_properties_change() {
+    let older = r#"<w:tblPrChange w:id="1" w:author="A"><w:tblPr><w:tblStyle w:val="OldStyle"/><w:tblW w:w="9000" w:type="pct"/><w:jc w:val="right"/><w:tblLayout w:type="autofit"/><w:tblLook w:val="04A0"/><w:tblBorders><w:top w:val="double" w:sz="4" w:color="FF0000" w:space="1"/></w:tblBorders><w:tblCellMar><w:left w:w="999" w:type="dxa"/></w:tblCellMar><w:tblInd w:w="999" w:type="dxa"/><w:tblCaption w:val="OLD_CAPTION"/></w:tblPr></w:tblPrChange>"#;
+    let caption = r#"<w:tblCaption w:val="NEW_CAPTION"/>"#;
+    let table = |properties: &str| {
+        format!(
+            r#"<w:tbl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tblPr>{properties}</w:tblPr><w:tblGrid/></w:tbl>"#
+        )
+    };
+
+    let (tracked, next) = parse_first_child(
+        &table(&format!("{CURRENT_TABLE_PROPERTIES}{older}{caption}")),
+        parse_table_properties,
+    );
+    let (reference, _) = parse_first_child(
+        &table(&format!("{CURRENT_TABLE_PROPERTIES}{caption}")),
+        parse_table_properties,
+    );
+
+    assert_eq!(tracked, reference);
+    assert_eq!(tracked.caption.as_deref(), Some("NEW_CAPTION"));
+    assert_eq!(next, "w:tblGrid", "the parse must end at the outer </w:tblPr>");
+}
+
+#[test]
+fn test_parse_table_grid_ignores_a_tracked_grid_change() {
+    let (grid, next) = parse_first_child(
+        r#"<w:tbl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tblGrid><w:gridCol w:w="2500"/><w:gridCol w:w="2000"/><w:tblGridChange w:id="1"><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid></w:tblGridChange></w:tblGrid><w:tr/></w:tbl>"#,
+        parse_table_grid,
+    );
+
+    assert_eq!(grid.columns, vec![2500, 2000]);
+    assert_eq!(next, "w:tr", "the parse must end at the outer </w:tblGrid>");
+}
