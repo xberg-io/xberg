@@ -461,6 +461,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/zig/plugin_api/ocr_backend_capabilities_list.md",
   "docs-site/src/snippets-generated/zig/plugin_api/ocr_backend_supports_language_unknown_backend.md",
   "docs-site/src/snippets-generated/zig/url/url_gzip_encoded_document.md",
+  "e2e/java/.mvn/wrapper/maven-wrapper.properties",
   "e2e/node/.npmrc",
   "e2e/php/phpunit.xml",
   "packages/csharp/README.md",
