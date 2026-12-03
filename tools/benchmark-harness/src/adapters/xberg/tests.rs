@@ -224,7 +224,11 @@ fn tesseract_benchmark_config_forces_ocr_without_pinning_psm() {
 
 #[test]
 fn native_benchmark_config_does_not_enable_ocr() {
-    assert!(merged_benchmark_config(false).ocr.is_none());
+    let config = merged_benchmark_config(false);
+    assert!(config.ocr.is_none());
+    // A non-OCR cohort's result contract requires OcrStatus::NotUsed, so the fallback must be
+    // hard-disabled, not merely left unconfigured. ~keep
+    assert!(config.disable_ocr);
 }
 
 #[test]
@@ -452,6 +456,46 @@ fn layout_rejection_policy_covers_exactly_the_layout_bearing_pipelines() {
             "{pipeline} must not pass --layout"
         );
     }
+}
+
+#[test]
+fn plaintext_layout_steady_config_is_rejected() {
+    for pipeline in [
+        XbergPipeline::Layout,
+        XbergPipeline::LayoutV3,
+        XbergPipeline::LayoutPaddle,
+        XbergPipeline::SceptreOrtLayout,
+    ] {
+        let error = steady_extraction_config(
+            pipeline,
+            OutputFormat::Plaintext,
+            false,
+            XbergPdfBackend::Native,
+            None,
+            default_run_timeout(),
+        )
+        .expect_err("a plaintext layout cell must not run");
+        assert!(error.to_string().contains("plaintext"), "{pipeline}: {error}");
+    }
+
+    steady_extraction_config(
+        XbergPipeline::Baseline,
+        OutputFormat::Plaintext,
+        false,
+        XbergPdfBackend::Native,
+        None,
+        default_run_timeout(),
+    )
+    .expect("baseline plaintext remains valid");
+    steady_extraction_config(
+        XbergPipeline::Layout,
+        OutputFormat::Markdown,
+        false,
+        XbergPdfBackend::Native,
+        None,
+        default_run_timeout(),
+    )
+    .expect("layout markdown remains valid");
 }
 
 #[test]

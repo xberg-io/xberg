@@ -10,7 +10,7 @@
     }
   ],
   "name": "@xberg-io/xberg-win32-x64-msvc",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "license": "MIT",
   "repository": {
     "type": "git",

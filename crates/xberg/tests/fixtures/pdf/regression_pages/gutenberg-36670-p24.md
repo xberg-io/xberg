@@ -4,7 +4,9 @@ FIRST STEPS IN ALGEBRA.
 
 If a = 5, b = 2, c = 0, x = 1, y = 3, find the value of
 
-$$13.\ 4acy^{2}.16.2a^{2}b^{2}c^{2}y^{2}.$$
+$$13.\ 4acy^{2}.$$
+
+$$16.\ 2a^{2}b^{2}c^{2}y^{2}.$$
 
 **19.** 3abcxy.
 
@@ -24,12 +26,18 @@ $$21.\ 3ab^{2}xy^{2}.$$
 
 If a stands for 10, b for 4, and c for 3, find the value of the expression 5$ab-10c^{2}-5b^{2}.$ Find the value of each term, and combine the results.
 
-| 5ab stands for 5 × 10 × 4 = 200; |  |
-| --- | --- |
-| 10c 2 stands for | 10 × 3 2 = 90; |
-| 5b2 stands for | 5 × 4 2 = 80 . |
-| ∴ 5ab − 10c2 − 5b2 |  |
-| = 200 − 90 − 80 |  |
-| = 30 . |  |
+5ab stands for 5 × 10 × 4 = 200; $10c^{2}$ stands for
+
+$$ 10\\times3\^{2}=90; $$
+
+$5b^{2}$ stands for
+
+$$ 5\\times4\^{2}=80. $$
+
+$$ ∴5ab-10c\^{2}-5b\^{2} $$
+
+$$=200-90-80$$
+
+= 30.
 
 42. In finding the value of a compound expression the operations indicated for each term must be performed before the operation indicated by the sign prefixed to the term. When there is no sign expressed between single symbols or between simple and compound expressions, it must be remembered that the sign understood is the sign of multiplication. Thus 2(a − b) has the same meaning as 2 × (a − b).

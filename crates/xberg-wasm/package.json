@@ -10,7 +10,7 @@
     }
   ],
   "name": "@xberg-io/xberg-wasm",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "private": false,
   "description": "High-performance document intelligence library",
   "license": "MIT",

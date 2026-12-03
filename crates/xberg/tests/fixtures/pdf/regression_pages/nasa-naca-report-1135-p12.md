@@ -4,29 +4,29 @@
 
 \!
 
-$&#95;-t_= 1$ -] *Mt_* (3---_)M_'(M_'-- 2)44
+&#95;-t_= 1 -] *Mt_* (3---&#95;)M_'(M_'-- 2)44
 
 1)-],-, '
 
 ***p,***
 
-(M __ 1),/_ $+M_ a -- 4(M_ 1)_ $_4.
+(M &#95;&#95; 1),/&#95; $+M_ a -- 4(M_ 1)&#95; $&#95;4.
 
 - · *pq--pq--*
 
-\-L('_- 1)_+('_+ DJ _ "-' (153) *T_* ('¢-- 1)Mr _ *(6_4* _- 1 -_ **I_** _z_ -al_ **(Mt_** - 1)1/_ $4 = \\ _--_-1 $ (161) (_ + 1)M_'-- 2(M,_+ 2) (M_'-- 1) (?-- 1)M1 _ 4(M__ 1)_ M+.
+\-L('&#95;- 1)&#95;+('&#95;+ DJ &#95; "-' (153) *T_* ('¢-- 1)Mr &#95; *(6_4* &#95;- 1 -&#95; **I_** &#95;z_ -al_ **(Mt_** - 1)1/&#95; $4 = \\ &#95;--&#95;-1 $ (161) (&#95; + 1)M_'-- 2(M,&#95;+ 2) (M_'-- 1) (?-- 1)M1 &#95; 4(M_&#95; 1)&#95; M+.
 
-| . / _--1 tan_ °----_,TM_--_ _ 27M,2--(7--1)--(7+1)_ + 1) (741)_4(?-- 1) |  |  | "/St |
+| . / &#95;--1 tan_ °----&#95;,TM_--&#95; &#95; 27M,2--(7--1)--(7+1)&#95; + 1) (741)&#95;4(?-- 1) |  |  | "/St |
 | --- | --- | --- | --- |
-| =( i ___._1.1 | ) 5(M12-- | 1)--6M1_1 | ( 1-_1 ) (164a) |
+| =( i &#95;&#95;&#95;.&#95;1.1 | ) 5(M12-- | 1)--6M1_1 | ( 1-&#95;1 ) (164a) |
 
-- (154) V_ _ 2(_ _- 1) _ 5(_ _- 1)
+- (154) V_ &#95; 2(&#95; &#95;- 1) &#95; 5(&#95; &#95;- 1)
 
-_= 1 *M_[(7*
+&#95;= 1 *M_[(7*
 
-**41)_4(7-- 1)]** ----'--M_(6_+ I)
+**41)&#95;4(7-- 1)]** ----'--M_(6_+ I)
 
-## Sinceflow throughweakshockwavesis nearlyinsentropic,
+# Sinceflow throughweakshockwavesis nearlyinsentropic,
 
 **(162)**
 
@@ -38,19 +38,19 @@ compressionsthroughsmallanglescanalsobecalculatedwith the aid of table II by reg
 
 oblique as well **as** normal shocks.
 
-mericalaccuracyis greaterthan that obtainedby retaining termsup to _2in the aboveseries,and nearlyequalto that obtainedby retainingtermsup to 63.
+mericalaccuracyis greaterthan that obtainedby retaining termsup to &#95;2in the aboveseries,and nearlyequalto that obtainedby retainingtermsup to 63.
 
 *Charts* 2, 3, and 4 show the variation of shock-wave angle, pressure coefficient across a shock wave, and downstream Much number with flow-deflection angle for various upstream Mach numbers.
 
 **Parameter**
 
-_ --pl/p2.-- *M1* _ sin28___(_+l)_+(-r--1) 6_41 (155) 27 7 *M22* **sin 2** (0--_) (_--1)_4(741) _46 (156) 2_ 7_ *M2_=M_2[(_+* 1)_+ (?-- 1)]-- 2(_ _- 1) _[(_- 1)_+(_ + 1)] *Mx_(6_* **+** 1) -- 5($ ***2-*** 1) (157) -- _(_+6)
+&#95; --pl/p2.-- *M1* &#95; sin28_&#95;&#95;(&#95;+l)&#95;+(-r--1) 6_41 (155) 27 7 *M22* **sin 2** (0--&#95;) (&#95;--1)&#95;4(741) &#95;46 (156) 2_ 7_ *M2_=M_2[(&#95;+* 1)&#95;+ (?-- 1)]-- 2(&#95; &#95;- 1) &#95;[(&#95;- 1)&#95;+(&#95; + 1)] *Mx_(6_* **+** 1) -- 5($ ***2-*** 1) (157) -- &#95;(&#95;+6)
 
-**p__(74**
+**p_&#95;(74**
 
 $$1)}4(7-- 1) 6}41 (158) p, (7-- 1)\\\$4(741) &#95;46 T_ a2_ &#95; (7--1)&#95;+(7+1) &#95;+6 (159) T,--al --i= (7+1)&#95;4(7--1) &#95; 6_41$$
 
-__[ 7M_--5-55(f-- (_1)_ 1)_ 7M_--(6_6_4 1+ 1) (160) *v*
+&#95;&#95;[ 7M_--5-55(f-- (&#95;1)&#95; 1)&#95; 7M_--(6_6_4 1+ 1) (160) *v*
 
 **SHOCK POLAR**
 
@@ -64,7 +64,7 @@ plane. For a given Mach number
 
 of the shock wave, **all** possible velocity vectors behind the shock lie **on a single** curve. Only the closed loop represents real shock waves with nondecreasing entropy, and forms Busemann's shock polar (fig. 3). Its equation is
 
-*a,_ u2 V,*
+*a,&#95; u2 V,*
 
 ***v22=(V'--u2)2***
 
@@ -76,19 +76,19 @@ of the shock wave, **all** possible velocity vectors behind the shock lie **on a
 
 **.**
 
-(163) _,+1 _ 'T-_-x --_2 Other forms of this equation
+(163) &#95;,+1 &#95; 'T-&#95;-x --&#95;2 Other forms of this equation
 
 **convenient**
 
 for computation are, given *Vx* and *M,,*
 
-*(v* -_, *(1* ___.t'_,( *M12-* 1'_ *,--_* **7 4** 1 *Mr'* (1 -----_/_x)
+*(v* -&#95;, *(1* &#95;&#95;&#95;.t'&#95;,( *M12-* 1'&#95; *,--&#95;* **7 4** 1 *Mr'* (1 -----&#95;/&#95;x)
 
-_k *VIJ* k"
+&#95;k *VIJ* k"
 
 **"VII**
 
-1--I-_---2_ *fi- M,'* (1-----_)
+1--I-&#95;---2_ *fi- M,'* (1-----&#95;)
 
 Limit
 
@@ -102,17 +102,15 @@ Limit
 
 \\
 
-"---_
+"---&#95;
 
 ***V.aw***
 
 \\
 
-*VI* _ __//'_¥_
+*VI* &#95; &#95;&#95;//'&#95;¥&#95;
 
-\\ I
-
-# I I
+\\ I I I
 
 ,-- U
 

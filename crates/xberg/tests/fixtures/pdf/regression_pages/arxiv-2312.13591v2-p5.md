@@ -8,15 +8,13 @@ TABLE IV. The mass spectra and selected decay channels of the molecular pentaqua
 
 $I(J^{P})$ Systems [Thr.]
 
-$$
-E_{B}/E_{V}
-$$
+$$ E_{B}/E_{V} $$
 
 Decay channels
 
 **Ä ä**
 
-$11^{-}$
+$1\\;1^{-}$
 
 ¯
 
@@ -352,23 +350,17 @@ $\Sigma_{c}^{(&#42;)}K^{&#42;},\Xi_{c}^{(',&#42;)}K^{&#42;},\Sigma_{c}^{(&#42;)}
 
 Systems
 
-$$
-E_{B}/E_{V}
-$$
+$$ E_{B}/E_{V} $$
 
 $$&#91;\sim4308.4&#93;&#95;{V}^{\sharp}$$
 
-$$
-\Sigma_{c}D
-$$
+$$ \\Sigma_{c}D $$
 
 − −
 
 $$&#91;4457.0,4459.8&#93;&#95;{B}$$
 
-$$
-\Sigma_{c}D^{*}
-$$
+$$ \\Sigma_{c}D\^{*} $$
 
 $$&#91;4436.8,4460.0&#93;&#95;{B}$$
 
@@ -376,43 +368,29 @@ $$&#91;4436.8,4460.0&#93;&#95;{B}$$
 
 $$&#91;\sim4373.7&#93;&#95;{V}^{\sharp}$$
 
-$$
-\Sigma_{c}^{*}D
-$$
+$$ \\Sigma_{c}\^{*}D $$
 
 − Decay channels
 
-$$
-\Lambda_{c}D^{(*)},\Xi_{cc}\pi
-$$
+$$ \\Lambda_{c}D\^{(*)},\\Xi_{cc}\\pi $$
 
 − −
 
-$$
-\Lambda_{c}D^{*},\Xi_{cc}^{*}\pi,\Xi_{cc}\rho(\omega)
-$$
+$$ \\Lambda_{c}D\^{*},\\Xi_{cc}\^{*}\\pi,\\Xi_{cc}\\rho(\\omega) $$
 
-$$
-\Sigma_{c}D,\Xi_{cc}\pi,\Xi_{cc}\rho
-$$
+$$ \\Sigma_{c}D,\\Xi_{cc}\\pi,\\Xi_{cc}\\rho $$
 
 −
 
-$$
-\Lambda_{c}D^{*},\Xi_{cc}^{*}\pi,\Xi_{cc}\rho(\omega)
-$$
+$$ \\Lambda_{c}D\^{*},\\Xi_{cc}\^{*}\\pi,\\Xi_{cc}\\rho(\\omega) $$
 
 − − −
 
 $$&#91;4513.0,4513.5&#93;&#95;{B}$$
 
-$$
-\Lambda_{c}D^{(*)},\Xi_{cc}^{(*)}\pi,\Xi_{cc}^{(*)}\rho(\omega)
-$$
+$$ \\Lambda_{c}D\^{(*)},\\Xi_{cc}\^{(*)}\\pi,\\Xi_{cc}\^{(*)}\\rho(\\omega) $$
 
-$$
-\Sigma_{c}^{*}D^{*}
-$$
+$$ \\Sigma_{c}\^{*}D\^{*} $$
 
 $$&#91;4486.6,4517.3&#93;&#95;{B}$$
 
@@ -422,17 +400,13 @@ $$&#91;4483.8,4526.3&#93;&#95;{V}^{\dagger}$$
 
 $$&#91;\sim4313.5&#93;&#95;{V}^{\sharp}$$
 
-$$
-\Xi_{c}D
-$$
+$$ \\Xi_{c}D $$
 
 − −
 
 $$&#91;4470.3,4470.7&#93;&#95;{B}$$
 
-$$
-\Xi_{c}D^{*}
-$$
+$$ \\Xi_{c}D\^{*} $$
 
 $$&#91;4465.3,4477.2&#93;&#95;{B}$$
 
@@ -440,9 +414,7 @@ $$&#91;4465.3,4477.2&#93;&#95;{B}$$
 
 $$&#91;\sim4424.4&#93;&#95;{V}^{\sharp}$$
 
-$$
-\Xi_{c}'D
-$$
+$$ \\Xi_{c}'D $$
 
 −
 
@@ -450,9 +422,7 @@ $$&#91;4584.8,4586.3&#93;&#95;{B}$$
 
 −
 
-$$
-\Xi_{c}'D^{*}
-$$
+$$ \\Xi_{c}'D\^{*} $$
 
 −
 
@@ -460,32 +430,24 @@ $$&#91;\sim4526.5&#93;&#95;{V}^{\sharp}$$
 
 $$&#91;\sim4492.2&#93;&#95;{V}^{\sharp}$$
 
-$$
-\Xi_{c}^{*}D
-$$
+$$ \\Xi_{c}\^{*}D $$
 
 − − −
 
-$$
-\Sigma_{c}D,\Xi_{cc}\pi,\Xi_{cc}\rho
-$$
+$$ \\Sigma_{c}D,\\Xi_{cc}\\pi,\\Xi_{cc}\\rho $$
 
-$$
-\Sigma_{c}D^{*},\Xi_{cc}^{*}\pi,\Xi_{cc}\rho
-$$
+$$ \\Sigma_{c}D\^{*},\\Xi_{cc}\^{*}\\pi,\\Xi_{cc}\\rho $$
 
 − ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − ¯$\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ − ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − ¯$\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\omega$ − − ¯$\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − −
 
 $$&#91;4645.7,4646.1&#93;&#95;{B}$$
 
-$$
-\Xi_{c}^{*}D^{*}
-$$
+$$ \\Xi_{c}\^{*}D\^{*} $$
 
 $$&#91;4646.6,4653.7&#93;&#95;{B}^{\dagger}$$
 
 $$&#91;4459.3,4648.1&#93;&#95;{V}$$
 
-− − − ¯$\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯$\Xi_{c}D,\Xi_{cc_{&#42;}}K,$ Ω${}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,{}&#95;{cc}\pi,$Ω Ω${}&#95;{cc}\rho$ −
+− − − ¯$\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯$\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi,$ Ω${}&#95;{cc}\rho$ −
 
 Chen et al. obtained two molecular states with $\frac{1}{2}(\frac{{}&#95;{1}-}{2})$ and in the coupled $\Lambda_{c}K^{&#42;}-\Sigma_{c}K^{&#42;}$ system through the OBE model [98]. Additionally, Liu et al. predicted two isospinresonances in the $\Sigma_{c}K^{&#42;}$ system employing a chiral quark

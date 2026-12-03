@@ -1,9 +1,10 @@
 //! Single-file execution: building the subprocess command, mapping its output into a
 //! `BenchmarkResult`, and the implementation `FrameworkAdapter::extract` delegates to.
 
+use crate::adapter::FrameworkAdapter;
 use crate::types::{
     BenchmarkResult, ErrorKind, FrameworkCapabilities, OcrStatus, OutputFormat, PerformanceMetrics,
-    ResourceMeasurementScope, TimingRegime,
+    ResourceMeasurementScope,
 };
 use crate::{Error, Result};
 use std::path::Path;
@@ -15,6 +16,18 @@ use super::ocr_args::{apply_tesseract_ocr_override_to_args, xberg_ocr_language_a
 use super::support::{
     SubprocessExecution, bytes_per_second, detect_pdf_page_count, error_to_error_kind, is_debug_enabled,
 };
+
+/// Everything one parsed single-file payload contributes to a benchmark row, grouped to keep the
+/// shared assembler under the crate's parameter limit. ~keep
+pub(super) struct SingleResultInputs<'a> {
+    pub(super) file_path: &'a Path,
+    pub(super) file_size: u64,
+    pub(super) force_ocr: bool,
+    pub(super) output_format: OutputFormat,
+    pub(super) parsed: serde_json::Value,
+    pub(super) duration: Duration,
+    pub(super) resource_stats: crate::monitoring::ResourceStats,
+}
 
 impl SubprocessAdapter {
     /// Execute the extraction subprocess
@@ -91,7 +104,7 @@ impl SubprocessAdapter {
         output_format: OutputFormat,
     ) -> BenchmarkResult {
         let framework_capabilities = FrameworkCapabilities {
-            timing_regime: TimingRegime::ColdProcess,
+            timing_regime: self.timing_regime(),
             resource_measurement_scope: ResourceMeasurementScope::IsolatedProcess,
             supported_extensions: self.supported_formats.clone(),
             ocr_support: Self::framework_supports_ocr(&self.name),
@@ -326,7 +339,7 @@ impl SubprocessAdapter {
         ocr_status: OcrStatus,
     ) -> (FrameworkCapabilities, Option<crate::types::PdfMetadata>) {
         let framework_capabilities = FrameworkCapabilities {
-            timing_regime: TimingRegime::ColdProcess,
+            timing_regime: self.timing_regime(),
             resource_measurement_scope: ResourceMeasurementScope::IsolatedProcess,
             supported_extensions: self.supported_formats.clone(),
             ocr_support: Self::framework_supports_ocr(&self.name),
@@ -351,6 +364,26 @@ impl SubprocessAdapter {
         (framework_capabilities, pdf_metadata)
     }
 
+    /// Read the optional timing, content and self-reported memory fields from one payload, logging
+    /// the raw shape when benchmark debugging is on. ~keep
+    fn read_single_payload(&self, parsed: &serde_json::Value) -> (Option<Duration>, Option<String>, Option<u64>) {
+        let extraction_time_raw = parsed.get("_extraction_time_ms");
+        if is_debug_enabled() {
+            tracing::debug!(
+                framework = %self.name,
+                extraction_time_ms = ?extraction_time_raw,
+                keys = ?parsed.as_object().map(|object| object.keys().collect::<Vec<_>>()),
+                "parsed subprocess extraction metadata"
+            );
+        }
+        let extraction_duration = extraction_time_raw
+            .and_then(|v| v.as_f64())
+            .map(|ms| Duration::from_secs_f64(ms / 1000.0));
+        let extracted_text = parsed.get("content").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let self_reported_memory = parsed.get("_peak_memory_bytes").and_then(|v| v.as_u64());
+        (extraction_duration, extracted_text, self_reported_memory)
+    }
+
     /// Implements `FrameworkAdapter::extract`; the trait method itself lives in
     /// `adapter_impl.rs` (a type may have only one trait impl block per crate) and
     /// delegates here so the single-file execution logic stays with its helpers. ~keep
@@ -362,6 +395,11 @@ impl SubprocessAdapter {
         ocr_language: Option<&str>,
         output_format: OutputFormat,
     ) -> Result<BenchmarkResult> {
+        if self.has_warm_server() {
+            return self
+                .extract_warm_server_impl(file_path, timeout, force_ocr, ocr_language, output_format)
+                .await;
+        }
         let timeout = self.effective_timeout(timeout);
         let file_size = std::fs::metadata(file_path).map_err(Error::Io)?.len();
 
@@ -373,32 +411,34 @@ impl SubprocessAdapter {
             Err(failure) => return Ok(*failure),
         };
 
-        let extraction_time_raw = parsed.get("_extraction_time_ms");
-        if is_debug_enabled() {
-            tracing::debug!(
-                framework = %self.name,
-                extraction_time_ms = ?extraction_time_raw,
-                keys = ?parsed.as_object().map(|object| object.keys().collect::<Vec<_>>()),
-                "parsed subprocess extraction metadata"
-            );
-        }
+        self.assemble_single_result(SingleResultInputs {
+            file_path,
+            file_size,
+            force_ocr,
+            output_format,
+            parsed,
+            duration,
+            resource_stats,
+        })
+    }
 
-        let extraction_duration = extraction_time_raw
-            .and_then(|v| v.as_f64())
-            .map(|ms| Duration::from_secs_f64(ms / 1000.0));
-
-        let extracted_text = parsed.get("content").and_then(|v| v.as_str()).map(|s| s.to_string());
-
+    /// Turn one parsed extraction payload into the benchmark row shared by the cold-subprocess and
+    /// warm-server single-file paths. ~keep
+    pub(super) fn assemble_single_result(&self, inputs: SingleResultInputs<'_>) -> Result<BenchmarkResult> {
+        let SingleResultInputs {
+            file_path,
+            file_size,
+            force_ocr,
+            output_format,
+            parsed,
+            duration,
+            resource_stats,
+        } = inputs;
+        let (extraction_duration, extracted_text, self_reported_memory) = self.read_single_payload(&parsed);
         let subprocess_overhead = extraction_duration.map(|ext| duration.saturating_sub(ext));
-
         let throughput = bytes_per_second(file_size, duration);
-
-        let self_reported_memory = parsed.get("_peak_memory_bytes").and_then(|v| v.as_u64());
-
         let metrics = Self::measured_metrics(&resource_stats, self_reported_memory, throughput);
-
         let ocr_status = self.resolve_ocr_status(parsed.get("_ocr_used"), force_ocr);
-
         let (framework_capabilities, pdf_metadata) = self.build_capabilities_and_pdf_metadata(file_path, ocr_status);
 
         Ok(BenchmarkResult {

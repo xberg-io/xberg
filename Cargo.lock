@@ -506,7 +506,7 @@ dependencies = [
  "hmac",
  "http",
  "percent-encoding",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "time",
  "tracing",
 ]
@@ -666,7 +666,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "object",
  "rustc-demangle",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -711,7 +711,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "benchmark-harness"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "ahash",
  "async-trait",
@@ -722,7 +722,7 @@ dependencies = [
  "futures",
  "image 0.25.10",
  "inferno",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "jsonschema",
  "libc",
  "num_cpus",
@@ -733,9 +733,9 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shellexpand",
- "sysinfo 0.40.4",
+ "sysinfo 0.40.5",
  "tempfile",
  "thiserror 2.0.21",
  "tikv-jemalloc-ctl",
@@ -870,9 +870,9 @@ dependencies = [
 
 [[package]]
 name = "blake3"
-version = "1.8.8"
+version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
 dependencies = [
  "arrayvec",
  "cc",
@@ -1074,9 +1074,9 @@ dependencies = [
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "byteorder-lite"
@@ -1440,7 +1440,7 @@ dependencies = [
  "num-traits",
  "serde",
  "wasm-bindgen",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1655,9 +1655,9 @@ checksum = "2ebdda89edc534bf8d5dd2857562633b6495557e5846552ade994b99ed13c36a"
 
 [[package]]
 name = "comrak"
-version = "1.2.0"
+version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a253d04a12dff46b9ff641890e76bad5f6475afa891faac93d736a04fed5804e"
+checksum = "ac4aefd153647d94f9092ad84c36c0551355375d37ae16f9c1d744aa8b1c6972"
 dependencies = [
  "caseless",
  "entities",
@@ -1853,9 +1853,9 @@ dependencies = [
 
 [[package]]
 name = "crawlberg"
-version = "1.13.6"
+version = "1.13.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ff5bd3e9c18ab6280f8ebcb08ed9f9d41cbb915e45f23a911a24471016f6a8a"
+checksum = "48cdb4c13ba5ff5c4a06825994763b723ffc5976c48561521266fdbfed1f9393"
 dependencies = [
  "ahash",
  "aho-corasick",
@@ -1889,7 +1889,7 @@ dependencies = [
  "icu_normalizer",
  "idna",
  "ipnet",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "libc",
  "liter-llm",
  "memchr",
@@ -1907,8 +1907,8 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
- "sha2 0.11.2",
- "sysinfo 0.40.4",
+ "sha2 0.11.3",
+ "sysinfo 0.40.5",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1952,9 +1952,9 @@ dependencies = [
 
 [[package]]
 name = "crawlberg-robots"
-version = "1.13.6"
+version = "1.13.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3901fcf5d6fd6697ea12f33db2fba975667752cb6c3e9363b1faa2b12be43e7"
+checksum = "55982ab6718701c6b452441bc48d6550449dc60404d6f80d410ac7419598806a"
 
 [[package]]
 name = "crc-fast"
@@ -2464,7 +2464,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3098,16 +3098,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fraction"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e246562084dde8ebbcc943b261c406ce4f68e5032ec28029a251a47d6a295500"
-dependencies = [
- "num",
- "num-bigint",
-]
-
-[[package]]
 name = "fs2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3265,7 +3255,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "ring",
  "rustls",
  "rustls-pki-types",
@@ -3414,9 +3404,9 @@ dependencies = [
 
 [[package]]
 name = "geo"
-version = "0.33.1"
+version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30eb1fdc57c1e5cfd11826fe0caec4b9dc7901f3758263bb506228d88c8d9e9a"
+checksum = "43cad1d88f3185936357649ac8f332585d859b2cda6725ba362afb1ccfc25452"
 dependencies = [
  "float_next_after",
  "geo-types",
@@ -3429,6 +3419,7 @@ dependencies = [
  "robust",
  "rstar",
  "sif-itree",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3780,9 +3771,9 @@ checksum = "0049b265b7f201ca9ab25475b22b47fe444060126a51abe00f77d986fc5cc52e"
 
 [[package]]
 name = "heapless"
-version = "0.8.0"
+version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
+checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "stable_deref_trait",
@@ -3881,7 +3872,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-retry",
@@ -3975,9 +3966,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -4115,24 +4106,24 @@ dependencies = [
 
 [[package]]
 name = "i_float"
-version = "1.16.0"
+version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "813145bb0ad5b60f55cbbf3c74cdceda1c0a9d253b35c4cc36ae0df7887cb78f"
+checksum = "9ecaff1ce29bcacd72cdf581ba6fce636ef4c4e0b2da7e7846dd0137d98141e2"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "i_key_sort"
-version = "0.10.3"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d73d122b937fca067feb0ad74f62388920272b27c356d4df2d0cfdd59e044cf0"
+checksum = "14269ee362009550495e20650ff3c2bca14a8147fe251e216760381ffed90b6f"
 
 [[package]]
 name = "i_overlay"
-version = "4.5.2"
+version = "9.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dd314b4668e2b3a12508f2e125558c82a6c0a8636fa5107a900f79ce414e450"
+checksum = "c72f9301c5ab9d2c207a4bdfefbc0b22b7a9750816e49585d4e44904b76390c9"
 dependencies = [
  "i_float",
  "i_key_sort",
@@ -4142,18 +4133,18 @@ dependencies = [
 
 [[package]]
 name = "i_shape"
-version = "1.18.0"
+version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa9eac533d7509a8ab87672b60ac610c17240f9ea4851d26227689fdfe349c8"
+checksum = "fa1878f91ef7921feaf1b2346253ebc5e661878b22d5715195c1d5dcf0f20ae5"
 dependencies = [
  "i_float",
 ]
 
 [[package]]
 name = "i_tree"
-version = "0.18.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4804bdc1dc124eb7e1aa9e144ecc04096bcf787a10a15fa44af682b51f0f6cce"
+checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
 
 [[package]]
 name = "iana-time-zone"
@@ -4401,9 +4392,9 @@ dependencies = [
 
 [[package]]
 name = "image-webp"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
  "byteorder-lite",
  "quick-error",
@@ -4645,17 +4636,17 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
 name = "jiff"
-version = "1.0.3"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
- "jiff-core 1.0.2",
- "jiff-static 1.0.3",
+ "jiff-core 1.1.0",
+ "jiff-static 1.1.0",
  "jiff-tzdb-platform 1.0.0",
  "js-sys",
  "log",
@@ -4663,7 +4654,7 @@ dependencies = [
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4677,9 +4668,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.2"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
 dependencies = [
  "log",
 ]
@@ -4698,11 +4689,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.3"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
- "jiff-core 1.0.2",
+ "jiff-core 1.1.0",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -4752,7 +4743,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4831,22 +4822,23 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0802aebc749a4ef12e76aee083622b100249be0dc6d2103d84bbb2f7936a1ae"
+checksum = "c6721332ada72b7f5856796590e1b2f99983663135c59dd8e151989f4d7ecdb3"
 dependencies = [
  "ahash",
  "bytecount",
  "data-encoding",
  "email_address",
  "fancy-regex 0.20.2",
- "fraction",
  "getrandom 0.3.4",
  "idna",
  "itoa",
  "jsonschema-regex",
  "jsonschema-value",
+ "num-bigint",
  "num-cmp",
+ "num-integer",
  "num-traits",
  "percent-encoding",
  "referencing",
@@ -4862,22 +4854,21 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba1527289dfcb1400df61b5c591218e8e30031376671f611faecb5b9a1ff4987"
+checksum = "8d513bd86526493cd60c1ff718e3d648289fb4f95e47f897bbecb1cae42d4ff2"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a95285ab129d630f01cf2f1345c28662116340fac1a35eb0795e5dbbf0ef990d"
+checksum = "74afb691bf8e8dbd9b4aba7734be50012862ac330497c0d77df58509d48963db"
 dependencies = [
  "ahash",
  "bytecount",
- "fraction",
  "getrandom 0.3.4",
  "memchr",
  "num-cmp",
@@ -4999,7 +4990,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5009,7 +5000,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5085,11 +5076,10 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "liter-llm"
-version = "2.7.8"
+version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e445c8db3c47838f62b4f4df981ddf9a814a5e36d17976fbfd6738c8a3d6927e"
+checksum = "4f93a1a981f2b935a71762a2fbabd4abcd7c0571905f04a66cfb2b4fff52df8c"
 dependencies = [
- "ahash",
  "arc-swap",
  "async-trait",
  "aws-credential-types",
@@ -5107,19 +5097,24 @@ dependencies = [
  "http",
  "httpdate",
  "ipnet",
+ "jiff 1.1.0",
  "jsonwebtoken",
  "memchr",
  "opentelemetry",
+ "pem",
+ "percent-encoding",
  "pin-project-lite",
  "rand 0.10.4",
  "regex",
  "reqwest",
+ "ring",
  "rust_decimal",
  "rustls",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha1",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -5217,7 +5212,7 @@ dependencies = [
  "nom 8.0.0",
  "rand 0.10.4",
  "rangemap",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "stringprep",
  "thiserror 2.0.21",
  "weezl 0.2.1",
@@ -5244,7 +5239,7 @@ dependencies = [
  "nom 8.0.0",
  "rand 0.10.4",
  "rangemap",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "stringprep",
  "thiserror 2.0.21",
  "weezl 0.2.1",
@@ -5295,7 +5290,7 @@ version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef1d73c59a56771343712b22ea5615092c612c16ba291c0979e3105dfeec4890"
 dependencies = [
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5946,7 +5941,6 @@ version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
 dependencies = [
- "num-bigint",
  "num-complex",
  "num-integer",
  "num-iter",
@@ -6335,6 +6329,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "ordered-float"
+version = "5.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "org"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6442,7 +6445,7 @@ dependencies = [
  "libc",
  "redox_syscall 0.5.18",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6454,7 +6457,7 @@ dependencies = [
  "libc",
  "redox_syscall 0.9.5",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6616,9 +6619,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piston-float"
@@ -6875,9 +6878,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.268"
+version = "2.1.269"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41c5590d81b765c004bd1e082464d2b3a226b6d3777f345e57d9ef62c80d666c"
+checksum = "26479a87ea843315db315c144b32ce4a45e0ee4d07309e226d4e97cc11c62285"
 dependencies = [
  "psl-types",
 ]
@@ -7507,9 +7510,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.63.2"
+version = "0.64.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "858eb92e3a3c1d120695a04d5c6e8861915ee4394b8f77c90adbf686d6ddbf6e"
+checksum = "eaa17476671ba3b2a03813bd53e8bc71bfa749a617abf5ab6f7fbdbbd6bbae63"
 dependencies = [
  "ahash",
  "fluent-uri",
@@ -7662,9 +7665,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.12.0"
+version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea"
+checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -7674,7 +7677,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "indexmap 2.14.2",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "libc",
  "pastey 0.2.3",
  "percent-encoding",
@@ -7684,7 +7687,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sse-stream",
  "thiserror 2.0.21",
  "tokio",
@@ -7699,9 +7702,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp-macros"
-version = "3.12.0"
+version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43c1bf063ba32333267a8bc282ec33ae0edf56bf74890118cb0c7bf910a7a1c0"
+checksum = "770b1a7541a18229dcd4a79c60ef01b0ac44b6559cc93bb1b379df1eaf6cffa4"
 dependencies = [
  "darling 0.24.1",
  "proc-macro2",
@@ -7770,12 +7773,13 @@ dependencies = [
 
 [[package]]
 name = "rstar"
-version = "0.12.2"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "421400d13ccfd26dfa5858199c30a5d76f9c54e0dba7575273025b43c5175dbb"
+checksum = "d95c33d01e9acee7be3363f99e9ef88b1a587186e81e03843fbe39d77d9a0c1f"
 dependencies = [
  "heapless",
  "num-traits",
+ "ordered-float",
  "smallvec",
 ]
 
@@ -7859,9 +7863,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -8021,7 +8025,7 @@ dependencies = [
  "prost",
  "rayon",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
  "tract-onnx",
@@ -8090,7 +8094,7 @@ dependencies = [
  "password-hash",
  "pbkdf2",
  "salsa20",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -8309,7 +8313,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -8369,7 +8373,7 @@ dependencies = [
  "js-sys",
  "lzma-rust2 0.26.0",
  "ppmd-rust",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "wasm-bindgen",
 ]
 
@@ -8397,9 +8401,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -9130,9 +9134,9 @@ dependencies = [
 
 [[package]]
 name = "sysinfo"
-version = "0.40.4"
+version = "0.40.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e80749408e2d8bec0ffa303012cf4e1b3b355f4a09087b4fdf7473680f6a2de"
+checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
 dependencies = [
  "libc",
  "memchr",
@@ -10117,9 +10121,9 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
 name = "tree-sitter-language-pack"
-version = "1.28.0"
+version = "1.28.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "012c6a4ddf41a5f1c8783ab8d2273b9d5ffffce8c0445778512ed89dd6ffef0b"
+checksum = "dd71cad3a593614349ca0dd1488e0591e8e8dc9ee83af0de71c036a4b74c1c1e"
 dependencies = [
  "ahash",
  "cc",
@@ -10130,7 +10134,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tar",
  "thiserror 2.0.21",
  "tracing",
@@ -10248,9 +10252,9 @@ dependencies = [
 
 [[package]]
 name = "unhwp"
-version = "0.24.1"
+version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "653c1355b1ff7324cfb7225ec9b4fd5fa756115d54a971cc93ca9066adbcec0f"
+checksum = "bdb56e4bc3f1cffcf522daa963787f1cce0fcff73fe803aac7044cec15b0c203"
 dependencies = [
  "cfb 0.16.0",
  "flate2",
@@ -10956,7 +10960,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -10968,7 +10972,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -11001,13 +11005,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -11016,7 +11026,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -11027,7 +11037,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -11036,7 +11046,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -11072,7 +11082,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -11112,7 +11131,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -11285,7 +11304,7 @@ dependencies = [
 
 [[package]]
 name = "xberg"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "aes-gcm",
  "ahash",
@@ -11334,7 +11353,7 @@ dependencies = [
  "indexmap 2.14.2",
  "infer",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "jotdown",
  "jpeg-decoder",
  "jpeg-encoder",
@@ -11391,7 +11410,7 @@ dependencies = [
  "serde_toon_format",
  "serial_test",
  "sevenz-rust2",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "simdutf8",
  "similar",
  "snap",
@@ -11427,7 +11446,7 @@ dependencies = [
  "uuid",
  "v_htmlescape",
  "whatlang",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "wiremock",
  "xberg-candle-ocr",
  "xberg-child-test",
@@ -11444,7 +11463,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-candle-ocr"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "candle-core",
@@ -11456,7 +11475,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokenizers 0.23.2",
  "tracing",
@@ -11468,7 +11487,7 @@ version = "0.0.0"
 
 [[package]]
 name = "xberg-cli"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "anstyle",
  "anyhow",
@@ -11494,7 +11513,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-dart"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11508,7 +11527,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-ffi"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "cbindgen",
@@ -11524,7 +11543,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-gliner"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -11547,7 +11566,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-jni"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -11561,12 +11580,12 @@ dependencies = [
 
 [[package]]
 name = "xberg-libwpd"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "cc",
  "flate2",
  "libz-sys",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tar",
  "thiserror 2.0.21",
  "tracing",
@@ -11574,7 +11593,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-native-pdf"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "aes",
  "ahash",
@@ -11595,7 +11614,7 @@ dependencies = [
  "hayro-jpeg2000",
  "hex-literal",
  "image 0.25.10",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "jpeg-decoder",
  "jpeg-encoder",
  "md-5 0.11.0",
@@ -11607,7 +11626,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "skrifa",
  "smallvec",
  "stringprep",
@@ -11627,7 +11646,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-node"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11644,7 +11663,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-paddle-ocr"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "geo-clipper",
  "geo-types",
@@ -11661,14 +11680,14 @@ dependencies = [
 
 [[package]]
 name = "xberg-pdfium-render"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "bindgen",
  "bitflags 2.13.2",
  "bytemuck",
  "image 0.25.10",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "libloading 0.9.1",
  "log",
  "maybe-owned",
@@ -11679,7 +11698,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-php"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11694,7 +11713,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-py"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11710,7 +11729,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-swift"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11727,7 +11746,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-tesseract"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "cc",
  "cmake",
@@ -11736,7 +11755,7 @@ dependencies = [
  "pkg-config",
  "reqwest",
  "same-file",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "vcpkg",
@@ -11745,7 +11764,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-wasm"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11854,7 +11873,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

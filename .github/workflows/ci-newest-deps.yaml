@@ -1,0 +1,62 @@
+name: CI Newest Dependencies
+
+# Weekly drift watch for dependency breakage that a lockfile hides (#3670): a dependency that
+# adds a variant to an exhaustive public enum makes a published version stop compiling for a
+# fresh resolution even though every locked build still passes. Resolve the newest
+# semver-compatible versions and compile the shipped feature closure; a failure is reported,
+# never auto-fixed.
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-newest-deps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: 16777216
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  newest:
+    name: Newest compatible dependencies
+    if: ${{ github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+
+      - uses: xberg-io/actions/setup-mise@v1
+
+      - name: Resolve the newest compatible versions
+        run: cargo update
+
+      - name: Record the resolved versions
+        run: git --no-pager diff --stat -- Cargo.lock
+
+      # The feature closure the published `xberg` crate advertises, at `-D warnings` so a new
+      # upstream variant that only produces a warning still fails the leg.
+      - name: Check the shipped feature closure
+        run: >-
+          cargo clippy --all-targets -p xberg
+          --features full,formula-recognition,classification-onnx,bundle-tessdata-eng
+          -- -D warnings

@@ -52,9 +52,9 @@ x x
 | 15 0.3 | 0.35 0.4 0.45 0.5 0.55 | -10 0.6 | -5 0 5 10 | 15 0.3 |
 |  | x |  | x |  |
 
-- (a) TDCNCS, filtered ev- (b) Zoom in near smooth (c) TDCNCS, filtered ev- (d) Zoom in near smooth
+- (a) TDCNCS, filtered ev- (b) Zoom in near smooth (c) TDCNCS, filtered ev- (d) Zoom in near smooth ery 2 time steps extrema ery 10 time steps extrema
 
-ery 2 time steps extrema ery 10 time steps extrema
+<!-- end list -->
 
 ```
 0
@@ -118,9 +118,7 @@ where $\epsilon=10^{-4}$. The solution is simulated over the interval t ∈ [0, 
 
 KdV equation (7.3) with the continuous initial condition (7.7)
 
-$$
-u_{0}(x)=2+\frac{1}{2}\sin(2\pi x),x\in[0,1],
-$$
+$$ u_{0}(x)=2+\\frac{1}{2}\\sin(2\\pi x),x\\in[0,1], $$
 
 with periodic boundary conditions. Theoretical and numerical analysis concerning the limit as $\epsilon\rightarrow0^{+}$ are available in [**?** ] and [64]. The primary goal is assessing our numerical method capability to resolve small-scale solution structures in this limit when ϵ is small. To address this, we compute solutions for t = 0.5 with
 

@@ -127,11 +127,15 @@ pub enum Cohort {
     OcrStructured,
     /// OCR structured document-image cohort (`ocr-images-structured-v2`).
     ImagesStructured,
+    /// OmniDocBench text-layer pages (`omnidocbench-native-v1`), reference-only.
+    OmnidocbenchNative,
+    /// OmniDocBench scans (`omnidocbench-ocr-v1`), reference-only.
+    OmnidocbenchOcr,
 }
 
 impl Cohort {
     /// Every cohort, in canonical order.
-    pub const ALL: [Cohort; 11] = [
+    pub const ALL: [Cohort; 13] = [
         Cohort::Native,
         Cohort::Ocr,
         Cohort::Office,
@@ -143,6 +147,8 @@ impl Cohort {
         Cohort::NativeStructured,
         Cohort::OcrStructured,
         Cohort::ImagesStructured,
+        Cohort::OmnidocbenchNative,
+        Cohort::OmnidocbenchOcr,
     ];
 
     /// The `--cohort` CLI value for this cohort.
@@ -159,6 +165,8 @@ impl Cohort {
             Cohort::NativeStructured => "native-structured",
             Cohort::OcrStructured => "ocr-structured",
             Cohort::ImagesStructured => "images-structured",
+            Cohort::OmnidocbenchNative => "omnidocbench-native",
+            Cohort::OmnidocbenchOcr => "omnidocbench-ocr",
         }
     }
 
@@ -176,6 +184,8 @@ impl Cohort {
             Cohort::NativeStructured => "native-pdf-structured-v1",
             Cohort::OcrStructured => "ocr-pdf-structured-v1",
             Cohort::ImagesStructured => "ocr-images-structured-v2",
+            Cohort::OmnidocbenchNative => "omnidocbench-native-v1",
+            Cohort::OmnidocbenchOcr => "omnidocbench-ocr-v1",
         }
     }
 
@@ -201,7 +211,7 @@ impl Cohort {
     pub fn expects_ocr(self) -> bool {
         matches!(
             self,
-            Cohort::Ocr | Cohort::Images | Cohort::OcrStructured | Cohort::ImagesStructured
+            Cohort::Ocr | Cohort::Images | Cohort::OcrStructured | Cohort::ImagesStructured | Cohort::OmnidocbenchOcr
         )
     }
 
@@ -217,6 +227,7 @@ impl Cohort {
                 | Cohort::NativeStructured
                 | Cohort::OcrStructured
                 | Cohort::ImagesStructured
+                | Cohort::OmnidocbenchNative
         )
     }
 
@@ -233,7 +244,13 @@ impl Cohort {
 
     /// Whether this release cohort includes the normal ONNX Runtime Sceptre variants.
     pub fn includes_sceptre_ort(self) -> bool {
-        matches!(self, Cohort::Ocr | Cohort::OcrStructured)
+        matches!(self, Cohort::Ocr | Cohort::OcrStructured | Cohort::OmnidocbenchOcr)
+    }
+
+    /// Whether this is one of the bounded OmniDocBench cohorts: markdown, single-file only, so a
+    /// 150-page reference corpus does not multiply across the release matrix.
+    pub fn is_omnidocbench(self) -> bool {
+        matches!(self, Cohort::OmnidocbenchNative | Cohort::OmnidocbenchOcr)
     }
 
     /// Build this cohort's pinned release contract.
@@ -250,6 +267,8 @@ impl Cohort {
             Cohort::NativeStructured => native_structured_contract(),
             Cohort::OcrStructured => ocr_structured_contract(),
             Cohort::ImagesStructured => images_structured_contract(),
+            Cohort::OmnidocbenchNative => omnidocbench_native_contract(),
+            Cohort::OmnidocbenchOcr => omnidocbench_ocr_contract(),
         }
     }
 
@@ -918,7 +937,9 @@ fn images_structured_contract() -> CohortContract {
     }
 }
 
+mod omnidocbench_data;
 mod structured;
+use omnidocbench_data::*;
 use structured::*;
 
 #[cfg(test)]

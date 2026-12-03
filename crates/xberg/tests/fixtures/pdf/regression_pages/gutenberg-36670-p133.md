@@ -23,41 +23,28 @@ The $L. C. D. = 12$.
 
 The multipliers are 3, 4, and 1, respectively.
 
-$$
-3(3a-4b
-$$
+$$ 3(3a-4b $$
 
 ) =
 
-$$
-9a-12b
-$$
+$$ 9a-12b $$
 
 = 1st numerator. −4(2a − b + c) = −8a + 4b − 4c = 2d numerator.
 
-$$
-1(a-
-$$
+$$ 1(a- $$
 
-$$
-4c)=
-$$
+$$ 4c)= $$
 
 $a − 4c = 3d$ numerator.
 
-$$
-2a-8b-8c
-$$
+$$ 2a-8b-8c $$
 
 or 2(a − 4b − 4c) = the sum of the numerators. ∴ sum of fractions = 2(a − 4b − 4c) 12 = a − 4b − 4c 6 .
 
 **Exercise 46.**
 
-| Find the sum of: |  |  |  |
-| --- | --- | --- | --- |
-| x + 1 | x − 3 | x + 5 |  |
-| 1. + |  | + | . |
-| 2 | 5 | 10 |  |
-| 2x − 1 | x + 5 | x − 4 |  |
-| 2. | + | + | . |
-| 3 | 4 | 6 |  |
+Find the sum of:
+
+$$1.\ \frac{x+1}{2}+\frac{x-3}{5}+\frac{x+5}{10}.$$
+
+$$2.\ \frac{2x-1}{3}+\frac{x+5}{4}+\frac{x-4}{6}.$$

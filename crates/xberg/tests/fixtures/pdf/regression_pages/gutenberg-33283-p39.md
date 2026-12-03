@@ -2,11 +2,7 @@
 
 28
 
-|  | dy |
-| --- | --- |
-| y | dx |
-| 200 |  |
-|  | 150 |
+dy y dx 200 150
 
 150 100
 
@@ -18,9 +14,7 @@
 
 7 times as big as that of $x^{2}$. If we had taken 8$x^{2}$, the differential coefficient would have come out eight times as great as that of $x^{2}$. If we put $y=ax^{2}$, we shall get
 
-$$
-\frac{dy}{dx}=a\times2x.
-$$
+$$ \\frac{dy}{dx}=a\\times2x. $$
 
 If we had begun with $y=ax^{n}$, we should have had $\frac{dy}{dx}=a\times nx^{n-1}.$ So that any mere multiplication by a constant reappears as a mere multiplication when the thing is differentiated. And, what is true about multiplication is equally true about division: for if, in the example above, we had taken as the constant
 

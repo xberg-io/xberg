@@ -3,8 +3,8 @@
 
 use super::percentiles::{parse_aggregate_key, weighted_avg};
 use super::types::{
-    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, PerformancePercentiles, RankedFramework,
-    UnrankedFramework,
+    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, Percentiles, PerformancePercentiles,
+    RankedFramework, RegimeComparison, UnrankedFramework,
 };
 use crate::types::OutputFormat;
 use std::collections::HashMap;
@@ -299,9 +299,59 @@ pub fn apply_pinned_cohort_comparison(aggregate: &mut super::types::NewConsolida
 struct CollectedComparisonMetrics {
     /// Key, throughput p50, memory p50, output format, mode.
     metrics: Vec<(String, f64, f64, OutputFormat, String)>,
+    /// Key, memory p50, output format, mode; only frameworks with memory samples.
+    memory_metrics: Vec<(String, f64, OutputFormat, String)>,
     cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)>,
     pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)>,
     unranked_frameworks: Vec<UnrankedFramework>,
+}
+
+/// Record a framework's memory metric for the warm/cold memory table, or its explicit exclusion
+/// when the measurement scope collects no RSS samples. ~keep
+fn push_memory_metric(
+    key: &str,
+    memory: &Percentiles,
+    agg: &FrameworkModeAggregation,
+    memory_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
+    unranked_frameworks: &mut Vec<UnrankedFramework>,
+) {
+    if memory.sample_count > 0 {
+        memory_metrics.push((key.to_string(), memory.p50, agg.output_format, agg.mode.clone()));
+    } else {
+        unranked_frameworks.push(UnrankedFramework {
+            framework_mode: key.to_string(),
+            reason: "no memory samples (measured as harness process latency only); \
+                     excluded from memory_ranking"
+                .to_string(),
+        });
+    }
+}
+
+/// Record a framework's CPU-seconds metric, or its explicit exclusion when every sample measured
+/// the monitoring-resolution floor.
+///
+/// A `cpu_seconds.sample_count == 0` framework had every performance sample measure exactly `0.0`
+/// core-seconds (Defect S2), and `build_percentiles`/`calculate_percentiles` already excluded
+/// those rows from the distribution. Excluding it from `cpu_seconds_ranking` avoids a fabricated
+/// `0.0` p50 ranking first; it still appears in every other ranking, since only its CPU-time
+/// measurement is unusable. ~keep
+fn push_cpu_seconds_metric(
+    key: &str,
+    cpu_seconds: &Percentiles,
+    agg: &FrameworkModeAggregation,
+    cpu_seconds_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
+    unranked_frameworks: &mut Vec<UnrankedFramework>,
+) {
+    if cpu_seconds.sample_count > 0 {
+        cpu_seconds_metrics.push((key.to_string(), cpu_seconds.p50, agg.output_format, agg.mode.clone()));
+    } else {
+        unranked_frameworks.push(UnrankedFramework {
+            framework_mode: key.to_string(),
+            reason: "every performance sample measured 0.0 CPU-seconds (below monitoring \
+                      resolution, not a real measurement); excluded from cpu_seconds_ranking"
+                .to_string(),
+        });
+    }
 }
 
 /// One pass over `by_framework_mode` collecting the raw metric tuples every ranking below is
@@ -313,6 +363,7 @@ fn collect_comparison_metrics(
     // `cpu_seconds_ranking`, and `pages_per_sec_ranking` must never pool across
     // `(output_format, mode)` segments — see `build_segmented_ranking`. ~keep
     let mut metrics: Vec<(String, f64, f64, OutputFormat, String)> = Vec::new();
+    let mut memory_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     // Frameworks attempted (present in `by_framework_mode`) but excluded from a ranking below,
@@ -348,28 +399,25 @@ fn collect_comparison_metrics(
             agg.output_format,
             agg.mode.clone(),
         ));
-        // A `cpu_seconds.sample_count == 0` framework had every performance sample measure
-        // exactly `0.0` core-seconds — the monitoring-resolution floor (Defect S2), not a real
-        // measurement — and `build_percentiles`/`calculate_percentiles` already excluded those
-        // rows from the distribution. Exclude the framework from `cpu_seconds_ranking` too
-        // (it would otherwise report a fabricated `0.0` p50 and rank first), and record why
-        // instead of letting it silently vanish. It still appears in every other ranking, since
-        // only its CPU-time measurement is unusable. ~keep
-        if performance.cpu_seconds.sample_count > 0 {
-            cpu_seconds_metrics.push((
-                key.clone(),
-                performance.cpu_seconds.p50,
-                agg.output_format,
-                agg.mode.clone(),
-            ));
-        } else {
-            unranked_frameworks.push(UnrankedFramework {
-                framework_mode: key.clone(),
-                reason: "every performance sample measured 0.0 CPU-seconds (below monitoring \
-                          resolution, not a real measurement); excluded from cpu_seconds_ranking"
-                    .to_string(),
-            });
-        }
+        // A framework measured inside the long-lived harness (`HarnessProcessLatencyOnly`) has no
+        // process RSS samples: `build_percentiles` leaves `memory.p50` at `0.0` with
+        // `sample_count == 0`. Ranking that fabricated zero would place the unmeasured framework
+        // first in the ascending memory table, so exclude it there and record why. Throughput and
+        // pages-per-second keep the framework. ~keep
+        push_memory_metric(
+            key,
+            &performance.memory,
+            agg,
+            &mut memory_metrics,
+            &mut unranked_frameworks,
+        );
+        push_cpu_seconds_metric(
+            key,
+            &performance.cpu_seconds,
+            agg,
+            &mut cpu_seconds_metrics,
+            &mut unranked_frameworks,
+        );
         if let Some(pages_per_sec) = &performance.pages_per_sec {
             pages_per_sec_metrics.push((key.clone(), pages_per_sec.p50, agg.output_format, agg.mode.clone()));
         }
@@ -377,6 +425,7 @@ fn collect_comparison_metrics(
 
     CollectedComparisonMetrics {
         metrics,
+        memory_metrics,
         cpu_seconds_metrics,
         pages_per_sec_metrics,
         unranked_frameworks,
@@ -666,20 +715,79 @@ fn build_cpu_seconds_ranking(
     cpu_seconds_ranking
 }
 
-/// Build cross-framework comparison rankings from aggregated data
+/// Build cross-framework comparison rankings from aggregated data.
 ///
 /// Uses the framework-mode-wide process aggregation so a native batch contributes
-/// once even when its document rows span several file-type or OCR buckets.
+/// once even when its document rows span several file-type or OCR buckets. Entries are
+/// partitioned by `timing_regime` first: warm rows are ranked only against warm rows and cold
+/// rows only against cold rows, so a serious warm-server measurement is never compared with a
+/// cold one that still pays process/model startup. The warm table is the headline whenever the
+/// run contains a warm lane; the cold table stays available for the cold-start story. The flat
+/// legacy fields mirror the cold table.
 pub(super) fn build_comparison(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
     cohort: Option<crate::bench_matrix::Cohort>,
 ) -> ComparisonData {
-    let competitive: HashMap<String, FrameworkModeAggregation> = by_framework_mode
+    let warm_rows = rows_for_regime(by_framework_mode, crate::types::TimingRegime::WarmInProcess);
+    let cold_rows = rows_for_regime(by_framework_mode, crate::types::TimingRegime::ColdProcess);
+    let warm = (!warm_rows.is_empty())
+        .then(|| build_regime_comparison(&warm_rows, crate::types::TimingRegime::WarmInProcess, cohort));
+    let cold = (!cold_rows.is_empty())
+        .then(|| build_regime_comparison(&cold_rows, crate::types::TimingRegime::ColdProcess, cohort));
+    // Both tables can be absent (every aggregation is Mixed/Unknown); advertise the same regime
+    // the empty headline itself reports instead of claiming a cold table that does not exist. ~keep
+    let headline = warm.clone().or_else(|| cold.clone());
+    let headline_timing_regime = headline
+        .as_ref()
+        .map_or(crate::types::TimingRegime::Unknown, |table| table.timing_regime);
+    let headline = headline.unwrap_or_default();
+    let legacy = cold.clone().unwrap_or_default();
+    let mut excluded_timing_regimes = excluded_regime_entries(by_framework_mode);
+    excluded_timing_regimes.sort_by(compare_unranked);
+
+    ComparisonData {
+        headline_timing_regime,
+        headline,
+        warm,
+        cold,
+        excluded_timing_regimes,
+        throughput_ranking: legacy.throughput_ranking,
+        memory_ranking: legacy.memory_ranking,
+        quality_ranking_markdown: legacy.quality_ranking_markdown,
+        quality_ranking_plaintext: legacy.quality_ranking_plaintext,
+        pdf_quality_ranking_markdown: legacy.pdf_quality_ranking_markdown,
+        pdf_quality_ranking_plaintext: legacy.pdf_quality_ranking_plaintext,
+        pdf_tf1_ranking_markdown: legacy.pdf_tf1_ranking_markdown,
+        pdf_tf1_ranking_plaintext: legacy.pdf_tf1_ranking_plaintext,
+        pdf_sf1_ranking_markdown: legacy.pdf_sf1_ranking_markdown,
+        pdf_reading_order_ranking_markdown: legacy.pdf_reading_order_ranking_markdown,
+        pdf_reading_order_ranking_plaintext: legacy.pdf_reading_order_ranking_plaintext,
+        pages_per_sec_ranking: legacy.pages_per_sec_ranking,
+        cpu_seconds_ranking: legacy.cpu_seconds_ranking,
+        deltas_vs_baseline: legacy.deltas_vs_baseline,
+        pareto_frontier: legacy.pareto_frontier,
+        unranked_frameworks: legacy.unranked_frameworks,
+    }
+}
+
+/// Aggregations whose process lifecycle is exactly `regime`.
+fn rows_for_regime(
+    by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
+    regime: crate::types::TimingRegime,
+) -> HashMap<String, FrameworkModeAggregation> {
+    by_framework_mode
         .iter()
-        .filter(|(_, aggregation)| aggregation.timing_regime == crate::types::TimingRegime::ColdProcess)
+        .filter(|(_, aggregation)| aggregation.timing_regime == regime)
         .map(|(key, aggregation)| (key.clone(), aggregation.clone()))
-        .collect();
-    let by_framework_mode = &competitive;
+        .collect()
+}
+
+/// Rank one timing regime's rows.
+fn build_regime_comparison(
+    by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
+    timing_regime: crate::types::TimingRegime,
+    cohort: Option<crate::bench_matrix::Cohort>,
+) -> RegimeComparison {
     let optional_keys = optional_aggregate_keys(cohort);
     let collected = collect_comparison_metrics(by_framework_mode);
 
@@ -692,15 +800,7 @@ pub(super) fn build_comparison(
         SortDirection::Descending,
         &optional_keys,
     );
-    let memory_ranking = build_segmented_ranking(
-        collected
-            .metrics
-            .iter()
-            .map(|(k, _, mem, fmt, mode)| (k.clone(), *mem, *fmt, mode.clone()))
-            .collect(),
-        SortDirection::Ascending,
-        &optional_keys,
-    );
+    let memory_ranking = build_segmented_ranking(collected.memory_metrics, SortDirection::Ascending, &optional_keys);
 
     let quality_ranking_markdown =
         build_shared_corpus_quality_ranking(by_framework_mode, OutputFormat::Markdown, &optional_keys);
@@ -722,16 +822,11 @@ pub(super) fn build_comparison(
 
     let pareto_frontier = build_pareto_frontier(by_framework_mode);
 
-    // `by_framework_mode` is a `HashMap`, so iteration order (and thus push order above) is
-    // nondeterministic; sort for reproducible output.
     let mut unranked_frameworks = collected.unranked_frameworks;
-    unranked_frameworks.sort_by(|a, b| {
-        a.framework_mode
-            .cmp(&b.framework_mode)
-            .then_with(|| a.reason.cmp(&b.reason))
-    });
+    unranked_frameworks.sort_by(compare_unranked);
 
-    ComparisonData {
+    RegimeComparison {
+        timing_regime,
         throughput_ranking,
         memory_ranking,
         quality_ranking_markdown,
@@ -749,6 +844,35 @@ pub(super) fn build_comparison(
         pareto_frontier,
         unranked_frameworks,
     }
+}
+
+/// Aggregations whose regime is Mixed or Unknown cannot be assigned to either table without
+/// pretending a lifecycle they do not have; record them in `excluded_timing_regimes` so their
+/// absence from warm and cold is explicit rather than silent. ~keep
+fn excluded_regime_entries(all_rows: &HashMap<String, FrameworkModeAggregation>) -> Vec<UnrankedFramework> {
+    all_rows
+        .iter()
+        .filter(|(_, aggregation)| {
+            matches!(
+                aggregation.timing_regime,
+                crate::types::TimingRegime::Mixed | crate::types::TimingRegime::Unknown
+            )
+        })
+        .map(|(key, aggregation)| UnrankedFramework {
+            framework_mode: key.clone(),
+            reason: format!(
+                "timing regime {:?} cannot be pooled into the warm or cold table; \
+                 excluded from both rankings",
+                aggregation.timing_regime
+            ),
+        })
+        .collect()
+}
+
+fn compare_unranked(a: &UnrankedFramework, b: &UnrankedFramework) -> std::cmp::Ordering {
+    a.framework_mode
+        .cmp(&b.framework_mode)
+        .then_with(|| a.reason.cmp(&b.reason))
 }
 
 /// Build the non-dominated (pages/sec ↑, SF1 ↑, peak-RSS ↓) frontier across markdown frameworks.

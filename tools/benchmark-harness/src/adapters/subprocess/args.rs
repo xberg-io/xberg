@@ -37,6 +37,13 @@ impl SubprocessAdapter {
     }
     pub(super) fn provenance_args_for_mode(&self, mode: crate::config::BenchmarkMode) -> Vec<String> {
         let mut args = match mode {
+            crate::config::BenchmarkMode::SingleFile if self.has_warm_server() => {
+                self.warm_server_args(false).map(<[String]>::to_vec).unwrap_or_default()
+            }
+            crate::config::BenchmarkMode::Batch if self.has_warm_server() => self
+                .warm_server_args(true)
+                .map(<[String]>::to_vec)
+                .unwrap_or_else(|_| self.args.clone()),
             crate::config::BenchmarkMode::SingleFile => self.single_file_args.as_deref().unwrap_or(&self.args).to_vec(),
             crate::config::BenchmarkMode::Batch => self.args.clone(),
         };
@@ -121,6 +128,7 @@ impl SubprocessAdapter {
             Some(BatchEntryPoint::XbergCliExtractBatch) => b"xberg-cli-extract-batch",
             Some(BatchEntryPoint::XbergRustEngineExtractBatch) => b"xberg-rust-engine-extract-batch",
             Some(BatchEntryPoint::DoclingJobkit) => b"docling-jobkit",
+            Some(BatchEntryPoint::DoclingServerBatch) => b"docling-server-batch",
             Some(BatchEntryPoint::LiteparseBatchParse) => b"liteparse-batch-parse",
             Some(BatchEntryPoint::MineruDoParse) => b"mineru-do-parse",
             Some(BatchEntryPoint::MineruParser) => b"mineru-parser",

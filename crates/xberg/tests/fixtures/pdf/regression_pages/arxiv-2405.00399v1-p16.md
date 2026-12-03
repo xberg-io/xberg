@@ -14,15 +14,11 @@ From (3.23) and (3.24), the proof is completed.
 
 the following error estimates $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
 
-$$
-{}_{a,h}\leq
-$$
+$$ {}_{a,h}\\leq $$
 
 $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
 
-$$
-{}_{b}\leq
-$$
+$$ {}_{b}\\leq $$
 
 **Corollary 3.1.** Under the conditions of Theorem 3.2, the eigenfunction approximation $u_{i,h}^{(\ell+1)}$
 
@@ -42,25 +38,19 @@ $$
 
 − E<sub>i,h</sub>u<sub>i,h</sub> ¯
 
-$$
-{}_{a,h}.
-$$
+$$ {}_{a,h}. $$
 
 (3.23)
 
 ¯
 
-$$
-{}_{a,h}.
-$$
+$$ {}_{a,h}. $$
 
 (3.24)
 
 ¯
 
-$$
-{}_{a,h},
-$$
+$$ {}_{a,h}, $$
 
 ¯
 
@@ -68,9 +58,7 @@ has
 
 (3.25) ¯
 
-$$
-{}_{a,h},
-$$
+$$ {}_{a,h}, $$
 
 (3.26)
 
@@ -78,9 +66,7 @@ where √ \! η<sup>2</sup>(W<sub>H</sub>) 1 ¯ ¯
 
 a 2
 
-$$
-γ(λ_{i,h}) = λ_{i,h} 1 + 1 + η (W_{H}). (3.27) 2 a
-$$
+$$ γ(λ_{i,h}) = λ_{i,h} 1 + 1 + η (W_{H}). (3.27) 2 a $$
 
 (ℓ+1) (ℓ)
 
@@ -96,15 +82,11 @@ Since the coarse space $W_{H}$ is the conforming linear finite element space def
 
 v
 
-$$
-\in W
-$$
+$$ \\in W_{H} $$
 
-f∈L<sup>2</sup>(Ω),∥f∥<sub>b</sub>=1 H H
+f∈L<sup>2</sup>(Ω)$,\parallel f\parallel_{b}$=1 H
 
-$$
-\leq CH,
-$$
+$$ \\leq CH, $$
 
 where the constant C depends on shape of the meshes $\mathcal{T}&#95;{H}$ Based on Theorems 3.1 and 3.2, the convergence results can be concluded with the following inequalities $u_{i,h}-F_{k,h}^{(\ell+1)}u_{i,h}$¯ ¯ ${}&#95;{a,h}\leq CCH^{2\ell}$ $u_{i,h}-F_{k,h}^{(1)}u_{i,h}$¯
 
@@ -112,12 +94,8 @@ where the constant C depends on shape of the meshes $\mathcal{T}&#95;{H}$ Based 
 
 and $\mathcal{T}&#95;{h}.$ ¯
 
-$$
-{}_{a,h},
-$$
+$$ {}_{a,h}, $$
 
-$$
-i=1,\cdot\cdot\cdot,k,
-$$
+$$ i=1,\\cdot\\cdot\\cdot,k, $$
 
 (4.1)

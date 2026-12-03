@@ -353,3 +353,40 @@ async fn a_text_box_keeps_its_current_paragraph_style_over_a_tracked_older_one()
     assert!(content.contains("BOX_VISIBLE"), "{content}");
     assert!(!content.contains("BOX_STYLE_HIDDEN"), "{content}");
 }
+
+/// A paragraph whose current `w:pPr` is `current` and whose tracked older `w:pPr` is `older`.
+fn paragraph_with_tracked_older_properties(current: &str, older: &str, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr>{current}<w:pPrChange w:id="9" w:author="A"><w:pPr>{older}</w:pPr></w:pPrChange></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+const HIDDEN_PARAGRAPH_STYLES: &str = r#"<w:style w:type="paragraph" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="HiddenPara"><w:rPr><w:vanish/></w:rPr></w:style>"#;
+
+#[tokio::test]
+async fn a_paragraph_is_hidden_by_its_current_style_not_a_tracked_older_one() {
+    let hidden_now = paragraph_with_tracked_older_properties(
+        r#"<w:pStyle w:val="HiddenPara"/>"#,
+        r#"<w:pStyle w:val="Normal"/>"#,
+        "STYLE_HIDDEN_NOW",
+    );
+    let visible_now = paragraph_with_tracked_older_properties(
+        r#"<w:pStyle w:val="Normal"/>"#,
+        r#"<w:pStyle w:val="HiddenPara"/>"#,
+        "STYLE_VISIBLE_NOW",
+    );
+    let body = format!(
+        "<w:p><w:r><w:t>BODY_VISIBLE</w:t></w:r></w:p>{hidden_now}{visible_now}<w:tbl><w:tr><w:tc>{hidden_now}{visible_now}</w:tc></w:tr></w:tbl>"
+    );
+    for format in FORMATS {
+        let content = extract(
+            &package(&body, HIDDEN_PARAGRAPH_STYLES, None, &[]),
+            Some(final_view()),
+            format.clone(),
+        )
+        .await;
+        assert!(content.contains("BODY_VISIBLE"), "{format:?}: {content}");
+        assert!(!content.contains("STYLE_HIDDEN_NOW"), "{format:?}: {content}");
+        assert_eq!(content.matches("STYLE_VISIBLE_NOW").count(), 2, "{format:?}: {content}");
+    }
+}

@@ -357,14 +357,27 @@ The default framework matrix reports `cold_process`: each measured invocation st
 framework process, with downloaded artifacts and host filesystem caches left warm. Opt-in
 `xberg-{markdown|plaintext}-{baseline|layout}-steady-state` frameworks report
 `warm_in_process`: every document receives discarded warmup iterations in the same Rust process
-before its measured iterations. These diagnostic rows remain in detailed output but are excluded
-from cross-framework rankings, because the competitor adapters do not yet expose equivalent
-persistent request protocols. `--warmup 0` is rejected for a steady-state adapter.
+before its measured iterations. Docling now reports the same regime through its persistent wrapper:
+`docling_extract.py` keeps one child alive (`server` for single-file, `server-batch` for the jobkit
+batch manager), the first request is discarded as warmup, and measured durations cover only the
+request round trip. Spawn, readiness and that warmup are recorded separately as
+`cold_start_duration_ms`; they never enter iteration durations or statistics. `--warmup 0` is
+rejected for a steady-state adapter.
+The comparison is partitioned by timing regime instead of dropping warm rows: `comparison.warm`
+ranks warm lanes against warm lanes, `comparison.cold` ranks cold lanes against cold lanes, and
+`comparison.headline` is the published table, warm-first (warm whenever the run contains a warm
+lane). The flat `throughput_ranking` and friends mirror the cold table for older consumers, so a
+framework appears only in the regime table(s) it actually measured. The cold wrapper paths
+(`sync`/`batch` and the `docling_jobkit` entry point) remain available as the separate end-to-end
+cold column. Mixed/Unknown lifecycles are listed in `comparison.excluded_timing_regimes` rather
+than being pooled into either table.
 In batch mode, explicitly select
 `xberg-{markdown|plaintext}-{baseline|layout}-steady-state-batch`. This lane retains one
 `xberg::Engine`, discards complete warmup batches, then records each measured batch invocation.
-It is diagnostic-only and remains excluded from cross-framework rankings by its
-`warm_in_process` timing regime.
+It is diagnostic-only and remains in the warm table (never the cold one) by its
+`warm_in_process` timing regime. A warm-server batch lane (Docling `server-batch`) does report its
+own batch cold start, because spawn-through-warmup is a real end-to-end batch initialization; the
+in-process Engine lane does not, because its only cold probe is single-file.
 The steady adapter reports `resource_measurement_scope: harness_process_latency_only`: absolute
 RSS and CPU belong to the long-lived harness rather than an isolated framework process, so their
 raw numeric fields are zeroed as unavailable and excluded from memory/CPU aggregate distributions.
@@ -376,8 +389,9 @@ Every requested input still produces exactly one result row. Xberg batch envelop
 conflicting, out-of-range, or multi-result inputs fail the performance run. Multi-result envelopes
 do not expose enough child-level timing and metadata to collapse them honestly. Repeated
 measurements retain their raw invocation metrics and batch sample IDs in `iterations`; summary
-fields remain means for compatibility. Warm batch rows omit `cold_start_duration`: the available
-cold probe is single-file and therefore not a truthful batch cold-start measurement.
+fields remain means for compatibility. In-process Engine warm batch rows omit
+`cold_start_duration` (the available cold probe is single-file, not a truthful batch cold-start
+measurement); warm-server batch rows report their own spawn-through-warmup cold start.
 Missing lifecycle or resource-scope metadata deserializes as `unknown`; release validation rejects
 it rather than assuming a cold, isolated-process measurement.
 

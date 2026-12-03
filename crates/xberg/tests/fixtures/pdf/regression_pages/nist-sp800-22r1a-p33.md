@@ -1,10 +1,10 @@
 For example, if $n = 20, M = Q = 3$, and $ε = 01011001001010101101$, then partition the stream
 
- *n* 
+⎢ *n* ⎥
 
-into *N =*<sub></sub>  *= 2* matrices of cardinality *M* · *Q* (3·3 = 9). Note that the last two bits (0 and 1)
+into *N =*<sub>⎢</sub> ⎥ *= 2* matrices of cardinality *M* · *Q* (3·3 = 9). Note that the last two bits (0 and 1)
 
- *3* · *3* 
+⎣ *3* · *3* ⎦
 
 *0 1 0 0 1 0* will be discarded. The two matrices are *1 1 0* and *1 0 1* . Note that the first matrix *0 1 0 0 1 1* consists of the first three bits in row 1, the second set of three bits in row 2, and the third set of three bits in row 3. The second matrix is similarly constructed using the next nine bits in the sequence.
 
@@ -32,7 +32,7 @@ For the example in this section,
 
 2 2 2
 
-(<sub>1</sub>− 0.2888· 2) (<sub>1</sub>− 0.5776 · 2) (<sub>2</sub> −1−1− 0.1336 · 2)
+(1− 0.2888· 2) (1− 0.5776 · 2) (2 −1−1− 0.1336 · 2)
 
 χ<sup>2</sup>(*obs* ) = + + *= 0.596953.*
 
@@ -42,7 +42,7 @@ For the example in this section,
 
 - (5) Compute *P* − *value* = *e*<sup>−χ2</sup> . Since there are 3 classes in the example, the *P-value* for the
 
- χ<sup>2</sup>(*obs* )  example is equal to *igamc* 1,  .   2 
+⎛ χ<sup>2</sup>(*obs* ) ⎞ example is equal to *igamc* ⎜1, ⎟ . ⎜ ⎝ 2 ⎠
 
 For the example in this section, *P-value = e*
 

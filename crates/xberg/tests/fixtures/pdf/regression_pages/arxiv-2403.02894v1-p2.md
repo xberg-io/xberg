@@ -20,17 +20,17 @@ Algorithm I: DIFNet's pipeline
 
 *s t* 2πβ *ft* + sin π *ft*
 
-( )<sup>=</sup>
+( )=
 
-exp(<sup>*j*</sup>
+exp(*j*
 
-( <sup>2</sup> ))
+( 2 ))
 
-## (<sup>*C*</sup> )
+## ( C )
 
 wbi<sub>sm</sub>
 
-#### ∑ n
+∑ *n*
 
 *c n n*
 
@@ -40,53 +40,51 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 *N*
 
-$$
-n =1
-$$
+$$ n =1 $$
 
- (4) *J* sin ππ *f t* + 2 *mf t*
+⎛⎞ (4) *J* sin ππ *f t* + 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( β) (2 )
 
 *Nm* =∞ 2 *m n c n*
 
- *C*<sub>*n*</sub>
+⎜⎟ *C*<sub>*n*</sub>
 
-#### ∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>
+∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>⎜⎟
 
 \++ *J* cos ππ *f t* 2 *mf t*
 
-###### ( <sup>β</sup>) (<sup>2</sup> )
+##### ( β) (2 )
 
 2 *m n c n*
 
-
+⎝⎠
 
 *mk* +2 *k* ∞
 
-( <sup>−</sup>1)
+( −1)
 
-β<sub>*n*</sub> Where, *J*
+⎛⎞β<sub>*n*</sub> Where, *J*
 
-( <sup>β</sup> )<sup>=</sup>
+( β )=
 
 *s A* exp + *jf* 2πτ (1) . According to
 
-##### (<sup>τ</sup>)<sup>=</sup> (<sup>*jf*</sup> 2πτ )
+#### (τ) = ( jf 2πτ )
 
 2 *mn*∑
 
-
+⎜⎟
 
 nbi
 
-## ∑ n
+∑ *n*
 
 *c n k* =0 *n* =1
 
 *kmk* \!( +
 
-)<sup>\!2</sup>
+)\!2⎝⎠
 
 Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the amplitude, *f*<sub>*n*</sub> is (4), sinusoidally modulated broadband interference is the frequency offset, and *N* is the number of interference composed of a series of narrowband interferences, signals. approximating a specific form of chirp modulated broadband The chirp modulation interference can be expressed as: interference.
 
@@ -94,33 +92,31 @@ Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the ampl
 
 Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ<sup>2</sup> (2)
 
-(<sup>τ</sup>)<sup>=</sup>
+(τ)=
 
-# (<sup>*j*</sup> 2πτ )
+# ( j 2πτ )
 
 wbi<sub>cm</sub>
 
-## ∑ n
+∑ *n*
 
 *cn n* =1 *N*
 
 *s D*<sub>*n*</sub>exp ππ *ft* + *j k t*<sup>2</sup> (5)
 
-( <sup>*t*</sup>)<sup>=</sup>
+( *t*)=
 
-# (<sup>*j*</sup> 2 )
+# ( j 2 )
 
 *RFI*
 
-## ∑
+∑
 
 *c RFI*
 
 Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate.
 
-$$
-n =1
-$$
+$$ n =1 $$
 
 Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate. When *k* The sinusoidal modulation interference can be represented <sub>*RFI*</sub> as: is small, RFI is a narrowband interference, and when *k*<sub>*RFI*</sub> is
 
@@ -128,15 +124,15 @@ Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate
 
 *s C* exp πβ *ft* + sin *ft* large, RFI is a broadband interference.
 
-( <sup>*t*</sup>)<sup>=</sup>
+( *t*)=
 
-### (<sup>*j*</sup> 2
+### ( j 2
 
-( <sup>2</sup>π)) <sup>(3)</sup>
+( 2π)) (3)
 
 wbi<sub>sm</sub>
 
-## ∑ n
+∑ *n*
 
 $c n n n =1$
 

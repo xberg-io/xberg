@@ -1421,7 +1421,7 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
-jsonschema = { version = "0.63", optional = true, default-features = false }
+jsonschema = { version = "0.64", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
 # MIT license. Used for metadata extraction independent of the inference backend.
@@ -1486,7 +1486,7 @@ rake = { version = "0.3.6", optional = true }
 rayon = { workspace = true }
 regex = "1.13.2"
 resvg = { workspace = true, optional = true }
-rmcp = { version = "3.12.0", default-features = false, features = [
+rmcp = { version = "3.12.1", default-features = false, features = [
     "server",
     "macros",
     "base64",
@@ -1564,7 +1564,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 tract-onnx = { workspace = true, optional = true }
 # Typst's own parser, used to convert Typst math to LaTeX.
 typst-syntax = { version = "0.15.1", optional = true }
-unhwp = { version = "0.24.1", default-features = false, features = ["hwpx"], optional = true }
+unhwp = { version = "0.24.2", default-features = false, features = ["hwpx"], optional = true }
 unicode-normalization = { version = "0.1.26", optional = true }
 unicode-width = { version = "0.2", optional = true }
 url = { workspace = true }
@@ -1575,7 +1575,7 @@ uuid = { version = "1", features = ["v4"], optional = true }
 v_htmlescape = { version = "1.0", optional = true }
 whatlang = { version = "0.18.0", optional = true }
 xberg-gliner = { workspace = true, optional = true }
-xberg-libwpd = { path = "../xberg-libwpd", version = "1.5.5", optional = true }
+xberg-libwpd = { path = "../xberg-libwpd", version = "1.6.0", optional = true }
 xberg-native-pdf = { workspace = true, optional = true }
 # No `version` on this path-dep: xberg-tesseract carries `links =
 # "xberg_tesseract"`, and a versioned path-dep makes the maturin sdist
@@ -1636,10 +1636,10 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 # why `candle-vlm-ocr` is safe in `full`/`windows-target`. GPU acceleration (cudarc / metal) is
 # strictly opt-in via candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
 # CI uses `--features full` which keeps GPU accel off.
-xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.5.5", optional = true }
+xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.6.0", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
 # by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
-xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "1.5.5", optional = true, default-features = false }
+xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "1.6.0", optional = true, default-features = false }
 
 # Desktop / server hosts (Linux + macOS, NOT Android): xberg's direct `ureq` client uses
 # ring-backed rustls plus `platform-verifier`, which trusts the OS certificate store
@@ -1678,12 +1678,12 @@ ureq = { version = "3.5", default-features = false, features = [
     "json",
 ], optional = true }
 # File ID and change time of an open tessdata pack, so its digest memo is as safe as Unix's inode and ctime.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
-xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.5.5", optional = true }
+xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "1.6.0", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
 # by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
-xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "1.5.5", optional = true, default-features = false }
+xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "1.6.0", optional = true, default-features = false }
 
 # tokio OS features (every native target, including Android and Windows): `process`, `fs`, and
 # `rt-multi-thread` all fail to compile on wasm32 — tokio's own wasm32 gate only allows
@@ -1815,7 +1815,7 @@ image = { workspace = true, default-features = false, features = ["png"] }
 # Test-only: encodes progressive and chroma-subsampled JPEG fixtures. ~keep
 jpeg-encoder = "0.7.1"
 # Test retrieval features prove runtime compilation stays offline under Cargo feature unification. ~keep
-jsonschema = { version = "0.63", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
+jsonschema = { version = "0.64", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
 qrcode = { version = "0.15", default-features = false, features = ["image"] }
 # Test-only: builds an in-memory model2vec fixture (safetensors bytes) for the
 # static_engine unit tests, without a network fetch.

@@ -102,10 +102,27 @@ pub(crate) fn assemble_internal_document_with_inline_math(
             );
         }
 
+        let page_image_boxes: Vec<crate::types::BoundingBox> = images_by_page
+            .get(&((page_idx + 1) as u32))
+            .into_iter()
+            .flatten()
+            .filter_map(|&image_index| {
+                images
+                    .and_then(|imgs| imgs.get(image_index as usize))
+                    .and_then(|image| image.bounding_box)
+            })
+            .collect();
         let (paragraph_elem_map, page_end_transition_index) = if let Some(page_tables) = page_tables {
-            assemble_page_elements_with_tables(&mut builder, paragraphs, &page_tables, page_num, hyphen_witnesses)
+            assemble_page_elements_with_tables(
+                &mut builder,
+                paragraphs,
+                &page_tables,
+                page_num,
+                hyphen_witnesses,
+                &page_image_boxes,
+            )
         } else {
-            assemble_page_elements(&mut builder, paragraphs, page_num, hyphen_witnesses)
+            assemble_page_elements(&mut builder, paragraphs, page_num, hyphen_witnesses, &page_image_boxes)
         };
 
         if page_has_content {
@@ -172,16 +189,32 @@ fn assemble_page_elements(
     paragraphs: &[PdfParagraph],
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    image_boxes: &[crate::types::BoundingBox],
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
+    let mut list_anchor: Option<&PdfParagraph> = None;
+    let mut continuation_tail: Option<&PdfParagraph> = None;
+    let mut open_item_element: Option<u32> = None;
 
     for (para_idx, para) in paragraphs.iter().enumerate() {
         if para.caption_for.is_some() {
             continue;
         }
 
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+            && !para.is_code_block
+            && !para.is_formula
+            && para.heading_level.is_none();
+        let continues = in_list
+            && list_anchor
+                .zip(continuation_tail)
+                .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
+        // An image between the item and its remainder keeps its place: merging them would move
+        // the image ahead of text it follows.
+        let split_by_image =
+            continues && continuation_tail.is_some_and(|tail| image_sits_between(tail, para, image_boxes));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -194,18 +227,60 @@ fn assemble_page_elements(
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item && in_list {
+        } else if !para.is_list_item && in_list && !continues && !no_word {
             builder.end_list();
             in_list = false;
         }
+        if para.is_list_item {
+            list_anchor = Some(para);
+            continuation_tail = Some(para);
+        } else if in_list && continues {
+            continuation_tail = Some(para);
+        } else if !in_list {
+            list_anchor = None;
+            continuation_tail = None;
+            open_item_element = None;
+        }
+
+        if continues
+            && !split_by_image
+            && !paragraph_has_scripts(para)
+            && !para.is_formula
+            && let Some(index) = open_item_element
+        {
+            let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
+            // A math sentinel must stay in an element of its own to render as math; a plain
+            // paragraph joins the item's text and keeps its formatting annotations.
+            let has_math = text.contains(['$', '\\'])
+                || text.contains("^{")
+                || text.contains("_{")
+                || annotations.iter().any(|a| a.kind.math_display().is_some());
+            if !has_math && annotations.is_empty() && !para.is_bold {
+                let (text, annotations) = trim_continuation(text, annotations);
+                builder.append_continuation(index, &text, &annotations);
+                paragraph_elem_map.push(ParagraphElementPosition {
+                    paragraph_index: para_idx,
+                    element_index: index,
+                    transition_index,
+                });
+                emit_caption_elements(builder, paragraphs, para_idx, page, index);
+                continue;
+            }
+        }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if para.is_list_item {
+            open_item_element = Some(elem_idx);
+        } else if continues {
+            // The continuation was emitted on its own (math, a script, a formula or bold text).
+            // A later continuation must follow that element, not append ahead of it to the item.
+            open_item_element = None;
+        }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
             element_index: elem_idx,
             transition_index,
         });
-
         emit_caption_elements(builder, paragraphs, para_idx, page, elem_idx);
     }
 
@@ -270,6 +345,24 @@ fn interleave_images_into_page(
         let elem = image_element(images, image_index, page_number);
         builder.push_element(elem);
     }
+}
+
+/// Whether a positioned image falls between `tail` and `paragraph`, in `paragraph`'s column.
+///
+/// A list item and its wrapped remainder are merged into one element, so the image would have
+/// no boundary to sit on and would be placed ahead of the item it follows.
+fn image_sits_between(
+    tail: &PdfParagraph,
+    paragraph: &PdfParagraph,
+    image_boxes: &[crate::types::BoundingBox],
+) -> bool {
+    let (Some((_, _, _, tail_top)), Some((left, _, right, top))) = (tail.block_bbox, paragraph.block_bbox) else {
+        return false;
+    };
+    image_boxes.iter().any(|image| {
+        let image_top = image.y1 as f32;
+        image_top < tail_top && image_top > top && (image.x0 as f32) < right && (image.x1 as f32) > left
+    })
 }
 
 fn image_target_element(
@@ -423,6 +516,190 @@ fn paragraph_effective_text(paragraph: &PdfParagraph, hyphen_witnesses: &super::
     } else {
         join_line_texts_plain(&paragraph.lines, hyphen_witnesses)
     }
+}
+
+/// Whether `text` carries no letter or digit: a checkbox glyph or a stray mark between an item and
+/// its wrapped remainder. It neither ends the item nor names a section.
+fn carries_no_word(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
+}
+
+/// Whether `paragraph` is the wrapped remainder of the list item `anchor`. The extractor splits
+/// an item whose text runs past one line into a list item and a plain paragraph with no marker of
+/// its own, and a blank line then ended the list and dropped the remainder out of the item.
+///
+/// `tail` is the last substantive paragraph the item already holds, item or continuation: a run
+/// of wrapped lines is judged by the line just above it, not by the item's first line. The
+/// continuation must sit in the same text column and open with a lower-case word or a number
+/// value that is not a list label. ~keep
+fn continues_list_item(
+    anchor: &PdfParagraph,
+    tail: &PdfParagraph,
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> bool {
+    if !anchor.is_list_item
+        || paragraph.is_list_item
+        || paragraph.is_code_block
+        || paragraph.heading_level.is_some()
+        || !same_text_column(tail, paragraph)
+        || !same_text_column(anchor, paragraph)
+    {
+        return false;
+    }
+    let text = paragraph_effective_text(paragraph, hyphen_witnesses);
+    let tail_text = paragraph_effective_text(tail, hyphen_witnesses);
+    // A wrapped line sits on the line above; unpositioned paragraphs (the full-text shape) keep
+    // the text-only decision. A bare integer opener already needs the same pitch.
+    let positioned = tail.block_bbox.is_some() && paragraph.block_bbox.is_some();
+    starts_a_continuation(&text)
+        && (!bare_integer_start(&text) || tight_line_gap(tail, paragraph))
+        && (!positioned || tight_line_gap(tail, paragraph))
+        && words_with_a_letter(&tail_text) >= 4
+        && !ends_a_sentence(tail_text.trim_end())
+}
+
+/// Whether `text` opens with a bare integer (`12 Pursuant...`, `35 cm ...`). A wrapped line can
+/// begin with one; a footnote or a new numbered row also can, and only the line pitch tells them
+/// apart.
+fn bare_integer_start(text: &str) -> bool {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}')
+        .split_whitespace()
+        .find(|token| token.chars().any(|c| c.is_alphabetic() || c.is_ascii_digit()))
+        .is_some_and(|token| token.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether `paragraph` begins on `previous`'s next line rather than a paragraph below it.
+fn tight_line_gap(previous: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+    let (Some(previous_bbox), Some(bbox)) = (previous.block_bbox, paragraph.block_bbox) else {
+        return false;
+    };
+    let gap = previous_bbox.1 - bbox.3;
+    let font = previous.dominant_font_size.max(paragraph.dominant_font_size).max(1.0);
+    gap.abs() <= 1.6 * font
+}
+
+/// Whether `text` opens a continuation: a lower-case word, or a numeric value that is not a
+/// numbered list label. A source glyph that carries nothing (`\u{fffe}`, a checkbox) is skipped.
+fn starts_a_continuation(text: &str) -> bool {
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}');
+    // A source glyph can open the line (`☐ 100 - pressure`); the numbered-row scan must start at
+    // the first token that carries a glyph, not at the mark in front of it.
+    let numbered = trimmed.trim_start_matches(|c: char| !c.is_alphanumeric());
+    // `100 - pressure` and `100.` are numbered rows, not the rest of the sentence above them.
+    // A separator between digits is a decimal point or a thousands mark (`4.3`, `1,000`).
+    let digits_end = numbered.find(|c: char| !c.is_ascii_digit()).unwrap_or(numbered.len());
+    if digits_end > 0 {
+        let after: Vec<char> = numbered[digits_end..].chars().collect();
+        if let Some(separator_at) = after.iter().position(|c| !c.is_whitespace()) {
+            let separator = after[separator_at];
+            let between_digits =
+                matches!(separator, '.' | ',') && after.get(separator_at + 1).is_some_and(|c| c.is_ascii_digit());
+            if matches!(separator, '-' | '\u{2013}' | '\u{2014}' | '\u{2212}' | '.' | ')' | ':') && !between_digits {
+                return false;
+            }
+        }
+    }
+    let Some(first) = trimmed
+        .split_whitespace()
+        .find(|token| token.chars().any(|c| c.is_alphabetic() || c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    // `4.3 × 10⁻⁹ l` continues `... 4.3 nm/m or`; a bare number (`12 Pursuant...`) or a
+    // field label (`27a.`) starts its own block.
+    if first.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        let digits_end = first.find(|c: char| !c.is_ascii_digit()).unwrap_or(first.len());
+        // `27a.` is a form field label; `4.3` and `100,` are values.
+        if first[digits_end..].chars().any(char::is_alphabetic) {
+            return false;
+        }
+        return true;
+    }
+    let word: String = first.chars().take_while(|c| c.is_alphabetic()).collect();
+    let Some(first_letter) = word.chars().next() else {
+        return false;
+    };
+    let markup = first[word.len()..]
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || matches!(c, '<' | '$' | '^' | '_'));
+    first_letter.is_lowercase() && (word.chars().count() >= 2 || markup)
+}
+
+/// Words of `text` that carry a letter. A bare list label (`A. Background`) is complete and a
+/// following paragraph is not its wrapped rest.
+fn words_with_a_letter(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .count()
+}
+
+/// Whether `text` ends a sentence.
+fn ends_a_sentence(text: &str) -> bool {
+    text.ends_with(['.', '!', '?', ':', ';'])
+}
+
+/// The left edge of the first segment of `paragraph` that carries a letter: the item's text
+/// starts after its marker, and a wrapped remainder starts at the same place.
+fn text_left(paragraph: &PdfParagraph) -> Option<f32> {
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .filter(|segment| segment.text.chars().any(char::is_alphanumeric))
+        .map(|segment| segment.x)
+        .fold(None, |left: Option<f32>, x| Some(left.map_or(x, |left| left.min(x))))
+}
+
+/// Whether `paragraph` sits in `previous`'s text column. A two-column page interleaves the
+/// columns line by line, and a lower-case paragraph from the other column is not this item's
+/// wrapped rest. Paragraphs without segment geometry keep the text-only decision.
+fn same_text_column(previous: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+    let (Some(previous_left), Some(left)) = (text_left(previous), text_left(paragraph)) else {
+        return true;
+    };
+    let font = previous.dominant_font_size.max(paragraph.dominant_font_size).max(1.0);
+    // The item's marker sits left of its text, so a wrapped remainder may start a little left of
+    // the item's first glyph and a nested remainder a little right. A paragraph in the other
+    // column of a two-column page is far to one side.
+    left >= previous_left - 4.0 * font && left <= previous_left + 8.0 * font
+}
+
+/// The rendered text and annotations of `paragraph`, mirroring the choice
+/// `push_paragraph_element_by_kind` makes for a list item.
+fn paragraph_text_and_annotations(
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> (String, Vec<crate::types::TextAnnotation>) {
+    if paragraph.lines.is_empty() {
+        (paragraph_effective_text(paragraph, hyphen_witnesses), Vec::new())
+    } else {
+        extract_text_and_annotations(paragraph, hyphen_witnesses)
+    }
+}
+
+/// Drop the leading whitespace and checkbox glyphs of a wrapped remainder, moving its
+/// annotations back by the removed bytes.
+fn trim_continuation(
+    text: String,
+    annotations: Vec<crate::types::TextAnnotation>,
+) -> (String, Vec<crate::types::TextAnnotation>) {
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{fffe}');
+    let shift = (text.len() - trimmed.len()) as u32;
+    let annotations = annotations
+        .into_iter()
+        .filter_map(|annotation| {
+            let start = annotation.start.saturating_sub(shift);
+            let end = annotation.end.saturating_sub(shift);
+            (start < end).then_some(crate::types::TextAnnotation {
+                start,
+                end,
+                ..annotation
+            })
+        })
+        .collect();
+    (trimmed.to_owned(), annotations)
 }
 
 /// Whether `paragraph` (whose rendered text is `paragraph_text`) should be suppressed from
@@ -792,6 +1069,7 @@ fn assemble_page_elements_with_tables(
     tables: &[&crate::types::Table],
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    image_boxes: &[crate::types::BoundingBox],
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
@@ -850,6 +1128,9 @@ fn assemble_page_elements_with_tables(
     let mut in_list = false;
     let mut open_regions = Vec::new();
     let mut paragraph_elem_map = Vec::new();
+    let mut list_anchor: Option<&PdfParagraph> = None;
+    let mut continuation_tail: Option<&PdfParagraph> = None;
+    let mut open_item_element: Option<u32> = None;
 
     for (slot, slot_tables) in tables_at_slot.into_iter().enumerate() {
         for table in slot_tables {
@@ -862,6 +1143,18 @@ fn assemble_page_elements_with_tables(
             continue;
         };
 
+        let no_word = carries_no_word(paragraph_effective_text(para, hyphen_witnesses).as_str())
+            && !para.is_code_block
+            && !para.is_formula
+            && para.heading_level.is_none();
+        let continues = in_list
+            && list_anchor
+                .zip(continuation_tail)
+                .is_some_and(|(anchor, tail)| continues_list_item(anchor, tail, para, hyphen_witnesses));
+        // An image between the item and its remainder keeps its place: merging them would move
+        // the image ahead of text it follows.
+        let split_by_image =
+            continues && continuation_tail.is_some_and(|tail| image_sits_between(tail, para, image_boxes));
         let transition_index = builder.element_count();
         transition_layout_path(
             builder,
@@ -874,12 +1167,55 @@ fn assemble_page_elements_with_tables(
         if para.is_list_item && !in_list {
             builder.push_list(list_item_is_ordered(para));
             in_list = true;
-        } else if !para.is_list_item && in_list {
+        } else if !para.is_list_item && in_list && !continues && !no_word {
             builder.end_list();
             in_list = false;
         }
+        if para.is_list_item {
+            list_anchor = Some(para);
+            continuation_tail = Some(para);
+        } else if in_list && continues {
+            continuation_tail = Some(para);
+        } else if !in_list {
+            list_anchor = None;
+            continuation_tail = None;
+            open_item_element = None;
+        }
+
+        if continues
+            && !split_by_image
+            && !paragraph_has_scripts(para)
+            && !para.is_formula
+            && let Some(index) = open_item_element
+        {
+            let (text, annotations) = paragraph_text_and_annotations(para, hyphen_witnesses);
+            // A math sentinel must stay in an element of its own to render as math; a plain
+            // paragraph joins the item's text and keeps its formatting annotations.
+            let has_math = text.contains(['$', '\\'])
+                || text.contains("^{")
+                || text.contains("_{")
+                || annotations.iter().any(|a| a.kind.math_display().is_some());
+            if !has_math && annotations.is_empty() && !para.is_bold {
+                let (text, annotations) = trim_continuation(text, annotations);
+                builder.append_continuation(index, &text, &annotations);
+                paragraph_elem_map.push(ParagraphElementPosition {
+                    paragraph_index: para_idx,
+                    element_index: index,
+                    transition_index,
+                });
+                emit_caption_elements(builder, paragraphs, para_idx, page, index);
+                continue;
+            }
+        }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if para.is_list_item {
+            open_item_element = Some(elem_idx);
+        } else if continues {
+            // The continuation was emitted on its own (math, a script, a formula or bold text).
+            // A later continuation must follow that element, not append ahead of it to the item.
+            open_item_element = None;
+        }
         paragraph_elem_map.push(ParagraphElementPosition {
             paragraph_index: para_idx,
             element_index: elem_idx,
@@ -985,6 +1321,8 @@ fn transition_layout_path(
         return;
     }
 
+    // The list cannot outlive the group that contains it: a renderer's `pop_container` removes
+    // the group entry alone, leaving the list open past its container.
     close_list(builder, in_list);
     for _ in common_prefix..open_regions.len() {
         builder.push_group_end();
@@ -1111,6 +1449,10 @@ const TABLE_ROW_ABOVE_EM: f32 = 1.5;
 /// while its own first line is drawn over the table's columns, below a row of the table: that
 /// line decides, so a formula set under a table's heading and grouped with the lines above the
 /// table follows the table. A line level with the table's top row keeps the block's place.
+///
+/// The line must also end below the table's top. A first line whose own extent reaches above
+/// that top is not drawn under a row of the table: on a sideways scan it is the page's vertical
+/// text, whose column can overlap the table while spanning the whole page.
 fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_x: Option<(f32, f32)>) -> Option<f32> {
     let anchor = paragraph_vertical_anchor(paragraph)?;
     let straddles = paragraph
@@ -1129,9 +1471,15 @@ fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_
             .iter()
             .map(|segment| segment.x + segment.width)
             .fold(f32::NEG_INFINITY, f32::max);
+        let top = line
+            .segments
+            .iter()
+            .map(|segment| segment.y + segment.height)
+            .fold(f32::NEG_INFINITY, f32::max);
         line.baseline_y
             .filter(|baseline| baseline.is_finite())
             .filter(|baseline| *baseline < table_y - line.dominant_font_size * TABLE_ROW_ABOVE_EM)
+            .filter(|_| top <= table_y)
             .filter(|_| horizontal_ranges_overlap(left, right, table_left, table_right))
     };
     Some(if straddles {
@@ -1636,21 +1984,92 @@ fn append_math_source(
     let mut ordered: Vec<&&TextAnnotation> = scripts.iter().collect();
     ordered.sort_by_key(|script| script.start);
     let mut cursor = start;
-    for script in ordered {
-        let (script_start, script_end) = (script.start as usize, script.end as usize);
-        copy_math_mapped(out, text, cursor, script_start, start_map, end_map);
-        start_map[script_start] = out.len();
-        end_map[script_start] = out.len();
-        out.push_str(if script.kind == AnnotationKind::Superscript {
-            "^{"
-        } else {
-            "_{"
-        });
-        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
-        out.push('}');
-        cursor = script_end;
+    let mut index = 0usize;
+    while index < ordered.len() {
+        let group_start = index;
+        index += 1;
+        // Scripts that touch each other carry no base text between them, so they are one script
+        // stack on the run before it (`e^{−c_{1}t}`), not scripts of separate bases.
+        while index < ordered.len() && ordered[index].start == ordered[index - 1].end {
+            index += 1;
+        }
+        let group = &ordered[group_start..index];
+        copy_math_mapped(out, text, cursor, group[0].start as usize, start_map, end_map);
+        append_script_stack(out, text, group, start_map, end_map);
+        cursor = group[group.len() - 1].end as usize;
     }
     copy_math_mapped(out, text, cursor, end, start_map, end_map);
+}
+
+/// Write one adjacent group of scripts.
+///
+/// A base carries one subscript and one superscript, so a group that repeats a kind is a script
+/// stack rooted at its first script: `e` raised `−c`, with `1` lowered inside it and `t` raised
+/// again, is `e^{−c_{1}t}`. A group whose kinds are all different writes its scripts side by side
+/// (`e^{2}_{1}`), as it did before.
+fn append_script_stack(
+    out: &mut String,
+    text: &str,
+    scripts: &[&&TextAnnotation],
+    start_map: &mut [usize],
+    end_map: &mut [usize],
+) {
+    let repeats = scripts
+        .iter()
+        .enumerate()
+        .any(|(index, script)| scripts[..index].iter().any(|earlier| earlier.kind == script.kind));
+    if !repeats {
+        for script in scripts {
+            let (script_start, script_end) = (script.start as usize, script.end as usize);
+            start_map[script_start] = out.len();
+            end_map[script_start] = out.len();
+            out.push_str(script_delimiter(&script.kind));
+            copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
+            out.push('}');
+        }
+        return;
+    }
+
+    // ~keep The kinds open at each nesting level, the first script's level outermost.
+    let mut open = vec![scripts[0].kind.clone()];
+    start_map[scripts[0].start as usize] = out.len();
+    end_map[scripts[0].start as usize] = out.len();
+    out.push_str(script_delimiter(&scripts[0].kind));
+    copy_math_mapped(
+        out,
+        text,
+        scripts[0].start as usize,
+        scripts[0].end as usize,
+        start_map,
+        end_map,
+    );
+    for script in &scripts[1..] {
+        let (script_start, script_end) = (script.start as usize, script.end as usize);
+        start_map[script_start] = out.len();
+        end_map[script_start] = out.len();
+        if let Some(level) = open.iter().rposition(|kind| *kind == script.kind) {
+            // A repeated kind continues the level it opened on; the kinds nested inside it close.
+            while open.len() > level + 1 {
+                out.push('}');
+                open.pop();
+            }
+        } else {
+            out.push_str(script_delimiter(&script.kind));
+            open.push(script.kind.clone());
+        }
+        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
+    }
+    for _ in 0..open.len() {
+        out.push('}');
+    }
+}
+
+fn script_delimiter(kind: &AnnotationKind) -> &'static str {
+    if *kind == AnnotationKind::Superscript {
+        "^{"
+    } else {
+        "_{"
+    }
 }
 
 /// The whole of `text` as TeX source with its script annotations written as `^{..}` and
@@ -1932,6 +2351,7 @@ fn based_segment_script(
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
+                    && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)
                         || (super::pipeline::is_edge_placed(base, script)
                             && !segments
@@ -2139,7 +2559,63 @@ pub(super) fn extract_text_with_glyph_offset(
     }
 
     let glyph_offset = glyph_offset.filter(|&offset| text.as_bytes().get(offset) == Some(&b'V'));
+    merge_adjacent_scripts(&text, &mut annotations);
     ((text, annotations), glyph_offset)
+}
+
+/// Join the runs of one script that Word sets as separate text runs.
+///
+/// Word raises the `−` and the `m` of `2^{−m}` in separate runs, with the minus upright and the
+/// letter italic, so extraction writes two script annotations with a space between them. The
+/// operator alone is refused (it holds no letter or digit) and the letter alone is refused (it
+/// follows a space and has no base), while the joined run is one exponent. Only a run that holds
+/// no letter or digit joins the same-kind run after it, with nothing but whitespace between them.
+fn merge_adjacent_scripts(text: &str, annotations: &mut Vec<TextAnnotation>) {
+    let is_script = |annotation: &TextAnnotation| {
+        matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript)
+    };
+    let mut indices: Vec<usize> = (0..annotations.len())
+        .filter(|&index| is_script(&annotations[index]))
+        .collect();
+    if indices.len() < 2 {
+        return;
+    }
+    indices.sort_by_key(|&index| annotations[index].start);
+    // ~keep The first annotation of each joined run, with the end it now reaches.
+    let mut runs: Vec<(usize, u32)> = Vec::with_capacity(indices.len());
+    let mut joined = 0usize;
+    for index in indices {
+        let (script_start, script_end) = (annotations[index].start, annotations[index].end);
+        match runs.last_mut() {
+            Some((first, end))
+                if annotations[*first].kind == annotations[index].kind
+                    && *end <= script_start
+                    && text[*end as usize..script_start as usize].trim().is_empty()
+                    && !text[annotations[*first].start as usize..*end as usize]
+                        .chars()
+                        .any(char::is_alphanumeric) =>
+            {
+                *end = script_end;
+                joined += 1;
+            }
+            _ => runs.push((index, script_end)),
+        }
+    }
+    if joined == 0 {
+        return;
+    }
+    for (first, end) in runs.iter().copied() {
+        if let Some(annotation) = annotations.get_mut(first) {
+            annotation.end = end;
+        }
+    }
+    let kept: std::collections::HashSet<usize> = runs.into_iter().map(|(first, _)| first).collect();
+    let mut index = 0usize;
+    annotations.retain(|annotation| {
+        let keep = !is_script(annotation) || kept.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 fn clamp_annotations_to(annotations: &mut Vec<TextAnnotation>, len: usize) {
@@ -2377,6 +2853,26 @@ mod tests {
 
     use super::super::types::PdfLine;
     use super::*;
+
+    /// NIST SP 811 p. 7 wraps item (3) before `billion` behind a checkbox glyph, and item (5)
+    /// before `recognized`; a chart label (`o 8`) or a numbered row (`100 - a 2`) is not a
+    /// continuation.
+    #[test]
+    fn a_wrapped_remainder_opens_with_a_lowercase_word_or_a_value() {
+        assert!(starts_a_continuation("\u{fffe} billion, and part per trillion"));
+        assert!(starts_a_continuation("recognized that the symbol % represents"));
+        assert!(!starts_a_continuation("o 8, Balance/wake"));
+        assert!(!starts_a_continuation("100 - a 2, Pressure/wake"));
+        assert!(!starts_a_continuation("\u{2610} 100 - a 2, Pressure/wake"));
+        assert!(starts_a_continuation(
+            "\u{2610} recognized that the symbol % represents"
+        ));
+        assert!(starts_a_continuation("4.3 × 10–9 l, 7 ps/s"));
+        assert!(starts_a_continuation("m<sup>3</sup>, or kilogram per meter"));
+        assert!(starts_a_continuation("m3, or kilogram per meter"));
+        assert!(ends_a_sentence("part per million."));
+        assert!(!ends_a_sentence("part per million, part per"));
+    }
 
     #[test]
     fn should_keep_measured_small_cap_baseline_drift_out_of_script_annotations() {
@@ -3172,6 +3668,259 @@ mod tests {
         }
     }
 
+    fn list_item_at(text: &str, baseline_y: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_at(text, None, baseline_y);
+        paragraph.is_list_item = true;
+        paragraph
+    }
+
+    fn element_position(
+        document: &InternalDocument,
+        predicate: impl Fn(&crate::types::internal::InternalElement) -> bool,
+    ) -> usize {
+        document
+            .elements
+            .iter()
+            .position(predicate)
+            .expect("the element is emitted")
+    }
+
+    #[test]
+    fn a_no_word_code_block_ends_the_list() {
+        for with_table in [false, true] {
+            let code = |mut para: PdfParagraph| {
+                para.is_code_block = true;
+                para
+            };
+            let mut paragraphs = vec![
+                list_item_at("- an item with several words", 700.0),
+                code(make_paragraph("}", None)),
+            ];
+            if with_table {
+                paragraphs[0].layout_region_path = Some(nested_layout_path());
+            }
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document =
+                assemble_internal_document(vec![paragraphs], tables.as_slice(), None, &[], &Default::default());
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let code = element_position(&document, |element| element.kind == ElementKind::Code);
+            assert!(
+                list_end < code,
+                "a punctuation-only code block must close the list, not join it: {:?}",
+                document
+                    .elements
+                    .iter()
+                    .map(|element| &element.kind)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn a_no_word_heading_and_formula_end_the_list() {
+        for mut paragraph in [make_paragraph("†", Some(2)), make_paragraph("×", None)] {
+            if paragraph.heading_level.is_none() {
+                paragraph.is_formula = true;
+            }
+            let document = assemble_internal_document(
+                vec![vec![list_item_at("- an item with several words", 700.0), paragraph]],
+                &[],
+                None,
+                &[],
+                &Default::default(),
+            );
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let marker = element_position(&document, |element| {
+                matches!(element.kind, ElementKind::Heading { .. } | ElementKind::Formula)
+            });
+            assert!(list_end < marker, "a heading or formula must close the list");
+        }
+    }
+
+    #[test]
+    fn a_math_continuation_keeps_its_order_before_later_prose() {
+        for with_table in [false, true] {
+            let mut paragraphs = vec![
+                list_item_at("- the first value is expressed in", 700.0),
+                make_paragraph_in_box("where $x$ denotes the first value", 685.0, 40.0, 560.0),
+                make_paragraph_in_box("and the second value follows.", 670.0, 40.0, 560.0),
+            ];
+            if with_table {
+                paragraphs[0].layout_region_path = Some(nested_layout_path());
+            }
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document =
+                assemble_internal_document(vec![paragraphs], tables.as_slice(), None, &[], &Default::default());
+            let item = document
+                .elements
+                .iter()
+                .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+                .expect("the item is emitted");
+            assert!(
+                !item.text.contains("second value"),
+                "later prose must not be appended ahead of the emitted math continuation: {:?}",
+                item.text
+            );
+            let math = element_position(&document, |element| element.text.contains("where $x$"));
+            let later = element_position(&document, |element| element.text.starts_with("and the second value"));
+            assert!(math < later, "the math continuation must keep its reading order");
+        }
+    }
+
+    #[test]
+    fn an_image_between_an_item_and_its_remainder_keeps_the_boundary() {
+        let mut item = make_paragraph_in_box("- the item text continues below", 700.0, 40.0, 560.0);
+        item.is_list_item = true;
+        let rest = make_paragraph_in_box("on the following line", 685.0, 40.0, 560.0);
+        let image = make_image_at(
+            0,
+            1,
+            Some(crate::types::BoundingBox {
+                x0: 40.0,
+                y0: 686.0,
+                x1: 560.0,
+                y1: 687.0,
+            }),
+        );
+        let document = assemble_internal_document(
+            vec![vec![item, rest]],
+            &[],
+            Some(std::slice::from_ref(&image)),
+            &[(1u32, 0u32)],
+            &Default::default(),
+        );
+        let kinds = document
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::ListItem { .. } => Some("item"),
+                ElementKind::Image { .. } => Some("image"),
+                ElementKind::Paragraph => Some(element.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            ["item", "image", "on the following line"],
+            "the image must sit between the item and its remainder"
+        );
+    }
+
+    #[test]
+    fn a_continuation_chain_cannot_drift_out_of_the_item_column() {
+        let mut item = list_item_at("- alpha beta gamma delta", 700.0);
+        item.lines[0].segments[0].x = 10.0;
+        let mut first = make_paragraph_in_box("epsilon zeta eta theta", 685.0, 40.0, 560.0);
+        first.lines[0].segments[0].x = 40.0;
+        let mut second = make_paragraph_in_box("iota kappa lambda mu", 670.0, 40.0, 560.0);
+        second.lines[0].segments[0].x = 130.0;
+        let document = assemble_internal_document(vec![vec![item, first, second]], &[], None, &[], &Default::default());
+        let item = document
+            .elements
+            .iter()
+            .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+            .expect("the item is emitted");
+        assert_eq!(item.text, "alpha beta gamma delta epsilon zeta eta theta");
+        assert!(
+            document
+                .elements
+                .iter()
+                .any(|element| element.text == "iota kappa lambda mu"),
+            "a paragraph far outside the item's column stays separate"
+        );
+    }
+
+    #[test]
+    fn a_lowercase_continuation_must_sit_next_to_the_line_above_it() {
+        let mut item = list_item_at("- the result is expressed in", 700.0);
+        item.block_bbox = Some((40.0, 688.0, 560.0, 700.0));
+        let distant = make_paragraph_in_box("where other measurements differ.", 630.0, 40.0, 560.0);
+        let document = assemble_internal_document(vec![vec![item, distant]], &[], None, &[], &Default::default());
+        let item = document
+            .elements
+            .iter()
+            .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+            .expect("the item is emitted");
+        assert_eq!(item.text, "the result is expressed in");
+        assert!(
+            document
+                .elements
+                .iter()
+                .any(|element| element.text == "where other measurements differ.")
+        );
+    }
+
+    #[test]
+    fn bold_text_backed_continuation_keeps_its_annotation() {
+        let item = list_item_at("- the distance is measured in", 700.0);
+        let mut bold = PdfParagraph {
+            text: "meters per second.".to_string(),
+            lines: Vec::new(),
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: true,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((40.0, 673.0, 560.0, 685.0)),
+            word_count: PdfParagraph::compute_word_count("meters per second.", &[]),
+        };
+        bold.lines.clear();
+        let document = assemble_internal_document(vec![vec![item, bold]], &[], None, &[], &Default::default());
+        let paragraph = document
+            .elements
+            .iter()
+            .find(|element| element.text == "meters per second.")
+            .expect("the bold remainder is emitted on its own");
+        assert!(
+            paragraph
+                .annotations
+                .iter()
+                .any(|annotation| annotation.kind == AnnotationKind::Bold),
+            "the bold span must survive: {:?}",
+            paragraph.annotations
+        );
+    }
+
+    #[test]
+    fn a_layout_transition_closes_the_list_before_its_group() {
+        for continuation in [
+            make_paragraph_in_box("and the rest of it follows", 685.0, 40.0, 560.0),
+            make_paragraph("\u{fffe}", None),
+        ] {
+            let mut item = list_item_at("- first item here now", 700.0);
+            item.layout_region_path = Some(LayoutRegionPath {
+                root: LayoutRegionTag {
+                    id: 10,
+                    class_name: Some(LayoutHintClass::Text),
+                },
+                child: None,
+            });
+            let mut next = continuation;
+            next.layout_region_path = Some(LayoutRegionPath {
+                root: LayoutRegionTag {
+                    id: 11,
+                    class_name: Some(LayoutHintClass::Text),
+                },
+                child: None,
+            });
+            let document = assemble_internal_document(vec![vec![item, next]], &[], None, &[], &Default::default());
+            let list_end = element_position(&document, |element| element.kind == ElementKind::ListEnd);
+            let first_group_end = element_position(&document, |element| element.kind == ElementKind::GroupEnd);
+            assert!(
+                list_end < first_group_end,
+                "the list must close before the group that contains it ends"
+            );
+        }
+    }
+
     #[test]
     fn layout_paths_emit_balanced_nested_groups() {
         let mut first = make_paragraph("first", None);
@@ -3548,6 +4297,38 @@ mod tests {
         let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
 
         assert_eq!(page_element_labels(&document), ["Answer 28", "<table>", "Exercise 11"]);
+    }
+
+    /// A sideways scan's heading is a vertical column in the page frame: its x range can overlap
+    /// a table's columns while the line spans the page, so it is not a line drawn under a table
+    /// row and must not pull that table above the heading.
+    #[test]
+    fn test_vertical_heading_column_over_a_table_stays_first() {
+        let mut heading = make_paragraph_at("Cedar Company Ledger Summary", None, 122.0);
+        let segment = &mut heading.lines[0].segments[0];
+        segment.x = 48.0;
+        segment.y = 122.0;
+        segment.width = 38.0;
+        segment.height = 1393.0;
+        heading.block_bbox = Some((48.0, 122.0, 86.0, 1515.0));
+        let pages = vec![vec![heading]];
+        let tables = [(50.16, 342.48), (420.0, 711.36)]
+            .into_iter()
+            .map(|(left, right)| {
+                let mut table = make_table_in_box("| Cell |", left, right, 270.48);
+                if let Some(bbox) = table.bounding_box.as_mut() {
+                    bbox.y0 = 28.8;
+                }
+                table
+            })
+            .collect::<Vec<_>>();
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(
+            page_element_labels(&document),
+            ["Cedar Company Ledger Summary", "<table>", "<table>"]
+        );
     }
 
     /// Gutenberg 33283 p59: a formula level with a table's top row, grouped with the lines above
@@ -5107,6 +5888,71 @@ mod tests {
         }];
         assert_eq!(scripts_as_tex(text, &baseless), None);
         assert_eq!(scripts_as_tex("x = 1", &[]).as_deref(), Some("x = 1"));
+    }
+
+    /// Word raises the `−` and the `m` of `2^{−m}` in separate runs, and extraction writes a space
+    /// between them. Neither run reads as an index alone; joined, they are one exponent.
+    #[test]
+    fn a_superscript_run_that_starts_with_an_operator_joins_the_letter_after_it() {
+        let text = "2\u{2212} m";
+        let mut annotations = vec![
+            script_note(text, "\u{2212}", AnnotationKind::Superscript),
+            script_note(text, "m", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 1);
+        assert_eq!(
+            &text[annotations[0].start as usize..annotations[0].end as usize],
+            "\u{2212} m"
+        );
+        assert_eq!(scripts_as_tex(text, &annotations).as_deref(), Some("2^{\u{2212} m}"));
+    }
+
+    /// Two scripts of different kinds, or scripts with a base between them, are not one run.
+    #[test]
+    fn only_scripts_of_one_kind_with_nothing_but_space_between_them_join() {
+        let text = "x2 + y3";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "3", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+
+        let text = "x2 1";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// `e` raised `−c`, with `1` lowered inside the raise and `t` raised again, is one script stack:
+    /// the repeated superscript proves the subscript nests in the exponent (arXiv 2403.00970 p. 3).
+    #[test]
+    fn adjacent_scripts_that_repeat_a_kind_nest_inside_the_exponent() {
+        let text = "e\u{2212}c1t";
+        let annotations = [
+            script_note(text, "\u{2212}c", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+            script_note(text, "t", AnnotationKind::Superscript),
+        ];
+        assert_eq!(
+            scripts_as_tex(text, &annotations).as_deref(),
+            Some("e^{\u{2212}c_{1}t}")
+        );
+    }
+
+    /// A sub- and a superscript that carry no second script of either kind sit on the base together.
+    #[test]
+    fn adjacent_scripts_of_different_kinds_stay_siblings() {
+        let text = "e21";
+        let annotations = [
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        assert_eq!(scripts_as_tex(text, &annotations).as_deref(), Some("e^{2}_{1}"));
     }
 
     fn scripted_equation(layout_class: Option<LayoutHintClass>) -> PdfParagraph {

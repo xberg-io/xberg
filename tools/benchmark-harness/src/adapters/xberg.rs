@@ -70,7 +70,10 @@ pub(crate) fn extraction_timeout_secs(run_timeout: Duration) -> u64 {
 }
 
 fn native_benchmark_config_json(extraction_timeout_secs: u64) -> String {
-    format!(r#"{{"extraction_timeout_secs":{extraction_timeout_secs},"use_cache":false}}"#)
+    // A non-OCR cohort's contract requires `OcrStatus::NotUsed`. Without the hard disable, xberg's
+    // default image/scanned-page fallback can still OCR an individual PDF and report `Used`, which
+    // makes the native text-layer measurement disagree with its own contract.
+    format!(r#"{{"extraction_timeout_secs":{extraction_timeout_secs},"use_cache":false,"disable_ocr":true}}"#)
 }
 
 fn tesseract_benchmark_config_json(extraction_timeout_secs: u64) -> String {
@@ -471,6 +474,15 @@ fn steady_extraction_config(
     max_threads: Option<usize>,
     run_timeout: Duration,
 ) -> Result<xberg::ExtractionConfig> {
+    // The in-process adapter builds its own config, so it needs the same guard the subprocess
+    // planner applies: plaintext discards the structure layout produces, and running it only
+    // measures work nobody can observe.
+    if output_format == OutputFormat::Plaintext && pipeline_runs_layout(pipeline) {
+        return Err(crate::Error::Config(format!(
+            "plaintext output discards layout structure, so {}-plaintext is not a benchmark cell",
+            pipeline.as_str()
+        )));
+    }
     let mut config: xberg::ExtractionConfig = serde_json::from_str(&benchmark_config_json(
         ocr_enabled,
         extraction_timeout_secs(run_timeout),

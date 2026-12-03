@@ -1,6 +1,6 @@
 {
   "name": "xberg-root",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "private": true,
   "scripts": {
     "typecheck": "pnpm -r --if-present run typecheck"

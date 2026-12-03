@@ -131,13 +131,13 @@ pub(crate) fn is_hdr_transfer_error(error: &heifer::Error) -> bool {
 /// Used only when `decode_srgb_rgba8` reports a PQ/HLG transfer on `heifer 0.10.2`.
 #[cfg(feature = "heic")]
 pub(crate) fn hdr_to_srgb_rgba8(hdr: &heifer::HdrImage) -> Vec<u8> {
-    let peak = hdr
-        .data
-        .chunks_exact(3)
+    let (pixels, _) = hdr.data.as_chunks::<3>();
+    let peak = pixels
+        .iter()
         .map(|px| px[0].max(px[1]).max(px[2]))
         .fold(0.0f32, f32::max);
     let mut rgba = Vec::with_capacity(hdr.width as usize * hdr.height as usize * 4);
-    for px in hdr.data.chunks_exact(3) {
+    for px in pixels {
         let largest = px[0].max(px[1]).max(px[2]);
         let scale = if largest > 0.0 {
             tone_map_shoulder(largest, peak) / largest

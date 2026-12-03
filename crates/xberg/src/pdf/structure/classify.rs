@@ -321,9 +321,88 @@ pub(super) fn classify_paragraphs(paragraphs: &mut [PdfParagraph], heading_map: 
         para.heading_level = Some(level);
     }
 
+    demote_matrix_fragment_headings(paragraphs);
     detect_indentation_based_lists(paragraphs);
 
     detect_monospace_code_blocks(paragraphs);
+}
+
+/// Clear a heading level from a column fragment of a matrix: two or three separated capital
+/// letters (`V I`, `I V I`) that a two-column display split out of a bracketed block. It clusters
+/// into a heading font and reads as an all-caps title, but it names no section.
+fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
+    // A matrix is a stack of rows, so more than one fragment must show the display that split
+    // them. A lone `U S` is a title, and demoting it loses a real heading.
+    let fragments = paragraphs
+        .iter()
+        .filter(|para| is_matrix_fragment(effective_text(para).trim()))
+        .count();
+    if fragments < 2 {
+        return;
+    }
+    for para in paragraphs {
+        let text = effective_text(para);
+        if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
+            para.heading_level = None;
+        }
+    }
+}
+
+/// Whether `text` is a column fragment of a matrix: two or three separated capital letters
+/// (`V I`, `I V I`). A section title set in spaced capitals runs to more letters, and a real
+/// heading carries a word.
+pub(super) fn is_matrix_fragment(text: &str) -> bool {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    (2..=3).contains(&tokens.len())
+        && tokens
+            .iter()
+            .all(|token| token.len() == 1 && token.as_bytes()[0].is_ascii_uppercase())
+}
+
+/// Whether `text` is a piece of an equation rather than a heading: it carries a math operator and
+/// either opens with one, holds no word of two or more letters, or is mostly operators and
+/// brackets. A display formula sets its large glyphs (a big `∑`, `Φ =`) above the body size, so a
+/// line of them clusters into a heading font; each false heading then adds a font tier that
+/// demotes the real headings by a level. Text with no operator is left alone, so a year or a
+/// chapter number set as a heading is unaffected. ~keep
+pub(super) fn reads_as_math_fragment(text: &str) -> bool {
+    let text = text.trim();
+    let mut operators = 0usize;
+    let mut symbols = 0usize;
+    let mut visible = 0usize;
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        visible += 1;
+        if is_math_operator(c) {
+            operators += 1;
+            symbols += 1;
+        } else if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+            symbols += 1;
+        }
+    }
+    if operators == 0 {
+        return false;
+    }
+    let opens_with_operator = text.chars().next().is_some_and(is_math_operator);
+    let has_word = text
+        .split_whitespace()
+        .any(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2);
+    opens_with_operator || !has_word || symbols.saturating_mul(2) >= visible
+}
+
+/// An arithmetic, relation or n-ary operator: ASCII `+ < = >`, `± × ÷` and the Mathematical
+/// Operators blocks (`∑ − ≤ ∫` and the rest).
+fn is_math_operator(c: char) -> bool {
+    matches!(
+        c,
+        '+' | '<'
+            | '='
+            | '>'
+            | '\u{00B1}'
+            | '\u{00D7}'
+            | '\u{00F7}'
+            | '\u{2200}'..='\u{22FF}'
+            | '\u{2A00}'..='\u{2AFF}'
+    )
 }
 
 /// Longest text that may read as an equation rather than as prose carrying symbols.
@@ -454,7 +533,12 @@ fn detect_indentation_based_lists(paragraphs: &mut [PdfParagraph]) {
     for i in 0..paragraphs.len() {
         let para = &paragraphs[i];
 
-        if para.is_list_item || para.is_code_block || para.is_formula || para.heading_level.is_some() {
+        if para.is_list_item
+            || para.is_code_block
+            || para.is_formula
+            || para.heading_level.is_some()
+            || is_matrix_fragment(effective_text(para).trim())
+        {
             continue;
         }
 
@@ -2031,7 +2115,8 @@ pub(super) fn reads_as_body_size_bold_heading(para: &PdfParagraph, trimmed: &str
     // Measured on GH#1611: `ARTIKEL 1. TOEPASSELIJKHEID` (3 words) was promoted and
     // `1. TOEPASSELIJKHEID` (2 words) was not, at identical font, weight and body
     // size -- the keyword contributed nothing but the third word. See #1611. ~keep
-    para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed)
+    !is_matrix_fragment(trimmed)
+        && (para.word_count >= MIN_BOLD_HEADING_WORD_COUNT || is_numbered_section_heading(trimmed))
 }
 
 /// A one- or two-word section title must carry a word of at least this many letters:
@@ -2056,6 +2141,7 @@ const SHORT_TITLE_MAX_SEGMENT_GAP_EM: f32 = 2.0;
 pub(super) fn reads_as_short_section_title(para: &PdfParagraph, trimmed: &str) -> bool {
     (1..MIN_BOLD_HEADING_WORD_COUNT).contains(&para.word_count)
         && trimmed.chars().next().is_some_and(char::is_uppercase)
+        && !is_matrix_fragment(trimmed)
         && !trimmed.contains(':')
         && !trimmed.ends_with([')', ',', ';', '.'])
         && trimmed
@@ -2397,10 +2483,11 @@ fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: 
 /// left alone when the caller asked to keep that band: this pass catches lines repeated on
 /// most but not every page, which that classifier never marks.
 ///
-/// `page_heights` provides the height of each page for margin calculation.
+/// `page_frames` provides the visible vertical extent of each page for margin
+/// calculation, in the same user space as paragraph boxes.
 pub(super) fn mark_cross_page_repeating_text(
     all_pages: &mut [Vec<PdfParagraph>],
-    page_heights: &[f32],
+    page_frames: &[super::pipeline::PageBandFrame],
     include_headers: bool,
     include_footers: bool,
 ) {
@@ -2414,9 +2501,13 @@ pub(super) fn mark_cross_page_repeating_text(
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
-        let page_h = page_heights.get(page_idx).copied().unwrap_or(792.0);
-        let top_margin_y = page_h * (1.0 - margin_frac);
-        let bottom_margin_y = page_h * margin_frac;
+        let frame = page_frames
+            .get(page_idx)
+            .copied()
+            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
+        let page_h = frame.height();
+        let top_margin_y = frame.top - page_h * margin_frac;
+        let bottom_margin_y = frame.bottom + page_h * margin_frac;
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
         for para in page {
@@ -2456,16 +2547,23 @@ pub(super) fn mark_cross_page_repeating_text(
     );
 
     for (page_idx, page) in all_pages.iter_mut().enumerate() {
-        let page_h = page_heights.get(page_idx).copied().unwrap_or(792.0);
-        let top_margin_y = page_h * (1.0 - margin_frac);
-        let bottom_margin_y = page_h * margin_frac;
+        let frame = page_frames
+            .get(page_idx)
+            .copied()
+            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
+        let page_h = frame.height();
+        let top_margin_y = frame.top - page_h * margin_frac;
+        let bottom_margin_y = frame.bottom + page_h * margin_frac;
 
         for para in page.iter_mut() {
             if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
                 continue;
             }
-            let keeps_band = super::pipeline::running_margin_key(para, page_h, None)
-                .is_some_and(|(_, header)| if header { include_headers } else { include_footers });
+            // The inclusion flags are decided by margin position, not by key eligibility:
+            // `running_margin_key` rejects headings as repetition evidence, but a heading in
+            // the kept band must still survive when the caller asked to keep that band.
+            let keeps_band = super::pipeline::running_margin_band(para, frame)
+                .is_some_and(|header| if header { include_headers } else { include_footers });
             if keeps_band {
                 continue;
             }
@@ -3515,6 +3613,27 @@ mod tests {
         assert!(page.iter().all(|paragraph| paragraph.heading_level == Some(2)));
     }
 
+    /// A lone line of separated capitals is a title (`U S` for United States), not a matrix row:
+    /// only a page with more than one such fragment shows the display that split them.
+    #[test]
+    fn a_spaced_initials_heading_survives_without_matrix_context() {
+        let mut heading = paragraph_with_text("U S");
+        heading.heading_level = Some(2);
+        demote_matrix_fragment_headings(std::slice::from_mut(&mut heading));
+        assert_eq!(heading.heading_level, Some(2));
+    }
+
+    #[test]
+    fn stacked_matrix_row_fragments_lose_their_heading_level() {
+        let mut rows = ["V I", "I V I"].map(|text| {
+            let mut row = paragraph_with_text(text);
+            row.heading_level = Some(2);
+            row
+        });
+        demote_matrix_fragment_headings(&mut rows);
+        assert!(rows.iter().all(|row| row.heading_level.is_none()));
+    }
+
     #[test]
     fn test_classify_heading() {
         let heading_map = vec![(18.0, Some(1)), (12.0, None)];
@@ -3816,6 +3935,15 @@ mod tests {
         }
     }
 
+    /// Band frames for a synthetic page set whose boxes start at zero.
+    fn band_frames(heights: &[f32]) -> Vec<crate::pdf::structure::pipeline::PageBandFrame> {
+        heights
+            .iter()
+            .copied()
+            .map(crate::pdf::structure::pipeline::PageBandFrame::from_height)
+            .collect()
+    }
+
     /// Create a paragraph with bbox in the top margin of a 792pt page.
     fn make_margin_body(text: &str) -> PdfParagraph {
         let mut p = make_paragraph(12.0, 1);
@@ -3849,14 +3977,14 @@ mod tests {
         };
 
         let mut kept = build();
-        mark_cross_page_repeating_text(&mut kept, &page_heights, true, false);
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), true, false);
         assert!(
             kept.iter().all(|page| !page[0].is_page_furniture),
             "include_headers must keep a header repeated on most, not every, page"
         );
 
         let mut stripped = build();
-        mark_cross_page_repeating_text(&mut stripped, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
         assert!(
             stripped[1][0].is_page_furniture,
             "the default must still strip the repeated header"
@@ -3880,14 +4008,14 @@ mod tests {
         };
 
         let mut kept = build();
-        mark_cross_page_repeating_text(&mut kept, &page_heights, false, true);
+        mark_cross_page_repeating_text(&mut kept, &band_frames(&page_heights), false, true);
         assert!(
             kept.iter().all(|page| !page[1].is_page_furniture),
             "include_footers must keep a footer repeated on most, not every, page"
         );
 
         let mut stripped = build();
-        mark_cross_page_repeating_text(&mut stripped, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut stripped, &band_frames(&page_heights), false, false);
         assert!(
             stripped[1][1].is_page_furniture,
             "the default must still strip the repeated footer"
@@ -3911,7 +4039,7 @@ mod tests {
             vec![make_margin_body("Page 1 of 10"), make_body_center("Unique content C")],
             vec![make_margin_body("Page 1 of 10"), make_body_center("Unique content D")],
         ];
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(!pages[0][0].is_page_furniture, "first occurrence must not be furniture");
         assert!(pages[1][0].is_page_furniture);
         assert!(pages[2][0].is_page_furniture);
@@ -3929,7 +4057,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &[792.0; 5], false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&[792.0; 5]), false, false);
 
         for (index, page) in pages.iter().enumerate() {
             assert!(!page[0].is_page_furniture, "vertical stamp on page {index}");
@@ -3953,11 +4081,38 @@ mod tests {
             body.block_bbox = Some((50.0, 400.0, 300.0, 420.0));
             pages.push(vec![h, body]);
         }
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(!pages[0][0].is_page_furniture, "first occurrence must not be furniture");
         assert!(pages[1][0].is_page_furniture);
         assert!(pages[1][0].heading_level.is_none());
         assert!(pages[5][0].is_page_furniture);
+    }
+
+    #[test]
+    fn test_cross_page_repeating_keeps_repeated_margin_headings_when_included() {
+        // A landscape 595pt frame puts a heading at y = 550..570 inside the top band
+        // (top 59.5pt). It is not a repetition key, but include_headers must still keep it.
+        let page_heights = vec![595.0; 6];
+        let mut pages = vec![];
+        for _ in 0..6 {
+            let mut h = make_h1(24.0, "Chapter");
+            h.block_bbox = Some((50.0, 550.0, 300.0, 570.0));
+            let mut body = make_paragraph(12.0, 3);
+            body.block_bbox = Some((50.0, 300.0, 300.0, 320.0));
+            pages.push(vec![h, body]);
+        }
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), true, false);
+        for (index, page) in pages.iter().enumerate() {
+            assert!(
+                !page[0].is_page_furniture,
+                "include_headers keeps the repeated margin heading on page {index}"
+            );
+            assert_eq!(
+                page[0].heading_level,
+                Some(1),
+                "the heading role survives on page {index}"
+            );
+        }
     }
 
     #[test]
@@ -3989,7 +4144,7 @@ mod tests {
                 make_body_center("Section content F"),
             ],
         ];
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
         assert!(
             !pages[0][0].is_page_furniture,
             "first occurrence of copyright notice must be preserved"
@@ -4023,7 +4178,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "first occurrence must stay");
         for (i, page) in pages.iter().enumerate().take(9).skip(1) {
@@ -4055,7 +4210,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first page keeps the footer");
         for (i, page) in pages.iter().enumerate().skip(1) {
@@ -4081,7 +4236,7 @@ mod tests {
                 vec![make_margin_body(stamp), make_body_center(&format!("Body {i}"))]
             })
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         for (i, page) in pages.iter().enumerate() {
             assert!(
@@ -4111,7 +4266,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first running head stays");
         assert!(!pages[0][2].is_page_furniture, "the first slug stays");
@@ -4141,7 +4296,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(!pages[0][0].is_page_furniture, "the first running head stays");
         for (i, page) in pages.iter().enumerate().skip(1) {
@@ -4167,7 +4322,7 @@ mod tests {
             })
             .collect();
 
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(
             pages.iter().flatten().all(|paragraph| !paragraph.is_page_furniture),
@@ -4642,6 +4797,35 @@ mod tests {
         assert!(is_greek_letter('Ω'));
         assert!(!is_greek_letter('a'));
         assert!(!is_greek_letter('Z'));
+    }
+
+    #[test]
+    fn a_line_of_formula_glyphs_reads_as_a_math_fragment() {
+        // nist-sp800-22r1a p81 and nasa-naca-report-1135 p8: display-formula pieces set above
+        // the body size.
+        for text in [
+            "\u{2211} logC i",
+            "\u{3a6} =",
+            "\u{2212} \u{3a6}",
+            "( m) =( \u{3b5}i",
+            "M,2+ 5",
+        ] {
+            assert!(reads_as_math_fragment(text), "{text:?} is a formula piece");
+        }
+    }
+
+    #[test]
+    fn a_heading_does_not_read_as_a_math_fragment() {
+        for text in [
+            "3.12 Approximate Entropy Test",
+            "Introduction",
+            "2025",
+            "C++ Programming",
+            "Results for n \u{2265} 10",
+            "Appendix A",
+        ] {
+            assert!(!reads_as_math_fragment(text), "{text:?} is a heading");
+        }
     }
 
     #[test]
@@ -5427,7 +5611,7 @@ mod tests {
         let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
             .map(|_| vec![make_margin_body(title), make_body_center("body text here")])
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &page_heights, false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
 
         assert!(
             !pages[0][0].is_page_furniture,

@@ -11,11 +11,17 @@ TEST_DOCS="${REPO_ROOT}/test_documents"
 CACHE="${TEST_DOCS}/.corpus-cache"
 MANIFEST="${TEST_DOCS}/ground_truth/corpus_manifest.json"
 CACHE_MANIFEST="${REPO_ROOT}/tools/benchmark-harness/scripts/corpus_cache_manifest.py"
+OCR_CACHE="${TEST_DOCS}/.reference-ocr-cache"
+OCR_LOCK="${REPO_ROOT}/tools/benchmark-harness/scripts/data/omnidocbench-reference-lock.json"
+OCR_MANIFEST="${REPO_ROOT}/tools/benchmark-harness/scripts/reference_cache_manifest.py"
+OCR_PREFIX="gs://${BUCKET}/reference-ocr-cache/omnidocbench/v1"
 LEGACY_HISTORY_DEPTH=50
 LOCK_DIR="${TEST_DOCS}/.corpus-cache.lock"
 
 WORK_DIR=""
 NEW_CACHE=""
+OCR_WORK=""
+OCR_STAGING=""
 LOCK_HELD=false
 
 cleanup() {
@@ -25,6 +31,12 @@ cleanup() {
   fi
   if [ -n "$NEW_CACHE" ]; then
     rm -rf "$NEW_CACHE"
+  fi
+  if [ -n "$OCR_WORK" ]; then
+    rm -rf "$OCR_WORK"
+  fi
+  if [ -n "$OCR_STAGING" ]; then
+    rm -rf "$OCR_STAGING"
   fi
   if [ "$LOCK_HELD" = true ]; then
     rmdir "$LOCK_DIR" 2>/dev/null || true
@@ -150,6 +162,48 @@ if [ "$(python3 "$CACHE_MANIFEST" digest --manifest "$MANIFEST")" != "$CACHE_KEY
   exit 1
 fi
 python3 "$CACHE_MANIFEST" atomic-swap --current "$CACHE" --replacement "$NEW_CACHE"
+
+# The OmniDocBench cohorts pin their own content-addressed object: 150 pages and their ground
+# truth, keyed by the committed reference lock rather than the corpus manifest, so the existing
+# corpus key is untouched. Missing objects fail closed, exactly like the corpus cache. ~keep
+if [ ! -f "$OCR_LOCK" ]; then
+  echo "No OmniDocBench reference lock in this checkout; skipping its reference cache."
+else
+  OCR_KEY="$(python3 "$OCR_MANIFEST" digest --manifest "$OCR_LOCK")"
+  OCR_OBJECT="${OCR_PREFIX}/${OCR_KEY}.tar.zst"
+  if object_exists "$OCR_OBJECT"; then
+    :
+  else
+    object_status=$?
+    if [ "$object_status" -eq 1 ]; then
+      echo "::error::No OmniDocBench reference cache found for lock digest ${OCR_KEY}." >&2
+      echo "::error::A maintainer must run 'scripts/benchmarks/publish-ocr-reference-cache.sh' after materializing the corpus." >&2
+    fi
+    exit 1
+  fi
+
+  echo "Restoring OmniDocBench reference cache ${OCR_KEY:0:12} from ${OCR_OBJECT}..."
+  mkdir -p "$OCR_CACHE"
+  OCR_WORK="$(mktemp -d "${OCR_CACHE}/.omnidocbench-restore-XXXXXX")"
+  gcloud storage cp "$OCR_OBJECT" "${OCR_WORK}/omnidocbench.tar.zst"
+  zstd -dc "${OCR_WORK}/omnidocbench.tar.zst" >"${OCR_WORK}/omnidocbench.tar"
+  python3 "$OCR_MANIFEST" extract-archive \
+    --manifest "$OCR_LOCK" \
+    --archive "${OCR_WORK}/omnidocbench.tar" \
+    --destination "${OCR_WORK}/extract"
+  python3 "$OCR_MANIFEST" verify \
+    --manifest "$OCR_LOCK" \
+    --cache-root "${OCR_WORK}/extract/.reference-ocr-cache"
+  OCR_STAGING="$(mktemp -d "${OCR_CACHE}/.omnidocbench-new-XXXXXX")"
+  rmdir "$OCR_STAGING"
+  mv "${OCR_WORK}/extract/.reference-ocr-cache/omnidocbench" "$OCR_STAGING"
+  python3 "$OCR_MANIFEST" atomic-swap --current "${OCR_CACHE}/omnidocbench" --replacement "$OCR_STAGING"
+  rm -rf "$OCR_STAGING"
+  OCR_STAGING=""
+  python3 "$OCR_MANIFEST" verify --manifest "$OCR_LOCK" --cache-root "$OCR_CACHE"
+  ocr_page_count="$(find "${OCR_CACHE}/omnidocbench/pdf" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  echo "✓ Restored ${ocr_page_count} OmniDocBench pages + their ground truth."
+fi
 
 pdf_count="$(find "${CACHE}/pdf" -type f 2>/dev/null | wc -l | tr -d ' ')"
 gt_count="$(find "${CACHE}/ground_truth/pdf" -type f 2>/dev/null | wc -l | tr -d ' ')"

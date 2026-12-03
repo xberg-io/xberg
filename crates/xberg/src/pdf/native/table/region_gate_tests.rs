@@ -1,0 +1,493 @@
+use super::*;
+
+use crate::pdf::table_reconstruct::HocrWord;
+
+const WORD_HEIGHT: u32 = 10;
+
+fn word(text: &str, left: u32, top: u32) -> HocrWord {
+    HocrWord {
+        text: text.to_string(),
+        left,
+        top,
+        width: 5 * text.chars().count() as u32,
+        height: WORD_HEIGHT,
+        confidence: 95.0,
+    }
+}
+
+fn token_rows(region: &[HocrWord]) -> Vec<Vec<(HocrWord, Vec<&HocrWord>)>> {
+    crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO)
+}
+
+/// One line of running text: words three units apart, well inside the cell-merge gap of
+/// `0.6 * WORD_HEIGHT`.
+fn prose_line(words: &mut Vec<HocrWord>, text: &str, left: u32, top: u32) {
+    let mut x = left;
+    for token in text.split_whitespace() {
+        let next = word(token, x, top);
+        x = next.left + next.width + 3;
+        words.push(next);
+    }
+}
+
+fn indented_paragraph() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    prose_line(&mut words, "The committee met on the fourth day", 60, 100);
+    prose_line(&mut words, "of the month and reviewed the budget for", 40, 112);
+    prose_line(&mut words, "the coming year before it adjourned and", 40, 124);
+    prose_line(&mut words, "agreed to publish the minutes in full.", 40, 136);
+    words
+}
+
+/// A header and two complete rows over four rows that fill only their label column.
+fn sparse_table(with_header: bool) -> Vec<HocrWord> {
+    let columns = [40, 160, 260, 360];
+    let mut words = Vec::new();
+    if with_header {
+        for (left, label) in columns.iter().zip(["Name", "Qty", "Price", "Note"]) {
+            words.push(word(label, *left, 100));
+        }
+    }
+    for row in 0..6u32 {
+        let top = 120 + row * 20;
+        words.push(word(&format!("Item{row}"), columns[0], top));
+        if row < 2 {
+            words.push(word(&format!("{}", row + 3), columns[1], top));
+            words.push(word(&format!("{row}.50"), columns[2], top));
+            words.push(word("boxed", columns[3], top));
+        }
+    }
+    words
+}
+
+#[test]
+fn an_indented_paragraph_reaches_reconstruction_but_fails_the_cell_gate() {
+    let paragraph = indented_paragraph();
+
+    let regions = cluster_words_into_vertical_regions_with_rules(&paragraph, &[]);
+    assert_eq!(
+        regions.len(),
+        1,
+        "the shape filter keeps the paragraph as a candidate region, got {regions:?}"
+    );
+    assert_eq!(token_rows(&regions[0]).len(), 0);
+    assert!(!has_multi_cell_rows(&token_rows(&regions[0])));
+}
+
+#[test]
+fn a_sparse_table_with_three_multi_cell_rows_passes_the_cell_gate() {
+    let table = sparse_table(true);
+
+    assert_eq!(token_rows(&table).len(), 3);
+    assert!(has_multi_cell_rows(&token_rows(&table)));
+}
+
+#[test]
+fn a_region_with_two_multi_cell_rows_fails_the_cell_gate() {
+    let table = sparse_table(false);
+
+    assert_eq!(token_rows(&table).len(), 2);
+    assert!(!has_multi_cell_rows(&token_rows(&table)));
+}
+
+/// The eight-column grid of `preserves_grouped_eight_column_table_without_descriptors`, moved
+/// below the paragraph: every word 30 wide, a heading row, six numeric rows.
+fn eight_column_grid(top: u32) -> Vec<HocrWord> {
+    let columns = [20, 100, 180, 260, 320, 400, 480, 560];
+    let fixed = |text: &str, left: u32, word_top: u32| HocrWord {
+        width: 30,
+        ..word(text, left, word_top)
+    };
+    let mut words: Vec<HocrWord> = columns.iter().map(|&left| fixed("Heading", left, top)).collect();
+    for row in 0..6u32 {
+        for (column, &left) in columns.iter().enumerate() {
+            words.push(fixed(&format!("{}.{column}", row + 1), left, top + 30 + row * 12));
+        }
+    }
+    words
+}
+
+fn reconstruct_page(regions: &[Vec<HocrWord>], region_rules: &[usize]) -> Vec<RegionTable> {
+    reconstruct_page_region_tables(
+        regions,
+        792.0,
+        1,
+        false,
+        region_rules,
+        &source_columns::PageRules::new(&[], true),
+    )
+    .0
+}
+
+#[test]
+fn a_paragraph_region_never_enters_generic_reconstruction() {
+    take_region_path_log();
+    let regions = vec![indented_paragraph(), eight_column_grid(300)];
+
+    let tables = reconstruct_page(&regions, &[0, 0]);
+
+    let log = take_region_path_log();
+    assert!(
+        !log.contains(&("generic", 100)),
+        "the paragraph must be skipped before generic reconstruction, got {log:?}"
+    );
+    assert!(
+        log.contains(&("generic", 300)),
+        "the grid must still be reconstructed, got {log:?}"
+    );
+    assert_eq!(tables.len(), 1, "only the grid reconstructs");
+    assert_eq!(tables[0].0.cells[0].len(), 8);
+}
+
+#[test]
+fn a_ruled_region_with_two_multi_cell_rows_still_enters_generic_reconstruction() {
+    let sparse = sparse_table(false);
+    assert!(!has_multi_cell_rows(&token_rows(&sparse)));
+    take_region_path_log();
+
+    reconstruct_page(std::slice::from_ref(&sparse), &[2]);
+
+    let log = take_region_path_log();
+    assert!(
+        log.contains(&("generic", 120)),
+        "a region with its own rules keeps the generic path, got {log:?}"
+    );
+}
+
+#[test]
+fn a_gated_region_still_reaches_the_definition_grid_fallback() {
+    let sparse = sparse_table(false);
+    take_region_path_log();
+
+    reconstruct_page(std::slice::from_ref(&sparse), &[0]);
+
+    let log = take_region_path_log();
+    assert!(
+        !log.contains(&("generic", 120)),
+        "an unruled region with two multi-cell rows skips generic reconstruction, got {log:?}"
+    );
+    assert!(
+        log.contains(&("definition_grid", 120)),
+        "the definition-grid fallback must still see the region, got {log:?}"
+    );
+}
+
+/// One row of cells, each cell's words three units apart and the cells far enough apart that the
+/// cell merge keeps them separate.
+fn cell_row(words: &mut Vec<HocrWord>, cells: &[(&str, u32)], top: u32) {
+    for &(text, left) in cells {
+        prose_line(words, text, left, top);
+    }
+}
+
+/// A one-cell section title over two dense numeric rows, as budget-fy1997-historical-tables p190
+/// sets "Assistance to students:" above its two programme rows: a label with leader dots, then
+/// value columns where a missing value is a run of leader dots.
+fn titled_numeric_section() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    cell_row(&mut words, &[("Assistance to students:", 40)], 100);
+    cell_row(
+        &mut words,
+        &[
+            ("Veterans education benefits ..........", 50),
+            ("1,564", 260),
+            ("1,564", 300),
+            ("........", 340),
+            ("1,352", 400),
+            ("1,352", 440),
+            ("........", 480),
+        ],
+        114,
+    );
+    cell_row(
+        &mut words,
+        &[
+            ("Student assistance and other ..........", 50),
+            ("7,036", 260),
+            ("6,966", 300),
+            ("70", 350),
+            ("7,800", 400),
+            ("7,724", 440),
+            ("76", 490),
+        ],
+        128,
+    );
+    words
+}
+
+#[test]
+fn a_titled_section_of_two_numeric_rows_passes_the_gate() {
+    let section = titled_numeric_section();
+    let rows = token_rows(&section);
+
+    assert_eq!(rows.len(), 2, "the title is one cell, got {rows:?}");
+    assert!(!has_multi_cell_rows(&rows));
+    assert!(has_numeric_data_rows(&rows));
+    assert!(admits_generic_reconstruction(&section, 0, false, &[]));
+}
+
+#[test]
+fn numeric_cell_words_strip_grouping_sign_and_currency_marks() {
+    for word in ["1,564", "(44.0)", "$12", "3.5%", "-7", "12*", "1.5-"] {
+        assert!(is_numeric_cell_word(word), "{word} is numeric");
+    }
+    for word in ["5x", "d", "=", ".", "m", "\u{2212}1"] {
+        assert!(!is_numeric_cell_word(word), "{word} is not numeric");
+    }
+    assert!(is_leader_placeholder("........"));
+    assert!(!is_leader_placeholder("."));
+}
+
+/// gutenberg-38769-p123: a display formula whose prose row and denominator row split into cells.
+#[test]
+fn a_formula_with_one_numeric_row_fails_the_gate() {
+    let mut words = Vec::new();
+    cell_row(
+        &mut words,
+        &[
+            ("we find that (\u{3b2} \u{2212} \u{3b3})( \u{3b2}", 40),
+            ("\u{2212} \u{3b3} ) + (\u{3b3} \u{2212} \u{3b1})( \u{3b3}", 220),
+            ("\u{2212} \u{3b1} )", 400),
+        ],
+        100,
+    );
+    cell_row(
+        &mut words,
+        &[("i cot \u{3c9} =", 40), ("0 0", 220), ("0 0", 300), ("0 0", 400)],
+        114,
+    );
+    let rows = token_rows(&words);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!(numeric_data_row_count(&rows), 1);
+    assert!(!has_numeric_data_rows(&rows));
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+}
+
+/// nist-sp800-22r1a-p49: a worked example row and the subscripts under it, two numerals at most.
+#[test]
+fn a_subscript_row_with_two_numerals_fails_the_gate() {
+    let mut words = Vec::new();
+    cell_row(
+        &mut words,
+        &[
+            ("For the example in \u{2207}\u{3c8} = 2.8 \u{2212} 1.2", 40),
+            ("this", 300),
+            ("section,", 360),
+        ],
+        100,
+    );
+    cell_row(
+        &mut words,
+        &[("m", 80), ("m", 140), ("m \u{2212} 1", 200), ("3", 280), ("2", 340)],
+        114,
+    );
+
+    assert!(!has_numeric_data_rows(&token_rows(&words)));
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+}
+
+/// nasa-naca-report-1135-p53: OCR'd chart tick labels beside curve labels, one numeral per row.
+#[test]
+fn chart_tick_rows_fail_the_gate() {
+    let mut words = Vec::new();
+    cell_row(&mut words, &[("1.5-", 40), ("d 2.6", 200)], 100);
+    cell_row(&mut words, &[("14-", 40), (": 2.4", 200)], 114);
+    cell_row(&mut words, &[("13-", 40), (": 2.2", 200)], 128);
+    let three_rows = token_rows(&words);
+    assert_eq!(three_rows.len(), 3);
+    assert_eq!(numeric_data_row_count(&three_rows), 0);
+
+    let two_rows: Vec<HocrWord> = words.into_iter().filter(|word| word.top < 128).collect();
+    assert!(!has_numeric_data_rows(&token_rows(&two_rows)));
+    assert!(!admits_generic_reconstruction(&two_rows, 0, false, &[]));
+}
+
+fn boxed(text: &str, left: u32, top: u32, right: u32, bottom: u32) -> HocrWord {
+    HocrWord {
+        width: right - left,
+        height: bottom - top,
+        ..word(text, left, top)
+    }
+}
+
+/// Boxes 7 and 8 of ntrs-20040081236 p50's report documentation form, at the page's own word
+/// positions: a heading row across both boxes, a wrapped second heading line in box 8, and an
+/// address in box 7 with box 8's single value beside its second line.
+fn form_boxes_seven_and_eight() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for (text, left, right) in [
+        ("7.", 52, 58),
+        ("PERFORMING", 64, 115),
+        ("ORGANIZATION", 117, 176),
+        ("NAME(S)", 179, 211),
+        ("AND", 214, 230),
+        ("ADDRESS(ES)", 233, 285),
+        ("8.", 410, 416),
+        ("PERFORMING", 421, 472),
+        ("ORGANIZATION", 475, 534),
+    ] {
+        words.push(boxed(text, left, 206, right, 213));
+    }
+    words.push(boxed("REPORT", 422, 214, 453, 220));
+    words.push(boxed("NUMBER", 456, 214, 488, 220));
+    words.push(boxed("Aeroflightdynamics", 65, 223, 153, 233));
+    words.push(boxed("Directorate,", 156, 223, 208, 233));
+    for (text, left, right) in [
+        ("U.S.", 65, 85),
+        ("Army", 87, 113),
+        ("RDECOM", 115, 162),
+        ("at", 165, 173),
+        ("Ames", 175, 201),
+        ("Research", 204, 244),
+        ("Center,", 247, 278),
+        ("and", 281, 297),
+    ] {
+        words.push(boxed(text, left, 236, right, 246));
+    }
+    words.push(boxed("A-0309129", 423, 241, 474, 251));
+    for (text, left, right) in [
+        ("Ames", 65, 91),
+        ("Research", 94, 134),
+        ("Center,", 137, 168),
+        ("Moffett", 171, 204),
+        ("Field,", 207, 232),
+        ("CA", 235, 251),
+        ("94035-1000", 253, 306),
+    ] {
+        words.push(boxed(text, left, 249, right, 259));
+    }
+    words
+}
+
+const FORM_PAGE_HEIGHT: f32 = 792.0;
+
+#[test]
+fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
+    let boxes = form_boxes_seven_and_eight();
+    // The page strokes the divider between the two boxes and the one above them as one path.
+    let divider = PathContent::from_operations(vec![
+        PathOperation::MoveTo(406.38, 770.64),
+        PathOperation::LineTo(406.38, 741.48),
+        PathOperation::MoveTo(406.38, 686.28),
+        PathOperation::LineTo(406.38, 444.96),
+    ])
+    .with_stroke_width(2.04);
+    let rulings = column_rulings(std::slice::from_ref(&divider), FORM_PAGE_HEIGHT);
+
+    assert!(!has_multi_cell_rows(&token_rows(&boxes)));
+    assert!(!admits_generic_reconstruction(&boxes, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&boxes, 0, false, &rulings));
+}
+
+#[test]
+fn the_page_loop_reconstructs_a_ruled_form_box_pair() {
+    let boxes = form_boxes_seven_and_eight();
+    let divider = PathContent::from_operations(vec![
+        PathOperation::MoveTo(406.38, 686.28),
+        PathOperation::LineTo(406.38, 444.96),
+    ]);
+    let paths = [divider];
+    take_region_path_log();
+
+    reconstruct_page_region_tables(
+        std::slice::from_ref(&boxes),
+        FORM_PAGE_HEIGHT,
+        1,
+        false,
+        &[0],
+        &source_columns::PageRules::new(&paths, true),
+    );
+
+    let log = take_region_path_log();
+    assert!(
+        log.contains(&("generic", 206)),
+        "the ruled box pair must reach generic reconstruction, got {log:?}"
+    );
+}
+
+/// Chart tick labels beside curve labels: two multi-cell rows that are neither dense nor numeric.
+fn chart_label_rows() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    cell_row(&mut words, &[("1.5-", 40), ("d 2.6", 200)], 100);
+    cell_row(&mut words, &[("14-", 40), (": 2.4", 200)], 114);
+    words
+}
+
+#[test]
+fn a_chart_axis_that_does_not_span_the_region_or_split_a_row_fails_the_gate() {
+    let labels = chart_label_rows();
+    let ruling = |x: f32, top: f32| ColumnRuling { x, top, bottom: 300.0 };
+
+    // An axis that starts below the region's first row, as a plot's axis starts below its label.
+    assert!(!admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ruling(120.0, 110.0)]
+    ));
+    // An axis left of every cell token, as a y axis runs beside its tick labels.
+    assert!(!admits_generic_reconstruction(&labels, 0, false, &[ruling(30.0, 50.0)]));
+    // The same ruling through the gap between the two cells of a row does admit it.
+    assert!(admits_generic_reconstruction(&labels, 0, false, &[ruling(120.0, 50.0)]));
+}
+
+/// Gutenberg 36670 p. 140's exercises 5 and 6 as the table detector reads them: numerator rows,
+/// an axis row of the item number and the lone operators between the fractions, and denominator
+/// rows. The axis rows make the region stacked fractions, which the math pass rebuilds.
+fn stacked_fraction_exercises() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for (item, top) in [("5.", 120), ("6.", 180)] {
+        for (left, text) in [(60, "2a"), (120, "3b"), (180, "5c")] {
+            words.push(word(text, left, top - 12));
+        }
+        for (left, text) in [(20, item), (100, "×"), (160, "×"), (220, ".")] {
+            words.push(word(text, left, top));
+        }
+        for (left, text) in [(60, "bc"), (120, "ac"), (180, "ab")] {
+            words.push(word(text, left, top + 12));
+        }
+    }
+    words
+}
+
+#[test]
+fn a_region_of_stacked_fraction_exercises_is_left_to_the_math_pass() {
+    assert!(is_stacked_fraction_region(&stacked_fraction_exercises()));
+}
+
+/// A long numbered table can hold two rows whose only cells are an item number and a lone
+/// operator, as a dash placeholder does. Two such rows in thirty are not a column of stacked
+/// fractions, and treating the whole table as one loses every row.
+#[test]
+fn two_axis_rows_in_a_long_numbered_table_are_not_stacked_fractions() {
+    let mut table = Vec::new();
+    for row in 0..30u32 {
+        let top = 100 + row * 20;
+        let label = format!("{}.", row + 1);
+        if row == 9 || row == 19 {
+            cell_row(&mut table, &[(label.as_str(), 20), ("-", 60)], top);
+        } else {
+            cell_row(&mut table, &[(label.as_str(), 20), ("alpha", 100), ("beta", 200)], top);
+        }
+    }
+    assert!(!is_stacked_fraction_region(&table));
+}
+
+/// An answer key whose rows hold item numbers and full stops but no operator, and a table of
+/// numbers, are not stacked fractions.
+#[test]
+fn item_number_rows_without_operators_are_not_stacked_fractions() {
+    let mut answers = Vec::new();
+    for (row, top) in [100u32, 120, 140].into_iter().enumerate() {
+        for (left, text) in [
+            (20, format!("{}.", row + 2)),
+            (60, ".".to_owned()),
+            (120, format!("{}.", row + 7)),
+        ] {
+            answers.push(word(&text, left, top));
+        }
+    }
+    assert!(!is_stacked_fraction_region(&answers));
+    assert!(!is_stacked_fraction_region(&sparse_table(true)));
+}

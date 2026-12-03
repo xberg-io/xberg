@@ -101,8 +101,8 @@ pub(crate) fn request_model(config: &LlmConfig) -> String {
     request_model_for(&config.model, config)
 }
 
-/// [`request_model`] for a model that was normalized by the caller first (e.g.
-/// `llm::vlm_ocr` strips an `openai/` prefix for OpenAI's own endpoint).
+/// [`request_model`] for a model string that did not come from [`LlmConfig::model`] — e.g. a
+/// `model_limits` key that names the same model.
 pub(crate) fn request_model_for(model: &str, config: &LlmConfig) -> String {
     let Some(providers) = config.providers.as_ref() else {
         return model.to_string();
@@ -589,7 +589,12 @@ fn build_client_config(config: &LlmConfig) -> crate::Result<ClientConfig> {
         validate_cache_backend(cache)?;
     }
 
-    let mut builder = to_liter_llm_config(config).into_client_builder();
+    let mut builder = to_liter_llm_config(config)
+        .into_client_builder()
+        .map_err(|e| crate::XbergError::Validation {
+            message: format!("Failed to build LLM client config: {e}"),
+            source: Some(Box::new(e)),
+        })?;
     #[cfg(not(target_arch = "wasm32"))]
     {
         builder = apply_credential_provider(config, builder)?;
@@ -640,6 +645,44 @@ fn apply_credential_provider(
     Ok(builder.credential_provider(provider))
 }
 
+/// The model string handed to liter-llm as the client's model hint.
+///
+/// It is [`request_model`], not the configured model: the hint is what liter-llm resolves
+/// the construction-time provider from, so it has to name the same scoped registration the
+/// requests carry (GH#3589). Otherwise a config whose provider name was replaced in the
+/// global registry by another config's registration would build a client pointed at that
+/// other endpoint.
+///
+/// One exception: a `base_url` whose hostname is not OpenAI's is a gateway (OpenRouter,
+/// Together, a proxy), whose routing needs the configured `org/model` id verbatim. liter-llm
+/// strips a hint provider's `provider/` prefix from the request whenever a `base_url` is set —
+/// its OpenAI provider does that even for a bare-model hint — so an `openai/` model on a
+/// gateway gets no hint at all. liter-llm then builds its generic OpenAI-compatible provider
+/// at the gateway, which strips nothing, and the request model stays untouched. On OpenAI's
+/// own endpoint the hint keeps the prefix and liter-llm sends the bare model name (#1339).
+/// No `base_url` keeps the prefix, which is what routes the provider.
+fn model_hint(config: &LlmConfig) -> Option<String> {
+    let model = request_model(config);
+    let gateway = config.base_url.as_deref().is_some_and(|url| !is_openai_endpoint(url));
+    if gateway && model.starts_with("openai/") {
+        return None;
+    }
+    Some(model)
+}
+
+/// Whether `url` addresses OpenAI's own API, judged by hostname alone.
+///
+/// A gateway can carry `openai.com` in its path
+/// (`https://gateway.example/providers/openai.com/v1`), so a substring test would mistake it
+/// for OpenAI's endpoint and strip the provider prefix the gateway needs. An unparseable URL
+/// is treated as a gateway, matching the previous fallback.
+fn is_openai_endpoint(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .is_some_and(|host| host == "openai.com" || host.ends_with(".openai.com"))
+}
+
 /// Build a fresh liter-llm [`ManagedClient`] from an already-resolved [`ClientConfig`].
 ///
 /// Shared by [`cached_managed_client`] (the cache-miss path behind [`create_client`]) and
@@ -648,16 +691,10 @@ fn apply_credential_provider(
 /// makes [`LlmConfig::max_concurrency`] (mapped to `in_flight_limit` in
 /// [`to_liter_llm_config`]) actually take effect: `DefaultClient` has no Tower stack at
 /// all, so the same config field would be silently inert built the other way — see
-/// GH#1465.
-///
-/// The model hint is [`request_model`], not the configured model: the hint is what
-/// liter-llm resolves the construction-time provider from, so it has to name the same
-/// scoped registration the requests will carry (GH#3589). Otherwise a config whose
-/// provider name was replaced in the global registry by another config's registration
-/// would build a client pointed at that other endpoint.
+/// GH#1465. The hint itself comes from [`model_hint`].
 fn build_managed_client(config: &LlmConfig, client_config: ClientConfig) -> crate::Result<ManagedClient> {
-    let model = request_model(config);
-    ManagedClient::new(client_config, Some(&model)).map_err(|e| {
+    let model = model_hint(config);
+    ManagedClient::new(client_config, model.as_deref()).map_err(|e| {
         let msg = format!("Failed to build LLM client for model '{}': {e}", config.model);
         crate::XbergError::Validation {
             message: msg,

@@ -7404,6 +7404,11 @@ pub(super) struct PipelineXObjectRecoveryOutcome {
     pub(super) text: String,
     pub(super) page_failures: Vec<crate::types::OcrPageFailure>,
     pub(super) page_texts: Vec<String>,
+    /// Each page's recovered parsed page document, in its own page, when every kept read of that
+    /// page had one (#3579). `None` keeps the page on its flat text.
+    pub(super) page_documents: Vec<Option<crate::types::internal::InternalDocument>>,
+    /// The document page number `page_documents`' entry at the same index belongs to.
+    page_numbers: Vec<u32>,
     pub(super) images: Vec<crate::types::ExtractedImage>,
     pub(super) warnings: Vec<crate::types::ProcessingWarning>,
     pub(super) llm_usage: Vec<crate::types::LlmUsage>,
@@ -7418,6 +7423,8 @@ impl PipelineXObjectRecoveryOutcome {
             text: String::new(),
             page_failures: Vec::new(),
             page_texts: vec![String::new(); page_count],
+            page_documents: vec![None; page_count],
+            page_numbers: (1..=page_count as u32).collect(),
             images: Vec::new(),
             warnings: Vec::new(),
             llm_usage: Vec::new(),
@@ -7431,6 +7438,39 @@ impl PipelineXObjectRecoveryOutcome {
         self.page_texts.iter().any(|text| !text.trim().is_empty())
             || !self.tables.is_empty()
             || !self.formulas.is_empty()
+    }
+
+    /// The recovered pages as one document, or `None` when no page kept a parsed page document or
+    /// any page with text kept only flat text (#3579). Joining structured and flat pages would
+    /// change the flat route's output, so a page set that is not entirely parsed stays flat.
+    fn recovered_document(&self) -> Option<crate::types::internal::InternalDocument> {
+        if self.page_documents.iter().all(Option::is_none)
+            || self
+                .page_texts
+                .iter()
+                .enumerate()
+                .any(|(index, text)| self.page_documents[index].is_none() && !text.trim().is_empty())
+        {
+            return None;
+        }
+        let documented: ahash::AHashSet<u32> = self
+            .page_documents
+            .iter()
+            .enumerate()
+            .filter_map(|(index, document)| document.is_some().then_some(self.page_numbers[index]))
+            .collect();
+        // A recovered table whose page kept no parsed document would have nowhere to go in the
+        // joined document, so the whole recovery stays flat as before. ~keep
+        if self.tables.iter().any(|table| !documented.contains(&table.page_number)) {
+            return None;
+        }
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+        let mut appended = false;
+        for document in self.page_documents.iter().flatten() {
+            builder.append_document(document.clone());
+            appended = true;
+        }
+        appended.then(|| builder.build())
     }
 }
 
@@ -7666,6 +7706,17 @@ fn append_pipeline_xobject_page(
     let recovered_payload = !recovery.text.is_empty() || !recovery.tables.is_empty() || !recovery.formulas.is_empty();
     // The returned document is built from this text beside the recovered tables (#2014).
     outcome.page_texts[local_page_idx] = std::mem::take(&mut recovery.text_outside_tables);
+    // A parsed page (VLM or candle Markdown) keeps its structure instead of being rebuilt from
+    // that flat text (#3579).
+    if let Some(document) = recovery.document.take() {
+        let page_number = (page_idx + 1) as u32;
+        outcome.page_numbers[local_page_idx] = page_number;
+        outcome.page_documents[local_page_idx] = Some(xobject_recovery_page_document(
+            Some(document),
+            &outcome.page_texts[local_page_idx],
+            page_number,
+        ));
+    }
     if recovered_payload {
         let warning = if page_stages_failed {
             crate::types::ProcessingWarning {
@@ -9144,11 +9195,12 @@ async fn run_ocr_pipeline_stages(
             #[cfg(feature = "pdf")]
             if let Some(mut recovery) = xobject_recovery {
                 accumulated_usage.append(&mut recovery.llm_usage);
-                let doc = if preferred_recovery_budget_refused && inputs.content.is_some() {
-                    plain_budget_recovery_list_document(&recovery, config)
-                } else {
-                    None
-                };
+                // A page recovered from parsed Markdown keeps its headings and lists (#3579).
+                let doc = recovery.recovered_document().or_else(|| {
+                    (preferred_recovery_budget_refused && inputs.content.is_some())
+                        .then(|| plain_budget_recovery_list_document(&recovery, config))
+                        .flatten()
+                });
                 let doc =
                     attach_ocr_pipeline_stage_warnings(doc, &recovery.text, &unavailable_backends, &stage_failures);
                 let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);

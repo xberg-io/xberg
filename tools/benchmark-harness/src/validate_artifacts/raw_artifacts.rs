@@ -273,7 +273,12 @@ fn validate_result_ocr_and_iterations(
     path: &Path,
     expected: &ResultExpectations<'_>,
 ) -> Result<()> {
-    if let Some(expected_ocr) = required_ocr_status(&expected.entry.framework, expected.cohort.expects_ocr()) {
+    // A failed extraction never ran the OCR path, so its reported status carries no measurement
+    // (an empty native PDF reports `unknown`). The OCR contract applies to successful rows only;
+    // the failure itself is already gated by `allow_failures`.
+    if result.success
+        && let Some(expected_ocr) = required_ocr_status(&expected.entry.framework, expected.cohort.expects_ocr())
+    {
         require(
             result.ocr_status == expected_ocr,
             format!(

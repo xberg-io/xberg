@@ -1192,6 +1192,20 @@ impl ExtractionConfig {
             layout.validate_backend()?;
         }
 
+        // Layout detection produces headings, lists and table structure, and plaintext rendering
+        // discards all of it. Reject the combination up front instead of paying for layout work
+        // whose result cannot reach the output.
+        #[cfg(feature = "layout-types")]
+        if self.layout.is_some() && self.output_format == OutputFormat::Plain {
+            return Err(crate::XbergError::Validation {
+                message: "layout detection cannot produce plaintext output: plaintext discards the \
+                          headings, lists and tables layout detection produces. Use markdown or json \
+                          output, or remove `layout`."
+                    .to_string(),
+                source: None,
+            });
+        }
+
         if let Some(ref redaction) = self.redaction {
             redaction.validate()?;
         }
@@ -1780,6 +1794,36 @@ mod tests {
                 "validation error must identify the invalid field: {error}"
             );
         }
+    }
+
+    /// Plaintext rendering cannot carry headings, lists or tables, so a layout run would be
+    /// discarded work. The combination is rejected before extraction starts.
+    #[cfg(feature = "layout-types")]
+    #[test]
+    fn should_reject_layout_with_plaintext_output() {
+        let config = ExtractionConfig {
+            layout: Some(crate::core::config::LayoutDetectionConfig::default()),
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        };
+
+        let error = config
+            .validate()
+            .expect_err("plaintext cannot carry the structure layout detection produces");
+        assert!(error.to_string().contains("plaintext"), "unexpected message: {error}");
+        assert!(error.to_string().contains("layout"), "unexpected message: {error}");
+    }
+
+    #[cfg(feature = "layout-types")]
+    #[test]
+    fn should_accept_layout_with_markdown_output() {
+        let config = ExtractionConfig {
+            layout: Some(crate::core::config::LayoutDetectionConfig::default()),
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+
+        config.validate().expect("markdown keeps the layout structure");
     }
 
     #[test]

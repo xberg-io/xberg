@@ -467,6 +467,48 @@ fn regression_page_keeps_negative_exponent_with_its_prose_base() {
     assert_regression_page_has_script("plos-journal.pcbi.1012696-p8.pdf", "5.0 × 10<sup>−4</sup>.");
 }
 
+/// Word sets the page in Times New Roman and Symbol only, so no math-font span starts the native
+/// pass. The heuristic pass must still read its exponents, including a raised run that starts with
+/// the operator (`2^{−m}`), and the Symbol bracket pieces must decode as their Unicode pieces.
+#[test]
+fn regression_page_reads_word_symbol_font_math() {
+    if switch(SKIP_VAR) {
+        assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+        eprintln!("Skipping regression page: {SKIP_VAR}=1 (local opt-out)");
+        return;
+    }
+    let file_name = "nist-sp800-22r1a-p74.pdf";
+    let page = get_test_documents_dir().join("pdf/regression_pages").join(file_name);
+    let (_, content) = extract_all(&[page]).pop().expect("one extracted page");
+    let content = content.unwrap_or_else(|error| panic!("{file_name}: {error}. {FETCH_HINT}"));
+    for formula in [
+        "$Φ = F_{1}$",
+        "$η = λ/2$",
+        "$Φ( U = u +1,2,η)$",
+        "$(M − m + 1)2^{− m} → λ > 0 (t$",
+    ] {
+        assert_eq!(
+            content.matches(formula).count(),
+            1,
+            "{file_name}: no {formula:?}:\n{content}"
+        );
+    }
+    let left: Vec<char> = content
+        .chars()
+        .filter(|ch| ('\u{F8EB}'..='\u{F8FE}').contains(ch))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "{file_name}: private-use bracket glyphs left: {left:?}"
+    );
+    for piece in ["\u{239B}", "\u{239D}", "\u{23A7}", "\u{23AD}"] {
+        assert!(
+            content.contains(piece),
+            "{file_name}: no decoded bracket piece {piece:?}:\n{content}"
+        );
+    }
+}
+
 #[test]
 fn regression_page_keeps_squared_suffix_with_its_row_label() {
     assert_regression_page_has_script("plos-journal.pone.0311664-p14.pdf", "| R<sup>2</sup> | 0.193 |");

@@ -3,8 +3,8 @@
 cases, it is common to use the sample standard deviation, *s*, as an estimate of *σ*. The normal distribution creates accurate confidence intervals when *σ* is known, but it is not as accurate when *s* is used as an estimate. In this case, the Student's t-distribution is much better. Define a t-score using the following formula: - $x - µ t = s n$ The *t*-score follows the Student's t-distribution with *n* – 1 degrees of freedom. The confidence interval under this
 
 - ⎛ ⎞ *s α* distribution is calculated with *x* ± *t*<sub>*α*</sub> where *t*<sub>*α*</sub> is the *t*-score with area to the right equal to , *s* is the sample ⎝ ⎠ *n* 2
-
-2 2 standard deviation, and *n* is the sample size. Use a table, calculator, or computer to find *t*<sub>*α*</sub> for a given *α*. 2
+  
+  2 2 standard deviation, and *n* is the sample size. Use a table, calculator, or computer to find *t*<sub>*α*</sub> for a given *α*. 2
 
 ### 8.3 A Confidence Interval for A Population Proportion
 

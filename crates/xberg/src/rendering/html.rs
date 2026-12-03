@@ -62,6 +62,8 @@ fn html_body_matches<'a>(root: &'a AstNode<'a>, plain: &str) -> bool {
             NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::SoftBreak | NodeValue::LineBreak => " ",
             NodeValue::Text(text) => text.as_ref(),
             NodeValue::Code(code) => code.literal.as_str(),
+            // A literal underscore written as a character reference; the reader decodes it.
+            NodeValue::Raw(raw) if raw == "&#95;" => "_",
             _ => return false,
         };
         if !text.append(piece) {
@@ -188,4 +190,21 @@ fn render_annotations_html(annotations: &[PdfAnnotation]) -> String {
     }
     out.push_str("</ul>\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::internal_builder::InternalDocumentBuilder;
+
+    /// A literal underscore is written as a character reference in the AST; verification must
+    /// read it as the underscore the plain text holds, or an HTML redaction of the page fails.
+    #[test]
+    fn a_literal_underscore_keeps_html_body_verifiable() {
+        let mut builder = InternalDocumentBuilder::new("html");
+        builder.push_paragraph("_x_ and __init__", vec![], None, None);
+        let doc = builder.build();
+        let (_, verified) = render_html_checked(&doc, Some("_x_ and __init__"));
+        assert!(verified);
+    }
 }

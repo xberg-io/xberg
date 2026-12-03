@@ -865,6 +865,8 @@ fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -
         .iter()
         .filter_map(|a| {
             use html_to_markdown_rs::types::AnnotationKind as AK;
+            // An annotation kind added upstream later must not stop the build; it adds no span.
+            #[allow(unreachable_patterns)]
             let kind = match &a.kind {
                 AK::Bold => crate::types::document_structure::AnnotationKind::Bold,
                 AK::Italic => crate::types::document_structure::AnnotationKind::Italic,
@@ -882,6 +884,7 @@ fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -
                 // structure has no math annotation and the formula element comes from
                 // `recover_mathml_formulas`, so the span adds nothing here. ~keep
                 AK::Formula { .. } => return None,
+                _ => return None,
             };
             Some(TextAnnotation {
                 start: a.start,

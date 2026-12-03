@@ -11,6 +11,7 @@
 //! math-font span and at least one formula is rewritten; text fonts alone (CMR included)
 //! never start a formula.
 
+mod binding;
 mod evidence;
 mod glyphs;
 mod layout;
@@ -21,15 +22,16 @@ pub(crate) mod sentinels;
 #[cfg(test)]
 mod tests;
 
+use binding::{RowBinding, Runs, scripted_base, stacked_across_operator};
 use evidence::{
-    has_math_evidence, has_structure, is_trailing_note_mark, missing_closers, missing_openers, only_operator_glyphs,
-    reads_as_numeric_row,
+    has_math_evidence, has_structure, is_operator_line, is_trailing_note_mark, missing_closers, missing_openers,
+    only_operator_glyphs, reads_as_numeric_row,
 };
 use glyphs::{
-    MathFont, accent_command, is_mark, is_operator, is_radical_glyph, is_relation, is_tall_radical_slot, is_unmapped,
-    math_font,
+    MathFont, accent_command, is_extension_font, is_mark, is_operator, is_radical_glyph, is_relation,
+    is_tall_radical_slot, is_unmapped, math_font,
 };
-use layout::group_tex;
+use layout::{group_tex, split_stray_rows};
 use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
 
@@ -470,6 +472,8 @@ struct Piece<'a> {
     /// The text of the span as read, before a radical sign was named; its class.
     source_text: &'a str,
     source_class: Class,
+    /// Drawn in a TeX extension font: a big delimiter, radical, sum or integral.
+    extension: bool,
 }
 
 impl<'a> Piece<'a> {
@@ -498,6 +502,7 @@ impl<'a> Piece<'a> {
             tall: radical && is_tall_radical_slot(&source.text),
             source_text: source.text.as_str(),
             source_class: classify(source.text.as_str(), &source.font_name),
+            extension: is_extension_font(&source.font_name),
         })
     }
 
@@ -684,6 +689,15 @@ fn is_equation_number(text: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// `(15)`, `14.`, `(2.13)`: a problem or equation label, no part of the formula it stands by.
+fn is_problem_label(text: &str) -> bool {
+    let text = text.trim();
+    is_equation_number(text)
+        || text
+            .strip_suffix('.')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// One rewritten formula: the spans it replaces and the span it is written in place of.
 struct Formula<'a> {
     members: Vec<Piece<'a>>,
@@ -745,23 +759,30 @@ fn find_formulas<'a>(pieces: &[Piece<'a>]) -> (Vec<Formula<'a>>, Vec<usize>) {
     let mut formulas = Vec::new();
     let mut refused = Vec::new();
     for component in connected_components(&candidates, &prose) {
-        for unit in split_rows(component)
-            .into_iter()
-            .flat_map(|unit| split_at_prose(unit, &prose))
-        {
-            let math_spans: Vec<usize> = unit
-                .iter()
-                .filter(|piece| piece.is_math())
-                .map(|piece| piece.span)
-                .collect();
-            match build_formula(unit, &prose, page_size) {
-                Built::Formula(formula)
-                    if holds_every_glyph_inside(&formula, pieces) && !juxtaposes_apart_glyphs(&formula) =>
-                {
-                    formulas.push(*formula);
+        let mut units = split_rows(component);
+        while let Some(unit) = units.pop() {
+            let unit = match split_stray_rows(unit) {
+                Ok(parts) => {
+                    units.extend(parts);
+                    continue;
                 }
-                Built::Formula(_) | Built::Refused => refused.extend(math_spans),
-                Built::NotMath => {}
+                Err(unit) => unit,
+            };
+            for unit in split_at_prose(unit, &prose) {
+                let math_spans: Vec<usize> = unit
+                    .iter()
+                    .filter(|piece| piece.is_math())
+                    .map(|piece| piece.span)
+                    .collect();
+                match build_formula(unit, &prose, page_size) {
+                    Built::Formula(formula)
+                        if holds_every_glyph_inside(&formula, pieces) && !juxtaposes_apart_glyphs(&formula) =>
+                    {
+                        formulas.push(*formula);
+                    }
+                    Built::Formula(_) | Built::Refused => refused.extend(math_spans),
+                    Built::NotMath => {}
+                }
             }
         }
     }
@@ -779,6 +800,13 @@ enum Built<'a> {
 /// Group candidate pieces that sit on one formula row or stack into one formula. A component
 /// of more than [`MAX_COMPONENT_PIECES`] is left out.
 fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a>]) -> Vec<Vec<&'p Piece<'a>>> {
+    let mut by_base = candidates.to_vec();
+    by_base.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let largest = candidates
+        .iter()
+        .map(|piece| piece.size)
+        .chain(prose.iter().map(|piece| piece.size))
+        .fold(0.0_f32, f32::max);
     let adjacent: Vec<bool> = candidates.iter().map(|piece| is_prose_adjacent(piece, prose)).collect();
     let mut labels: Vec<&Piece<'a>> = candidates
         .iter()
@@ -786,6 +814,10 @@ fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a
         .filter(|piece| is_label_glyph(piece))
         .collect();
     labels.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let bindings: Vec<Option<RowBinding>> = candidates
+        .iter()
+        .map(|piece| RowBinding::of(piece, &by_base, prose, largest))
+        .collect();
     let mut parent: Vec<usize> = (0..candidates.len()).collect();
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by(|&a, &b| candidates[a].base.total_cmp(&candidates[b].base));
@@ -802,7 +834,15 @@ fn connected_components<'p, 'a>(candidates: &[&'p Piece<'a>], prose: &[&Piece<'a
             if candidates[j].base - candidates[i].base > reach {
                 break;
             }
-            if linked(candidates[i], candidates[j], adjacent[i] || adjacent[j], prose, &labels) {
+            let row_bound = || {
+                adjacent[i]
+                    || adjacent[j]
+                    || bindings[i].is_some_and(|binding| !binding.reaches(candidates[j], &by_base, prose))
+                    || bindings[j].is_some_and(|binding| !binding.reaches(candidates[i], &by_base, prose))
+            };
+            if linked(candidates[i], candidates[j], row_bound, prose, &labels)
+                || stacked_across_operator(candidates[i], candidates[j], &by_base)
+            {
                 let (root_i, root_j) = (find(&mut parent, i), find(&mut parent, j));
                 parent[root_i] = root_j;
             }
@@ -850,20 +890,29 @@ fn is_prose_adjacent(piece: &Piece<'_>, prose: &[&Piece<'_>]) -> bool {
         })
 }
 
-fn linked(a: &Piece<'_>, b: &Piece<'_>, prose_adjacent: bool, prose: &[&Piece<'_>], labels: &[&Piece<'_>]) -> bool {
+/// `row_bound`: one of the two belongs to its own row, the line of prose beside it or the
+/// row it scripts ([`RowBinding`]) where that row does not reach the other, so it links
+/// only to pieces of that row.
+fn linked(
+    a: &Piece<'_>,
+    b: &Piece<'_>,
+    row_bound: impl FnOnce() -> bool,
+    prose: &[&Piece<'_>],
+    labels: &[&Piece<'_>],
+) -> bool {
     let size = a.size.max(b.size);
     let rise = (a.base - b.base).abs();
     let gap = a.gap(b);
     if rise <= size * SAME_ROW_EM {
         gap <= size * ROW_GAP_EM && !prose_between(a, b, prose)
     } else if rise <= size * STACK_EM {
-        gap <= size * ROW_GAP_EM && !prose_adjacent
+        gap <= size * ROW_GAP_EM && !row_bound()
     } else if rise <= size * FRACTION_STACK_EM && stacks_as_one_fraction(a, b) && straddles_a_label(a, b, labels) {
         // An exercise's fraction stretched by tall delimiters: a label at its bar level proves
         // the two parts are one fraction, not two rows of a display one under the other.
-        !prose_adjacent
+        !row_bound()
     } else if rise <= size * LIMIT_EM && a.size.min(b.size) <= size * SCRIPT_SIZE_RATIO {
-        gap <= size * STACK_GAP_EM && !prose_adjacent
+        gap <= size * STACK_GAP_EM && !row_bound()
     } else {
         false
     }
@@ -920,8 +969,22 @@ fn prose_between(a: &Piece<'_>, b: &Piece<'_>, prose: &[&Piece<'_>]) -> bool {
 }
 
 /// Split a component into formulas: an axis row and the scripts and stacked parts that hang
-/// off it. A piece covering an axis glyph belongs to another row and starts its own formula.
+/// off it. A piece covering an axis glyph belongs to another row and starts its own formula,
+/// and a script joins only the formula of the glyph it scripts: a stack of fractions read
+/// around its numerator row would otherwise take the denominator's exponent (`a_{2}^{2}`). An
+/// extension-font glyph (an integral drawn as `Z`) joins only through its limits, so its
+/// limits do not wait for it.
 fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> {
+    let mut by_base = component.clone();
+    by_base.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let largest = component.iter().map(|piece| piece.size).fold(0.0_f32, f32::max);
+    let own_base: std::collections::HashMap<usize, usize> = component
+        .iter()
+        .filter_map(|piece| scripted_base(piece, &by_base, &[], largest).map(|base| (piece.span, base)))
+        .filter(|(_, base)| !base.extension)
+        .map(|(span, base)| (span, base.span))
+        .collect();
+    let runs = Runs::of(&component);
     let mut units = Vec::new();
     let mut remaining = component;
     while remaining.iter().any(|piece| piece.is_math() && !piece.is_blank()) {
@@ -938,14 +1001,27 @@ fn split_rows<'p, 'a>(component: Vec<&'p Piece<'a>>) -> Vec<Vec<&'p Piece<'a>>> 
         };
         let mut changed = true;
         let mut members: std::collections::HashSet<usize> = unit.iter().map(|piece| piece.span).collect();
+        let pending: std::collections::HashSet<usize> = remaining.iter().map(|piece| piece.span).collect();
+        let by_span: std::collections::HashMap<usize, &Piece<'_>> =
+            remaining.iter().map(|piece| (piece.span, *piece)).collect();
         while changed {
             changed = false;
             let others = scripts_of_other_rows(&remaining, &members, size);
             for &piece in &remaining {
+                let elsewhere = |other: Option<&usize>| {
+                    other.is_some_and(|other| pending.contains(other) && !members.contains(other))
+                };
                 if members.contains(&piece.span)
                     || covers_axis(piece)
-                    || !hangs_off(piece, &unit, &remaining, base, size)
+                    || elsewhere(own_base.get(&piece.span))
+                    || runs.holds(
+                        piece,
+                        &by_span,
+                        |span| members.contains(&span),
+                        |other| covers_axis(other) || elsewhere(own_base.get(&other.span)),
+                    )
                     || others.contains(&piece.span)
+                    || !hangs_off(piece, &unit, &remaining, base, size)
                 {
                     continue;
                 }
@@ -1172,23 +1248,18 @@ fn row_rank(lines: &[Vec<&Piece<'_>>], index: usize, size: f32) -> (bool, bool, 
         && below
             .zip(above)
             .is_some_and(|(below, above)| stacks_beside(row, below, above));
-    let joins_fractions = (operator_line || label_axis) && neighbour(below) && neighbour(above);
+    let joins_fractions =
+        (operator_line || is_operator_line(row) || label_axis) && neighbour(below) && neighbour(above);
     (relation, joins_fractions, row.iter().map(|piece| piece.width()).sum())
 }
 
 /// A row of only a problem label (`(15)`, `9.`) and closing punctuation: set level with the
 /// fraction bar of the exercise beside it, it is that fraction's axis, not a script of a part.
 fn is_label_line(row: &[&Piece<'_>]) -> bool {
-    let is_label = |text: &str| {
-        is_equation_number(text)
-            || text
-                .strip_suffix('.')
-                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-    };
-    row.iter().any(|piece| is_label(piece.text.trim()))
+    row.iter().any(|piece| is_problem_label(piece.text))
         && row.iter().all(|piece| {
             let text = piece.text.trim();
-            piece.class == Class::Neutral && (is_label(text) || matches!(text, "." | "," | ";"))
+            piece.class == Class::Neutral && (is_problem_label(text) || matches!(text, "." | "," | ";"))
         })
 }
 
@@ -1204,12 +1275,16 @@ fn stacks_beside(row: &[&Piece<'_>], below: &[&Piece<'_>], above: &[&Piece<'_>])
         )
     };
     let label_end = row.iter().map(|piece| piece.x1).fold(f32::INFINITY, f32::min);
-    let ((b0, b1), (a0, a1)) = (extent(below), extent(above));
-    let narrower = (b1 - b0).min(a1 - a0);
-    let overlap = b1.min(a1) - b0.max(a0);
-    b0.min(a0) >= label_end
+    stacks_beside_label(label_end, extent(below), extent(above))
+}
+
+/// [`stacks_beside`] for the extents of the two parts and the right edge of the label.
+fn stacks_beside_label(label_end: f32, below: (f32, f32), above: (f32, f32)) -> bool {
+    let narrower = (below.1 - below.0).min(above.1 - above.0);
+    let overlap = below.1.min(above.1) - below.0.max(above.0);
+    below.0.min(above.0) >= label_end
         && overlap >= narrower * STACK_SHARE
-        && ((b0 + b1) / 2.0 - (a0 + a1) / 2.0).abs() <= narrower * STACK_SHARE
+        && ((below.0 + below.1) / 2.0 - (above.0 + above.1) / 2.0).abs() <= narrower * STACK_SHARE
 }
 
 /// Group pieces into rows of one baseline, bottom to top.

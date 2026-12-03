@@ -4168,7 +4168,10 @@ impl ImageExtractor {
             && let Some(structured) =
                 finish_cached_layout_ocr(whole_image_doc, &rgb, &detections, &recognized_tables, config).await
         {
-            return Ok(structured);
+            return Ok(retain_whole_image_when_cached_layout_reads_less(
+                structured,
+                whole_image_doc,
+            ));
         }
         if let Ok(whole_image_doc) = &whole_image_result
             && let Some(structured) = try_retain_canonical_whole_image_ocr(
@@ -4218,6 +4221,20 @@ async fn finish_cached_layout_ocr(
         "Assembled cached image OCR with layout structure"
     );
     Some(structured)
+}
+
+/// Cached layout assembly can drop whole-image elements that no detection covers. Keep the
+/// plain read when that costs text: a structured document is not evidence of a better read.
+///
+/// This path returns before the region comparison, so without this check a page whose cached
+/// elements are only partly placed can be published as layout noise while the plain route
+/// reads the picture (textocr_scene_03 in the OCR images cohort).
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn retain_whole_image_when_cached_layout_reads_less(
+    structured: InternalDocument,
+    whole_image_doc: &InternalDocument,
+) -> InternalDocument {
+    select_image_ocr_result(structured, Ok(whole_image_doc.clone()))
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -8494,6 +8511,23 @@ mod tests {
         );
         assert_eq!(selected.processing_warnings.len(), 1);
         assert_eq!(selected.processing_warnings[0].message, "whole-image warning");
+    }
+
+    /// The cached-assembly path returns before the region comparison. Layout assembly can
+    /// place only part of the whole-image elements, so it must still lose to the plain read
+    /// when it drops most of the picture's text.
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+    #[test]
+    fn should_prefer_the_whole_image_read_when_cached_layout_drops_text() {
+        let whole = image_ocr_document("Teenage Mutant Ninja Turtles Only in Theaters The Movie 2014");
+        let structured = image_ocr_document("te lis # KO DE DARK");
+
+        let selected = retain_whole_image_when_cached_layout_reads_less(structured, &whole);
+
+        assert_eq!(
+            internal_document_text(&selected),
+            "Teenage Mutant Ninja Turtles Only in Theaters The Movie 2014"
+        );
     }
 
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]

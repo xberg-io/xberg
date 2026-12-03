@@ -6,41 +6,35 @@
 
 31. Show that if 2y = ax−(b/x), where a and b are positive, then y increases steadily from −∞ to ∞ as x increases from 0 to ∞. Hence show that
 
-$$
-{}^{Z}{}_{0}{}^{\infty}f\frac{1}{2}ax+\frac{b}{x}
-$$
+$$ {}\^{Z}{}_{0}{}\^{\\infty}f\\frac{1}{2}ax+\\frac{b}{x} $$
 
-$$
-dx=\frac{1}{a}^{Z}{}_{-\infty}^{\infty}f\{^{p}y^{2}+ab\}1+p_{y^{2}+ab}{}^{y}dy
-$$
+$$ dx=\\frac{1}{a}\^{Z}{}_{-\\infty}\^{\\infty}f\\{\^{p}y\^{2}+ab\\}1+p_{y\^{2}+ab}{}\^{y}dy $$
 
 ( )
 
 $$=\frac{2}{a}^{Z}{}&#95;{0}{}^{\infty}f\\{^{p}y^{2}+ab\\}dy.$$
 
 32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of√ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from towards ∞, √ $p{}^{ab}$ $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
+    
+    ∞
 
-∞
-
-$$
-1 y √ f(y) dx_{1} = f(y) √ + 1 dy, √ a
-$$
+$$ 1 y √ f(y) dx_{1} = f(y) √ + 1 dy, √ a $$
 
 b/a ab
 
 y<sup>2</sup> − ab
 
-$$
-{}_{Z}\sqrt{(}
-$$
+$$ {}_{Z}\\sqrt{(} $$
 
 ) Z
 
 b/a ∞
 
-$$
-1 y f(y) dx_{2} = f(y) √ − 1 dy, √
-$$
+$$ 1 y f(y) dx_{2} = f(y) √ − 1 dy, √ $$
+
+0
+
+a
 
 | and that |  |  |  |
 | --- | --- | --- | --- |
@@ -49,14 +43,6 @@ $$
 | f 1 | ax + dx = | p | dy = f { z2 + ab } dz. |
 | 2 | x | a √ y2 − ab | a |
 | 0 |  | ab | 0 |
-
-$$
-{}^{Z}{}_{0}{}^{\infty}f\frac{1}{2}ax+\frac{b}{x}
-$$
-
-0
-
-a
 
 | 33. Prove the formula |  |  |  |
 | --- | --- | --- | --- |

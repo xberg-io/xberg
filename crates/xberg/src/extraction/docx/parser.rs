@@ -3852,7 +3852,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 apply_run_formatting(e, &mut current_run);
                             }
                         }
-                        "w:pStyle" | "w:ilvl" | "w:numId" => {
+                        // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
+                        "w:pStyle" | "w:ilvl" | "w:numId" if paragraph_property_change_depth == 0 => {
                             apply_paragraph_property(e, &mut table_stack, &mut current_paragraph);
                         }
                         "w:hyperlink" => {
@@ -4029,7 +4030,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 apply_run_formatting(e, &mut current_run);
                             }
                         }
-                        "w:pStyle" | "w:ilvl" | "w:numId" => {
+                        // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
+                        "w:pStyle" | "w:ilvl" | "w:numId" if paragraph_property_change_depth == 0 => {
                             apply_paragraph_property(e, &mut table_stack, &mut current_paragraph);
                         }
                         // `w:cr` is a carriage return inside a run, which Word shows as a line break.
@@ -4296,6 +4298,13 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:p" => {
                             paragraph_mark_deleted = false;
+                            // A `w:numPr` without `w:ilvl` is at level 0; `w:numId="0"` removes numbering.
+                            if let Some(paragraph) = current_paragraph_mut(&mut table_stack, &mut current_paragraph)
+                                && paragraph.numbering_id.is_some_and(|id| id != 0)
+                                && paragraph.numbering_level.is_none()
+                            {
+                                paragraph.numbering_level = Some(0);
+                            }
                             let emptied_by_hidden_text = std::mem::take(&mut paragraph_lost_hidden_run)
                                 && current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some_and(
                                     |paragraph| {
@@ -6488,6 +6497,79 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_keeps_its_current_style_and_numbering_over_tracked_older_ones() {
+        // Each paragraph's `w:pPrChange` records the properties it had before a tracked change.
+        let paragraph = |current: &str, older: &str, text: &str| {
+            format!(
+                r#"<w:p><w:pPr>{current}<w:pPrChange w:id="9" w:author="A"><w:pPr>{older}</w:pPr></w:pPrChange></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )
+        };
+        let numbered = |level: u8| format!(r#"<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr>"#);
+        let paragraphs = [
+            paragraph("", &numbered(0), "NUMBERING_REMOVED"),
+            paragraph(&numbered(0), &numbered(1), "LEVEL_RAISED"),
+            paragraph(
+                r#"<w:pStyle w:val="Heading1"/>"#,
+                r#"<w:pStyle w:val="Normal"/>"#,
+                "RESTYLED",
+            ),
+        ]
+        .concat();
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{paragraphs}<w:tbl><w:tr><w:tc>{paragraphs}</w:tc></w:tr></w:tbl></w:body></w:document>"#
+        );
+        let bytes = create_test_docx(&xml);
+        let mut budget = SecurityBudget::with_defaults();
+        let doc = parse_document(&bytes, &mut budget, &default_limits()).expect("parse should succeed");
+        let cell_paragraphs = doc.tables[0].rows[0].cells[0].paragraphs.iter();
+        let properties: Vec<_> = doc
+            .paragraphs
+            .iter()
+            .chain(cell_paragraphs)
+            .map(|p| (p.to_text(), p.style.as_deref(), p.numbering_id, p.numbering_level))
+            .collect();
+        let expected = [
+            ("NUMBERING_REMOVED".to_string(), None, None, None),
+            ("LEVEL_RAISED".to_string(), None, Some(1), Some(0)),
+            ("RESTYLED".to_string(), Some("Heading1"), None, None),
+        ];
+        assert_eq!(properties, [expected.clone(), expected].concat());
+    }
+
+    #[test]
+    fn a_numbered_paragraph_without_a_level_is_at_level_zero() {
+        let paragraphs = [
+            // Only `w:numId` now; the tracked older properties had a level.
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:pPrChange w:id="9" w:author="A"><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr></w:pPrChange></w:pPr><w:r><w:t>TRACKED</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>UNTRACKED</w:t></w:r></w:p>"#,
+            // `w:numId="0"` removes numbering, so it gets no level.
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>REMOVED</w:t></w:r></w:p>"#,
+        ]
+        .concat();
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{paragraphs}<w:tbl><w:tr><w:tc>{paragraphs}</w:tc></w:tr></w:tbl></w:body></w:document>"#
+        );
+        let bytes = create_test_docx(&xml);
+        let mut budget = SecurityBudget::with_defaults();
+        let doc = parse_document(&bytes, &mut budget, &default_limits()).expect("parse should succeed");
+        let cell_paragraphs = doc.tables[0].rows[0].cells[0].paragraphs.iter();
+        let numbering: Vec<_> = doc
+            .paragraphs
+            .iter()
+            .chain(cell_paragraphs)
+            .map(|p| (p.to_text(), p.numbering_id, p.numbering_level))
+            .collect();
+        let expected = [
+            ("TRACKED".to_string(), Some(1), Some(0)),
+            ("UNTRACKED".to_string(), Some(1), Some(0)),
+            ("REMOVED".to_string(), Some(0), None),
+        ];
+        assert_eq!(numbering, [expected.clone(), expected].concat());
+        let markdown = doc.to_markdown(true);
+        assert!(markdown.starts_with("- TRACKED\n- UNTRACKED\nREMOVED\n"), "{markdown}");
+    }
+
+    #[test]
     fn test_tracked_properties_change_does_not_delete_a_live_row() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -8660,6 +8742,47 @@ mod tests {
         let plain = doc.to_plain_text();
         assert!(plain.contains("A1"), "Plain: {}", plain);
         assert!(plain.contains("B2"), "Plain: {}", plain);
+    }
+
+    #[test]
+    fn a_table_keeps_its_current_properties_and_grid_over_tracked_older_ones() {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_nesting_depth: 64,
+            max_xml_depth: 64,
+            ..Default::default()
+        };
+        let mut budget = SecurityBudget::from_limits(&limits);
+        let xml = wrap_body(
+            r#"<w:tbl>
+                <w:tblPr>
+                    <w:tblStyle w:val="NewStyle"/>
+                    <w:tblCaption w:val="NEW_CAPTION"/>
+                    <w:tblPrChange w:id="1" w:author="A"><w:tblPr><w:tblStyle w:val="OldStyle"/><w:tblCaption w:val="OLD_CAPTION"/></w:tblPr></w:tblPrChange>
+                </w:tblPr>
+                <w:tblGrid>
+                    <w:gridCol w:w="2500"/>
+                    <w:tblGridChange w:id="2"><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid></w:tblGridChange>
+                </w:tblGrid>
+                <w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr>
+            </w:tbl>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_budget(&xml, &mut budget);
+
+        let table = &doc.tables[0];
+        let properties = table.properties.as_ref().expect("table properties");
+        assert_eq!(properties.style_id.as_deref(), Some("NewStyle"));
+        assert_eq!(properties.caption.as_deref(), Some("NEW_CAPTION"));
+        assert_eq!(table.grid.as_ref().map(|grid| grid.columns.clone()), Some(vec![2500]));
+        let markdown = doc.to_markdown(true);
+        assert!(markdown.starts_with("NEW_CAPTION\n"), "{markdown}");
+        assert!(!markdown.contains("OLD_CAPTION"), "{markdown}");
+        assert!(markdown.trim_end().ends_with("After"), "{markdown}");
+        assert_eq!(
+            probe_remaining_depth(&mut budget, 64),
+            64,
+            "a tracked table change must not leak a depth level"
+        );
     }
 
     #[test]
