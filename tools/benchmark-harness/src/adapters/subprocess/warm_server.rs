@@ -106,8 +106,29 @@ struct WarmSession {
     /// Last bytes of the child's stderr, for error messages.
     stderr_tail: Arc<Mutex<String>>,
     stderr_task: tokio::task::JoinHandle<()>,
-    /// Request-scoped settings baked into the child at spawn (OCR language).
-    key: Option<String>,
+    /// Request-scoped settings baked into the child at spawn.
+    key: WarmSessionKey,
+}
+
+/// Request-scoped settings baked into a retained child at spawn. A child may only be reused for a
+/// request that matches every field: the protocol mode (single-file vs batch), the effective OCR
+/// toggle, and — for single-file only — the OCR language. Batch requests carry their OCR language
+/// in the request body, so it is deliberately not part of that key. ~keep
+#[derive(Clone, PartialEq, Eq)]
+struct WarmSessionKey {
+    batch: bool,
+    ocr: bool,
+    language: Option<String>,
+}
+
+impl WarmSessionKey {
+    fn batch() -> Self {
+        Self {
+            batch: true,
+            ocr: false,
+            language: None,
+        }
+    }
 }
 
 /// Set the readiness deadline (tests use a short one instead of the 120s default).
@@ -122,7 +143,7 @@ impl SubprocessAdapter {
 }
 
 impl WarmSession {
-    async fn spawn(adapter: &SubprocessAdapter, args: &[String], key: Option<String>) -> Result<Self> {
+    async fn spawn(adapter: &SubprocessAdapter, args: &[String], key: WarmSessionKey) -> Result<Self> {
         let mut cmd = Command::new(&adapter.command);
         if let Some(dir) = &adapter.working_dir {
             cmd.current_dir(dir);
@@ -220,24 +241,37 @@ impl WarmSession {
         monitor.prepare().await;
         monitor.activate(sample_interval).await;
 
+        let deadline = Instant::now() + timeout;
         let start = Instant::now();
-        let written = async {
+        let written = tokio::time::timeout(deadline.saturating_duration_since(start), async {
             self.stdin.write_all(request.as_bytes()).await?;
             self.stdin.write_all(b"\n").await?;
             self.stdin.flush().await
-        }
+        })
         .await;
-        if let Err(error) = written {
-            let detail = self.failure_detail(adapter).await;
-            self.kill();
-            let _ = monitor.stop().await;
-            return Err(Error::Benchmark(format!(
-                "Failed to send {operation} to {} warm server: {error}{detail}",
-                adapter.name
-            )));
+        match written {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let detail = self.failure_detail(adapter).await;
+                self.kill();
+                let _ = monitor.stop().await;
+                return Err(Error::Benchmark(format!(
+                    "Failed to send {operation} to {} warm server: {error}{detail}",
+                    adapter.name
+                )));
+            }
+            Err(_) => {
+                // A child that stops reading stdin leaves a large request blocked in `write_all`;
+                // kill it so the deadline covers writing as well as the reply. ~keep
+                self.kill();
+                let _ = monitor.stop().await;
+                return Err(Error::Timeout(format!(
+                    "{} warm server exceeded {timeout:?} writing one {operation}",
+                    adapter.name
+                )));
+            }
         }
 
-        let deadline = Instant::now() + timeout;
         let reply = self
             .await_reply(adapter, request_id, deadline, timeout, operation)
             .await;
@@ -393,10 +427,6 @@ async fn drain_stderr(mut stderr: tokio::process::ChildStderr, tail: Arc<Mutex<S
     }
 }
 
-fn same_key(left: Option<&str>, right: Option<&str>) -> bool {
-    left == right
-}
-
 /// True when `line` is the reply stamped with `request_id`. Lines that are not protocol JSON (a
 /// library write to stdout) never match.
 fn reply_matches(line: &str, request_id: u64) -> bool {
@@ -460,17 +490,31 @@ impl SubprocessAdapter {
     pub(super) async fn warm_server_exchange(
         &self,
         batch: bool,
-        key: Option<&str>,
+        ocr_language: Option<&str>,
+        force_ocr: bool,
         request: serde_json::Value,
         timeout: Duration,
         fixed_interval_ms: u64,
-        operation: &str,
     ) -> Result<WarmExchange> {
+        let operation = if batch { "batch request" } else { "single-file request" };
+        let key = if batch {
+            WarmSessionKey::batch()
+        } else {
+            WarmSessionKey {
+                batch: false,
+                ocr: self.configured_ocr_status == Some(crate::types::OcrStatus::Used)
+                    || (force_ocr && !self.ignore_fixture_force_ocr),
+                language: ocr_language.map(str::to_string),
+            }
+        };
         let mut args = self.warm_server_args(batch)?.to_vec();
-        if !batch && let Some(language_arg) = self.ocr_language_forward_arg(key) {
-            // The single-file server builds its converter once, so the fixture's OCR language is
-            // a spawn-time setting; the batch server receives it per request instead. ~keep
-            args.push(language_arg);
+        if !batch {
+            // The single-file server builds its converter once, so OCR enablement and language are
+            // spawn-time settings (the batch server receives them per request instead). ~keep
+            args = self.request_args_from(&args, force_ocr);
+            if let Some(language_arg) = self.ocr_language_forward_arg(ocr_language) {
+                args.push(language_arg);
+            }
         }
         let sample_interval = Duration::from_millis(fixed_interval_ms);
         let mut state = self.warm_server_state.lock().await;
@@ -478,10 +522,7 @@ impl SubprocessAdapter {
             return Err(failure.to_error());
         }
 
-        if state
-            .session
-            .as_ref()
-            .is_some_and(|session| !same_key(session.key.as_deref(), key))
+        if state.session.as_ref().is_some_and(|session| session.key != key)
             && let Some(session) = state.session.take()
         {
             session.shutdown().await;
@@ -495,7 +536,7 @@ impl SubprocessAdapter {
             Some(session) => session,
             None => {
                 match self
-                    .spawn_warmed_session(&mut state, &args, key, &request, timeout, sample_interval)
+                    .spawn_warmed_session(&mut state, &args, key.clone(), &request, timeout, sample_interval)
                     .await
                 {
                     Ok(session) => session,
@@ -529,19 +570,20 @@ impl SubprocessAdapter {
         &self,
         state: &mut WarmServerState,
         args: &[String],
-        key: Option<&str>,
+        key: WarmSessionKey,
         request: &serde_json::Value,
         timeout: Duration,
         sample_interval: Duration,
     ) -> Result<WarmSession> {
         let started = Instant::now();
-        let mut session = match WarmSession::spawn(self, args, key.map(str::to_string)).await {
+        let mut session = match WarmSession::spawn(self, args, key).await {
             Ok(session) => session,
             Err(error) => {
                 state.failure = Some(StoredFailure::from_error(&error));
                 return Err(error);
             }
         };
+        let readiness = started.elapsed();
         let warmup_id = state.next_request_id;
         state.next_request_id += 1;
         let warmup_request = stamp_request(request, warmup_id);
@@ -555,12 +597,16 @@ impl SubprocessAdapter {
                 "warmup request",
             )
             .await;
-        if let Err(error) = warmup {
-            session.shutdown().await;
-            return Err(error);
-        }
+        let warmup = match warmup {
+            Ok(warmup) => warmup,
+            Err(error) => {
+                session.shutdown().await;
+                return Err(error);
+            }
+        };
+        // End at the reply, not after the post-reply resource collection. ~keep
         if state.cold_start.is_none() {
-            state.cold_start = Some(started.elapsed());
+            state.cold_start = Some(readiness + warmup.duration);
         }
         Ok(session)
     }
@@ -590,14 +636,7 @@ impl SubprocessAdapter {
 
         let started = Instant::now();
         let exchange = match self
-            .warm_server_exchange(
-                false,
-                ocr_language,
-                request,
-                timeout,
-                interval_ms,
-                "single-file request",
-            )
+            .warm_server_exchange(false, ocr_language, force_ocr, request, timeout, interval_ms)
             .await
         {
             Ok(exchange) => exchange,
@@ -658,6 +697,9 @@ impl SubprocessAdapter {
                 absolute.to_string_lossy().into_owned()
             })
             .collect();
+        // The cold path rejects a batch whose documents need different OCR languages; the warm
+        // server would otherwise silently apply the first language to every file. ~keep
+        self.batch_ocr_language_forward_arg(ocr_languages)?;
         let ocr_enabled = self.configured_ocr_status == Some(crate::types::OcrStatus::Used);
         let language = ocr_languages.iter().flatten().next().map(String::as_str);
         let mut request = serde_json::json!({
@@ -678,9 +720,23 @@ impl SubprocessAdapter {
         // The batch server receives the OCR language per request, so the session is not keyed on
         // it: changing the language must not tear down a process whose models are language
         // agnostic and would otherwise pay the reload as measured work. ~keep
+        let started = Instant::now();
         let exchange = self
-            .warm_server_exchange(true, None, request, timeout, interval_ms, "batch request")
-            .await?;
+            .warm_server_exchange(true, None, false, request, timeout, interval_ms)
+            .await;
+        let exchange = match exchange {
+            Ok(exchange) => exchange,
+            Err(error) => {
+                // Mirror the cold batch path: hand the error to `extract_batch_impl` so it builds
+                // one accountable failure row per input instead of aborting the whole run. ~keep
+                return Ok(super::support::SubprocessExecution {
+                    stdout: String::new(),
+                    duration: started.elapsed(),
+                    resource_stats: crate::monitoring::ResourceStats::default(),
+                    error: Some(error),
+                });
+            }
+        };
         Ok(super::support::SubprocessExecution {
             stdout: exchange.response,
             duration: exchange.duration,

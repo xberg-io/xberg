@@ -1,6 +1,7 @@
 //! Warm-server execution tests against a fake Python server: readiness handshake, cold-start
 //! separation from measured round trips, per-request timing, timeout kills, and teardown.
 
+use crate::Error;
 use crate::adapter::FrameworkAdapter;
 use crate::types::{BatchCapability, BatchEntryPoint, BatchTimingScope, ErrorKind, OutputFormat, TimingRegime};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,8 @@ open(pid_path, "w").write(str(os.getpid()))
 if mode == "slow_ready":
     time.sleep(30)
 print("READY", flush=True)
+if mode == "no_read":
+    time.sleep(5)
 marker = pid_path + ".warm"
 hang_marker = pid_path + ".hang"
 first_request = True
@@ -101,7 +104,7 @@ fn single_adapter(fixture: &Fixture, mode: &str) -> SubprocessAdapter {
 
 fn batch_adapter(fixture: &Fixture, batch_mode: &str) -> SubprocessAdapter {
     SubprocessAdapter::with_batch_capability(
-        "fake-server-batch",
+        "docling-batch",
         python(),
         vec![],
         vec![],
@@ -116,6 +119,14 @@ fn batch_adapter(fixture: &Fixture, batch_mode: &str) -> SubprocessAdapter {
         server_args(&fixture.script, &fixture.pid_file, "single"),
         Some(server_args(&fixture.script, &fixture.pid_file, batch_mode)),
     )
+    .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("docling"))
+}
+
+fn argv_adapter(fixture: &Fixture, flags: &[&str]) -> SubprocessAdapter {
+    let mut args = server_args(&fixture.script, &fixture.pid_file, "argv");
+    args.extend(flags.iter().map(|flag| flag.to_string()));
+    SubprocessAdapter::new("fake-server", python(), vec![], vec![], vec!["pdf".to_string()])
+        .with_warm_server(args, None)
 }
 
 fn recorded_pid(path: &Path) -> u32 {
@@ -458,4 +469,176 @@ async fn warm_batch_server_is_not_keyed_on_the_ocr_language() {
         );
     }
     adapter.teardown().await.unwrap();
+}
+
+/// The single-file and batch protocols have different request shapes, so a retained child must
+/// only serve the mode it was spawned for.
+#[tokio::test]
+async fn warm_server_switches_modes_by_spawning_a_new_child() {
+    let fixture = fixture("single");
+    let adapter = batch_adapter(&fixture, "single");
+    let files = [fixture.document.as_path()];
+    let no_ocr = [false];
+    let no_language = [None];
+
+    let single = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(single.success, "{:?}", single.error_message);
+    let single_pid = recorded_pid(&fixture.pid_file);
+
+    let batch = adapter
+        .extract_batch(
+            &files,
+            Duration::from_secs(10),
+            &no_ocr,
+            &no_language,
+            OutputFormat::Markdown,
+        )
+        .await
+        .unwrap();
+    assert!(batch[0].success, "{:?}", batch[0].error_message);
+    let batch_pid = recorded_pid(&fixture.pid_file);
+    assert_ne!(
+        batch_pid, single_pid,
+        "a batch request must not reuse the single-file child"
+    );
+
+    let single_again = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(single_again.success, "{:?}", single_again.error_message);
+    assert_ne!(
+        recorded_pid(&fixture.pid_file),
+        batch_pid,
+        "a single-file request must not reuse the batch child"
+    );
+    adapter.teardown().await.unwrap();
+}
+
+/// A forced-OCR call must reach the single-file child's spawn arguments, and the forced session
+/// must not be reused by a later call that should keep the configured (non-OCR) default.
+#[tokio::test]
+async fn warm_server_forwards_forced_ocr_and_reuses_only_matching_sessions() {
+    let fixture = fixture("argv");
+    let adapter = argv_adapter(&fixture, &["--no-ocr"]);
+
+    let forced = adapter
+        .extract(
+            &fixture.document,
+            Duration::from_secs(10),
+            true,
+            None,
+            OutputFormat::Markdown,
+        )
+        .await
+        .unwrap();
+    assert!(forced.success, "{:?}", forced.error_message);
+    assert_eq!(forced.extracted_text.as_deref(), Some("argv:--ocr"));
+
+    let normal = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert_eq!(
+        normal.extracted_text.as_deref(),
+        Some("argv:--no-ocr"),
+        "a forced-OCR session must not serve a non-forced call"
+    );
+    adapter.teardown().await.unwrap();
+}
+
+/// A batch whose documents require different OCR languages must be rejected before the warm
+/// request applies one language to all of them, matching the cold path.
+#[tokio::test]
+async fn warm_batch_rejects_mixed_ocr_languages() {
+    let fixture = fixture("single");
+    let adapter = batch_adapter(&fixture, "single");
+    let second_document = fixture.document.with_file_name("second.pdf");
+    std::fs::write(&second_document, b"%PDF-1.4 fake second").unwrap();
+    let files = [fixture.document.as_path(), second_document.as_path()];
+    let force_ocr = [true, true];
+    let mixed = [Some("kor".to_string()), Some("jpn".to_string())];
+
+    let error = adapter
+        .extract_batch(
+            &files,
+            Duration::from_secs(10),
+            &force_ocr,
+            &mixed,
+            OutputFormat::Markdown,
+        )
+        .await
+        .expect_err("a mixed-language batch must be rejected");
+
+    assert!(
+        error.to_string().contains("mixed OCR languages"),
+        "unexpected error: {error}"
+    );
+    assert!(
+        !fixture.pid_file.exists(),
+        "the batch must be rejected before a server is spawned"
+    );
+}
+
+/// A warm batch timeout must produce one failure row per input, like the cold batch path, instead
+/// of aborting the whole run.
+#[tokio::test]
+async fn warm_batch_timeout_produces_failure_rows() {
+    let fixture = fixture("hang");
+    let adapter = batch_adapter(&fixture, "hang");
+    let files = [fixture.document.as_path()];
+    let no_ocr = [false];
+    let no_language = [None];
+
+    let results = adapter
+        .extract_batch(
+            &files,
+            Duration::from_millis(250),
+            &no_ocr,
+            &no_language,
+            OutputFormat::Markdown,
+        )
+        .await
+        .expect("a batch timeout must not abort the run");
+
+    assert_eq!(results.len(), 1);
+    assert!(!results[0].success);
+    assert_eq!(results[0].error_kind, ErrorKind::Timeout);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!is_alive(recorded_pid(&fixture.pid_file)));
+}
+
+/// A child that never reads stdin must not hold the exchange past the request deadline: a large
+/// batch request that fills the pipe has to time out and kill the child.
+#[tokio::test]
+async fn warm_server_write_timeout_kills_a_child_that_stops_reading() {
+    let fixture = fixture("no_read");
+    let adapter = batch_adapter(&fixture, "no_read");
+    let owned: Vec<PathBuf> = (0..4000)
+        .map(|index| PathBuf::from(format!("/tmp/doc-{index:05}-padding-padding.pdf")))
+        .collect();
+    let paths: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
+    let no_language = vec![None; paths.len()];
+
+    let started = std::time::Instant::now();
+    let execution = adapter
+        .execute_warm_server_batch(
+            &paths,
+            Duration::from_millis(250),
+            false,
+            &no_language,
+            OutputFormat::Markdown,
+        )
+        .await
+        .expect("the write deadline must be reported as an execution failure");
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "a child that stops reading must not hold the write past the deadline"
+    );
+    assert!(execution.stdout.is_empty());
+    assert!(
+        matches!(execution.error, Some(Error::Timeout(_))),
+        "expected a timeout, got {:?}",
+        execution.error
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !is_alive(recorded_pid(&fixture.pid_file)),
+        "the stalled child must be killed"
+    );
 }
