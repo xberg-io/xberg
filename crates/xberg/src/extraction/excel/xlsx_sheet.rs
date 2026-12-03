@@ -53,23 +53,26 @@ pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
     } else {
         XlsxSheetView::Raw
     };
+    // A sheet that is skipped (failed or hidden) must not keep the text it charged to the
+    // shared budget, or later visible sheets would be rejected by bytes nobody retains.
+    let checkpoint = reader.budget.checkpoint();
     let sheet = match truncated {
-        Some(truncated) => table_budget::read_truncated_xlsx_sheet(
-            reader.workbook,
-            table_budget::TruncatedSheetRead {
-                name,
-                sheet: truncated,
-                epoch_1904: reader.epoch_1904,
-                show_formulas,
-                view,
-                budget: reader.budget,
-            },
-            warnings,
-        )
-        .map(|(sheet, kept_formulas)| {
+        Some(truncated) => {
+            let (sheet, kept_formulas) = table_budget::read_truncated_xlsx_sheet(
+                reader.workbook,
+                table_budget::TruncatedSheetRead {
+                    name,
+                    sheet: truncated,
+                    epoch_1904: reader.epoch_1904,
+                    show_formulas,
+                    view,
+                    budget: reader.budget,
+                },
+                warnings,
+            );
             formula_metadata = kept_formulas;
             sheet
-        }),
+        }
         None => process_xlsx_sheet_safe(
             reader.workbook,
             name,
@@ -80,6 +83,9 @@ pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
             reader.budget,
         ),
     };
+    if sheet.is_err() {
+        reader.budget.restore(checkpoint);
+    }
     if let Some(count) = suppressed {
         warn_suppressed_formulas(warnings, name, count);
     }

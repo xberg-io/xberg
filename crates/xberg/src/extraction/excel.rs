@@ -172,7 +172,13 @@ fn process_xlsx_workbook<RS: Read + Seek>(
         }
         // Final view filters rendered content, not workbook metadata: a hidden sheet
         // is still read so its `formulas_<sheet>` and `hyperlinks_<sheet>` survive.
+        let checkpoint = reader.budget.checkpoint();
         let (sheet, formulas) = read_xlsx_sheet(&mut reader, index, name, warnings);
+        if hidden {
+            // The sheet is discarded, so its rendered text must not reduce the budget
+            // available to visible sheets.
+            reader.budget.restore(checkpoint);
+        }
         if !hidden && let Some(sheet) = sheet {
             sheets.push(sheet);
         }

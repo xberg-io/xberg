@@ -114,7 +114,7 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     request: TruncatedSheetRead<'_>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) -> Result<(crate::types::ExcelSheet, Option<String>)> {
+) -> (Result<crate::types::ExcelSheet>, Option<String>) {
     let TruncatedSheetRead {
         name,
         sheet,
@@ -127,13 +127,31 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
     let mut unavailable = 0usize;
     let mut formulas = KeptFormulas::default();
     {
-        let mut reader = workbook
-            .worksheet_cells_reader(name)
-            .map_err(|error| XbergError::parsing(format!("Failed to read worksheet '{name}': {error}")))?;
-        while let Some(cell) = reader
-            .next_cell_with_formula()
-            .map_err(|error| XbergError::parsing(format!("Failed to read worksheet '{name}': {error}")))?
-        {
+        let reader = workbook.worksheet_cells_reader(name);
+        let mut reader = match reader {
+            Ok(reader) => reader,
+            Err(error) => {
+                return (
+                    Err(XbergError::parsing(format!(
+                        "Failed to read worksheet '{name}': {error}"
+                    ))),
+                    formulas.metadata(),
+                );
+            }
+        };
+        loop {
+            let cell = match reader.next_cell_with_formula() {
+                Ok(Some(cell)) => cell,
+                Ok(None) => break,
+                Err(error) => {
+                    return (
+                        Err(XbergError::parsing(format!(
+                            "Failed to read worksheet '{name}': {error}"
+                        ))),
+                        formulas.metadata(),
+                    );
+                }
+            };
             let value = match (&cell.value, cell.formula.as_deref()) {
                 (DataRef::Empty, Some(formula)) if show_formulas && !formula.is_empty() => {
                     unavailable_formula_value(formula)
@@ -165,7 +183,7 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
             let visibility = hints.unwrap_or(&default);
             let merged = workbook.merge_cells_by_sheet_name(name).unwrap_or_default();
             let number_formats = read_kept_number_formats(workbook, name, kept.sheet.row_end);
-            let grid = final_view::build_final_view_grid(
+            final_view::build_final_view_grid(
                 kept.cells
                     .into_iter()
                     .map(|cell| (cell.get_position(), cell.get_value().clone())),
@@ -173,13 +191,17 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
                 &merged,
                 |row, col| number_formats.get(&(row, col)).cloned(),
                 budget,
-            )?;
-            push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
-            final_view::process_display_grid(name, grid)
+            )
+            .map(|grid| {
+                push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
+                final_view::process_display_grid(name, grid)
+            })
         }
-        XlsxSheetView::Raw => kept.finish(name, warnings),
+        XlsxSheetView::Raw => Ok(kept.finish(name, warnings)),
     };
-    Ok((sheet, formulas.metadata()))
+    // The metadata collected for the kept prefix survives a render failure: the sheet is
+    // skipped, but its formulas are still reported for the rows that were read.
+    (sheet, formulas.metadata())
 }
 
 /// Number formats of the retained prefix cells, read only up to `row_end`.

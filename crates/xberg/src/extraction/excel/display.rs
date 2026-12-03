@@ -242,11 +242,13 @@ fn render_literal(chars: &[(char, bool)]) -> String {
 }
 
 fn format_number(value: f64, code: &str) -> Option<String> {
-    if looks_like_date_code(code) {
-        return None;
-    }
     let sections = split_sections(code);
     let index = select_section(&sections, value);
+    // Only the section the value displays with decides whether the format needs date
+    // components; a date-looking section that is not selected is not used.
+    if looks_like_date_code(&sections[index].text) {
+        return None;
+    }
     let chars = section_chars(&sections[index].text);
     let percent = percent_count(&chars);
     let scaled = value.abs() * 100f64.powi(percent as i32);
@@ -695,6 +697,7 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
         match token {
             DateToken::Year(width) if width <= 2 => result.push_str(&format!("{:02}", year % 100)),
             DateToken::Year(_) => result.push_str(&format!("{year:04}")),
+            DateToken::Month(width) if width >= 5 => result.push_str(&MONTHS[(month - 1) as usize][..1]),
             DateToken::Month(width) if width >= 4 => result.push_str(MONTHS[(month - 1) as usize]),
             DateToken::Month(3) => result.push_str(&MONTHS[(month - 1) as usize][..3]),
             DateToken::Month(1) => result.push_str(&month.to_string()),
@@ -977,5 +980,18 @@ mod tests {
             Some("12:34:56.750".to_string())
         );
         assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:56".to_string()));
+    }
+
+    #[test]
+    fn should_render_the_month_initial_for_five_month_letters() {
+        let date = ExcelDateTime::new(45292.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&date, "mmmm"), Some("January".to_string()));
+        assert_eq!(format_datetime(&date, "mmmmm"), Some("J".to_string()));
+    }
+
+    #[test]
+    fn should_ignore_date_tokens_in_an_unselected_number_section() {
+        assert_eq!(format_number(12.5, "0.00;yyyy-mm-dd"), Some("12.50".to_string()));
+        assert_eq!(format_number(-12.5, "0.00;yyyy-mm-dd"), None);
     }
 }

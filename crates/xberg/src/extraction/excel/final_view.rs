@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Read, Seek};
 
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityLimits, StringGrowthValidator};
+use crate::extractors::security::{SecurityError, SecurityLimits};
 use crate::types::{ExcelSheet, ProcessingWarning};
 
 use super::SheetFormulas;
@@ -33,6 +33,13 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
     if epoch_1904 {
         super::datetime::resolve_xlsx_epoch_zero_in_cells(workbook, sheet_name, &mut cells);
     }
+    let default_format = workbook.worksheet_cells_reader(sheet_name).ok().and_then(|reader| {
+        reader
+            .styles()
+            .first()
+            .and_then(|style| style.number_format.as_ref())
+            .map(|format| format.format_code.clone())
+    });
     let styles = workbook.worksheet_style(sheet_name).unwrap_or_default();
     let merged = workbook.merge_cells_by_sheet_name(sheet_name).unwrap_or_default();
     let default_visibility = SheetVisibilityHints::default();
@@ -40,11 +47,11 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
         cells,
         visibility.unwrap_or(&default_visibility),
         &merged,
-        |row, col| {
-            styles
-                .get((row, col))
-                .and_then(|style| style.number_format.as_ref())
-                .map(|format| format.format_code.clone())
+        |row, col| match styles.get((row, col)) {
+            // `StyleRange::get` returns `None` outside the nondefault-style bounds; those
+            // cells still use the default style (id 0), which can carry a number format.
+            Some(style) => style.number_format.as_ref().map(|format| format.format_code.clone()),
+            None => default_format.clone(),
         },
         budget,
     )?;
@@ -454,14 +461,14 @@ fn is_true_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) ->
 /// per sheet; many small sheets must not multiply the allowance.
 pub(crate) struct FinalViewBudget {
     max_content_size: usize,
-    growth: StringGrowthValidator,
+    used: usize,
 }
 
 impl FinalViewBudget {
     pub(crate) fn new(max_content_size: usize) -> Self {
         Self {
             max_content_size,
-            growth: StringGrowthValidator::new(max_content_size),
+            used: 0,
         }
     }
 
@@ -469,8 +476,24 @@ impl FinalViewBudget {
         self.max_content_size
     }
 
+    /// The bytes charged so far, for restoring the budget when a sheet is discarded.
+    pub(crate) fn checkpoint(&self) -> usize {
+        self.used
+    }
+
+    pub(crate) fn restore(&mut self, checkpoint: usize) {
+        self.used = checkpoint;
+    }
+
     fn retain(&mut self, text: String) -> Result<String> {
-        self.growth.check_append(text.len())?;
+        let size = self.used.saturating_add(text.len());
+        if size > self.max_content_size {
+            return Err(XbergError::from(SecurityError::ContentTooLarge {
+                size,
+                max: self.max_content_size,
+            }));
+        }
+        self.used = size;
         Ok(text)
     }
 }
@@ -493,9 +516,51 @@ pub(crate) fn build_final_view_grid(
     budget: &mut FinalViewBudget,
 ) -> Result<Vec<Vec<String>>> {
     let max_content_size = budget.max_content_size();
+    let cells: Vec<((u32, u32), Data)> = cells.into_iter().collect();
+    let mut positions: Vec<(u32, u32)> = cells
+        .iter()
+        .filter(|((row, col), value)| {
+            !visibility.row_is_hidden(*row) && !visibility.hidden_cols.contains(*col) && !matches!(value, Data::Empty)
+        })
+        .map(|(position, _)| *position)
+        .collect();
+    if positions.is_empty() {
+        return Ok(Vec::new());
+    }
+    positions.sort_unstable();
+    positions.dedup();
+
+    let min_row = positions.iter().map(|(row, _)| *row).min().unwrap_or_default();
+    let max_row = positions.iter().map(|(row, _)| *row).max().unwrap_or_default();
+    let min_col = positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
+    let max_col = positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
+
+    // Decide which stored cells a merge covers before formatting any of them: their
+    // text is blank in the grid, so charging it would reject a sheet whose visible
+    // text fits. Only stored cells inside a merge are considered; iterating a merged
+    // range's full area would let one huge A1:XFD1048576 range pin the extractor.
+    let mut covered: HashSet<(u32, u32)> = HashSet::new();
+    for region in merged {
+        // A merge entirely outside the retained columns cannot cover a stored cell.
+        if region.end.1 < min_col || region.start.1 > max_col {
+            continue;
+        }
+        let start = positions.partition_point(|(row, _)| *row < region.start.0);
+        let end = positions.partition_point(|(row, _)| *row <= region.end.0);
+        for position in &positions[start..end] {
+            if *position != region.start && position.1 >= region.start.1 && position.1 <= region.end.1 {
+                covered.insert(*position);
+            }
+        }
+    }
+
     let mut displayed: HashMap<(u32, u32), String> = HashMap::new();
     for ((row, col), value) in cells {
         if visibility.row_is_hidden(row) || visibility.hidden_cols.contains(col) || matches!(value, Data::Empty) {
+            continue;
+        }
+        if covered.contains(&(row, col)) {
+            displayed.insert((row, col), String::new());
             continue;
         }
         let code = format_code(row, col);
@@ -514,35 +579,6 @@ pub(crate) fn build_final_view_grid(
         };
         let rendered = budget.retain(rendered)?;
         displayed.insert((row, col), rendered);
-    }
-    if displayed.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Only stored cells inside a merge are cleared: iterating a merged range's full area
-    // would let one huge A1:XFD1048576 range pin the extractor on cells that don't exist.
-    let mut positions: Vec<(u32, u32)> = displayed.keys().copied().collect();
-    positions.sort_unstable();
-    let min_row = positions.iter().map(|(row, _)| *row).min().unwrap_or_default();
-    let max_row = positions.iter().map(|(row, _)| *row).max().unwrap_or_default();
-    let min_col = positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
-    let max_col = positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
-    for region in merged {
-        // A merge entirely outside the retained columns cannot clear a stored cell.
-        if region.end.1 < min_col || region.start.1 > max_col {
-            continue;
-        }
-        let start = positions.partition_point(|(row, _)| *row < region.start.0);
-        let end = positions.partition_point(|(row, _)| *row <= region.end.0);
-        for position in &positions[start..end] {
-            if *position != region.start
-                && position.1 >= region.start.1
-                && position.1 <= region.end.1
-                && let Some(cell) = displayed.get_mut(position)
-            {
-                cell.clear();
-            }
-        }
     }
 
     // The preflight bounds a sheet's retained area by `max_table_cells`, so walking the
@@ -983,6 +1019,36 @@ mod tests {
         assert_eq!(hints.hidden_cols.len(), 16_384);
         assert!(hints.hidden_cols.contains(16_383));
         assert!(!hints.hidden_cols.contains(16_384));
+    }
+
+    #[test]
+    fn should_not_charge_text_covered_by_a_merge() {
+        let merged = vec![Dimensions::new((0, 0), (0, 1))];
+        let mut budget = FinalViewBudget::new(6);
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("anchor".to_string())),
+                ((0, 1), Data::String("xyz".to_string())),
+            ],
+            &SheetVisibilityHints::default(),
+            &merged,
+            |_, _| None,
+            &mut budget,
+        )
+        .expect("the covered text must not be charged");
+        assert_eq!(grid, vec![vec!["anchor".to_string(), String::new()]]);
+    }
+
+    #[test]
+    fn should_restore_a_discarded_sheets_text_charge() {
+        let mut budget = FinalViewBudget::new(6);
+        let checkpoint = budget.checkpoint();
+        budget.retain("hidden".to_string()).expect("the hidden text fits");
+        budget.restore(checkpoint);
+        assert!(
+            budget.retain("shown".to_string()).is_ok(),
+            "a discarded sheet must not consume the next sheet's allowance"
+        );
     }
 
     #[test]
