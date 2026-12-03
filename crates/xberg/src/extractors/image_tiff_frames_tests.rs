@@ -159,6 +159,58 @@ fn each_frame_becomes_its_own_compact_image() {
 }
 
 #[test]
+fn a_failed_reencode_does_not_retain_a_full_copy_per_frame() {
+    let tiff = grayscale_tiff(&[0, 128, 255]);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_content_size: 1,
+        ..Default::default()
+    };
+    let spec = FrameImageSpec {
+        format: "TIFF",
+        dimensions: (1, 1),
+        image_kind: None,
+        kind_confidence: None,
+        limits: &limits,
+    };
+    let images = frame_images(&tiff, &walk(&tiff), &spec);
+
+    assert_eq!(images.len(), 3);
+    assert_eq!(
+        images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    assert!(
+        images.iter().all(|image| image.data.is_empty()),
+        "a frame whose conversion failed must not retain the source file"
+    );
+    let retained: usize = images.iter().map(|image| image.data.len()).sum();
+    assert!(
+        retained <= tiff.len(),
+        "fallback retained {retained} bytes for a {} byte source",
+        tiff.len()
+    );
+
+    let mut doc = InternalDocument::new("image");
+    attach_frame_images(&mut doc, images);
+    assert_eq!(doc.images.len(), 3, "each frame keeps its image entry");
+    assert_eq!(
+        doc.elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Image { .. }))
+            .count(),
+        3,
+        "each frame keeps its placeholder"
+    );
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|warning| warning.source == WARNING_SOURCE && warning.message.contains("re-encoded")),
+        "the dropped frame bytes are reported: {:?}",
+        doc.processing_warnings
+    );
+}
+
+#[test]
 fn frame_images_get_one_placeholder_each_and_list_their_pages() {
     let tiff = grayscale_tiff(&[0, 128, 255]);
     let spec = FrameImageSpec {

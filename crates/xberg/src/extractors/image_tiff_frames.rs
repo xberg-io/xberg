@@ -91,8 +91,9 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
 }
 
 /// Re-encode a frame into its own compact buffer so holding every frame in the result does not
-/// retain one full copy of the source file per frame. A frame that cannot be re-encoded keeps
-/// its single-frame slice; its bytes are still the only image for that page.
+/// retain one full copy of the source file per frame. A frame that cannot be re-encoded keeps its
+/// image entry and placeholder but drops its bytes: retaining its single-frame slice would hold a
+/// copy of the whole source file per failed frame.
 fn compact_frame(image: &mut ExtractedImage, limits: &crate::extractors::security::SecurityLimits) {
     if let Err(error) = crate::core::image_encode::re_encode(
         image,
@@ -101,7 +102,12 @@ fn compact_frame(image: &mut ExtractedImage, limits: &crate::extractors::securit
         #[cfg(feature = "svg")]
         &crate::core::config::extraction::SvgOptions::default(),
     ) {
-        tracing::debug!(%error, "TIFF frame could not be re-encoded; keeping its single-frame TIFF slice");
+        tracing::warn!(
+            page = image.page_number,
+            %error,
+            "TIFF frame could not be re-encoded; dropping its bytes and keeping its page placeholder"
+        );
+        image.data = bytes::Bytes::new();
     }
 }
 
@@ -116,6 +122,15 @@ fn frame_dimensions(frame: &[u8]) -> Option<(u32, u32)> {
 pub(super) fn attach_frame_images(target: &mut InternalDocument, images: Vec<ExtractedImage>) {
     if images.is_empty() {
         return;
+    }
+    let dropped = images.iter().filter(|image| image.data.is_empty()).count();
+    if dropped > 0 {
+        target.processing_warnings.push(ProcessingWarning {
+            source: std::borrow::Cow::Borrowed(WARNING_SOURCE),
+            message: std::borrow::Cow::Owned(format!(
+                "{dropped} TIFF frames could not be re-encoded; their image bytes were dropped and their page placeholders kept"
+            )),
+        });
     }
     let mut last_page = 0;
     for (offset, mut image) in images.into_iter().enumerate() {
