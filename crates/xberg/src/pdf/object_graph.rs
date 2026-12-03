@@ -175,7 +175,7 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
 ///
 /// A kid that does not load as a dictionary with a type is kept as a stand-in page, as lopdf
 /// keeps it, so later page numbers do not shift.
-pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G) -> Vec<ObjectId> {
+pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G, page_limit: Option<usize>) -> Vec<ObjectId> {
     let mut pages = Vec::new();
     let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
         return pages;
@@ -185,7 +185,7 @@ pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G) -> Vec<ObjectId> {
     let mut stack = Vec::new();
     loop {
         while let Some(kid) = kids.next() {
-            if iter_limit == 0 {
+            if iter_limit == 0 || page_limit.is_some_and(|limit| pages.len() >= limit) {
                 return pages;
             }
             iter_limit -= 1;
@@ -340,7 +340,7 @@ mod tests {
     }
 
     fn read_outline_and_revisions<G: ObjectGraph>(content: &[u8], graph: &G) -> OutlineAndRevisions {
-        let entries = crate::pdf::bookmarks::extract_outline_entries(graph);
+        let entries = crate::pdf::bookmarks::extract_outline_entries(graph, None);
         let uris = crate::pdf::bookmarks::extract_bookmarks_from_entries(&entries);
         let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(content, graph)
             .map(|revisions| format!("{revisions:?}"));

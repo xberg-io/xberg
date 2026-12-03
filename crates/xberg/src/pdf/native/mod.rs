@@ -64,6 +64,19 @@ pub(crate) struct NativeDocument {
     pub doc: xberg_native_pdf::PdfDocument,
 }
 
+/// Open the view used by page-based probes and renderers that reopen the source bytes.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+pub(crate) fn open_page_prefix(
+    bytes: impl Into<bytes::Bytes>,
+    limit: Option<usize>,
+) -> xberg_native_pdf::Result<xberg_native_pdf::PdfDocument> {
+    let mut doc = xberg_native_pdf::PdfDocument::from_bytes(bytes)?;
+    if let Some(limit) = limit {
+        doc.limit_pages(limit)?;
+    }
+    Ok(doc)
+}
+
 impl NativeDocument {
     /// Open a PDF from in-memory bytes with no password. Test-only convenience;
     /// production opens through `open_bytes_with_passwords` so configured

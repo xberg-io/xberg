@@ -288,6 +288,7 @@ async fn run_layout_for_pdf_pages_async(
         security_limits,
         images_config,
         None,
+        None,
     )
     .await
 }
@@ -301,6 +302,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
     if let Some(selection) = pages
@@ -331,6 +333,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         &owned_limits,
                         owned_images_config.as_ref(),
                         owned_pages.as_ref(),
+                        page_limit,
                     )
                 },
             )
@@ -1154,6 +1157,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
         security_limits,
         images_config,
         None,
+        None,
     )
 }
 
@@ -1166,8 +1170,9 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(content).map_err(|e| XbergError::Parsing {
+    let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1328,6 +1333,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         security_limits,
         config.images.as_ref(),
         pages,
+        super::pdf_page_limit(config),
     )
     .await;
 
@@ -1452,6 +1458,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
     if WATCHED_OCR_LAYOUT_CONTENT.load(std::sync::atomic::Ordering::SeqCst) == content.as_ptr() as usize {
@@ -1467,6 +1474,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
         security_limits,
         images_config,
         pages,
+        page_limit,
     )
     .await
 }

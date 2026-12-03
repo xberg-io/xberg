@@ -21447,11 +21447,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExtractInputWithOptions dco_decode_extract_input_with_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return ExtractInputWithOptions(
       input: dco_decode_extract_input(arr[0]),
       useLayoutForMarkdown: dco_decode_opt_box_autoadd_bool(arr[1]),
+      pdfPageLimit: dco_decode_opt_box_autoadd_i_64(arr[2]),
     );
   }
 
@@ -31219,9 +31220,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_useLayoutForMarkdown = sse_decode_opt_box_autoadd_bool(
       deserializer,
     );
+    var var_pdfPageLimit = sse_decode_opt_box_autoadd_i_64(deserializer);
     return ExtractInputWithOptions(
       input: var_input,
       useLayoutForMarkdown: var_useLayoutForMarkdown,
+      pdfPageLimit: var_pdfPageLimit,
     );
   }
 
@@ -43509,6 +43512,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_extract_input(self.input, serializer);
     sse_encode_opt_box_autoadd_bool(self.useLayoutForMarkdown, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.pdfPageLimit, serializer);
   }
 
   @protected

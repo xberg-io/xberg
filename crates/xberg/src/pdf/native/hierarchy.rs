@@ -1617,7 +1617,10 @@ fn extract_all_segments_inner(
 /// The latter is built for reading-order/heading detection and deliberately skips
 /// parsing `/A` and `/Alt` (xberg_native_pdf's `structure::parser` module never populates
 /// `StructElem::alt_text`), so it cannot be used here.
-pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashMap<u32, Vec<Option<String>>> {
+pub(crate) fn extract_figure_alt_text_by_page(
+    doc: &mut NativeDocument,
+    page_count: usize,
+) -> HashMap<u32, Vec<Option<String>>> {
     let mut by_page: HashMap<u32, Vec<Option<String>>> = HashMap::new();
 
     let Ok(catalog) = doc.doc.catalog() else {
@@ -1627,7 +1630,7 @@ pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashM
         return by_page;
     };
 
-    let page_id_map = build_page_id_map(doc, catalog_dict);
+    let page_id_map = build_page_id_map(doc, catalog_dict, page_count);
     if page_id_map.is_empty() {
         return by_page;
     }
@@ -1674,6 +1677,7 @@ fn resolve_pdf_object(
 fn build_page_id_map(
     doc: &NativeDocument,
     catalog_dict: &HashMap<String, xberg_native_pdf::object::Object>,
+    page_count: usize,
 ) -> HashMap<u32, u32> {
     let mut map = HashMap::new();
     let Some(pages_obj) = catalog_dict.get("Pages") else {
@@ -1685,7 +1689,7 @@ fn build_page_id_map(
 
     let mut index = 0u32;
     let mut visited = std::collections::HashSet::new();
-    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0);
+    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0, page_count);
     map
 }
 
@@ -1696,6 +1700,7 @@ fn walk_pages_tree(
     index: &mut u32,
     visited: &mut std::collections::HashSet<u32>,
     depth: usize,
+    page_count: usize,
 ) {
     if depth > MAX_PDF_OBJECT_TREE_DEPTH || !visited.insert(node_ref.id) {
         return;
@@ -1710,8 +1715,11 @@ fn walk_pages_tree(
     match node_dict.get("Kids").map(|kids_obj| resolve_pdf_object(doc, kids_obj)) {
         Some(xberg_native_pdf::object::Object::Array(kids)) => {
             for kid in &kids {
+                if *index as usize >= page_count {
+                    break;
+                }
                 if let Some(kid_ref) = kid.as_reference() {
-                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1);
+                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1, page_count);
                 }
             }
         }

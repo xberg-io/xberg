@@ -1028,6 +1028,8 @@ pub struct PdfDocument {
     /// Keep white text over unpainted page area instead of dropping it
     /// (`PdfDocument::set_keep_white_text`).
     keep_white_text: AtomicBool,
+    /// Visible page count for a prefix extraction, set before reading pages.
+    page_limit: Option<usize>,
     /// White text spans dropped over unpainted page area, by page index: the most any one read of
     /// the page dropped (`PdfDocument::dropped_white_text_spans`).
     dropped_white_text: Mutex<HashMap<usize, usize>>,

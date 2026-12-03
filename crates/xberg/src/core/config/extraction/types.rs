@@ -358,6 +358,9 @@ pub struct ExtractInputWithOptions {
     /// Override the existing native PDF layout setting for this input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_layout_for_markdown: Option<bool>,
+    /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_page_limit: Option<i64>,
     #[serde(skip)]
     _private: (),
 }
@@ -368,6 +371,7 @@ impl ExtractInputWithOptions {
         Self {
             input,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
             _private: (),
         }
     }

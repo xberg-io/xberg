@@ -8737,7 +8737,7 @@ Name: ___
         let listed = std::collections::HashSet::from([1]);
         let decide = |pdf: Option<&[u8]>, page_number: usize| {
             let mut fallback_pdf_state = None;
-            single_block_for_ocr_page(Some(&listed), page_number, None, &mut fallback_pdf_state, pdf, 0)
+            single_block_for_ocr_page(Some(&listed), page_number, None, &mut fallback_pdf_state, pdf, None, 0)
         };
         let inset_scan = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 0.64, 0);
         let no_raster = crate::pdf::render::build_minimal_pdf_with_mediabox(100.0, 100.0);
@@ -8895,14 +8895,14 @@ Name: ___
         for (bytes, expected, label) in [(&scan_bytes, true, "scan page"), (&vector_bytes, false, "vector page")] {
             let (render_state_doc, page_count, rotations) = open_pdf_for_full_ocr(bytes).expect("fixture must open");
             let with_render_state = Some((render_state_doc, page_count, rotations));
-            let via_render_state = whole_page_raster_for_ocr_page(with_render_state.as_ref(), &mut None, None, 0);
+            let via_render_state = whole_page_raster_for_ocr_page(with_render_state.as_ref(), &mut None, None, None, 0);
             assert_eq!(
                 via_render_state, expected,
                 "{label}: the render-state branch (mirrors the non-layout OCR routes) disagrees with the fixture"
             );
 
             let mut fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
-            let via_fallback = whole_page_raster_for_ocr_page(None, &mut fallback_pdf_state, Some(bytes), 0);
+            let via_fallback = whole_page_raster_for_ocr_page(None, &mut fallback_pdf_state, Some(bytes), None, 0);
             assert_eq!(
                 via_fallback, via_render_state,
                 "{label}: the layout-detection route's answer must match the non-layout route's"

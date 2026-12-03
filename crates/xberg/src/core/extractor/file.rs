@@ -245,6 +245,8 @@ pub(crate) async fn extract_file(
             let _ = LEGACY_POWERPOINT_MIME_TYPE;
         }
 
+        let scoped_config = config.without_pdf_limit_for_other_formats(&detected_mime);
+        let config = scoped_config.as_deref().unwrap_or(config);
         crate::core::runtime::pin_boxed(|| extract_file_with_extractor(path, &detected_mime, config)).await
     });
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -982,7 +984,11 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
         hasher.update(&bytes);
     }
 
-    // `#[serde(skip)]` fields are absent from the MessagePack bytes above but DO
+    // Include request state that affects the output but is omitted from serialization.
+    if let Some(limit) = normalized.cancel_token.as_ref().and_then(|token| token.pdf_page_limit) {
+        hasher.update(b"\x00pdf_page_limit_v2\x00");
+        hasher.update(&(limit as u64).to_le_bytes());
+    }
     hasher.update(b"\x00source_name\x00");
     if let Some(name) = normalized.source_name.as_deref() {
         hasher.update(name.as_bytes());

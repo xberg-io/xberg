@@ -308,6 +308,14 @@ fn content_cache_key<I: BatchInputRef>(item: &I, base_config: &ExtractionConfig)
     hasher.update(input.filename.as_deref().unwrap_or_default().as_bytes());
     hasher.update(b"\0");
     hasher.update(&config_json);
+    if let Some(limit) = resolved_config
+        .cancel_token
+        .as_ref()
+        .and_then(|token| token.pdf_page_limit)
+    {
+        hasher.update(b"pdf_page_limit_v2");
+        hasher.update(&(limit as u64).to_le_bytes());
+    }
     Some(hasher.finalize().to_hex().to_string())
 }
 
@@ -349,7 +357,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
 
     if let Err(error) = config
         .validate()
-        .and_then(|()| validate_input_overrides(inputs.iter().map(BatchInputRef::input)))
+        .and_then(|()| validate_input_options(inputs.iter()))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
     {
         inner.progress.emit(ProgressEvent {
@@ -1214,6 +1222,23 @@ async fn extract_one(input: ExtractInput, base_config: &ExtractionConfig, index:
     extract_one_resolved(input, &config, index).await
 }
 
+fn validate_input_options<'a, I: BatchInputRef>(inputs: impl IntoIterator<Item = &'a I>) -> Result<()> {
+    for input in inputs {
+        if let Some(limit) = input.pdf_page_limit() {
+            if limit <= 0 {
+                return Err(XbergError::validation("pdf_page_limit must be greater than zero"));
+            }
+            if usize::try_from(limit).is_err() {
+                return Err(XbergError::validation(
+                    "pdf_page_limit exceeds the supported page range",
+                ));
+            }
+        }
+        validate_input_overrides(std::iter::once(input.input()))?;
+    }
+    Ok(())
+}
+
 /// Validate the page settings and layout model of each input that overrides them.
 ///
 /// An override replaces the page settings of the base config as a whole, so its own values decide.
@@ -1249,6 +1274,13 @@ fn effective_input_config<'a, I: BatchInputRef>(
         Some(overrides) => Cow::Owned(base_config.with_file_overrides(overrides)),
         None => Cow::Borrowed(base_config),
     };
+    if let Some(limit) = input.pdf_page_limit().and_then(|limit| usize::try_from(limit).ok()) {
+        resolved
+            .to_mut()
+            .cancel_token
+            .get_or_insert_with(Default::default)
+            .pdf_page_limit = Some(limit);
+    }
     if let Some(use_layout_for_markdown) = input.use_layout_for_markdown() {
         resolved.to_mut().use_layout_for_markdown = use_layout_for_markdown;
     }

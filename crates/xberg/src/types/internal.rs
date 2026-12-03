@@ -225,6 +225,9 @@ pub struct InternalDocument {
 
     /// Source format identifier (e.g., "pdf", "docx", "html", "markdown").
     pub source_format: String,
+    /// Physical source page count independent of optional metadata and output range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_page_count: Option<u32>,
 
     /// Document-level metadata (title, author, dates, etc.).
     pub metadata: Metadata,
@@ -523,6 +526,7 @@ impl InternalDocument {
             elements: Vec::new(),
             relationships: Vec::new(),
             source_format: source_format.into(),
+            source_page_count: None,
             metadata: Metadata::default(),
             images: Vec::new(),
             tables: Vec::new(),

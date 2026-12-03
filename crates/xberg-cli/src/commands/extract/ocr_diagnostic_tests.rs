@@ -70,7 +70,7 @@ fn extract_backend_failure() -> (XbergError, anyhow::Error) {
     let raw = runtime.block_on(xberg::extract(ExtractInput::from_uri(fixture), &config));
     drop(runtime);
     let raw_calls = backend.calls.load(Ordering::Relaxed);
-    let cli = extract_input_sync(ExtractInputSource::Uri(fixture.into()), None, &config);
+    let cli = extract_input_sync(ExtractInputSource::Uri(fixture.into()), None, &config, None);
     let total_calls = backend.calls.load(Ordering::Relaxed);
     unregister_ocr_backend(BACKEND_NAME).expect("unregister the diagnostic test backend");
 

@@ -33,11 +33,21 @@ use crate::types::{BoundingBox, FormFieldType, PdfFormField, ProcessingWarning};
 /// failures (issue #73) that would otherwise make a form-bearing PDF indistinguishable from
 /// one with no form at all. A document with no AcroForm and no XFA (the common case) produces
 /// no warnings — only actual failures are reported.
-pub(crate) fn extract_form_fields(doc: &mut NativeDocument) -> (Vec<PdfFormField>, Vec<ProcessingWarning>) {
+pub(crate) fn extract_form_fields(
+    doc: &mut NativeDocument,
+    truncated: bool,
+) -> (Vec<PdfFormField>, Vec<ProcessingWarning>) {
+    use xberg_native_pdf::extractors::forms::FormExtractor;
+
     let mut fields = Vec::new();
     let mut warnings = Vec::new();
 
-    match xberg_native_pdf::extractors::forms::FormExtractor::extract_fields(&doc.doc) {
+    let acroform_fields = if truncated {
+        FormExtractor::extract_visible_page_fields(&doc.doc)
+    } else {
+        FormExtractor::extract_fields(&doc.doc)
+    };
+    match acroform_fields {
         Ok(native_fields) => {
             fields.extend(native_fields.into_iter().map(map_form_field));
             tracing::debug!("extracted {} AcroForm fields", fields.len());
@@ -52,6 +62,11 @@ pub(crate) fn extract_form_fields(doc: &mut NativeDocument) -> (Vec<PdfFormField
                 message: std::borrow::Cow::Owned(format!("AcroForm field extraction failed: {e}")),
             });
         }
+    }
+
+    // The XFA model has no physical-page attribution, so its fields cannot be scoped to a prefix.
+    if truncated {
+        return (fields, warnings);
     }
 
     match extract_xfa_fields(doc) {

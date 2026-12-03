@@ -2,6 +2,19 @@ use super::super::*;
 use super::pdf_fixtures::*;
 
 #[test]
+fn prefix_extraction_only_populates_the_visible_page_cache() {
+    let mut doc = PdfDocument::from_bytes(super::common::build_multi_page_pdf(80)).unwrap();
+    assert_eq!(doc.limit_pages(65).unwrap(), Some(80));
+    // Reading the 65th page triggers the bulk page-tree walk.
+    for index in doc.page_indices() {
+        doc.get_page(index).unwrap();
+    }
+    assert_eq!(doc.page_cache.lock_or_recover().len(), 65);
+    assert_eq!(doc.all_page_refs().unwrap().len(), 65);
+    assert!(doc.get_page(65).is_err());
+}
+
+#[test]
 fn test_page_inherits_mediabox() {
     let mut pdf = b"%PDF-1.4\n".to_vec();
 

@@ -642,6 +642,7 @@ pub(crate) fn extract_all_from_native_document(
     doc: &mut crate::pdf::native::NativeDocument,
     config: &ExtractionConfig,
     outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry],
+    truncated: bool,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -1284,7 +1285,7 @@ pub(crate) fn extract_all_from_native_document(
         skipped_stages.push("form fields");
     }
     let form_fields = if !cut_short && form_fields_requested {
-        let (fields, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc);
+        let (fields, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc, truncated);
         extraction_warnings.extend(form_warnings);
         fields
     } else {

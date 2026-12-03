@@ -21,9 +21,10 @@ thread_local! {
 
 /// Traversal state shared across one AcroForm field-tree walk. ~keep
 #[derive(Default)]
-struct FieldWalk {
+struct FieldWalk<'a> {
     visited: HashSet<ObjectRef>,
     visited_fields: usize,
+    visible_fields: Option<&'a HashSet<ObjectRef>>,
     /// Keep choice values as export values (what FDF/XFDF `/V` must carry) instead of display text.
     export_values: bool,
 }
@@ -307,14 +308,69 @@ impl FormExtractor {
     /// ```
     #[tracing::instrument(name = "pdf.extract_fields", skip_all)]
     pub fn extract_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
-        let result = Self::extract_fields_impl(doc, false);
+        let result = Self::extract_fields_impl(doc, false, None);
         if let Err(error) = &result {
             crate::error::trace_failure("extract_form_fields", error);
         }
         result
     }
 
-    fn extract_fields_impl(doc: &PdfDocument, export_values: bool) -> Result<Vec<FormField>> {
+    /// Extract AcroForm fields associated with widgets on visible pages.
+    pub fn extract_visible_page_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
+        if doc
+            .catalog()?
+            .as_dict()
+            .is_some_and(|dict| !dict.contains_key("AcroForm"))
+        {
+            return Ok(Vec::new());
+        }
+        let mut visible_fields = HashSet::new();
+        for index in 0..doc.page_count()? {
+            let Ok(page) = doc.get_page_shared(index) else {
+                continue;
+            };
+            let Some(annotations) = page.as_dict().and_then(|dict| dict.get("Annots")) else {
+                continue;
+            };
+            let Ok(Object::Array(annotations)) = Self::resolve_object(doc, annotations) else {
+                continue;
+            };
+            for annotation in annotations {
+                let Some(reference) = annotation.as_reference() else {
+                    continue;
+                };
+                let Ok(widget) = doc.load_object_shared(reference) else {
+                    continue;
+                };
+                let Some(dict) = widget.as_dict() else { continue };
+                if dict.get("Subtype").and_then(Object::as_name) != Some("Widget") {
+                    continue;
+                }
+                visible_fields.insert(reference);
+                let mut parent = dict.get("Parent").and_then(Object::as_reference);
+                for _ in 0..MAX_PARENT_DEPTH {
+                    let Some(reference) = parent else { break };
+                    if !visible_fields.insert(reference) {
+                        break;
+                    }
+                    let Ok(field) = doc.load_object_shared(reference) else {
+                        break;
+                    };
+                    parent = field
+                        .as_dict()
+                        .and_then(|dict| dict.get("Parent"))
+                        .and_then(Object::as_reference);
+                }
+            }
+        }
+        Self::extract_fields_impl(doc, false, Some(&visible_fields))
+    }
+
+    fn extract_fields_impl(
+        doc: &PdfDocument,
+        export_values: bool,
+        visible_fields: Option<&HashSet<ObjectRef>>,
+    ) -> Result<Vec<FormField>> {
         let catalog = doc.catalog()?;
         let catalog_dict = catalog
             .as_dict()
@@ -347,6 +403,7 @@ impl FormExtractor {
         let mut result = Vec::new();
         let mut walk = FieldWalk {
             export_values,
+            visible_fields,
             ..FieldWalk::default()
         };
         for field_ref in fields_array {
@@ -377,10 +434,15 @@ impl FormExtractor {
         field_ref: &Object,
         parent_name: &str,
         depth: usize,
-        walk: &mut FieldWalk,
+        walk: &mut FieldWalk<'_>,
         result: &mut Vec<FormField>,
     ) -> Result<()> {
         let object_ref = field_ref.as_reference();
+        if let Some(visible_fields) = walk.visible_fields
+            && object_ref.is_none_or(|reference| !visible_fields.contains(&reference))
+        {
+            return Ok(());
+        }
         if depth > MAX_FIELD_DEPTH || walk.visited_fields >= MAX_FIELD_COUNT {
             return Ok(());
         }
@@ -482,7 +544,7 @@ impl FormExtractor {
         field_dict: &std::collections::HashMap<String, Object>,
         full_name: &str,
         depth: usize,
-        walk: &mut FieldWalk,
+        walk: &mut FieldWalk<'_>,
         result: &mut Vec<FormField>,
     ) -> Result<bool> {
         let Some(kids_ref) = field_dict.get("Kids") else {
@@ -854,7 +916,7 @@ impl FormExtractor {
     /// FormExtractor::export_fdf(&mut doc, "form_data.fdf")?;
     /// ```
     pub fn export_fdf(doc: &PdfDocument, output_path: impl AsRef<std::path::Path>) -> Result<()> {
-        let fields = Self::extract_fields_impl(doc, true)?;
+        let fields = Self::extract_fields_impl(doc, true, None)?;
         let writer = crate::fdf::FdfWriter::from_fields(fields);
         writer.write_to_file(output_path)
     }
@@ -878,7 +940,7 @@ impl FormExtractor {
     /// FormExtractor::export_xfdf(&mut doc, "form_data.xfdf")?;
     /// ```
     pub fn export_xfdf(doc: &PdfDocument, output_path: impl AsRef<std::path::Path>) -> Result<()> {
-        let fields = Self::extract_fields_impl(doc, true)?;
+        let fields = Self::extract_fields_impl(doc, true, None)?;
         let writer = crate::fdf::XfdfWriter::from_fields(fields);
         writer.write_to_file(output_path)
     }

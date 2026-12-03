@@ -187,3 +187,21 @@ fn paired_actual_classifier_without_backend_keeps_layout_work_disabled() {
         crate::core::config::concurrency::LayoutBatchWorkload::None
     );
 }
+
+#[test]
+fn pdf_prefixes_have_distinct_content_cache_keys() {
+    let base = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
+    let mut item = paired(None);
+    let full_key = content_cache_key(&item.input, &base).unwrap();
+    assert_eq!(content_cache_key(&item, &base).unwrap(), full_key);
+    item.pdf_page_limit = Some(1);
+    let one = content_cache_key(&item, &base).unwrap();
+    item.pdf_page_limit = Some(2);
+    let two = content_cache_key(&item, &base).unwrap();
+    assert_ne!(one, two);
+    assert_ne!(one, full_key);
+    assert_ne!(two, full_key);
+}
