@@ -206,8 +206,10 @@ pub(crate) async fn vlm_ocr(
     });
 
     let mut request = ChatCompletionRequest::default();
-    request.model =
-        super::client::request_model_for(&normalize_vlm_model(&config.model, config.base_url.as_deref()), config);
+    // ~keep No prefix normalization here: the client is built with `config.model` as its model
+    // hint, and liter-llm strips a hint provider's `provider/` prefix itself whenever a
+    // `base_url` is set, so OpenAI's own endpoint receives the bare model name (#1339, #3590).
+    request.model = super::client::request_model(config);
     request.messages = vec![message];
     super::client::apply_request_time_params(&mut request, config)?;
 
@@ -279,28 +281,6 @@ pub(crate) fn build_vlm_result(
         ocr_internal_document,
         ..Default::default()
     })
-}
-
-/// Normalize the VLM model id for the target endpoint.
-///
-/// liter-llm uses a leading `openai/` segment purely to route to its built-in
-/// OpenAI provider; it is not part of the model id the API understands. When the
-/// caller points at OpenAI's own REST endpoint via a custom `base_url` (e.g. a
-/// regional `https://eu.api.openai.com/v1/`), that endpoint rejects the prefixed
-/// form as an invalid model id (issue #1339). Strip the prefix only in that case.
-///
-/// The strip is keyed on the base_url targeting `openai.com` on purpose: gateways
-/// such as OpenRouter or Together are also reached through a custom `base_url` but
-/// require an `org/model` id verbatim, so they must never have a prefix stripped.
-/// With no `base_url` the prefix is what routes liter-llm, so it is left intact.
-fn normalize_vlm_model(model: &str, base_url: Option<&str>) -> String {
-    if let Some(url) = base_url
-        && url.contains("openai.com")
-        && let Some(stripped) = model.strip_prefix("openai/")
-    {
-        return stripped.to_string();
-    }
-    model.to_string()
 }
 
 /// Matches LaTeX math the model was instructed to emit via
@@ -471,38 +451,111 @@ mod tests {
         assert!(!prompt.contains("language:"));
     }
 
-    /// Regression tests for issue #1339: an `openai/`-prefixed model must be sent
-    /// bare to OpenAI's own custom endpoint, but left untouched for gateways and for
-    /// the default (no base_url) provider-routed path.
-    #[test]
-    fn test_normalize_vlm_model_strips_prefix_for_openai_endpoint() {
+    /// Regression test for issue #1339, kept for #3590: an `openai/`-prefixed model sent to
+    /// OpenAI's own endpoint must reach the wire as the bare model name. The client's model
+    /// hint keeps the prefix only when the configured `base_url` targets `openai.com`, so the
+    /// mock's base URL carries that marker in its path: a loopback server cannot own the host
+    /// the decision reads, and the request itself never leaves the machine.
+    /// A gateway can put `openai.com` in its path. Only the hostname decides whether an
+    /// `openai/` model is stripped, so this request must reach the gateway verbatim — the
+    /// hostname-based OpenAI classification itself is unit-tested in `client::tests`.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn test_vlm_ocr_keeps_model_verbatim_for_a_gateway_path_containing_openai_com() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai.com/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "test",
+                "object": "chat.completion",
+                "created": 12345,
+                "model": "gpt-4o-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": "ok" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let config = crate::core::config::LlmConfig {
+            model: "openai/gpt-4o-mini".to_string(),
+            api_key: Some("test-key".to_string()),
+            base_url: Some(format!("{}/openai.com/v1", server.uri())),
+            load_env: Some(false),
+            max_retries: Some(0),
+            ..Default::default()
+        };
+
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+            .await
+            .expect("the mock endpoint answers the request");
+        assert_eq!(text, "ok");
+
+        let requests = server.received_requests().await.expect("wiremock records requests");
+        assert_eq!(requests.len(), 1, "expected exactly one chat request");
+        let body: serde_json::Value = requests[0].body_json().expect("JSON request body");
         assert_eq!(
-            super::normalize_vlm_model("openai/gpt-4o-mini", Some("https://eu.api.openai.com/v1/")),
-            "gpt-4o-mini"
+            body.get("model").and_then(serde_json::Value::as_str),
+            Some("openai/gpt-4o-mini"),
+            "an openai.com path segment does not make the gateway OpenAI's endpoint"
         );
     }
 
-    #[test]
-    fn test_normalize_vlm_model_keeps_prefix_without_base_url() {
-        assert_eq!(
-            super::normalize_vlm_model("openai/gpt-4o-mini", None),
-            "openai/gpt-4o-mini"
-        );
-    }
+    /// A gateway reached through `base_url` (OpenRouter, Together, a LiteLLM proxy) routes on
+    /// the `org/model` id, so a configured `openai/<model>` must reach it verbatim — the
+    /// guarantee the deleted `test_normalize_vlm_model_keeps_prefix_for_gateway_base_url`
+    /// encoded for the old helper. The loopback mock stands in for the gateway's host.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn test_vlm_ocr_sends_verbatim_model_to_gateway_endpoint() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    #[test]
-    fn test_normalize_vlm_model_keeps_prefix_for_gateway_base_url() {
-        assert_eq!(
-            super::normalize_vlm_model("openai/gpt-4o", Some("https://openrouter.ai/api/v1")),
-            "openai/gpt-4o"
-        );
-    }
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "test",
+                "object": "chat.completion",
+                "created": 12345,
+                "model": "openai/gpt-4o",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": "ok" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
-    #[test]
-    fn test_normalize_vlm_model_leaves_unprefixed_model_untouched() {
+        let config = crate::core::config::LlmConfig {
+            model: "openai/gpt-4o".to_string(),
+            api_key: Some("test-key".to_string()),
+            base_url: Some(format!("{}/api/v1", server.uri())),
+            load_env: Some(false),
+            max_retries: Some(0),
+            ..Default::default()
+        };
+
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+            .await
+            .expect("the mock endpoint answers the request");
+        assert_eq!(text, "ok");
+
+        let requests = server.received_requests().await.expect("wiremock records requests");
+        assert_eq!(requests.len(), 1, "expected exactly one chat request");
+        let body: serde_json::Value = requests[0].body_json().expect("JSON request body");
         assert_eq!(
-            super::normalize_vlm_model("gpt-4o-mini", Some("https://eu.api.openai.com/v1/")),
-            "gpt-4o-mini"
+            body.get("model").and_then(serde_json::Value::as_str),
+            Some("openai/gpt-4o"),
+            "a gateway must receive the configured org/model id verbatim"
         );
     }
 
