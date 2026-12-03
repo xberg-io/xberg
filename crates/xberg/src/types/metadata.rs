@@ -1169,10 +1169,15 @@ impl HtmlMetadata {
 #[cfg(feature = "html")]
 impl From<html_to_markdown_rs::HtmlMetadata> for HtmlMetadata {
     fn from(metadata: html_to_markdown_rs::HtmlMetadata) -> Self {
-        let text_dir = metadata.document.text_direction.map(|td| match td {
-            html_to_markdown_rs::TextDirection::LeftToRight => TextDirection::LeftToRight,
-            html_to_markdown_rs::TextDirection::RightToLeft => TextDirection::RightToLeft,
-            html_to_markdown_rs::TextDirection::Auto => TextDirection::Auto,
+        // A direction added upstream later must not stop the build; it degrades to Auto.
+        let text_dir = metadata.document.text_direction.map(|td| {
+            #[allow(unreachable_patterns)]
+            match td {
+                html_to_markdown_rs::TextDirection::LeftToRight => TextDirection::LeftToRight,
+                html_to_markdown_rs::TextDirection::RightToLeft => TextDirection::RightToLeft,
+                html_to_markdown_rs::TextDirection::Auto => TextDirection::Auto,
+                _ => TextDirection::Auto,
+            }
         });
 
         HtmlMetadata {
@@ -1205,13 +1210,18 @@ impl From<html_to_markdown_rs::HtmlMetadata> for HtmlMetadata {
                     href: l.href,
                     text: l.text,
                     title: l.title,
-                    link_type: match l.link_type {
-                        html_to_markdown_rs::LinkType::Anchor => LinkType::Anchor,
-                        html_to_markdown_rs::LinkType::Internal => LinkType::Internal,
-                        html_to_markdown_rs::LinkType::External => LinkType::External,
-                        html_to_markdown_rs::LinkType::Email => LinkType::Email,
-                        html_to_markdown_rs::LinkType::Phone => LinkType::Phone,
-                        html_to_markdown_rs::LinkType::Other => LinkType::Other,
+                    // A link kind added upstream later must not stop the build; it is Other.
+                    link_type: {
+                        #[allow(unreachable_patterns)]
+                        match l.link_type {
+                            html_to_markdown_rs::LinkType::Anchor => LinkType::Anchor,
+                            html_to_markdown_rs::LinkType::Internal => LinkType::Internal,
+                            html_to_markdown_rs::LinkType::External => LinkType::External,
+                            html_to_markdown_rs::LinkType::Email => LinkType::Email,
+                            html_to_markdown_rs::LinkType::Phone => LinkType::Phone,
+                            html_to_markdown_rs::LinkType::Other => LinkType::Other,
+                            _ => LinkType::Other,
+                        }
                     },
                     rel: l.rel,
                     attributes: l.attributes.into_iter().map(Into::into).collect(),
