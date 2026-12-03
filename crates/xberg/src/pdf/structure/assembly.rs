@@ -1449,6 +1449,10 @@ const TABLE_ROW_ABOVE_EM: f32 = 1.5;
 /// while its own first line is drawn over the table's columns, below a row of the table: that
 /// line decides, so a formula set under a table's heading and grouped with the lines above the
 /// table follows the table. A line level with the table's top row keeps the block's place.
+///
+/// The line must also end below the table's top. A first line whose own extent reaches above
+/// that top is not drawn under a row of the table: on a sideways scan it is the page's vertical
+/// text, whose column can overlap the table while spanning the whole page.
 fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_x: Option<(f32, f32)>) -> Option<f32> {
     let anchor = paragraph_vertical_anchor(paragraph)?;
     let straddles = paragraph
@@ -1467,9 +1471,15 @@ fn paragraph_anchor_against_table(paragraph: &PdfParagraph, table_y: f32, table_
             .iter()
             .map(|segment| segment.x + segment.width)
             .fold(f32::NEG_INFINITY, f32::max);
+        let top = line
+            .segments
+            .iter()
+            .map(|segment| segment.y + segment.height)
+            .fold(f32::NEG_INFINITY, f32::max);
         line.baseline_y
             .filter(|baseline| baseline.is_finite())
             .filter(|baseline| *baseline < table_y - line.dominant_font_size * TABLE_ROW_ABOVE_EM)
+            .filter(|_| top <= table_y)
             .filter(|_| horizontal_ranges_overlap(left, right, table_left, table_right))
     };
     Some(if straddles {
@@ -4287,6 +4297,38 @@ mod tests {
         let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
 
         assert_eq!(page_element_labels(&document), ["Answer 28", "<table>", "Exercise 11"]);
+    }
+
+    /// A sideways scan's heading is a vertical column in the page frame: its x range can overlap
+    /// a table's columns while the line spans the page, so it is not a line drawn under a table
+    /// row and must not pull that table above the heading.
+    #[test]
+    fn test_vertical_heading_column_over_a_table_stays_first() {
+        let mut heading = make_paragraph_at("Cedar Company Ledger Summary", None, 122.0);
+        let segment = &mut heading.lines[0].segments[0];
+        segment.x = 48.0;
+        segment.y = 122.0;
+        segment.width = 38.0;
+        segment.height = 1393.0;
+        heading.block_bbox = Some((48.0, 122.0, 86.0, 1515.0));
+        let pages = vec![vec![heading]];
+        let tables = [(50.16, 342.48), (420.0, 711.36)]
+            .into_iter()
+            .map(|(left, right)| {
+                let mut table = make_table_in_box("| Cell |", left, right, 270.48);
+                if let Some(bbox) = table.bounding_box.as_mut() {
+                    bbox.y0 = 28.8;
+                }
+                table
+            })
+            .collect::<Vec<_>>();
+
+        let document = assemble_internal_document(pages, &tables, None, &[], &Default::default());
+
+        assert_eq!(
+            page_element_labels(&document),
+            ["Cedar Company Ledger Summary", "<table>", "<table>"]
+        );
     }
 
     /// Gutenberg 33283 p59: a formula level with a table's top row, grouped with the lines above
