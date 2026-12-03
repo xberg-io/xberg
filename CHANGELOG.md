@@ -81,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **ocr:** a page recovered from its embedded images on the batched page route and the multi-page pipeline recovery keeps the headings, lists and paragraphs of VLM or candle backend reads parsed from Markdown, alongside its tables, instead of flattening them. Multi-page recovery switches to the structured document only when every page with text kept a parsed document and every recovered table sits on such a page; otherwise the whole result keeps the flat output, as does a plain-text backend (#3579).
+- **xlsx:** `spreadsheet_options.final_view` (default `false`) renders `.xlsx` and `.xls` spreadsheets as a reader sees them: hidden and very-hidden sheets, hidden or zero-width columns, and hidden or zero-height rows are omitted; cells covered by a merged range are blank; and values are rendered with their saved number format (`12.5%`, `0007`) on a best-effort basis, falling back to the raw value for a format it does not render (`.xls` scientific notation included), while saved formula results are kept. When a workbook's visibility records cannot be read, the raw visibility is kept and an `excel_final_view` warning is emitted. The CLI exposes it as `--spreadsheet-final-view`. Raw extraction is unchanged (#3444).
 
 ### Changed
 
@@ -90,12 +91,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a scan whose page render is refused and whose embedded-image retry reads with a low mean confidence is kept under the default `discard_suspected_ocr_noise = false`, so a one-page PDF returns its text instead of an error. The retry read is refused only when its render was dimension-clamped and suspected as noise, or when it is low in confidence and `discard_suspected_ocr_noise` is true. The page-level OCR route now judges the read by the caller's quality thresholds, and a refused read leaves no "text was retained" warning (#3678)
+
 - **config:** layout detection with plaintext output is rejected with a validation error, since plaintext discards the headings, lists and tables layout detection produces. The benchmark harness refuses the combination in its in-process config builder too.
 - **layout:** when layout assembly drops elements no detection covers, the pipeline keeps the plain image read instead of publishing the assembly, on both the cached-element and region paths; the comparison candidate is read with layout cleared, so it measures what the plain route reads.
 - **ocr:** a table or formula detected in a render below the legibility floor no longer vetoes the source strips that read the page; a retry read from a dimension-clamped render is refused; and the embedded-image pass no longer re-reads a picture whose page retry already recovered nothing.
 - **deps:** geo 0.34, liter-llm 2.8.0, jsonschema 0.64, rmcp 3.12.1, unhwp 0.24.2 and windows-sys 0.101; liter-llm 2.8.0's fallible client builder and `cache_control` content part are adopted.
 - **docx:** a paragraph's style, list level and numbering now come from its current properties, not from the older ones a tracked formatting change (`w:pPrChange`) records. A paragraph whose numbering was removed is no longer numbered, and with `include_hidden_text: false` a paragraph whose current style hides it is dropped while one whose old style hid it is kept. A paragraph whose `w:numPr` sets `w:numId` without `w:ilvl` is now a list item at level 0, where it was written as plain text. (#3653)
 - **docx:** a table's style, width, alignment, layout, look, borders, cell margins, indent and caption now come from its current `w:tblPr`, not from the older properties a tracked formatting change (`w:tblPrChange`) records, so a table whose caption was changed is no longer extracted with its old caption. A property after the `w:tblPrChange` is no longer ignored. The column widths in `w:tblGridChange` (the table's previous grid) are no longer added to the table's grid. (#3658)
+- **doc:** a table nested inside another table's cell keeps its text only in the nested table, with its rows and columns intact, instead of also flattening that text into the outer cell. (#3673)
 
 ## [1.5.5] - 2026-11-30
 

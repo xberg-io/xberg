@@ -505,8 +505,16 @@ fn should_preserve_dense_xlsx_output_after_position_only_preflight() {
         XlsxSheetShape::Dense
     );
     let mut warnings = Vec::new();
-    let sheet =
-        process_xlsx_sheet_safe(&mut workbook, "Sheet1", false, SheetFormulas::default(), &mut warnings).unwrap();
+    let sheet = process_xlsx_sheet_safe(
+        &mut workbook,
+        "Sheet1",
+        false,
+        SheetFormulas::default(),
+        &mut warnings,
+        XlsxSheetView::Raw,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+    )
+    .unwrap();
 
     assert_eq!(sheet.row_count, 2);
     assert_eq!(sheet.col_count, 2);
@@ -543,8 +551,16 @@ fn should_preserve_pathological_sparse_xlsx_output_after_reopening_reader() {
         XlsxSheetShape::Sparse
     );
     let mut warnings = Vec::new();
-    let sheet =
-        process_xlsx_sheet_safe(&mut workbook, "Sheet1", false, SheetFormulas::default(), &mut warnings).unwrap();
+    let sheet = process_xlsx_sheet_safe(
+        &mut workbook,
+        "Sheet1",
+        false,
+        SheetFormulas::default(),
+        &mut warnings,
+        XlsxSheetView::Raw,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+    )
+    .unwrap();
 
     assert_eq!(sheet.row_count, 1_048_575);
     assert_eq!(sheet.col_count, 16_384);
@@ -630,6 +646,22 @@ Target="xl/workbook.xml"/>
 }
 
 const WORKSHEET_REL: &str = r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>"#;
+
+/// A `styles.xml` with one custom number format and the given `cellXfs` entries.
+fn styles_with_format(format_code: &str, cell_xfs: &str) -> String {
+    let count = cell_xfs.matches("<xf ").count();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="{format_code}"/></numFmts>
+  <fonts count="1"><font/></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border/></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="{count}">{cell_xfs}</cellXfs>
+</styleSheet>"#
+    )
+}
 
 /// xberg-io/xberg#84: a sheet declared in `workbook.xml`/`workbook.xml.rels`
 /// whose worksheet part is missing from the zip must not silently vanish —
@@ -818,6 +850,50 @@ fn should_record_hidden_sheets_in_workbook_metadata() {
     );
     let hidden_sheet = workbook.sheets.iter().find(|s| s.name == "Hidden").unwrap();
     assert!(hidden_sheet.markdown.contains("Secret"));
+}
+
+#[test]
+fn should_keep_hidden_sheet_metadata_when_final_view_filters_content() {
+    let sheet_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <dimension ref="A1:B1"/>
+  <sheetData><row r="1"><c r="A1"><f>SUM(B1:B1)</f><v>5</v></c><c r="B1"><v>5</v></c></row></sheetData>
+  <hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>
+</worksheet>"#;
+    let sheet_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1"
+Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+Target="https://example.com/" TargetMode="External"/>
+</Relationships>"#;
+
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Hidden" sheetId="1" state="hidden" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.to_vec()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.to_vec()),
+        ],
+    );
+
+    let (workbook, _warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &test_limits(10_000),
+        SpreadsheetOptions { final_view: true },
+    )
+    .expect("workbook must parse");
+
+    assert!(workbook.sheets.is_empty(), "final view omits hidden sheet content");
+    assert_eq!(
+        workbook.metadata.get("formulas_Hidden").map(String::as_str),
+        Some("A1=SUM(B1:B1)")
+    );
+    assert_eq!(
+        workbook.metadata.get("hyperlinks_Hidden").map(String::as_str),
+        Some("A1=https://example.com/")
+    );
 }
 
 /// xberg-io/xberg#89 / #119: non-empty cell formulas must be recoverable from
@@ -1022,8 +1098,16 @@ fn should_warn_when_named_sheet_range_cannot_be_read() {
     names.push("Definitely-Not-A-Real-Sheet".to_owned());
 
     let mut warnings = Vec::new();
-    let (sheets, _extra_metadata) =
-        process_named_sheets(&mut workbook, &names, &mut warnings, &SkippedSheets::default());
+    let (sheets, _extra_metadata) = process_named_sheets(
+        &mut workbook,
+        &names,
+        &mut warnings,
+        &SkippedSheets::default(),
+        SpreadsheetOptions::default(),
+        None,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+    )
+    .expect("sheet processing succeeds");
 
     assert_eq!(
         sheets.len(),
@@ -1062,6 +1146,311 @@ fn should_truncate_xlsx_before_reading_cells_after_an_oversized_box_gh2296() {
     );
 }
 
+#[test]
+fn should_keep_retained_prefix_formats_when_a_discarded_cell_is_unreadable() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" s="1"><v>0.125</v></c></row>
+        <row r="2"><c r="E2"><v>2</v></c><c r="INVALID"><v>3</v></c></row></sheetData>
+        </worksheet>"#;
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
+  <fonts count="1"><font/></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border/></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>"#;
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
+            ("xl/styles.xml", styles_xml.as_bytes().to_vec()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 8,
+        ..Default::default()
+    };
+
+    let (workbook, _warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a truncated sheet must still extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["12.5%".to_string()]],
+        "the retained cell keeps its format even though the discarded suffix is unreadable"
+    );
+}
+
+#[test]
+fn should_filter_hidden_rows_from_a_truncated_final_view_sheet() {
+    let bytes = make_xlsx_with_worksheet(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <dimension ref="A1:A3"/>
+        <sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>header</t></is></c></row>
+        <row r="2" hidden="true"><c r="A2" t="inlineStr"><is><t>secret</t></is></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>tail</t></is></c></row>
+        </sheetData></worksheet>"#,
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 2,
+        ..Default::default()
+    };
+    // The same truncated read without final view proves the hidden row really is kept there,
+    // so the assertion below exercises the filter rather than an untruncated sheet.
+    let (raw, _) = read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions::default())
+        .expect("the control read must extract");
+    assert_eq!(
+        raw.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()], vec!["secret".to_string()]]
+    );
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a truncated sheet must still extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()]],
+        "the hidden kept row must be filtered, not shown"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("was truncated to its first 2 rows")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn should_read_final_view_visibility_when_the_container_exceeds_the_archive_budget() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>header</t></is></c></row>
+        <row r="2" hidden="true"><c r="A2" t="inlineStr"><is><t>secret</t></is></c></row>
+        </sheetData></worksheet>"#;
+    // Long-named empty members push the ZIP container over the budget while the
+    // uncompressed payload stays under it.
+    let filler_names: Vec<String> = (0..20)
+        .map(|index| format!("xl/padding/{}_{index}.xml", "a".repeat(90)))
+        .collect();
+    let mut parts: Vec<(&str, Vec<u8>)> = vec![("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec())];
+    for name in &filler_names {
+        parts.push((name.as_str(), Vec::new()));
+    }
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &parts,
+    );
+    assert!(
+        bytes.len() > 4096,
+        "the fixture must exceed the archive budget: {} bytes",
+        bytes.len()
+    );
+    let limits = SecurityLimits {
+        max_archive_size: 4096,
+        ..Default::default()
+    };
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("the workbook must extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["header".to_string()]],
+        "visibility must come from the validated archive, not a byte prefix"
+    );
+    assert!(
+        !warnings.iter().any(|warning| warning.source == "excel_final_view"),
+        "the visible ZIP must not report an unreadable visibility pass: {warnings:?}"
+    );
+}
+
+#[test]
+fn should_apply_the_default_xlsx_number_format_outside_the_styled_range() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1"><v>12.5</v></c></row></sheetData>
+        </worksheet>"#;
+    let styles = styles_with_format(
+        "0.00",
+        r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
+            ("xl/styles.xml", styles.into_bytes()),
+        ],
+    );
+
+    let (workbook, _warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &SecurityLimits::default(),
+        SpreadsheetOptions { final_view: true },
+    )
+    .expect("the workbook must extract");
+
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["12.50".to_string()]],
+        "an unstyled cell still uses style 0's saved number format"
+    );
+}
+
+#[test]
+fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
+    let format = format!("0{}", "\\A".repeat(200));
+    let hidden = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c></row></sheetData>
+        </worksheet>"#;
+    let visible = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData>
+        </worksheet>"#,
+        "x".repeat(201)
+    );
+    let styles = styles_with_format(
+        &format,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Hidden" sheetId="1" state="hidden" r:id="rId1"/><sheet name="Visible" sheetId="2" r:id="rId2"/></sheets>"#,
+        &format!(
+            "{WORKSHEET_REL}\
+             <Relationship Id=\"rId2\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" \
+             Target=\"worksheets/sheet2.xml\"/>"
+        ),
+        &[
+            ("xl/worksheets/sheet1.xml", hidden.as_bytes().to_vec()),
+            ("xl/worksheets/sheet2.xml", visible.into_bytes()),
+            ("xl/styles.xml", styles.into_bytes()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_content_size: 401,
+        ..Default::default()
+    };
+
+    let (workbook, _warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("the visible sheet must still extract");
+
+    assert_eq!(workbook.sheets.len(), 1, "only the visible sheet is returned");
+    assert_eq!(workbook.sheets[0].name, "Visible");
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["x".repeat(201)]],
+        "the hidden sheet's rendered text must not consume the visible sheet's allowance"
+    );
+}
+#[test]
+fn should_restore_a_failed_sheets_text_charge() {
+    let format = format!("0{}", "\\A".repeat(200));
+    let first = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c><c r="B1" s="1"><v>3</v></c></row></sheetData>
+        </worksheet>"#;
+    let second = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData>
+        </worksheet>"#,
+        "y".repeat(300)
+    );
+    let styles = styles_with_format(
+        &format,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" r:id="rId2"/></sheets>"#,
+        &format!(
+            "{WORKSHEET_REL}\
+             <Relationship Id=\"rId2\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" \
+             Target=\"worksheets/sheet2.xml\"/>"
+        ),
+        &[
+            ("xl/worksheets/sheet1.xml", first.as_bytes().to_vec()),
+            ("xl/worksheets/sheet2.xml", second.into_bytes()),
+            ("xl/styles.xml", styles.into_bytes()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_content_size: 401,
+        ..Default::default()
+    };
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a failed sheet must not abort the workbook");
+
+    assert_eq!(workbook.sheets.len(), 1, "only the second sheet fits");
+    assert_eq!(workbook.sheets[0].name, "Second");
+    assert_eq!(
+        workbook.sheets[0].table_cells.as_ref().unwrap(),
+        &[vec!["y".repeat(300)]],
+        "the failed sheet's text charge must not consume the next sheet's allowance"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'First' could not be processed")),
+        "{warnings:?}"
+    );
+}
+#[test]
+fn should_keep_truncated_formula_metadata_when_final_view_rendering_fails() {
+    let format = format!("0{}", "\\A".repeat(200));
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData>
+        <row r="1"><c r="A1" s="1"><f>1+1</f><v>2</v></c><c r="B1" s="1"><v>7</v></c></row>
+        <row r="2"><c r="A2"><v>8</v></c><c r="B2"><v>9</v></c></row>
+        </sheetData></worksheet>"#;
+    let styles = styles_with_format(
+        &format,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
+            ("xl/styles.xml", styles.into_bytes()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 2,
+        max_content_size: 401,
+        ..Default::default()
+    };
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("a render failure must not abort the workbook");
+
+    assert!(workbook.sheets.is_empty(), "the truncated sheet is skipped");
+    assert_eq!(
+        workbook.metadata.get("formulas_Sheet1").map(String::as_str),
+        Some("A1=1+1"),
+        "formula metadata from the kept prefix survives the render failure"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.message.contains("Sheet 'Sheet1' could not be processed")),
+        "{warnings:?}"
+    );
+}
 /// An XLSX sheet that tripped `max_table_cells` after its leading rows keeps only those rows, with a
 /// warning naming the kept row count.
 fn assert_sheet_truncated_for_cell_limit(

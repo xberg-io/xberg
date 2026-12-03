@@ -212,6 +212,14 @@ pub struct ExtractionOverrides {
     #[arg(long, value_enum)]
     pub jupyter_cell_rendering: Option<JupyterCellRenderingArg>,
 
+    /// For XLS/XLSX: extract what a reader sees in the saved workbook — visible
+    /// sheets, rows and columns, merged ranges, and saved number formats —
+    /// instead of the raw saved cells (default: false).
+    ///
+    /// A bare flag enables it; use `--spreadsheet-final-view=false` to disable it.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub spreadsheet_final_view: Option<bool>,
+
     /// Enable quality post-processing.
     #[cfg(feature = "analysis")]
     #[arg(long)]
@@ -464,6 +472,7 @@ impl ExtractionOverrides {
         self.apply_include_structure(config);
         self.apply_strict_parse(config);
         self.apply_jupyter_cell_rendering(config);
+        self.apply_spreadsheet_final_view(config);
         self.apply_layout(config);
         self.apply_acceleration(config);
         self.apply_concurrency(config);

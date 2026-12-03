@@ -56,4 +56,13 @@ impl ExtractionOverrides {
             config.jupyter_cell_rendering = rendering.into();
         }
     }
+
+    pub(super) fn apply_spreadsheet_final_view(&self, config: &mut ExtractionConfig) {
+        if let Some(final_view) = self.spreadsheet_final_view {
+            config
+                .spreadsheet_options
+                .get_or_insert_with(Default::default)
+                .final_view = final_view;
+        }
+    }
 }

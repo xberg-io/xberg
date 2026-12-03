@@ -1061,6 +1061,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpreadsheetConfig dco_decode_box_autoadd_spreadsheet_config(dynamic raw);
+
+  @protected
   StructuredExtractionConfig
   dco_decode_box_autoadd_structured_extraction_config(dynamic raw);
 
@@ -2511,6 +2514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpreadsheetConfig? dco_decode_opt_box_autoadd_spreadsheet_config(dynamic raw);
+
+  @protected
   StructuredExtractionConfig?
   dco_decode_opt_box_autoadd_structured_extraction_config(dynamic raw);
 
@@ -2962,6 +2968,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SparseEmbeddingPreset dco_decode_sparse_embedding_preset(dynamic raw);
+
+  @protected
+  SpreadsheetConfig dco_decode_spreadsheet_config(dynamic raw);
 
   @protected
   SsrfPolicy dco_decode_ssrf_policy(dynamic raw);
@@ -4133,6 +4142,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SparseEmbeddingConfig sse_decode_box_autoadd_sparse_embedding_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SpreadsheetConfig sse_decode_box_autoadd_spreadsheet_config(
     SseDeserializer deserializer,
   );
 
@@ -5975,6 +5989,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SpreadsheetConfig? sse_decode_opt_box_autoadd_spreadsheet_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StructuredExtractionConfig?
   sse_decode_opt_box_autoadd_structured_extraction_config(
     SseDeserializer deserializer,
@@ -6532,6 +6551,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SparseEmbeddingPreset sse_decode_sparse_embedding_preset(
     SseDeserializer deserializer,
   );
+
+  @protected
+  SpreadsheetConfig sse_decode_spreadsheet_config(SseDeserializer deserializer);
 
   @protected
   SsrfPolicy sse_decode_ssrf_policy(SseDeserializer deserializer);
@@ -8123,6 +8145,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_sparse_embedding_config(
     SparseEmbeddingConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_spreadsheet_config(
+    SpreadsheetConfig self,
     SseSerializer serializer,
   );
 
@@ -10473,6 +10501,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_spreadsheet_config(
+    SpreadsheetConfig? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_structured_extraction_config(
     StructuredExtractionConfig? self,
     SseSerializer serializer,
@@ -11192,6 +11226,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_sparse_embedding_preset(
     SparseEmbeddingPreset self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_spreadsheet_config(
+    SpreadsheetConfig self,
     SseSerializer serializer,
   );
 

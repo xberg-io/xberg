@@ -205,4 +205,11 @@ pub struct FileExtractionConfig {
     /// Override QR-code detection for this file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qr_codes: Option<bool>,
+
+    /// Override spreadsheet options for this file.
+    //
+    // Keep this field last: generated bindings build positional constructors in field
+    // order, so inserting a field before it would shift every later argument.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spreadsheet_options: Option<super::types::SpreadsheetConfig>,
 }

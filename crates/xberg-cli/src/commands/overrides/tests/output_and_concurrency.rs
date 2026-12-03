@@ -117,6 +117,17 @@ fn test_include_structure_applied() {
 }
 
 #[test]
+fn test_spreadsheet_final_view_applied() {
+    let mut config = ExtractionConfig::default();
+    let overrides = ExtractionOverrides {
+        spreadsheet_final_view: Some(true),
+        ..default_overrides()
+    };
+    overrides.apply(&mut config);
+    assert!(config.spreadsheet_options.unwrap().final_view);
+}
+
+#[test]
 fn test_strict_parse_applied() {
     let mut config = ExtractionConfig::default();
     assert!(!config.strict_parse);

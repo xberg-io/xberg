@@ -21,8 +21,8 @@ pub use self::file_config::FileExtractionConfig;
 pub use self::types::SvgOptions;
 pub use self::types::{
     ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
-    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions,
-    UrlExtractionConfig, UrlExtractionMode,
+    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, SpreadsheetConfig,
+    TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
 };
 
 #[cfg(test)]

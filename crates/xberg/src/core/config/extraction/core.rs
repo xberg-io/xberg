@@ -533,6 +533,16 @@ pub struct ExtractionConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.0.0"))]
     pub qr_codes: Option<bool>,
 
+    /// Spreadsheet-specific options (None = use defaults).
+    ///
+    /// `final_view` renders what a reader sees in the saved workbook instead of
+    /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
+    //
+    // Keep this field last: generated bindings build positional constructors in field
+    // order, so inserting a field before it would shift every later argument.
+    #[serde(default)]
+    pub spreadsheet_options: Option<super::types::SpreadsheetConfig>,
+
     /// Cooperative cancellation handle (`None` = no caller-initiated cancellation).
     ///
     /// Rust callers may supply a [`crate::cancellation::CancellationToken`], retain a
@@ -636,6 +646,7 @@ impl Default for ExtractionConfig {
             images: None,
             #[cfg(feature = "pdf")]
             pdf_options: None,
+            spreadsheet_options: None,
             token_reduction: None,
             language_detection: None,
             pages: None,
@@ -838,6 +849,7 @@ impl ExtractionConfig {
             ref images,
             #[cfg(feature = "pdf")]
             ref pdf_options,
+            ref spreadsheet_options,
             ref token_reduction,
             ref language_detection,
             ref pages,
@@ -913,6 +925,9 @@ impl ExtractionConfig {
         #[cfg(feature = "pdf")]
         if let Some(v) = pdf_options {
             config.pdf_options = Some(v.clone());
+        }
+        if let Some(v) = spreadsheet_options {
+            config.spreadsheet_options = Some(v.clone());
         }
         if let Some(v) = token_reduction {
             config.token_reduction = Some(v.clone());

@@ -647,6 +647,34 @@ let config = ExtractionConfig {
 };
 ```
 
+## Spreadsheet final-view mode for XLS and XLSX
+
+XLS and XLSX extraction keeps every saved cell by default, including hidden
+content and stored numeric values. Set `spreadsheet_options.final_view` to
+extract what a reader sees in the saved workbook: hidden and very-hidden
+sheets, hidden or zero-width columns, and hidden or zero-height rows
+are omitted; cells covered by a merged range are blank; and each value is
+rendered with its saved number format (`12.5%` stays `12.5%`, `0007` stays
+`0007`). Saved formula results are still used, so a formula whose result is
+`80` prints `80`.
+
+```rust title="spreadsheet_final_view.rs"
+use xberg::{ExtractionConfig, SpreadsheetConfig};
+
+let config = ExtractionConfig {
+    spreadsheet_options: Some(SpreadsheetConfig { final_view: true }),
+    ..Default::default()
+};
+```
+
+From the CLI, pass `--spreadsheet-final-view`:
+
+```sh
+xberg extract workbook.xlsx --content-format markdown --spreadsheet-final-view
+```
+
+The default (`false`) preserves the raw extraction behavior.
+
 ## Jupyter Notebook Cells
 
 Choose whether `.ipynb` extraction includes code-cell source, saved outputs, or

@@ -2655,6 +2655,10 @@ typedef struct XBERGSparseEmbeddingModelType XBERGSparseEmbeddingModelType;
  */
 typedef struct XBERGSparseEmbeddingPreset XBERGSparseEmbeddingPreset;
 /**
+ * Spreadsheet extraction options.
+ */
+typedef struct XBERGSpreadsheetConfig XBERGSpreadsheetConfig;
+/**
  * SSRF policy configuration.
  */
 typedef struct XBERGSsrfPolicy XBERGSsrfPolicy;
@@ -12371,6 +12375,15 @@ XBERGAlefHandle xberg_extraction_config_images(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extraction_config_pdf_options(XBERGAlefHandle handle);
 
 /**
+ * Get the `spreadsheet_options` field from a `ExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_spreadsheet_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
+
+/**
  * Get the `token_reduction` field from a `ExtractionConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_token_reduction_options_free`.
@@ -13492,6 +13505,15 @@ XBERGAlefHandle xberg_file_extraction_config_images(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_file_extraction_config_pdf_options(XBERGAlefHandle handle);
+
+/**
+ * Get the `spreadsheet_options` field from a `FileExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_spreadsheet_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_file_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
 
 /**
  * Get the `token_reduction` field from a `FileExtractionConfig`.
@@ -25036,6 +25058,36 @@ uintptr_t xberg_sparse_embedding_preset_max_length(XBERGAlefHandle handle);
  */
 char *xberg_sparse_embedding_preset_description(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Create a `SpreadsheetConfig` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_spreadsheet_config_free`.
+ */
+XBERGAlefHandle xberg_spreadsheet_config_from_json(const char *json);
+
+/**
+ * Serialize a `SpreadsheetConfig` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_spreadsheet_config_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `SpreadsheetConfig` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_spreadsheet_config_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `final_view` field from a `SpreadsheetConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_spreadsheet_config_final_view(XBERGAlefHandle handle);
 
 /**
  * Create a `SsrfPolicy` from a JSON string. Returns null on failure.
