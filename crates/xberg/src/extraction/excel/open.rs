@@ -677,7 +677,15 @@ fn parse_xlsx_workbook<R: Read + Seek>(
     let mut workbook =
         calamine::Xlsx::new(reader).map_err(|e| XbergError::parsing(format!("Failed to parse XLSX: {e}")))?;
     let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-    process_xlsx_workbook(workbook, office_metadata, warnings, &skipped, options, visibility)
+    process_xlsx_workbook(
+        workbook,
+        office_metadata,
+        warnings,
+        &skipped,
+        options,
+        visibility,
+        limits.max_content_size,
+    )
 }
 
 /// Read a `.xlam` add-in file via the XLSX reader; on failure return an empty workbook with
@@ -694,7 +702,15 @@ fn read_xlam_file(
     match calamine::Xlsx::new(std::io::BufReader::new(file)) {
         Ok(mut workbook) => {
             let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
+            let result = process_xlsx_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                &skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -738,7 +754,15 @@ fn read_xla_file(
     let file = std::fs::File::open(file_path)?;
     match calamine::Xls::new(std::io::BufReader::new(file)) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -771,7 +795,15 @@ fn read_xlsb_file(
     let mut workbook = calamine::Xlsb::new(std::io::BufReader::new(file))
         .map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
-    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
+    let result = process_workbook(
+        workbook,
+        office_metadata,
+        &mut warnings,
+        &skipped,
+        options,
+        None,
+        limits.max_content_size,
+    )?;
     Ok((result, warnings))
 }
 
@@ -842,7 +874,15 @@ fn read_xlam_bytes(
     match calamine::Xlsx::new(cursor) {
         Ok(mut workbook) => {
             let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
-            let result = process_xlsx_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
+            let result = process_xlsx_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                &skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
         Err(e) => {
@@ -888,6 +928,7 @@ fn read_xls_bytes(
         skipped,
         options,
         hints.as_ref(),
+        limits.max_content_size,
     )?;
     Ok((result, warnings))
 }
@@ -939,6 +980,7 @@ fn read_xla_bytes(
                 skipped,
                 options,
                 hints.as_ref(),
+                limits.max_content_size,
             )?;
             Ok((result, warnings))
         }
@@ -972,7 +1014,15 @@ fn read_xlsb_bytes(
     let mut workbook =
         calamine::Xlsb::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
-    let result = process_workbook(workbook, office_metadata, &mut warnings, &skipped, options, None)?;
+    let result = process_workbook(
+        workbook,
+        office_metadata,
+        &mut warnings,
+        &skipped,
+        options,
+        None,
+        limits.max_content_size,
+    )?;
     Ok((result, warnings))
 }
 
@@ -989,7 +1039,15 @@ fn read_ods_bytes(
     let cursor = Cursor::new(data);
     match calamine::Ods::new(cursor) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
         Err(original_error) => {
@@ -998,7 +1056,15 @@ fn read_ods_bytes(
             };
             let workbook = calamine::Ods::new(Cursor::new(normalized))
                 .map_err(|error| XbergError::parsing(format!("Failed to parse ODS: {error}")))?;
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
     }
@@ -1023,7 +1089,15 @@ fn read_ods_file(
     let file = std::fs::File::open(file_path)?;
     match calamine::Ods::new(std::io::BufReader::new(file)) {
         Ok(workbook) => {
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
         Err(original_error) => {
@@ -1033,7 +1107,15 @@ fn read_ods_file(
             };
             let workbook = calamine::Ods::new(Cursor::new(normalized))
                 .map_err(|error| XbergError::parsing(format!("Failed to parse ODS: {error}")))?;
-            let result = process_workbook(workbook, office_metadata, &mut warnings, skipped, options, None)?;
+            let result = process_workbook(
+                workbook,
+                office_metadata,
+                &mut warnings,
+                skipped,
+                options,
+                None,
+                limits.max_content_size,
+            )?;
             Ok((result, warnings))
         }
     }

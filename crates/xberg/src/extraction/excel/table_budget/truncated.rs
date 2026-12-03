@@ -9,8 +9,9 @@ use calamine::DataRef;
 use crate::error::{Result, XbergError};
 
 use super::super::{
-    MAX_METADATA_ENTRIES_PER_SHEET, SheetVisibilityHints, XlsxSheetView, datetime, final_view, process_sheet,
-    unavailable_formula_value, unavailable_formulas::format_formula_entries, warn_unavailable_formulas,
+    MAX_METADATA_ENTRIES_PER_SHEET, SheetVisibilityHints, XlsxSheetView, datetime, final_view,
+    final_view::FinalViewBudget, process_sheet, unavailable_formula_value,
+    unavailable_formulas::format_formula_entries, warn_unavailable_formulas,
 };
 use super::{SheetBounds, TruncatedSheet};
 
@@ -104,6 +105,7 @@ pub(crate) struct TruncatedSheetRead<'a> {
     pub(crate) epoch_1904: bool,
     pub(crate) show_formulas: bool,
     pub(crate) view: XlsxSheetView<'a>,
+    pub(crate) budget: &'a mut FinalViewBudget,
 }
 
 /// Read the kept leading rows of an XLSX worksheet the preflight truncated. Reading stops at the first
@@ -119,6 +121,7 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
         epoch_1904,
         show_formulas,
         view,
+        budget,
     } = request;
     let mut kept = TruncatedRange::new(sheet);
     let mut unavailable = 0usize;
@@ -169,7 +172,8 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
                 visibility,
                 &merged,
                 |row, col| number_formats.get(&(row, col)).cloned(),
-            );
+                budget,
+            )?;
             push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
             final_view::process_display_grid(name, grid)
         }

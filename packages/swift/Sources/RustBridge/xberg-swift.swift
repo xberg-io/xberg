@@ -11967,10 +11967,6 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$pdf_options(ptr); if val != nil { return PdfConfig(ptr: val!) } else { return nil } }()
     }
 
-    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
-        { let val = __swift_bridge__$ExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
-    }
-
     public func tokenReduction() -> Optional<TokenReductionOptions> {
         { let val = __swift_bridge__$ExtractionConfig$token_reduction(ptr); if val != nil { return TokenReductionOptions(ptr: val!) } else { return nil } }()
     }
@@ -12133,6 +12129,10 @@ extension ExtractionConfigRef {
 
     public func qrCodes() -> Optional<Bool> {
         __swift_bridge__$ExtractionConfig$qr_codes(ptr).intoSwiftRepr()
+    }
+
+    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
+        { let val = __swift_bridge__$ExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
     }
 }
 extension ExtractionConfig: Vectorizable {
@@ -12759,10 +12759,6 @@ extension FileExtractionConfigRef {
         { let val = __swift_bridge__$FileExtractionConfig$pdf_options(ptr); if val != nil { return PdfConfig(ptr: val!) } else { return nil } }()
     }
 
-    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
-        { let val = __swift_bridge__$FileExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
-    }
-
     public func tokenReduction() -> Optional<TokenReductionOptions> {
         { let val = __swift_bridge__$FileExtractionConfig$token_reduction(ptr); if val != nil { return TokenReductionOptions(ptr: val!) } else { return nil } }()
     }
@@ -12861,6 +12857,10 @@ extension FileExtractionConfigRef {
 
     public func qrCodes() -> Optional<Bool> {
         __swift_bridge__$FileExtractionConfig$qr_codes(ptr).intoSwiftRepr()
+    }
+
+    public func spreadsheetOptions() -> Optional<SpreadsheetConfig> {
+        { let val = __swift_bridge__$FileExtractionConfig$spreadsheet_options(ptr); if val != nil { return SpreadsheetConfig(ptr: val!) } else { return nil } }()
     }
 }
 extension FileExtractionConfig: Vectorizable {

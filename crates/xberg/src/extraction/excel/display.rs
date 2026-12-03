@@ -121,6 +121,13 @@ fn split_sections(code: &str) -> Vec<Section> {
                 }
                 if bracket.starts_with(['<', '>', '=']) {
                     section.condition = Some(bracket);
+                } else if let Some(symbol) = currency_symbol(&bracket) {
+                    // `[$€-407]` names the currency symbol and its locale. Keep the symbol
+                    // as escaped literal text; the locale suffix is not displayed.
+                    for symbol in symbol.chars() {
+                        section.text.push('\\');
+                        section.text.push(symbol);
+                    }
                 }
             }
             ';' => sections.push(Section::default()),
@@ -128,6 +135,19 @@ fn split_sections(code: &str) -> Vec<Section> {
         }
     }
     sections
+}
+
+/// The symbol of a `[$<symbol>-<locale>]` currency token, or `None` for any other bracket.
+///
+/// Excel writes `[$$-409]`, `[$€-407]` or `[$USD-409]`; the trailing locale id is not
+/// part of the displayed text. A token without a symbol (`[$-409]`) adds nothing.
+fn currency_symbol(bracket: &str) -> Option<&str> {
+    let rest = bracket.strip_prefix('$')?;
+    let symbol = match rest.split_once('-') {
+        Some((symbol, _locale)) => symbol,
+        None => rest,
+    };
+    (!symbol.is_empty()).then_some(symbol)
 }
 
 fn condition_admits(condition: &str, value: f64) -> bool {
@@ -281,7 +301,7 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .filter(|(_, quoted)| !quoted)
         .map(|(symbol, _)| *symbol)
         .collect();
-    if pattern.contains(['E', '/']) {
+    if pattern.contains(['E', 'e', '/']) {
         return None;
     }
 
@@ -484,8 +504,43 @@ enum DateToken {
     Hour(usize),
     Minute(usize),
     Second(usize),
-    Meridiem,
+    FractionalSecond(usize),
+    Meridiem(Meridiem),
     Literal(char),
+}
+
+/// An `AM/PM`, `am/pm`, `A/P` or `a/p` token, in the case the saved format uses.
+#[derive(Clone, Copy)]
+struct Meridiem {
+    morning: [char; 2],
+    evening: [char; 2],
+    width: usize,
+}
+
+impl Meridiem {
+    fn parse(token: &str) -> Option<Self> {
+        let (morning, evening) = token.split_once('/')?;
+        let width = morning.chars().count();
+        if width != evening.chars().count() || !(1..=2).contains(&width) {
+            return None;
+        }
+        let mut sides = ([char::default(); 2], [char::default(); 2]);
+        for (index, symbol) in morning.chars().enumerate() {
+            sides.0[index] = symbol;
+        }
+        for (index, symbol) in evening.chars().enumerate() {
+            sides.1[index] = symbol;
+        }
+        Some(Self {
+            morning: sides.0,
+            evening: sides.1,
+            width,
+        })
+    }
+
+    fn text(self, hour: u8) -> [char; 2] {
+        if hour < 12 { self.morning } else { self.evening }
+    }
 }
 
 fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
@@ -512,14 +567,23 @@ fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
                     }
                 }
             }
-            'A' if code.to_ascii_uppercase().contains("AM/PM") => {
-                while chars
-                    .peek()
-                    .is_some_and(|next| next.is_ascii_alphabetic() || *next == '/')
-                {
-                    chars.next();
+            'A' | 'a' => {
+                let token = meridiem_at(symbol, &chars)?;
+                for _ in 1..token.chars().count() {
+                    chars.next()?;
                 }
-                tokens.push(DateToken::Meridiem);
+                tokens.push(DateToken::Meridiem(Meridiem::parse(&token)?));
+            }
+            '.' if matches!(tokens.last(), Some(DateToken::Second(_))) => {
+                let mut width = 0;
+                while chars.peek() == Some(&'0') {
+                    chars.next();
+                    width += 1;
+                }
+                tokens.push(DateToken::Literal('.'));
+                if width > 0 {
+                    tokens.push(DateToken::FractionalSecond(width));
+                }
             }
             symbol if symbol.is_ascii_alphabetic() => {
                 let mut width = 1;
@@ -541,6 +605,20 @@ fn date_tokens(code: &str) -> Option<Vec<DateToken>> {
     }
     resolve_minutes(&mut tokens);
     Some(tokens)
+}
+
+/// The meridiem token starting at `first`, matched case-insensitively at this position.
+fn meridiem_at(first: char, chars: &std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let token: String = std::iter::once(first).chain(chars.clone().take(4)).collect();
+    let upper = token.to_ascii_uppercase();
+    let width = if upper.starts_with("AM/PM") {
+        5
+    } else if upper.starts_with("A/P") {
+        3
+    } else {
+        return None;
+    };
+    Some(token.chars().take(width).collect())
 }
 
 fn resolve_minutes(tokens: &mut [DateToken]) {
@@ -610,8 +688,8 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
                 .collect(),
         );
     }
-    let (year, month, day, hour, minute, second, _) = value.to_ymd_hms_milli();
-    let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem));
+    let (year, month, day, hour, minute, second, millis) = value.to_ymd_hms_milli();
+    let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem(_)));
     let mut result = String::with_capacity(code.len() + 8);
     for token in tokens {
         match token {
@@ -642,7 +720,18 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
             DateToken::Minute(_) => result.push_str(&format!("{minute:02}")),
             DateToken::Second(1) => result.push_str(&second.to_string()),
             DateToken::Second(_) => result.push_str(&format!("{second:02}")),
-            DateToken::Meridiem => result.push_str(if hour < 12 { "AM" } else { "PM" }),
+            DateToken::FractionalSecond(width) => {
+                let mut fraction = format!("{millis:03}");
+                while fraction.len() < width {
+                    fraction.push('0');
+                }
+                result.push_str(&fraction[..width]);
+            }
+            DateToken::Meridiem(meridiem) => {
+                for symbol in &meridiem.text(hour)[..meridiem.width] {
+                    result.push(*symbol);
+                }
+            }
             DateToken::Literal(symbol) => result.push(symbol),
         }
     }
@@ -844,5 +933,49 @@ mod tests {
         assert_eq!(format_number(0.0, "#.##"), Some(String::new()));
         assert_eq!(format_number(0.5, "#.##"), Some(".5".to_string()));
         assert_eq!(format_number(0.0, "#"), Some(String::new()));
+    }
+
+    #[test]
+    fn should_keep_the_currency_symbol_from_a_locale_token() {
+        assert_eq!(format_number(12.5, "[$€-407]0.00"), Some("€12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$$-409]#,##0.00"), Some("$12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$USD-409]0.00"), Some("USD12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$€]0.00"), Some("€12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$-409]0.00"), Some("12.50".to_string()));
+        assert_eq!(format_number(12.5, "[$-x-sysdate]0.00"), Some("12.50".to_string()));
+    }
+
+    #[test]
+    fn should_reject_lowercase_scientific_notation() {
+        assert_eq!(format_number(12.25, "0.00e+00"), None);
+        assert_eq!(format_number(12.25, "0.00E+00"), None);
+        assert_eq!(format_number(12.25, "##0.0e-0"), None);
+    }
+
+    #[test]
+    fn should_render_the_saved_meridiem_in_its_own_case_and_length() {
+        let afternoon = ExcelDateTime::new(45292.0 + 59_760.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&afternoon, "h:mm AM/PM"), Some("4:36 PM".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm am/pm"), Some("4:36 pm".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm A/P"), Some("4:36 P".to_string()));
+        assert_eq!(format_datetime(&afternoon, "h:mm a/p"), Some("4:36 p".to_string()));
+        let morning = ExcelDateTime::new(45292.0 + 9_000.0 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(format_datetime(&morning, "h:mm am/pm"), Some("2:30 am".to_string()));
+        assert_eq!(format_datetime(&morning, "h:mm A/P"), Some("2:30 A".to_string()));
+    }
+
+    #[test]
+    fn should_render_saved_fractional_seconds() {
+        let timestamp = ExcelDateTime::new(45292.0 + 45_296.75 / 86_400.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            format_datetime(&timestamp, "h:mm:ss.00"),
+            Some("12:34:56.75".to_string())
+        );
+        assert_eq!(format_datetime(&timestamp, "mm:ss.0"), Some("34:56.7".to_string()));
+        assert_eq!(
+            format_datetime(&timestamp, "h:mm:ss.000"),
+            Some("12:34:56.750".to_string())
+        );
+        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:56".to_string()));
     }
 }

@@ -11,7 +11,10 @@ use super::table_budget;
 use super::unavailable_formulas::{
     SheetFormulas, format_sheet_formulas, read_sheet_formulas, warn_suppressed_formulas, warn_unreadable_formulas,
 };
-use super::{SkippedSheets, SpreadsheetOptions, XlsxSheetView, XlsxVisibilityHints, process_xlsx_sheet_safe};
+use super::{
+    SkippedSheets, SpreadsheetOptions, XlsxSheetView, XlsxVisibilityHints, final_view::FinalViewBudget,
+    process_xlsx_sheet_safe,
+};
 
 pub(super) fn hidden_sheet_names<RS: Read + Seek>(workbook: &calamine::Xlsx<RS>) -> HashSet<String> {
     workbook
@@ -28,6 +31,7 @@ pub(super) struct XlsxSheetReader<'a, RS> {
     pub(super) skipped: &'a SkippedSheets,
     pub(super) options: SpreadsheetOptions,
     pub(super) visibility: Option<&'a XlsxVisibilityHints>,
+    pub(super) budget: &'a mut FinalViewBudget,
 }
 
 pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
@@ -58,6 +62,7 @@ pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
                 epoch_1904: reader.epoch_1904,
                 show_formulas,
                 view,
+                budget: reader.budget,
             },
             warnings,
         )
@@ -72,6 +77,7 @@ pub(super) fn read_xlsx_sheet<RS: Read + Seek>(
             SheetFormulas::new(show_formulas, formula_range),
             warnings,
             view,
+            reader.budget,
         ),
     };
     if let Some(count) = suppressed {

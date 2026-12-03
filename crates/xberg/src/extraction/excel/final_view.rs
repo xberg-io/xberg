@@ -8,12 +8,12 @@
 
 use calamine::{Data, Dimensions, Range};
 use roxmltree::Document;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Seek};
 
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::extractors::security::{SecurityLimits, StringGrowthValidator};
 use crate::types::{ExcelSheet, ProcessingWarning};
 
 use super::SheetFormulas;
@@ -27,6 +27,7 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
     formulas: SheetFormulas<'_>,
     warnings: &mut Vec<ProcessingWarning>,
     visibility: Option<&SheetVisibilityHints>,
+    budget: &mut FinalViewBudget,
 ) -> Result<ExcelSheet> {
     let (mut cells, _, _, _, _) = super::collect_xlsx_sheet_cells(workbook, sheet_name, formulas.show, warnings)?;
     if epoch_1904 {
@@ -35,12 +36,18 @@ pub(super) fn process_xlsx_final_view_sheet<RS: std::io::Read + std::io::Seek>(
     let styles = workbook.worksheet_style(sheet_name).unwrap_or_default();
     let merged = workbook.merge_cells_by_sheet_name(sheet_name).unwrap_or_default();
     let default_visibility = SheetVisibilityHints::default();
-    let grid = build_final_view_grid(cells, visibility.unwrap_or(&default_visibility), &merged, |row, col| {
-        styles
-            .get((row, col))
-            .and_then(|style| style.number_format.as_ref())
-            .map(|format| format.format_code.clone())
-    });
+    let grid = build_final_view_grid(
+        cells,
+        visibility.unwrap_or(&default_visibility),
+        &merged,
+        |row, col| {
+            styles
+                .get((row, col))
+                .and_then(|style| style.number_format.as_ref())
+                .map(|format| format.format_code.clone())
+        },
+        budget,
+    )?;
     Ok(process_display_grid(sheet_name, grid))
 }
 
@@ -170,13 +177,44 @@ pub(crate) struct XlsSheetHints {
 }
 
 fn read_zip_member<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str, limit: usize) -> Option<Vec<u8>> {
-    let member = archive.by_name(name).ok()?;
-    if member.size() > limit as u64 {
+    if let Ok(mut member) = archive.by_name(name) {
+        let size = member.size();
+        return read_limited_member(&mut member, size, limit);
+    }
+    // Calamine resolves a part path case-insensitively with either path separator
+    // (`ZipPathCache`), so the visibility pass must resolve it the same way; an exact
+    // lookup would otherwise keep rows and columns calamine hid.
+    let index = archive
+        .file_names()
+        .enumerate()
+        .find(|(_, entry)| entry.as_ref().is_ok_and(|entry| part_names_match(entry.as_ref(), name)))
+        .map(|(index, _)| index)?;
+    let mut member = archive.by_index(index).ok()?;
+    let size = member.size();
+    read_limited_member(&mut member, size, limit)
+}
+
+fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Option<Vec<u8>> {
+    if size > limit as u64 {
         return None;
     }
-    let mut bytes = Vec::with_capacity(member.size() as usize);
+    let mut bytes = Vec::with_capacity(size as usize);
     member.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() <= limit).then_some(bytes)
+}
+
+/// Whether a ZIP entry name is the package part path, ignoring ASCII case and separator style.
+fn part_names_match(entry: &str, name: &str) -> bool {
+    entry.len() == name.len()
+        && entry.bytes().zip(name.bytes()).all(|(entry, part)| {
+            let entry = if entry == b'\\' {
+                b'/'
+            } else {
+                entry.to_ascii_lowercase()
+            };
+            let part = if part == b'\\' { b'/' } else { part.to_ascii_lowercase() };
+            entry == part
+        })
 }
 
 /// The workbook part, resolved through the package relationships like calamine does.
@@ -409,30 +447,84 @@ fn is_true_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) ->
     element_attribute(element, name).is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1")
 }
 
+/// Workbook-wide budget for the text a final-view grid retains.
+///
+/// A number format can expand a cell far past its raw value, so the rendered text
+/// is charged against `max_content_size` across the whole workbook rather than once
+/// per sheet; many small sheets must not multiply the allowance.
+pub(crate) struct FinalViewBudget {
+    max_content_size: usize,
+    growth: StringGrowthValidator,
+}
+
+impl FinalViewBudget {
+    pub(crate) fn new(max_content_size: usize) -> Self {
+        Self {
+            max_content_size,
+            growth: StringGrowthValidator::new(max_content_size),
+        }
+    }
+
+    fn max_content_size(&self) -> usize {
+        self.max_content_size
+    }
+
+    fn retain(&mut self, text: String) -> Result<String> {
+        self.growth.check_append(text.len())?;
+        Ok(text)
+    }
+}
+
 /// Build the displayed grid: drop hidden rows/columns, blank covered merge
 /// cells, and render each value with its number format.
+///
+/// Rows and columns between the retained bounds stay in place even when every cell
+/// on them is blank, so a value in column C is not moved next to one in column A.
+/// Only the positions the workbook marks hidden are compacted.
+///
+/// A number format can expand a cell far past its raw value, so each retained cell
+/// text is charged against `max_content_size`; a format that would cross the limit
+/// falls back to the raw value instead.
 pub(crate) fn build_final_view_grid(
     cells: impl IntoIterator<Item = ((u32, u32), Data)>,
     visibility: &SheetVisibilityHints,
     merged: &[Dimensions],
     format_code: impl Fn(u32, u32) -> Option<String>,
-) -> Vec<Vec<String>> {
+    budget: &mut FinalViewBudget,
+) -> Result<Vec<Vec<String>>> {
+    let max_content_size = budget.max_content_size();
     let mut displayed: HashMap<(u32, u32), String> = HashMap::new();
     for ((row, col), value) in cells {
         if visibility.row_is_hidden(row) || visibility.hidden_cols.contains(col) || matches!(value, Data::Empty) {
             continue;
         }
         let code = format_code(row, col);
-        displayed.insert((row, col), display_cell(&value, code.as_deref(), visibility.show_zeros));
+        let raw = super::format_cell_to_string(&value);
+        let rendered = match code.as_deref() {
+            Some(code) if code.len() <= max_content_size => display_cell(&value, Some(code), visibility.show_zeros),
+            Some(_) => raw.clone(),
+            None => display_cell(&value, None, visibility.show_zeros),
+        };
+        // A single formatting pass is bounded by the limit too: fall back to the raw
+        // value rather than retain an expanded string that already crosses it.
+        let rendered = if rendered.len() > max_content_size {
+            raw
+        } else {
+            rendered
+        };
+        let rendered = budget.retain(rendered)?;
+        displayed.insert((row, col), rendered);
     }
     if displayed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // Only stored cells inside a merge are cleared: iterating a merged range's full area
     // would let one huge A1:XFD1048576 range pin the extractor on cells that don't exist.
     let mut positions: Vec<(u32, u32)> = displayed.keys().copied().collect();
     positions.sort_unstable();
+    let min_row = positions.iter().map(|(row, _)| *row).min().unwrap_or_default();
+    let max_row = positions.iter().map(|(row, _)| *row).max().unwrap_or_default();
     let min_col = positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
     let max_col = positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
     for region in merged {
@@ -453,15 +545,19 @@ pub(crate) fn build_final_view_grid(
         }
     }
 
-    let rows: BTreeSet<u32> = displayed.keys().map(|(row, _)| *row).collect();
-    let cols: BTreeSet<u32> = displayed.keys().map(|(_, col)| *col).collect();
-    rows.into_iter()
+    // The preflight bounds a sheet's retained area by `max_table_cells`, so walking the
+    // inclusive bounds here cannot expand past that budget.
+    let rows = (min_row..=max_row).filter(|row| !visibility.row_is_hidden(*row));
+    let cols: Vec<u32> = (min_col..=max_col)
+        .filter(|col| !visibility.hidden_cols.contains(*col))
+        .collect();
+    Ok(rows
         .map(|row| {
             cols.iter()
                 .map(|col| displayed.get(&(row, *col)).cloned().unwrap_or_default())
                 .collect()
         })
-        .collect()
+        .collect())
 }
 
 /// Turn the collected cells of a dense calamine range into absolute positions.
@@ -582,11 +678,12 @@ impl XlsRecordParser {
         match kind {
             0x0809 => self.start_sheet(offset),
             0x0085 => self.sheet_starts.push(u32::from_le_bytes(read_u32(data, 0))),
+            0x023E => self.window2_record(data),
             0x041E => self.format_record(data),
             0x00E0 => self.xf_record(data),
             0x0208 => self.row_record(data),
             0x007D => self.column_record(data),
-            0x0203 | 0x027E | 0x0006 | 0x0205 | 0x0204 | 0x0201 | 0x00FD => {
+            0x0203 | 0x027E | 0x0006 | 0x0205 | 0x0204 | 0x0201 | 0x00FD | 0x00D6 => {
                 self.cell_record(data, 0);
             }
             0x00BD => self.multi_rk_record(data, 0),
@@ -616,6 +713,17 @@ impl XlsRecordParser {
             return;
         };
         self.custom_formats.insert(id, text);
+    }
+
+    /// WINDOW2 (0x023E): bit 0x0010 is `fDspZeros`, off when the sheet hides zero values.
+    fn window2_record(&mut self, data: &[u8]) {
+        if data.len() < 2 {
+            return;
+        }
+        let flags = u16::from_le_bytes([data[0], data[1]]);
+        if let Some(sheet) = self.sheet() {
+            sheet.visibility.show_zeros = flags & 0x0010 != 0;
+        }
     }
 
     fn xf_record(&mut self, data: &[u8]) {
@@ -813,7 +921,9 @@ mod tests {
             &visibility,
             &[],
             |_, _| None,
-        );
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
         assert_eq!(grid, vec![vec!["keep".to_string(), "keep too".to_string()]]);
     }
 
@@ -838,7 +948,9 @@ mod tests {
             &SheetVisibilityHints::default(),
             &merged,
             |_, _| None,
-        );
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
         assert_eq!(grid, vec![vec!["keep".to_string()], vec!["also".to_string()]]);
     }
 
@@ -885,13 +997,40 @@ mod tests {
             &SheetVisibilityHints::default(),
             &merged,
             |_, _| None,
-        );
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
         assert_eq!(
             grid,
             vec![
-                vec!["label".to_string(), String::new()],
-                vec![String::new(), "covered".to_string()],
-                vec!["after".to_string(), String::new()],
+                vec![
+                    "label".to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new()
+                ],
+                vec![String::new(); 6],
+                vec![String::new(); 6],
+                vec![String::new(); 6],
+                vec![String::new(); 6],
+                vec![
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    "covered".to_string()
+                ],
+                vec![
+                    "after".to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new()
+                ],
             ]
         );
     }
@@ -959,7 +1098,7 @@ mod tests {
             (
                 "xl/_rels/report.xml.rels",
                 r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/SHEET1.xml"/>
                 </Relationships>"#,
             ),
             (
@@ -1010,8 +1149,73 @@ mod tests {
             &SheetVisibilityHints::default(),
             &merged,
             |_, _| None,
-        );
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
         assert_eq!(grid, vec![vec!["label".to_string(), String::new()]]);
+    }
+
+    #[test]
+    fn should_keep_a_visible_blank_column_between_stored_cells() {
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("a".to_string())),
+                ((0, 2), Data::String("c".to_string())),
+            ],
+            &SheetVisibilityHints::default(),
+            &[],
+            |_, _| None,
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(grid, vec![vec!["a".to_string(), String::new(), "c".to_string()]]);
+    }
+
+    #[test]
+    fn should_compact_only_the_hidden_blank_column_between_stored_cells() {
+        let mut visibility = SheetVisibilityHints::default();
+        visibility.hidden_cols.insert(1);
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("a".to_string())),
+                ((0, 2), Data::String("c".to_string())),
+            ],
+            &visibility,
+            &[],
+            |_, _| None,
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(grid, vec![vec!["a".to_string(), "c".to_string()]]);
+    }
+
+    #[test]
+    fn should_fall_back_to_the_raw_value_when_a_format_expands_past_the_limit() {
+        let format = format!("0\"{}\"", "x".repeat(100));
+        let grid = build_final_view_grid(
+            vec![((0, 0), Data::Int(5))],
+            &SheetVisibilityHints::default(),
+            &[],
+            |_, _| Some(format.clone()),
+            &mut FinalViewBudget::new(10),
+        )
+        .expect("the fallback fits");
+        assert_eq!(grid, vec![vec!["5".to_string()]]);
+    }
+
+    #[test]
+    fn should_reject_formatted_text_past_the_content_limit() {
+        let result = build_final_view_grid(
+            vec![((0, 0), Data::String("too long".to_string()))],
+            &SheetVisibilityHints::default(),
+            &[],
+            |_, _| None,
+            &mut FinalViewBudget::new(2),
+        );
+        assert!(
+            result.is_err(),
+            "retained cell text must be charged against the content limit"
+        );
     }
 
     fn parser_for_sheet() -> XlsRecordParser {
@@ -1073,6 +1277,41 @@ mod tests {
             display_cell(&Data::String("secret".to_string()), hints.format_code(0, 0, 0), true),
             "",
             "a LABELSST whose XF hides text must not reach the final view"
+        );
+    }
+
+    #[test]
+    fn should_read_the_saved_zero_display_from_window2() {
+        let mut hidden = parser_for_sheet();
+        // WINDOW2 grbit with fDspZeros (0x0010) clear.
+        hidden.record(0x023E, &[0x00, 0x00], 0);
+        assert!(!hidden.sheets[0].visibility.show_zeros);
+
+        let mut shown = parser_for_sheet();
+        shown.record(0x023E, &[0x10, 0x00], 0);
+        assert!(shown.sheets[0].visibility.show_zeros);
+    }
+
+    #[test]
+    fn should_keep_the_zero_display_default_without_a_window2_record() {
+        assert!(parser_for_sheet().sheets[0].visibility.show_zeros);
+    }
+
+    #[test]
+    fn should_hide_rstring_text_when_its_xf_selects_an_empty_text_section() {
+        let mut parser = parser_for_sheet();
+        parser.record(0x00E0, &[0, 0, 0, 0], 0);
+        parser.record(0x00E0, &[0, 0, 164, 0], 0);
+        parser.record(0x041E, &[164, 0, 3, 0, 0, b';', b';', b';'], 0);
+        // RSTRING: row 0, column 0, XF 1, then the string.
+        parser.record(0x00D6, &[0, 0, 0, 0, 1, 0, 4, 0, 0, b't', b'e', b'x', b't'], 0);
+        assert_eq!(parser.sheets[0].cell_formats.get(&(0, 0)), Some(&1));
+
+        let hints = parser.finish();
+        assert_eq!(
+            display_cell(&Data::String("secret".to_string()), hints.format_code(0, 0, 0), true),
+            "",
+            "an RSTRING whose XF hides text must not reach the final view"
         );
     }
 

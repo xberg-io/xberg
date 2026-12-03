@@ -512,6 +512,7 @@ fn should_preserve_dense_xlsx_output_after_position_only_preflight() {
         SheetFormulas::default(),
         &mut warnings,
         XlsxSheetView::Raw,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
     )
     .unwrap();
 
@@ -557,6 +558,7 @@ fn should_preserve_pathological_sparse_xlsx_output_after_reopening_reader() {
         SheetFormulas::default(),
         &mut warnings,
         XlsxSheetView::Raw,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
     )
     .unwrap();
 
@@ -1087,7 +1089,9 @@ fn should_warn_when_named_sheet_range_cannot_be_read() {
         &SkippedSheets::default(),
         SpreadsheetOptions::default(),
         None,
-    );
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+    )
+    .expect("sheet processing succeeds");
 
     assert_eq!(
         sheets.len(),

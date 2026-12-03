@@ -131,6 +131,7 @@ fn should_show_unavailable_formulas_in_a_sparse_sheet_gh3442() {
         SheetFormulas::new(true, None),
         &mut warnings,
         XlsxSheetView::Raw,
+        &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
     )
     .unwrap();
 

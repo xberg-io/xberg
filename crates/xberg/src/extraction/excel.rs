@@ -99,7 +99,7 @@ mod table_budget;
 mod unavailable_formulas;
 mod xlsx_sheet;
 
-use final_view::{SheetVisibilityHints, XlsWorkbookHints, XlsxVisibilityHints};
+use final_view::{FinalViewBudget, SheetVisibilityHints, XlsWorkbookHints, XlsxVisibilityHints};
 use table_budget::SkippedSheets;
 use xlsx_sheet::{XlsxSheetReader, hidden_sheet_names, read_xlsx_sheet};
 
@@ -145,18 +145,21 @@ fn process_xlsx_workbook<RS: Read + Seek>(
     skipped: &SkippedSheets,
     options: SpreadsheetOptions,
     visibility: Option<&XlsxVisibilityHints>,
+    max_content_size: usize,
 ) -> Result<ExcelWorkbook> {
     let sheet_names = workbook.sheet_names();
     let epoch_1904 = workbook.has_1904_epoch();
     let hidden_sheets = hidden_sheet_names(&workbook);
     let mut sheets = Vec::with_capacity(sheet_names.len());
     let mut extra_metadata: HashMap<String, String> = HashMap::new();
+    let mut budget = FinalViewBudget::new(max_content_size);
     let mut reader = XlsxSheetReader {
         workbook: &mut workbook,
         epoch_1904,
         skipped,
         options,
         visibility,
+        budget: &mut budget,
     };
 
     for (index, name) in sheet_names.iter().enumerate() {
@@ -201,10 +204,11 @@ fn process_xlsx_sheet_safe<RS: Read + Seek>(
     formulas: SheetFormulas<'_>,
     warnings: &mut Vec<ProcessingWarning>,
     view: XlsxSheetView<'_>,
+    budget: &mut FinalViewBudget,
 ) -> Result<ExcelSheet> {
     if let XlsxSheetView::Final(visibility) = view {
         return final_view::process_xlsx_final_view_sheet(
-            workbook, sheet_name, epoch_1904, formulas, warnings, visibility,
+            workbook, sheet_name, epoch_1904, formulas, warnings, visibility, budget,
         );
     }
     match classify_xlsx_sheet_shape(workbook, sheet_name)? {
@@ -592,6 +596,7 @@ fn process_workbook<RS, R>(
     skipped: &SkippedSheets,
     options: SpreadsheetOptions,
     xls_hints: Option<&XlsWorkbookHints>,
+    max_content_size: usize,
 ) -> Result<ExcelWorkbook>
 where
     RS: std::io::Read + std::io::Seek,
@@ -600,8 +605,16 @@ where
     R::Error: std::fmt::Display,
 {
     let sheet_names = workbook.sheet_names();
-    let (sheets, extra_metadata) =
-        process_named_sheets(&mut workbook, &sheet_names, warnings, skipped, options, xls_hints);
+    let mut budget = FinalViewBudget::new(max_content_size);
+    let (sheets, extra_metadata) = process_named_sheets(
+        &mut workbook,
+        &sheet_names,
+        warnings,
+        skipped,
+        options,
+        xls_hints,
+        &mut budget,
+    )?;
 
     let mut metadata = extract_metadata(&workbook, &sheet_names, office_metadata);
     metadata.extend(extra_metadata);
@@ -632,7 +645,8 @@ fn process_named_sheets<RS, R>(
     skipped: &SkippedSheets,
     options: SpreadsheetOptions,
     xls_hints: Option<&XlsWorkbookHints>,
-) -> (Vec<ExcelSheet>, HashMap<String, String>)
+    budget: &mut FinalViewBudget,
+) -> Result<(Vec<ExcelSheet>, HashMap<String, String>)>
 where
     RS: std::io::Read + std::io::Seek,
     R: Reader<RS> + DateSystem,
@@ -674,7 +688,9 @@ where
                 if !hidden {
                     if options.final_view {
                         let merged = workbook.merged_regions(name);
-                        sheets.push(process_final_view_sheet(name, &range, &merged, xls_hints, index));
+                        sheets.push(process_final_view_sheet(
+                            name, &range, &merged, xls_hints, index, budget,
+                        )?);
                     } else {
                         sheets.push(process_sheet(name, &range, warnings));
                     }
@@ -695,7 +711,7 @@ where
         }
     }
 
-    (sheets, extra_metadata)
+    Ok((sheets, extra_metadata))
 }
 
 fn process_final_view_sheet(
@@ -704,18 +720,25 @@ fn process_final_view_sheet(
     merged: &[calamine::Dimensions],
     xls_hints: Option<&XlsWorkbookHints>,
     index: usize,
-) -> ExcelSheet {
+    budget: &mut FinalViewBudget,
+) -> Result<ExcelSheet> {
     let default_visibility = SheetVisibilityHints::default();
     let visibility = xls_hints
         .and_then(|hints| hints.sheet(index))
         .map(|hints| &hints.visibility)
         .unwrap_or(&default_visibility);
-    let grid = final_view::build_final_view_grid(final_view::range_cells(range), visibility, merged, |row, col| {
-        xls_hints
-            .and_then(|hints| hints.format_code(index, row, col))
-            .map(str::to_string)
-    });
-    final_view::process_display_grid(name, grid)
+    let grid = final_view::build_final_view_grid(
+        final_view::range_cells(range),
+        visibility,
+        merged,
+        |row, col| {
+            xls_hints
+                .and_then(|hints| hints.format_code(index, row, col))
+                .map(str::to_string)
+        },
+        budget,
+    )?;
+    Ok(final_view::process_display_grid(name, grid))
 }
 
 #[inline]

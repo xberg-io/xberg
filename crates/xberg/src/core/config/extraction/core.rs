@@ -165,13 +165,6 @@ pub struct ExtractionConfig {
     #[serde(default)]
     pub pdf_options: Option<super::super::pdf::PdfConfig>,
 
-    /// Spreadsheet-specific options (None = use defaults).
-    ///
-    /// `final_view` renders what a reader sees in the saved workbook instead of
-    /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
-    #[serde(default)]
-    pub spreadsheet_options: Option<super::types::SpreadsheetConfig>,
-
     /// Token reduction configuration (None = no token reduction)
     #[serde(default)]
     pub token_reduction: Option<TokenReductionOptions>,
@@ -539,6 +532,16 @@ pub struct ExtractionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.0.0"))]
     pub qr_codes: Option<bool>,
+
+    /// Spreadsheet-specific options (None = use defaults).
+    ///
+    /// `final_view` renders what a reader sees in the saved workbook instead of
+    /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
+    //
+    // Keep this field last: generated bindings build positional constructors in field
+    // order, so inserting a field before it would shift every later argument.
+    #[serde(default)]
+    pub spreadsheet_options: Option<super::types::SpreadsheetConfig>,
 
     /// Cooperative cancellation handle (`None` = no caller-initiated cancellation).
     ///
