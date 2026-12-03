@@ -773,6 +773,13 @@ impl Color {
     pub fn white() -> Self {
         Self::new(1.0, 1.0, 1.0)
     }
+
+    /// Whether every channel is at or above the threshold the text reader uses for white paint.
+    pub fn is_white(&self) -> bool {
+        [self.r, self.g, self.b]
+            .iter()
+            .all(|channel| *channel >= crate::document::painted::WHITE_PAINT_MIN)
+    }
 }
 
 /// Complete text extraction result for a single page.

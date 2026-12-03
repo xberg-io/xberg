@@ -386,3 +386,12 @@ fn font_name_serializes_as_a_plain_string() {
         serde_json::Value::String("Helvetica-Bold".to_string())
     );
 }
+
+#[test]
+fn a_colour_is_white_from_the_paint_threshold_on_every_channel() {
+    assert!(Color::white().is_white());
+    assert!(Color::new(0.999, 0.999, 0.999).is_white());
+    assert!(!Color::new(0.998, 1.0, 1.0).is_white());
+    assert!(!Color::new(1.0, 0.5, 1.0).is_white());
+    assert!(!Color::black().is_white());
+}
