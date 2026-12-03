@@ -6,13 +6,9 @@
 
 31. Show that if 2y = ax−(b/x), where a and b are positive, then y increases steadily from −∞ to ∞ as x increases from 0 to ∞. Hence show that
 
-$$
-{}^{Z}{}_{0}{}^{\infty}f\frac{1}{2}ax+\frac{b}{x}
-$$
+$$ {}\^{Z}{}_{0}{}\^{\\infty}f\\frac{1}{2}ax+\\frac{b}{x} $$
 
-$$
-dx=\frac{1}{a}^{Z}{}_{-\infty}^{\infty}f\{^{p}y^{2}+ab\}1+p_{y^{2}+ab}{}^{y}dy
-$$
+$$ dx=\\frac{1}{a}\^{Z}{}_{-\\infty}\^{\\infty}f\\{\^{p}y\^{2}+ab\\}1+p_{y\^{2}+ab}{}\^{y}dy $$
 
 ( )
 
@@ -22,25 +18,19 @@ $$=\frac{2}{a}^{Z}{}&#95;{0}{}^{\infty}f\\{^{p}y^{2}+ab\\}dy.$$
     
     ∞
 
-$$
-1 y √ f(y) dx_{1} = f(y) √ + 1 dy, √ a
-$$
+$$ 1 y √ f(y) dx_{1} = f(y) √ + 1 dy, √ a $$
 
 b/a ab
 
 y<sup>2</sup> − ab
 
-$$
-{}_{Z}\sqrt{(}
-$$
+$$ {}_{Z}\\sqrt{(} $$
 
 ) Z
 
 b/a ∞
 
-$$
-1 y f(y) dx_{2} = f(y) √ − 1 dy, √
-$$
+$$ 1 y f(y) dx_{2} = f(y) √ − 1 dy, √ $$
 
 0
 

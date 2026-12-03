@@ -17,8 +17,6 @@ Fig. 2. CSI amplitude in two different scenarios. (a) CSI Measured in an Empty R
 
 Consequently, the received CSI can be mathematically represented as:
 
-$$
-H(f,t)=H_{s}(f,t)+H_{m}(f,t)+H_{n}(f,t)
-$$
+$$ H(f,t)=H_{s}(f,t)+H_{m}(f,t)+H_{n}(f,t) $$
 
 (1)

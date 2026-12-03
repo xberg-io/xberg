@@ -38,9 +38,7 @@ The specific test used here is based on the distribution of the total number of 
 
 close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*<sub>*n*</sub> − 2 *nπ* (1− π)
 
-$$
-n →∞
-$$
+$$ n →∞ $$
 
 2 *nπ* (1− π) To evaluate *V*<sub>*n*</sub>, define for k = 1,…,n-1, $r( k ) = 0$ if ε<sub>*k*</sub> = ε<sub>*k*</sub> <sub>+1</sub> and $r( k ) = 1$ if ε<sub>*k*</sub> ≠ ε<sub>*k*</sub> <sub>+1</sub>. Then
 

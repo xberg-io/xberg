@@ -6,13 +6,9 @@ GEOMETRICAL PROGRESSION.
 
 By the definition of a geometrical progression,
 
-$$
-\frac{G}{a}=\frac{b}{G}.
-$$
+$$ \\frac{G}{a}=\\frac{b}{G}. $$
 
-$$
-∴G^{2}=ab,
-$$
+$$ ∴G\^{2}=ab, $$
 
 √ and G = ± ab. Formula (2)
 
@@ -22,24 +18,16 @@ Hence, the geometrical mean of any two numbers is the square root of their produ
 
 If l denote the last term, a the first term, n the number of terms, r the common ratio, and s the sum of the n terms, then
 
-$$
-s=a+ar+ar^{2}+ar^{3}+\cdot\cdot\cdot+ar^{n-1}.
-$$
+$$ s=a+ar+ar\^{2}+ar\^{3}+\\cdot\\cdot\\cdot+ar\^{n-1}. $$
 
 Multiply by $r,rs=ar+ar^{2}+ar^{3}+\cdot\cdot\cdot+ar^{n-1}+ar^{n}.$ Therefore, by subtracting the first equation from the second,
 
-$$
-rs-s=ar^{n}-a,
-$$
+$$ rs-s=ar\^{n}-a, $$
 
 or
 
-$$
-(r-1)s=a(r^{n}-1).
-$$
+$$ (r-1)s=a(r\^{n}-1). $$
 
-$$
-∴s=\frac{a(r^{n}-1)}{r-1}.
-$$
+$$ ∴s=\\frac{a(r\^{n}-1)}{r-1}. $$
 
 Formula (3)

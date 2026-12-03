@@ -26,15 +26,11 @@ Equivalently, two bytes can be added by applying the exclusive-OR operation to e
 
 $(x +x +x +x+1) + (x +x+1) = x +x +x +x^{2}$ (polynomial)
 
-$$
-\{01010111\}\oplus\{10000011\}=\{11010100\}
-$$
+$$ \\{01010111\\}\\oplus\\{10000011\\}=\\{11010100\\} $$
 
 (binary) (4.2)
 
-$$
-\{57\}\oplus\{83\}=\{d4\}
-$$
+$$ \\{57\\}\\oplus\\{83\\}=\\{d4\\} $$
 
 (hexadecimal).
 

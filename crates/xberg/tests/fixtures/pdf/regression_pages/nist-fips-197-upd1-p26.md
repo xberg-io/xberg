@@ -19,13 +19,9 @@
 | 17: return | w |  |
 | 18: end procedure |  |  |
 
-$$
-i\leftarrow i+1
-$$
+$$ i\\leftarrow i+1 $$
 
-$$
-i\leftarrow i+1
-$$
+$$ i\\leftarrow i+1 $$
 
 Figures 6, 7, and 8 illustrate KEYEXPANSION() for AES-128, AES-192, and AES-256.
 

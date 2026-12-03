@@ -30,7 +30,7 @@ exp(*j*
 
 wbi<sub>sm</sub>
 
-#### ∑ n
+∑ *n*
 
 *c n n*
 
@@ -40,23 +40,21 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 *N*
 
-$$
-n =1
-$$
+$$ n =1 $$
 
 ⎛⎞ (4) *J* sin ππ *f t* + 2 *mf t*
 
-###### ( β) (2 )
+##### ( β) (2 )
 
 *Nm* =∞ 2 *m n c n*
 
 ⎜⎟ *C*<sub>*n*</sub>
 
-#### ∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>⎜⎟
+∑∑<sub>*nm*</sub> <sub>=1 =−∞</sub>⎜⎟
 
 \++ *J* cos ππ *f t* 2 *mf t*
 
-###### ( β) (2 )
+##### ( β) (2 )
 
 2 *m n c n*
 
@@ -72,7 +70,7 @@ $$
 
 *s A* exp + *jf* 2πτ (1) . According to
 
-##### (τ) = ( jf 2πτ )
+#### (τ) = ( jf 2πτ )
 
 2 *mn*∑
 
@@ -80,7 +78,7 @@ $$
 
 nbi
 
-## ∑ n
+∑ *n*
 
 *c n k* =0 *n* =1
 
@@ -100,7 +98,7 @@ Formulas (1), (2), (4) can be uniformly expressed as: *s B* exp *f* + *jk* πτ<
 
 wbi<sub>cm</sub>
 
-## ∑ n
+∑ *n*
 
 *cn n* =1 *N*
 
@@ -112,15 +110,13 @@ wbi<sub>cm</sub>
 
 *RFI*
 
-## ∑
+∑
 
 *c RFI*
 
 Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate.
 
-$$
-n =1
-$$
+$$ n =1 $$
 
 Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate. When *k* The sinusoidal modulation interference can be represented <sub>*RFI*</sub> as: is small, RFI is a narrowband interference, and when *k*<sub>*RFI*</sub> is
 
@@ -136,7 +132,7 @@ Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate
 
 wbi<sub>sm</sub>
 
-## ∑ n
+∑ *n*
 
 $c n n n =1$
 
