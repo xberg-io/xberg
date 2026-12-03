@@ -4,11 +4,11 @@ The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the origi
 
 *value* is
 
-|  | N  | 1  2 |
+|  | N ⎡ | 1 ⎤ 2 |
 | --- | --- | --- |
 | Χ (obs) = 4 M ∑ |  |  |
-| 2 |  π − |  |
-|  |  i | 2  |
+| 2 | ⎢ π − | ⎥ |
+|  | ⎣ i | 2 ⎦ |
 |  | i = 1 |  |
 
 under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degrees of freedom. The reported *P-*
@@ -38,9 +38,7 @@ The specific test used here is based on the distribution of the total number of 
 
 close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*<sub>*n*</sub> − 2 *nπ* (1− π)
 
-$$
-n →∞
-$$
+$$ n →∞ $$
 
 2 *nπ* (1− π) To evaluate *V*<sub>*n*</sub>, define for k = 1,…,n-1, $r( k ) = 0$ if ε<sub>*k*</sub> = ε<sub>*k*</sub> <sub>+1</sub> and $r( k ) = 1$ if ε<sub>*k*</sub> ≠ ε<sub>*k*</sub> <sub>+1</sub>. Then
 

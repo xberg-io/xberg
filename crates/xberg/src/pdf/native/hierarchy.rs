@@ -1214,10 +1214,15 @@ pub(super) fn project_flat_painted_span(span: &xberg_native_pdf::layout::TextSpa
 }
 
 fn project_final_span(
-    span: xberg_native_pdf::layout::TextSpan,
+    mut span: xberg_native_pdf::layout::TextSpan,
     mcid_roles: &HashMap<u32, Option<u8>>,
     script_geometry: ScriptGeometry,
 ) -> SegmentData {
+    span.text = if super::symbol_brackets::is_symbol_font(span.font_name.as_str()) {
+        super::symbol_brackets::normalize_brackets(&span.text)
+    } else {
+        span.text
+    };
     let is_bold = span.font_weight == xberg_native_pdf::layout::text_block::FontWeight::Bold;
     let bbox = &span.bbox;
 
@@ -3028,6 +3033,19 @@ mod tests {
         assert_eq!(normalized.mcid, Some(7));
         assert_eq!(normalized.heading_level, Some(2));
         assert_eq!(normalized.text_rise, 0.0);
+    }
+
+    /// Only a Symbol-font span uses the private-use bracket pieces for a stretchy delimiter; the same
+    /// code points in a text font keep whatever the decoder produced.
+    #[test]
+    fn should_decode_private_use_brackets_only_for_a_symbol_font() {
+        let project = |font: &str| {
+            let mut span = text_span("\u{F8EB} c \u{F8F6}", 100.0, 700.0, 20.0);
+            span.font_name = font.into();
+            super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Preserve).text
+        };
+        assert_eq!(project("FDXEPR+Symbol"), "\u{239B} c \u{239E}");
+        assert_eq!(project("HIOWEK+TimesNewRomanPSMT"), "\u{F8EB} c \u{F8F6}");
     }
 
     #[test]

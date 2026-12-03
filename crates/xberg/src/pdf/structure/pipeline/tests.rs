@@ -5473,6 +5473,124 @@ fn a_raised_mark_drawn_before_its_base_is_measured_by_its_own_advance() {
     );
 }
 
+/// Word draws a bracket that spans a fraction above the body size, so the body-size text after it
+/// is smaller than the bracket without being its exponent. A delimiter at the body size keeps its
+/// script (`(a + b)^2`, `C_p()^T`).
+#[test]
+fn an_oversized_lone_bracket_does_not_base_a_body_size_script() {
+    let run = |text: &str, font_size: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: 700.0 - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: 700.0,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("when ", 10.92);
+    let oversized = run("(", 15.29);
+    let body_size_after = run("M", 12.03);
+    let segments = [&body, &oversized, &body_size_after];
+    assert!(
+        is_oversized_bracket_base(&segments, 1, 2),
+        "Word's oversized delimiter must not make body-size text its exponent"
+    );
+    assert!(is_lone_bracket(&oversized));
+
+    let body_size_bracket = run("(", 12.03);
+    let segments = [&run("when ", 12.03), &body_size_bracket, &body_size_after];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a delimiter at the body size keeps its script"
+    );
+
+    let exponent = run("2", 7.02);
+    let segments = [&body, &oversized, &exponent];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a genuine exponent is smaller than the body"
+    );
+}
+
+/// The run nearest a body-size delimiter can be a subscript; the body size is the size that sets
+/// most of the row's non-bracket text, so `(a_{i})^{2}` keeps its exponent.
+#[test]
+fn a_subscript_beside_a_bracket_does_not_make_it_oversized() {
+    let run = |text: &str, font_size: f32, baseline_y: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: baseline_y - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let open = run("(", 12.0, 700.0);
+    let body = run("a", 12.0, 700.0);
+    let subscript = run("i", 6.0, 698.0);
+    let close = run(")", 12.0, 700.0);
+    let exponent = run("2", 7.0, 703.0);
+    let segments = [&open, &body, &subscript, &close, &exponent];
+    assert!(
+        !is_oversized_bracket_base(&segments, 3, 4),
+        "a 6 pt subscript must not make the 12 pt bracket oversized"
+    );
+}
+
+/// A script cannot set the body size of the bracket it annotates: a multi-character exponent at a
+/// smaller size must not outvote a one-character body. `(a)^{23}` keeps `)` as its base, and so
+/// does `(a_{i})^{2}` when the subscript and the exponent are the same size.
+#[test]
+fn an_exponent_does_not_define_its_own_brackets_body_size() {
+    let run = |text: &str, font_size: f32, baseline_y: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: baseline_y - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let open = run("(", 12.0, 700.0);
+    let body = run("a", 12.0, 700.0);
+    let close = run(")", 12.0, 700.0);
+    let two_character_exponent = run("23", 7.0, 703.0);
+    let segments = [&open, &body, &close, &two_character_exponent];
+    assert!(
+        !is_oversized_bracket_base(&segments, 2, 3),
+        "the 7 pt exponent must not make the 12 pt bracket oversized"
+    );
+
+    let subscript = run("i", 6.0, 698.0);
+    let exponent = run("2", 6.0, 703.0);
+    let segments = [&open, &body, &subscript, &close, &exponent];
+    assert!(
+        !is_oversized_bracket_base(&segments, 3, 4),
+        "equal-sized scripts must not outweigh the body"
+    );
+}
+
 /// A producer may draw an item's body before its bullet. The bullet then follows the body's
 /// first line in segment order, was taken for the start of the next printed line, and made the
 /// item's wrapped line a separate paragraph.

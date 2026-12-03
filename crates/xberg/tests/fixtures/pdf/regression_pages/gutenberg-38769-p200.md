@@ -6,9 +6,7 @@ $$|\phi(n_{2})-\phi(n_{1})|<\epsilon$$
 
 whenever $n_{1}≧n_{0}$ and $n_{2}≧n_{0}$. Let us choose some particular value $n_{1}$ greater than $n_{0}$. Then
 
-$$
-\phi(n_{1})-\epsilon<\phi(n_{2})<\phi(n_{1})+\epsilon
-$$
+$$ \\phi(n_{1})-\\epsilon\<\\phi(n_{2})\<\\phi(n_{1})+\\epsilon $$
 
 when $n_{2}≧n_{0}$. Hence ϕ(n) is bounded; and so the second part of the proof of the last section applies also. The theoretical importance of the 'general principle of convergence' can hardly be overestimated. Like the theorems of ? 69, it gives us a means of deciding whether a function ϕ(n) tends to a limit or not, without requiring us to be able to tell beforehand what the limit, if it exists, must be; and it has not the limitations inevitable in theorems of such a special character as those of ? 69. But in elementary work it is generally possible to dispense with it, and to obtain all we want from these special theorems. And it will be found that, in spite of the importance of the principle, practically no applications are made of
 
@@ -16,9 +14,7 @@ when $n_{2}≧n_{0}$. Hence ϕ(n) is bounded; and so the second part of the proo
 
 it in the chapters which follow. We will only remark that, if we suppose that
 
-$$
-\phi(n)=s_{n}=u_{1}+u_{2}+\cdot\cdot\cdot+u_{n},
-$$
+$$ \\phi(n)=s_{n}=u_{1}+u_{2}+\\cdot\\cdot\\cdot+u_{n}, $$
 
 we obtain at once a necessary and sufficient condition for the convergence of an infinite series, viz:
 

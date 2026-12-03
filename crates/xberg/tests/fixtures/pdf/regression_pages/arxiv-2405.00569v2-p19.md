@@ -118,9 +118,7 @@ where $\epsilon=10^{-4}$. The solution is simulated over the interval t ∈ [0, 
 
 KdV equation (7.3) with the continuous initial condition (7.7)
 
-$$
-u_{0}(x)=2+\frac{1}{2}\sin(2\pi x),x\in[0,1],
-$$
+$$ u_{0}(x)=2+\\frac{1}{2}\\sin(2\\pi x),x\\in[0,1], $$
 
 with periodic boundary conditions. Theoretical and numerical analysis concerning the limit as $\epsilon\rightarrow0^{+}$ are available in [**?** ] and [64]. The primary goal is assessing our numerical method capability to resolve small-scale solution structures in this limit when ϵ is small. To address this, we compute solutions for t = 0.5 with
 

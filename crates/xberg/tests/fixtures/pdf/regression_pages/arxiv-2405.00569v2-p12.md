@@ -20,15 +20,11 @@ be expressed as ˆ ˆ ˆ (5.1) `\alpha_{F}f_{j-1}+f`${}&#95;{j}+\alpha_{F}f_{j+1
 
 where $f_{j}$ denotes the given value at point j, and $f_{j}$ˆ denotes the value after filtering. The most natural formulation of the problem involves the transfer function associated with the equation (5.1).
 
-$$
-P_{N}
-$$
+$$ P_{N} $$
 
 (5.2)
 
-$$
-T(\omega)=\frac{{}_{n=0}a_{n}\cos(n\omega)}{1+2\alpha_{F}\cos(\omega)}
-$$
+$$ T(\\omega)=\\frac{{}_{n=0}a_{n}\\cos(n\\omega)}{1+2\\alpha_{F}\\cos(\\omega)} $$
 
 To determine the unknown coefficients, we require the exclusion of the highest-frequency mode by imposing the condition T(π) = 0. For adaptability, we maintain $\alpha_{F}$ as an unrestricted parameter. Subsequently, the remaining N equations can be deduced by equating the Taylor series coefficients of the left and right sides. Through this process, equation (5.1) yields a 2N-th order formula within a 2N + 1 point stencil. It is important to note that T(ω) is real, signifying that the filter alters only the amplitude of each wave component without impacting the phase. Here $\alpha_{F}$ is a free parameter that satisfies `|\alpha_{F}|<0.`5. The coefficients of a family of 8th-order (F8), 10th-order (F10), and 12th-order filter (F12) are given in the Table 7.
 
@@ -45,82 +41,42 @@ Table 7. Coefficients for the filter formula.
 | F-12 |  | F | F |  | F | F |  | F | F | F | 12 |
 |  | 1024 |  | 256 | 2048 |  | 512 | 1024 |  | 512 | 2048 |  |
 
-$$
-a_{0}
-$$
+$$ a_{0} $$
 
-$$
-a_{1}
-$$
+$$ a_{1} $$
 
-$$
-a_{2}
-$$
+$$ a_{2} $$
 
-$$
-a_{3}
-$$
+$$ a_{3} $$
 
-$$
-a_{4}
-$$
+$$ a_{4} $$
 
-$$
-a_{5}
-$$
+$$ a_{5} $$
 
-$$
-a_{6}
-$$
+$$ a_{6} $$
 
-$$
-(93+70\alpha_{F})
-$$
+$$ (93+70\\alpha_{F}) $$
 
-$$
-(7+18\alpha_{F})
-$$
+$$ (7+18\\alpha_{F}) $$
 
-$$
-(-7+14\alpha_{F})
-$$
+$$ (-7+14\\alpha_{F}) $$
 
-$$
-(193+126\alpha_{F})
-$$
+$$ (193+126\\alpha_{F}) $$
 
-$$
-(105+302\alpha_{F})
-$$
+$$ (105+302\\alpha_{F}) $$
 
-$$
-15(-1+2\alpha_{F})
-$$
+$$ 15(-1+2\\alpha_{F}) $$
 
-$$
-45(1-2\alpha_{F})
-$$
+$$ 45(1-2\\alpha_{F}) $$
 
-$$
-(793+462\alpha_{F})
-$$
+$$ (793+462\\alpha_{F}) $$
 
-$$
-(99+314\alpha_{F})
-$$
+$$ (99+314\\alpha_{F}) $$
 
-$$
-495(-1+2\alpha_{F})
-$$
+$$ 495(-1+2\\alpha_{F}) $$
 
-$$
-55(1-2\alpha_{F})
-$$
+$$ 55(1-2\\alpha_{F}) $$
 
-$$
-33(-1+2\alpha_{F})
-$$
+$$ 33(-1+2\\alpha_{F}) $$
 
-$$
-3(1-2\alpha_{F})
-$$
+$$ 3(1-2\\alpha_{F}) $$

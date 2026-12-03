@@ -2,7 +2,7 @@ network to learn domain invariant features, thereby ignoring targets. So, the lo
 
 2
 
-*l* = (<sup>*HX*</sup> <sub>*pixel*</sub> −+ *Y*<sub>*pixel*</sub>) ε (13)
+*l* = (*HX* <sub>*pixel*</sub> −+ *Y*<sub>*pixel*</sub>) ε (13)
 
 - III. EXPERIMENTS
 
@@ -10,7 +10,7 @@ To validate the effectiveness of the proposed method, experiments are conducted 
 
 - A. *Evaluation Metrics*
 
-To reasonably evaluate the test results, this paper adopts pixel accuracy (PA), intersection over union (IoU), PSNR [18] and ME [12] as evaluation metric. PA and IoU are used to evaluate the DIFNet, and PSNR and ME is used to evaluate image quality. ME is defined as follows: *ME* = Ent ( <sup>Xˆ</sup> ) <sup>Mean</sup>( <sup>Xˆ</sup>) (14) Ent ( <sup>Xˆ</sup>) <sup>is the entropy</sup>， Mean ( <sup>Xˆ</sup>) <sup>is the mean value. A</sup> smaller entropy indicates that the pixel values of the image are concentrated within a smaller range. A smaller mean value indicates a lower amplitude, suggesting that most of the
+To reasonably evaluate the test results, this paper adopts pixel accuracy (PA), intersection over union (IoU), PSNR [18] and ME [12] as evaluation metric. PA and IoU are used to evaluate the DIFNet, and PSNR and ME is used to evaluate image quality. ME is defined as follows: *ME* = Ent ( Xˆ ) Mean( Xˆ) (14) Ent ( <sup>Xˆ</sup>) is the entropy， Mean ( <sup>Xˆ</sup>) is the mean value. A smaller entropy indicates that the pixel values of the image are concentrated within a smaller range. A smaller mean value indicates a lower amplitude, suggesting that most of the
 
 interference has been filtered out. Therefore, a smaller ME indicates a better filtering result.
 

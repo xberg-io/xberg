@@ -1974,21 +1974,92 @@ fn append_math_source(
     let mut ordered: Vec<&&TextAnnotation> = scripts.iter().collect();
     ordered.sort_by_key(|script| script.start);
     let mut cursor = start;
-    for script in ordered {
-        let (script_start, script_end) = (script.start as usize, script.end as usize);
-        copy_math_mapped(out, text, cursor, script_start, start_map, end_map);
-        start_map[script_start] = out.len();
-        end_map[script_start] = out.len();
-        out.push_str(if script.kind == AnnotationKind::Superscript {
-            "^{"
-        } else {
-            "_{"
-        });
-        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
-        out.push('}');
-        cursor = script_end;
+    let mut index = 0usize;
+    while index < ordered.len() {
+        let group_start = index;
+        index += 1;
+        // Scripts that touch each other carry no base text between them, so they are one script
+        // stack on the run before it (`e^{−c_{1}t}`), not scripts of separate bases.
+        while index < ordered.len() && ordered[index].start == ordered[index - 1].end {
+            index += 1;
+        }
+        let group = &ordered[group_start..index];
+        copy_math_mapped(out, text, cursor, group[0].start as usize, start_map, end_map);
+        append_script_stack(out, text, group, start_map, end_map);
+        cursor = group[group.len() - 1].end as usize;
     }
     copy_math_mapped(out, text, cursor, end, start_map, end_map);
+}
+
+/// Write one adjacent group of scripts.
+///
+/// A base carries one subscript and one superscript, so a group that repeats a kind is a script
+/// stack rooted at its first script: `e` raised `−c`, with `1` lowered inside it and `t` raised
+/// again, is `e^{−c_{1}t}`. A group whose kinds are all different writes its scripts side by side
+/// (`e^{2}_{1}`), as it did before.
+fn append_script_stack(
+    out: &mut String,
+    text: &str,
+    scripts: &[&&TextAnnotation],
+    start_map: &mut [usize],
+    end_map: &mut [usize],
+) {
+    let repeats = scripts
+        .iter()
+        .enumerate()
+        .any(|(index, script)| scripts[..index].iter().any(|earlier| earlier.kind == script.kind));
+    if !repeats {
+        for script in scripts {
+            let (script_start, script_end) = (script.start as usize, script.end as usize);
+            start_map[script_start] = out.len();
+            end_map[script_start] = out.len();
+            out.push_str(script_delimiter(&script.kind));
+            copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
+            out.push('}');
+        }
+        return;
+    }
+
+    // ~keep The kinds open at each nesting level, the first script's level outermost.
+    let mut open = vec![scripts[0].kind.clone()];
+    start_map[scripts[0].start as usize] = out.len();
+    end_map[scripts[0].start as usize] = out.len();
+    out.push_str(script_delimiter(&scripts[0].kind));
+    copy_math_mapped(
+        out,
+        text,
+        scripts[0].start as usize,
+        scripts[0].end as usize,
+        start_map,
+        end_map,
+    );
+    for script in &scripts[1..] {
+        let (script_start, script_end) = (script.start as usize, script.end as usize);
+        start_map[script_start] = out.len();
+        end_map[script_start] = out.len();
+        if let Some(level) = open.iter().rposition(|kind| *kind == script.kind) {
+            // A repeated kind continues the level it opened on; the kinds nested inside it close.
+            while open.len() > level + 1 {
+                out.push('}');
+                open.pop();
+            }
+        } else {
+            out.push_str(script_delimiter(&script.kind));
+            open.push(script.kind.clone());
+        }
+        copy_math_mapped(out, text, script_start, script_end, start_map, end_map);
+    }
+    for _ in 0..open.len() {
+        out.push('}');
+    }
+}
+
+fn script_delimiter(kind: &AnnotationKind) -> &'static str {
+    if *kind == AnnotationKind::Superscript {
+        "^{"
+    } else {
+        "_{"
+    }
 }
 
 /// The whole of `text` as TeX source with its script annotations written as `^{..}` and
@@ -2270,6 +2341,7 @@ fn based_segment_script(
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
             if script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
+                    && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)
                         || (super::pipeline::is_edge_placed(base, script)
                             && !segments
@@ -2477,7 +2549,63 @@ pub(super) fn extract_text_with_glyph_offset(
     }
 
     let glyph_offset = glyph_offset.filter(|&offset| text.as_bytes().get(offset) == Some(&b'V'));
+    merge_adjacent_scripts(&text, &mut annotations);
     ((text, annotations), glyph_offset)
+}
+
+/// Join the runs of one script that Word sets as separate text runs.
+///
+/// Word raises the `−` and the `m` of `2^{−m}` in separate runs, with the minus upright and the
+/// letter italic, so extraction writes two script annotations with a space between them. The
+/// operator alone is refused (it holds no letter or digit) and the letter alone is refused (it
+/// follows a space and has no base), while the joined run is one exponent. Only a run that holds
+/// no letter or digit joins the same-kind run after it, with nothing but whitespace between them.
+fn merge_adjacent_scripts(text: &str, annotations: &mut Vec<TextAnnotation>) {
+    let is_script = |annotation: &TextAnnotation| {
+        matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript)
+    };
+    let mut indices: Vec<usize> = (0..annotations.len())
+        .filter(|&index| is_script(&annotations[index]))
+        .collect();
+    if indices.len() < 2 {
+        return;
+    }
+    indices.sort_by_key(|&index| annotations[index].start);
+    // ~keep The first annotation of each joined run, with the end it now reaches.
+    let mut runs: Vec<(usize, u32)> = Vec::with_capacity(indices.len());
+    let mut joined = 0usize;
+    for index in indices {
+        let (script_start, script_end) = (annotations[index].start, annotations[index].end);
+        match runs.last_mut() {
+            Some((first, end))
+                if annotations[*first].kind == annotations[index].kind
+                    && *end <= script_start
+                    && text[*end as usize..script_start as usize].trim().is_empty()
+                    && !text[annotations[*first].start as usize..*end as usize]
+                        .chars()
+                        .any(char::is_alphanumeric) =>
+            {
+                *end = script_end;
+                joined += 1;
+            }
+            _ => runs.push((index, script_end)),
+        }
+    }
+    if joined == 0 {
+        return;
+    }
+    for (first, end) in runs.iter().copied() {
+        if let Some(annotation) = annotations.get_mut(first) {
+            annotation.end = end;
+        }
+    }
+    let kept: std::collections::HashSet<usize> = runs.into_iter().map(|(first, _)| first).collect();
+    let mut index = 0usize;
+    annotations.retain(|annotation| {
+        let keep = !is_script(annotation) || kept.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 fn clamp_annotations_to(annotations: &mut Vec<TextAnnotation>, len: usize) {
@@ -5718,6 +5846,71 @@ mod tests {
         }];
         assert_eq!(scripts_as_tex(text, &baseless), None);
         assert_eq!(scripts_as_tex("x = 1", &[]).as_deref(), Some("x = 1"));
+    }
+
+    /// Word raises the `−` and the `m` of `2^{−m}` in separate runs, and extraction writes a space
+    /// between them. Neither run reads as an index alone; joined, they are one exponent.
+    #[test]
+    fn a_superscript_run_that_starts_with_an_operator_joins_the_letter_after_it() {
+        let text = "2\u{2212} m";
+        let mut annotations = vec![
+            script_note(text, "\u{2212}", AnnotationKind::Superscript),
+            script_note(text, "m", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 1);
+        assert_eq!(
+            &text[annotations[0].start as usize..annotations[0].end as usize],
+            "\u{2212} m"
+        );
+        assert_eq!(scripts_as_tex(text, &annotations).as_deref(), Some("2^{\u{2212} m}"));
+    }
+
+    /// Two scripts of different kinds, or scripts with a base between them, are not one run.
+    #[test]
+    fn only_scripts_of_one_kind_with_nothing_but_space_between_them_join() {
+        let text = "x2 + y3";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "3", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+
+        let text = "x2 1";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// `e` raised `−c`, with `1` lowered inside the raise and `t` raised again, is one script stack:
+    /// the repeated superscript proves the subscript nests in the exponent (arXiv 2403.00970 p. 3).
+    #[test]
+    fn adjacent_scripts_that_repeat_a_kind_nest_inside_the_exponent() {
+        let text = "e\u{2212}c1t";
+        let annotations = [
+            script_note(text, "\u{2212}c", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+            script_note(text, "t", AnnotationKind::Superscript),
+        ];
+        assert_eq!(
+            scripts_as_tex(text, &annotations).as_deref(),
+            Some("e^{\u{2212}c_{1}t}")
+        );
+    }
+
+    /// A sub- and a superscript that carry no second script of either kind sit on the base together.
+    #[test]
+    fn adjacent_scripts_of_different_kinds_stay_siblings() {
+        let text = "e21";
+        let annotations = [
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        assert_eq!(scripts_as_tex(text, &annotations).as_deref(), Some("e^{2}_{1}"));
     }
 
     fn scripted_equation(layout_class: Option<LayoutHintClass>) -> PdfParagraph {

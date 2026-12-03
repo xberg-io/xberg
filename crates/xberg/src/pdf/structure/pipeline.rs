@@ -3117,6 +3117,78 @@ pub(crate) fn is_script_unit_of(base: &SegmentData, unit: &[&SegmentData]) -> bo
         && is_script_unit_text(&unit.iter().map(|run| run.text.as_str()).collect::<String>())
 }
 
+/// Whether `segment` is one bracket glyph set alone (`(`, `{`, `}`). Word draws a bracket that
+/// spans a fraction at a font size above the text it holds, so the text after it reads as its
+/// script (`(M − m + 1)2^{−m}` on NIST SP 800-22 p. 74 reads `M` as an exponent of the `(`). A
+/// lone bracket is set beside the text that follows it, not under it.
+pub(crate) fn is_lone_bracket(segment: &SegmentData) -> bool {
+    let text = segment.text.trim();
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|ch| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}'))
+        && chars.next().is_none()
+}
+
+/// Largest share of the body size a bracket may add and still be a delimiter of that body rather
+/// than a Word stretchy delimiter set above it.
+const BRACKET_OVER_BODY_SIZE: f32 = 1.05;
+
+/// The font size that sets the most non-bracket characters on `bracket`'s row, the larger size on a
+/// tie; `None` when the row holds no other text. Character count, not the nearest run, keeps a
+/// subscript or a lone math glyph from standing in for the body. `script` is the run whose base is
+/// in question: a script set off the line never counts toward the body it would annotate, while
+/// body-size text after an oversized delimiter shares the delimiter's line and still counts.
+fn row_body_size(segments: &[&SegmentData], bracket: &SegmentData, script: usize) -> Option<f32> {
+    let line = bracket.upright_baseline();
+    let reach = bracket.font_size * crate::script_run::SCRIPT_ROW_MAX_BASELINE_FONT_FACTOR;
+    let mut sizes: Vec<(f32, usize)> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        if is_lone_bracket(segment) || segment.text.trim().is_empty() {
+            continue;
+        }
+        if index == script && script_shift_fits(bracket, segment) {
+            continue;
+        }
+        if (segment.upright_baseline() - line).abs() > reach {
+            continue;
+        }
+        let characters = segment.text.chars().filter(|ch| !ch.is_whitespace()).count();
+        match sizes
+            .iter_mut()
+            .find(|(size, _)| (*size - segment.font_size).abs() <= DOMINANT_SIZE_TOLERANCE)
+        {
+            Some((_, count)) => *count += characters,
+            None => sizes.push((segment.font_size, characters)),
+        }
+    }
+    sizes
+        .into_iter()
+        .max_by(|(left_size, left_count), (right_size, right_count)| {
+            left_count.cmp(right_count).then(left_size.total_cmp(right_size))
+        })
+        .map(|(size, _)| size)
+}
+
+/// Whether the run at `index` reads as a script only because a lone bracket at `base` is drawn
+/// larger than the body text it belongs to: Word sets a stretchy delimiter above the body size, so
+/// the body-size text after it is smaller than the delimiter without being its exponent. A
+/// delimiter that is not larger than the body (`(a + b)^2`, `C_p()^T`) keeps its script.
+///
+/// The body size is the size that sets most of the row's non-bracket text. The nearest run is often
+/// a subscript (`(a_{i})^{2}` sets `i` at 6 pt beside a 12 pt `)`), and reading that as the body
+/// would make the bracket look oversized.
+pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, index: usize) -> bool {
+    if !is_lone_bracket(segments[base]) {
+        return false;
+    }
+    let bracket = segments[base];
+    let Some(body) = row_body_size(segments, bracket, index) else {
+        return false;
+    };
+    body <= bracket.font_size && bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
+}
+
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
 /// other glyphs, and it is not a stretched glyph. A lone bracket, a large operator and an integral
 /// drawn at display size are set beside the text that follows them, not under it.
