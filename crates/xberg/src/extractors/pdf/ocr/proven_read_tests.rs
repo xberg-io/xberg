@@ -238,6 +238,8 @@ mod collected_reads {
         suspect: Option<Suspect>,
         /// Carries a table and a formula besides its text.
         structured: bool,
+        /// The mean confidence the backend reports for the read, on a 0 to 100 scale.
+        confidence: Option<f64>,
     }
 
     fn read(content: impl Into<String>, suspect: Option<Suspect>, structured: bool) -> Read {
@@ -245,6 +247,14 @@ mod collected_reads {
             content: content.into(),
             suspect,
             structured,
+            confidence: None,
+        }
+    }
+
+    fn read_at(content: impl Into<String>, suspect: Option<Suspect>, confidence: f64) -> Read {
+        Read {
+            confidence: Some(confidence),
+            ..read(content, suspect, false)
         }
     }
 
@@ -277,6 +287,9 @@ mod collected_reads {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
+        fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
+            crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
+        }
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
             let scripted = &self.reads[self.next.fetch_add(1, Ordering::SeqCst)];
             let mut result = crate::ExtractedDocument {
@@ -295,6 +308,12 @@ mod collected_reads {
                     page: None,
                 }];
                 result.ocr_internal_document = Some(super::super::document::flat_ocr_page_document(&fragmented_text()));
+            }
+            if let Some(confidence) = scripted.confidence {
+                result
+                    .metadata
+                    .additional
+                    .insert("mean_text_conf".into(), serde_json::json!(confidence));
             }
             result.metadata.image_preprocessing = Some(match scripted.suspect {
                 Some(Suspect::Clamped) => metadata(0.34, 72, true),
@@ -458,11 +477,105 @@ mod collected_reads {
         assert_eq!(outcome.text, format!("{first}\n\n{PROSE}\n\n{last}"));
     }
 
+    /// Thirty words of prose with no fragmented word: only its confidence can make it suspect.
+    fn legible() -> &'static str {
+        PROSE
+    }
+
+    /// The page-level gate, one read at a time. Each case is a (confidence, clamp, discard) point
+    /// and whether the gate refuses the read.
+    #[tokio::test]
+    async fn a_low_confidence_read_is_refused_only_when_the_caller_discards_noise() {
+        for (clamped, confidence, discard, refused) in [
+            (false, 40.0, false, false),
+            (false, 40.0, true, true),
+            (false, 90.0, true, false),
+            (false, 90.0, false, false),
+            (true, 40.0, false, true),
+            (true, 40.0, true, true),
+            (true, 90.0, false, false),
+        ] {
+            let suspect = clamped.then_some(Suspect::Clamped);
+            for warn_when_kept in [Some(false), Some(true)] {
+                let outcome = recover_with(
+                    vec![read_at(legible(), suspect.clone(), confidence)],
+                    discard,
+                    Some(300.0),
+                    warn_when_kept,
+                )
+                .await;
+                assert_eq!(
+                    outcome.read_is_noise, refused,
+                    "clamped {clamped}, confidence {confidence}, discard {discard}"
+                );
+                assert_eq!(outcome.text, legible());
+            }
+        }
+    }
+
+    /// The route of the page-level OCR passes the caller's thresholds and no proven resolution:
+    /// the per-image verdict stays off, the gate still follows the caller's policy.
+    #[tokio::test]
+    async fn a_route_without_a_proven_resolution_still_gates_by_the_callers_policy() {
+        for (discard, refused) in [(false, false), (true, true)] {
+            let outcome = recover_with(vec![read_at(legible(), None, 40.0)], discard, None, Some(false)).await;
+            assert_eq!(outcome.read_is_noise, refused, "discard {discard}");
+            assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+            assert!(outcome.failure_causes.is_empty(), "{:?}", outcome.failure_causes);
+        }
+    }
+
+    /// Fragmented words alone are decided by the per-image verdict, not by the gate, unless the
+    /// render was clamped.
+    #[tokio::test]
+    async fn a_fragmented_read_is_refused_by_the_gate_only_when_clamped() {
+        for (suspect, refused) in [(None, false), (Some(Suspect::Clamped), true)] {
+            let outcome = recover_with(vec![read(fragmented_text(), suspect, false)], false, None, Some(false)).await;
+            assert_eq!(outcome.read_is_noise, refused);
+        }
+    }
+
+    /// A refused read is not kept, so no "text was retained" warning stays for the read that
+    /// shares its page.
+    #[tokio::test]
+    async fn a_refused_read_leaves_no_retained_warning() {
+        let reads = || {
+            vec![
+                read_at(legible(), Some(Suspect::Clamped), 40.0),
+                read(fragmented_text(), None, false),
+            ]
+        };
+        let refused = recover_with(reads(), false, Some(300.0), Some(true)).await;
+        assert!(refused.read_is_noise);
+        assert!(refused.warnings.is_empty(), "{:?}", refused.warnings);
+
+        let kept = recover_with(
+            vec![read(fragmented_text(), None, false)],
+            false,
+            Some(300.0),
+            Some(true),
+        )
+        .await;
+        assert!(!kept.read_is_noise);
+        assert_eq!(kept.warnings.len(), 1, "{:?}", kept.warnings);
+        assert!(kept.warnings[0].message.contains("its text was retained"));
+    }
+
     async fn recover(
         reads: Vec<Read>,
         discard: bool,
         source_dpi: Option<f64>,
         judged: bool,
+    ) -> super::super::rendering::XObjectRecoveryOutcome {
+        recover_with(reads, discard, source_dpi, judged.then_some(false)).await
+    }
+
+    /// `warn_when_kept` is `Some` when the route hands the caller's thresholds to the recovery.
+    async fn recover_with(
+        reads: Vec<Read>,
+        discard: bool,
+        source_dpi: Option<f64>,
+        warn_when_kept: Option<bool>,
     ) -> super::super::rendering::XObjectRecoveryOutcome {
         let images = (0..reads.len())
             .map(|index| {
@@ -478,10 +591,10 @@ mod collected_reads {
         let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
         let thresholds = thresholds(discard);
         let mut context = super::super::pipeline::XObjectRecoveryContext::with_budget(&mut budget, None);
-        if judged {
+        if let Some(warn_when_kept) = warn_when_kept {
             context.proven_read = Some(super::super::pipeline::ProvenReadPolicy {
                 thresholds: &thresholds,
-                warn_when_kept: false,
+                warn_when_kept,
             });
         }
         super::super::rendering::recover_image_xobjects(&backend, &images, 0, 1, &OcrConfig::default(), context)

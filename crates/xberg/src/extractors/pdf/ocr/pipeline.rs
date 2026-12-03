@@ -7572,8 +7572,9 @@ pub(super) struct XObjectRecoveryContext<'a> {
     /// Hand the backend the resolution a page-covering image's placement proves. Off, the
     /// backend estimates it as before.
     pub(super) use_proven_source_dpi: bool,
-    /// How each image read made at a proven resolution is judged for noise. `None` leaves every
-    /// read to the page policy.
+    /// How each image read made at a proven resolution is judged for noise, and the caller's
+    /// thresholds for the page-level gate. `None` leaves every read to the page policy and gates
+    /// the page by the default thresholds.
     pub(super) proven_read: Option<ProvenReadPolicy<'a>>,
     pub(super) emit_progress: bool,
 }
@@ -9978,6 +9979,10 @@ mod second_site_clean_admission_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/budget_refusal_tests.rs"]
 mod budget_refusal_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/low_confidence_retry_tests.rs"]
+mod low_confidence_retry_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "ocr"))]
 #[path = "pipeline/layer_lost_glyph_tests.rs"]
