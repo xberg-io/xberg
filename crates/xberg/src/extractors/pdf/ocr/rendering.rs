@@ -522,9 +522,8 @@ pub(super) async fn recover_image_xobjects(
         .map_or_else(crate::core::config::OcrQualityThresholds::default, |policy| {
             policy.thresholds.clone()
         });
-    // Only a failing confidence gate refuses the read. Fragmented words alone are what the
-    // caller's `discard_suspected_ocr_noise` policy decides on, and refusing those here would
-    // override a caller who asked to keep noise; a low-confidence read is an illegible render. ~keep
+    // The caller's `discard_suspected_ocr_noise` decides on a low-confidence or fragmented read, so
+    // the gate refuses a low-confidence read only when the caller asked to discard noise. ~keep
     let verdict = super::scoring::ocr_recognition_noise_decision(
         &outcome.text,
         &thresholds,
@@ -539,8 +538,14 @@ pub(super) async fn recover_image_xobjects(
         .image_preprocessing
         .as_ref()
         .is_some_and(|preprocessing| preprocessing.dimension_clamped);
-    outcome.read_is_noise =
-        !outcome.text.trim().is_empty() && (verdict.low_confidence || (clamped && verdict.suspected()));
+    outcome.read_is_noise = !outcome.text.trim().is_empty()
+        && ((clamped && verdict.suspected()) || (verdict.low_confidence && thresholds.discard_suspected_ocr_noise));
+    if outcome.read_is_noise {
+        // A refused read is not kept, so the per-image "text was retained" warnings do not describe it. ~keep
+        outcome
+            .warnings
+            .retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+    }
     Ok(outcome)
 }
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
