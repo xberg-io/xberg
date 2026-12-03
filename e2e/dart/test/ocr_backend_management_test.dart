@@ -6,23 +6,30 @@
 
 import 'package:test/test.dart';
 import 'package:xberg/xberg.dart';
-import 'package:xberg/src/xberg_bridge_generated/frb_generated.dart' show RustLib;
+import 'package:xberg/src/xberg_bridge_generated/frb_generated.dart'
+    show RustLib;
+
 import 'dart:ffi';
+
 import 'package:ffi/ffi.dart';
 
 // E2e tests for category: ocr_backend_management
 
 void _setEnv(String key, String value) {
   final libc = DynamicLibrary.process();
-  final setenv = libc.lookupFunction<
-      Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32),
-      int Function(Pointer<Utf8>, Pointer<Utf8>, int)>('setenv');
+  final setenv = libc
+      .lookupFunction<
+        Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32),
+        int Function(Pointer<Utf8>, Pointer<Utf8>, int)
+      >('setenv');
   final keyPtr = key.toNativeUtf8();
   final valuePtr = value.toNativeUtf8();
   try {
     final result = setenv(keyPtr, valuePtr, 1);
     if (result != 0) {
-      throw StateError('setenv failed for ${key}=${value} with return code $result');
+      throw StateError(
+        'setenv failed for ${key}=${value} with return code $result',
+      );
     }
   } finally {
     calloc.free(keyPtr);
@@ -51,9 +58,18 @@ void main() {
     expect(result, isNotNull);
   });
 
-  test('Checking language support on an unregistered OCR backend is an error', () async {
-    await expectLater(XbergBridge.ocrBackendSupportsLanguage('nonexistent-backend-xyz', 'eng'), throwsA(anything));
-  });
+  test(
+    'Checking language support on an unregistered OCR backend is an error',
+    () async {
+      await expectLater(
+        XbergBridge.ocrBackendSupportsLanguage(
+          'nonexistent-backend-xyz',
+          'eng',
+        ),
+        throwsA(anything),
+      );
+    },
+  );
 
   test('Clear all OCR backends and verify list is empty', () async {
     await expectLater(XbergBridge.clearOcrBackends(), completes);
@@ -65,7 +81,9 @@ void main() {
   });
 
   test('Unregister nonexistent OCR backend gracefully', () async {
-    await expectLater(XbergBridge.unregisterOcrBackend('nonexistent-backend-xyz'), completes);
+    await expectLater(
+      XbergBridge.unregisterOcrBackend('nonexistent-backend-xyz'),
+      completes,
+    );
   });
-
 }
