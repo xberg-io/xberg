@@ -285,13 +285,14 @@ def _batch_error_payload(file_paths: list[str], message: str) -> dict[str, Any]:
     }
 
 
-def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
+def run_server_batch(ocr_enabled: bool, output_format: str, ocr_language: str | None = None) -> None:
     """Persistent batch server reusing one DoclingConverterManager for the process lifetime.
 
     Requests are ``{"paths": [...], "ocr": bool, "format": "...", "ocr_language": "..."}`` and each
     answer is the same envelope ``extract_batch`` produces, so the harness parses both identically.
     Models load on the first request; the harness treats that request as a discarded warmup and
-    records it as the separate cold-start metric.
+    records it as the separate cold-start metric. A request's own ``ocr_language`` overrides the
+    CLI default.
     """
     from docling_jobkit.convert.manager import (
         DoclingConverterManager,
@@ -307,10 +308,19 @@ def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
             continue
         file_paths = request.get("paths") or []
         if not file_paths:
+            # A tagged request must still get a reply, so a direct client can tell invalid input
+            # from a stalled conversion. ~keep
+            if request.get("_request_id") is not None:
+                payload = _batch_error_payload([], "batch request contained no paths")
+                _echo_request_id(payload, request)
+                print(json.dumps(payload), file=protocol_out, flush=True)
             continue
         request_format = request.get("format") or output_format
         try:
-            options = _build_batch_convert_options(bool(request.get("ocr", ocr_enabled)), request.get("ocr_language"))
+            options = _build_batch_convert_options(
+                bool(request.get("ocr", ocr_enabled)),
+                request.get("ocr_language") or ocr_language,
+            )
             payload = _convert_batch(manager, file_paths, options, request_format)
             payload["metadata"] = {
                 "framework": "docling",
@@ -325,10 +335,37 @@ def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
         print(json.dumps(payload), file=protocol_out, flush=True)
 
 
+def _take_format_flag(args: list[str], output_format: str) -> tuple[list[str], str]:
+    """Remove a two-token ``--format value`` pair and return the cleaned args plus its value."""
+    cleaned: list[str] = []
+    index = 0
+    while index < len(args):
+        if args[index] == "--format" and index + 1 < len(args):
+            output_format = args[index + 1]
+            index += 2
+            continue
+        cleaned.append(args[index])
+        index += 1
+    return cleaned, output_format
+
+
+def _reject_unsupervised_timeout(mode: str, timeout: int | None) -> None:
+    """A standalone server cannot enforce --timeout; fail loudly instead of ignoring it."""
+    if mode not in ("server", "server-batch") or timeout is None:
+        return
+    print(
+        f"{sys.argv[0]} {mode} is externally supervised and no longer enforces --timeout; "
+        "enforce the deadline in the client (the benchmark harness kills an overdue server)",
+        file=sys.stderr,
+    )
+    sys.exit(64)
+
+
 def main() -> None:
     ocr_enabled = False
     output_format = "markdown"
     ocr_language = None
+    timeout = None
     args = []
     for arg in sys.argv[1:]:
         if arg == "--ocr":
@@ -336,8 +373,7 @@ def main() -> None:
         elif arg == "--no-ocr":
             ocr_enabled = False
         elif arg.startswith("--timeout="):
-            # The harness owns request timeouts and kills a warm server that exceeds one.
-            continue
+            timeout = int(arg.split("=", 1)[1])
         elif arg.startswith("--format="):
             output_format = arg.split("=", 1)[1]
         elif arg.startswith("--ocr-lang="):
@@ -347,16 +383,7 @@ def main() -> None:
         else:
             args.append(arg)
 
-    cleaned: list[str] = []
-    i = 0
-    while i < len(args):
-        if args[i] == "--format" and i + 1 < len(args):
-            output_format = args[i + 1]
-            i += 2
-            continue
-        cleaned.append(args[i])
-        i += 1
-    args = cleaned
+    args, output_format = _take_format_flag(args, output_format)
 
     if output_format not in ("markdown", "plaintext"):
         print(f"Error: --format must be 'markdown' or 'plaintext'; got '{output_format}'", file=sys.stderr)
@@ -372,6 +399,7 @@ def main() -> None:
 
     mode = args[0]
     file_paths = args[1:]
+    _reject_unsupervised_timeout(mode, timeout)
 
     try:
         if mode == "server":
@@ -379,7 +407,7 @@ def main() -> None:
             run_server(converter, output_format)
 
         elif mode == "server-batch":
-            run_server_batch(ocr_enabled, output_format)
+            run_server_batch(ocr_enabled, output_format, ocr_language)
 
         elif mode == "sync":
             if len(file_paths) != 1:

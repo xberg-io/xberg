@@ -381,5 +381,74 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert second["metadata"]["benchmark_timing_scope"] == "warm_server_request"
 
 
+class DoclingServerProtocolTest(unittest.TestCase):
+    """Warm-server protocol behavior for direct clients and the CLI."""
+
+    def test_server_batch_replies_to_a_tagged_request_without_paths(self) -> None:
+        """A tagged batch request with no paths gets an error reply, not silence."""
+        wrapper = _load_wrapper()
+        _Manager.created = 0
+        requests = io.StringIO(json.dumps({"_request_id": 7, "paths": []}) + "\n")
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules([])),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+        ):
+            wrapper.run_server_batch(False, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 2
+        reply = json.loads(lines[1])
+        assert reply["_request_id"] == 7
+        assert reply["results"] == []
+        assert "no paths" in reply["metadata"]["error"]
+
+    def test_server_batch_uses_the_cli_ocr_language_as_default(self) -> None:
+        """The CLI language applies when a request omits one; a request language wins."""
+        wrapper = _load_wrapper()
+        _Manager.created = 0
+        requests = io.StringIO(
+            "\n".join(
+                [
+                    json.dumps({"paths": ["a.pdf"], "ocr": True}),
+                    json.dumps({"paths": ["b.pdf"], "ocr": True, "ocr_language": "jpn"}),
+                ]
+            )
+            + "\n"
+        )
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules([])),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.run_server_batch(False, "markdown", "kor")
+
+        manager = _Manager.last
+        assert manager is not None
+        assert manager.option_history[0].ocr_lang == ["ko"]
+        assert manager.option_history[1].ocr_lang == ["ja"]
+
+    def test_server_modes_reject_the_unsupervised_timeout_flag(self) -> None:
+        """A standalone server cannot enforce --timeout, so it must not silently ignore it."""
+        wrapper = _load_wrapper()
+        err = io.StringIO()
+
+        with (
+            mock.patch.object(wrapper.sys, "argv", ["docling_extract.py", "--timeout=1", "server"]),
+            contextlib.redirect_stderr(err),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            wrapper.main()
+
+        assert raised.exception.code == 64
+        assert "externally supervised" in err.getvalue()
+
+
 if __name__ == "__main__":
     unittest.main()

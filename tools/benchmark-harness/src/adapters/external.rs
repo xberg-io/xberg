@@ -151,9 +151,17 @@ pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     args.push(ocr_flag(ocr_enabled));
     let mut single_file_args = args.clone();
     single_file_args.push("sync".to_string());
-    let mut server_args = args.clone();
+    let mut server_args: Vec<String> = args
+        .iter()
+        .filter(|arg| !arg.starts_with("--timeout="))
+        .cloned()
+        .collect();
     server_args.push("server".to_string());
-    let mut server_batch_args = args.clone();
+    let mut server_batch_args: Vec<String> = args
+        .iter()
+        .filter(|arg| !arg.starts_with("--timeout="))
+        .cloned()
+        .collect();
     server_batch_args.push("server-batch".to_string());
     // The cold `batch` path stays constructed: it is the separate end-to-end cold batch column,
     // while measured iteration timings come from the retained `server-batch` process. ~keep
