@@ -3380,7 +3380,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/LICENSE" "$work/stage/LICENSE"
           cp "$GITHUB_WORKSPACE/THIRD_PARTY_LICENSES.md" "$work/stage/THIRD_PARTY_LICENSES.md"
           chmod 0644 "$work/stage/LICENSE" "$work/stage/THIRD_PARTY_LICENSES.md"
-          COPYFILE_DISABLE=1 tar -czf "$work/final/$name" -C "$work/stage" .
+          # Erlang's tar reader rejects the extended attributes macOS tar records. ~keep
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$work/final/$name" -C "$work/stage" .
           python3 "$tools/package-notices.py" verify --canonical-root "$GITHUB_WORKSPACE" "$work/final/$name" .
           ( cd "$work/final" && shasum -a 256 "$name" >"$name.sha256" )
           beam_path="$(dirname "$(command -v elixir)"):$(dirname "$(command -v erl)"):/usr/bin:/bin:/usr/sbin:/sbin"
