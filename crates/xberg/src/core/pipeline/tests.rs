@@ -2909,6 +2909,7 @@ mod full_page_image_ocr_tests {
         assert!(!should_skip_pdf_image_ocr(&document, &full_page_image));
     }
 
+    #[cfg(any(feature = "pdf", feature = "office"))]
     fn budget_refused_page_failure(page: u32, recovered: bool) -> crate::types::OcrPageFailure {
         crate::types::OcrPageFailure {
             page,
@@ -2920,6 +2921,7 @@ mod full_page_image_ocr_tests {
         }
     }
 
+    #[cfg(any(feature = "pdf", feature = "office"))]
     #[test]
     fn should_not_read_again_a_picture_whose_page_ocr_rejected_the_embedded_retry() {
         let mut document = pdf_document();
@@ -2932,6 +2934,7 @@ mod full_page_image_ocr_tests {
         assert_eq!(read, Vec::<usize>::new());
     }
 
+    #[cfg(any(feature = "pdf", feature = "office"))]
     #[test]
     fn should_read_a_picture_when_the_page_retry_recovered_its_text() {
         let mut document = pdf_document();
@@ -2944,6 +2947,7 @@ mod full_page_image_ocr_tests {
         assert_eq!(read, vec![0]);
     }
 
+    #[cfg(any(feature = "pdf", feature = "office"))]
     #[test]
     fn should_read_a_picture_beside_native_text_after_the_page_retry_failed() {
         let mut document = pdf_document();
