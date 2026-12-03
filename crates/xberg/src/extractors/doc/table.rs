@@ -8,7 +8,7 @@ struct NestedParent {
     col: usize,
 }
 
-/// A nested table read alongside its flattened text in the outer cell.
+/// A nested table read while its parent table is being read.
 struct NestedRecord {
     /// Index into the records of the table that holds it; `None` for the outer table.
     parent: Option<usize>,
@@ -38,12 +38,15 @@ pub(super) struct PendingTable {
 impl PendingTable {
     /// Add one table paragraph.
     ///
-    /// Every paragraph's text goes into the outer table's cell, nested or not,
-    /// so a cell keeps the words and position it has always had. A nested
-    /// paragraph (`mark.depth` > 1) is also read into a stack of tables by depth;
-    /// each closed one is emitted as a table of its own after the outer table.
-    /// A depth that skips a level or a nested table without a row end has no
-    /// structure to emit, and its text is already in the cell.
+    /// A nested paragraph (`mark.depth` > 1) is read into a stack of tables by
+    /// depth, and each closed structured table is emitted as a table of its own
+    /// after the outer table. Its text stays there instead of being repeated in
+    /// the enclosing cell, so a cell never carries a second copy of a nested
+    /// table's words.
+    ///
+    /// Text is kept in the enclosing cell only when there is no table to hold
+    /// it: a depth that skips a level, or a nested table that never saw a row
+    /// end. That text is flattened when the nested table closes.
     pub(super) fn add(
         &mut self,
         paragraph: &DocParagraph,
@@ -55,17 +58,22 @@ impl PendingTable {
             self.close_nested(budget)?;
             return self.add_own(paragraph, mark, budget);
         }
-        let flat = DocTableMark {
-            cell_end: false,
-            row_end: false,
-            depth: mark.depth,
-        };
-        self.add_own(paragraph, flat, budget)?;
         while self.stack.len() + 1 > depth {
             self.close_innermost(budget)?;
         }
         if depth > self.stack.len() + 2 {
-            return Ok(());
+            // The depth jumps a level, so no table of its own holds the text.
+            // Add it to the innermost open cell, which keeps document order:
+            // a still-open nested table is flattened there only when it closes.
+            let flat = DocTableMark {
+                cell_end: false,
+                row_end: false,
+                depth: mark.depth,
+            };
+            if let Some((table, _)) = self.stack.last_mut() {
+                return table.add_own(paragraph, flat, budget);
+            }
+            return self.add_own(paragraph, flat, budget);
         }
         if depth == self.stack.len() + 2 {
             self.open_nested();
@@ -98,11 +106,84 @@ impl PendingTable {
         };
         let structured = table.saw_row_end;
         let (cells, scripts) = table.take_rows(budget)?;
+        if !structured {
+            // No table will be emitted for these words, so flatten them back
+            // into the cell that holds them. They were never copied there, so
+            // this is the only place they can appear.
+            if let Some((parent, _)) = self.stack.last_mut() {
+                parent.append_flattened(&cells, &scripts);
+            } else {
+                self.append_flattened(&cells, &scripts);
+            }
+        }
         let record = &mut self.records[index];
         record.structured = structured;
         record.cells = cells;
         record.scripts = scripts;
         Ok(())
+    }
+
+    /// Append a nested table's cells to this table's current cell, joined by
+    /// line breaks, so text with no table to hold it survives in the outer
+    /// cell. Script annotations move with their text.
+    fn append_flattened(
+        &mut self,
+        cells: &[Vec<String>],
+        scripts: &[crate::rendering::table_scripts::CellScriptAnnotation],
+    ) {
+        let mut text = String::new();
+        let mut offsets: Vec<Vec<Option<usize>>> = Vec::with_capacity(cells.len());
+        for row in cells {
+            let mut row_offsets = Vec::with_capacity(row.len());
+            for cell in row {
+                if cell.is_empty() {
+                    row_offsets.push(None);
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                row_offsets.push(Some(text.len()));
+                text.push_str(cell);
+            }
+            offsets.push(row_offsets);
+        }
+        if text.is_empty() {
+            return;
+        }
+        let base = if self.cell.is_empty() { 0 } else { self.cell.len() + 1 };
+        for script in scripts {
+            let Some(Some(offset)) = offsets.get(script.row).and_then(|row| row.get(script.col)) else {
+                continue;
+            };
+            let Some(start) = base
+                .checked_add(*offset)
+                .and_then(|value| value.checked_add(script.annotation.start as usize))
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                continue;
+            };
+            let Some(end) = base
+                .checked_add(*offset)
+                .and_then(|value| value.checked_add(script.annotation.end as usize))
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                continue;
+            };
+            let mut annotation = script.annotation.clone();
+            annotation.start = start;
+            annotation.end = end;
+            self.scripts
+                .push(crate::rendering::table_scripts::CellScriptAnnotation {
+                    row: self.rows.len(),
+                    col: self.row.len(),
+                    annotation,
+                });
+        }
+        if !self.cell.is_empty() {
+            self.cell.push('\n');
+        }
+        self.cell.push_str(&text);
     }
 
     fn close_nested(&mut self, budget: &mut SecurityBudget) -> Result<()> {
