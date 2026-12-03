@@ -3948,7 +3948,8 @@ type CellTokenRows<'a> = [Vec<(
 /// every indented paragraph meets, so prose regions ran the whole generic reconstruction before
 /// being rejected. An unruled region now needs [`REGION_MIN_MULTI_CELL_ROWS`] rows that split into
 /// two or more cells, rows of numeric data ([`has_numeric_data_rows`]) or a vertical rule between
-/// two of its cells ([`has_ruled_column_gap`]). A region with horizontal rules of its own, or a
+/// two of its cells ([`has_ruled_column_gap`]), or a text header over one aligned row
+/// ([`has_aligned_header_row`]). A region with horizontal rules of its own, or a
 /// page that allows single-column tables, keeps the old path, and the definition-grid fallback
 /// still runs on a skipped region: its wrapped label rows can merge into one token. Titled splits,
 /// ruled band rejoins and label-heavy financial chains are decided before this point. ~keep
@@ -3972,6 +3973,14 @@ fn admits_generic_reconstruction(
     }
     let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
     if has_multi_cell_rows(&rows) {
+        return true;
+    }
+    if has_aligned_header_row(&rows) {
+        tracing::debug!(
+            reason = "aligned_header_row",
+            words = region.len(),
+            "heuristic table region admitted"
+        );
         return true;
     }
     if has_numeric_data_rows(&rows) {
@@ -4109,6 +4118,21 @@ fn has_ruled_column_gap(rows: &CellTokenRows<'_>, spanning: &[&ColumnRuling]) ->
 /// a row that merges into one token can fill at most one grid cell. ~keep
 fn has_multi_cell_rows(rows: &CellTokenRows<'_>) -> bool {
     rows.len() >= REGION_MIN_MULTI_CELL_ROWS
+}
+
+/// Whether a region is a header row of text cells over one data row whose cells sit under the
+/// header's: both rows split into the same number of cells, and each data cell overlaps the header
+/// cell above it. A header and one row is the shortest table. Its header holds no numerals, which a
+/// chart's tick labels and a formula's rows do. ~keep
+fn has_aligned_header_row(rows: &CellTokenRows<'_>) -> bool {
+    let [header, data] = rows else {
+        return false;
+    };
+    header.len() == data.len()
+        && !header.iter().any(|(_, members)| is_numeric_cell_token(members))
+        && header.iter().zip(data).all(|((above, _), (below, _))| {
+            above.left < below.left.saturating_add(below.width) && below.left < above.left.saturating_add(above.width)
+        })
 }
 
 /// Whether a region is a block of numeric data rows: at least [`REGION_MIN_NUMERIC_DATA_ROWS`] rows
