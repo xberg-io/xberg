@@ -398,6 +398,117 @@ fn bounded_page_local_paths_stop_at_a_form_xobject_or_an_unknown_name() {
     assert_eq!(page_local_path_count(&page_with_xobject("/X9 Do", IMAGE_X1)), 0);
 }
 
+const TEXT_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 26 >>\nstream\nBT /F1 9 Tf (header) Tj ET\nendstream";
+const NESTED_FORM_X1: &str = "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 6 >>\nstream\n/X2 Do\nendstream";
+const FILLING_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 12 >>\nstream\n0 0 1 1 re f\nendstream";
+const STROKING_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 12 >>\nstream\n0 0 m 1 1 l S\nendstream";
+
+#[test]
+fn bounded_page_local_paths_read_past_a_form_that_paints_no_path() {
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", TEXT_FORM_X1)), 1);
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_paints_a_path_or_another_xobject() {
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", FILLING_FORM_X1)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", STROKING_FORM_X1)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", NESTED_FORM_X1)), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_charge_form_streams_to_the_byte_limit() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 2026 >>\nstream\n{}BT /F1 9 Tf (header) Tj ET\nendstream",
+        " ".repeat(2000)
+    );
+    let doc = page_with_xobject("/X1 Do", &padded);
+    assert_eq!(
+        doc.extract_bounded_page_local_paths(0, 1 << 20, 10_000).unwrap().len(),
+        1
+    );
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_share_the_byte_limit_between_forms() {
+    let padded = |text: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 713 >>\nstream\n{}{text}\nendstream",
+            " ".repeat(700)
+        )
+    };
+    let content = "/X1 Do /X2 Do 100 100 m 150 200 200 200 250 100 c S";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                /Resources << /XObject << /X1 5 0 R /X2 6 0 R >> >> >>";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let (first, second) = (padded("BT ET        "), padded("BT ET        "));
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, page.as_bytes()),
+            (4, stream.as_bytes()),
+            (5, first.as_bytes()),
+            (6, second.as_bytes()),
+        ],
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 0);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2000, 10_000).unwrap().len(), 1);
+}
+
+fn form_with(content: &str) -> String {
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_closes_fills_or_strokes_a_path() {
+    for op in ["s", "f*", "b", "B", "B*", "b*"] {
+        let form = form_with(&format!("0 0 m 1 1 l {op}"));
+        assert_eq!(
+            page_local_path_count(&page_with_xobject("/X1 Do", &form)),
+            0,
+            "a form that paints with `{op}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_paints_a_shading_or_an_inline_image() {
+    for content in ["/Sh1 sh", "q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q"] {
+        let form = form_with(content);
+        assert_eq!(
+            page_local_path_count(&page_with_xobject("/X1 Do", &form)),
+            0,
+            "a form holding `{content}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_stream_that_is_not_a_form() {
+    let postscript = "<< /Type /XObject /Subtype /PS /Length 6 >>\nstream\nBT ET\nendstream";
+    let untyped = "<< /Type /XObject /Length 6 >>\nstream\nBT ET\nendstream";
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", postscript)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", untyped)), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_read_a_form_painted_twice_only_once() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 713 >>\nstream\n{}BT ET        \nendstream",
+        " ".repeat(700)
+    );
+    let doc = page_with_xobject("/X1 Do /X1 Do", &padded);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 1);
+}
+
 fn pagination_separator_test_doc(contents: &str, first_stream: &[u8], filter: &str) -> PdfDocument {
     let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contents} /Resources <<>> >>");
     let mut stream = format!("<< /Length {} {filter} >>\nstream\n", first_stream.len()).into_bytes();

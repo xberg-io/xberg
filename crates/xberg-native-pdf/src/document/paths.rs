@@ -67,17 +67,26 @@ impl PdfDocument {
         }
         let mut has_curve = false;
         let mut page_resources = None;
+        // Each form is read once, and all form streams together stay inside the byte limit. ~keep
+        let mut form_verdicts: HashMap<String, bool> = HashMap::new();
+        let mut form_bytes_left = byte_limit;
         let supported = visit_complete_content_stream(&content, operator_limit, |op| {
             has_curve |= matches!(
                 op,
                 Operator::CurveTo { .. } | Operator::CurveToV { .. } | Operator::CurveToY { .. }
             );
             match op {
-                // An image paints no path, so the page-local paths stay complete; a form may hold paths. ~keep
+                // An image paints no path, so the page-local paths stay complete. A form that paints
+                // nothing, such as a running header, leaves them complete too. ~keep
                 Operator::Do { name } => page_resources
                     .get_or_insert_with(|| self.get_page_resources(page_index).ok())
                     .as_ref()
-                    .is_some_and(|resources| self.is_image_xobject(resources, &name)),
+                    .is_some_and(|resources| {
+                        self.is_image_xobject(resources, &name)
+                            || *form_verdicts.entry(name.clone()).or_insert_with(|| {
+                                self.is_paint_free_form(resources, &name, &mut form_bytes_left, operator_limit)
+                            })
+                    }),
                 Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
                 _ => true,
             }
@@ -86,6 +95,63 @@ impl PdfDocument {
             return Ok(Vec::new());
         }
         self.extract_paths(page_index)
+    }
+
+    /// Whether the named XObject is a Form whose own stream paints no path, shading, image or
+    /// nested XObject, so that painting it adds nothing to the page's vector paths.
+    fn is_paint_free_form(
+        &self,
+        resources: &crate::object::Object,
+        name: &str,
+        bytes_left: &mut usize,
+        operator_limit: usize,
+    ) -> bool {
+        use crate::content::Operator;
+        use crate::content::parser::visit_complete_content_stream;
+
+        let Some(entry) = resources
+            .as_dict()
+            .and_then(|resources| resources.get("XObject"))
+            .and_then(|xobjects| self.deref_object(xobjects))
+            .and_then(|xobjects| xobjects.as_dict()?.get(name).cloned())
+        else {
+            return false;
+        };
+        let Some(reference) = entry.as_reference() else {
+            return false;
+        };
+        let Ok(form) = self.load_object(reference) else {
+            return false;
+        };
+        let is_form = matches!(
+            form,
+            crate::object::Object::Stream { ref dict, .. }
+                if dict.get("Subtype").and_then(|subtype| subtype.as_name()) == Some("Form")
+        );
+        if !is_form {
+            return false;
+        }
+        let Ok(data) = self.decode_form_stream_with_limit(&form, reference, *bytes_left) else {
+            return false;
+        };
+        *bytes_left -= data.len();
+        matches!(
+            visit_complete_content_stream(&data, operator_limit, |op| !matches!(
+                op,
+                Operator::Stroke
+                    | Operator::CloseStroke
+                    | Operator::Fill
+                    | Operator::FillEvenOdd
+                    | Operator::CloseFillStroke
+                    | Operator::FillStroke
+                    | Operator::FillStrokeEvenOdd
+                    | Operator::CloseFillStrokeEvenOdd
+                    | Operator::PaintShading { .. }
+                    | Operator::InlineImage { .. }
+                    | Operator::Do { .. }
+            )),
+            Ok(true)
+        )
     }
 
     pub(super) fn is_image_xobject(&self, resources: &crate::object::Object, name: &str) -> bool {
