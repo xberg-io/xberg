@@ -146,7 +146,9 @@ public class BytesTransportTests {
       Filename = "probe.pdf",
     };
     var result = await XbergConverter.ExtractWithLayoutPagesAsync(
-        input, new ExtractionConfig { UseCache = false, DisableOcr = true },
+        input,
+        new ExtractionConfig { UseCache = false, DisableOcr = true,
+                               OutputFormat = new OutputFormat.Markdown() },
         []);
     Assert.Empty(result.Errors);
     Assert.Equal("Transport probe",
