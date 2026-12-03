@@ -83,7 +83,7 @@ try {
     fwrite(STDERR, "a truncated HEIC unexpectedly decoded\n");
     exit(1);
 } catch (\Xberg\ParsingError $error) {
-    if (!str_contains($error->getMessage(), 'Failed to decode')) {
+    if (!str_contains($error->getMessage(), 'HEIF')) {
         fwrite(STDERR, 'unexpected failure: ' . $error->getMessage() . "\n");
         exit(1);
     }
