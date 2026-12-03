@@ -85,9 +85,9 @@ publish_immutable() {
 
 python3 "$OCR_MANIFEST" verify --manifest "$OCR_LOCK" --cache-root "$OCR_CACHE"
 echo "Packaging OmniDocBench reference cache ${KEY:0:12}..."
-COPYFILE_DISABLE=1 tar -C "$TEST_DOCS" -cf "$RAW_TAR" \
-  --exclude='.reference-ocr-cache/omnidocbench/corpus.lock.fragment.json' \
-  .reference-ocr-cache/omnidocbench
+# Byte-reproducible: fixed member order, ownership and mtime, so a re-materialized cache with the
+# same content rebuilds the same object and a publication retry can verify the existing upload.
+python3 "$OCR_MANIFEST" create-archive --manifest "$OCR_LOCK" --cache-root "$OCR_CACHE" --archive "$RAW_TAR"
 python3 "$OCR_MANIFEST" verify-archive --manifest "$OCR_LOCK" --archive "$RAW_TAR"
 zstd -19 -T0 -f "$RAW_TAR" -o "$TARBALL"
 

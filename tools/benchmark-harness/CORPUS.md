@@ -72,7 +72,11 @@ immutable zstd tarball of `test_documents/.reference-ocr-cache/omnidocbench` (th
 OmniDocBench pages plus their ground truth), with the lock at `<lock_digest>.lock.json`. The digest
 covers the sorted object paths, SHA-256 values and sizes in
 `tools/benchmark-harness/scripts/data/omnidocbench-reference-lock.json`, so repinning a page
-changes the object name. `restore-corpus-cache.sh` restores it with the same content-addressed,
+changes the object name. `publish-ocr-reference-cache.sh` builds the tarball through
+`reference_cache_manifest.py create-archive`, which sorts members and zeroes mtime, ownership and
+mode, so a re-materialized cache with the same content rebuilds the same bytes and a publication
+retry can verify the existing object instead of failing on a changed MD5.
+`restore-corpus-cache.sh` restores it with the same content-addressed,
 fail-closed rules as `.corpus-cache`, and `scripts/ci/benchmarks/validate-cohort-fixtures.py`
 fails when any manifest member or pinned object is missing.
 

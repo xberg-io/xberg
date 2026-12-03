@@ -8,6 +8,7 @@ restored cache without the original import.
 
     reference_cache_manifest.py digest --manifest LOCK
     reference_cache_manifest.py verify --manifest LOCK --cache-root DIR
+    reference_cache_manifest.py create-archive --manifest LOCK --cache-root DIR --archive TAR
     reference_cache_manifest.py verify-archive --manifest LOCK --archive TAR
     reference_cache_manifest.py extract-archive --manifest LOCK --archive TAR --destination DIR
 """
@@ -30,6 +31,12 @@ ARCHIVE_PREFIX = PurePosixPath(".reference-ocr-cache")
 # The import writes this into the cache; it is the manifest itself, not a payload file. ~keep
 IGNORED_CACHE_FILES = frozenset({"omnidocbench/corpus.lock.fragment.json"})
 HASH_CHUNK_SIZE = 1024 * 1024
+# Publication retries compare the archive object's MD5 against a freshly built archive, so the
+# bytes must not depend on when or where the cache was materialized. Every member carries this
+# fixed timestamp, uid/gid 0 and empty owner names. ~keep
+REPRODUCIBLE_MTIME = 0
+REPRODUCIBLE_FILE_MODE = 0o644
+REPRODUCIBLE_DIRECTORY_MODE = 0o755
 
 
 def load_objects(manifest_path: Path) -> dict[str, dict]:
@@ -107,6 +114,46 @@ def _archive_paths(objects: dict[str, dict]) -> dict[PurePosixPath, str]:
     return {ARCHIVE_PREFIX / PurePosixPath(path): identity["sha256"] for path, identity in objects.items()}
 
 
+def _tar_info(name: str, *, directory: bool, size: int = 0) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    info.mtime = REPRODUCIBLE_MTIME
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    info.mode = REPRODUCIBLE_DIRECTORY_MODE if directory else REPRODUCIBLE_FILE_MODE
+    info.type = tarfile.DIRTYPE if directory else tarfile.REGTYPE
+    info.size = 0 if directory else size
+    return info
+
+
+def create_archive(manifest_path: Path, cache_root: Path, archive_path: Path) -> int:
+    """Write the manifest's objects as a byte-reproducible uncompressed tar.
+
+    Only locked objects are archived (the fragment the import leaves behind is not one), in sorted
+    member order and with normalized owner, mode and mtime, so identical cache content produces
+    identical bytes. A published object is immutable, and a publication retry compares its MD5
+    with the rebuilt archive, so an mtime- or order-dependent archive would wedge every retry.
+    """
+    files = _archive_paths(load_objects(manifest_path))
+    entries = sorted(
+        set(files) | {parent for path in files for parent in path.parents if parent != PurePosixPath(".")},
+    )
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive_path, mode="w:", format=tarfile.GNU_FORMAT) as archive:
+        for path in entries:
+            relative = PurePosixPath(*path.parts[len(ARCHIVE_PREFIX.parts) :])
+            source = cache_root / relative
+            if path not in files:
+                archive.addfile(_tar_info(str(path), directory=True))
+                continue
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f"reference cache is missing a regular file: {relative}")
+            with source.open("rb") as payload:
+                archive.addfile(_tar_info(str(path), directory=False, size=source.stat().st_size), payload)
+    return len(files)
+
+
 def verify_archive(manifest_path: Path, archive_path: Path) -> int:
     expected = _archive_paths(load_objects(manifest_path))
     expected_directories = {parent for path in expected for parent in path.parents if parent != PurePosixPath(".")}
@@ -179,6 +226,11 @@ def parse_args() -> argparse.Namespace:
     verify_archive_parser.add_argument("--manifest", type=Path, required=True)
     verify_archive_parser.add_argument("--archive", type=Path, required=True)
 
+    create = subcommands.add_parser("create-archive")
+    create.add_argument("--manifest", type=Path, required=True)
+    create.add_argument("--cache-root", type=Path, required=True)
+    create.add_argument("--archive", type=Path, required=True)
+
     extract = subcommands.add_parser("extract-archive")
     extract.add_argument("--manifest", type=Path, required=True)
     extract.add_argument("--archive", type=Path, required=True)
@@ -201,6 +253,9 @@ def main() -> int:
         elif args.command == "verify-archive":
             count = verify_archive(args.manifest, args.archive)
             print(f"Verified OmniDocBench archive membership for {count} files.")
+        elif args.command == "create-archive":
+            count = create_archive(args.manifest, args.cache_root, args.archive)
+            print(f"Created a reproducible OmniDocBench archive for {count} files.")
         elif args.command == "extract-archive":
             count = extract_archive(args.manifest, args.archive, args.destination)
             print(f"Safely extracted the OmniDocBench archive ({count} files).")
