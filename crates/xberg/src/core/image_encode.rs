@@ -454,9 +454,7 @@ fn validate_heic_encoded_input_budget(
 /// uniform input regardless of the source chroma.
 #[cfg(feature = "heic")]
 fn decode_heic(data: &[u8], source_format: &str, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
-    use crate::extraction::heif::{
-        HDR_MAX_HEADROOM, hdr_to_srgb_rgba8, heifer_image_size, heifer_options, is_hdr_transfer_error,
-    };
+    use crate::extraction::heif::{heifer_image_size, heifer_options};
 
     let decode_failed = |message: String| EncodeWarning::DecodeFailed {
         source_format: source_format.to_string(),
@@ -465,22 +463,15 @@ fn decode_heic(data: &[u8], source_format: &str, limits: &SecurityLimits) -> Res
     validate_heic_encoded_input_budget(data.len(), source_format, limits)?;
     let (width, height) = heifer_image_size(data).map_err(|error| decode_failed(error.to_string()))?;
     validate_heic_decode_budget(width, height, source_format, data.len(), limits)?;
-    let options = heifer_options(limits);
-    let (decoded_width, decoded_height, rgba_bytes) = match heifer::decode_srgb_rgba8(data, &options) {
-        Ok(image) => (image.width, image.height, image.data),
-        Err(ref err) if is_hdr_transfer_error(err) => {
-            let hdr = heifer::decode_hdr_with_options(data, &options, HDR_MAX_HEADROOM)
-                .map_err(|error| decode_failed(error.to_string()))?;
-            (hdr.width, hdr.height, hdr_to_srgb_rgba8(&hdr))
-        }
-        Err(error) => return Err(decode_failed(error.to_string())),
-    };
-    if decoded_width != width || decoded_height != height {
+    let decoded =
+        heifer::decode_srgb_rgba8(data, &heifer_options(limits)).map_err(|error| decode_failed(error.to_string()))?;
+    if (decoded.width, decoded.height) != (width, height) {
         return Err(decode_failed(format!(
-            "HEIF decoded dimensions {decoded_width}x{decoded_height} do not match declared dimensions {width}x{height}",
+            "HEIF decoded dimensions {}x{} do not match declared dimensions {width}x{height}",
+            decoded.width, decoded.height,
         )));
     }
-    let rgba_img = image::RgbaImage::from_raw(width, height, rgba_bytes)
+    let rgba_img = image::RgbaImage::from_raw(width, height, decoded.data)
         .ok_or_else(|| decode_failed(format!("RGBA buffer does not fit {width}×{height} image")))?;
     Ok(DynamicImage::ImageRgba8(rgba_img))
 }
