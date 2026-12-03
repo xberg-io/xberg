@@ -218,6 +218,10 @@ impl BenchmarkRunner {
             .await
         {
             Ok(cold_start) => {
+                // A warm server records spawn-through-warmup separately; `warmup()` also counts
+                // the warmup file's own (measured) round trip, which does not belong in the
+                // cold-start contract. ~keep
+                let cold_start = adapter.recorded_cold_start_duration().await.unwrap_or(cold_start);
                 println!("  Cold start: {:?}", cold_start);
                 self.cold_start_durations.insert(adapter.name().to_string(), cold_start);
                 Ok(())

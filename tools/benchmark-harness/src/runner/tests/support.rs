@@ -47,10 +47,26 @@ pub(super) struct TaskErrorAdapter {
 pub(super) struct StatefulWarmAdapter {
     pub(super) calls: Arc<AtomicUsize>,
     pub(super) timeout_on_call: Option<usize>,
+    /// Cold start reported separately from the warmup extraction, if any.
+    pub(super) recorded_cold_start: Option<Duration>,
 }
 
 pub(super) struct RecordingBatchAdapter {
     pub(super) batches: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    /// Lifecycle reported for these rows; defaults to a cold fresh-process lane.
+    pub(super) timing_regime: crate::types::TimingRegime,
+    /// Cold start the adapter measured on the side, if any.
+    pub(super) cold_start: Option<Duration>,
+}
+
+impl Default for RecordingBatchAdapter {
+    fn default() -> Self {
+        Self {
+            batches: Arc::default(),
+            timing_regime: crate::types::TimingRegime::ColdProcess,
+            cold_start: None,
+        }
+    }
 }
 
 pub(super) struct FailingWarmupBatchAdapter {
@@ -94,6 +110,10 @@ impl FrameworkAdapter for StatefulWarmAdapter {
 
     fn timing_regime(&self) -> crate::types::TimingRegime {
         crate::types::TimingRegime::WarmInProcess
+    }
+
+    async fn recorded_cold_start_duration(&self) -> Option<Duration> {
+        self.recorded_cold_start
     }
 
     fn supports_format(&self, file_type: &str) -> bool {
@@ -150,7 +170,11 @@ impl FrameworkAdapter for RecordingBatchAdapter {
         "recording"
     }
     fn timing_regime(&self) -> crate::types::TimingRegime {
-        crate::types::TimingRegime::ColdProcess
+        self.timing_regime
+    }
+
+    async fn recorded_cold_start_duration(&self) -> Option<Duration> {
+        self.cold_start
     }
 
     fn supports_format(&self, file_type: &str) -> bool {

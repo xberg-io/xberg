@@ -140,22 +140,12 @@ fn empty_consolidated_results() -> NewConsolidatedResults {
         by_framework_mode: HashMap::new(),
         disk_sizes: HashMap::new(),
         comparison: ComparisonData {
-            throughput_ranking: Vec::new(),
-            memory_ranking: Vec::new(),
-            quality_ranking_markdown: Vec::new(),
-            quality_ranking_plaintext: Vec::new(),
-            pdf_quality_ranking_markdown: Vec::new(),
-            pdf_quality_ranking_plaintext: Vec::new(),
-            pdf_tf1_ranking_markdown: Vec::new(),
-            pdf_tf1_ranking_plaintext: Vec::new(),
-            pdf_sf1_ranking_markdown: Vec::new(),
-            pdf_reading_order_ranking_markdown: Vec::new(),
-            pdf_reading_order_ranking_plaintext: Vec::new(),
-            pages_per_sec_ranking: Vec::new(),
-            cpu_seconds_ranking: Vec::new(),
-            deltas_vs_baseline: HashMap::new(),
-            pareto_frontier: Vec::new(),
-            unranked_frameworks: Vec::new(),
+            headline_timing_regime: crate::types::TimingRegime::ColdProcess,
+            headline: RegimeComparison {
+                timing_regime: crate::types::TimingRegime::ColdProcess,
+                ..Default::default()
+            },
+            ..Default::default()
         },
         per_fixture_results: Vec::new(),
         metadata: ConsolidationMetadata {

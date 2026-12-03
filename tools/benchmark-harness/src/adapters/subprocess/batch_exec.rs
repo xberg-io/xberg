@@ -2,6 +2,7 @@
 //! fallback path), mapping batch output into per-file `BenchmarkResult`s, and the
 //! implementation `FrameworkAdapter::extract_batch` delegates to.
 
+use crate::adapter::FrameworkAdapter;
 use crate::monitoring::ResourceStats;
 use crate::types::{
     BatchCapability, BatchEntryPoint, BenchmarkResult, ErrorKind, FrameworkCapabilities, OcrStatus, OutputFormat,
@@ -132,6 +133,11 @@ impl SubprocessAdapter {
     fn is_xberg_cli_batch(&self) -> bool {
         self.batch_capability
             .is_some_and(|capability| capability.entry_point == BatchEntryPoint::XbergCliExtractBatch)
+    }
+
+    fn is_warm_server_batch(&self) -> bool {
+        self.batch_capability
+            .is_some_and(|capability| capability.entry_point == BatchEntryPoint::DoclingServerBatch)
     }
 
     /// Write the per-file OCR overrides (if any) to a temp file and point `--file-configs`
@@ -705,7 +711,7 @@ impl SubprocessAdapter {
 
     fn build_batch_framework_capabilities(&self, batch_sample_id: String) -> FrameworkCapabilities {
         FrameworkCapabilities {
-            timing_regime: crate::types::TimingRegime::ColdProcess,
+            timing_regime: self.timing_regime(),
             resource_measurement_scope: crate::types::ResourceMeasurementScope::IsolatedProcess,
             supported_extensions: self.supported_formats.clone(),
             ocr_support: Self::framework_supports_ocr(&self.name),
@@ -820,9 +826,13 @@ impl SubprocessAdapter {
             .checked_mul(file_paths.len() as u32)
             .unwrap_or(Duration::MAX);
 
-        let execution = self
-            .execute_subprocess_batch(file_paths, timeout, batch_force_ocr, ocr_languages, output_format)
-            .await?;
+        let execution = if self.is_warm_server_batch() {
+            self.execute_warm_server_batch(file_paths, timeout, batch_force_ocr, ocr_languages, output_format)
+                .await?
+        } else {
+            self.execute_subprocess_batch(file_paths, timeout, batch_force_ocr, ocr_languages, output_format)
+                .await?
+        };
         let SubprocessExecution {
             stdout,
             duration,

@@ -18,6 +18,7 @@ mod single_exec;
 mod support;
 #[cfg(test)]
 mod tests;
+mod warm_server;
 
 /// Base adapter for subprocess-based extraction
 ///
@@ -73,6 +74,10 @@ pub struct SubprocessAdapter {
     ocr_language_arg: Option<String>,
     ocr_language_policy: crate::adapter::OcrLanguagePolicy,
     executable_build_identity: Option<crate::adapter::ExecutableBuildIdentity>,
+    /// Opt-in persistent request/response server, used instead of a fresh process per measurement.
+    warm_server: Option<warm_server::WarmServerSpec>,
+    /// The retained server child and the cold start captured when it was spawned.
+    warm_server_state: tokio::sync::Mutex<warm_server::WarmServerState>,
 }
 
 impl SubprocessAdapter {
@@ -116,6 +121,8 @@ impl SubprocessAdapter {
             ocr_language_arg: None,
             ocr_language_policy: crate::adapter::OcrLanguagePolicy::DefaultOnly,
             executable_build_identity: None,
+            warm_server: None,
+            warm_server_state: tokio::sync::Mutex::new(warm_server::WarmServerState::default()),
         }
     }
     /// Create a new subprocess adapter with batch support
@@ -162,6 +169,8 @@ impl SubprocessAdapter {
             ocr_language_arg: None,
             ocr_language_policy: crate::adapter::OcrLanguagePolicy::DefaultOnly,
             executable_build_identity: None,
+            warm_server: None,
+            warm_server_state: tokio::sync::Mutex::new(warm_server::WarmServerState::default()),
         }
     }
     /// Set a maximum timeout for this adapter, overriding the global config timeout
@@ -262,6 +271,18 @@ impl SubprocessAdapter {
     /// * `dir` - Directory path to change to before running the command
     pub fn set_working_dir(&mut self, dir: PathBuf) {
         self.working_dir = Some(dir);
+    }
+
+    /// Opt into a persistent request/response server instead of one process per measurement.
+    ///
+    /// `single_args` selects the single-file server mode and `batch_args` the batch server mode
+    /// when the wrapper exposes one. Both are full argument lists, appended to the adapter's
+    /// command. The server must print `READY` on stdout, then answer one request line with one
+    /// JSON line. Cold start (spawn through readiness plus one discarded warmup request) is
+    /// recorded separately; measured round-trips never include it.
+    pub(crate) fn with_warm_server(mut self, single_args: Vec<String>, batch_args: Option<Vec<String>>) -> Self {
+        self.warm_server = Some(warm_server::WarmServerSpec::new(single_args, batch_args));
+        self
     }
 }
 

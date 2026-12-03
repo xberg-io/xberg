@@ -7,7 +7,10 @@ importing the real docling or docling-jobkit packages, so they run under a plain
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
 import sys
 import types
 import unittest
@@ -75,6 +78,7 @@ class _Manager:
     """Stand-in for docling-jobkit's ``DoclingConverterManager``."""
 
     last: _Manager | None = None
+    created: ClassVar[int] = 0
     # Sources listed here yield PARTIAL_SUCCESS instead of the index-based default.
     partial_sources: ClassVar[set[str]] = set()
 
@@ -83,12 +87,15 @@ class _Manager:
         self.config = config
         self.calls = 0
         self.sources: list[str] = []
+        self.option_history: list[object] = []
         _Manager.last = self
+        _Manager.created += 1
 
     def convert_documents(self, *, sources, options):
         self.calls += 1
         self.sources = list(sources)
         self.options = options
+        self.option_history.append(options)
 
         def stream():
             self.events.append("convert_documents")
@@ -235,6 +242,212 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert result["metadata"]["status"] == "PARTIAL_SUCCESS"
         assert result["metadata"]["partial_errors"] == "['page-warning:partial.pdf']"
         assert result["metadata"]["output_format"] == "markdown"
+
+    def test_server_answers_requests_on_the_retained_converter(self) -> None:
+        """Each request line is answered once, in order, on the one loaded converter."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+        requests = io.StringIO(json.dumps({"path": "first.pdf", "format": "plaintext"}) + "\n" + "second.pdf\n")
+        converter = mock.Mock()
+        converter.convert.side_effect = lambda path: types.SimpleNamespace(document=_Document(path, events))
+        out = io.StringIO()
+
+        with (
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=3),
+        ):
+            wrapper.run_server(converter, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 3
+        first = json.loads(lines[1])
+        second = json.loads(lines[2])
+        # A per-request format wins over the server default; a plain path uses the default.
+        assert first["content"] == "text:first.pdf"
+        assert first["metadata"]["output_format"] == "plaintext"
+        assert second["content"] == "markdown:second.pdf"
+        assert converter.convert.call_count == 2
+
+    def test_server_echoes_the_request_id_and_keeps_library_prints_off_the_protocol(self) -> None:
+        """A reply carries its request id, and a library print to stdout never reaches the
+        protocol stream.
+        """
+        wrapper = _load_wrapper()
+        events: list[str] = []
+
+        def convert(path: str) -> types.SimpleNamespace:
+            print("library noise on stdout", flush=True)
+            return types.SimpleNamespace(document=_Document(path, events))
+
+        requests = io.StringIO(json.dumps({"path": "first.pdf", "_request_id": 41}) + "\n")
+        converter = mock.Mock()
+        converter.convert.side_effect = convert
+        out = io.StringIO()
+        err = io.StringIO()
+
+        with (
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=3),
+        ):
+            wrapper.run_server(converter, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 2, f"only protocol lines belong on stdout: {lines!r}"
+        reply = json.loads(lines[1])
+        assert reply["_request_id"] == 41
+        assert reply["content"] == "markdown:first.pdf"
+        assert "library noise on stdout" in err.getvalue()
+
+    def test_server_batch_echoes_each_request_id(self) -> None:
+        """server-batch replies are matchable to their request even when replies are streamed."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+        _Manager.created = 0
+        requests = io.StringIO(
+            "\n".join(
+                [
+                    json.dumps({"paths": ["a.pdf"], "format": "markdown", "_request_id": 11}),
+                    json.dumps({"paths": ["b.pdf"], "format": "markdown", "_request_id": 12}),
+                ]
+            )
+            + "\n"
+        )
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules(events)),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.run_server_batch(False, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert [json.loads(line)["_request_id"] for line in lines[1:]] == [11, 12]
+
+    def test_server_batch_reuses_one_manager_for_every_request(self) -> None:
+        """server-batch constructs one manager and applies each request's own OCR settings."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+        _Manager.created = 0
+        requests = io.StringIO(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "paths": ["a.pdf", "b.pdf"],
+                            "ocr": True,
+                            "format": "markdown",
+                            "ocr_language": "kor",
+                        }
+                    ),
+                    json.dumps({"paths": ["c.pdf"], "format": "plaintext"}),
+                ]
+            )
+            + "\n"
+        )
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules(events)),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.run_server_batch(False, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 3
+        first = json.loads(lines[1])
+        second = json.loads(lines[2])
+        # One manager across both requests, two conversions.
+        assert _Manager.created == 1
+        manager = _Manager.last
+        assert manager is not None
+        assert manager.calls == 2
+        assert manager.option_history[0].do_ocr is True
+        assert manager.option_history[0].ocr_lang == ["ko"]
+        assert manager.option_history[1].do_ocr is False
+        assert first["results"][0]["content"] == "markdown:a.pdf"
+        assert first["results"][1]["error"] == "['failed:b.pdf']"
+        assert second["results"][0]["content"] == "text:c.pdf"
+        assert first["metadata"]["benchmark_timing_scope"] == "warm_server_request"
+        assert second["metadata"]["benchmark_timing_scope"] == "warm_server_request"
+
+
+class DoclingServerProtocolTest(unittest.TestCase):
+    """Warm-server protocol behavior for direct clients and the CLI."""
+
+    def test_server_batch_replies_to_a_tagged_request_without_paths(self) -> None:
+        """A tagged batch request with no paths gets an error reply, not silence."""
+        wrapper = _load_wrapper()
+        _Manager.created = 0
+        requests = io.StringIO(json.dumps({"_request_id": 7, "paths": []}) + "\n")
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules([])),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+        ):
+            wrapper.run_server_batch(False, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 2
+        reply = json.loads(lines[1])
+        assert reply["_request_id"] == 7
+        assert reply["results"] == []
+        assert "no paths" in reply["metadata"]["error"]
+
+    def test_server_batch_uses_the_cli_ocr_language_as_default(self) -> None:
+        """The CLI language applies when a request omits one; a request language wins."""
+        wrapper = _load_wrapper()
+        _Manager.created = 0
+        requests = io.StringIO(
+            "\n".join(
+                [
+                    json.dumps({"paths": ["a.pdf"], "ocr": True}),
+                    json.dumps({"paths": ["b.pdf"], "ocr": True, "ocr_language": "jpn"}),
+                ]
+            )
+            + "\n"
+        )
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules([])),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.run_server_batch(False, "markdown", "kor")
+
+        manager = _Manager.last
+        assert manager is not None
+        assert manager.option_history[0].ocr_lang == ["ko"]
+        assert manager.option_history[1].ocr_lang == ["ja"]
+
+    def test_server_modes_reject_the_unsupervised_timeout_flag(self) -> None:
+        """A standalone server cannot enforce --timeout, so it must not silently ignore it."""
+        wrapper = _load_wrapper()
+        err = io.StringIO()
+
+        with (
+            mock.patch.object(wrapper.sys, "argv", ["docling_extract.py", "--timeout=1", "server"]),
+            contextlib.redirect_stderr(err),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            wrapper.main()
+
+        assert raised.exception.code == 64
+        assert "externally supervised" in err.getvalue()
 
 
 if __name__ == "__main__":
