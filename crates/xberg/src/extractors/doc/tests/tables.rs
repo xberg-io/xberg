@@ -408,12 +408,10 @@ fn should_keep_a_level_two_table_in_its_cell_and_emit_it_after_the_outer_table_g
     let doc = push_all(&paragraphs);
 
     assert_eq!(element_kinds(&doc), ["paragraph", "table", "table"]);
+    // gh3673: the nested words live in the nested table only, not the outer cell.
     assert_eq!(
         doc.tables[0].cells,
-        [
-            row(&["INNER_A\nINNER_B\nINNER_C\nINNER_D", "OUTER_RIGHT"]),
-            row(&["AFTER_LEFT", "AFTER_RIGHT"])
-        ]
+        [row(&["", "OUTER_RIGHT"]), row(&["AFTER_LEFT", "AFTER_RIGHT"])]
     );
     assert_eq!(
         doc.tables[1].cells,
@@ -435,7 +433,7 @@ fn should_place_a_nested_table_in_a_later_row_by_its_cell_gh3438() {
 
     assert_eq!(
         doc.tables[0].cells,
-        [row(&["r0c0", "r0c1"]), row(&["x", "before\nN1\nN2\nafter"])]
+        [row(&["r0c0", "r0c1"]), row(&["x", "before\nafter"])]
     );
     assert_eq!(doc.tables[1].cells, [row(&["N1", "N2"])]);
     assert_eq!(nested_parent(&doc, 1), Some((0, 1, 1)));
@@ -473,7 +471,7 @@ fn should_link_a_level_three_table_to_the_level_two_table_that_holds_it_gh3438()
     let doc = push_all(&paragraphs);
 
     assert_eq!(doc.tables.len(), 3);
-    assert_eq!(doc.tables[0].cells, [row(&["L2\nL3a\nL3b\nL1"])]);
+    assert_eq!(doc.tables[0].cells, [row(&["L1"])]);
     assert_eq!(doc.tables[1].cells, [row(&["L2"])]);
     assert_eq!(doc.tables[2].cells, [row(&["L3a", "L3b"])]);
     assert_eq!(nested_parent(&doc, 1), Some((0, 0, 0)));
@@ -516,8 +514,9 @@ fn should_keep_only_the_flattened_text_of_a_nested_table_with_no_row_end_gh3438(
 fn should_close_a_nested_table_left_open_at_the_end_of_the_document_gh3438() {
     let doc = push_all(&nested_row("a", "b", 2));
 
-    assert_eq!(doc.tables[0].cells, [row(&["a\nb"])]);
-    assert_eq!(doc.tables[1].cells, [row(&["a", "b"])]);
+    // The outer wrapper held no words of its own, so the nested table is the only one.
+    assert_eq!(element_kinds(&doc), ["table"]);
+    assert_eq!(doc.tables[0].cells, [row(&["a", "b"])]);
 }
 
 #[test]
@@ -590,7 +589,96 @@ async fn should_read_a_nested_table_from_papx_with_itap_on_every_level_gh3438() 
 
     assert_eq!(doc.tables.len(), 2);
     assert_eq!(element_kinds(&doc), ["paragraph", "table", "table"]);
-    assert_eq!(doc.tables[0].cells, [row(&["A\nB\nC\nD", "RIGHT"])]);
+    assert_eq!(doc.tables[0].cells, [row(&["", "RIGHT"])]);
     assert_eq!(doc.tables[1].cells, [row(&["A", "B"]), row(&["C", "D"])]);
     assert_eq!(nested_parent(&doc, 1), Some((0, 0, 0)));
+}
+
+/// Issue #3673: an outer cell that starts with text, then holds a nested 2x2
+/// table, must keep only its own text. Every inner marker appears once, in the
+/// nested table, which keeps its two rows and two columns.
+#[tokio::test]
+async fn should_not_repeat_a_nested_tables_text_in_the_outer_cell_gh3673() {
+    let itap = |depth: u8| [0x49, 0x66, depth, 0, 0, 0];
+    let cell2 = [&itap(2)[..], &[0x4B, 0x24, 1][..]].concat();
+    let row2 = [&itap(2)[..], &[0x4C, 0x24, 1][..]].concat();
+    let cell1 = [&[0x16, 0x24, 1][..], &itap(1)[..]].concat();
+    let row1 = [&[0x16, 0x24, 1, 0x17, 0x24, 1][..], &itap(1)[..]].concat();
+    let intro = "SYNTHETIC_NESTED_TABLE\r";
+    let mut text = String::from(intro);
+    let mut spans: Vec<(std::ops::Range<usize>, &[u8])> = vec![(0..intro.len(), &[][..])];
+    for (piece, grpprl) in [
+        ("OUTER_LEFT\r", &cell1),
+        ("INNER_A\r", &cell2),
+        ("INNER_B\r", &cell2),
+        ("\r", &row2),
+        ("INNER_C\r", &cell2),
+        ("INNER_D\r", &cell2),
+        ("\r", &row2),
+        ("\x07", &cell1),
+        ("OUTER_RIGHT\x07", &cell1),
+        ("\x07", &row1),
+        ("AFTER_LEFT\x07", &cell1),
+        ("AFTER_RIGHT\x07", &cell1),
+        ("\x07", &row1),
+    ] {
+        let range = text.len()..text.len() + piece.len();
+        text.push_str(piece);
+        spans.push((range, grpprl));
+    }
+    let bytes = crate::extraction::doc::tests::build_utf16_doc_with_papx(&text, &spans);
+
+    let doc = DocExtractor::new()
+        .extract_content(&bytes, LEGACY_WORD_MIME_TYPE, &ExtractionConfig::default())
+        .await
+        .expect("extraction succeeds");
+
+    assert_eq!(element_kinds(&doc), ["paragraph", "table", "table"]);
+    assert_eq!(
+        doc.tables[0].cells,
+        [row(&["OUTER_LEFT", "OUTER_RIGHT"]), row(&["AFTER_LEFT", "AFTER_RIGHT"])]
+    );
+    assert_eq!(
+        doc.tables[1].cells,
+        [row(&["INNER_A", "INNER_B"]), row(&["INNER_C", "INNER_D"])]
+    );
+    assert_eq!(nested_parent(&doc, 1), Some((0, 0, 0)));
+    assert_eq!(
+        doc.tables[0].cells[0][0], "OUTER_LEFT",
+        "the outer cell keeps only its own text"
+    );
+
+    let markdown = crate::rendering::render_markdown(&doc);
+    for marker in ["INNER_A", "INNER_B", "INNER_C", "INNER_D"] {
+        assert_eq!(
+            markdown.matches(marker).count(),
+            1,
+            "{marker} appears once in:\n{markdown}"
+        );
+    }
+    assert_eq!(markdown.matches("OUTER_LEFT").count(), 1, "{markdown}");
+}
+
+/// A table with no nesting keeps every cell, in row and column order, unchanged.
+#[tokio::test]
+async fn should_keep_a_non_nested_table_once_gh3673() {
+    let bytes = synthetic_table_doc(&[&["OUTER_LEFT", "OUTER_RIGHT"], &["AFTER_LEFT", "AFTER_RIGHT"]]);
+
+    let doc = extract_with_cell_limit(&bytes, 4)
+        .await
+        .expect("the four cells fit the default budget");
+
+    assert_eq!(doc.tables.len(), 1);
+    assert_eq!(
+        doc.tables[0].cells,
+        [row(&["OUTER_LEFT", "OUTER_RIGHT"]), row(&["AFTER_LEFT", "AFTER_RIGHT"])]
+    );
+    let markdown = crate::rendering::render_markdown(&doc);
+    for marker in ["OUTER_LEFT", "OUTER_RIGHT", "AFTER_LEFT", "AFTER_RIGHT"] {
+        assert_eq!(
+            markdown.matches(marker).count(),
+            1,
+            "{marker} appears once in:\n{markdown}"
+        );
+    }
 }
