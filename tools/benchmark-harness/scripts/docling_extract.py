@@ -228,6 +228,23 @@ def _parse_request(line: str) -> dict[str, Any] | None:
     return None
 
 
+def _echo_request_id(payload: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """Stamp the reply with the harness request id so a stray stdout line can never be read as
+    the answer to a different request.
+    """
+    request_id = request.get("_request_id")
+    if request_id is not None:
+        payload["_request_id"] = request_id
+    return payload
+
+
+def _protocol_stdout() -> Any:
+    """Reserve the original stdout for protocol lines; library prints go to stderr instead."""
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr
+    return protocol_out
+
+
 def run_server(converter: DocumentConverter, output_format: str) -> None:
     """Persistent single-file server: read one request per stdin line, write one JSON line.
 
@@ -236,7 +253,8 @@ def run_server(converter: DocumentConverter, output_format: str) -> None:
     server on expiry, so forking here would add copy cost to the measured round trip without
     protecting anything the parent does not already protect.
     """
-    print("READY", flush=True)
+    protocol_out = _protocol_stdout()
+    print("READY", file=protocol_out, flush=True)
     for line in sys.stdin:
         request = _parse_request(line)
         if not request:
@@ -249,7 +267,8 @@ def run_server(converter: DocumentConverter, output_format: str) -> None:
             result = extract_sync(file_path, converter, request_format)
         except Exception as e:
             result = {"error": str(e), "_extraction_time_ms": 0}
-        print(json.dumps(result), flush=True)
+        _echo_request_id(result, request)
+        print(json.dumps(result), file=protocol_out, flush=True)
 
 
 def _batch_error_payload(file_paths: list[str], message: str) -> dict[str, Any]:
@@ -279,8 +298,9 @@ def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
         DoclingConverterManagerConfig,
     )
 
+    protocol_out = _protocol_stdout()
     manager = DoclingConverterManager(config=DoclingConverterManagerConfig(options_cache_size=1))
-    print("READY", flush=True)
+    print("READY", file=protocol_out, flush=True)
     for line in sys.stdin:
         request = _parse_request(line)
         if not request:
@@ -301,7 +321,8 @@ def run_server_batch(ocr_enabled: bool, output_format: str) -> None:
             }
         except Exception as e:
             payload = _batch_error_payload(file_paths, str(e))
-        print(json.dumps(payload), flush=True)
+        _echo_request_id(payload, request)
+        print(json.dumps(payload), file=protocol_out, flush=True)
 
 
 def main() -> None:

@@ -24,6 +24,10 @@ const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// Keep only the tail of a server's stderr for error messages.
 const STDERR_TAIL_BYTES: usize = 4000;
 
+/// Protocol field stamped into every request and echoed in its reply, so a stray stdout line can
+/// never be read as the answer to a different request. ~keep
+const REQUEST_ID_FIELD: &str = "_request_id";
+
 /// A persistent server mode exposed by an adapter's wrapper script.
 pub(super) struct WarmServerSpec {
     /// Full argument list selecting the single-file server mode.
@@ -52,9 +56,38 @@ impl WarmServerSpec {
 pub(super) struct WarmServerState {
     session: Option<WarmSession>,
     cold_start: Option<Duration>,
-    /// Set when the server failed; later requests keep failing instead of silently spawning a new
-    /// (cold) child into the middle of a measured run. ~keep
-    failure: Option<String>,
+    /// Monotonic id stamped into every request on this adapter.
+    next_request_id: u64,
+    /// Set when the server could not be spawned, so later requests stop retrying an unavailable
+    /// process. Request-level failures (timeout, protocol, process death) kill the child but do
+    /// not poison the lane: the next request spawns a fresh child and re-warms it before the
+    /// measured exchange. ~keep
+    failure: Option<StoredFailure>,
+}
+
+/// A spawn-phase failure worth remembering across requests: retrying it for every fixture would
+/// only repeat the same startup wait. The kind is preserved so later rows stay accountable to the
+/// same cause rather than turning into harness errors. ~keep
+#[derive(Clone)]
+enum StoredFailure {
+    Timeout(String),
+    Benchmark(String),
+}
+
+impl StoredFailure {
+    fn from_error(error: &Error) -> Self {
+        match error {
+            Error::Timeout(message) => Self::Timeout(message.clone()),
+            other => Self::Benchmark(other.to_string()),
+        }
+    }
+
+    fn to_error(&self) -> Error {
+        match self {
+            Self::Timeout(message) => Error::Timeout(message.clone()),
+            Self::Benchmark(message) => Error::Benchmark(message.clone()),
+        }
+    }
 }
 
 /// One request's response: the JSON line, its round-trip wall time, and the child's resource use
@@ -177,6 +210,7 @@ impl WarmSession {
     async fn exchange(
         &mut self,
         adapter: &SubprocessAdapter,
+        request_id: u64,
         request: &str,
         timeout: Duration,
         sample_interval: Duration,
@@ -203,48 +237,78 @@ impl WarmSession {
             )));
         }
 
-        let line = tokio::time::timeout(timeout, self.stdout.next_line()).await;
+        let deadline = Instant::now() + timeout;
+        let reply = self
+            .await_reply(adapter, request_id, deadline, timeout, operation)
+            .await;
         let duration = start.elapsed();
         let resource_stats = self.finish_resources(monitor).await;
 
-        match line {
-            Ok(Ok(Some(line))) => Ok(WarmExchange {
-                response: line,
-                duration,
-                resource_stats,
-            }),
-            Ok(Ok(None)) => {
-                let detail = self.failure_detail(adapter).await;
-                self.kill();
-                Err(Error::Benchmark(format!(
-                    "{} warm server closed its stdout during a request (process died?); \
-                     no further requests are attributed a time{detail}",
-                    adapter.name
-                )))
-            }
-            Ok(Err(error)) => {
-                let detail = self.failure_detail(adapter).await;
-                self.kill();
-                Err(Error::Benchmark(format!(
-                    "Failed to read {operation} from {} warm server: {error}{detail}",
-                    adapter.name
-                )))
-            }
-            Err(_) => {
-                // Kill before reporting so a hung server never delays the timeout by the
-                // diagnostic wait, and never survives to be reused. ~keep
-                self.kill();
-                let tail = self.stderr_tail.lock().await;
-                let tail = tail.trim();
-                let detail = if tail.is_empty() {
-                    String::new()
-                } else {
-                    format!("\nlast {} stderr (tail):\n{tail}", adapter.name)
-                };
-                Err(Error::Timeout(format!(
-                    "{} warm server exceeded {timeout:?} for one {operation}{detail}",
-                    adapter.name
-                )))
+        reply.map(|response| WarmExchange {
+            response,
+            duration,
+            resource_stats,
+        })
+    }
+
+    /// Read stdout until the reply stamped with `request_id` arrives. Stray lines (a library write
+    /// to the protocol channel, or a reply to an earlier request) are discarded rather than taken
+    /// as this request's answer.
+    async fn await_reply(
+        &mut self,
+        adapter: &SubprocessAdapter,
+        request_id: u64,
+        deadline: Instant,
+        timeout: Duration,
+        operation: &str,
+    ) -> Result<String> {
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(remaining, self.stdout.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    if reply_matches(&line, request_id) {
+                        return Ok(line);
+                    }
+                    tracing::debug!(
+                        framework = %adapter.name,
+                        request_id,
+                        line = %line.chars().take(200).collect::<String>(),
+                        "discarding unexpected warm-server stdout line"
+                    );
+                }
+                Ok(Ok(None)) => {
+                    let detail = self.failure_detail(adapter).await;
+                    self.kill();
+                    return Err(Error::Benchmark(format!(
+                        "{} warm server closed its stdout during a request (process died?); \
+                         no further requests are attributed a time{detail}",
+                        adapter.name
+                    )));
+                }
+                Ok(Err(error)) => {
+                    let detail = self.failure_detail(adapter).await;
+                    self.kill();
+                    return Err(Error::Benchmark(format!(
+                        "Failed to read {operation} from {} warm server: {error}{detail}",
+                        adapter.name
+                    )));
+                }
+                Err(_) => {
+                    // Kill before reporting so a hung server never delays the timeout by the
+                    // diagnostic wait, and never survives to be reused. ~keep
+                    self.kill();
+                    let tail = self.stderr_tail.lock().await;
+                    let tail = tail.trim();
+                    let detail = if tail.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\nlast {} stderr (tail):\n{tail}", adapter.name)
+                    };
+                    return Err(Error::Timeout(format!(
+                        "{} warm server exceeded {timeout:?} for one {operation}{detail}",
+                        adapter.name
+                    )));
+                }
             }
         }
     }
@@ -333,6 +397,22 @@ fn same_key(left: Option<&str>, right: Option<&str>) -> bool {
     left == right
 }
 
+/// True when `line` is the reply stamped with `request_id`. Lines that are not protocol JSON (a
+/// library write to stdout) never match.
+fn reply_matches(line: &str, request_id: u64) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|parsed| parsed.get(REQUEST_ID_FIELD).and_then(serde_json::Value::as_u64))
+        == Some(request_id)
+}
+
+/// Serialize `request` with its protocol id.
+fn stamp_request(request: &serde_json::Value, request_id: u64) -> String {
+    let mut stamped = request.clone();
+    stamped[REQUEST_ID_FIELD] = serde_json::json!(request_id);
+    stamped.to_string()
+}
+
 impl SubprocessAdapter {
     /// True when this adapter runs through a retained request/response server.
     pub(super) fn has_warm_server(&self) -> bool {
@@ -372,14 +452,16 @@ impl SubprocessAdapter {
         }
     }
 
-    /// Send one request over the retained server, spawning it (and running the first request as
-    /// the discarded warmup) when needed. The returned duration is the request round trip only;
-    /// spawn/readiness/warmup time is recorded once as the server's cold start.
+    /// Send one request over the retained server. A new child (first use, key change, or after a
+    /// request-level failure killed the previous one) always receives one discarded request before
+    /// the measured one, so a measured exchange never pays first-request work. The returned
+    /// duration is the measured round trip only; spawn/readiness/warmup time is recorded once as
+    /// the server's cold start.
     pub(super) async fn warm_server_exchange(
         &self,
         batch: bool,
         key: Option<&str>,
-        request: String,
+        request: serde_json::Value,
         timeout: Duration,
         fixed_interval_ms: u64,
         operation: &str,
@@ -393,7 +475,7 @@ impl SubprocessAdapter {
         let sample_interval = Duration::from_millis(fixed_interval_ms);
         let mut state = self.warm_server_state.lock().await;
         if let Some(failure) = &state.failure {
-            return Err(Error::Benchmark(failure.clone()));
+            return Err(failure.to_error());
         }
 
         if state
@@ -405,40 +487,25 @@ impl SubprocessAdapter {
             session.shutdown().await;
         }
 
-        let started = Instant::now();
+        let request_id = state.next_request_id;
+        state.next_request_id += 1;
+        let measured_request = stamp_request(&request, request_id);
+
         let mut session = match state.session.take() {
             Some(session) => session,
             None => {
-                let mut session = match WarmSession::spawn(self, &args, key.map(str::to_string)).await {
+                match self
+                    .spawn_warmed_session(&mut state, &args, key, &request, timeout, sample_interval)
+                    .await
+                {
                     Ok(session) => session,
-                    Err(error) => {
-                        state.failure = Some(error.to_string());
-                        return Err(error);
-                    }
-                };
-                let exchange = session
-                    .exchange(self, &request, timeout, sample_interval, operation)
-                    .await;
-                let cold_start = started.elapsed();
-                if state.cold_start.is_none() {
-                    state.cold_start = Some(cold_start);
-                }
-                match exchange {
-                    Ok(exchange) => {
-                        state.session = Some(session);
-                        return Ok(exchange);
-                    }
-                    Err(error) => {
-                        session.shutdown().await;
-                        state.failure = Some(error.to_string());
-                        return Err(error);
-                    }
+                    Err(error) => return Err(error),
                 }
             }
         };
 
         let exchange = session
-            .exchange(self, &request, timeout, sample_interval, operation)
+            .exchange(self, request_id, &measured_request, timeout, sample_interval, operation)
             .await;
         match exchange {
             Ok(exchange) => {
@@ -446,11 +513,56 @@ impl SubprocessAdapter {
                 Ok(exchange)
             }
             Err(error) => {
+                // The child is already killed. Do not poison later requests: the next one spawns
+                // a fresh child and re-warms it, so the failure stays accountable to this row
+                // instead of turning every later fixture into a harness error. ~keep
                 session.shutdown().await;
-                state.failure = Some(error.to_string());
                 Err(error)
             }
         }
+    }
+
+    /// Spawn a child and run one discarded request over it, so the following measured exchange
+    /// never pays first-request work (model load). A spawn failure is remembered so later requests
+    /// do not repeat the startup wait; a failed warmup exchange belongs to the calling row only.
+    async fn spawn_warmed_session(
+        &self,
+        state: &mut WarmServerState,
+        args: &[String],
+        key: Option<&str>,
+        request: &serde_json::Value,
+        timeout: Duration,
+        sample_interval: Duration,
+    ) -> Result<WarmSession> {
+        let started = Instant::now();
+        let mut session = match WarmSession::spawn(self, args, key.map(str::to_string)).await {
+            Ok(session) => session,
+            Err(error) => {
+                state.failure = Some(StoredFailure::from_error(&error));
+                return Err(error);
+            }
+        };
+        let warmup_id = state.next_request_id;
+        state.next_request_id += 1;
+        let warmup_request = stamp_request(request, warmup_id);
+        let warmup = session
+            .exchange(
+                self,
+                warmup_id,
+                &warmup_request,
+                timeout,
+                sample_interval,
+                "warmup request",
+            )
+            .await;
+        if let Err(error) = warmup {
+            session.shutdown().await;
+            return Err(error);
+        }
+        if state.cold_start.is_none() {
+            state.cold_start = Some(started.elapsed());
+        }
+        Ok(session)
     }
 
     /// Single-file extraction through the warm server. The response payload has the same shape
@@ -473,8 +585,7 @@ impl SubprocessAdapter {
         let request = serde_json::json!({
             "path": absolute_path.to_string_lossy(),
             "format": output_format.to_string(),
-        })
-        .to_string();
+        });
         let interval_ms = crate::monitoring::adaptive_sampling_interval_ms(file_size);
 
         let started = Instant::now();
@@ -548,13 +659,13 @@ impl SubprocessAdapter {
             })
             .collect();
         let ocr_enabled = self.configured_ocr_status == Some(crate::types::OcrStatus::Used);
-        let key = ocr_languages.iter().flatten().next().map(String::as_str);
+        let language = ocr_languages.iter().flatten().next().map(String::as_str);
         let mut request = serde_json::json!({
             "paths": paths,
             "ocr": ocr_enabled || force_ocr,
             "format": output_format.to_string(),
         });
-        if let Some(language) = key {
+        if let Some(language) = language {
             request["ocr_language"] = serde_json::Value::String(language.to_string());
         }
         let total_file_size = file_paths
@@ -564,8 +675,11 @@ impl SubprocessAdapter {
             .sum();
         let interval_ms = crate::monitoring::adaptive_sampling_interval_ms(total_file_size);
 
+        // The batch server receives the OCR language per request, so the session is not keyed on
+        // it: changing the language must not tear down a process whose models are language
+        // agnostic and would otherwise pay the reload as measured work. ~keep
         let exchange = self
-            .warm_server_exchange(true, key, request.to_string(), timeout, interval_ms, "batch request")
+            .warm_server_exchange(true, None, request, timeout, interval_ms, "batch request")
             .await?;
         Ok(super::support::SubprocessExecution {
             stdout: exchange.response,

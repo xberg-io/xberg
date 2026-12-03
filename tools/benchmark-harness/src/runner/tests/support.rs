@@ -47,6 +47,8 @@ pub(super) struct TaskErrorAdapter {
 pub(super) struct StatefulWarmAdapter {
     pub(super) calls: Arc<AtomicUsize>,
     pub(super) timeout_on_call: Option<usize>,
+    /// Cold start reported separately from the warmup extraction, if any.
+    pub(super) recorded_cold_start: Option<Duration>,
 }
 
 pub(super) struct RecordingBatchAdapter {
@@ -108,6 +110,10 @@ impl FrameworkAdapter for StatefulWarmAdapter {
 
     fn timing_regime(&self) -> crate::types::TimingRegime {
         crate::types::TimingRegime::WarmInProcess
+    }
+
+    async fn recorded_cold_start_duration(&self) -> Option<Duration> {
+        self.recorded_cold_start
     }
 
     fn supports_format(&self, file_type: &str) -> bool {

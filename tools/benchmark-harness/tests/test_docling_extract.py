@@ -270,6 +270,66 @@ class DoclingBatchConformanceTest(unittest.TestCase):
         assert second["content"] == "markdown:second.pdf"
         assert converter.convert.call_count == 2
 
+    def test_server_echoes_the_request_id_and_keeps_library_prints_off_the_protocol(self) -> None:
+        """A reply carries its request id, and a library print to stdout never reaches the
+        protocol stream.
+        """
+        wrapper = _load_wrapper()
+        events: list[str] = []
+
+        def convert(path: str) -> types.SimpleNamespace:
+            print("library noise on stdout", flush=True)
+            return types.SimpleNamespace(document=_Document(path, events))
+
+        requests = io.StringIO(json.dumps({"path": "first.pdf", "_request_id": 41}) + "\n")
+        converter = mock.Mock()
+        converter.convert.side_effect = convert
+        out = io.StringIO()
+        err = io.StringIO()
+
+        with (
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=3),
+        ):
+            wrapper.run_server(converter, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "READY"
+        assert len(lines) == 2, f"only protocol lines belong on stdout: {lines!r}"
+        reply = json.loads(lines[1])
+        assert reply["_request_id"] == 41
+        assert reply["content"] == "markdown:first.pdf"
+        assert "library noise on stdout" in err.getvalue()
+
+    def test_server_batch_echoes_each_request_id(self) -> None:
+        """server-batch replies are matchable to their request even when replies are streamed."""
+        wrapper = _load_wrapper()
+        events: list[str] = []
+        _Manager.created = 0
+        requests = io.StringIO(
+            "\n".join(
+                [
+                    json.dumps({"paths": ["a.pdf"], "format": "markdown", "_request_id": 11}),
+                    json.dumps({"paths": ["b.pdf"], "format": "markdown", "_request_id": 12}),
+                ]
+            )
+            + "\n"
+        )
+        out = io.StringIO()
+
+        with (
+            mock.patch.dict(sys.modules, _jobkit_modules(events)),
+            mock.patch.object(wrapper.sys, "stdin", requests),
+            contextlib.redirect_stdout(out),
+            mock.patch.object(wrapper, "_get_peak_memory_bytes", return_value=1),
+        ):
+            wrapper.run_server_batch(False, "markdown")
+
+        lines = out.getvalue().splitlines()
+        assert [json.loads(line)["_request_id"] for line in lines[1:]] == [11, 12]
+
     def test_server_batch_reuses_one_manager_for_every_request(self) -> None:
         """server-batch constructs one manager and applies each request's own OCR settings."""
         wrapper = _load_wrapper()

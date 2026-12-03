@@ -22,26 +22,42 @@ if mode == "slow_ready":
     time.sleep(30)
 print("READY", flush=True)
 marker = pid_path + ".warm"
+hang_marker = pid_path + ".hang"
+first_request = True
 for line in sys.stdin:
     request = json.loads(line)
+    request_id = request.get("_request_id")
     if mode == "hang":
         time.sleep(60)
+    if mode == "hang_once" and not os.path.exists(hang_marker):
+        open(hang_marker, "w").write("1")
+        time.sleep(60)
+    if mode == "spawn_slow" and first_request:
+        time.sleep(0.4)
+    first_request = False
     if mode == "first_slow" and not os.path.exists(marker):
         open(marker, "w").write("1")
         time.sleep(0.4)
     paths = request.get("paths")
     if mode == "argv":
-        print(json.dumps({"content": "argv:" + " ".join(sys.argv[3:]), "_extraction_time_ms": 1.0}), flush=True)
+        reply = {"content": "argv:" + " ".join(sys.argv[3:]), "_extraction_time_ms": 1.0}
     elif paths is None:
-        print(json.dumps({"content": "warm:" + request["path"], "_extraction_time_ms": 1.0}), flush=True)
+        reply = {"content": "warm:" + request["path"], "_extraction_time_ms": 1.0}
     else:
-        print(json.dumps({
+        reply = {
             "results": [
                 {"content": "warm:" + path, "_extraction_time_ms": 1.0} for path in paths
             ],
             "total_ms": 1.0,
             "per_file_ms": [None] * len(paths),
-        }), flush=True)
+        }
+    if mode == "stray":
+        # A library write and a reply to a different request: neither may be taken as this answer.
+        print("library noise on stdout", flush=True)
+        print(json.dumps({"content": "stale", "_extraction_time_ms": 1.0, "_request_id": -1}), flush=True)
+    if request_id is not None:
+        reply["_request_id"] = request_id
+    print(json.dumps(reply), flush=True)
 "#;
 
 struct Fixture {
@@ -227,11 +243,84 @@ async fn warm_server_request_timeout_kills_the_child() {
         !is_alive(recorded_pid(&fixture.pid_file)),
         "a server that hangs one request must be killed, not reused"
     );
-    // A failed server stays failed for the rest of the lane instead of spawning a cold child
-    // into the measured iterations.
-    let after = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
-    assert!(!after.success);
-    assert!(after.error_message.unwrap_or_default().contains("warm server"));
+}
+
+/// A framework timeout is one row's accountable failure, not a poisoned lane: the next request
+/// must get a fresh child (and its discarded warmup) instead of every later fixture becoming a
+/// harness error.
+#[tokio::test]
+async fn warm_server_request_timeout_is_followed_by_a_fresh_warmed_child() {
+    let fixture = fixture("hang_once");
+    let adapter = single_adapter(&fixture, "hang_once");
+
+    let timed_out = extract(&adapter, &fixture.document, Duration::from_millis(250)).await;
+    assert!(!timed_out.success);
+    assert_eq!(timed_out.error_kind, ErrorKind::Timeout);
+
+    let recovered = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(recovered.success, "{:?}", recovered.error_message);
+    assert_ne!(
+        recovered.error_kind,
+        ErrorKind::HarnessError,
+        "a framework timeout must not turn later rows into harness infrastructure failures"
+    );
+    assert!(
+        recovered.duration < Duration::from_millis(200),
+        "the measured request must follow the new child's discarded warmup, was {:?}",
+        recovered.duration
+    );
+    adapter.teardown().await.unwrap();
+}
+
+/// After the retained session is dropped, the next request spawns a new child. Its measured
+/// exchange must still follow a discarded warmup, never be the new child's first request.
+#[tokio::test]
+async fn warm_server_respawn_discards_a_warmup_before_the_measured_request() {
+    let fixture = fixture("spawn_slow");
+    let adapter = single_adapter(&fixture, "spawn_slow");
+
+    let first = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(
+        first.duration < Duration::from_millis(200),
+        "first measured request should follow the initial discarded warmup, was {:?}",
+        first.duration
+    );
+    let first_pid = recorded_pid(&fixture.pid_file);
+
+    adapter.teardown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!is_alive(first_pid), "teardown must kill the retained server");
+
+    let respawned = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    assert!(respawned.success, "{:?}", respawned.error_message);
+    assert!(
+        respawned.duration < Duration::from_millis(200),
+        "a measured request must not pay the new child's first-request work, was {:?}",
+        respawned.duration
+    );
+    adapter.teardown().await.unwrap();
+}
+
+/// A stray stdout write (or a stale reply) must not be taken as the answer to the current
+/// request: replies are matched by request id, so later documents keep their own output.
+#[tokio::test]
+async fn warm_server_ignores_a_stray_stdout_line_before_the_reply() {
+    let fixture = fixture("stray");
+    let adapter = single_adapter(&fixture, "stray");
+    let expected = format!("warm:{}", fixture.document.display());
+
+    let first = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+    let second = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+    assert!(first.success, "{:?}", first.error_message);
+    assert!(second.success, "{:?}", second.error_message);
+    assert_eq!(first.extracted_text.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        second.extracted_text.as_deref(),
+        Some(expected.as_str()),
+        "a stray stdout line must not shift the reply of a later request"
+    );
+    adapter.teardown().await.unwrap();
 }
 
 #[tokio::test]
@@ -326,6 +415,46 @@ async fn warm_batch_server_reuses_one_process_and_records_cold_start() {
                 .batch_capability
                 .map(|cap| cap.entry_point),
             Some(BatchEntryPoint::DoclingServerBatch)
+        );
+    }
+    adapter.teardown().await.unwrap();
+}
+
+/// The batch server receives the OCR language per request, so the language must not be part of
+/// the session key: changing it must not respawn the retained process (whose models are language
+/// agnostic) or pay the reload inside a measured request.
+#[tokio::test]
+async fn warm_batch_server_is_not_keyed_on_the_ocr_language() {
+    let fixture = fixture("spawn_slow");
+    let adapter = batch_adapter(&fixture, "spawn_slow");
+    let files = [fixture.document.as_path()];
+    let no_ocr = [false];
+    let kor = [Some("kor".to_string())];
+    let jpn = [Some("jpn".to_string())];
+
+    adapter
+        .extract_batch(&files, Duration::from_secs(10), &no_ocr, &kor, OutputFormat::Markdown)
+        .await
+        .unwrap();
+    let pid = recorded_pid(&fixture.pid_file);
+    assert!(is_alive(pid));
+
+    let measured = adapter
+        .extract_batch(&files, Duration::from_secs(10), &no_ocr, &jpn, OutputFormat::Markdown)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        recorded_pid(&fixture.pid_file),
+        pid,
+        "changing the OCR language must not respawn the warm batch server"
+    );
+    for result in &measured {
+        assert!(result.success, "{:?}", result.error_message);
+        assert!(
+            result.duration < Duration::from_millis(200),
+            "changing the OCR language must not run first-request work inside a measured round trip, was {:?}",
+            result.duration
         );
     }
     adapter.teardown().await.unwrap();
