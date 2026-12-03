@@ -3330,13 +3330,16 @@ impl ImageExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
         walk: Option<&FrameWalk>,
+        images: Vec<crate::types::ExtractedImage>,
     ) -> Result<InternalDocument> {
         #[cfg(feature = "ocr")]
         if let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) {
-            return self.ocr_tiff_frames(content, mime_type, config, walk).await;
+            return self.ocr_tiff_frames(content, mime_type, config, walk, images).await;
         }
+        #[cfg(feature = "ocr")]
+        let _ = images;
         #[cfg(not(feature = "ocr"))]
-        let _ = walk;
+        let _ = (walk, images);
         Box::pin(self.ocr_one_image(content, mime_type, config)).await
     }
 
@@ -4566,6 +4569,21 @@ fn build_image_internal_document(
     builder.build()
 }
 
+/// A standalone image document with one frame image per page.
+#[cfg(feature = "ocr")]
+fn build_frame_image_document(images: Vec<crate::types::ExtractedImage>) -> InternalDocument {
+    let mut doc = InternalDocument::new("image");
+    image_tiff_frames::attach_frame_images(&mut doc, images);
+    doc
+}
+
+/// Non-`ocr` builds cannot walk TIFF frames, so this is never reached with images.
+#[cfg(not(feature = "ocr"))]
+fn build_frame_image_document(images: Vec<crate::types::ExtractedImage>) -> InternalDocument {
+    let _ = images;
+    InternalDocument::new("image")
+}
+
 /// Marks the paragraphs of an adopted leader-row read as table rows. Markdown renders a
 /// paragraph's line breaks as spaces, which would weld every row of a table with no cell
 /// structure into one line; the marker has Markdown give each row its own paragraph while
@@ -4823,13 +4841,40 @@ impl InternalDocumentExtractor for ImageExtractor {
             data_base64: None,
         };
 
+        #[cfg(feature = "ocr")]
+        let frame_images = tiff_walk
+            .as_ref()
+            .filter(|walk| image_tiff_frames::reads_by_frame(walk))
+            .filter(|_| config.wants_own_bytes_in_result())
+            .map(|walk| {
+                image_tiff_frames::frame_images(
+                    content,
+                    walk,
+                    &image_tiff_frames::FrameImageSpec {
+                        format: extracted_image.format.as_ref(),
+                        dimensions: (extraction_metadata.width, extraction_metadata.height),
+                        image_kind: Some(image_kind),
+                        kind_confidence: Some(kind_confidence),
+                        limits: security_limits,
+                    },
+                )
+            })
+            .unwrap_or_default();
+        #[cfg(not(feature = "ocr"))]
+        let frame_images: Vec<crate::types::ExtractedImage> = Vec::new();
+        let read_by_frame = !frame_images.is_empty();
+
         if config.effective_disable_ocr() {
-            let attach_image = if config.wants_own_bytes_in_result() {
-                Some(extracted_image)
+            let mut doc = if frame_images.is_empty() {
+                let attach_image = if config.wants_own_bytes_in_result() {
+                    Some(extracted_image)
+                } else {
+                    None
+                };
+                build_image_internal_document(None, attach_image)
             } else {
-                None
+                build_frame_image_document(frame_images)
             };
-            let mut doc = build_image_internal_document(None, attach_image);
             doc.metadata = Metadata {
                 format: Some(crate::types::FormatMetadata::Image(image_metadata)),
                 ..Default::default()
@@ -4856,14 +4901,15 @@ impl InternalDocumentExtractor for ImageExtractor {
         {
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             {
-                let mut doc = Box::pin(self.ocr_image(content, mime_type, config, tiff_walk.as_ref())).await?;
+                let mut doc =
+                    Box::pin(self.ocr_image(content, mime_type, config, tiff_walk.as_ref(), frame_images)).await?;
                 if let Some(ocr_config) = config.ocr.as_ref() {
                     apply_public_image_ocr_element_policy(&mut doc, ocr_config);
                 }
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                if config.wants_own_bytes_in_result() {
+                if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
                 if let Some(warning) = exif_warning.clone() {
@@ -4877,14 +4923,15 @@ impl InternalDocumentExtractor for ImageExtractor {
                 not(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))
             ))]
             {
-                let mut doc = Box::pin(self.ocr_image(content, mime_type, config, tiff_walk.as_ref())).await?;
+                let mut doc =
+                    Box::pin(self.ocr_image(content, mime_type, config, tiff_walk.as_ref(), frame_images)).await?;
                 if let Some(ocr_config) = config.ocr.as_ref() {
                     apply_public_image_ocr_element_policy(&mut doc, ocr_config);
                 }
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                if config.wants_own_bytes_in_result() {
+                if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
                 if let Some(warning) = exif_warning.clone() {
@@ -8296,6 +8343,187 @@ mod tests {
             }
         }
         cursor.into_inner()
+    }
+
+    fn tiff_image_extraction_config() -> ExtractionConfig {
+        ExtractionConfig {
+            disable_ocr: true,
+            output_format: crate::core::config::OutputFormat::Markdown,
+            images: Some(crate::core::config::ImageExtractionConfig {
+                extract_images: true,
+                inject_placeholders: true,
+                ..Default::default()
+            }),
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                insert_page_markers: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn multiframe_tiff_without_ocr_extracts_one_image_per_frame() {
+        let tiff = build_multiframe_tiff(3);
+        let config = tiff_image_extraction_config();
+        let doc = ImageExtractor::new()
+            .extract_content(&tiff, "image/tiff", &config)
+            .await
+            .unwrap();
+
+        assert_eq!(doc.images.len(), 3, "one image per frame");
+        assert_eq!(doc.page_numbers, vec![1, 2, 3]);
+
+        let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
+        let images = result.images.expect("images");
+        assert_eq!(images.len(), 3);
+        assert_eq!(
+            images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
+            vec![Some(1), Some(2), Some(3)]
+        );
+        assert!(
+            images.iter().all(|image| image.data.as_ref() != tiff.as_slice()),
+            "no frame may be the whole multi-frame file"
+        );
+        assert!(
+            images.iter().all(|image| image.format == "png"),
+            "each frame must be its own compact image: {:?}",
+            images.iter().map(|image| image.format.as_ref()).collect::<Vec<_>>()
+        );
+        for page in 1..=3 {
+            assert!(
+                result.content.contains(&format!("<!-- PAGE {page} -->")),
+                "page {page} marker missing from {:?}",
+                result.content
+            );
+            assert!(
+                result.content.contains(&format!("image_{}.png", page - 1)),
+                "page {page} placeholder missing from {:?}",
+                result.content
+            );
+        }
+        let pages = result.pages.expect("pages");
+        assert_eq!(pages.len(), 3);
+        for (index, page) in pages.iter().enumerate() {
+            assert_eq!(page.page_number, index as u32 + 1);
+            assert_eq!(page.image_indices, vec![index as u32]);
+            assert_eq!(
+                page.content.matches("![](").count(),
+                1,
+                "page {} must show exactly its own placeholder, got {:?}",
+                page.page_number,
+                page.content
+            );
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn single_frame_tiff_without_ocr_keeps_the_whole_image() {
+        let tiff = build_multiframe_tiff(1);
+        let config = tiff_image_extraction_config();
+        let doc = ImageExtractor::new()
+            .extract_content(&tiff, "image/tiff", &config)
+            .await
+            .unwrap();
+
+        assert_eq!(doc.images.len(), 1);
+        assert_eq!(doc.images[0].page_number, None);
+        assert_eq!(doc.images[0].data.as_ref(), tiff.as_slice());
+
+        let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
+        let images = result.images.expect("images");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].page_number, None);
+        assert_eq!(images[0].data.as_ref(), tiff.as_slice());
+        assert!(result.content.contains("<!-- PAGE 1 -->"), "{}", result.content);
+        assert_eq!(result.content.matches("image_0.TIFF").count(), 1);
+    }
+
+    #[cfg(feature = "ocr")]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn multiframe_tiff_with_ocr_extracts_one_image_per_frame() {
+        use crate::core::config::OcrConfig;
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::types::ExtractedDocument;
+
+        struct EmptyOcrBackend3669;
+
+        #[async_trait::async_trait]
+        impl OcrBackend for EmptyOcrBackend3669 {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(&self, _: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+                Ok(ExtractedDocument::default())
+            }
+        }
+
+        impl Plugin for EmptyOcrBackend3669 {
+            fn name(&self) -> &str {
+                "empty-ocr-3669"
+            }
+            fn version(&self) -> String {
+                "0.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
+        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669)).unwrap();
+        struct BackendGuard(&'static str);
+        impl Drop for BackendGuard {
+            fn drop(&mut self) {
+                let _ = unregister_ocr_backend(self.0);
+            }
+        }
+        let _guard = BackendGuard("empty-ocr-3669");
+
+        let tiff = build_multiframe_tiff(3);
+        let mut config = tiff_image_extraction_config();
+        config.disable_ocr = false;
+        config.ocr = Some(OcrConfig {
+            backend: "empty-ocr-3669".to_string(),
+            ..Default::default()
+        });
+        let doc = ImageExtractor::new()
+            .extract_content(&tiff, "image/tiff", &config)
+            .await
+            .unwrap();
+
+        assert_eq!(doc.images.len(), 3, "one image per frame");
+        assert_eq!(doc.page_numbers, vec![1, 2, 3]);
+
+        let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
+        let images = result.images.expect("images");
+        assert_eq!(
+            images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
+            vec![Some(1), Some(2), Some(3)]
+        );
+        for page in 1..=3 {
+            assert!(
+                result.content.contains(&format!("<!-- PAGE {page} -->")),
+                "page {page} marker missing from {:?}",
+                result.content
+            );
+            assert!(
+                result.content.contains(&format!("image_{}.png", page - 1)),
+                "page {page} placeholder missing from {:?}",
+                result.content
+            );
+        }
     }
 
     /// #1451: `max_pages` must reject a multi-frame TIFF once its frame count is
