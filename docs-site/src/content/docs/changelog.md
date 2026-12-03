@@ -284,6 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a VLM answer for a table region keeps its rows on their own lines in Markdown output, so it reads as a table, and DOCX and PDF output, which render from that Markdown, show it as a table. Its text is still escaped like any other text, so `<br>` or other HTML in a cell is shown literally. (#3491)
 - **email:** `mail-parser` 1.0.3 ends the line at block elements when it converts an HTML body to plain text, so `<div>One</div><div>Two</div>` reads as two lines instead of `OneTwo`, a table cell is separated by a space, a `<br>` or `<p>` inside `<template>`, `<style>` or `<script>` adds no break, and an ISO-2022-JP run with two escape sequences in a row decodes without U+FFFD.
 - **xlsx:** `calamine` 0.39 refuses to build a worksheet range over 100 million cells instead of aborting the process while allocating it. A streamed sheet whose kept rows span more than that is now skipped with a warning naming the limit and the setting to lower, instead of failing the workbook; only `security_limits.max_table_cells` set above 100 million can reach it.
+- **pdf:** a page whose text is drawn as glyph outlines now goes to OCR when its only native text sits in the top or bottom 10% of the page, so the body is no longer lost. This covers a header painted by a form that draws only text, and content streams of up to 1,000,000 operators. A header form that draws a rule, a logo or a fill, and scanned pages with a picture body, stay native. (#3665)
 
 ## [1.5.4] - 2026-11-25
 

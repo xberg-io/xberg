@@ -8,6 +8,9 @@
 // ~keep order for these documents. The constants below parameterise the
 // ~keep detection and reconstruction heuristic in `pdf::native::text`.
 
+/// Share of the page height, at the top and at the bottom, that holds running margin text.
+pub(crate) const RUNNING_MARGIN_BAND_FRACTION: f32 = 0.10;
+
 /// Maximum y-gap (pt) between two spans that can still be considered "same
 /// line" under the glyph-fragmentation detection heuristic.
 ///
