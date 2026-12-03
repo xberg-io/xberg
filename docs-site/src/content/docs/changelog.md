@@ -80,6 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.6.0] - Unreleased
 
+### Added
+
+- **ocr:** a page recovered from its embedded images on the batched page route and the multi-page pipeline recovery keeps the headings, lists and paragraphs of VLM or candle backend reads parsed from Markdown, alongside its tables, instead of flattening them. Multi-page recovery switches to the structured document only when every page with text kept a parsed document and every recovered table sits on such a page; otherwise the whole result keeps the flat output, as does a plain-text backend (#3579).
+
 ### Fixed
 
 - **config:** layout detection with plaintext output is rejected with a validation error, since plaintext discards the headings, lists and tables layout detection produces. The benchmark harness refuses the combination in its in-process config builder too.

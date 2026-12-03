@@ -913,9 +913,14 @@ impl PageOcrContext<'_> {
                     warnings: _,
                     mean_confidence: _,
                     read_is_noise,
-                    document: _,
+                    document,
                 } = recovery;
                 let recovered_tables = !tables.is_empty();
+                // A parsed page (VLM or candle Markdown) becomes the page document instead of the
+                // flat text, so its headings and lists survive (#3579).
+                let recovered_document = document.map(|document| {
+                    xobject_recovery_page_document(Some(document), &text_outside_tables, document_page_number)
+                });
                 // A retry that only reads as noise is what the source-image strip recovery exists
                 // to replace: counting it as recovered skips that recovery. ~keep
                 let recovered_payload =
@@ -923,6 +928,16 @@ impl PageOcrContext<'_> {
                 if !read_is_noise && should_adopt_xobject_retry_text(&ocr_result.content, &text) {
                     ocr_result.content = text;
                     retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
+                    if let Some(document) = recovered_document {
+                        // The parsed page document carries the recovered tables, so the
+                        // backfilled copies must not enter the page again (#2014).
+                        tables.clear();
+                        public_ocr_pages.insert(document_page_number, document);
+                    } else {
+                        // The adopted text is flat, so a page document from the read it replaces
+                        // no longer describes the page.
+                        public_ocr_pages.remove(&document_page_number);
+                    }
                     // The page text is now the retry text, not the lines the tables of this
                     // pass claimed.
                     if let Some(document) = ocr_result.ocr_internal_document.as_mut() {
