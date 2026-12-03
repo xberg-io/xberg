@@ -781,7 +781,7 @@ wheels = [
 
 [[package]]
 name = "crewai-xberg"
-version = "1.5.5"
+version = "1.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "crewai" },
@@ -3708,7 +3708,7 @@ wheels = [
 
 [[package]]
 name = "xberg"
-version = "1.5.5"
+version = "1.6.0"
 source = { editable = "../../../packages/python" }
 
 [package.metadata]

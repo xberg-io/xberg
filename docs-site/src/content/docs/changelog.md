@@ -78,6 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 </details>
 
+## [1.6.0] - Unreleased
+
+### Fixed
+
+- **config:** layout detection with plaintext output is rejected with a validation error, since plaintext discards the headings, lists and tables layout detection produces. The benchmark harness refuses the combination in its in-process config builder too.
+- **layout:** when layout assembly drops elements no detection covers, the pipeline keeps the plain image read instead of publishing the assembly, on both the cached-element and region paths; the comparison candidate is read with layout cleared, so it measures what the plain route reads.
+- **ocr:** a table or formula detected in a render below the legibility floor no longer vetoes the source strips that read the page; a retry read from a dimension-clamped render is refused; and the embedded-image pass no longer re-reads a picture whose page retry already recovered nothing.
+- **deps:** geo 0.34, liter-llm 2.8.0, jsonschema 0.64, rmcp 3.12.1, unhwp 0.24.2 and windows-sys 0.101; liter-llm 2.8.0's fallible client builder and `cache_control` content part are adopted.
+
 ## [1.5.5] - 2026-11-30
 
 ### Added

@@ -12,7 +12,7 @@
     {
       "name": "xberg",
       "description": "Local document extraction: text, tables, metadata, images from 107 formats with optional OCR.",
-      "version": "1.5.5",
+      "version": "1.6.0",
       "source": ".",
       "category": "document-intelligence",
       "license": "MIT",

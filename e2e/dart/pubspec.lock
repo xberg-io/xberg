@@ -431,7 +431,7 @@ packages:
       path: "../../packages/dart"
       relative: true
     source: path
-    version: "1.5.5"
+    version: "1.6.0"
   yaml:
     dependency: transitive
     description:

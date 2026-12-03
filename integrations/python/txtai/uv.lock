@@ -1737,7 +1737,7 @@ wheels = [
 
 [[package]]
 name = "txtai-xberg"
-version = "1.5.5"
+version = "1.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "xberg" },
@@ -1826,7 +1826,7 @@ wheels = [
 
 [[package]]
 name = "xberg"
-version = "1.5.5"
+version = "1.6.0"
 source = { editable = "../../../packages/python" }
 
 [package.metadata]

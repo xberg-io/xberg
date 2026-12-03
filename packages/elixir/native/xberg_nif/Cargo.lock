@@ -8884,7 +8884,7 @@ dependencies = [
 
 [[package]]
 name = "xberg"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "aes-gcm",
  "ahash",
@@ -9027,7 +9027,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-candle-ocr"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "candle-core",
@@ -9047,7 +9047,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-gliner"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
@@ -9061,7 +9061,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-libheif"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "enumn",
  "four-cc",
@@ -9071,7 +9071,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-libwpd"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "cc",
  "flate2",
@@ -9084,7 +9084,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-native-pdf"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "aes",
  "ahash",
@@ -9131,7 +9131,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-paddle-ocr"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "geo-clipper",
  "geo-types",
@@ -9146,7 +9146,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-pdfium-render"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -9163,7 +9163,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-tesseract"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "cc",
  "cmake",
@@ -9178,7 +9178,7 @@ dependencies = [
 
 [[package]]
 name = "xberg_nif"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "alloc-no-stdlib 3.0.0",
  "alloc-stdlib 0.3.0",
