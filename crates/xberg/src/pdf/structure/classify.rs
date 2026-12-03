@@ -4041,7 +4041,7 @@ mod tests {
         let mut pages: Vec<_> = (0..4)
             .map(|_| vec![footer("Page 1 of 10"), make_body_center("Unique content")])
             .collect();
-        mark_cross_page_repeating_text(&mut pages, &[792.0; 4], false, false);
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&[792.0; 4]), false, false);
         assert!(pages[1][0].is_page_furniture);
         assert!(!pages[1][1].is_page_furniture);
     }
