@@ -12791,3 +12791,402 @@ async fn linked_footnote_preserves_structure_and_respects_body_output_filter() {
         }
     }
 }
+
+/// GH#3650: six pages with a running header, body lines, and a running footer, as
+/// drawn by the issue's reportlab reproducer. `cover` leaves page 1 without body
+/// text, like a title page.
+fn issue_3650_segments(
+    width: f32,
+    height: f32,
+    header_from_top: f32,
+    text_from_top: f32,
+    cover: bool,
+) -> Vec<Vec<SegmentData>> {
+    (1..=6)
+        .map(|page| {
+            let mut segments = vec![seg_at(
+                "ACME Operations Manual",
+                71.0,
+                height - header_from_top,
+                11.0,
+                false,
+            )];
+            let words: Vec<&str> = "soil moisture sensor field yield water plant weather harvest seed nitrogen irrigation drone map zone rain"
+                .split_whitespace()
+                .collect();
+            let mut y = height - text_from_top;
+            let mut line = 0;
+            while y > 120.0 {
+                if !(cover && page == 1) {
+                    // A different word order on every page, as the issue's reproducer draws:
+                    // identical bodies would be cross-page repeating text in their own right.
+                    let body = (0..12)
+                        .map(|word| words[(page * 13 + line * 7 + word * 5) % words.len()])
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    segments.push(seg_at(&format!("{body}."), 71.0, y, 11.0, false));
+                    line += 1;
+                }
+                y -= 14.0;
+            }
+            segments.push(seg_at(
+                &format!("ACME REPORT - PAGE {page}"),
+                width / 2.0,
+                38.0,
+                11.0,
+                false,
+            ));
+            segments
+        })
+        .collect()
+}
+
+/// [`issue_3650_segments`] drawn in the user space of a page whose visible box starts
+/// at `bottom`: the same layout, every `y` shifted up by the crop offset.
+fn issue_3650_segments_above_zero(width: f32, top: f32, bottom: f32) -> Vec<Vec<SegmentData>> {
+    issue_3650_segments(width, top - bottom, 40.0, 90.0, false)
+        .into_iter()
+        .map(|segments| {
+            segments
+                .into_iter()
+                .map(|mut segment| {
+                    segment.y += bottom;
+                    segment.baseline_y += bottom;
+                    segment
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Blank page boxes only: the structure pipeline takes the page height from here,
+/// while the paragraphs come from [`issue_3650_segments`].
+fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocument {
+    issue_3650_page_box_with_crop(width, 0.0, height)
+}
+
+/// Page boxes whose CropBox starts at `bottom`, so the visible region is
+/// `(0, bottom, width, top)` while `top` stays the MediaBox height.
+fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
+    use lopdf::{Document, Object, dictionary};
+
+    let mut document = Document::with_version("1.4");
+    let page_tree = document.new_object_id();
+    let kids: Vec<Object> = (0..6)
+        .map(|_| {
+            let page = document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => page_tree,
+                "MediaBox" => vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(width as i64),
+                    Object::Integer(top as i64),
+                ],
+                "CropBox" => vec![
+                    Object::Integer(0),
+                    Object::Integer(bottom as i64),
+                    Object::Integer(width as i64),
+                    Object::Integer(top as i64),
+                ],
+            });
+            Object::Reference(page)
+        })
+        .collect();
+    document.objects.insert(
+        page_tree,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 6_i64 }),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => page_tree });
+    document.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("write synthetic page boxes");
+    xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open synthetic page boxes")
+}
+
+fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
+    SegmentStructureConfig {
+        k_clusters: 4,
+        tables: &[],
+        outline_entries: &[],
+        strip_repeating_text: true,
+        include_headers,
+        include_footers,
+        include_footnotes: false,
+        include_watermarks: true,
+        used_structure_tree: false,
+        ocr_text: false,
+        image_positions: &[],
+        images: None,
+        inject_placeholders: false,
+        layout_hints: None,
+        allow_single_column: true,
+        cancel_token: None,
+        #[cfg(feature = "layout-detection")]
+        layout_images: None,
+        #[cfg(feature = "layout-detection")]
+        layout_results: None,
+        #[cfg(feature = "layout-detection")]
+        table_model: crate::core::config::layout::TableModel::Disabled,
+        #[cfg(feature = "layout-detection")]
+        table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
+        #[cfg(feature = "layout-detection")]
+        acceleration: None,
+        #[cfg(feature = "layout-detection")]
+        session_thread_budget: 0,
+    }
+}
+
+fn issue_3650_document(
+    pdf: &xberg_native_pdf::PdfDocument,
+    pages: Vec<Vec<SegmentData>>,
+    include_headers: bool,
+    include_footers: bool,
+) -> crate::types::internal::InternalDocument {
+    let config = issue_3650_config(include_headers, include_footers);
+    #[cfg(feature = "layout-detection")]
+    let document = build_document_structure_with_native(
+        pages,
+        None,
+        Some(pdf),
+        NativeTableInputs::default(),
+        config,
+        TABLE_MODEL_LOADERS,
+    );
+    #[cfg(not(feature = "layout-detection"))]
+    let document = build_document_structure_with_native(pages, None, Some(pdf), NativeTableInputs::default(), config);
+    document.expect("structure extraction must succeed")
+}
+
+fn assert_issue_3650_margins(
+    document: &crate::types::internal::InternalDocument,
+    include_headers: bool,
+    include_footers: bool,
+    label: &str,
+) {
+    use crate::types::ContentLayer;
+
+    let headers = document
+        .elements
+        .iter()
+        .filter(|element| element.text.contains("ACME Operations Manual"))
+        .collect::<Vec<_>>();
+    let footers = document
+        .elements
+        .iter()
+        .filter(|element| element.text.contains("ACME REPORT"))
+        .collect::<Vec<_>>();
+    if include_headers {
+        assert_eq!(headers.len(), 6, "{label}: one header copy per page: {headers:?}");
+    }
+    if include_footers {
+        assert_eq!(footers.len(), 6, "{label}: one footer copy per page: {footers:?}");
+    }
+    // A short running line is physically deleted when it is page furniture and the
+    // safety valve keeps the page, so absent copies are a valid default outcome; a
+    // surviving copy must never remain body text.
+    assert!(
+        headers.iter().all(|header| header.layer == ContentLayer::Header),
+        "{label}: a surviving header copy is page furniture: {:?}",
+        headers.iter().map(|header| header.layer).collect::<Vec<_>>()
+    );
+    assert!(
+        footers.iter().all(|footer| footer.layer == ContentLayer::Footer),
+        "{label}: a surviving footer copy is page furniture: {:?}",
+        footers.iter().map(|footer| footer.layer).collect::<Vec<_>>()
+    );
+
+    let markdown = crate::rendering::render_markdown(document);
+    assert_eq!(
+        markdown.matches("ACME Operations Manual").count(),
+        if include_headers { 6 } else { 0 },
+        "{label}: include_headers={include_headers}: {markdown}"
+    );
+    assert_eq!(
+        markdown.matches("ACME REPORT").count(),
+        if include_footers { 6 } else { 0 },
+        "{label}: include_footers={include_footers}: {markdown}"
+    );
+}
+
+#[test]
+fn a4_running_margins_are_page_furniture() {
+    let pdf = issue_3650_page_box_pdf(595.0, 842.0);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments(595.0, 842.0, 40.0, 80.0, false),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "A4");
+    }
+}
+
+#[test]
+fn a4_landscape_running_margins_are_page_furniture() {
+    let pdf = issue_3650_page_box_pdf(842.0, 595.0);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments(842.0, 595.0, 40.0, 80.0, false),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "A4 landscape");
+    }
+}
+
+/// A CropBox can start above y = 0. The visible height alone is then not the band
+/// origin: the footer sits just above the crop edge but far above y = 0, so a band
+/// measured from zero misses it (GH#3650).
+#[test]
+fn a_crop_box_above_zero_keeps_running_margins() {
+    let (width, top, bottom) = (612.0, 892.0, 100.0);
+    let pdf = issue_3650_page_box_with_crop(width, bottom, top);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments_above_zero(width, top, bottom),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "crop box above zero");
+    }
+}
+
+#[test]
+fn a_cover_page_does_not_veto_running_margins() {
+    let pdf = issue_3650_page_box_pdf(612.0, 792.0);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments(612.0, 792.0, 40.0, 80.0, true),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "cover page");
+    }
+}
+
+#[test]
+fn a_header_closer_to_the_body_is_running_furniture() {
+    let pdf = issue_3650_page_box_pdf(612.0, 792.0);
+    for (include_headers, include_footers) in [(false, false), (true, true)] {
+        let document = issue_3650_document(
+            &pdf,
+            issue_3650_segments(612.0, 792.0, 64.0, 110.0, false),
+            include_headers,
+            include_footers,
+        );
+        assert_issue_3650_margins(&document, include_headers, include_footers, "lower header");
+    }
+}
+
+/// A run-in list split keeps its content in `text` and leaves `lines` empty. A page
+/// whose only body is such a list is still a substantive body page, so a running line
+/// that is missing from it must not qualify on the remaining pages (GH#3650).
+#[test]
+fn a_run_in_list_body_page_counts_toward_running_margin_evidence() {
+    let body = "The board reviewed the annual report and confirmed that every regional office met its sustainability targets this year.";
+    let list = "The management board is authorised to exclude subscription rights: \
+        to exclude fractional amounts from the shareholders' subscription right; \
+        where the new shares are issued against cash contributions at market price;";
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+        .map(|index| {
+            let mut paragraph = outline_para(if index == 5 { list } else { body });
+            paragraph.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+            if index == 5 {
+                // The only substantive body on this page carries no margin line.
+                return vec![paragraph];
+            }
+            let mut header = outline_para("ACME Operations Manual");
+            header.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
+            vec![header, paragraph]
+        })
+        .collect();
+
+    split_colon_semicolon_run_in_lists(&mut pages);
+    assert!(
+        pages[5].iter().all(|paragraph| paragraph.lines.is_empty()),
+        "the run-in list body page stores its content in text only"
+    );
+
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 6], false, false, None);
+
+    for (page_index, page) in pages.iter().enumerate() {
+        for paragraph in page {
+            assert_ne!(
+                paragraph.layout_class,
+                Some(LayoutHintClass::PageHeader),
+                "page {}: a substantive page without the line vetoes the running header",
+                page_index + 1
+            );
+        }
+    }
+}
+
+/// The classifier itself, with the page heights the native path supplies, must mark
+/// every page's margin line; the output tests above could otherwise hide a missed
+/// page behind the short-furniture deletion.
+#[test]
+fn every_page_margin_line_is_classified_as_furniture() {
+    for (width, height, cover, label) in [
+        (595.0, 842.0, false, "A4"),
+        (842.0, 595.0, false, "A4 landscape"),
+        (612.0, 792.0, true, "cover page"),
+    ] {
+        for (include_headers, include_footers) in [(false, false), (true, true)] {
+            let mut pages: Vec<Vec<PdfParagraph>> = issue_3650_segments(width, height, 40.0, 80.0, cover)
+                .into_iter()
+                .map(|segments| {
+                    let gaps = compute_paragraph_gap_ys(&segments);
+                    blocks_to_paragraphs(segments, &[], &gaps)
+                })
+                .collect();
+            classify_running_margin_regions(
+                &mut pages,
+                &[PageBandFrame::from_height(height); 6],
+                include_headers,
+                include_footers,
+                None,
+            );
+
+            for (page_index, page) in pages.iter().enumerate() {
+                let header = page
+                    .iter()
+                    .find(|paragraph| paragraph_text_whitespace_collapsed(paragraph).contains("ACME Operations Manual"))
+                    .unwrap_or_else(|| panic!("{label}: page {} has a header", page_index + 1));
+                assert_eq!(
+                    header.layout_class,
+                    Some(LayoutHintClass::PageHeader),
+                    "{label} page {}: header class",
+                    page_index + 1
+                );
+                assert_eq!(
+                    header.is_page_furniture,
+                    !include_headers,
+                    "{label} page {}: header furniture with include_headers={include_headers}",
+                    page_index + 1
+                );
+
+                let footer = page
+                    .iter()
+                    .find(|paragraph| paragraph_text_whitespace_collapsed(paragraph).contains("ACME REPORT"))
+                    .unwrap_or_else(|| panic!("{label}: page {} has a footer", page_index + 1));
+                assert_eq!(
+                    footer.layout_class,
+                    Some(LayoutHintClass::PageFooter),
+                    "{label} page {}: footer class",
+                    page_index + 1
+                );
+                assert_eq!(
+                    footer.is_page_furniture,
+                    !include_footers,
+                    "{label} page {}: footer furniture with include_footers={include_footers}",
+                    page_index + 1
+                );
+            }
+        }
+    }
+}
