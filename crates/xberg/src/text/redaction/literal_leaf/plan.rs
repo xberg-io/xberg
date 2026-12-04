@@ -703,7 +703,10 @@ mod tests {
     #[test]
     fn keyword_flood_is_rejected_by_the_owned_budget() {
         let (_, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
-        let (result, _) = plan_tax_ids(&keyword_flood('2'), baseline + 64 * 1024);
+        let limit = baseline + 64 * 1024;
+        // Without a valid tax ID no keyword scratch is reserved, so the same limit suffices. ~keep
+        assert_eq!(plan_tax_ids(&keyword_flood('3'), limit).0, Ok(0));
+        let (result, _) = plan_tax_ids(&keyword_flood('2'), limit);
         assert_eq!(result, Err(Error::Budget));
     }
 }
