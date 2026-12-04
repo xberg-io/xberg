@@ -2187,3 +2187,24 @@ fn should_keep_a_sentence_point_outside_a_degree_radical() {
     let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
     assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}.$$"]);
 }
+
+fn fraction_with_trailing_axis(axis: &str, font: &str, gap: f32) -> Vec<TextSpan> {
+    vec![
+        span("x", "CMMI12", 11.96, 43.36, 6.65, 77.60),
+        span("2", "CMR12", 11.96, 43.36, 5.86, 61.32),
+        span(axis, font, 11.96, 50.0 + gap, 9.11, 69.52),
+    ]
+}
+
+#[test]
+fn an_operator_within_two_ems_of_a_stacked_fraction_binds_to_it() {
+    let spans = fraction_with_trailing_axis("+", "CMR12", 12.0);
+    let rewritten = rewrite_math_spans(&spans).expect("the operator binds to the fraction");
+    assert_eq!(texts(&rewritten), ["$$\\frac{x}{2}+$$"]);
+}
+
+#[test]
+fn an_operator_beyond_the_axis_reach_stays_apart_from_a_stacked_fraction() {
+    let spans = fraction_with_trailing_axis("+", "CMR12", 18.0);
+    assert!(rewrite_math_spans(&spans).is_none());
+}
