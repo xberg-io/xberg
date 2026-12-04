@@ -479,14 +479,7 @@ fn build_hwpx_internal_document_with_furniture(
                 }
                 unhwp::model::Block::Table(t) => {
                     if !t.rows.is_empty() {
-                        let mut cells: Vec<Vec<String>> = Vec::with_capacity(t.rows.len());
-                        for row in &t.rows {
-                            let mut row_cells = Vec::with_capacity(row.cells.len());
-                            for cell in &row.cells {
-                                row_cells.push(cell_plain_text(&mut builder, cell, &mut footnote_counter));
-                            }
-                            cells.push(row_cells);
-                        }
+                        let cells = table_cell_grid(&mut builder, t, &mut footnote_counter);
                         push_table(&mut builder, cells, t.has_header);
                     }
                 }
@@ -709,6 +702,63 @@ fn cell_plain_text(
         lines.push(text.trim().to_string());
     }
     lines.join("\n")
+}
+
+/// Most grid positions a table is laid out on (rows times columns), the same budget the
+/// HWP extractor applies to a table record. A small package can declare a few cells with
+/// very wide spans, so the grid is checked before it is allocated.
+const MAX_TABLE_GRID_CELLS: usize = 100_000;
+
+/// Lays a table's cells out on its grid, one `String` per column in every row.
+///
+/// `unhwp` records a merge once, on the cell that owns it, and gives the positions it
+/// covers no cell of their own. A cell's index in its row is therefore not its column once
+/// a vertical span from a row above sits to its left, so each cell goes to the column
+/// `Table::cell_columns` reports. Positions a merge covers stay empty, as the HWP
+/// extractor leaves them. A table whose grid would exceed [`MAX_TABLE_GRID_CELLS`] keeps
+/// its cells in row order, without their positions, and a warning says so.
+fn table_cell_grid(
+    builder: &mut InternalDocumentBuilder,
+    table: &unhwp::model::Table,
+    footnote_counter: &mut u32,
+) -> Vec<Vec<String>> {
+    let width = table.column_count();
+    let within_budget = table
+        .rows
+        .len()
+        .checked_mul(width)
+        .is_some_and(|cells| cells <= MAX_TABLE_GRID_CELLS);
+    if !within_budget {
+        builder.add_warning(crate::core::diagnostics::warning(
+            HWPX_WARNING_SOURCE,
+            format!(
+                "A table of {} rows and {width} columns exceeds the {MAX_TABLE_GRID_CELLS}-cell grid limit; \
+                 its cells were kept in row order without their merged-cell positions",
+                table.rows.len()
+            ),
+        ));
+        return table
+            .rows
+            .iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| cell_plain_text(builder, cell, footnote_counter))
+                    .collect()
+            })
+            .collect();
+    }
+    let columns = table.cell_columns();
+    let mut grid = vec![vec![String::new(); width]; table.rows.len()];
+    for ((row, row_columns), grid_row) in table.rows.iter().zip(&columns).zip(grid.iter_mut()) {
+        for (cell, &column) in row.cells.iter().zip(row_columns) {
+            let text = cell_plain_text(builder, cell, footnote_counter);
+            if let Some(slot) = grid_row.get_mut(column) {
+                *slot = text;
+            }
+        }
+    }
+    grid
 }
 
 /// Pushes a table, setting `Table::columns` from the first row when `unhwp` reports a
@@ -1393,6 +1443,121 @@ mod tests {
                 vec!["Name".to_string(), "Age".to_string()],
                 vec!["Alice".to_string(), "30".to_string()],
             ]
+        );
+    }
+
+    #[test]
+    fn should_keep_cells_in_their_columns_under_a_vertical_merge() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // 분야 spans two rows, so the second data row starts in column 1.
+        let mut table = Table::new();
+        table.has_header = true;
+        let mut header_row = TableRow::new();
+        for text in ["분야", "사업명", "예산"] {
+            header_row.cells.push(TableCell::text(text));
+        }
+        table.rows.push(header_row);
+        let mut first_row = TableRow::new();
+        let mut group = TableCell::text("디지털");
+        group.rowspan = 2;
+        first_row.cells.push(group);
+        first_row.cells.push(TableCell::text("AI 바우처"));
+        first_row.cells.push(TableCell::text("306"));
+        table.rows.push(first_row);
+        let mut second_row = TableRow::new();
+        second_row.cells.push(TableCell::text("클라우드 전환"));
+        second_row.cells.push(TableCell::text("9"));
+        table.rows.push(second_row);
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let to_strings = |row: &[&str]| row.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            internal.tables[0].cells,
+            vec![
+                to_strings(&["분야", "사업명", "예산"]),
+                to_strings(&["디지털", "AI 바우처", "306"]),
+                to_strings(&["", "클라우드 전환", "9"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_leave_positions_covered_by_a_horizontal_merge_empty() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        let mut table = Table::new();
+        table.has_header = true;
+        let mut header_row = TableRow::new();
+        let mut title = TableCell::text("구분");
+        title.rowspan = 2;
+        header_row.cells.push(title);
+        let mut period = TableCell::text("상반기");
+        period.colspan = 2;
+        header_row.cells.push(period);
+        table.rows.push(header_row);
+        let mut month_row = TableRow::new();
+        month_row.cells.push(TableCell::text("1월"));
+        month_row.cells.push(TableCell::text("2월"));
+        table.rows.push(month_row);
+        let mut data_row = TableRow::new();
+        for text in ["매출", "10", "20"] {
+            data_row.cells.push(TableCell::text(text));
+        }
+        table.rows.push(data_row);
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let to_strings = |row: &[&str]| row.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            internal.tables[0].cells,
+            vec![
+                to_strings(&["구분", "상반기", ""]),
+                to_strings(&["", "1월", "2월"]),
+                to_strings(&["매출", "10", "20"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_keep_row_order_and_warn_when_a_grid_exceeds_the_cell_limit() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // 101 rows of one cell spanning 1,000 columns: 101,000 grid positions.
+        let mut table = Table::new();
+        for index in 0..101 {
+            let mut row = TableRow::new();
+            let mut cell = TableCell::text(format!("row {index}"));
+            cell.colspan = 1_000;
+            row.cells.push(cell);
+            table.rows.push(row);
+        }
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let cells = &internal.tables[0].cells;
+        assert_eq!(cells.len(), 101);
+        assert_eq!(cells[0], vec!["row 0".to_string()]);
+        assert_eq!(cells[100], vec!["row 100".to_string()]);
+        assert!(
+            internal
+                .processing_warnings
+                .iter()
+                .any(|w| w.message.contains("grid limit")),
+            "a warning must explain why the merged-cell positions were not kept"
         );
     }
 
