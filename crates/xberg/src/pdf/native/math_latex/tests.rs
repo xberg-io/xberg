@@ -2187,3 +2187,18 @@ fn should_keep_a_sentence_point_outside_a_degree_radical() {
     let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
     assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}.$$"]);
 }
+
+#[test]
+fn probe_math_reach() {
+    for (axis, font) in [("+", "CMR12"), ("of", "Times-Roman")] {
+        for d in [0.0f32, 6.0, 9.0, 12.0, 18.0, 30.0, 40.0, 60.0] {
+            let spans = vec![
+                span("x", "CMMI12", 11.96, 43.36, 6.65, 77.60),
+                span("2", "CMR12", 11.96, 43.36, 5.86, 61.32),
+                span(axis, font, 11.96, 50.0 + d, 9.11, 69.52),
+            ];
+            let out = rewrite_math_spans(&spans).map(|r| texts(&r).join("|"));
+            println!("PROBE axis={axis} gap={d} out={out:?}");
+        }
+    }
+}
