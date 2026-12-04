@@ -4814,13 +4814,13 @@ pub(crate) fn extract_document_structure_from_native_pages(
 /// CropBox can start above zero, and a band measured against the page height alone
 /// then lands on the wrong rows (GH#3650).
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PageBandFrame {
+pub(crate) struct PageBandFrame {
     pub(super) top: f32,
     pub(super) bottom: f32,
 }
 
 impl PageBandFrame {
-    pub(super) const fn new(top: f32, bottom: f32) -> Self {
+    pub(crate) const fn new(top: f32, bottom: f32) -> Self {
         Self { top, bottom }
     }
 
@@ -4832,7 +4832,7 @@ impl PageBandFrame {
         }
     }
 
-    pub(super) fn height(self) -> f32 {
+    pub(crate) fn height(self) -> f32 {
         self.top - self.bottom
     }
 }
@@ -9194,6 +9194,12 @@ const RUNNING_MARGIN_MAX_CHARS: usize = 120;
 /// disagree about which lines are headers and footers.
 pub(super) fn running_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame) -> Option<bool> {
     let (_, bottom, _, top) = finite_paragraph_bbox(paragraph)?;
+    margin_band_of_extent(bottom, top, frame)
+}
+
+/// [`running_margin_band`] for a vertical extent that is not a paragraph: the band of the rows
+/// `bottom..top` in the same space as `frame`.
+pub(crate) fn margin_band_of_extent(bottom: f32, top: f32, frame: PageBandFrame) -> Option<bool> {
     let height = frame.height();
     if bottom >= frame.top - height * RUNNING_MARGIN_FRACTION {
         Some(true)
