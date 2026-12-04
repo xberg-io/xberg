@@ -94,12 +94,13 @@ impl ArtifactRetention {
         match artifact {
             ArtifactType::Pagination(PaginationSubtype::Header) => self.headers,
             ArtifactType::Pagination(PaginationSubtype::Footer) => self.footers,
-            // ~keep A page number or a tag with no subtype names no region; either running region may hold it.
-            ArtifactType::Pagination(PaginationSubtype::PageNumber | PaginationSubtype::Other) => {
-                self.headers || self.footers
-            }
+            // ~keep Page numbers sit in either running region; the spec does not say which.
+            ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
-            ArtifactType::Layout | ArtifactType::Page | ArtifactType::Background => false,
+            ArtifactType::Pagination(PaginationSubtype::Other)
+            | ArtifactType::Layout
+            | ArtifactType::Page
+            | ArtifactType::Background => false,
         }
     }
 }
@@ -1825,9 +1826,13 @@ mod tests {
         let header = ArtifactType::Pagination(PaginationSubtype::Header);
         let footer = ArtifactType::Pagination(PaginationSubtype::Footer);
         let page_number = ArtifactType::Pagination(PaginationSubtype::PageNumber);
-        let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
         let watermark = ArtifactType::Pagination(PaginationSubtype::Watermark);
-        let always_dropped = [ArtifactType::Layout, ArtifactType::Page, ArtifactType::Background];
+        let always_dropped = [
+            ArtifactType::Pagination(PaginationSubtype::Other),
+            ArtifactType::Layout,
+            ArtifactType::Page,
+            ArtifactType::Background,
+        ];
 
         let none = ArtifactRetention::default();
         let all = ArtifactRetention {
@@ -1835,7 +1840,7 @@ mod tests {
             footers: true,
             watermarks: true,
         };
-        for artifact in [&header, &footer, &page_number, &untyped, &watermark] {
+        for artifact in [&header, &footer, &page_number, &watermark] {
             assert!(!none.keeps(artifact), "{artifact:?} must be dropped by default");
             assert!(all.keeps(artifact), "{artifact:?} must be kept when opted in");
         }
@@ -1849,7 +1854,6 @@ mod tests {
         };
         assert!(headers_only.keeps(&header));
         assert!(headers_only.keeps(&page_number));
-        assert!(headers_only.keeps(&untyped));
         assert!(!headers_only.keeps(&footer));
         assert!(!headers_only.keeps(&watermark));
 
@@ -1859,7 +1863,6 @@ mod tests {
         };
         assert!(footers_only.keeps(&footer));
         assert!(footers_only.keeps(&page_number));
-        assert!(footers_only.keeps(&untyped));
         assert!(!footers_only.keeps(&header));
     }
 
