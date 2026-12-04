@@ -478,16 +478,22 @@ fn build_hwpx_internal_document_with_furniture(
                     }
                 }
                 unhwp::model::Block::Table(t) => {
-                    if !t.rows.is_empty() {
-                        let mut cells: Vec<Vec<String>> = Vec::with_capacity(t.rows.len());
-                        for row in &t.rows {
+                    // `unhwp` keeps a table nested in a cell out of the cell's text, so
+                    // each one is pushed as a table of its own, right after the table
+                    // that holds it, depth first.
+                    for table in t.with_nested_tables() {
+                        if table.rows.is_empty() {
+                            continue;
+                        }
+                        let mut cells: Vec<Vec<String>> = Vec::with_capacity(table.rows.len());
+                        for row in &table.rows {
                             let mut row_cells = Vec::with_capacity(row.cells.len());
                             for cell in &row.cells {
                                 row_cells.push(cell_plain_text(&mut builder, cell, &mut footnote_counter));
                             }
                             cells.push(row_cells);
                         }
-                        push_table(&mut builder, cells, t.has_header);
+                        push_table(&mut builder, cells, table.has_header);
                     }
                 }
             }
@@ -1421,6 +1427,47 @@ mod tests {
             unreachable!()
         };
         assert_eq!(internal.tables[table_index as usize].columns, None);
+    }
+
+    #[test]
+    fn should_push_a_table_nested_in_a_cell_after_the_table_that_holds_it() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        let row_of = |texts: &[&str]| {
+            let mut row = TableRow::new();
+            for text in texts {
+                row.cells.push(TableCell::text(*text));
+            }
+            row
+        };
+        let mut inner = Table::new();
+        inner.rows.push(row_of(&["항목", "금액"]));
+        inner.rows.push(row_of(&["인건비", "120"]));
+
+        let mut outer = Table::new();
+        outer.rows.push(row_of(&["구분", "내역"]));
+        let mut detail_row = row_of(&["예산"]);
+        let mut holder = TableCell::text("세부 내역");
+        holder.nested_tables.push(inner);
+        detail_row.cells.push(holder);
+        outer.rows.push(detail_row);
+
+        section.content.push(Block::Table(outer));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let to_strings = |row: &[&str]| row.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(internal.tables.len(), 2);
+        assert_eq!(
+            internal.tables[0].cells,
+            vec![to_strings(&["구분", "내역"]), to_strings(&["예산", "세부 내역"])]
+        );
+        assert_eq!(
+            internal.tables[1].cells,
+            vec![to_strings(&["항목", "금액"]), to_strings(&["인건비", "120"])]
+        );
     }
 
     #[test]

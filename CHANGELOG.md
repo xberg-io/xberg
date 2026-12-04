@@ -103,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **docx:** a table's style, width, alignment, layout, look, borders, cell margins, indent and caption now come from its current `w:tblPr`, not from the older properties a tracked formatting change (`w:tblPrChange`) records, so a table whose caption was changed is no longer extracted with its old caption. A property after the `w:tblPrChange` is no longer ignored. The column widths in `w:tblGridChange` (the table's previous grid) are no longer added to the table's grid. (#3658)
 - **doc:** a table nested inside another table's cell keeps its text only in the nested table, with its rows and columns intact, instead of also flattening that text into the outer cell. (#3673)
 - **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), an en dash (U+2013) that opens a number is compared as a minus, as `-` and U+2212 are, so an answer that drops the sign no longer replaces the native table or paragraph, and one that writes the value with `-` now does.
+- **hwp, hwpx:** a table nested in a table cell is extracted as a table of its own, right after the table that holds it, instead of being flattened into the outer cell (HWP) or dropped (HWPX). Nesting is read up to eight levels deep. (#3741)
 
 ## [1.5.5] - 2026-11-30
 
