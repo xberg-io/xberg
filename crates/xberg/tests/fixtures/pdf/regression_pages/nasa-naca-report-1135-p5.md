@@ -1,7 +1,7 @@
-.... :_ ;:7 , , -&#95;,_ _ * "&#95;: ' (;' &#95;;&#95;'*&#95;, &#95;- &#95;" ._ &#95;. _ " ,
+.... :&#95; ;:7 , , -&#95;,&#95; &#95; * "&#95;: ' (;' &#95;;&#95;'*&#95;, &#95;- &#95;" .&#95; &#95;. &#95; " ,
 
 - " " \!. "2, &#95;\\:'
-- , "':'_ "*.'7 [ 7_
+- , "':'&#95; "*.'7 [ 7_
 
 616
 
@@ -21,13 +21,13 @@ Energy equation From equations (27) and (28b) it follows that
 
 *I--*
 
-=.&#95;,lv *P=_* [therm pert] (29b)
+=.&#95;,lv *P=&#95;* [therm pert] (29b)
 
 &#95;P ----constant---- *p'* [isen, perf] (34)
 
-*p_ pt* _
+*p_ pt* &#95;
 
-*(py" (T']v-1 (a'_* "&#95;-' *p,-----\\---/* --\\T-t/ --\\&#95;/ [isen, perf] (35) BERNOULLIttS
+*(py" (T']v-1 (a'&#95;* "&#95;-' *p,-----\\---/* --\\T-t/ --\\&#95;/ [isen, perf] (35) BERNOULLIttS
 
 **EQUATION**
 
@@ -69,13 +69,13 @@ Mach number
 
 I
 
-Dynamic pressure *p V* 2 1 &#95;--&#95;={1--"/2 -1 *M**2[(.V_)--I]}* v-t [isenperf] (39) (31 a) *q* -_ *o V* -_ In small-disturbance theory, where it is assumed that [therm perf] $(31b) (V--V.)<\<V$,,
+Dynamic pressure *p V* 2 1 &#95;--&#95;={1--"/2 -1 *M**2[(.V_)--I]}* v-t [isenperf] (39) (31 a) *q* -&#95; *o V* -&#95; In small-disturbance theory, where it is assumed that [therm perf] $(31b) (V--V.)<\<V$,,
 
 INTEGRATED
 
 **FORMS OF ENERGY EQUATION**
 
-\--_ Tile energy equation (28) can be integrated at once to obtain *P*
+\--&#95; Tile energy equation (28) can be integrated at once to obtain *P*
 
 *V* 2 *p_ h* **+&#95;-:constant----ht**
 
@@ -85,7 +85,7 @@ INTEGRATED
 
 *V* 2
 
-these equations take on the simplified form (40) 1 --(3'-- 1)M® _ *V--V®V®* [adiab, perf] --&#95;1 **--3"M® 2** *V-- V®* [isen, perf] (41) *V®* _ 1--M® _ *V-- V®* [isen, pert] (42)
+these equations take on the simplified form (40) 1 --(3'-- 1)M® &#95; *V--V®V®* [adiab, perf] --&#95;1 **--3"M® 2** *V-- V®* [isen, perf] (41) *V®* &#95; 1--M® &#95; *V-- V®* [isen, pert] (42)
 
 *V®*
 
@@ -99,7 +99,7 @@ On the basis of the above results, useful relations can be
 
 derived expressing various dimensionless ratios as functions of a single parameter. These relations are given below,
 
-*a* ***2*** *y* _ *at* **2**
+*a* ***2*** *y* &#95; *at* **2**
 
 grouped according to which of the various parameters 3"-- 1 &#95;" 2 3"-- 1 [adiab, perf] (32b) (M, *V/a,, V/a,,* or *V/V,&#95;)* is used as the independent variable.
 
@@ -107,7 +107,7 @@ grouped according to which of the various parameters 3"-- 1 &#95;" 2 3"-- 1 [adi
 
 *a* **2** . *V* **2** 1 *{3"-+-* 1_
 
-3"zi+&#95;-=_ \\&#95;1] *a*_*
+3"zi+&#95;-=&#95; \\&#95;1] *a*&#95;*
 
 **Parameter**
 
@@ -133,7 +133,7 @@ The three reference speeds *at, a,,* and *V,,* are related by
 
 **[isen, perf]**
 
-$.P=\\{I+$ 3"-1 *M* &#95;) &#95;'-_ */ M_\\-i "* (44) *p,* \\
+.P={I+ 3"-1 *M* &#95;) &#95;'-&#95; */ M_\\-i "* (44) *p,* \\
 
 ***2***
 
@@ -147,7 +147,7 @@ $.P=\\{I+$ 3"-1 *M* &#95;) &#95;'-_ */ M_\\-i "* (44) *p,* \\
 
 ***p,***
 
-\\ 2 -&#95;-,} = _ [adiab, pert] (33)
+\\ 2 -&#95;-,} = &#95; [adiab, pert] (33)
 
 1 1
 

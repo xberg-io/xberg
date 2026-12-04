@@ -485,13 +485,27 @@ fn regression_page_reads_word_symbol_font_math() {
         "$Φ = F_{1}$",
         "$η = λ/2$",
         "$Φ( U = u +1,2,η)$",
-        "$(M − m + 1)2^{− m} → λ > 0 (t$",
+        "$(M − m + 1)2^{− m} → λ > 0$ (*t* is a real variable).",
     ] {
         assert_eq!(
             content.matches(formula).count(),
             1,
             "{file_name}: no {formula:?}:\n{content}"
         );
+    }
+    // Every inline math span closes the brackets it opens: the odd pieces of a split on `$`.
+    for span in content.split('$').skip(1).step_by(2) {
+        let mut open = Vec::new();
+        for ch in span.chars() {
+            match ch {
+                '(' | '[' | '{' => open.push(ch),
+                ')' | ']' | '}' => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        assert!(open.is_empty(), "{file_name}: math span {span:?} leaves {open:?} open");
     }
     let left: Vec<char> = content
         .chars()
