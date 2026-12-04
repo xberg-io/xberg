@@ -5569,6 +5569,80 @@ fn an_oversized_lone_bracket_does_not_base_a_body_size_script() {
     );
 }
 
+/// A delimiter drawn at most 5% above the body size is the body's own bracket; a larger one is
+/// Word's stretchy delimiter. The bracket at 1.04 times the body keeps its script and the one at
+/// 1.06 times does not.
+#[test]
+fn a_bracket_decides_oversized_by_the_five_percent_margin_over_the_body() {
+    let run = |text: &str, font_size: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: 700.0 - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: 700.0,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("when ", 12.0);
+    let script = run("M", 12.0);
+    let near = run("(", 12.48);
+    let segments = [&body, &near, &script];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket 1.04 times the body is the body's own"
+    );
+    let over = run("(", 12.72);
+    let segments = [&body, &over, &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket 1.06 times the body is a stretchy delimiter"
+    );
+    let smaller = run("(", 10.0);
+    let segments = [&body, &smaller, &script];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket smaller than its row's body is never oversized"
+    );
+}
+
+/// The body size counts only the text on the bracket's own row: a larger run set rows away does
+/// not stand in for the body.
+#[test]
+fn text_on_a_far_row_does_not_set_the_body_size_of_a_bracket() {
+    let run = |text: &str, font_size: f32, baseline_y: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: baseline_y - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("when ", 12.0, 700.0);
+    let oversized = run("(", 15.0, 700.0);
+    let script = run("M", 12.0, 700.0);
+    let far_heading = run("Appendix headings set large", 20.0, 600.0);
+    let segments = [&far_heading, &body, &oversized, &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 2, 3),
+        "a heading 100 pt away must not outvote the row's body"
+    );
+}
+
 /// The run nearest a body-size delimiter can be a subscript; the body size is the size that sets
 /// most of the row's non-bracket text, so `(a_{i})^{2}` keeps its exponent.
 #[test]

@@ -178,6 +178,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a wrapped remainder of a list item is merged into the item when it sits in the item's text column, on the next line and after a line of at least four words that does not end a sentence. (#3652)
 - **pdf:** a hanging label (a heading number or a footnote mark) at the margin of a body is read in line with the body text, not before it. (#3652)
 - **pdf:** an underscore in text that can open emphasis is escaped in Markdown and HTML output, and the vertical rules of a page are read so that a rule between two cells admits a region as a table. (#3652)
+- **pdf:** the bracket pieces of a Symbol font (U+F8EB to U+F8FE, which Word draws a tall bracket from) read as the Unicode pieces U+239B to U+23AD in every output format, plain text included, instead of as raw private-use characters. The font is judged by the PDF font reader's own Symbol-font check, so a font with a name like `SymbolicMath` is treated as a Symbol font too. (#3685)
+- **pdf:** an inline math span ends before an opening bracket that its own text does not close, so `(t is a real variable)` after an equation stays prose with its brackets together instead of `(t` joining the equation. (#3686)
+- **pdf:** the oversized-bracket check no longer tests that the bracket is at least as large as the body text. The 5% size margin already implies it, so no output changes: an arm that restores the clause leaves every unit test and all 25 regression page tests green. The check and the script merge now have tests for each of their clauses. (#3687)
 
 ## [1.5.5] - 2026-11-30
 
