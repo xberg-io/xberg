@@ -25,10 +25,14 @@ pub(crate) fn tax_id(raw: &str) -> bool {
     iso7064_mod_11_10(body) == digits[10]
 }
 
-/// Rentenversicherungsnummer, per VKVV § 2: area number from the VKVV Anlage, birth date `DDMMYY`,
-/// the surname's initial, a serial and a check digit. Per § 2 (6) the letter becomes its two-digit
-/// alphabet position, the twelve digits are weighted 2,1,2,5,7,1,2,1,2,1,2,1, each product is
-/// reduced to its cross-sum and the total modulo 10 is the check digit.
+/// Rentenversicherungsnummer, per VKVV § 2: area number, birth date `DDMMYY`, the surname's
+/// initial, a serial and a check digit. Per § 2 (6) the letter becomes its two-digit alphabet
+/// position, the twelve digits are weighted 2,1,2,5,7,1,2,1,2,1,2,1, each product is reduced to its
+/// cross-sum and the total modulo 10 is the check digit.
+///
+/// The area number is not checked. The VKVV Anlage lists only the carriers' current Bereichsnummern
+/// (as replaced in BGBl. I 2004, 3290), while a number keeps its area for life, so numbers assigned
+/// under earlier carrier lists would be rejected.
 pub(crate) fn pension_insurance(raw: &str) -> bool {
     const WEIGHTS: [u32; 12] = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1];
     let compact: Vec<char> = raw.chars().filter(|c| *c != ' ').collect();
@@ -36,10 +40,10 @@ pub(crate) fn pension_insurance(raw: &str) -> bool {
         return false;
     }
     let pair = |i: usize| Some(compact[i].to_digit(10)? * 10 + compact[i + 1].to_digit(10)?);
-    let (Some(area), Some(day), Some(month)) = (pair(0), pair(2), pair(4)) else {
+    let (Some(_), Some(day), Some(month)) = (pair(0), pair(2), pair(4)) else {
         return false;
     };
-    if !is_area_number(area) || !(1..=31).contains(&day) || !(1..=12).contains(&month) {
+    if !(1..=31).contains(&day) || !(1..=12).contains(&month) {
         return false;
     }
     let Some(letter) = letter_position(compact[8]) else {
@@ -53,21 +57,6 @@ pub(crate) fn pension_insurance(raw: &str) -> bool {
     }
     let sum: u32 = digits.iter().zip(WEIGHTS).map(|(d, w)| cross_sum(d * w)).sum();
     compact[11].to_digit(10) == Some(sum % 10)
-}
-
-/// Bereichsnummer per the VKVV Anlage (zu § 2 Abs. 2): a regional carrier, the Zentrale
-/// Zulagenstelle (40), the federal Deutsche Rentenversicherung (40 plus a regional carrier's
-/// number) or Knappschaft-Bahn-See (38, 39, 80, 81, 82, 89).
-fn is_area_number(area: u32) -> bool {
-    const REGIONAL: [u32; 23] = [
-        2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29,
-    ];
-    REGIONAL.contains(&area)
-        || area == 40
-        || area
-            .checked_sub(40)
-            .is_some_and(|regional| REGIONAL.contains(&regional))
-        || matches!(area, 38 | 39 | 80 | 81 | 82 | 89)
 }
 
 /// Krankenversichertennummer, unchangeable part, per the GKV-Spitzenverband "Richtlinie zum Aufbau
@@ -163,13 +152,18 @@ mod tests {
     }
 
     #[test]
-    fn pension_insurance_accepts_only_the_vkvv_annex_area_numbers() {
-        assert!(pension_insurance("40010270M506"));
-        assert!(pension_insurance("89010270M504"));
-        assert!(!pension_insurance("99010270M506"));
-        assert!(!pension_insurance("22010270M504"));
-        assert!(!pension_insurance("62010270M503"));
-        assert!(!pension_insurance("00010270M508"));
+    fn pension_insurance_accepts_any_two_digit_area_number() {
+        // The VKVV Anlage lists only current Bereichsnummern; numbers assigned earlier keep theirs. ~keep
+        for number in [
+            "00010270M508",
+            "22010270M504",
+            "40010270M506",
+            "62010270M503",
+            "99010270M506",
+        ] {
+            assert!(pension_insurance(number), "{number}");
+        }
+        assert!(!pension_insurance("A2010270M504"));
     }
 
     #[test]
