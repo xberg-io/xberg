@@ -79,8 +79,8 @@ Redaction runs as the Late stage. After it runs, the original content is dropped
 | `TaxId` | Pattern + check digit | Opt-in. Personal tax identification numbers. |
 | `SocialSecurityId` | Pattern + check digit | Opt-in. Social security and pension insurance numbers. |
 | `HealthInsuranceId` | Pattern + check digit | Opt-in. Health insurance numbers. |
-| `IdentityDocument` | Pattern + check digit | Opt-in. Identity card numbers. |
-| `PassportNumber` | Pattern + check digit | Opt-in. Passport numbers. |
+| `IdentityDocument` | Pattern + check digit or keyword | Opt-in. Identity card numbers; the printed serial has no check digit. |
+| `PassportNumber` | Pattern + check digit or keyword | Opt-in. Passport numbers; the printed serial has no check digit. |
 | `DriverLicense` | Pattern + check digit | Opt-in. No detectors yet. |
 | `VatId` | Pattern + check digit | Opt-in. No detectors yet. |
 
@@ -102,7 +102,7 @@ categories = ["tax_id", "health_insurance_id"]
 countries = ["DE"]
 ```
 
-Every candidate must pass the check digit and structure rules of the issuing authority's published specification. Detectors then come in two tiers:
+Every candidate must pass the structure rules of the issuing authority's published specification, and its check digit where the format has one. Detectors then come in two tiers:
 
 - **Strong** detectors fire on their own: the format and check digit rarely occur by chance.
 - **Contextual** detectors fire only when one of their keywords occurs, case-insensitively and as a whole word, within 48 bytes before the number or within 48 bytes after it on the same line. They cover formats that random text passes too often, such as a bare 11-digit run or a letter followed by nine digits with a single check digit.
@@ -122,7 +122,7 @@ When two detectors validate the same span, the one whose keyword matched wins, t
 | `de.id_card` | `identity_document` | Personalausweis serial as printed, 9 characters | Contextual | Personalausweis, Ausweisnummer, Ausweis |
 | `de.passport` | `passport_number` | Reisepass serial as printed, 9 characters | Contextual | Reisepass, Passnummer, passport |
 
-The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter; the printed nine-character serial has no check digit and is checked against the document-number alphabet only. Not detected: the Steuernummer, whose layout differs per Bundesland; the eight-character numbers of child passports, provisional passports and provisional identity cards (a letter plus seven digits); and identity cards issued before November 2010.
+The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter; the printed nine-character serial has no check digit and is checked by the document-number alphabet and a keyword only. Not detected: the Steuernummer, whose layout differs per Bundesland; the eight-character numbers of child passports, provisional passports and provisional identity cards (a letter plus seven digits); and identity cards issued before November 2010.
 
 ## Strategies
 
