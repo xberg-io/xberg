@@ -33,7 +33,7 @@ static RE_HEALTH_INSURANCE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[A-Z][0-9]{9}\b").expect("health insurance regex compiles"));
 
 static RE_ID_CARD: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("id card regex compiles"));
+    Lazy::new(|| Regex::new(r"\b[LMNPRTVWXY][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("id card regex compiles"));
 
 static RE_PASSPORT: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("passport regex compiles"));
@@ -382,6 +382,11 @@ mod tests {
         assert_eq!(texts("Ausweis A220001293", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis LZ6311T4750", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis C01X00T478", PiiCategory::IdentityDocument), none());
+    }
+
+    #[test]
+    fn id_card_number_starting_with_z_does_not_match_despite_valid_check_digit() {
+        assert_eq!(texts("Ausweis Z01X00T479", PiiCategory::IdentityDocument), none());
     }
 
     #[test]
