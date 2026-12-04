@@ -2852,6 +2852,7 @@ fn blocks_to_paragraphs(
     }
 
     keep_adjacent_numbered_entries_as_list(&mut paragraphs);
+    demote_section_label_cells(&mut paragraphs);
 
     tracing::debug!(
         input_lines,
@@ -4089,6 +4090,42 @@ fn keep_adjacent_numbered_entries_as_list(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
+/// Fewest other paragraphs with a line on the baseline of a section label that make it one cell of a row.
+const SECTION_LABEL_CELL_NEIGHBOURS: usize = 2;
+
+/// Take the heading level back from a section label that is one cell of a row.
+///
+/// A table set without ruling lines arrives as one paragraph for each cell, and a cell in a
+/// heading's font (`§ 12` between `A` and `Filed`) is a value, not a section. A section label
+/// stands alone on its baseline, or beside at most its own title.
+fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
+    let baselines: Vec<Vec<f32>> = paragraphs
+        .iter()
+        .map(|paragraph| paragraph.lines.iter().filter_map(|line| line.baseline_y).collect())
+        .collect();
+    for (index, paragraph) in paragraphs.iter_mut().enumerate() {
+        let Some(&baseline) = baselines[index].first() else {
+            continue;
+        };
+        if !is_letterless_section_label(paragraph_text_raw(paragraph).trim()) {
+            continue;
+        }
+        let neighbours = baselines
+            .iter()
+            .enumerate()
+            .filter(|&(other, lines)| {
+                other != index
+                    && lines
+                        .iter()
+                        .any(|&y| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE)
+            })
+            .count();
+        if neighbours >= SECTION_LABEL_CELL_NEIGHBOURS {
+            paragraph.heading_level = None;
+        }
+    }
+}
+
 /// A classified paragraph whose lines are still to be built from the segments of its run.
 ///
 /// Classification reads the run through references; holding the line spans back lets the
@@ -4548,20 +4585,65 @@ fn names_a_section(text: &str) -> bool {
         && !super::classify::is_matrix_fragment(text)
 }
 
-/// Whether `text` is a section or paragraph sign and its number alone (`§ 2.1`, `§§ 12–14`,
-/// `¶ 3`). Statutes and regulations title sections this way; the sign is what a folio or a
-/// figure value never carries, so the label stays a heading although it holds no letter.
+/// Characters that join the two numbers of one section range or list (`§§ 12–14`, `§ 12/14`).
+const SECTION_LABEL_JOINERS: [char; 5] = ['-', '\u{2013}', '\u{2014}', ',', '/'];
+
+/// Longest name of a sub-paragraph in a section label: `(1)`, `(a)`, `(aa)`, `(iv)`.
+const SECTION_LABEL_MAX_PART_NAME: usize = 3;
+
+/// Whether `text` is a section or paragraph sign and one number or one pair of numbers
+/// (`§ 2.1`, `§§ 12–14`, `§ 12 (1)`, `§ 2:1`, `¶ 3`). Statutes and regulations title sections this
+/// way; the sign is what a folio or a figure value never carries, so the label stays a heading
+/// although it holds no letter. Two numbers join by a dash, an em dash, a comma or a slash, never
+/// by a space alone: `§ 12 14 16 18` is a row of values. The caller passes trimmed text.
 fn is_sign_led_section_label(text: &str) -> bool {
-    let text = text.trim();
-    let number = text.trim_start_matches(['§', '¶']);
-    if number.len() == text.len() {
+    let Some(signed) = text.strip_prefix(['§', '¶']) else {
         return false;
+    };
+    let Some(rest) = strip_section_label_operand(signed.trim_start_matches(['§', '¶']).trim_start()) else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.is_empty()
+        || rest
+            .strip_prefix(SECTION_LABEL_JOINERS)
+            .and_then(|after| strip_section_label_operand(after.trim_start()))
+            .is_some_and(str::is_empty)
+}
+
+/// Drop one section number and the sub-paragraph names after it (`12(a)`, `1.1 (2)`) from the
+/// front of `text`, and return the rest. `None` when `text` does not open with a digit.
+fn strip_section_label_operand(text: &str) -> Option<&str> {
+    let mut rest = strip_section_number(text)?;
+    while let Some(inner) = rest.trim_start().strip_prefix('(') {
+        let (name, after) = inner.split_once(')')?;
+        if !(1..=SECTION_LABEL_MAX_PART_NAME).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        rest = after;
     }
-    let number = number.trim_start();
-    number.starts_with(|c: char| c.is_ascii_digit())
-        && number
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ',' | '-' | '\u{2013}'))
+    Some(rest)
+}
+
+/// Drop a number of digit groups joined by a dot or a colon (`12`, `2.1`, `2:1`) and one closing
+/// dot from the front of `text`. `None` when `text` does not open with a digit.
+fn strip_section_number(text: &str) -> Option<&str> {
+    let mut rest = text
+        .strip_prefix(|c: char| c.is_ascii_digit())?
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    while let Some(group) = rest
+        .strip_prefix(['.', ':'])
+        .filter(|group| group.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        rest = group.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    Some(rest.strip_prefix('.').unwrap_or(rest))
+}
+
+/// Whether `text` is a section label that names its section by the sign and the number alone.
+pub(super) fn is_letterless_section_label(text: &str) -> bool {
+    !text.chars().any(char::is_alphabetic) && is_sign_led_section_label(text)
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {
@@ -9199,7 +9281,7 @@ pub(super) fn running_margin_key(
     hints: Option<&[LayoutHint]>,
 ) -> Option<(String, bool)> {
     if paragraph.layout_class.is_some()
-        || paragraph.heading_level.is_some()
+        || (paragraph.heading_level.is_some() && !is_letterless_section_label(paragraph_text_raw(paragraph).trim()))
         || paragraph.is_list_item
         || paragraph.is_formula
         || paragraph.is_code_block
@@ -9430,6 +9512,8 @@ fn classify_running_margin_regions(
             if occurrences.get(&key).copied() != Some(body_pages) {
                 continue;
             }
+            // ~keep A letterless section label that repeats on every page is a running line, not a heading.
+            paragraph.heading_level = None;
             paragraph.layout_class = Some(if key.1 {
                 LayoutHintClass::PageHeader
             } else {

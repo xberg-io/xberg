@@ -9378,8 +9378,8 @@ fn finalize_paragraph_does_not_make_a_folio_or_a_table_title_a_heading() {
 }
 
 /// A statute titles its sections with the section sign and the number alone. The letter test
-/// that keeps folios out of the heading tiers demoted `§ 2.1` (13pt bold over an 11pt body)
-/// to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
+/// that keeps folios out of the heading tiers demoted `§ 2.1` (bold, in a heading tier over the
+/// body) to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
 #[test]
 fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
     let heading_map = vec![(11.0, Some(1)), (10.0, Some(2)), (9.0, None)];
@@ -9391,13 +9391,238 @@ fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
             .expect("paragraph")
             .heading_level
     };
-    for label in ["\u{a7} 2.1", "\u{a7}2", "\u{a7}\u{a7} 12\u{2013}14", "\u{b6} 3"] {
+    for label in [
+        "\u{a7} 2.1",
+        "\u{a7}2",
+        "\u{a7}\u{a7} 12\u{2013}14",
+        "\u{b6} 3",
+        "\u{a7} 12 (1)",
+        "\u{a7}\u{a7} 12\u{2014}14",
+        "\u{a7} 2:1",
+        "\u{a7} 12/14",
+    ] {
         assert_eq!(level(label), Some(2), "{label:?} names a section");
     }
     assert_eq!(level("\u{c4}3"), Some(2), "control: a label holding a letter");
-    for not_a_section in ["42399", "1.204", "\u{a7}", "\u{a7} *"] {
+    for not_a_section in [
+        "42399",
+        "1.204",
+        "\u{a7}",
+        "\u{a7} *",
+        "\u{a7} 12 14 16 18",
+        "\u{a7} 2 *",
+    ] {
         assert_eq!(level(not_a_section), None, "{not_a_section:?} names no section");
     }
+}
+
+/// One input for each clause of the label rule: removing a clause turns one of these lines red.
+#[test]
+fn a_section_sign_label_is_one_number_or_one_pair_of_numbers() {
+    for label in [
+        "\u{a7} 12",
+        "\u{b6} 12",
+        "\u{a7}\u{a7} 12",
+        "\u{a7}\u{b6} 12",
+        "\u{a7}12",
+        "\u{a7} 2.1",
+        "\u{a7} 1.2.3",
+        "\u{a7} 2:1",
+        "\u{a7} 2.",
+        "\u{a7} 12 (1)",
+        "\u{a7} 1.1(2)",
+        "\u{a7} 12(1)(2)",
+        "\u{a7} 12 (iv)",
+        "\u{a7} 12 (aa1)",
+        "\u{a7} 2-3",
+        "\u{a7} 2\u{2013}3",
+        "\u{a7} 2\u{2014}3",
+        "\u{a7} 2, 3",
+        "\u{a7} 2/3",
+        "\u{a7} 2 - 3",
+        "\u{a7} 2 -3",
+        "\u{a7} 2- 3",
+        "\u{a7} 2.1\u{2013}2.3",
+        "\u{a7} 12(1)-14(2)",
+    ] {
+        assert!(is_sign_led_section_label(label), "{label:?} is one label");
+    }
+    for refused in [
+        "12",
+        "1.204",
+        "\u{a7}",
+        "\u{a7} .",
+        "\u{a7} ,",
+        "\u{a7} *",
+        "\u{a7} 2 *",
+        "\u{a7} 2:",
+        "\u{a7} 2.x",
+        "\u{a7} 2 3",
+        "\u{a7} 12 14 16 18",
+        "\u{a7} 2-3-4",
+        "\u{a7} 2-3 4",
+        "\u{a7} 2-",
+        "\u{a7} 2 -a",
+        "\u{a7} 12 (",
+        "\u{a7} 12 ()",
+        "\u{a7} 12 (1234)",
+        "\u{a7} 12 (1-)",
+        "\u{a7} 12 (1",
+    ] {
+        assert!(!is_sign_led_section_label(refused), "{refused:?} is no label");
+    }
+}
+
+/// A label with a letter in it is told apart from a letterless one, because only the second has
+/// nothing but its sign and number to show a reader that it is a heading.
+#[test]
+fn a_letterless_section_label_holds_no_letter() {
+    assert!(is_letterless_section_label("\u{a7} 2.1"));
+    assert!(!is_letterless_section_label("\u{a7} 12(a)"));
+    assert!(!is_letterless_section_label("Section 2.1"));
+}
+
+/// A table set without ruling lines gives one paragraph for each cell. A cell in a heading's
+/// font that holds only a section sign and a number is a value of its row, not a section.
+#[test]
+fn a_section_sign_cell_in_a_row_of_cells_is_not_a_heading() {
+    let heading_map = vec![(14.0, Some(2)), (11.0, None)];
+    let cell = |text: &str, x: f32, y: f32, label: bool| {
+        let mut segment = seg_at(text, x, y, if label { 14.0 } else { 11.0 }, false);
+        segment.width = 50.0;
+        segment.is_bold = label;
+        segment
+    };
+    let mut segments = Vec::new();
+    for (row, (item, reference, note)) in [("A", "\u{a7} 12", "Filed"), ("B", "\u{a7} 13", "Open")]
+        .into_iter()
+        .enumerate()
+    {
+        let y = 498.0 - 22.0 * row as f32;
+        segments.push(cell(item, 72.0, y, false));
+        segments.push(cell(reference, 200.0, y, true));
+        segments.push(cell(note, 330.0, y, false));
+    }
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let in_a_row = blocks_to_paragraphs(segments, &heading_map, &gaps);
+    assert!(
+        in_a_row
+            .iter()
+            .any(|paragraph| paragraph_text_raw(paragraph).trim() == "\u{a7} 12"),
+        "the cell keeps its text"
+    );
+    assert!(
+        in_a_row.iter().all(|paragraph| paragraph.heading_level.is_none()),
+        "no cell of the row is a heading"
+    );
+
+    let lettered = blocks_to_paragraphs(
+        vec![
+            cell("A", 72.0, 498.0, false),
+            cell("Reference", 200.0, 498.0, true),
+            cell("Filed", 330.0, 498.0, false),
+        ],
+        &heading_map,
+        &[],
+    );
+    let title = lettered
+        .iter()
+        .find(|paragraph| paragraph_text_raw(paragraph).trim() == "Reference")
+        .expect("lettered paragraph");
+    assert_eq!(
+        title.heading_level,
+        Some(2),
+        "control: a cell with letters keeps its heading level"
+    );
+
+    let alone = blocks_to_paragraphs(vec![cell("\u{a7} 12", 72.0, 498.0, true)], &heading_map, &[]);
+    assert_eq!(alone.len(), 1);
+    assert_eq!(
+        alone[0].heading_level,
+        Some(2),
+        "control: the same label alone is a heading"
+    );
+
+    let beside_one = blocks_to_paragraphs(
+        vec![cell("\u{a7} 12", 72.0, 498.0, true), cell("Filed", 330.0, 498.0, false)],
+        &heading_map,
+        &[],
+    );
+    let label = beside_one
+        .iter()
+        .find(|paragraph| paragraph_text_raw(paragraph).trim() == "\u{a7} 12")
+        .expect("label paragraph");
+    assert_eq!(
+        label.heading_level,
+        Some(2),
+        "control: one neighbour does not make a row"
+    );
+}
+
+fn running_page(label: &str, with_label: bool, page: usize) -> Vec<PdfParagraph> {
+    let mut body = outline_para(&format!(
+        "The committee shall publish the summary tables each quarter and keep a copy of every report on page {page}."
+    ));
+    body.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+    if !with_label {
+        return vec![body];
+    }
+    let mut head = outline_para(label);
+    head.heading_level = Some(2);
+    head.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
+    vec![head, body]
+}
+
+/// A section label that repeats on every page in the top margin is a running head. The heading
+/// test used to refuse any paragraph with a heading level, so the label stayed in the content.
+#[test]
+fn a_repeated_section_sign_label_in_the_margin_is_a_running_head() {
+    for label in ["\u{a7} 2.1", "\u{b6} 3"] {
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..4).map(|page| running_page(label, true, page)).collect();
+        classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], false, false, None);
+        for (index, page) in pages.iter().enumerate() {
+            let head = &page[0];
+            assert_eq!(
+                head.layout_class,
+                Some(LayoutHintClass::PageHeader),
+                "{label:?} page {index}"
+            );
+            assert!(head.is_page_furniture, "{label:?} page {index} is furniture");
+            assert_eq!(
+                head.heading_level, None,
+                "{label:?} page {index} keeps no heading level"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_section_sign_label_that_does_not_repeat_stays_a_heading() {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..4).map(|page| running_page("\u{a7} 2.1", page != 2, page)).collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], false, false, None);
+    for page in [0, 1, 3] {
+        let head = &pages[page][0];
+        assert_eq!(
+            head.heading_level,
+            Some(2),
+            "page {page}: a label that skips a page is no running head"
+        );
+        assert!(!head.is_page_furniture, "page {page}");
+    }
+    let mut lettered: Vec<Vec<PdfParagraph>> = (0..4).map(|page| running_page("\u{a7} 12(a)", true, page)).collect();
+    classify_running_margin_regions(
+        &mut lettered,
+        &[PageBandFrame::from_height(792.0); 4],
+        false,
+        false,
+        None,
+    );
+    assert_eq!(
+        lettered[0][0].heading_level,
+        Some(2),
+        "control: a label with a letter is a heading"
+    );
+    assert!(!lettered[0][0].is_page_furniture);
 }
 
 /// A heading level taken from an authored structure-tree role is kept whatever its text: the
