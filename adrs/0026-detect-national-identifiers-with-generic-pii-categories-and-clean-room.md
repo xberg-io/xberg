@@ -73,8 +73,10 @@ numbers (ICAO 9303). Later phases add countries without public API changes.
   not the public API or the bindings.
 * Good, because the validation code has a single, documented provenance: the
   issuing authority's specification.
-* Good, because the national categories are opt-in, so existing configurations
-  redact exactly what they did before.
+* Good, because the national categories are opt-in, so the defaults are
+  unchanged. A configuration that already named one of the eight new wire
+  names (`tax_id`, ...) as a custom category now selects the built-in category
+  instead.
 * Bad, because every validator is ours to write, test and maintain, and a misread
   specification is our defect; each needs specimen or computed test vectors.
 * Bad, because appending variants breaks exhaustive matches on `PiiCategory` in
