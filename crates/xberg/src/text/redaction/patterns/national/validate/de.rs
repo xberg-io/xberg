@@ -116,6 +116,14 @@ pub(crate) fn icao_document_number(raw: &str) -> bool {
         .is_some_and(|c| icao9303(field) == Some(c))
 }
 
+/// Personalausweis and Reisepass serial as printed on the document, without the check digit:
+/// nine characters from the 27-symbol alphabet `0-9 C F G H J K L M N P R T V W X Y Z` of the BMI
+/// serial number sheet, the first a letter.
+pub(crate) fn document_serial(raw: &str) -> bool {
+    const ALPHABET: &[u8] = b"0123456789CFGHJKLMNPRTVWXYZ";
+    raw.len() == 9 && raw.as_bytes()[0].is_ascii_uppercase() && raw.bytes().all(|b| ALPHABET.contains(&b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +135,16 @@ mod tests {
         assert!(!pension_insurance("21150685K428"));
         assert!(pension_insurance("65010190M122"));
         assert!(!pension_insurance("65010190M125"));
+    }
+
+    #[test]
+    fn document_serial_accepts_only_the_document_number_alphabet() {
+        assert!(document_serial("LZ6311T47"));
+        assert!(document_serial("CZ6311T47"));
+        assert!(!document_serial("LA6311T47"));
+        assert!(!document_serial("1Z6311T47"));
+        assert!(!document_serial("LZ6311T4"));
+        assert!(!document_serial("LZ6311T475"));
     }
 
     #[test]

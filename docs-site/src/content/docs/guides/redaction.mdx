@@ -119,8 +119,10 @@ When two detectors validate the same span, the one whose keyword matched wins, t
 | `de.health_insurance` | `health_insurance_id` | Krankenversichertennummer, letter + 9 digits | Contextual | KVNR, Krankenversichertennummer, Versichertennummer |
 | `de.id_card` | `identity_document` | Personalausweis number, 9 characters + ICAO 9303 check digit | Contextual | Personalausweis, Ausweisnummer, Ausweis |
 | `de.passport` | `passport_number` | Reisepass number, 9 characters + ICAO 9303 check digit | Contextual | Reisepass, Passnummer, passport |
+| `de.id_card` | `identity_document` | Personalausweis serial as printed, 9 characters | Contextual | Personalausweis, Ausweisnummer, Ausweis |
+| `de.passport` | `passport_number` | Reisepass serial as printed, 9 characters | Contextual | Reisepass, Passnummer, passport |
 
-The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter. The Steuernummer is not detected: its layout differs per Bundesland.
+The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the VKVV § 2 check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter; the printed nine-character serial has no check digit and is checked against the document-number alphabet only. Not detected: the Steuernummer, whose layout differs per Bundesland; the eight-character numbers of child passports, provisional passports and provisional identity cards (a letter plus seven digits); and identity cards issued before November 2010.
 
 ## Strategies
 

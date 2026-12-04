@@ -5,11 +5,20 @@
 //! - `de.pension_insurance`: Rentenversicherungsnummer, `AA DDMMYY L NNC`.
 //! - `de.health_insurance`: Krankenversichertennummer, a letter plus 9 digits.
 //! - `de.id_card` and `de.passport`: Personalausweis and Reisepass numbers,
-//!   nine characters from the ICAO 9303 document-number alphabet plus the
-//!   7-3-1 check digit, told apart by the issuing letter.
+//!   nine characters from the ICAO 9303 document-number alphabet, told apart
+//!   by the issuing letter. Both the machine-readable form with the 7-3-1
+//!   check digit appended and the nine-character serial printed on the front
+//!   are matched; the serial alone has no check digit and is validated by
+//!   alphabet and issuing letter only.
 //!
-//! The Steuernummer is not detected: its layout differs per Bundesland and no
-//! checksum is public for all of them, so a pattern would match ordinary digit runs.
+//! Not detected:
+//! - the Steuernummer: its layout differs per Bundesland and no checksum is
+//!   public for all of them, so a pattern would match ordinary digit runs;
+//! - the eight-character numbers of child passports, provisional passports and
+//!   provisional identity cards, a letter plus seven digits, which ordinary
+//!   reference numbers match too often;
+//! - identity cards issued before November 2010, whose numbers follow an older
+//!   layout.
 //!
 //! Test numbers are official specimens or carry check digits computed by our
 //! own validators; none belongs to a real person.
@@ -34,6 +43,12 @@ static RE_HEALTH_INSURANCE: Lazy<Regex> =
 
 static RE_ID_CARD: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[LMNPRTVWXY][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("id card regex compiles"));
+
+static RE_ID_CARD_SERIAL: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[LMNPRTVWXY][CFGHJKLMNPRTVWXYZ0-9]{8}\b").expect("id card serial regex compiles"));
+
+static RE_PASSPORT_SERIAL: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}\b").expect("passport serial regex compiles"));
 
 static RE_PASSPORT: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("passport regex compiles"));
@@ -85,7 +100,7 @@ const PASSPORT_KEYWORDS: &[&str] = &["Reisepass", "Passnummer", "Pass-Nr", "Doku
 /// Tiers follow the share of random strings of the candidate shape that pass the
 /// validator: a single mod-10 check digit on a letter-plus-digits shape common in
 /// order and invoice numbers passes one in ten, so those detectors need a keyword.
-pub(crate) static DETECTORS: [Detector; 6] = [
+pub(crate) static DETECTORS: [Detector; 8] = [
     Detector {
         id: "de.tax_id",
         country: "DE",
@@ -143,6 +158,26 @@ pub(crate) static DETECTORS: [Detector; 6] = [
         candidate: &RE_PASSPORT,
         validate: validate::icao_document_number,
         // Same check digit and shape as the identity card. ~keep
+        tier: Tier::Contextual,
+        keywords: PASSPORT_KEYWORDS,
+    },
+    Detector {
+        id: "de.id_card",
+        country: "DE",
+        category: PiiCategory::IdentityDocument,
+        candidate: &RE_ID_CARD_SERIAL,
+        validate: validate::document_serial,
+        // The printed serial carries no check digit. ~keep
+        tier: Tier::Contextual,
+        keywords: ID_CARD_KEYWORDS,
+    },
+    Detector {
+        id: "de.passport",
+        country: "DE",
+        category: PiiCategory::PassportNumber,
+        candidate: &RE_PASSPORT_SERIAL,
+        validate: validate::document_serial,
+        // The printed serial carries no check digit. ~keep
         tier: Tier::Contextual,
         keywords: PASSPORT_KEYWORDS,
     },
@@ -382,6 +417,30 @@ mod tests {
         assert_eq!(texts("Ausweis A220001293", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis LZ6311T4750", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis C01X00T478", PiiCategory::IdentityDocument), none());
+    }
+
+    #[test]
+    fn printed_id_card_and_passport_serials_match_after_a_keyword() {
+        assert_eq!(
+            found("Personalausweis LZ6311T47 vom 2. Mai", PiiCategory::IdentityDocument),
+            vec![de(16, 25, "LZ6311T47", "de.id_card")]
+        );
+        assert_eq!(
+            found("Reisepass CZ6311T47 vom 2. Mai", PiiCategory::PassportNumber),
+            vec![de(10, 19, "CZ6311T47", "de.passport")]
+        );
+    }
+
+    #[test]
+    fn printed_serial_without_a_keyword_or_outside_the_alphabet_does_not_match() {
+        assert_eq!(
+            texts("Artikel LZ6311T47 im Lager.", PiiCategory::IdentityDocument),
+            none()
+        );
+        assert_eq!(texts("Ausweis LA6311T47", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis ZZ6311T47", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Reisepass LZ6311T47", PiiCategory::PassportNumber), none());
+        assert_eq!(texts("Reisepass CZ6311T4", PiiCategory::PassportNumber), none());
     }
 
     #[test]
