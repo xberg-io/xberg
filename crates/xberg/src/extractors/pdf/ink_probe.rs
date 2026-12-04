@@ -335,7 +335,7 @@ async fn read_through_page_route(
         content,
         probe.config,
         layout_pages,
-        (&[], &[], outcome.reads.clone()),
+        (&[], &[], outcome.reads.clone(), &[]),
     )
     .await;
     super::ensure_pdf_not_cancelled(probe.config)?;

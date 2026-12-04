@@ -244,6 +244,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    outlined.band_kept.clone_from(&margin_only);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
@@ -394,6 +395,7 @@ async fn read_whole_document(
         route.pdf_metadata,
         route.boundaries,
     );
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     // `images.run_ocr_on_images` controls whether extracted images are
     // separately OCR'd (`core/pipeline/mod.rs`); it does not gate this
     // document-level page OCR fallback. Reading it here made any
@@ -416,7 +418,7 @@ async fn read_whole_document(
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
             hints: {
                 #[allow(unused_mut)]
-                let mut hints = whole_document_ocr_hints(pdf_metadata, native_text, boundaries, config);
+                let mut hints = whole_document_ocr_hints(pdf_metadata, native_text, boundaries, config, band_kept);
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 if let Some(reads) = &gate.probe_reads {
                     hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
@@ -539,10 +541,11 @@ async fn targeted_script_retry(
         route.boundaries,
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
-            ocr::extract_mixed_ocr_native_with_layout_pages(
+            ocr::extract_mixed_ocr_native_with_band_pages(
                 native_text,
                 bounds,
                 (
@@ -557,6 +560,7 @@ async fn targeted_script_retry(
                 config,
                 layout_pages,
                 (outlined_ocr_pages, &gate.native_script_pages),
+                band_kept,
             )
             .await,
         ),
@@ -756,6 +760,7 @@ async fn run_targeted_pages_ocr(
     let (content, config, layout_pages, pdf_metadata) =
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -769,11 +774,16 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages, gate.probe_reads.clone()),
+        (
+            outlined_ocr_pages,
+            &gate.native_script_pages,
+            gate.probe_reads.clone(),
+            band_kept,
+        ),
     )
     .await;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-    let selected_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+    let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         native_text,
         bounds,
         (pages, fabricated_text_pages),
@@ -781,6 +791,7 @@ async fn run_targeted_pages_ocr(
         config,
         layout_pages,
         (outlined_ocr_pages, &gate.native_script_pages),
+        band_kept,
     )
     .await;
     selected_run
@@ -949,6 +960,7 @@ mod outlined_pages_tests {
         OutlinedPages {
             sparse_body: sparse_body.to_vec(),
             margin_only: margin_only.to_vec(),
+            band_kept: Vec::new(),
         }
     }
 
@@ -958,6 +970,7 @@ mod outlined_pages_tests {
         apply_outlined_pages(&mut outlined, &mut decision, true);
         assert_eq!(decision.failing_pages, vec![2]);
         assert!(outlined.margin_only.is_empty());
+        assert_eq!(outlined.band_kept, vec![2]);
         assert!(outlined.sparse_body.is_empty());
     }
 
@@ -976,6 +989,7 @@ mod outlined_pages_tests {
     fn a_whole_document_failure_clears_the_sparse_body_pages() {
         let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
         apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert_eq!(outlined.band_kept, vec![3]);
         assert!(outlined.sparse_body.is_empty());
         assert!(decision.failing_pages.is_empty());
     }
