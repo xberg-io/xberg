@@ -5643,6 +5643,36 @@ fn text_on_a_far_row_does_not_set_the_body_size_of_a_bracket() {
     );
 }
 
+/// Lone brackets set beside the text are not body text: three of them at the delimiter's size must
+/// not outvote the one-letter body and make the delimiter its own body size.
+#[test]
+fn lone_brackets_on_a_row_do_not_set_its_body_size() {
+    let run = |text: &str, font_size: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: 700.0 - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: 700.0,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("a", 12.0);
+    let brackets = [run("(", 15.0), run("(", 15.0), run("(", 15.0)];
+    let script = run("M", 12.0);
+    let segments = [&body, &brackets[0], &brackets[1], &brackets[2], &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 1, 4),
+        "bracket glyphs must not count as the row's body text"
+    );
+}
+
 /// The run nearest a body-size delimiter can be a subscript; the body size is the size that sets
 /// most of the row's non-bracket text, so `(a_{i})^{2}` keeps its exponent.
 #[test]

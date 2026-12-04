@@ -6032,6 +6032,32 @@ mod tests {
         assert_eq!(annotations.len(), 2);
     }
 
+    /// Two script annotations that overlap are never one run, and the merge does not slice the text
+    /// between them.
+    #[test]
+    fn overlapping_scripts_do_not_join() {
+        let text = "2--x";
+        let mut annotations = vec![
+            TextAnnotation { start: 1, end: 3, kind: AnnotationKind::Superscript },
+            TextAnnotation { start: 2, end: 4, kind: AnnotationKind::Superscript },
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// A script that holds a digit or letter is a whole exponent already: the same-kind script
+    /// after it stays its own run.
+    #[test]
+    fn a_script_with_a_digit_does_not_join_the_script_after_it() {
+        let text = "x2 3";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "3", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
     /// Word sets a stretchy bracket above the body size, and the body-size text after it is smaller
     /// than the bracket without being its exponent. The bracket at the body size keeps its script.
     #[test]

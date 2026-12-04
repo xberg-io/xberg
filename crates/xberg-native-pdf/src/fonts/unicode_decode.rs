@@ -1004,6 +1004,7 @@ mod tests {
         assert_eq!(font("FDXEPR+Symbol").char_to_unicode(0x41).as_deref(), Some("\u{239B}"));
         assert_eq!(decode("FDXEPR+Symbol"), "\u{239B}\u{239C}\u{239D}");
         assert_eq!(decode("SymbolMT"), "\u{239B}\u{239C}\u{239D}");
+        assert_eq!(decode("ABCDEF+SymbolicMath"), "\u{239B}\u{239C}\u{239D}");
         assert_eq!(decode("HIOWEK+TimesNewRomanPSMT"), "\u{F8EB}\u{F8EC}\u{F8ED}");
     }
 
