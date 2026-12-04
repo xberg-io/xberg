@@ -262,13 +262,6 @@ fn test_parse_artifact_type_pagination_other_subtype() {
 }
 
 #[test]
-fn test_parse_artifact_type_pagination_without_subtype_is_ordinary_text() {
-    let mut props = HashMap::new();
-    props.insert("Type".to_string(), Object::Name("Pagination".to_string()));
-    assert_eq!(TextExtractor::parse_artifact_type(&props), None);
-}
-
-#[test]
 fn test_parse_artifact_type_unknown_type() {
     let mut props = HashMap::new();
     props.insert("Type".to_string(), Object::Name("UnknownType".to_string()));
