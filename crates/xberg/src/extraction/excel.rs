@@ -118,14 +118,14 @@ use unavailable_formulas::{
 /// Format dispatch and the `read_excel_file`/`read_excel_bytes` entry points, split out to
 /// keep this file under the line-count limit.
 mod open;
+#[cfg(all(test, unix))]
+pub(crate) use open::read_xlsx_family_file;
 pub(crate) use open::{
     is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
     read_xlsx_family_file_with_options,
 };
 #[cfg(test)]
 pub(crate) use open::{read_excel_bytes, read_excel_file};
-#[cfg(all(test, unix))]
-pub(crate) use open::read_xlsx_family_file;
 
 /// Result of reading a spreadsheet: the parsed workbook plus any
 /// [`ProcessingWarning`]s accumulated while reading it (a sheet that failed
