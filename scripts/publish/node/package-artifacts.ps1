@@ -7,7 +7,6 @@ if ([string]::IsNullOrWhiteSpace($target)) { throw "TARGET not set" }
 
 switch ($target) {
 	"aarch64-apple-darwin" { $platformDir = "darwin-arm64"; $nodeFile = "xberg-node.darwin-arm64.node"; break }
-	"x86_64-apple-darwin" { $platformDir = "darwin-x64"; $nodeFile = "xberg-node.darwin-x64.node"; break }
 	"x86_64-pc-windows-msvc" { $platformDir = "win32-x64-msvc"; $nodeFile = "xberg-node.win32-x64-msvc.node"; break }
 	"aarch64-pc-windows-msvc" { $platformDir = "win32-arm64-msvc"; $nodeFile = "xberg-node.win32-arm64-msvc.node"; break }
 	"x86_64-unknown-linux-gnu" { $platformDir = "linux-x64-gnu"; $nodeFile = "xberg-node.linux-x64-gnu.node"; break }
@@ -44,7 +43,6 @@ Copy-Item -Force $src $dest
 $pdfiumFile = $null
 switch ($target) {
 	"aarch64-apple-darwin" { $pdfiumFile = "libpdfium.dylib"; break }
-	"x86_64-apple-darwin" { $pdfiumFile = "libpdfium.dylib"; break }
 	"x86_64-pc-windows-msvc" { $pdfiumFile = "pdfium.dll"; break }
 	"aarch64-pc-windows-msvc" { $pdfiumFile = "pdfium.dll"; break }
 	"x86_64-unknown-linux-gnu" { $pdfiumFile = "libpdfium.so"; break }

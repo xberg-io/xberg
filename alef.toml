@@ -75,6 +75,9 @@ java = "record"
 csharp = "record"
 
 
+[workspace.targets]
+mac_intel = false
+
 [workspace.generate]
 bindings = true
 errors = true
@@ -1501,8 +1504,7 @@ features = [
   # to accept. The feature compiles xberg-pdfium-render in and links nothing
   # (crates/xberg-pdfium-render/build.rs is a no-op without PDFIUM_STATIC_LIB_PATH /
   # PDFIUM_DYNAMIC_LIB_PATH); reported cost is +182 KB on an abi3 wheel. It does NOT reach
-  # the Windows or Intel-macOS artifacts, which build from the `windows-target` /
-  # `macos-intel-target` aggregates, nor wasm/android/ios, which cannot dlopen at all. ~keep
+  # the Windows artifacts, which build from the `windows-target` aggregate, nor wasm/android/ios, which cannot dlopen at all. ~keep
   "pdf-pdfium",
   "ocr",
   "paddle-ocr",
@@ -1646,7 +1648,7 @@ output = "packages/python/xberg/"
 # replaces the core crate's `default = ["tokio-runtime", "simd-utf8"]` rather than
 # adding to it. Each `*-target` feature reaches `tokio-runtime` transitively, but
 # none reaches `simd-utf8`, so it must be listed explicitly or SIMD UTF-8
-# validation is silently compiled out of every Windows, macOS-Intel and Android
+# validation is silently compiled out of every Windows and Android
 # binding build.
 #
 # This applies to `target_dep_overrides` ONLY, because those govern the dep on the
@@ -1656,11 +1658,6 @@ output = "packages/python/xberg/"
 [[crates.python.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
-default_features = false
-
-[[crates.python.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 [crates.node]
@@ -1703,11 +1700,6 @@ cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
 default_features = false
 
-[[crates.node.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
-default_features = false
-
 [crates.ruby]
 gem_name = "xberg"
 exclude_functions = [
@@ -1742,11 +1734,6 @@ output = "packages/ruby/sig/"
 [[crates.ruby.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-gnu-target", "simd-utf8"]
-default_features = false
-
-[[crates.ruby.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 [crates.php]
@@ -1787,11 +1774,6 @@ exclude_functions = [
 [[crates.php.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
-default_features = false
-
-[[crates.php.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 [crates.elixir]
@@ -1849,11 +1831,6 @@ exclude_types = ["Recyclable"]
 [[crates.elixir.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
-default_features = false
-
-[[crates.elixir.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 [crates.wasm]
@@ -2093,7 +2070,7 @@ visitor_callbacks = false
 # but native FFI packages do not ship Candle model backends. Declare the feature
 # without enabling it by default so those artifacts remain lean and portable. ~keep
 extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
-# Feature list for the desktop `cfg(not(any(android,ios,windows,macos-x86_64)))`
+# Feature list for the desktop `cfg(not(any(android,ios,windows)))`
 # core dep. Without this override the FFI crate inherits the global
 # `[[crates]].features`, whose first entry is `full` — that pulls `candle-*` (and,
 # until heifer, the native libheif) into the swift-bundle's cross-compiled desktop
@@ -2278,11 +2255,6 @@ default_features = false
 [[crates.ffi.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
-default_features = false
-
-[[crates.ffi.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 [crates.go]
@@ -2612,16 +2584,11 @@ cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
 default_features = false
 
-[[crates.dart.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
-default_features = false
-
 
 # Preserve the existing desktop core feature edge independently of wrapper defaults,
 # including builds using --no-default-features. Mobile overrides remain ORT-free. ~keep
 [[crates.dart.target_dep_overrides]]
-cfg = 'not(any(target_os = "android", target_os = "ios", target_os = "windows", all(target_os = "macos", target_arch = "x86_64")))'
+cfg = 'not(any(target_os = "android", target_os = "ios", target_os = "windows"))'
 features = [
   "pdf",
   "excel",
@@ -2787,11 +2754,6 @@ cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
 default_features = false
 
-[[crates.jni.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
-default_features = false
-
 [crates.swift]
 module_name = "Xberg"
 package_name = "Xberg"
@@ -2915,11 +2877,6 @@ default_features = false
 [[crates.swift.target_dep_overrides]]
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
-default_features = false
-
-[[crates.swift.target_dep_overrides]]
-cfg = 'all(target_os = "macos", target_arch = "x86_64")'
-features = ["macos-intel-target", "simd-utf8"]
 default_features = false
 
 # The swift-bridge backend injects the xberg-ffi dependency itself. Without these

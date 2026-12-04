@@ -110,13 +110,6 @@ ort-bundled = ["legacy-base", "xberg/ort-bundled"]
 # (`ort-strict-discovery`, `ort_discovery::resolve_ort_library`). ~keep
 ort-dynamic = ["legacy-base", "xberg/ort-dynamic", "xberg/ort-strict-discovery"]
 
-# Native Intel macOS (x86_64-apple-darwin) platform aggregate. Passthrough to
-# the xberg `macos-intel-target` set (full feature parity, ort loaded
-# dynamically). Used by the bindings via alef target overrides; the CLI release
-# build instead keeps its default features and adds `ort-dynamic` for exact
-# parity with the aarch64 CLI.
-macos-intel = ["legacy-base", "ocr-surface", "pdf-surface", "xberg/macos-intel-target"]
-
 # Dependency-free marker for OCR-capable CLI flags. Candle/VLM backends enable
 # this without pulling the native Tesseract implementation.
 ocr-surface = []

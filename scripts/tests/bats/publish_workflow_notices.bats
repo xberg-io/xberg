@@ -473,14 +473,14 @@ run_cli_notice_gate() {
 	xberg_assert_status 1
 	xberg_assert_output_contains 'no expected CLI archives to verify'
 
-	run_cli_notice_gate $'xberg-cli-x86_64-apple-darwin.tar.gz\n'
+	run_cli_notice_gate $'xberg-cli-aarch64-apple-darwin.tar.gz\n'
 	xberg_assert_status 1
 	xberg_assert_output_contains 'no staged CLI archive was verified'
 
-	: >dist/cli/xberg-cli-x86_64-apple-darwin.tar.gz
-	run_cli_notice_gate $'xberg-cli-x86_64-apple-darwin.tar.gz\n'
+	: >dist/cli/xberg-cli-aarch64-apple-darwin.tar.gz
+	run_cli_notice_gate $'xberg-cli-aarch64-apple-darwin.tar.gz\n'
 	xberg_assert_status 1
-	xberg_assert_output_contains 'empty CLI archive: dist/cli/xberg-cli-x86_64-apple-darwin.tar.gz'
+	xberg_assert_output_contains 'empty CLI archive: dist/cli/xberg-cli-aarch64-apple-darwin.tar.gz'
 }
 
 prepare_android_aar_notice_step() {

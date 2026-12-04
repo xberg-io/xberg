@@ -95,3 +95,8 @@ blake3 = "42cd1becec3a0efb1ca4ea753258ff7ea281de43af8ca824fa64bf1bd23e796e"
 number = 24
 status = "accepted"
 blake3 = "ee313d82068c57cc68da217ebf36132811ae16cdbf3f630e40215049d76fd70b"
+
+[adrs."adrs/0025-drop-intel-macos-support-and-raise-the-onnx-runtime-floor-to-1-24.md"]
+number = 25
+status = "accepted"
+blake3 = "1596721d03243caf6aaf23c92c99f546d460965fd324c279f15dc549f7e0d392"

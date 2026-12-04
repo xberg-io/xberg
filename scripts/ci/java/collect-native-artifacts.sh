@@ -13,7 +13,7 @@ windows-x86_64)
     cp -f target/release/pdfium.dll "$out/"
   fi
   ;;
-macos-x86_64 | macos-arm64)
+macos-arm64)
   cp -f target/release/libxberg_ffi.dylib "$out/"
   if [ -f target/release/libpdfium.dylib ]; then
     cp -f target/release/libpdfium.dylib "$out/"

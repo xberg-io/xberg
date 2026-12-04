@@ -282,7 +282,7 @@ jobs:
       - name: Verify published format counts match the MIME registry
         run: mise run supported-counts:verify
       # GH#1443: per-target feature aggregates in crates/xberg/Cargo.toml (windows-target,
-      # formats-no-heic, full-no-candle, macos-intel-target, windows-gnu-target) are hand-maintained
+      # formats-no-heic, full-no-candle, windows-gnu-target) are hand-maintained
       # supersets/subsets of `full` and silently drift when a feature is added to `full` without
       # updating them -- windows-target lost nine code-bearing features this way before
       # `45bbd99088` restored them by hand. Nothing else in CI compiles both sides to compare

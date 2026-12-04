@@ -180,18 +180,26 @@ SH
 	xberg_assert_trace_empty
 }
 
-@test "CLI installer should resolve the latest release and normalize the macOS amd64 target" {
+@test "CLI installer should resolve the latest release and normalize the macOS arm64 target" {
 	unset XBERG_VERSION
-	export CLI_SYSTEM=Darwin CLI_ARCH=amd64 CLI_TARGET=x86_64-apple-darwin XBERG_LINUX_LIBC=ignored
+	export CLI_SYSTEM=Darwin CLI_ARCH=arm64 CLI_TARGET=aarch64-apple-darwin XBERG_LINUX_LIBC=ignored
 	make_cli_archive
 	run bash "$REPOSITORY_ROOT/scripts/install.sh"
 	xberg_assert_status 0
 	grep -Fq 'api.github.com/repos/xberg-io/xberg/releases/latest' "$XBERG_TRACE"
-	grep -Fq 'releases/download/v1.4.0/xberg-cli-x86_64-apple-darwin.tar.gz' "$XBERG_TRACE"
+	grep -Fq 'releases/download/v1.4.0/xberg-cli-aarch64-apple-darwin.tar.gz' "$XBERG_TRACE"
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 2 ]
 	cmp "source/xberg-cli-$CLI_TARGET/xberg" "$XBERG_INSTALL/xberg"
 	xberg_assert_file "$XBERG_INSTALL/libsupport.dylib" 'flat runtime bytes'
 	xberg_assert_file "$XBERG_INSTALL/lib/libexample/libexample.so" 'nested runtime bytes'
+}
+
+@test "CLI installer should reject Intel macOS before fetching anything" {
+	export CLI_SYSTEM=Darwin CLI_ARCH=x86_64
+	run bash "$REPOSITORY_ROOT/scripts/install.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'Intel macOS (x86_64) is not supported'
+	xberg_assert_trace_empty
 }
 
 @test "CLI installer should send optional credentials only to the GitHub API without exposing them" {
