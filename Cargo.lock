@@ -1592,7 +1592,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -2714,9 +2714,9 @@ dependencies = [
 
 [[package]]
 name = "ext-php-rs"
-version = "0.16.5"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1d72e0a34c9c88383f784dc538404d5ed1b3a3451245fe7a3c05b78a859c8f1"
+checksum = "05c899bc948194e65460f6cd14d6e33d13d1b0a27fe364b66f21aa606f0957b7"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -2747,9 +2747,9 @@ dependencies = [
 
 [[package]]
 name = "ext-php-rs-derive"
-version = "0.12.5"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28870f7a35eada8b2571d2db76dda8d8ab786c9d645282cb8a8a6c9d9fd4855"
+checksum = "538a8f7328e06cce93908fc9741f8bd4165cb8b5cc3aa4f85d3cb553a83fcf16"
 dependencies = [
  "convert_case",
  "darling 0.24.1",
@@ -5076,9 +5076,9 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "liter-llm"
-version = "2.8.0"
+version = "2.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f93a1a981f2b935a71762a2fbabd4abcd7c0571905f04a66cfb2b4fff52df8c"
+checksum = "a2e082824f32a68b028558e98806501528878efe531e7097ee25e99d68024ad9"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -5220,9 +5220,9 @@ dependencies = [
 
 [[package]]
 name = "lopdf"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6ad532ff9262dd4bfd6e085400cbb39959d48cb8d08518b01b68f77bdf6feca"
+checksum = "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328"
 dependencies = [
  "aes",
  "bitflags 2.13.2",
@@ -5237,7 +5237,6 @@ dependencies = [
  "log",
  "md-5 0.11.0",
  "nom 8.0.0",
- "rand 0.10.4",
  "rangemap",
  "sha2 0.11.3",
  "stringprep",
@@ -5317,9 +5316,9 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mail-parser"
-version = "1.0.3"
+version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94566d105248e1623dd2310333c897389d3c3fdef8f1339f3f6fcf7b3cc14774"
+checksum = "d8327f86a65209fd5f54006de983f5ee116135a85e6e529442c069adc098ae21"
 dependencies = [
  "encodify",
  "encoding_rs",
@@ -6870,7 +6869,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -7113,7 +7112,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -7152,7 +7151,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -7863,9 +7862,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -10121,9 +10120,9 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
 name = "tree-sitter-language-pack"
-version = "1.28.1"
+version = "1.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd71cad3a593614349ca0dd1488e0591e8e8dc9ee83af0de71c036a4b74c1c1e"
+checksum = "c951b5e84dab54398862305320652652706bf8fea9fdd488af898fc584e3f5e0"
 dependencies = [
  "ahash",
  "cc",
@@ -10922,7 +10921,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -11363,7 +11362,7 @@ dependencies = [
  "lofty",
  "log",
  "lopdf 0.45.0",
- "lopdf 0.47.0",
+ "lopdf 0.48.0",
  "lru 0.19.2",
  "mail-parser",
  "mathemascii",
