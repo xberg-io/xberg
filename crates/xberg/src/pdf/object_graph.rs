@@ -96,7 +96,7 @@ fn to_lopdf(object: xberg_native_pdf::object::Object) -> Object {
         Native::Null | Native::Stream { .. } => Object::Null,
         Native::Boolean(value) => Object::Boolean(value),
         Native::Integer(value) => Object::Integer(value),
-        Native::Real(value) => Object::Real(value as f32),
+        Native::Real(value) => Object::Real(value),
         Native::String(bytes) => Object::String(bytes, lopdf::StringFormat::Literal),
         Native::Name(name) => Object::Name(name.into_bytes()),
         Native::Array(items) => Object::Array(items.into_iter().map(to_lopdf).collect()),
