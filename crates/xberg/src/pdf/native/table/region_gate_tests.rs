@@ -563,10 +563,21 @@ fn two_unruled_rows_under_a_numeric_first_row_are_not_a_table() {
 
 #[test]
 fn an_indented_two_line_paragraph_is_not_a_table() {
+    // A wide gap inside each line splits it into two cells, so the pair reaches the clause that
+    // compares the columns; the second line's cut sits far right of the first line's.
     let mut words = Vec::new();
-    prose_line(&mut words, "The committee met on the fourth day", 60, 100);
-    prose_line(&mut words, "of the month and reviewed the budget.", 40, 112);
+    cell_row(
+        &mut words,
+        &[("The committee met on the fourth day", 60), ("of the", 330)],
+        100,
+    );
+    cell_row(
+        &mut words,
+        &[("month and reviewed the budget for", 40), ("coming", 400)],
+        114,
+    );
 
+    assert_eq!(token_rows(&words).len(), 2, "both lines split into two cells");
     assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
     assert_eq!(unruled_table_count(words), 0);
 }
@@ -789,4 +800,112 @@ fn two_unruled_rows_under_a_header_with_an_operator_are_not_a_table() {
 
         assert!(!admits_generic_reconstruction(&region, 0, false, &[]), "{header}");
     }
+}
+
+/// A listing: a label line, two instruction lines of three cells and a one-cell `ret`.
+fn code_listing() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    cell_row(&mut words, &[("_ZN1cC2Ev:", 58)], 100);
+    cell_row(&mut words, &[("mov", 58), ("DWORD PTR", 85), ("[rdi], 667", 139)], 114);
+    cell_row(
+        &mut words,
+        &[("mov", 58), ("DWORD PTR", 85), ("[rdi+4], 999", 139)],
+        128,
+    );
+    cell_row(&mut words, &[("ret", 58)], 142);
+    words
+}
+
+#[test]
+fn two_aligned_instruction_lines_among_single_cell_lines_are_not_a_table() {
+    let listing = code_listing();
+
+    assert_eq!(
+        token_rows(&listing).len(),
+        2,
+        "the two instruction lines split into cells"
+    );
+    assert!(!admits_generic_reconstruction(&listing, 0, false, &[]));
+    assert_eq!(unruled_table_count(listing), 0);
+}
+
+#[test]
+fn the_same_two_lines_with_no_line_around_them_are_a_table() {
+    let pair = code_listing()
+        .into_iter()
+        .filter(|word| (110..140).contains(&word.top))
+        .collect::<Vec<_>>();
+
+    assert!(admits_generic_reconstruction(&pair, 0, false, &[]));
+}
+
+#[test]
+fn a_prose_line_above_two_aligned_lines_is_not_a_table() {
+    let mut words = Vec::new();
+    cell_row(
+        &mut words,
+        &[("Observe that this matrix can be obtained from", 40)],
+        100,
+    );
+    cell_row(&mut words, &[("Term", 40), ("Meaning", 200)], 114);
+    cell_row(&mut words, &[("Cat", 40), ("Animal", 200)], 128);
+
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+}
+
+#[test]
+fn an_operator_glyph_in_one_header_cell_refuses_the_pair() {
+    for glyph in [
+        "=", "\u{d7}", "\u{f7}", "+", "\u{2212}", "\u{b1}", "<", ">", "\u{2206}", "\u{2264}", "\u{2211}",
+    ] {
+        let header = format!("k{glyph}xk");
+        let region = word_grid(&[&[header.as_str(), "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+        assert!(
+            !admits_generic_reconstruction(&region, 0, false, &[]),
+            "a header cell with {glyph:?} is a formula line, not a column name"
+        );
+    }
+    let plain = word_grid(&[&["kxk", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+    assert!(admits_generic_reconstruction(&plain, 0, false, &[]));
+}
+
+#[test]
+fn a_header_with_more_cells_than_its_row_is_not_a_table() {
+    let region = word_grid(
+        &[&["Term", "Meaning", "Kind"], &["Cat", "Animal"]],
+        &[40, 200, 360],
+        100,
+    );
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+/// The two rows of "Term Meaning" over "Cat Animal", with the data cell of the second column moved
+/// to `left`.
+fn pair_with_second_data_cell_at(left: u32) -> Vec<HocrWord> {
+    word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100)
+        .into_iter()
+        .map(|word| {
+            if word.text == "Animal" {
+                HocrWord { left, ..word }
+            } else {
+                word
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn data_cells_that_only_touch_the_header_cell_do_not_overlap_it() {
+    // "Meaning" spans 200..235 and "Animal" is 30 wide.
+    let touching_right = pair_with_second_data_cell_at(235);
+    let touching_left = pair_with_second_data_cell_at(170);
+    let overlapping_right = pair_with_second_data_cell_at(234);
+    let overlapping_left = pair_with_second_data_cell_at(171);
+
+    assert!(!admits_generic_reconstruction(&touching_right, 0, false, &[]));
+    assert!(!admits_generic_reconstruction(&touching_left, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&overlapping_right, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&overlapping_left, 0, false, &[]));
 }
