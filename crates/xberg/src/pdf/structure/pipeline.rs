@@ -5849,7 +5849,11 @@ fn build_document_structure_with_native(
                 isolated_folio_frame: layout_results
                     .filter(|_| page_count == 1 && !used_structure_tree)
                     .and_then(|results| results.first())
-                    .and_then(|_| page_band_frames.get(i).copied()),
+                    .and_then(|layout| {
+                        page_band_frames
+                            .get(i)
+                            .map(|frame| PageBandFrame::new(frame.bottom + layout.page_height_pts, frame.bottom))
+                    }),
                 #[cfg(not(feature = "layout-detection"))]
                 isolated_folio_frame: None,
                 needs_classify: false,
