@@ -4122,17 +4122,26 @@ fn has_multi_cell_rows(rows: &CellTokenRows<'_>) -> bool {
 
 /// Whether a region is a header row of text cells over one data row whose cells sit under the
 /// header's: both rows split into the same number of cells, and each data cell overlaps the header
-/// cell above it. A header and one row is the shortest table. Its header holds no numerals, which a
-/// chart's tick labels and a formula's rows do. ~keep
+/// cell above it. A header and one row is the shortest table. Its header holds no numerals and no
+/// operators, which a chart's tick labels and the lines of a formula do. ~keep
 fn has_aligned_header_row(rows: &CellTokenRows<'_>) -> bool {
     let [header, data] = rows else {
         return false;
     };
     header.len() == data.len()
-        && !header.iter().any(|(_, members)| is_numeric_cell_token(members))
+        && !header
+            .iter()
+            .any(|(_, members)| is_numeric_cell_token(members) || has_math_operator(members))
         && header.iter().zip(data).all(|((above, _), (below, _))| {
             above.left < below.left.saturating_add(below.width) && below.left < above.left.saturating_add(above.width)
         })
+}
+
+/// Whether a cell token of a header row holds a relation or arithmetic operator (`=`, `×`, `+`):
+/// two lines of a worked formula or an exercise set in wide spacing, not column names. ~keep
+fn has_math_operator(members: &[&crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let is_operator = |c: char| matches!(c, '=' | '\u{d7}' | '\u{f7}' | '+' | '\u{2212}' | '\u{b1}' | '<' | '>' | '^');
+    members.iter().any(|word| word.text.chars().any(is_operator))
 }
 
 /// Whether a region is a block of numeric data rows: at least [`REGION_MIN_NUMERIC_DATA_ROWS`] rows

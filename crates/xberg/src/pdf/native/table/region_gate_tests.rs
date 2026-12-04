@@ -749,3 +749,12 @@ fn the_definition_grid_refuses_a_label_grid_of_stacked_fractions() {
     assert!(is_stacked_fraction_region(&region));
     assert!(definition_grid::segment_region(&region, frame).is_none());
 }
+
+#[test]
+fn two_unruled_rows_under_a_header_with_an_operator_are_not_a_table() {
+    for header in ["a = b", "a \u{d7} b", "a + b", "a \u{2212} b"] {
+        let region = word_grid(&[&[header, "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+        assert!(!admits_generic_reconstruction(&region, 0, false, &[]), "{header}");
+    }
+}
