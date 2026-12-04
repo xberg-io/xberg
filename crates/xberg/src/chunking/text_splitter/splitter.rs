@@ -462,9 +462,9 @@ where
             }
         }
 
-        // No prefix fits. Level selection only falls back to a section it has not proven to fit at
-        // the `Char` level, so the first section is a single indivisible `char`: emit it alone,
-        // never merged with neighbours the sizer charges no more for, which would also be over capacity.
+        // No prefix fits, which only happens after level selection fell back to `Char` because no
+        // level's first section fits, so the first section is a single `char`: emit it alone rather
+        // than merged with a neighbour the sizer charges no more for, which would also be over capacity.
         if end == start {
             let (offset, first) = self.next_sections[0];
             end = offset + first.len();
