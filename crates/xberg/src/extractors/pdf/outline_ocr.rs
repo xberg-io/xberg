@@ -296,6 +296,12 @@ mod tests {
     }
 
     #[test]
+    fn text_in_render_mode_7_inside_a_band_is_body_text() {
+        let page = page_with_content(&format!("7 Tr {}", text_at(760, "Clippedheading")));
+        assert_eq!(body_nonspace(&page, 0), Some("Clippedheading".len()));
+    }
+
+    #[test]
     fn hidden_text_counts_beside_visible_margin_text() {
         let content = format!("{}3 Tr {}", text_at(780, "Visible"), text_at(30, "Hiddenfooter"));
         assert_eq!(

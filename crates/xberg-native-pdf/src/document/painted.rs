@@ -11,7 +11,6 @@ use std::sync::atomic::Ordering;
 use super::{MutexExt, PdfDocument};
 use crate::content::Operator;
 use crate::geometry::Rect;
-use crate::layout::Color;
 use crate::object::{Object, ObjectRef};
 
 /// Operators read when auditing a page stream and the Forms it paints for paint the path walker
@@ -134,8 +133,8 @@ impl PdfDocument {
             .ok()?
             .iter()
             .filter(|path| {
-                path.fill_color.is_some_and(|color| !is_white(color))
-                    || (path.has_stroke() && path.stroke_color.is_some_and(|color| !is_white(color)))
+                path.fill_color.is_some_and(|color| !color.is_white())
+                    || (path.has_stroke() && path.stroke_color.is_some_and(|color| !color.is_white()))
             })
             .map(crate::elements::PathContent::rendered_bbox)
             .collect();
@@ -262,10 +261,4 @@ impl PdfDocument {
         }
         resolved
     }
-}
-
-fn is_white(color: Color) -> bool {
-    [color.r, color.g, color.b]
-        .iter()
-        .all(|channel| *channel >= WHITE_PAINT_MIN)
 }
