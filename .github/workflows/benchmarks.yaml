@@ -125,17 +125,13 @@ jobs:
 
       # `ort-dynamic` matches the released CLI: ONNX Runtime is not linked and loads on first
       # model use, from the ORT_DYLIB_PATH each benchmark job's setup-onnx-runtime exports.
-      # `heic-dynamic` does the same for libheif (ADR-0019), found at /usr/local/lib where
-      # install-system-deps puts it. The --config override drops libheif-sys's link request as
-      # publish.yaml's cli-binaries job does; it stays on this command line so the harness and the
-      # validate-gt `cargo run` keep linking libheif. ~keep
       # No linker order file here: every job in this workflow runs on aarch64, and publish.yaml
       # ships the aarch64-gnu CLI without one -- its thin-LTO link renames promoted local
       # functions per module, so the training-run names would not match. Generating one anyway
       # failed the instrumented fat-LTO link outright (R_AARCH64_CALL26 against __llvm_profile_*),
       # so the benchmark measures the same layout the release ships. ~keep
       - name: Build xberg-cli (release, all features + Sceptre tract diagnostic)
-        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic,heic-dynamic,xberg/sceptre-ocr-tract --config 'target.aarch64-unknown-linux-gnu.heif.rustc-link-lib=[]'
+        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic,xberg/sceptre-ocr-tract
 
       # Bench cohorts span pdf/office/markup/ebook/email/data/images across the
       # xberg + 6 competitor jobs -- no glob subset is safe here. ~keep
@@ -924,7 +920,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1067,7 +1063,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1181,7 +1177,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1294,7 +1290,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1389,7 +1385,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1627,7 +1623,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1807,7 +1803,7 @@ jobs:
       - name: Unpack reference corpus cache
         run: tar -C test_documents -xf "${RUNNER_TEMP}/benchmark-corpus-cache/corpus-cache.tar"
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         uses: ./.github/actions/install-system-deps
 
       - name: Setup ONNX Runtime
@@ -1969,7 +1965,7 @@ jobs:
         if: needs.setup.result == 'success'
         run: scripts/benchmarks/restore-binary-permissions.sh
 
-      - name: Install system dependencies (libheif + native libs for harness binary)
+      - name: Install system dependencies (native libs for harness binary)
         if: needs.setup.result == 'success'
         uses: ./.github/actions/install-system-deps
 
