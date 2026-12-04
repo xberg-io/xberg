@@ -9400,6 +9400,7 @@ fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
         "\u{a7}\u{a7} 12\u{2014}14",
         "\u{a7} 2:1",
         "\u{a7} 12/14",
+        "\u{a7} 12, 13, 14",
     ] {
         assert_eq!(level(label), Some(2), "{label:?} names a section");
     }
@@ -9438,6 +9439,8 @@ fn a_section_sign_label_is_one_number_or_one_pair_of_numbers() {
         "\u{a7} 2\u{2013}3",
         "\u{a7} 2\u{2014}3",
         "\u{a7} 2, 3",
+        "\u{a7} 12, 13, 14",
+        "\u{a7} 2-3-4",
         "\u{a7} 2/3",
         "\u{a7} 2 - 3",
         "\u{a7} 2 -3",
@@ -9459,9 +9462,8 @@ fn a_section_sign_label_is_one_number_or_one_pair_of_numbers() {
         "\u{a7} 2.x",
         "\u{a7} 2 3",
         "\u{a7} 12 14 16 18",
-        "\u{a7} 2-3-4",
         "\u{a7} 2-3 4",
-        "\u{a7} 12, 13, 14",
+        "\u{a7} 12, 13 14",
         "\u{a7} 2..",
         "\u{a7} 2..3",
         "\u{a7} 2-",
@@ -9645,6 +9647,63 @@ fn a_section_sign_label_that_does_not_repeat_stays_a_heading() {
         "control: a label with a letter is a heading"
     );
     assert!(!lettered[0][0].is_page_furniture);
+}
+
+/// A page of a statute opens with its own section label. The labels differ from page to page, so
+/// no label repeats and none is a running head: each is the title of its section.
+#[test]
+fn a_section_label_that_opens_each_page_with_another_number_is_a_heading() {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..4)
+        .map(|page| running_page(&format!("\u{a7} 2.{}", page + 1), true, page))
+        .collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], true, true, None);
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(page[0].heading_level, Some(2), "page {index}");
+        assert!(!page[0].is_page_furniture, "page {index} keeps its words");
+        assert_eq!(page[0].layout_class, None, "page {index}");
+    }
+}
+
+/// A head that repeats word for word on two pages is a running head on each page of the slot,
+/// the page that carries another number included.
+#[test]
+fn a_section_label_that_repeats_in_the_head_of_two_pages_is_a_running_head() {
+    let mut pages: Vec<Vec<PdfParagraph>> = ["\u{a7} 2.1", "\u{a7} 2.1", "\u{a7} 2.2"]
+        .iter()
+        .enumerate()
+        .map(|(page, label)| running_page(label, true, page))
+        .collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 3], false, false, None);
+    for (index, page) in pages.iter().enumerate() {
+        assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader), "page {index}");
+        assert_eq!(page[0].heading_level, None, "page {index}");
+    }
+}
+
+/// A head label that the same page repeats in its body is dropped from the head: the body still
+/// holds the words. A label that another page's body repeats is no reason to drop this head.
+#[test]
+fn a_section_label_in_the_head_is_dropped_when_the_page_body_repeats_it() {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..4)
+        .map(|page| {
+            let label = format!("\u{a7} 2.{}", page + 1);
+            let mut paragraphs = running_page(&label, true, page);
+            if page != 2 {
+                let mut body_label = outline_para(&label);
+                body_label.heading_level = Some(2);
+                body_label.block_bbox = Some((50.0, 300.0, 200.0, 320.0));
+                paragraphs.push(body_label);
+            }
+            paragraphs
+        })
+        .collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], false, false, None);
+    for page in [0, 1, 3] {
+        assert_eq!(pages[page][0].layout_class, Some(LayoutHintClass::PageHeader), "page {page}");
+        assert_eq!(pages[page][2].heading_level, Some(2), "page {page}: the body label stays");
+    }
+    assert_eq!(pages[2][0].heading_level, Some(2), "page 2: no body label repeats this head");
+    assert_eq!(pages[2][0].layout_class, None);
 }
 
 /// A heading level taken from an authored structure-tree role is kept whatever its text: the

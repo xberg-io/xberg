@@ -261,3 +261,33 @@ fn a_section_label_with_one_number_is_a_heading_whatever_joins_its_parts() {
         assert!(has_heading(&content, label), "{label:?} is a heading: {content}");
     }
 }
+
+#[test]
+fn a_section_label_that_opens_each_page_with_another_number_stays_a_heading() {
+    let pages: Vec<Vec<u8>> = (1..=4).map(|n| page(head(&format!("\u{a7} 2.{n}")))).collect();
+    let content = extract("opening-label", &pages);
+    for n in 1..=4 {
+        assert!(
+            has_heading(&content, &format!("\u{a7} 2.{n}")),
+            "the label of page {n} is a heading: {content}"
+        );
+    }
+}
+
+#[test]
+fn a_head_label_that_the_page_body_repeats_is_kept_once() {
+    let pages: Vec<Vec<u8>> = (1..=4)
+        .map(|n| {
+            let label = format!("\u{a7} 2.{n}");
+            let mut extra = head(&label);
+            extra.extend(text_at(72.0, 520.0, 14.0, &label, true));
+            page(extra)
+        })
+        .collect();
+    let content = extract("repeated-label", &pages);
+    for n in 1..=4 {
+        let label = format!("\u{a7} 2.{n}");
+        assert_eq!(content.matches(&label).count(), 1, "{label} appears once: {content}");
+        assert!(has_heading(&content, &label), "the body label is a heading: {content}");
+    }
+}
