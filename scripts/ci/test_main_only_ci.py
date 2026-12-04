@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 20
-EXPECTED_JOBS = 86
-EXPECTED_CHECKOUTS = 85
+EXPECTED_WORKFLOWS = 18
+EXPECTED_JOBS = 84
+EXPECTED_CHECKOUTS = 83
 # The one sanctioned pull-request workflow: fixed regression tests, for same-repository branches only.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"

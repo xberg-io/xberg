@@ -80,7 +80,6 @@ Re-run setup after upgrading the Go module. The generated shim carries a version
 | Linux x86_64 (musl/Alpine) | Yes | No |
 | Linux ARM64 (musl/Alpine) | Yes | No |
 | macOS ARM64 | Yes | Yes |
-| macOS x86_64 | Yes | Yes |
 | Windows x86_64 (MSVC) | Yes | Yes |
 
 Linux libc is detected automatically. Use `-platform linux-x86_64-musl` or `-platform linux-aarch64-musl` only when detection is unavailable in a minimal container.

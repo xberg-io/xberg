@@ -16,7 +16,7 @@ if [[ ! "$ort_version" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]]; then
   exit 1
 fi
 case "$rid" in
-linux-x64 | linux-arm64 | osx-arm64 | osx-x64) ;;
+linux-x64 | linux-arm64 | osx-arm64) ;;
 *)
   echo "Unsupported ONNX Runtime runtime identifier: $rid" >&2
   exit 1

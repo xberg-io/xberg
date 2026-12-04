@@ -5,7 +5,7 @@
 // NAPI-RS's generated index.js runs the native addon's module-registration
 // code synchronously at require() time (it is the require() call itself that
 // dlopen()s the .node file), so a missing native library, a wrong-arch build,
-// or an unresolvable shared-lib dependency (ONNX Runtime, libheif, ...) is
+// or an unresolvable shared-lib dependency (ONNX Runtime, ...) is
 // already caught by requiring index.js. But that only proves the module
 // loaded -- it does not prove any exported function actually runs correctly:
 // a panic inside the extraction pipeline, or a subtly broken vendored shared
