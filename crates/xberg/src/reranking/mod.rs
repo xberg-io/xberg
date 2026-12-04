@@ -679,10 +679,10 @@ fn build_results_for_head(
 /// [`slice::select_nth_unstable_by`] (`O(n)`) to isolate the top-k elements and
 /// sorts only that k-slice (`O(k log k)`), instead of fully sorting all `n`
 /// results (`O(n log n)`) before truncating. The returned order is identical
-/// to a full sort followed by `truncate(k)` — same descending-by-score
-/// ordering, same tie-breaking applied consistently by both the partition and
-/// the final sort. A NaN score ranks after every finite score, so it can never
-/// take a top-k slot from a finite result.
+/// to a full sort followed by `truncate(k)`: equal scores are ordered by input
+/// index, so the unstable partition cannot reorder or swap out tied results.
+/// A NaN score ranks after every finite score, so it can never take a top-k
+/// slot from a finite result.
 #[cfg(any(feature = "reranker", test))]
 fn build_results_from_scores(
     documents: &[String],
@@ -701,7 +701,9 @@ fn build_results_from_scores(
         })
         .collect();
 
-    let cmp_desc = |a: &RerankedDocument, b: &RerankedDocument| crate::utils::cmp_desc_nan_last(a.score, b.score);
+    let cmp_desc = |a: &RerankedDocument, b: &RerankedDocument| {
+        crate::utils::cmp_desc_nan_last(a.score, b.score).then(a.index.cmp(&b.index))
+    };
 
     match top_k {
         Some(k) if k < results.len() => {
@@ -1181,6 +1183,20 @@ mod tests {
             wide[3].score.is_nan(),
             "a NaN only fills a slot once finite scores run out"
         );
+    }
+
+    #[test]
+    fn tied_scores_keep_input_order_with_and_without_top_k() {
+        let documents: Vec<String> = (0..41).map(|i| format!("doc{i}")).collect();
+        let logits: Vec<f32> = (0..41).map(|i| if i % 3 == 0 { 1.0 } else { 0.0 }).collect();
+
+        let top = build_results(&documents, logits.clone(), Some(6));
+        let order: Vec<usize> = top.iter().map(|r| r.index).collect();
+        assert_eq!(order, [0, 3, 6, 9, 12, 15]);
+
+        let all = build_results(&documents, logits, None);
+        let order: Vec<usize> = all.iter().map(|r| r.index).take(15).collect();
+        assert_eq!(order, [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 1]);
     }
 
     #[test]
