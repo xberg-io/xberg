@@ -32,9 +32,8 @@ pub struct HwpDocument {
 pub struct Section {
     /// All paragraphs in this section, in document order.
     pub paragraphs: Vec<Paragraph>,
-    /// All tables found in this section (#105, #236). Not interleaved with
-    /// `paragraphs` in reading order — the same simplification already used for
-    /// `HwpDocument::images`.
+    /// All tables found in this section (#105, #236), in reading order. Each records
+    /// where it sits among `paragraphs` in [`HwpTable::paragraphs_before`].
     #[serde(default)]
     pub tables: Vec<HwpTable>,
 }
@@ -48,6 +47,11 @@ pub struct HwpTable {
     /// (rowspan/colspan > 1) neighbor are empty strings rather than omitted, so every
     /// row has `column_count` entries.
     pub rows: Vec<Vec<String>>,
+    /// How many of the section's `paragraphs` come before this table in reading order.
+    /// A table sits in the paragraph whose control anchors it, so it follows
+    /// `paragraphs[paragraphs_before - 1]`; `0` puts it at the start of the section.
+    #[serde(default)]
+    pub paragraphs_before: usize,
 }
 
 /// Document metadata decoded from the OLE `SummaryInformation`-compatible property-set
