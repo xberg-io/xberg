@@ -551,11 +551,7 @@ fn unsupported_source_format_warns_and_preserves() {
 }
 
 /// HEIF output: extract a PDF with embedded JPEG, force `output_format = Heif`,
-/// and verify that every returned image has `format == "heif"`.
-///
-/// Decode-only libheif builds (the Linux CI and release artifacts keep the GPL x265
-/// encoder out) must instead keep each source image and say why. Set
-/// `XBERG_TEST_HEIC_ENCODER=1` on an encoder-enabled build to require the HEIF path. ~keep
+/// and verify that every returned image has `format == "heif"` and reads back as HEIF.
 ///
 /// Requires the `heic` Cargo feature. Skipped automatically when not compiled in.
 #[cfg(all(feature = "heic", feature = "pdf"))]
@@ -569,14 +565,6 @@ fn heif_output() {
     }
     let path = get_test_file_path(fixture);
 
-    let hevc_encoder = xberg_libheif::LibHeif::new()
-        .encoder_for_format(xberg_libheif::CompressionFormat::Hevc)
-        .is_ok();
-    assert!(
-        hevc_encoder || std::env::var_os("XBERG_TEST_HEIC_ENCODER").is_none(),
-        "XBERG_TEST_HEIC_ENCODER requires a libheif build with an HEVC encoder"
-    );
-
     let config = config_with_output_format(ImageOutputFormat::Heif { quality: 80 });
     let result = extract_uri_document_blocking(&path, None, &config).expect("HEIF extraction must succeed");
 
@@ -589,42 +577,6 @@ fn heif_output() {
         !images.is_empty(),
         "embedded_images_tables.pdf must yield at least one image after HEIF re-encode"
     );
-
-    if !hevc_encoder {
-        let unavailable = result
-            .processing_warnings
-            .iter()
-            .filter(|w| w.source.as_ref() == "image_encoder" && w.message.contains("encoder for heif is unavailable"))
-            .count();
-        assert_eq!(
-            unavailable,
-            images.len(),
-            "a decode-only libheif must report the unavailable HEIF encoder once per image; warnings: {:?}",
-            result.processing_warnings
-        );
-        let native = extract_uri_document_blocking(&path, None, &config_with_output_format(ImageOutputFormat::Native))
-            .expect("native extraction must succeed");
-        let native_images = native.images.as_ref().expect("native extraction returns images");
-        assert_eq!(
-            images.len(),
-            native_images.len(),
-            "a refused re-encode keeps every image"
-        );
-        for (img, source) in images.iter().zip(native_images) {
-            assert_eq!(
-                (img.image_index, img.format.as_ref()),
-                (source.image_index, source.format.as_ref()),
-                "image at index {} keeps its source format without an encoder",
-                img.image_index
-            );
-            assert!(
-                img.data == source.data,
-                "image at index {} keeps its source bytes without an encoder",
-                img.image_index
-            );
-        }
-        return;
-    }
 
     for img in images {
         assert_eq!(
@@ -640,10 +592,10 @@ fn heif_output() {
             img.image_index
         );
 
-        let parse_result = xberg_libheif::HeifContext::read_from_bytes(&img.data);
+        let parse_result = heifer::read_info(&img.data);
         assert!(
             parse_result.is_ok(),
-            "image at index {} has format=\"heif\" but failed xberg_libheif round-trip: {:?}",
+            "image at index {} has format=\"heif\" but is not a readable HEIF: {:?}",
             img.image_index,
             parse_result.err()
         );

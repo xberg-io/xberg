@@ -8,7 +8,7 @@
 // symbol presence does not prove a symbol's calling convention or the
 // extraction pipeline behind it actually works: a signature mismatch, a panic
 // inside Rust, or a subtly broken vendored shared-lib closure (ONNX Runtime,
-// libheif, ...) would still pass that check. This program therefore runs a
+// ...) would still pass that check. This program therefore runs a
 // real extraction against a known fixture and asserts the exact expected text
 // comes back.
 //

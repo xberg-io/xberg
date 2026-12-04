@@ -4,11 +4,10 @@
 # load commands to @loader_path so they do not depend on build-host paths.
 #
 # This is the macOS analog of vendor-native-closure.sh (which uses ldd / patchelf /
-# $ORIGIN on Linux); here we use otool / install_name_tool / codesign. The CLI
-# release build links libheif dynamically (the `heic` feature), and without this
-# the prebuilt binary carries an absolute Homebrew load command
-# (/usr/local/opt/libheif/lib/libheif.1.dylib or /opt/homebrew/...) that is absent
-# on users' machines. See xberg-io/xberg#1357.
+# $ORIGIN on Linux); here we use otool / install_name_tool / codesign. Without
+# this, a prebuilt binary that links a Homebrew dylib carries an absolute load
+# command (/opt/homebrew/opt/<lib>/lib/...) that is absent on users' machines.
+# See xberg-io/xberg#1357.
 #
 # Homebrew records inter-library dependencies as absolute `opt` paths.
 # The final check rejects unsupported imports, but does not resolve existing

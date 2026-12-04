@@ -14,8 +14,6 @@ docker run --rm --cap-add SYS_PTRACE \
   --volume "$artifact:/tmp/xberg.tgz:ro" \
   "php:${php_version}-cli-bookworm" \
   sh -euc '
-    apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libheif1 >/dev/null
     mkdir /tmp/xberg-extension
     tar -xzf /tmp/xberg.tgz -C /tmp/xberg-extension
     extension_count="$(find /tmp/xberg-extension -type f -name xberg.so -print | wc -l | tr -d " ")"

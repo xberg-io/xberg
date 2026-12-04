@@ -10,20 +10,20 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
 
 ## Desktop / server
 
-| Binding (registry) | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | macOS x64 (Intel) | Windows x64 |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CLI** (standalone + npm proxy) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Java** (Maven Central) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **C#** (NuGet) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Elixir** (Hex) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Node** (npm) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ ¹ | ✅ |
-| **Python** (PyPI) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **Go** (module + C FFI) ¹⁰ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PHP** (Composer / PIE) ² | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **Dart** (pub.dev) ³ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **C FFI** (GitHub release) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **Zig** (Zig package) ⁴ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **Ruby** (RubyGems) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Binding (registry) | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **CLI** (standalone + npm proxy) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Java** (Maven Central) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **C#** (NuGet) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Elixir** (Hex) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Node** (npm) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Python** (PyPI) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| **Go** (module + C FFI) ¹⁰ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **PHP** (Composer / PIE) ² | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| **Dart** (pub.dev) ³ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| **C FFI** (GitHub release) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| **Zig** (Zig package) ⁴ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
+| **Ruby** (RubyGems) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
 
 ## Apple / mobile / portable
 
@@ -35,14 +35,9 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
 
 ## Known gaps and rationale
 
-1. **Node - macOS x64 (Intel) - dropped (rc.23).** pyke ships no static x64-mac ORT, and
-   Microsoft's last x86_64-macOS ONNX Runtime dylib is 1.23.2 (the CLI vendors that one), so at the
-   time CI provisioned ORT via Homebrew, whose bottle dynamically links a ~252-lib abseil closure
-   at absolute Homebrew paths. The self-containment vendor step
-   (`scripts/ci/vendor-macos-node-dylibs.sh`) correctly rejected the non-portable package, and the
-   Intel-mac node leg was dropped. Intel Mac users run the arm64 binding under Rosetta or use the
-   WASM package. In rc.22 this leg failed (so no node package published at all); the drop lands in
-   rc.23.
+1. **macOS x64 (Intel) is not shipped by any binding.** ONNX Runtime 1.24 and later publish no x86_64
+   macOS build (Microsoft's last was 1.23.2), so xberg-io builds Apple Silicon (arm64) only. Intel Mac
+   users can use the WASM package.
 2. **PHP** builds against 8.3, 8.4, and 8.5 on every listed platform.
 3. **Dart** ships the server-mode native; the full pub.dev package has a known size blocker (all-platform
    natives exceed the 100 MB cap) tracked separately in the release notes.
@@ -88,5 +83,5 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
   dynamic-only (see note 10). Python, Ruby, PHP, Dart, C FFI, and Zig ship glibc-only Linux.
 - **Windows:** every desktop binding ships Windows x64 except Ruby (no RubyGems Windows native) and the
   Apple/mobile/wasm bindings (not applicable).
-- **Intel Mac (macOS x64):** shipped by most bindings; not by Node (see gap 1) or Swift.
+- **Intel Mac (macOS x64):** not shipped by any binding (see gap 1).
 - **Linux arm64 musl** exists only where full musl is listed (CLI, Java, C#, Elixir, Node, Go).

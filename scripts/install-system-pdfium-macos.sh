@@ -48,7 +48,8 @@ detect_arch() {
   arch="$(uname -m)"
   case "$arch" in
   x86_64 | amd64)
-    echo "x64"
+    log_error "Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only"
+    exit 1
     ;;
   arm64 | aarch64)
     echo "arm64"

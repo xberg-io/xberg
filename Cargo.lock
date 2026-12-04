@@ -1358,16 +1358,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cfg-expr"
-version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d4ba6e40bd1184518716a6e1a781bf9160e286d219ccdb8ab2612e74cfe4789"
-dependencies = [
- "smallvec",
- "target-lexicon 0.12.16",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2629,17 +2619,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "enumn"
-version = "0.1.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f9ed6b3789237c8a0c1c505af1c7eb2c560df6186f01b098c3a1064ea532f38"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "env_filter"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3117,12 +3096,6 @@ checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
-
-[[package]]
-name = "four-cc"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "795cbfc56d419a7ce47ccbb7504dd9a5b7c484c083c356e797de08bd988d9629"
 
 [[package]]
 name = "fs2"
@@ -3811,6 +3784,56 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "heifer"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2541babc405f7e2b09f58ba9a4f3a9c436c4e8fe62ef0403bbeeb619085ab3f"
+dependencies = [
+ "heifer-av1-dec",
+ "heifer-hevc-dec",
+ "heifer-hevc-enc",
+ "heifer-isobmff",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-av1-dec"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b605a6d3a8d1fd104d567818dc7ada89ea74a20c59f460d2395508036883052"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-hevc-dec"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22b82e6ae19f53aa40e5066e26547402e6f3c06c14a352608eca054bc6148262"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-hevc-enc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cad4549704e97b9ce4f370bc444f34960ec17522121fd526db8bbecb88833d00"
+dependencies = [
+ "heifer-hevc-dec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-isobmff"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "118e9d3075dac1147d0c48b5919175f92510af995df35105ba2d1b50588a4255"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "hermit-abi"
@@ -4961,19 +4984,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libheif-sys"
-version = "5.3.2+1.23.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dca804ade472040762aaf6fb27ee772a15c1fa9a8e19c46f92d8e024a44b280a"
-dependencies = [
- "cfg-if",
- "libc",
- "system-deps",
- "vcpkg",
- "walkdir",
-]
-
-[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5066,9 +5076,9 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "liter-llm"
-version = "2.8.0"
+version = "2.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f93a1a981f2b935a71762a2fbabd4abcd7c0571905f04a66cfb2b4fff52df8c"
+checksum = "a2e082824f32a68b028558e98806501528878efe531e7097ee25e99d68024ad9"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -5210,9 +5220,9 @@ dependencies = [
 
 [[package]]
 name = "lopdf"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6ad532ff9262dd4bfd6e085400cbb39959d48cb8d08518b01b68f77bdf6feca"
+checksum = "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328"
 dependencies = [
  "aes",
  "bitflags 2.13.2",
@@ -5227,7 +5237,6 @@ dependencies = [
  "log",
  "md-5 0.11.0",
  "nom 8.0.0",
- "rand 0.10.4",
  "rangemap",
  "sha2 0.11.3",
  "stringprep",
@@ -5307,9 +5316,9 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mail-parser"
-version = "1.0.3"
+version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94566d105248e1623dd2310333c897389d3c3fdef8f1339f3f6fcf7b3cc14774"
+checksum = "d8327f86a65209fd5f54006de983f5ee116135a85e6e529442c069adc098ae21"
 dependencies = [
  "encodify",
  "encoding_rs",
@@ -7003,7 +7012,7 @@ version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "70130e2b6dd1ee589a8788026a429561ca5c40fa7a2fa7914c2282eddae24700"
 dependencies = [
- "target-lexicon 0.13.6",
+ "target-lexicon",
 ]
 
 [[package]]
@@ -7853,9 +7862,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -9159,19 +9168,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "system-deps"
-version = "9.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db551ad38aac61d5e0343e0eeeb0163be3115c4e23b6a025959570ee0c03c67d"
-dependencies = [
- "cfg-expr",
- "heck",
- "pkg-config",
- "toml 1.2.3+spec-1.1.0",
- "version-compare",
-]
-
-[[package]]
 name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9199,12 +9195,6 @@ name = "target-features"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
-
-[[package]]
-name = "target-lexicon"
-version = "0.12.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
 name = "target-lexicon"
@@ -10130,9 +10120,9 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
 name = "tree-sitter-language-pack"
-version = "1.28.1"
+version = "1.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd71cad3a593614349ca0dd1488e0591e8e8dc9ee83af0de71c036a4b74c1c1e"
+checksum = "c951b5e84dab54398862305320652652706bf8fea9fdd488af898fc584e3f5e0"
 dependencies = [
  "ahash",
  "cc",
@@ -10613,12 +10603,6 @@ checksum = "956ae1e0d85bca567dee1dcf87fb1ca2e792792f66f87dced8381f99cd91156a"
 dependencies = [
  "piston-float",
 ]
-
-[[package]]
-name = "version-compare"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03c2856837ef78f57382f06b2b8563a2f512f7185d732608fd9176cb3b8edf0e"
 
 [[package]]
 name = "version_check"
@@ -11356,6 +11340,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hayro-jbig2",
  "hayro-jpeg2000",
+ "heifer",
  "hex",
  "hf-hub",
  "html-escape",
@@ -11377,7 +11362,7 @@ dependencies = [
  "lofty",
  "log",
  "lopdf 0.45.0",
- "lopdf 0.47.0",
+ "lopdf 0.48.0",
  "lru 0.19.2",
  "mail-parser",
  "mathemascii",
@@ -11465,7 +11450,6 @@ dependencies = [
  "xberg-candle-ocr",
  "xberg-child-test",
  "xberg-gliner",
- "xberg-libheif",
  "xberg-libwpd",
  "xberg-native-pdf",
  "xberg-paddle-ocr",
@@ -11591,17 +11575,6 @@ dependencies = [
  "tokio",
  "tracing",
  "xberg",
-]
-
-[[package]]
-name = "xberg-libheif"
-version = "1.6.0"
-dependencies = [
- "enumn",
- "four-cc",
- "image 0.25.10",
- "libc",
- "libheif-sys",
 ]
 
 [[package]]

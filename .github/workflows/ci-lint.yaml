@@ -270,8 +270,9 @@ jobs:
       - name: Verify alef.toml readme/docs paths resolve
         run: mise run alef:verify:readme-paths
       # GH#1387: the FFI crate selects core features by hand (it cannot use `full`
-      # -- cf7fa0533d dropped it to keep libheif/candle out of Swift's zigbuild
-      # Linux targets), and that hand list silently lost eight formats. The fix was
+      # -- cf7fa0533d originally dropped it to keep the then-native HEIF codec and
+      # candle out of Swift's zigbuild Linux targets, and candle still prevents `full`),
+      # and that hand list silently lost eight formats. The fix was
       # applied to the GENERATED manifest, so the next regen reverted it invisibly:
       # `alef verify` compares an inputs hash, not content, and is green on a
       # manifest faithfully generated from a wrong source. This asserts alef.toml
@@ -281,7 +282,7 @@ jobs:
       - name: Verify published format counts match the MIME registry
         run: mise run supported-counts:verify
       # GH#1443: per-target feature aggregates in crates/xberg/Cargo.toml (windows-target,
-      # formats-no-heic, full-no-heic, macos-intel-target, windows-gnu-target) are hand-maintained
+      # formats-no-heic, full-no-candle, windows-gnu-target) are hand-maintained
       # supersets/subsets of `full` and silently drift when a feature is added to `full` without
       # updating them -- windows-target lost nine code-bearing features this way before
       # `45bbd99088` restored them by hand. Nothing else in CI compiles both sides to compare
@@ -626,14 +627,9 @@ jobs:
         with:
           elixir-version: "1.19"
           otp-version: "28"
-      # The rust validator compiles its snippets against xberg, which reaches
-      # heic -> xberg-libheif -> libheif-sys. That build script shells out to
-      # `pkg-config libheif >= 1.21` and Ubuntu Noble ships only 1.17.6, so every
-      # one of the 91 rust snippets failed with `The system library libheif
-      # required by crate libheif-sys was not found` -- one build-script failure
-      # attributed to all 91. This action builds and caches libheif 1.23.0 into
-      # /usr/local with its .pc file, and is the same remedy the `validate` job
-      # below applies via the reusable workflow's `install-system-deps`. ~keep
+      # The rust validator compiles its snippets against xberg, whose native build
+      # dependencies come from this action, the same remedy the `validate` job below
+      # applies via the reusable workflow's `install-system-deps`. ~keep
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
       # `mise run docs:snippets:all` (audit + gaps + validate) is described as the
@@ -709,10 +705,8 @@ jobs:
       poly-workspace-timeout-secs: "7200"
       setup-rust: true
       # poly's cargo-clippy hook builds the whole workspace, and
-      # tools/benchmark-harness depends on xberg with `full`, which pulls
-      # heic -> xberg-libheif -> libheif-sys. Its build script shells out to
-      # `pkg-config libheif >= 1.21` and Ubuntu Noble only ships 1.17.6, so
-      # without this the Lint step dies before linting anything. ~keep
+      # tools/benchmark-harness depends on xberg with `full`, whose native build
+      # dependencies come from install-system-deps. ~keep
       install-system-deps: true
       setup-python: true
       # poly delegates Elixir formatting to `mix format` when mix is on PATH, and falls
@@ -726,7 +720,7 @@ jobs:
       # poly's rubocop and steep hooks both run `bundle exec` with root =
       # packages/ruby (poly.toml:644,650). Without a Ruby toolchain the Lint step
       # dies with `poly-hook: 1: bundle: not found` -- which is what it started
-      # doing once install-system-deps got it past the libheif failure above.
+      # doing once install-system-deps got it past the native build failure above.
       # The reusable workflow's ruby-working-directory already defaults to
       # packages/ruby, so it needs no override. ~keep
       setup-ruby: true

@@ -424,12 +424,13 @@ fn take_if_carried(
     super::take_if_represented(words, answer)
 }
 
-/// Words of an answer and of the native text it may replace, as a consumable multiset: lowercased alphanumeric
-/// runs, keeping a `,` or `.` between two digits (`18,100`, `1.5`), and every other character a separator. A VLM
-/// writes `18,100$^{5}$`, `$hm^{2}$` or `Asian- American` where the text layer has `5 18,100`, `hm 2` or
-/// `Asian-American`, which whitespace words count as different words. A LaTeX command (`\frac`) is kept as a
-/// word: only the native side's words must be carried, so an extra one in the answer costs nothing, while
-/// skipping the letters after a backslash would drop the parts of a path such as `C:\Program Files`.
+/// Words of an answer and of the native text it may replace, as a consumable multiset: lowercased
+/// alphanumeric runs, keeping a `,` or `.` between two digits (`18,100`, `1.5`) and a `-`, U+2212 or
+/// U+2013 that opens a number as `-`, and every other character a separator. A VLM writes `18,100$^{5}$`,
+/// `$hm^{2}$` or `Asian- American` where the text layer has `5 18,100`, `hm 2` or `Asian-American`, which
+/// whitespace words count as different words. A LaTeX command (`\frac`) is kept as a word: only the
+/// native side's words must be carried, so an extra one in the answer costs nothing, while skipping the
+/// letters after a backslash would drop the parts of a path such as `C:\Program Files`.
 /// Not `token_multiset`: it also decides, with no VLM, whether a native table is already in the text.
 fn region_token_multiset<'a>(texts: impl IntoIterator<Item = &'a str>) -> ahash::AHashMap<String, usize> {
     let mut tokens = ahash::AHashMap::<String, usize>::new();
@@ -444,8 +445,10 @@ fn region_token_multiset<'a>(texts: impl IntoIterator<Item = &'a str>) -> ahash:
             // A minus that opens a value is part of it: dropping it made `-12` and `12` the same
             // word, so an answer that lost the sign could replace the native text that kept it.
             // A mid-word hyphen stays a separator, keeping `Asian-American` and `2018-2024` apart
-            // from their spaced or hyphen-less spellings. U+2212 is the minus a text layer carries. ~keep
-            let opens_signed_number = matches!(character, '-' | '\u{2212}')
+            // from their spaced or hyphen-less spellings. U+2212 is the minus a text layer carries.
+            // A text layer may also print the minus as an en dash (U+2013), which inside a range
+            // still separates. ~keep
+            let opens_signed_number = matches!(character, '-' | '\u{2212}' | '\u{2013}')
                 && word.is_empty()
                 && chars.peek().is_some_and(char::is_ascii_digit);
             if character.is_alphanumeric() || joins_digits {

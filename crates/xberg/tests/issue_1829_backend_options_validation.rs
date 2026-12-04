@@ -12,7 +12,7 @@
 //! `candle-paddleocr-vl`) and `paddle-ocr` (so `paddle-ocr-ort`, which makes `build.rs` emit
 //! `cfg(paddle_ocr)`). That is the feature set `scripts/ci/rust/run-unit-tests.sh` builds, so
 //! these tests run on the x86-64 Linux and macOS legs. Only the aarch64-Linux leg substitutes
-//! `full-no-heic`, which excludes candle deliberately, and skips them. Do not "fix" this cfg
+//! `full-no-candle`, which excludes candle deliberately, and skips them. Do not "fix" this cfg
 //! without first checking a CI log for these test names -- GH#1893 was filed on the assumption
 //! that no build compiled them. The two tests that need no candle or paddle feature at all live
 //! in `issue_1829_per_page_failure_keeps_native_text.rs`. ~keep

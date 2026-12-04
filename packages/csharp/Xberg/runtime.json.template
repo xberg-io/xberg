@@ -25,11 +25,6 @@
         "XbergIo.Xberg.runtime.osx-arm64": "{{VERSION}}"
       }
     },
-    "osx-x64": {
-      "XbergIo.Xberg": {
-        "XbergIo.Xberg.runtime.osx-x64": "{{VERSION}}"
-      }
-    },
     "win-arm64": {
       "XbergIo.Xberg": {
         "XbergIo.Xberg.runtime.win-arm64": "{{VERSION}}"

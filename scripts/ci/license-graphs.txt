@@ -20,5 +20,3 @@ xberg-swift (default)|packages/swift/rust/Cargo.toml||
 xberg-dart (default)|packages/dart/rust/Cargo.toml||
 xberg_nif (default)|packages/elixir/native/xberg_nif/Cargo.toml||
 xberg-rb (default)|packages/ruby/ext/xberg_rb/native/Cargo.toml||
-# The Windows no-heic release archive: publish.yaml's matrix cargo_features for that leg.
-xberg-cli --features mcp,mcp-http,api (windows no-heic)|crates/xberg-cli/Cargo.toml|mcp,mcp-http,api|x86_64-pc-windows-msvc

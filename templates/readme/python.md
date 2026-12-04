@@ -465,7 +465,6 @@ every supported platform.
 | -------------- | ------ | ------------------------- |
 | Linux x86_64   | ✅     | Pure Rust, no system deps  |
 | macOS ARM64    | ✅     | Pure Rust, no system deps  |
-| macOS x86_64   | ✅     | Pure Rust, no system deps  |
 | Windows x86_64 | ✅     | Pure Rust, no system deps  |
 
 An optional PDFium engine exists in the Rust crate behind the `pdf-pdfium` Cargo feature, but it is

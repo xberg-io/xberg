@@ -11,7 +11,7 @@ setup() {
 	mkdir -p tap/Formula source packages/php target/release output
 	printf 'source bytes\n' >source/README
 	tar -czf source.tar.gz -C source README
-	printf 'class Xberg < Formula\n  url "old-url"\n  sha256 "old-sha"\n  depends_on "rust" => :build\n  bottle do\n    root_url "old-bottle"\n  end\nend\n' >tap/Formula/xberg.rb
+	printf 'class Xberg < Formula\n  url "old-url"\n  sha256 "old-sha"\n  depends_on "rust" => :build\n  depends_on "libheif"\n  bottle do\n    root_url "old-bottle"\n  end\nend\n' >tap/Formula/xberg.rb
 	cp tap/Formula/xberg.rb original.rb
 	printf '{"name":"xberg/xberg"}\n' >packages/php/composer.json
 	for name in package.xml README.md LICENSE CHANGELOG.md; do printf '%s fixture\n' "$name" >"packages/php/$name"; done
@@ -37,7 +37,7 @@ import hashlib
 text=Path('tap/Formula/xberg.rb').read_text()
 assert 'url "https://github.com/xberg-io/xberg/releases/download/v1.4.0/xberg-1.4.0.tar.gz"' in text
 assert f'sha256 "{hashlib.sha256(Path("source.tar.gz").read_bytes()).hexdigest()}"' in text
-assert text.count('depends_on "libheif"')==1
+assert 'depends_on "libheif"' not in text
 assert 'bottle do' not in text and 'old-bottle' not in text
 PY
 	[ "$(grep -c '^gh api ' "$XBERG_TRACE")" -eq 2 ]

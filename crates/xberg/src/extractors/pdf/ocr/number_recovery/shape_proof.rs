@@ -701,7 +701,7 @@ impl<'a> FontGraph<'a> {
             Object::Null => Ok(Output::Null),
             Object::Boolean(value) => Ok(Output::Boolean(*value)),
             Object::Integer(value) => Ok(Output::Integer(*value)),
-            Object::Real(value) if value.is_finite() && (*value as f32).is_finite() => Ok(Output::Real(*value as f32)),
+            Object::Real(value) if value.is_finite() && value.abs() <= f64::from(f32::MAX) => Ok(Output::Real(*value)),
             Object::Name(value) => {
                 require(value.len() <= source_profile::MAX_NAME_BYTES, "font name length")?;
                 self.charge(value.len())?;

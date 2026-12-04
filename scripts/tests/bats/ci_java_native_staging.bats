@@ -29,10 +29,10 @@ setup() {
 	[ "$(find 'output with spaces' -type f | wc -l | tr -d '[:space:]')" -eq 1 ]
 }
 
-@test "Java collector should stage macOS dylibs for both supported architectures" {
+@test "Java collector should stage macOS dylibs for Apple Silicon" {
 	printf 'mac ffi\n' >target/release/libxberg_ffi.dylib
 	printf 'mac pdfium\n' >target/release/libpdfium.dylib
-	for rid in macos-x86_64 macos-arm64; do
+	for rid in macos-arm64; do
 		run bash "$REPOSITORY_ROOT/scripts/ci/java/collect-native-artifacts.sh" "$rid"
 		xberg_assert_status 0
 		xberg_assert_file "java-natives/$rid/libxberg_ffi.dylib" 'mac ffi'

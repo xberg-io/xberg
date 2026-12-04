@@ -60,7 +60,10 @@ detect_target() {
     *) error "XBERG_LINUX_LIBC must be musl or gnu" ;;
     esac
     ;;
-  darwin) echo "${arch}-apple-darwin" ;;
+  darwin)
+    [ "$arch" = "aarch64" ] || error "Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only"
+    echo "${arch}-apple-darwin"
+    ;;
   esac
 }
 
@@ -253,7 +256,7 @@ install() {
 
   if [ -d "${stage_dir}/lib" ] && [ "$(ls -A "${stage_dir}/lib" 2>/dev/null)" ]; then
     mkdir -p "${install_dir}/lib"
-    # -R so nested library directories (e.g. lib/libheif) are copied, not skipped
+    # -R so nested library directories under lib/ are copied, not skipped
     cp -R "${stage_dir}/lib/"* "${install_dir}/lib/"
     info "Installed runtime libraries to ${install_dir}/lib/"
   fi

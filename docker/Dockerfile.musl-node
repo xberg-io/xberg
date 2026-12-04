@@ -17,7 +17,7 @@ RUN apk add --no-cache \
     apk add --no-cache \
         gcc g++ libstdc++ libstdc++-dev \
         nodejs npm libssl3 libcrypto3 \
-        onnxruntime-dev libheif-dev libde265-dev aom-dev dav1d-dev \
+        onnxruntime-dev \
     --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
     --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
 
@@ -43,7 +43,6 @@ COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
 COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
-COPY crates/xberg-libheif/ crates/xberg-libheif/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 
 RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-cli/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml
@@ -78,8 +77,7 @@ RUN : "${XBERG_BUILD_ID:?must be passed: --build-arg XBERG_BUILD_ID=<commit sha>
 COPY scripts/ci/vendor-native-closure.sh /usr/local/bin/vendor-native-closure.sh
 RUN bash /usr/local/bin/vendor-native-closure.sh /build
 
-# x265-dev pulls Alpine's libheif-x265 plugin through install_if, which would link
-# the GPL-2.0 encoder into the vendored closure. ~keep
+# A vendored closure must never carry the GPL-2.0 x265 encoder. ~keep
 RUN if [ -n "$(find /build -name '*x265*' -print -quit)" ]; then \
         echo "FAIL: the bundle carries the GPL-2.0 x265 encoder" >&2; exit 1; \
     fi

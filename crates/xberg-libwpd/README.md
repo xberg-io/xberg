@@ -51,8 +51,7 @@ the location with `XBERG_LIBWPD_CACHE_DIR`.
 - zlib (librevenge's zip stream links against it) — system zlib on
   Linux/macOS, or `vcpkg install zlib:x64-windows-static-md` on Windows
   (resolved via `VCPKG_ROOT`/`VCPKG_INSTALLATION_ROOT`, matching the
-  `x64-windows-static-md` triplet this workspace's CI already uses for
-  `libheif`).
+  `x64-windows-static-md` triplet this workspace's CI installs it with).
 
 ## Platform support
 

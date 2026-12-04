@@ -682,6 +682,41 @@ fn should_keep_the_minus_that_opens_a_value() {
     assert_eq!(native.get("temperature"), Some(&1));
 }
 
+/// An en dash that opens a value is a minus: the same token as `-`, so a sign-dropping answer cannot carry it;
+/// inside a range it still separates.
+#[test]
+fn should_keep_an_en_dash_that_opens_a_value_as_a_minus() {
+    let native = region_token_multiset(["Outlays \u{2013}991 in 1789\u{2013}1849"]);
+
+    assert_eq!(native.get("-991"), Some(&1), "an opening en dash is a minus");
+    assert!(native.get("991").is_none(), "a signless 991 is a different token");
+    assert_eq!(
+        native.get("1789"),
+        Some(&1),
+        "an en dash inside a range still separates"
+    );
+    assert_eq!(native.get("1849"), Some(&1));
+    for (answer, replaced) in [("Outlays -991", true), ("Outlays 991", false)] {
+        let mut document = InternalDocument::default();
+        document
+            .elements
+            .push(paragraph_at(1, "Outlays \u{2013}991", 400.0, 420.0));
+
+        inject_region_results(
+            &mut document,
+            vec![region_result(
+                0,
+                answer,
+                region_hint(LayoutHintClass::Table, 300.0, 600.0),
+            )],
+            None,
+        );
+
+        let kept = texts(&document).contains(&"Outlays \u{2013}991".to_string());
+        assert_eq!(kept, !replaced, "answer {answer:?}");
+    }
+}
+
 /// Injects `answer` over a native 3x4 table of `cells` and returns the resulting element texts.
 fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<String> {
     let mut document = InternalDocument::default();

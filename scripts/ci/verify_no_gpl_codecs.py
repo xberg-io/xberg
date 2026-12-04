@@ -2,8 +2,8 @@
 """Fail when a release archive or staging tree carries the GPL-2.0 x265 encoder.
 
 `cargo deny` audits the Rust crate graph, which stays clean whether or not a C
-codec is linked: x265 reaches the shipped bytes through libheif (directly, or as
-a libheif plugin), so only the artifact itself can prove it is absent. This gate
+codec is linked: x265 could reach the shipped bytes through a native HEIF library
+(directly, or as a plugin), so only the artifact itself can prove it is absent. This gate
 opens each archive or directory and checks the shipped files:
 
 * a file whose name contains ``x265`` (``libx265.so.215``, ``libheif-x265.so``,
@@ -32,9 +32,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-# libheif links this codec when WITH_X265 is on (its CMake default), and a libheif
-# plugin package or a stale dependency cache can add it even when the main
-# library is decode-only. ~keep
+# A native HEIF library links this codec when built with x265 on, and a plugin
+# package or a stale dependency cache can add it even when the main library is
+# decode-only. ~keep
 X265_NAME = re.compile(r"x265", re.IGNORECASE)
 X265_BYTES = re.compile(rb"libx265|x265_[a-z0-9_]+")
 

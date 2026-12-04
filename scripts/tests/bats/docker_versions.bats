@@ -257,7 +257,7 @@ names = ("core", "full", "manylinux-node", "manylinux-rustler")
 for name in names:
     text = (root / f"Dockerfile.{name}").read_text()
     assert text.count("ARG CMAKE_BUILD_PARALLEL_LEVEL=1\n") == 1, name
-    assert 'cmake --build build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"' in text, name
+    assert 'OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}"' in text, name
 print("bounded CMake source builders: expected=4 actual=4")
 PYTHON
 }
@@ -308,11 +308,6 @@ alpine_repository_urls = (
     "https://dl-cdn.alpinelinux.org/alpine/edge/community",
     "https://dl-cdn.alpinelinux.org/alpine/edge/main",
 )
-codec_urls = (
-    "https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz",
-    "https://storage.googleapis.com/aom-releases/libaom-3.15.2.tar.gz",
-    "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz",
-)
 epel = "https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm"
 source_label = "https://github.com/xberg-io/xberg"
 tessdata_best_url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${name}"
@@ -320,12 +315,12 @@ tessdata_best_check = "sha256sum --strict -c /opt/tessdata-best/tessdata_best.sh
 tessdata_best_manifest = ("scripts/ci/tessdata/tessdata_best.revision", "scripts/ci/tessdata/tessdata_best.sha256")
 # Count duplicate literal URLs, including repositories in the standalone musl builder.
 external_urls = {
-    "core": (*codec_urls, archive_urls["PDFIUM"], source_label, tessdata_best_url),
-    "full": (*codec_urls, archive_urls["PDFIUM"], source_label, tessdata_best_url),
+    "core": (archive_urls["PDFIUM"], source_label, tessdata_best_url),
+    "full": (archive_urls["PDFIUM"], source_label, tessdata_best_url),
     "cli": (rustup_urls["musl"], archive_urls["PDFIUM"], source_label),
     "musl-build": (*alpine_repository_urls, rustup_urls["musl"], archive_urls["PDFIUM"]),
-    "manylinux-node": (epel, *codec_urls, rustup_urls["gnu"]),
-    "manylinux-rustler": (epel, *codec_urls, rustup_urls["gnu"]),
+    "manylinux-node": (epel, rustup_urls["gnu"]),
+    "manylinux-rustler": (epel, rustup_urls["gnu"]),
 }
 literal_url = re.compile(r"""https?://[^\s"'<>`]*""", re.IGNORECASE)
 archive_reference = re.compile(r"pdfium|onnxruntime|ORT_(?:ASSET|ARCHIVE)", re.IGNORECASE)
@@ -545,8 +540,8 @@ if sys.argv[2] == "negative":
 else:
     assert sum(verify_variant(name, text, ignore) for name, text in variants.items()) == 8
     verify_rustup(variants)
-    assert sum(map(len, external_urls.values())) == 29
-    print("six Dockerfiles: 29 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
+    assert sum(map(len, external_urls.values())) == 17
+    print("six Dockerfiles: 17 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
 PYTHON
 }
 

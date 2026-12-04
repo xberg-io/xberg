@@ -1,11 +1,11 @@
 # =============================================================================
 # Fully static musl CLI for `cargo binstall xberg-cli`.
 #
-# Unlike Dockerfile.musl-build (which builds `--features all`, links ONNX/libheif
+# Unlike Dockerfile.musl-build (which builds `--features all`, links ONNX
 # dynamically, and ships a wrapper + bundled `lib/`), this builds the pure-Rust
 # `binstall`/`binstall-ocr` profile with `+crt-static` so the result is ONE
 # self-contained static ELF with no sibling dylibs — exactly what cargo-binstall
-# extracts. The profile pulls no ONNX/Tesseract/libheif; the only C/C++ code is
+# extracts. The profile pulls no ONNX/Tesseract; the only C/C++ code is
 # libwpd (WordPerfect) + a handful of `*-sys` crates (zstd, bzip2, ring), all
 # compiled from source and statically linked, hence the static libstdc++/libgcc.
 FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS builder
@@ -80,7 +80,6 @@ COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
 COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
-COPY crates/xberg-libheif/ crates/xberg-libheif/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 
 RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-node/d; /xberg-ffi/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml

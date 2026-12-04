@@ -16,9 +16,7 @@ use crate::core::config::extraction::ImageOutputFormat;
 use crate::core::config::extraction::SvgOptions;
 use crate::error::XbergError;
 #[cfg(feature = "heic")]
-use crate::extraction::image_decode::{
-    ImageDecodeBudget, copy_decoded_rows, decoded_byte_count, image_dimension_error,
-};
+use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
 use crate::extraction::image_decode::{
     decode_standard_image_with_format_and_security_limits, decode_standard_image_with_security_limits,
     validate_dynamic_image_additional_live_bytes,
@@ -51,14 +49,6 @@ pub(crate) enum EncodeWarning {
         /// Underlying error message from the encoder.
         message: String,
     },
-    /// The encoder for the target format is not available at runtime.
-    #[cfg(feature = "heic")]
-    EncoderUnavailable {
-        /// Name of the target format.
-        target_format: &'static str,
-        /// Details about why the encoder is unavailable.
-        message: String,
-    },
     /// The requested conversion direction is not supported (e.g. raster → SVG).
     ///
     /// The image bytes are left untouched.  This is a non-fatal warning: the
@@ -88,10 +78,6 @@ impl std::fmt::Display for EncodeWarning {
             }
             EncodeWarning::EncodeFailed { target_format, message } => {
                 write!(f, "failed to encode image as {target_format}: {message}")
-            }
-            #[cfg(feature = "heic")]
-            EncodeWarning::EncoderUnavailable { target_format, message } => {
-                write!(f, "encoder for {target_format} is unavailable: {message}")
             }
             #[cfg(feature = "svg")]
             EncodeWarning::UnsupportedDirection { from_format, to_format } => {
@@ -374,7 +360,7 @@ fn rasterize_svg(
 ///
 /// The dispatch order is:
 /// 1. Known format strings → the format-specific `image` decoder
-/// 2. `"heic"` / `"heif"` / `"HEIC"` / `"HEIF"` → `xberg-libheif` (feature `heic`)
+/// 2. `"heic"` / `"heif"` / `"HEIC"` / `"HEIF"` → `heifer` (feature `heic`)
 /// 3. `"unknown"` or anything else → magic-byte auto-detect
 fn decode_source(image: &ExtractedImage, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
     let format_lc = image.format.to_ascii_lowercase();
@@ -462,74 +448,31 @@ fn validate_heic_encoded_input_budget(
         })
 }
 
-/// Decode a HEIC/HEIF image via `xberg-libheif` into a [`DynamicImage`].
+/// Decode a HEIC/HEIF/AVIF image into a [`DynamicImage`] with `heifer`.
 ///
 /// The decoded output is always RGBA8 so that the subsequent encode step has a
 /// uniform input regardless of the source chroma.
 #[cfg(feature = "heic")]
 fn decode_heic(data: &[u8], source_format: &str, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
-    use xberg_libheif::{ColorSpace, HeifContext, LibHeif, RgbChroma};
+    use crate::extraction::heif::{heifer_image_size, heifer_options};
 
+    let decode_failed = |message: String| EncodeWarning::DecodeFailed {
+        source_format: source_format.to_string(),
+        message,
+    };
     validate_heic_encoded_input_budget(data.len(), source_format, limits)?;
-    let context = HeifContext::read_from_bytes(data).map_err(|err| EncodeWarning::DecodeFailed {
-        source_format: source_format.to_string(),
-        message: format!("{err:?}"),
-    })?;
-
-    let handle = context
-        .primary_image_handle()
-        .map_err(|err| EncodeWarning::DecodeFailed {
-            source_format: source_format.to_string(),
-            message: format!("{err:?}"),
-        })?;
-
-    let width = handle.width();
-    let height = handle.height();
+    let (width, height) = heifer_image_size(data).map_err(|error| decode_failed(error.to_string()))?;
     validate_heic_decode_budget(width, height, source_format, data.len(), limits)?;
-
-    let lib = LibHeif::new();
-    let heif_img = lib
-        .decode(&handle, ColorSpace::Rgb(RgbChroma::Rgba), None)
-        .map_err(|err| EncodeWarning::DecodeFailed {
-            source_format: source_format.to_string(),
-            message: format!("{err:?}"),
-        })?;
-
-    let planes = heif_img.planes();
-    let plane = planes.interleaved.as_ref().ok_or_else(|| EncodeWarning::DecodeFailed {
-        source_format: source_format.to_string(),
-        message: "HEIF image has no interleaved plane".to_string(),
-    })?;
-
-    let decoded_width = heif_img.width();
-    let decoded_height = heif_img.height();
-    if decoded_width != width || decoded_height != height {
-        return Err(EncodeWarning::DecodeFailed {
-            source_format: source_format.to_string(),
-            message: format!(
-                "HEIF decoded dimensions {decoded_width}x{decoded_height} do not match declared dimensions {width}x{height}"
-            ),
-        });
+    let decoded =
+        heifer::decode_srgb_rgba8(data, &heifer_options(limits)).map_err(|error| decode_failed(error.to_string()))?;
+    if (decoded.width, decoded.height) != (width, height) {
+        return Err(decode_failed(format!(
+            "HEIF decoded dimensions {}x{} do not match declared dimensions {width}x{height}",
+            decoded.width, decoded.height,
+        )));
     }
-
-    let rgba_bytes = copy_decoded_rows(
-        plane.data,
-        plane.stride,
-        width,
-        height,
-        u64::from(image::ColorType::Rgba8.bytes_per_pixel()),
-    )
-    .map_err(|error| EncodeWarning::DecodeFailed {
-        source_format: source_format.to_string(),
-        message: error.to_string(),
-    })?;
-
-    let rgba_img =
-        image::RgbaImage::from_raw(width, height, rgba_bytes).ok_or_else(|| EncodeWarning::DecodeFailed {
-            source_format: source_format.to_string(),
-            message: format!("RGBA buffer does not fit {width}×{height} image"),
-        })?;
-
+    let rgba_img = image::RgbaImage::from_raw(width, height, decoded.data)
+        .ok_or_else(|| decode_failed(format!("RGBA buffer does not fit {width}×{height} image")))?;
     Ok(DynamicImage::ImageRgba8(rgba_img))
 }
 
@@ -635,74 +578,15 @@ fn encode_webp_lossless(img: &DynamicImage) -> Result<Vec<u8>, EncodeWarning> {
     Ok(buf)
 }
 
-/// Encode `img` as HEIF/HEVC using `xberg-libheif`.
-///
-/// The pixel data is first converted to RGBA8 (via `DynamicImage::to_rgba8`)
-/// and then written into a libheif interleaved plane before encoding.
+/// Encode `img` as HEIF/HEVC with `heifer`'s pure-Rust encoder, from its RGBA8 pixels.
 #[cfg(feature = "heic")]
 fn encode_heif(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, EncodeWarning> {
-    use xberg_libheif::{
-        Channel, ColorSpace, CompressionFormat, EncoderQuality, HeifContext, Image, LibHeif, RgbChroma,
-    };
-
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
-
-    let mut context = HeifContext::new().map_err(|err| EncodeWarning::EncoderUnavailable {
+    let options = heifer::EncodeOptions::new().with_quality(quality);
+    heifer::encode_rgba8(width, height, rgba.as_raw(), &options).map_err(|err| EncodeWarning::EncodeFailed {
         target_format: "heif",
-        message: format!("HeifContext::new failed: {err:?}"),
-    })?;
-
-    let mut heif_img =
-        Image::new(width, height, ColorSpace::Rgb(RgbChroma::Rgba)).map_err(|err| EncodeWarning::EncodeFailed {
-            target_format: "heif",
-            message: format!("Image::new failed: {err:?}"),
-        })?;
-
-    heif_img
-        .create_plane(Channel::Interleaved, width, height, 8)
-        .map_err(|err| EncodeWarning::EncodeFailed {
-            target_format: "heif",
-            message: format!("create_plane failed: {err:?}"),
-        })?;
-
-    {
-        let mut planes = heif_img.planes_mut();
-        let plane = planes.interleaved.as_mut().ok_or(EncodeWarning::EncodeFailed {
-            target_format: "heif",
-            message: "interleaved plane missing after create_plane".to_string(),
-        })?;
-        let row_size = (width as usize) * 4;
-        for (dst_row, src_row) in plane.data.chunks_mut(plane.stride).zip(rgba.chunks_exact(row_size)) {
-            dst_row[..row_size].copy_from_slice(src_row);
-        }
-    }
-
-    let lib = LibHeif::new();
-    let mut encoder =
-        lib.encoder_for_format(CompressionFormat::Hevc)
-            .map_err(|err| EncodeWarning::EncoderUnavailable {
-                target_format: "heif",
-                message: format!("no HEVC encoder available: {err:?}"),
-            })?;
-
-    encoder
-        .set_quality(EncoderQuality::Lossy(quality))
-        .map_err(|err| EncodeWarning::EncodeFailed {
-            target_format: "heif",
-            message: format!("set_quality failed: {err:?}"),
-        })?;
-
-    context
-        .encode_image(&heif_img, &mut encoder, None)
-        .map_err(|err| EncodeWarning::EncodeFailed {
-            target_format: "heif",
-            message: format!("encode_image failed: {err:?}"),
-        })?;
-
-    context.write_to_bytes().map_err(|err| EncodeWarning::EncodeFailed {
-        target_format: "heif",
-        message: format!("write_to_bytes failed: {err:?}"),
+        message: err.to_string(),
     })
 }
 
