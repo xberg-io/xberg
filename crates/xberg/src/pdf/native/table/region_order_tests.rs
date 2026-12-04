@@ -229,3 +229,15 @@ fn the_region_cap_keeps_overlapping_stacked_regions_in_one_band() {
 
     assert_eq!(regions.len(), MAX_REGIONS_PER_PAGE + 1);
 }
+
+#[test]
+fn the_region_cap_keeps_halves_that_sit_side_by_side_without_sharing_rows() {
+    // The right half starts below the left half's last row, so only the side-by-side clause joins them.
+    let mut regions = vec![block(0, 2000), block(55, 2100)];
+    regions.extend((0..MAX_REGIONS_PER_PAGE as u32).map(|index| block(0, 4000 + index * 100)));
+
+    assert!(truncate_regions_to_bands(&mut regions, MAX_REGIONS_PER_PAGE));
+
+    assert_eq!(regions.len(), MAX_REGIONS_PER_PAGE + 1);
+    assert_eq!(left(&regions[1]), 55);
+}

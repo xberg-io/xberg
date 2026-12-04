@@ -706,3 +706,46 @@ fn a_ruling_right_of_the_last_cell_or_short_of_the_region_does_not_admit_it() {
         &[ColumnRuling { x: 120.0, top: 50.0, bottom: 300.0 }]
     ));
 }
+
+#[test]
+fn a_data_row_left_of_its_header_cells_is_not_a_table() {
+    // Each data cell ends before the header cell it would sit under begins.
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[100, 300], 100)
+        .into_iter()
+        .map(|word| match word.text.as_str() {
+            "Cat" => HocrWord { left: 40, ..word },
+            "Animal" => HocrWord { left: 200, ..word },
+            _ => word,
+        })
+        .collect::<Vec<_>>();
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+/// A label column over two value columns, with two rows that hold only an item number and a lone
+/// operator: stacked fractions by the axis rule, a definition grid by its shape.
+fn stacked_fractions_in_a_label_grid() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for row in 0..6u32 {
+        let label = format!("Label{row}");
+        cell_row(&mut words, &[(label.as_str(), 20), ("alpha", 120), ("beta", 220)], 100 + row * 14);
+    }
+    for (item, top) in [("1.", 190u32), ("2.", 204)] {
+        cell_row(&mut words, &[(item, 20), ("\u{d7}", 120)], top);
+    }
+    words
+}
+
+#[test]
+fn the_definition_grid_refuses_a_label_grid_of_stacked_fractions() {
+    let region = stacked_fractions_in_a_label_grid();
+    let frame = definition_grid::GridFrame {
+        page_height: 792.0,
+        page_number: 1,
+        allow_single_column: false,
+        paths: &[],
+    };
+
+    assert!(is_stacked_fraction_region(&region));
+    assert!(definition_grid::segment_region(&region, frame).is_none());
+}
