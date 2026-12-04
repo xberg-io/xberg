@@ -1795,7 +1795,10 @@ pub(crate) fn band_rows_to_put_first(
         .filter_map(|(row, line)| {
             let centre = (row.bbox.top + row.bbox.bottom) / 2.0;
             let in_band = centre < page_height * band || centre > page_height * (1.0 - band);
-            in_band.then(|| MisreadOcrRow::at_line(line?, &row.key, String::new()))
+            if !in_band {
+                return None;
+            }
+            line.map(|line| MisreadOcrRow::at_line(line, &row.key, String::new()))
         })
         .collect();
     (!lines.is_empty()).then_some(LayerFirst {
