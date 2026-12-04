@@ -7850,16 +7850,15 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     outcome.text = join_pipeline_xobject_text(&outcome.page_texts, config, &mut budget)?;
     Ok(Some(outcome))
 }
-/// Judge a page's retry read by the caller's thresholds. This route has no page-level assessment
-/// after it, so a low-confidence read kept under `discard_suspected_ocr_noise = false` warns here,
-/// and a discarded read leaves no text and no "text was retained" warning.
+/// Whether a page's retry read survives the caller's thresholds. No page-level assessment runs
+/// after this route, so a noisy read kept under `discard_suspected_ocr_noise = false` warns here.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-fn judge_page_retry_read(
+fn keep_page_retry_read(
     recovery: &mut XObjectRecoveryOutcome,
     page_idx: usize,
     thresholds: &crate::core::config::OcrQualityThresholds,
     semantics: crate::plugins::ConfidenceSemantics,
-) {
+) -> bool {
     let mut assessment = Vec::new();
     let acceptance = accept_or_reject_ocr_page(
         page_idx,
@@ -7871,20 +7870,12 @@ fn judge_page_retry_read(
         recovery.mean_confidence,
     );
     if acceptance.discarded {
-        recovery.text.clear();
-        recovery.text_outside_tables.clear();
-        recovery.tables.clear();
-        recovery.formulas.clear();
-        recovery.document = None;
-        recovery
-            .warnings
-            .retain(|warning| !super::scoring::is_retained_noise_warning(warning));
-        push_proven_noise_cause(&mut recovery.failure_causes);
-        return;
+        return false;
     }
     for warning in assessment {
         crate::core::diagnostics::push_warning_deduped(&mut recovery.warnings, warning);
     }
+    true
 }
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 async fn recover_pipeline_page_from_image_xobjects(
@@ -7913,19 +7904,13 @@ async fn recover_pipeline_page_from_image_xobjects(
     }
     let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
     let recovery_ocr_config = pipeline_xobject_recovery_ocr_config(config, ocr_config);
-    let thresholds = route_noise_thresholds(config);
-    let mut context = XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref());
-    context.proven_read = Some(ProvenReadPolicy {
-        thresholds: &thresholds,
-        warn_when_kept: false,
-    });
     let recovery = recover_page_text_from_bounded_image_xobjects(
         &backend,
         doc,
         page_idx,
         page_count,
         &recovery_ocr_config,
-        context,
+        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
     )
     .await?;
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
@@ -7934,7 +7919,14 @@ async fn recover_pipeline_page_from_image_xobjects(
     let Some(mut recovery) = recovery else {
         return Ok(None);
     };
-    judge_page_retry_read(&mut recovery, page_idx, &thresholds, backend.confidence_semantics());
+    if !keep_page_retry_read(
+        &mut recovery,
+        page_idx,
+        &route_noise_thresholds(config),
+        backend.confidence_semantics(),
+    ) {
+        return Ok(None);
+    }
     let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
     append_pipeline_xobject_page(&mut outcome, recovery, page_idx, 0, true);
     if !outcome.has_content() {
