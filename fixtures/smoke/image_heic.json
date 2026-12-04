@@ -6,7 +6,8 @@
 		"topic": "smoke",
 		"title": "Smoke test: HEIC image decoded to PNG (without OCR)",
 		"description": "Smoke test: HEIC image decoded to PNG (without OCR)",
-		"side_effects": "server"
+		"side_effects": "server",
+		"shows": ["results[0].mime_type"]
 	},
 	"tags": ["smoke", "image", "heic"],
 	"input": {
@@ -30,10 +31,24 @@
 			"type": "equals",
 			"field": "results[0].mime_type",
 			"value": "image/png"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].images[0].data_base64",
+			"value": "iVBORw0KGgoAAAANSUhEUgAABnQAAAb/"
+		},
+		{
+			"type": "min_length",
+			"field": "results[0].images[0].data_base64",
+			"value": 1000000
 		}
 	],
 	"call": "extract",
 	"config": {
-		"disable_ocr": true
+		"disable_ocr": true,
+		"images": {
+			"extract_images": true,
+			"include_data_base64": true
+		}
 	}
 }
