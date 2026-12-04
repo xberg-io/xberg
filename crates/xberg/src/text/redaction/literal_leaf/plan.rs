@@ -21,6 +21,9 @@ enum Category<'a> {
     Known(&'a PiiCategory),
     Custom(&'a str),
 }
+/// `"date_of_birth".len()`: the bound every built-in label had before the national categories.
+const PRIOR_BUILTIN_LABEL_BOUND: usize = 13;
+
 impl<'a> Category<'a> {
     fn custom(self) -> Option<&'a str> {
         match self {
@@ -32,7 +35,9 @@ impl<'a> Category<'a> {
     fn label_bytes(self) -> usize {
         match self {
             Self::Custom(label) => label.len(),
-            Self::Known(category) => category_label_str(category).len(),
+            // Never below the longest label that predates the national categories, so the
+            // budget reserved for existing categories stays what it was.
+            Self::Known(category) => category_label_str(category).len().max(PRIOR_BUILTIN_LABEL_BOUND),
         }
     }
     fn same(self, other: Self) -> bool {
@@ -634,16 +639,22 @@ mod tests {
     }
 
     #[test]
-    fn each_builtin_label_bound_is_its_own_label_length() {
+    fn builtin_label_bound_covers_its_label_and_keeps_the_prior_bound() {
+        assert_eq!(PRIOR_BUILTIN_LABEL_BOUND, "date_of_birth".len());
         for category in crate::text::redaction::strategy::builtin_categories() {
             let label = serde_json::to_value(&category).expect("category serializes");
             let label = label.as_str().expect("built-in categories serialize as strings");
-            assert_eq!(Category::Known(&category).label_bytes(), label.len(), "{label}");
+            assert_eq!(
+                Category::Known(&category).label_bytes(),
+                label.len().max(PRIOR_BUILTIN_LABEL_BOUND),
+                "{label}"
+            );
         }
-        assert_eq!(Category::Known(&PiiCategory::Ssn).label_bytes(), 3);
+        assert_eq!(Category::Known(&PiiCategory::Ssn).label_bytes(), 13);
+        assert_eq!(Category::Known(&PiiCategory::HealthInsuranceId).label_bytes(), 19);
         assert_eq!(
             replacement_bound(RedactionStrategy::TokenReplace, Category::Known(&PiiCategory::Email)),
-            Ok("[email_4294967295]".len())
+            Ok("[date_of_birth_4294967295]".len())
         );
         assert_eq!(
             Category::Known(&PiiCategory::Custom("employee".into())).label_bytes(),
