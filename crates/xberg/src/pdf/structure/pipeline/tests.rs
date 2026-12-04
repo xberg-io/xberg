@@ -9461,6 +9461,9 @@ fn a_section_sign_label_is_one_number_or_one_pair_of_numbers() {
         "\u{a7} 12 14 16 18",
         "\u{a7} 2-3-4",
         "\u{a7} 2-3 4",
+        "\u{a7} 12, 13, 14",
+        "\u{a7} 2..",
+        "\u{a7} 2..3",
         "\u{a7} 2-",
         "\u{a7} 2 -a",
         "\u{a7} 12 (",
@@ -9519,20 +9522,39 @@ fn a_section_sign_cell_in_a_row_of_cells_is_not_a_heading() {
     let lettered = blocks_to_paragraphs(
         vec![
             cell("A", 72.0, 498.0, false),
-            cell("Reference", 200.0, 498.0, true),
+            cell("\u{a7} 12(a)", 200.0, 498.0, true),
             cell("Filed", 330.0, 498.0, false),
         ],
         &heading_map,
         &[],
     );
-    let title = lettered
+    let sub_paragraph = lettered
         .iter()
-        .find(|paragraph| paragraph_text_raw(paragraph).trim() == "Reference")
-        .expect("lettered paragraph");
+        .find(|paragraph| paragraph_text_raw(paragraph).trim() == "\u{a7} 12(a)")
+        .expect("lettered label paragraph");
     assert_eq!(
-        title.heading_level,
+        sub_paragraph.heading_level,
         Some(2),
-        "control: a cell with letters keeps its heading level"
+        "control: a label with a letter in a row of cells keeps its heading level"
+    );
+
+    let mut stacked = vec![
+        cell("A", 72.0, 498.0, false),
+        cell("\u{a7} 12\u{2013}", 200.0, 498.0, true),
+        cell("14", 200.0, 482.0, true),
+        cell("Filed", 330.0, 498.0, false),
+    ];
+    stacked[2].width = 20.0;
+    let gaps = compute_paragraph_gap_ys(&stacked);
+    let stacked = blocks_to_paragraphs(stacked, &heading_map, &gaps);
+    let two_lines = stacked
+        .iter()
+        .find(|paragraph| paragraph_text_raw(paragraph).trim().starts_with('\u{a7}'))
+        .expect("label paragraph");
+    assert_eq!(two_lines.lines.len(), 2, "the label runs over two lines");
+    assert_eq!(
+        two_lines.heading_level, None,
+        "a label of two lines is a cell of the row by its first line"
     );
 
     let alone = blocks_to_paragraphs(vec![cell("\u{a7} 12", 72.0, 498.0, true)], &heading_map, &[]);
