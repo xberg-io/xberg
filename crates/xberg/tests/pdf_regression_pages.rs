@@ -8,8 +8,16 @@
 //! truth for which pages exist: a missing directory, a missing, unlisted or changed page, or a
 //! snapshot set that differs from the list fails the test. Each
 //! page's expected output is committed as `tests/fixtures/pdf/regression_pages/<stem>.md`.
+//!
+//! A second test reads the same pages with OCR (Tesseract, English) and table layout on and
+//! compares each with `tests/fixtures/pdf/regression_pages_ocr/<stem>.md`. It exists because the
+//! first test runs with OCR and layout off, so a regression on the OCR or table route cannot
+//! change its output. It builds only with `ocr`, `layout-detection` and `bundle-tessdata-eng`; a
+//! build without them does not compile it, so it never passes falsely.
 //! Regenerate the snapshots only for an intentional change, then review the diff:
 //! `XBERG_PDF_PAGES_GOLDEN_WRITE=1 cargo test -p xberg --features pdf --test pdf_regression_pages`.
+//! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,bundle-tessdata-eng`
+//! and `-- ocr_layout`; that write touches only `regression_pages_ocr/`.
 //! Write mode covers exactly the listed pages and refuses a missing or unlisted PDF. To add a page,
 //! put its PDF in `test_documents/pdf/regression_pages/` and publish it to the corpus, add its name
 //! to the list (any 64-hex hash) and run write mode; to remove one, delete its name and the file
@@ -39,6 +47,9 @@ use xberg::{ExtractionConfig, OutputFormat};
 const WRITE_VAR: &str = "XBERG_PDF_PAGES_GOLDEN_WRITE";
 const SKIP_VAR: &str = "XBERG_REGRESSION_PAGES_SKIP";
 const TEST_COMMAND: &str = "cargo test -p xberg --features pdf --test pdf_regression_pages";
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+--test pdf_regression_pages -- ocr_layout";
 /// CI's `RUST_MIN_STACK`: debug builds with the full feature set overflow the 2 MiB thread default.
 const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPORTED: usize = 20;
@@ -162,21 +173,74 @@ fn check_snapshots(dir: &Path, expected: &PageList) -> Vec<String> {
     missing.chain(extra).collect()
 }
 
+/// How a page is read: the native route (OCR and layout off) or the OCR and table-layout route.
+#[derive(Clone, Copy)]
+enum Route {
+    Native,
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    OcrLayout,
+}
+
+impl Route {
+    fn snapshots(self) -> PathBuf {
+        let folder = match self {
+            Route::Native => "regression_pages",
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => "regression_pages_ocr",
+        };
+        fixtures_dir().join(folder)
+    }
+
+    fn test_command(self) -> &'static str {
+        match self {
+            Route::Native => TEST_COMMAND,
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => OCR_TEST_COMMAND,
+        }
+    }
+
+    fn config(self) -> ExtractionConfig {
+        let base = ExtractionConfig {
+            use_cache: false,
+            enable_quality_processing: false,
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        match self {
+            Route::Native => ExtractionConfig {
+                disable_ocr: true,
+                ..base
+            },
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => ExtractionConfig {
+                ocr: Some(xberg::OcrConfig {
+                    backend: "tesseract".to_string(),
+                    language: vec!["eng".to_string()],
+                    ..Default::default()
+                }),
+                layout: Some(xberg::core::config::layout::LayoutDetectionConfig::default()),
+                ..base
+            },
+        }
+    }
+}
+
 fn extract(page: &Path) -> Result<String, String> {
-    let config = ExtractionConfig {
-        disable_ocr: true,
-        use_cache: false,
-        enable_quality_processing: false,
-        output_format: OutputFormat::Markdown,
-        ..Default::default()
-    };
-    extract_uri_document_blocking(page, Some("application/pdf"), &config)
+    extract_with(page, Route::Native)
+}
+
+fn extract_with(page: &Path, route: Route) -> Result<String, String> {
+    extract_uri_document_blocking(page, Some("application/pdf"), &route.config())
         .map(|document| document.content)
         .map_err(|e| format!("extraction failed: {e}"))
 }
 
 /// Each page's file name with its Markdown or extraction error, in page order.
 fn extract_all(pages: &[PathBuf]) -> Vec<(String, Result<String, String>)> {
+    extract_all_with(pages, Route::Native)
+}
+
+fn extract_all_with(pages: &[PathBuf], route: Route) -> Vec<(String, Result<String, String>)> {
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(MAX_THREADS);
@@ -190,7 +254,7 @@ fn extract_all(pages: &[PathBuf]) -> Vec<(String, Result<String, String>)> {
                     .spawn_scoped(scope, move || {
                         chunk
                             .iter()
-                            .map(|page| (file_name(page), extract(page)))
+                            .map(|page| (file_name(page), extract_with(page, route)))
                             .collect::<Vec<_>>()
                     })
                     .expect("spawn extraction thread")
@@ -263,15 +327,15 @@ fn report(header: &str, failures: &[String], hint: &str) -> String {
     message + hint
 }
 
-/// Refreshes the snapshots and hashes of exactly the listed pages. Every page is extracted before
-/// anything is written, and the list is written last.
-fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &PageList) {
+/// Refreshes the snapshots of exactly the listed pages, and for the native route their hashes.
+/// Every page is extracted before anything is written, and the list is written last.
+fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &PageList, route: Route) {
     let pages = check_inputs(pages_dir, list, false).unwrap_or_else(|problems| {
         let header = "Write mode needs exactly the listed PDFs:";
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
     let hashed: Vec<(String, String)> = pages.iter().map(|page| (file_name(page), sha256_hex(page))).collect();
-    let outputs = extract_all(&pages);
+    let outputs = extract_all_with(&pages, route);
     let failures: Vec<String> = outputs
         .iter()
         .filter_map(|(name, output)| output.as_ref().err().map(|e| format!("{}: {e}", stem(name))))
@@ -293,11 +357,25 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
         let path = snapshots.join(stale);
         std::fs::remove_file(&path).unwrap_or_else(|e| panic!("remove {path:?}: {e}"));
     }
-    std::fs::write(list_path, format_list(&hashed)).unwrap_or_else(|e| panic!("write {list_path:?}: {e}"));
+    if matches!(route, Route::Native) {
+        std::fs::write(list_path, format_list(&hashed)).unwrap_or_else(|e| panic!("write {list_path:?}: {e}"));
+    }
 }
 
 #[test]
 fn regression_pages_match_their_markdown_snapshots() {
+    check_route(Route::Native);
+}
+
+/// The same pages with OCR and table layout on. A regression on the OCR route, the OCR retry or
+/// the table layout changes a page here and nowhere in the native test.
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[test]
+fn regression_pages_match_their_ocr_layout_snapshots() {
+    check_route(Route::OcrLayout);
+}
+
+fn check_route(route: Route) {
     let (skip, write) = (switch(SKIP_VAR), switch(WRITE_VAR));
     assert!(!(skip && write), "{SKIP_VAR} and {WRITE_VAR} conflict: set at most one");
     let in_ci = std::env::var_os("CI").is_some();
@@ -311,11 +389,11 @@ fn regression_pages_match_their_markdown_snapshots() {
     }
     let pages_dir = get_test_documents_dir().join("pdf/regression_pages");
     let list_path = fixtures_dir().join("regression_pages.sha256");
-    let snapshots = fixtures_dir().join("regression_pages");
+    let snapshots = route.snapshots();
     let text = std::fs::read_to_string(&list_path).unwrap_or_else(|e| panic!("read {list_path:?}: {e}"));
     let list = parse_list(&text);
     if write {
-        write_goldens(&pages_dir, &list_path, &snapshots, &list);
+        write_goldens(&pages_dir, &list_path, &snapshots, &list, route);
         return;
     }
 
@@ -324,12 +402,12 @@ fn regression_pages_match_their_markdown_snapshots() {
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
     let regenerate =
-        format!("If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {TEST_COMMAND}");
+        format!("If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}", route.test_command());
     let problems = check_snapshots(&snapshots, &list);
     let header = "Snapshots do not match regression_pages.sha256:";
     assert!(problems.is_empty(), "{}", report(header, &problems, &regenerate));
 
-    let failures = compare_outputs(&extract_all(&pages), &list, &snapshots);
+    let failures = compare_outputs(&extract_all_with(&pages, route), &list, &snapshots);
     let header = format!("{} of {} regression pages failed:", failures.len(), list.len());
     assert!(failures.is_empty(), "{}", report(&header, &failures, &regenerate));
 }
@@ -619,6 +697,7 @@ mod input_checks {
             &list_path,
             &snapshots,
             &list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]),
+            Route::Native,
         );
     }
 
