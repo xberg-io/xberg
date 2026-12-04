@@ -4114,6 +4114,8 @@ mod tests {
             (true, "a\n\\#. b"),
             (true, "a\n\\#\\. b"),
             (false, "a\n\\- b\n\\# c"),
+            (true, "a % note\n\\#. b"),
+            (false, "a % note\n\\#. b"),
         ] {
             let mut builder = InternalDocumentBuilder::new("test");
             builder.push_formula(tex, None, None);
@@ -4128,8 +4130,8 @@ mod tests {
         crate::rendering::render_markdown(&doc)
     }
 
-    /// TeX with a backtick is written in a `math` fence, which the unescape pass must leave alone too,
-    /// also where a list item's prefix indents the fence's lines.
+    /// TeX with a backtick, or a `%` comment in a list item, is written in a `math` fence, which the
+    /// unescape pass must leave alone too, also where a list item's prefix indents the fence's lines.
     #[test]
     fn should_keep_backslash_escapes_and_line_starts_in_a_math_fence() {
         let tex = "a`b \\_c\n\\#. d \\[e\\]";
@@ -4139,6 +4141,7 @@ mod tests {
             builder.push_list(false);
             builder.push_list_item("item", false, vec![], None, None);
             builder.push_formula(tex, None, None);
+            builder.push_formula("a % note\n\\#. b", None, None);
             builder.end_list();
             let markdown = render_escaped(builder, escape_markdown);
             assert!(
@@ -4147,6 +4150,10 @@ mod tests {
             );
             assert!(
                 markdown.contains("\n  ```math\n  a`b \\_c\n  \\#. d \\[e\\]\n  ```"),
+                "escape_markdown={escape_markdown}: {markdown}"
+            );
+            assert!(
+                markdown.contains("\n  ```math\n  a % note\n  \\#. b\n  ```"),
                 "escape_markdown={escape_markdown}: {markdown}"
             );
         }
