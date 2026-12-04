@@ -643,16 +643,16 @@ mod tests {
         assert!(!proof(MAX_SOURCE_PIXELS, usize::MAX).has_prose(&overlap, 0));
     }
 
-    fn prose_after(edit: impl FnOnce(String) -> String, logo_at: Option<&str>) -> PdfDocument {
+    fn prose_after(edit: impl FnOnce(String) -> String, picture_draw: Option<&str>) -> PdfDocument {
         let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
         let page = pdf.get_pages()[&1];
         let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
         let content = edit(String::from_utf8(pdf.get_page_content(page)).unwrap());
-        let content = match logo_at {
-            Some(position) => format!("{content}\nq 40 0 0 14 {position} cm /Lg Do Q"),
+        let content = match picture_draw {
+            Some(draw) => format!("{content}\n{draw}"),
             None => content,
         };
-        if logo_at.is_some() {
+        if picture_draw.is_some() {
             let mut dict = lopdf::Dictionary::new();
             for (key, value) in [("Type", "XObject"), ("Subtype", "Image"), ("ColorSpace", "DeviceGray")] {
                 dict.set(key, lopdf::Object::Name(value.into()));
@@ -718,10 +718,82 @@ mod tests {
 
     #[test]
     fn picture_proof_allows_a_small_picture_in_a_margin_only() {
-        assert!(picture_proof(&prose_after(header_by_td, Some("430 750"))));
-        assert!(picture_proof(&prose_after(header_by_td, Some("430 20"))));
-        assert!(!picture_proof(&prose_after(header_by_td, Some("430 400"))));
-        assert!(!proof(MAX_SOURCE_PIXELS, usize::MAX).has_prose(&prose_after(|c| c, Some("430 750")), 0));
+        assert!(picture_proof(&prose_after(
+            header_by_td,
+            Some("q 40 0 0 14 430 750 cm /Lg Do Q")
+        )));
+        assert!(picture_proof(&prose_after(
+            header_by_td,
+            Some("q 40 0 0 14 430 20 cm /Lg Do Q")
+        )));
+        assert!(!picture_proof(&prose_after(
+            header_by_td,
+            Some("q 40 0 0 14 430 400 cm /Lg Do Q")
+        )));
+        assert!(
+            !proof(MAX_SOURCE_PIXELS, usize::MAX)
+                .has_prose(&prose_after(|c| c, Some("q 40 0 0 14 430 750 cm /Lg Do Q")), 0)
+        );
+    }
+
+    /// The prose fixture with its picture repeated `columns` times across and `rows` times down.
+    fn enlarged_prose(columns: usize, rows: usize) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let image = pdf.get_object_mut((6, 0)).unwrap().as_stream_mut().unwrap();
+        let (width, height) = (1224, 1584);
+        let samples = image.decompressed_content().unwrap();
+        assert_eq!(samples.len(), width * height);
+        let mut enlarged = Vec::with_capacity(samples.len() * columns * rows);
+        for row in samples.chunks(width) {
+            let wide: Vec<u8> = row
+                .iter()
+                .flat_map(|sample| std::iter::repeat_n(*sample, columns))
+                .collect();
+            for _ in 0..rows {
+                enlarged.extend_from_slice(&wide);
+            }
+        }
+        image.dict.set("Width", i64::try_from(width * columns).unwrap());
+        image.dict.set("Height", i64::try_from(height * rows).unwrap());
+        image.set_plain_content(enlarged);
+        image.compress().unwrap();
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_picture_above_the_scanned_picture_cap() {
+        let within = enlarged_prose(2, 1);
+        assert!(1224 * 2 * 1584 <= MAX_SCANNED_PICTURE_PIXELS);
+        assert!(proof(MAX_DOCUMENT_PIXELS, usize::MAX).has_prose_picture(&within, 0));
+        let above = enlarged_prose(2, 2);
+        assert!(1224 * 2 * 1584 * 2 > MAX_SCANNED_PICTURE_PIXELS);
+        assert!(1224 * 2 * 1584 * 2 <= MAX_DOCUMENT_PIXELS);
+        assert!(!proof(MAX_DOCUMENT_PIXELS, usize::MAX).has_prose_picture(&above, 0));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_second_picture_over_the_whole_page() {
+        assert!(!picture_proof(&prose_after(
+            |c| c,
+            Some("q 612 0 0 792 0 0 cm /Lg Do Q")
+        )));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_picture_with_a_skewed_matrix() {
+        let skewed = prose_after(|c| c.replace("612 0 0 792 0 0 cm", "612 0 5 792 0 0 cm"), None);
+        assert!(!picture_proof(&skewed));
+    }
+
+    #[test]
+    fn picture_proof_charges_the_leading_picture_read_to_the_work_budget() {
+        let prose = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
+        let mut counted = proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX);
+        counted.work_left = 100;
+        assert!(counted.has_prose_picture(&prose, 0));
+        assert_eq!(counted.work_left, 100 - 1 - LEADING_PICTURE_OPERATORS * CONTENT_PASSES);
     }
 
     #[test]

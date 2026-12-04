@@ -442,7 +442,11 @@ mod tests {
 
     /// Outlined rows under a running header that a form paints: a rule, a fill or a logo behind its text.
     fn outlined_rows_under_header_form(header: &str) -> PdfDocument {
-        let content = format!("q 1 0 0 1 72 786 cm /Fm0 Do Q\n{}", outlined_rows_ops());
+        outlined_rows_with_body_under_header_form(header, "")
+    }
+
+    fn outlined_rows_with_body_under_header_form(header: &str, body: &str) -> PdfDocument {
+        let content = format!("q 1 0 0 1 72 786 cm /Fm0 Do Q\n{body}{}", outlined_rows_ops());
         page_with_xobjects(
             "0 0 612 792",
             &content,
@@ -526,6 +530,28 @@ mod tests {
         let pages = pages_of(&scanned_page(""), SCAN_TEXT);
         assert_eq!(pages.margin_only, vec![1]);
         assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_margin_only_page_with_a_painting_header_form_is_a_candidate_through_the_route() {
+        for (kind, header) in HEADER_FORMS {
+            let pages = pages_of(&outlined_rows_under_header_form(header), "Running header");
+            assert_eq!(pages.margin_only, vec![1], "a {kind} header form");
+            assert!(pages.sparse_body.is_empty(), "a {kind} header form");
+        }
+    }
+
+    #[test]
+    fn a_page_with_body_text_and_a_painting_header_form_is_no_candidate_through_the_route() {
+        let body = "BT /F1 12 Tf 72 600 Td (Body line) Tj ET\n";
+        for (kind, header) in HEADER_FORMS.iter().skip(1) {
+            let page = outlined_rows_with_body_under_header_form(header, body);
+            let pages = pages_of(&page, "Body line Running header");
+            assert!(
+                pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
+                "a {kind} header form"
+            );
+        }
     }
 
     #[test]
