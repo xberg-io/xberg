@@ -635,6 +635,43 @@ mod tests {
     }
 
     #[test]
+    fn same_span_phone_and_tax_id_resolve_to_the_tax_id_as_on_the_plain_path() {
+        let source = "Steuer-ID 65938214002";
+        for active in [
+            [PiiCategory::Phone, PiiCategory::TaxId],
+            [PiiCategory::TaxId, PiiCategory::Phone],
+        ] {
+            let categories = crate::text::redaction::engine::ordered_categories(&active.into_iter().collect());
+            let requested = HashSet::new();
+            let matchers = Matchers {
+                categories: &categories,
+                countries: &[],
+                requested: &requested,
+                custom: &[],
+                ner: &[],
+                external: &[],
+                builtins: true,
+            };
+            let work = RefCell::new(Work::default());
+            let plan = prepare(
+                source,
+                &matchers,
+                &SecurityLimits::default(),
+                RedactionStrategy::Mask,
+                &work,
+            )
+            .expect("plan succeeds");
+            assert_eq!(
+                plan.matches
+                    .iter()
+                    .map(|m| (m.raw.clone(), m.category.clone(), m.detector.map(|d| d.id)))
+                    .collect::<Vec<_>>(),
+                vec![(10..21, PiiCategory::TaxId, Some("de.tax_id"))]
+            );
+        }
+    }
+
+    #[test]
     fn keyword_flood_reserves_its_keyword_hits() {
         let (without, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
         assert_eq!(without, Ok(0));

@@ -1909,9 +1909,8 @@ fn scan_regexes<'a>(text: &str, matchers: impl Iterator<Item = (PiiCategory, &'a
     out
 }
 
-/// Position of `category` in the fixed precedence among findings on one span:
-/// the national identifier categories, the other built-in categories, then
-/// custom labels by name.
+/// Position of `category` in the fixed scan order: the national identifier
+/// categories, the other built-in categories, then custom labels by name.
 fn category_key(category: &PiiCategory) -> (u8, &str) {
     let rank = match category {
         PiiCategory::NationalId => 0,
@@ -1943,9 +1942,11 @@ fn category_key(category: &PiiCategory) -> (u8, &str) {
     (rank, label)
 }
 
-/// The active categories in [`category_key`] order, so scans run, and
-/// same-span ties resolve, the same way on every run regardless of hash order.
-fn ordered_categories(active: &HashSet<PiiCategory>) -> Vec<PiiCategory> {
+/// The active categories in [`category_key`] order. `active` is a hash set, so
+/// without a fixed order the scan order, and with it which built-in category
+/// wins a same-span tie in [`dedupe_overlaps`] and the literal Markdown plan,
+/// would vary between runs.
+pub(super) fn ordered_categories(active: &HashSet<PiiCategory>) -> Vec<PiiCategory> {
     let mut categories: Vec<PiiCategory> = active.iter().cloned().collect();
     categories.sort_by(|a, b| category_key(a).cmp(&category_key(b)));
     categories
@@ -1956,7 +1957,8 @@ fn ordered_categories(active: &HashSet<PiiCategory>) -> Vec<PiiCategory> {
 /// Strategy: walk matches in (start, -length) order; keep a match only if its
 /// start is at or after the previously-kept end. This is a standard interval
 /// dedupe that prefers earlier and longer spans. Among matches of one span, a
-/// validated national identifier wins, then the [`category_key`] order.
+/// validated national identifier wins, then input order: built-in categories
+/// in scan order, custom literals, custom regexes, NER, then external findings.
 fn dedupe_overlaps(mut matches: Vec<PatternMatch>) -> Vec<PatternMatch> {
     if matches.is_empty() {
         return matches;
@@ -1966,7 +1968,6 @@ fn dedupe_overlaps(mut matches: Vec<PatternMatch>) -> Vec<PatternMatch> {
             .cmp(&b.start)
             .then((b.end - b.start).cmp(&(a.end - a.start)))
             .then_with(|| a.identifier.is_none().cmp(&b.identifier.is_none()))
-            .then_with(|| category_key(&a.category).cmp(&category_key(&b.category)))
     });
     let mut kept: Vec<PatternMatch> = Vec::with_capacity(matches.len());
     for m in matches {
@@ -2174,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn same_span_generic_categories_resolve_in_a_fixed_order() {
+    fn same_span_findings_without_an_identifier_keep_input_order() {
         let at = |category: PiiCategory| PatternMatch {
             start: 0,
             end: 11,
@@ -2183,11 +2184,73 @@ mod tests {
             country: None,
             identifier: None,
         };
-        for matches in [
-            vec![at(PiiCategory::Ssn), at(PiiCategory::Phone)],
-            vec![at(PiiCategory::Phone), at(PiiCategory::Ssn)],
+        for (first, second) in [
+            (PiiCategory::Ssn, PiiCategory::Phone),
+            (PiiCategory::Phone, PiiCategory::Ssn),
+            (PiiCategory::Custom("zulu".into()), PiiCategory::Custom("alpha".into())),
+            (PiiCategory::Custom("vip".into()), PiiCategory::Person),
+            (PiiCategory::Email, PiiCategory::Organization),
         ] {
-            assert_eq!(dedupe_overlaps(matches)[0].category, PiiCategory::Phone);
+            let kept = dedupe_overlaps(vec![at(first.clone()), at(second)]);
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].category, first);
+        }
+    }
+
+    #[test]
+    fn custom_term_beats_an_ner_person_on_the_same_span() {
+        let mut doc = ExtractedDocument {
+            content: "Zarnak Quorlim signed.".to_string(),
+            ..Default::default()
+        };
+        let config = RedactionConfig {
+            custom_terms: vec![crate::core::config::redaction::RedactionTerm::labeled(
+                "vip",
+                "Zarnak Quorlim",
+            )],
+            ..Default::default()
+        };
+        let entities = vec![entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14)];
+
+        redact_with_entities(&mut doc, &config, &entities).expect("redaction must succeed");
+
+        let report = doc.redaction_report.expect("report present");
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .map(|finding| (finding.start, finding.end, finding.category.clone()))
+                .collect::<Vec<_>>(),
+            vec![(0, 14, PiiCategory::Custom("vip".into()))]
+        );
+    }
+
+    #[test]
+    fn two_custom_labels_on_one_span_resolve_in_configuration_order() {
+        for (first, second) in [("zulu", "alpha"), ("alpha", "zulu")] {
+            let mut doc = ExtractedDocument {
+                content: "Ticket QX-1234 closed.".to_string(),
+                ..Default::default()
+            };
+            let config = RedactionConfig {
+                custom_patterns: vec![
+                    crate::core::config::redaction::RedactionPattern::labeled(first, r"QX-\d{4}"),
+                    crate::core::config::redaction::RedactionPattern::labeled(second, r"QX-[0-9]+"),
+                ],
+                ..Default::default()
+            };
+
+            redact_with_entities(&mut doc, &config, &[]).expect("redaction must succeed");
+
+            let report = doc.redaction_report.expect("report present");
+            assert_eq!(
+                report
+                    .findings
+                    .iter()
+                    .map(|finding| (finding.start, finding.end, finding.category.clone()))
+                    .collect::<Vec<_>>(),
+                vec![(7, 14, PiiCategory::Custom(first.into()))]
+            );
         }
     }
 
