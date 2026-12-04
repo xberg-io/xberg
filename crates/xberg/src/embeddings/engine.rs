@@ -9,7 +9,7 @@
 //! inference without mutex contention, and the engine is adapted to Xberg's ONNX Runtime
 //! integration, error handling, embedding configuration and model management. It carries the
 //! applicable fastembed-rs fixes up to v7.8.0, which ATTRIBUTIONS.md lists. The Apache-2.0 text
-//! ships in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
+//! ships in `LICENSE-THIRD-PARTY`.
 
 use ndarray::{Array2, ArrayView, Dim, Dimension, IxDynImpl, s};
 use ort::session::Session;
