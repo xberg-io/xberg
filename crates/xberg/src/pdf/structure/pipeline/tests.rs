@@ -13864,15 +13864,30 @@ static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super:
     page_height_pts: 792.0,
 }];
 
+/// The media box is 100 points taller than the crop box, so the layout height (892) is not the
+/// top of the page box (792).
+#[cfg(feature = "layout-detection")]
+static FOLIO_LAYOUT_TALL: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
+    page_width_pts: 612.0,
+    page_height_pts: 892.0,
+}];
+
 /// With layout detection on, the isolated-folio frame comes from the page box alone. A box
 /// that starts at 100 and ends at the media top of 792 holds the header at y 780; pairing
-/// the box bottom with the media height put the frame top at 892 and rejected it.
+/// the box bottom with the media height put the frame top at 892 and rejected it. A layout
+/// taller than the box (a media box above the crop box) gives the same result: the frame
+/// is the box, not the layout height.
 #[cfg(feature = "layout-detection")]
 #[test]
 fn the_isolated_folio_frame_comes_from_one_page_box() {
     let title = "A. B. Author and C. D. Writer";
     let body = "ation. The previous section continues here and develops the same argument with more examples and observations.";
-    for include_headers in [false, true] {
+    for (include_headers, layout) in [
+        (false, &FOLIO_LAYOUT[..]),
+        (true, &FOLIO_LAYOUT[..]),
+        (false, &FOLIO_LAYOUT_TALL[..]),
+        (true, &FOLIO_LAYOUT_TALL[..]),
+    ] {
         let mut folio = seg_at("1116", 60.0, 780.0, 11.0, false);
         folio.width = 23.0;
         let mut author = seg_at(title, 106.0, 780.0, 11.0, false);
@@ -13882,7 +13897,7 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
         let mut config = issue_3650_config(include_headers, false);
         config.strip_repeating_text = false;
         config.k_clusters = 1;
-        config.layout_results = Some(&FOLIO_LAYOUT);
+        config.layout_results = Some(layout);
         let document = build_document_structure_with_native(
             vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
             None,
@@ -13900,4 +13915,35 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
         );
         assert_eq!(markdown.matches(body).count(), 1, "{markdown}");
     }
+}
+
+/// A document that has a structure tree takes its headers from the tree, so the isolated-folio
+/// check does not run on its one page: the author line stays when headers are off.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
+    let title = "A. B. Author and C. D. Writer";
+    let body = "ation. The previous section continues here and develops the same argument with more examples and observations.";
+    let mut folio = seg_at("1116", 60.0, 780.0, 11.0, false);
+    folio.width = 23.0;
+    let mut author = seg_at(title, 106.0, 780.0, 11.0, false);
+    author.width = 164.0;
+    author.is_italic = true;
+    let pdf = issue_3650_page_box_with_crop(612.0, 100.0, 792.0);
+    let mut config = issue_3650_config(false, false);
+    config.strip_repeating_text = false;
+    config.k_clusters = 1;
+    config.used_structure_tree = true;
+    config.layout_results = Some(&FOLIO_LAYOUT);
+    let document = build_document_structure_with_native(
+        vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
+        None,
+        Some(&pdf),
+        NativeTableInputs::default(),
+        config,
+        TABLE_MODEL_LOADERS,
+    )
+    .expect("structure extraction succeeds");
+    let markdown = crate::rendering::render_markdown(&document);
+    assert_eq!(markdown.matches(title).count(), 1, "{markdown}");
 }
