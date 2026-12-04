@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint or pdf-regression-pages}"
+suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-regression-pages or pdf-regression-pages-ocr}"
 case "$suite" in
 pdf-ocr) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types" ;;
 pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract" ;;
@@ -10,6 +10,7 @@ office-pages) features="office,excel,tokio-runtime" ;;
 api-jobs) features="api,tokio-runtime" ;;
 pdf-table-paint) features="pdf,layout-detection" ;;
 pdf-regression-pages) features="pdf" ;;
+pdf-regression-pages-ocr) features="pdf,ocr,layout-detection,bundle-tessdata-eng" ;;
 *)
   printf 'Unknown focused test suite: %s\n' "$suite" >&2
   exit 2
@@ -725,6 +726,35 @@ pdf-regression-pages)
     exit 1
   fi
   passed=$((passed + expected))
+  ;;
+pdf-regression-pages-ocr)
+  # ~keep The OCR and table-layout read of the same pages. It needs the OCR features, so it is its
+  # own suite: the native suite above builds with `pdf` only and never compiles this test.
+  test_name=regression_pages_match_their_ocr_layout_snapshots
+  expected=1
+  # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite
+  # reads them offline from a copy in its own cache, so no result cache carries over between runs.
+  staged_layout="${XBERG_STAGED_LAYOUT_DIR:-$HOME/.cache/xberg/layout}"
+  if [ ! -d "$staged_layout" ]; then
+    printf 'The layout models are not staged in %s: run the setup-layout-models step first\n' "$staged_layout" >&2
+    exit 1
+  fi
+  mkdir -p "$XBERG_CACHE_DIR"
+  cp -R "$staged_layout" "$XBERG_CACHE_DIR/layout"
+  cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
+  cargo "${cargo_args[@]}" -- --exact "$test_name" --list --color never 2>&1 | tee "$log_dir/list.log"
+  if ! grep -Fxq "$test_name: test" "$log_dir/list.log" ||
+    ! grep -Fxq '1 test, 0 benchmarks' "$log_dir/list.log"; then
+    printf 'Expected exactly one collected test: %s\n' "$test_name" >&2
+    exit 1
+  fi
+  cargo "${cargo_args[@]}" -- --exact "$test_name" --color never 2>&1 | tee "$log_dir/run.log"
+  if ! grep -Fxq "test $test_name ... ok" "$log_dir/run.log" ||
+    ! grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log_dir/run.log"; then
+    printf 'Expected exactly one executed test: %s\n' "$test_name" >&2
+    exit 1
+  fi
+  passed=$((passed + 1))
   ;;
 esac
 if [ "$passed" -ne "$expected" ]; then
