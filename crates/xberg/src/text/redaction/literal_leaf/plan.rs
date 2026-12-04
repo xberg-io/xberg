@@ -35,6 +35,7 @@ impl<'a> Category<'a> {
     fn label_bytes(self) -> usize {
         match self {
             Self::Custom(label) => label.len(),
+            Self::Known(PiiCategory::Custom(label)) => label.len(),
             // Never below the longest label that predates the national categories, so the
             // budget reserved for existing categories stays what it was.
             Self::Known(category) => category_label_str(category).len().max(PRIOR_BUILTIN_LABEL_BOUND),
