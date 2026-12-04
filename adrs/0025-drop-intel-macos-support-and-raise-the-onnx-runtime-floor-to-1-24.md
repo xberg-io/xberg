@@ -51,10 +51,14 @@ the Docker images, but the Intel macOS bindings are no longer a consumer of it.
 
 ### Confirmation
 
-`alef.toml` sets `[workspace.targets] mac_intel = false`, so alef emits no Intel
-macOS target; `mise run alef:verify` fails on drift. `scripts/ci/check-feature-parity.py`
-no longer guards `macos-intel-target`, and the publish workflow contract tests
-(`scripts/ci/test_publish_workflow_contracts.py`) pin the remaining target list.
+The publish workflow contract tests (`scripts/ci/test_publish_workflow_contracts.py`,
+`scripts/ci/test_macos_deployment_target.py`) pin the remaining target and wheel-tag lists,
+and the installer tests (`scripts/install.sh`, the ORT staging scripts, the CLI proxies
+and the macOS PDFium installer) assert that Intel macOS fails closed before any download.
+`alef.toml` sets `[workspace.targets] mac_intel = false`; alef 0.132.8 applies it to the
+napi, Ruby, C#, Dart and Elixir target lists, and the generated Go setup command, Dart
+loader, e2e project files and the NAPI-RS loader still name Intel macOS until the next
+alef release and the next `napi build`.
 
 ## Pros and Cons of the Options
 

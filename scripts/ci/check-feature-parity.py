@@ -55,8 +55,8 @@ CORE_SRC = Path("crates/xberg/src")
 HEIC = frozenset({"heic"})
 
 # candle's gemm-f16 matmul backend carries aarch64 inline asm requiring the `fullfp16` target
-# feature, which the Linux aarch64 runner's rustc baseline lacks. The `full-no-candle` aggregate and
-# the Intel-macOS target drop the candle VLM-OCR leaves for that reason. ~keep
+# feature, which the Linux aarch64 runner's rustc baseline lacks. The `full-no-candle` aggregate drops
+# the candle VLM-OCR leaves for that reason. ~keep
 CANDLE = frozenset(
     {
         "candle-ocr",

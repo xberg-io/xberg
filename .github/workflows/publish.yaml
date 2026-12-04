@@ -5942,7 +5942,7 @@ jobs:
 
           built = ["linux-x64", "linux-arm64", "linux-musl-x64", "linux-musl-arm64", "osx-arm64", "win-x64"]
           # alef renders a runtime package for every PUBLISHED_RUNTIME_IDENTIFIERS entry enabled
-          # in alef.toml, but the publish matrix has no leg for these two. Tracked as a known
+          # in alef.toml, but the publish matrix has no leg for this one. Tracked as a known
           # gap: any other unbuilt RID in the template is drift and fails below.
           known_unbuilt = {"win-arm64"}
           musl_fallbacks = {"linux-musl-x64", "linux-musl-arm64"}
