@@ -243,9 +243,9 @@ impl Engine {
         #[cfg(not(feature = "tokio-runtime"))]
         {
             let _ = (input, config, findings, offset_encoding, max_findings);
-            return Err(crate::XbergError::validation(
+            Err(crate::XbergError::validation(
                 "external redaction extraction requires the tokio-runtime feature".to_string(),
-            ));
+            ))
         }
 
         #[cfg(feature = "tokio-runtime")]

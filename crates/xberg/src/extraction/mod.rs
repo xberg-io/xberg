@@ -52,13 +52,14 @@ pub(crate) mod image_tiff;
 /// HEIF-family (HEIC, HEIF, AVIF) detection and decoding.
 ///
 /// The detector (`is_heif_container`) is always compiled; the decoder
-/// (`decode_heic_to_png`) is gated by the `heic` feature.
+/// (`decode_heic_to_png`) is gated by `heic` and the image extractor's OCR features.
 pub(crate) mod heif;
 
 /// EXIF metadata extraction via `nom-exif` (pure Rust).
 ///
-/// Available under any of `ocr`, `ocr-wasm`, or `heic` so the same tag set
-/// reaches every target without re-implementing the bridge per surface.
+/// Compiled with the image extractor, its only consumer. Within it, the `nom-exif`
+/// bridge needs any of `ocr`, `ocr-wasm`, or `heic`; otherwise a stub returns no tags.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) mod exif;
 
 /// Capacity estimation utilities for string pre-allocation.

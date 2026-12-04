@@ -916,6 +916,8 @@ volumes:
 
 Path to a custom ONNX Runtime shared library. Set this to use a GPU-enabled ONNX Runtime instead of the bundled CPU-only version.
 
+The library must be ONNX Runtime 1.24 or newer.
+
 Required for GPU acceleration (`cuda`, `tensorrt`) with PaddleOCR, layout detection, embeddings, and document orientation detection.
 
 ```bash title="GPU Acceleration Setup"
