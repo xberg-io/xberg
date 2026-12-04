@@ -3016,15 +3016,22 @@ fn whole_document_ocr_hints(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
     config: &ExtractionConfig,
+    band_kept: &[u32],
 ) -> Option<ocr::PageOcrHints> {
     let thresholds = config
         .ocr
         .as_ref()
         .and_then(|ocr| ocr.quality_thresholds.clone())
         .unwrap_or_default();
-    let layers = ocr::clean_native_page_layers(native_text, boundaries.unwrap_or(&[]), None, &thresholds);
+    let mut layers = ocr::clean_native_page_layers(native_text, boundaries.unwrap_or(&[]), None, &thresholds);
+    for (page, layer) in ocr::band_layers(native_text, boundaries.unwrap_or(&[]), band_kept) {
+        layers.entry(page).or_insert(layer);
+    }
     let layers = (!layers.is_empty()).then(|| std::sync::Arc::new(layers));
     let mut hints = automatic_unmapped_text_hints(metadata);
+    if !band_kept.is_empty() {
+        hints.get_or_insert_with(Default::default).band_kept = band_kept.to_vec();
+    }
     if layers.is_some() {
         hints
             .get_or_insert_with(|| ocr::PageOcrHints {

@@ -788,6 +788,20 @@ mod tests {
     }
 
     #[test]
+    fn leading_picture_reads_only_a_positive_axis_matrix() {
+        let draw = |matrix: &str| leading_picture(format!("q {matrix} cm /Lg Do Q").as_bytes()).map(|(name, _)| name);
+        assert_eq!(draw("612 0 0 792 0 0").as_deref(), Some("Lg"));
+        for matrix in [
+            "-612 0 0 792 612 0",
+            "612 0 0 -792 0 792",
+            "612 0 5 792 0 0",
+            "612 5 0 792 0 0",
+        ] {
+            assert_eq!(draw(matrix), None, "{matrix}");
+        }
+    }
+
+    #[test]
     fn picture_proof_charges_the_leading_picture_read_to_the_work_budget() {
         let prose = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
         let mut counted = proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX);
