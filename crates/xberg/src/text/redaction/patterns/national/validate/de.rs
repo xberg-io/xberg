@@ -55,10 +55,14 @@ pub(crate) fn pension_insurance(raw: &str) -> bool {
     compact[11].to_digit(10) == Some(sum % 10)
 }
 
-/// Krankenversichertennummer, per GKV-Spitzenverband, Richtlinie nach § 290 Abs. 2 SGB V,
-/// Anlage 1: the leading letter becomes its two-digit alphabet position, those two digits and the
-/// first eight serial digits are weighted alternately 1,2, and the cross-sums of the products add
-/// up to the check digit modulo 10.
+/// Krankenversichertennummer, unchangeable part, per the GKV-Spitzenverband "Richtlinie zum Aufbau
+/// und zur Vergabe einer Krankenversichertennummer ... nach § 290 SGB V" (Stand 21.10.2025) and its
+/// Anlage 1 "Prüfziffernberechnung für die Krankenversichertennummer nach § 290 SGB V" (Stand
+/// 02.01.2023). An upper-case letter, eight digits and a check digit. The Richtlinie excludes digit
+/// sequences with more than three equal digits in a row or containing `666`; this is applied to the
+/// eight allocated digits. Per Anlage 1 the letter becomes its two-digit alphabet position (A = 01),
+/// the ten digits are weighted 1,2,1,2,..., each product is reduced to its cross-sum, and the sum
+/// modulo 10 is the check digit.
 pub(crate) fn health_insurance(raw: &str) -> bool {
     let mut chars = raw.chars();
     let Some(position) = chars.next().and_then(letter_position) else {
@@ -69,8 +73,12 @@ pub(crate) fn health_insurance(raw: &str) -> bool {
         return false;
     }
     let serial = digits_of(rest);
+    let allocated = &serial[..8];
+    if allocated.windows(4).any(|w| w.iter().all(|&d| d == w[0])) || allocated.windows(3).any(|w| w == [6, 6, 6]) {
+        return false;
+    }
     let mut digits = vec![position / 10, position % 10];
-    digits.extend(&serial[..8]);
+    digits.extend(allocated);
     let sum: u32 = digits
         .iter()
         .enumerate()
@@ -104,6 +112,20 @@ mod tests {
         assert!(!pension_insurance("21150685K428"));
         assert!(pension_insurance("65010190M122"));
         assert!(!pension_insurance("65010190M125"));
+    }
+
+    #[test]
+    fn health_insurance_matches_the_anlage_1_examples() {
+        assert!(health_insurance("A000500015"));
+        assert!(health_insurance("C000500021"));
+    }
+
+    #[test]
+    fn health_insurance_rejects_excluded_digit_sequences_despite_valid_checksum() {
+        assert!(!health_insurance("A111123451"));
+        assert!(!health_insurance("A123666786"));
+        assert!(health_insurance("A111234569"));
+        assert!(health_insurance("B660123458"));
     }
 
     #[test]
