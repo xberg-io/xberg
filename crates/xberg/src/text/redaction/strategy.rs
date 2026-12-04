@@ -79,102 +79,96 @@ pub fn apply_strategy(
     }
 }
 
-/// Byte length of the longest built-in category label, `"health_insurance_id"`;
-/// a test over every variant keeps it current.
-pub(super) const MAX_BUILTIN_LABEL_LEN: usize = 19;
-
 /// Stable lower-case label for a category used to build token names.
-pub(super) fn category_label(category: &PiiCategory) -> String {
+fn category_label(category: &PiiCategory) -> String {
+    category_label_str(category).to_owned()
+}
+
+/// [`category_label`] without the allocation: a built-in category's wire name,
+/// or the custom label.
+pub(super) fn category_label_str(category: &PiiCategory) -> &str {
     match category {
-        PiiCategory::Email => "email".into(),
-        PiiCategory::Phone => "phone".into(),
-        PiiCategory::Ssn => "ssn".into(),
-        PiiCategory::CreditCard => "credit_card".into(),
-        PiiCategory::PostalCode => "postal_code".into(),
-        PiiCategory::IpAddress => "ip_address".into(),
-        PiiCategory::Iban => "iban".into(),
-        PiiCategory::SwiftBic => "swift_bic".into(),
-        PiiCategory::DateOfBirth => "date_of_birth".into(),
-        PiiCategory::Person => "person".into(),
-        PiiCategory::Organization => "organization".into(),
-        PiiCategory::Location => "location".into(),
-        PiiCategory::NationalId => "national_id".into(),
-        PiiCategory::TaxId => "tax_id".into(),
-        PiiCategory::SocialSecurityId => "social_security_id".into(),
-        PiiCategory::HealthInsuranceId => "health_insurance_id".into(),
-        PiiCategory::IdentityDocument => "identity_document".into(),
-        PiiCategory::PassportNumber => "passport_number".into(),
-        PiiCategory::DriverLicense => "driver_license".into(),
-        PiiCategory::VatId => "vat_id".into(),
-        PiiCategory::Custom(label) => label.clone(),
+        PiiCategory::Email => "email",
+        PiiCategory::Phone => "phone",
+        PiiCategory::Ssn => "ssn",
+        PiiCategory::CreditCard => "credit_card",
+        PiiCategory::PostalCode => "postal_code",
+        PiiCategory::IpAddress => "ip_address",
+        PiiCategory::Iban => "iban",
+        PiiCategory::SwiftBic => "swift_bic",
+        PiiCategory::DateOfBirth => "date_of_birth",
+        PiiCategory::Person => "person",
+        PiiCategory::Organization => "organization",
+        PiiCategory::Location => "location",
+        PiiCategory::NationalId => "national_id",
+        PiiCategory::TaxId => "tax_id",
+        PiiCategory::SocialSecurityId => "social_security_id",
+        PiiCategory::HealthInsuranceId => "health_insurance_id",
+        PiiCategory::IdentityDocument => "identity_document",
+        PiiCategory::PassportNumber => "passport_number",
+        PiiCategory::DriverLicense => "driver_license",
+        PiiCategory::VatId => "vat_id",
+        PiiCategory::Custom(label) => label,
     }
+}
+
+/// Every built-in variant. The exhaustive match fails to compile when a
+/// variant is added without being listed here.
+#[cfg(test)]
+pub(super) fn builtin_categories() -> Vec<PiiCategory> {
+    let all = vec![
+        PiiCategory::Email,
+        PiiCategory::Phone,
+        PiiCategory::Ssn,
+        PiiCategory::CreditCard,
+        PiiCategory::PostalCode,
+        PiiCategory::IpAddress,
+        PiiCategory::Iban,
+        PiiCategory::SwiftBic,
+        PiiCategory::DateOfBirth,
+        PiiCategory::Person,
+        PiiCategory::Organization,
+        PiiCategory::Location,
+        PiiCategory::NationalId,
+        PiiCategory::TaxId,
+        PiiCategory::SocialSecurityId,
+        PiiCategory::HealthInsuranceId,
+        PiiCategory::IdentityDocument,
+        PiiCategory::PassportNumber,
+        PiiCategory::DriverLicense,
+        PiiCategory::VatId,
+    ];
+    for category in &all {
+        match category {
+            PiiCategory::Email
+            | PiiCategory::Phone
+            | PiiCategory::Ssn
+            | PiiCategory::CreditCard
+            | PiiCategory::PostalCode
+            | PiiCategory::IpAddress
+            | PiiCategory::Iban
+            | PiiCategory::SwiftBic
+            | PiiCategory::DateOfBirth
+            | PiiCategory::Person
+            | PiiCategory::Organization
+            | PiiCategory::Location
+            | PiiCategory::NationalId
+            | PiiCategory::TaxId
+            | PiiCategory::SocialSecurityId
+            | PiiCategory::HealthInsuranceId
+            | PiiCategory::IdentityDocument
+            | PiiCategory::PassportNumber
+            | PiiCategory::DriverLicense
+            | PiiCategory::VatId
+            | PiiCategory::Custom(_) => {}
+        }
+    }
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every built-in variant. The exhaustive match fails to compile when a
-    /// variant is added without being listed here.
-    fn builtin_categories() -> Vec<PiiCategory> {
-        let all = vec![
-            PiiCategory::Email,
-            PiiCategory::Phone,
-            PiiCategory::Ssn,
-            PiiCategory::CreditCard,
-            PiiCategory::PostalCode,
-            PiiCategory::IpAddress,
-            PiiCategory::Iban,
-            PiiCategory::SwiftBic,
-            PiiCategory::DateOfBirth,
-            PiiCategory::Person,
-            PiiCategory::Organization,
-            PiiCategory::Location,
-            PiiCategory::NationalId,
-            PiiCategory::TaxId,
-            PiiCategory::SocialSecurityId,
-            PiiCategory::HealthInsuranceId,
-            PiiCategory::IdentityDocument,
-            PiiCategory::PassportNumber,
-            PiiCategory::DriverLicense,
-            PiiCategory::VatId,
-        ];
-        for category in &all {
-            match category {
-                PiiCategory::Email
-                | PiiCategory::Phone
-                | PiiCategory::Ssn
-                | PiiCategory::CreditCard
-                | PiiCategory::PostalCode
-                | PiiCategory::IpAddress
-                | PiiCategory::Iban
-                | PiiCategory::SwiftBic
-                | PiiCategory::DateOfBirth
-                | PiiCategory::Person
-                | PiiCategory::Organization
-                | PiiCategory::Location
-                | PiiCategory::NationalId
-                | PiiCategory::TaxId
-                | PiiCategory::SocialSecurityId
-                | PiiCategory::HealthInsuranceId
-                | PiiCategory::IdentityDocument
-                | PiiCategory::PassportNumber
-                | PiiCategory::DriverLicense
-                | PiiCategory::VatId
-                | PiiCategory::Custom(_) => {}
-            }
-        }
-        all
-    }
-
-    #[test]
-    fn max_builtin_label_len_is_the_longest_builtin_label() {
-        let longest = builtin_categories()
-            .iter()
-            .map(|category| category_label(category).len())
-            .max();
-        assert_eq!(longest, Some(MAX_BUILTIN_LABEL_LEN));
-    }
 
     #[test]
     fn builtin_labels_round_trip_through_the_wire_name() {

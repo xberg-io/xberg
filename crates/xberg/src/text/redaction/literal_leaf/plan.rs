@@ -2,7 +2,7 @@ use super::{Error, Limits, Range, Work, projection};
 use crate::extractors::security::SecurityLimits;
 use crate::text::redaction::patterns::national::{self, Detector};
 use crate::text::redaction::patterns::{BorrowedMatch, visit_category_in};
-use crate::text::redaction::strategy::MAX_BUILTIN_LABEL_LEN;
+use crate::text::redaction::strategy::category_label_str;
 use crate::types::redaction::{PiiCategory, RedactionFinding, RedactionStrategy};
 use std::{cell::RefCell, collections::HashSet, mem::size_of};
 
@@ -32,8 +32,7 @@ impl<'a> Category<'a> {
     fn label_bytes(self) -> usize {
         match self {
             Self::Custom(label) => label.len(),
-            Self::Known(PiiCategory::Custom(label)) => label.len(),
-            Self::Known(_) => MAX_BUILTIN_LABEL_LEN,
+            Self::Known(category) => category_label_str(category).len(),
         }
     }
     fn same(self, other: Self) -> bool {
@@ -632,6 +631,24 @@ mod tests {
             prepare(source, &matchers, &security, RedactionStrategy::Mask, &work).map(|plan| plan.matches.len());
         let reserved = work.borrow().reserved;
         (result, reserved)
+    }
+
+    #[test]
+    fn each_builtin_label_bound_is_its_own_label_length() {
+        for category in crate::text::redaction::strategy::builtin_categories() {
+            let label = serde_json::to_value(&category).expect("category serializes");
+            let label = label.as_str().expect("built-in categories serialize as strings");
+            assert_eq!(Category::Known(&category).label_bytes(), label.len(), "{label}");
+        }
+        assert_eq!(Category::Known(&PiiCategory::Ssn).label_bytes(), 3);
+        assert_eq!(
+            replacement_bound(RedactionStrategy::TokenReplace, Category::Known(&PiiCategory::Email)),
+            Ok("[email_4294967295]".len())
+        );
+        assert_eq!(
+            Category::Known(&PiiCategory::Custom("employee".into())).label_bytes(),
+            "employee".len()
+        );
     }
 
     #[test]
