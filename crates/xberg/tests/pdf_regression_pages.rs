@@ -401,8 +401,10 @@ fn check_route(route: Route) {
         let header = "Regression page PDFs do not match regression_pages.sha256:";
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
-    let regenerate =
-        format!("If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}", route.test_command());
+    let regenerate = format!(
+        "If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}",
+        route.test_command()
+    );
     let problems = check_snapshots(&snapshots, &list);
     let header = "Snapshots do not match regression_pages.sha256:";
     assert!(problems.is_empty(), "{}", report(header, &problems, &regenerate));
