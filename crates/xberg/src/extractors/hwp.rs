@@ -94,15 +94,17 @@ fn build_hwp_internal_document(hwp_doc: &HwpDocument) -> InternalDocument {
     }
 
     for section in &hwp_doc.sections {
-        for para in &section.paragraphs {
-            push_hwp_paragraph(&mut builder, para, &hwp_doc.char_shapes);
-        }
-
-        // #105/#236 — tables were previously not read from the parsed model at all.
-        for table in &section.tables {
-            if !table.rows.is_empty() {
+        // Tables are recorded in reading order, each after the paragraph that anchors it
+        // (#105/#236 read them from the model; they used to follow the whole section).
+        let mut tables = section.tables.iter().filter(|table| !table.rows.is_empty()).peekable();
+        for (index, para) in section.paragraphs.iter().enumerate() {
+            while let Some(table) = tables.next_if(|table| table.paragraphs_before <= index) {
                 builder.push_table_from_cells(&table.rows, None, None);
             }
+            push_hwp_paragraph(&mut builder, para, &hwp_doc.char_shapes);
+        }
+        for table in tables {
+            builder.push_table_from_cells(&table.rows, None, None);
         }
     }
 
@@ -350,6 +352,7 @@ mod tests {
                     vec!["Name".to_string(), "Age".to_string()],
                     vec!["Alice".to_string(), "30".to_string()],
                 ],
+                paragraphs_before: 0,
             }],
         };
         let hwp_doc = HwpDocument {
@@ -366,6 +369,48 @@ mod tests {
                 vec!["Name".to_string(), "Age".to_string()],
                 vec!["Alice".to_string(), "30".to_string()],
             ]
+        );
+    }
+
+    #[test]
+    fn should_place_each_table_after_the_paragraph_that_anchors_it() {
+        let paragraph = |text: &str| Paragraph {
+            text: Some(crate::extraction::hwp::model::ParaText {
+                content: text.to_string(),
+            }),
+            ..Paragraph::default()
+        };
+        let table = |cell: &str, paragraphs_before: usize| HwpTable {
+            rows: vec![
+                vec![cell.to_string(), "x".to_string()],
+                vec!["y".to_string(), "z".to_string()],
+            ],
+            paragraphs_before,
+        };
+        let section = Section {
+            paragraphs: vec![paragraph("Title"), paragraph("Body"), paragraph("Closing")],
+            tables: vec![table("first", 0), table("second", 2), table("last", 3)],
+        };
+        let hwp_doc = HwpDocument {
+            sections: vec![section],
+            ..HwpDocument::default()
+        };
+
+        let internal_doc = build_hwp_internal_document(&hwp_doc);
+
+        let order: Vec<String> = internal_doc
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { table_index } => {
+                    format!("table:{}", internal_doc.tables[table_index as usize].cells[0][0])
+                }
+                _ => element.text.clone(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec!["table:first", "Title", "Body", "table:second", "Closing", "table:last"]
         );
     }
 
