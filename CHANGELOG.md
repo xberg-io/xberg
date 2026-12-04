@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust):** the `full-no-heic` feature is removed. Use `full`, or the new `full-no-candle` (`full` without the Candle OCR backends) where `full-no-heic` was used to leave Candle out.
 - **release:** the `xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip` archive is no longer published: the regular Windows archive carries no LGPL or GPL codec either.
 - **Breaking (release):** Intel macOS (`x86_64-apple-darwin`) is no longer supported. No Python wheel, CLI archive, CLI proxy wheel or Go FFI library is built for it, and the Rust `macos-intel-target` and `xberg-cli` `macos-intel` features are removed, because ONNX Runtime 1.24 and later ship no x86_64 macOS build. Apple Silicon (`aarch64-apple-darwin`) is unchanged.
+- **Breaking (Rust):** the `ort` crate now targets ONNX Runtime API 24 (was 18), because no shipped target needs an older runtime since Intel macOS was dropped (ADR 0025): the packages and glibc images bundle 1.32, and the Alpine images link Alpine's onnxruntime (1.24.4 in 3.24, 1.30 in edge). Anyone who loads an ONNX Runtime 1.18-1.23, whether as a library user through `ort-dynamic` or by pointing `ORT_DYLIB_PATH` at it from the CLI or a Docker image, must move to 1.24 or newer; the runtimes bundled with the language packages, CLI archives and Docker images are compatible.
 
 ### Fixed
 
@@ -102,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **docx:** a table's style, width, alignment, layout, look, borders, cell margins, indent and caption now come from its current `w:tblPr`, not from the older properties a tracked formatting change (`w:tblPrChange`) records, so a table whose caption was changed is no longer extracted with its old caption. A property after the `w:tblPrChange` is no longer ignored. The column widths in `w:tblGridChange` (the table's previous grid) are no longer added to the table's grid. (#3658)
 - **doc:** a table nested inside another table's cell keeps its text only in the nested table, with its rows and columns intact, instead of also flattening that text into the outer cell. (#3673)
 - **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), an en dash (U+2013) that opens a number is compared as a minus, as `-` and U+2212 are, so an answer that drops the sign no longer replaces the native table or paragraph, and one that writes the value with `-` now does.
+- **chunking:** when a single character already exceeds the chunk budget, as with a tokenizer that adds special tokens to every text and a very small `max_characters`, it becomes a chunk on its own instead of being merged with the next character when the sizer counts that pair no higher, which put that chunk over the budget too. (#3406)
 
 ## [1.5.5] - 2026-11-30
 
