@@ -405,8 +405,7 @@ where
         let mut end = self.cursor;
         let mut equals_found = false;
         let mut high = self.next_sections.len().saturating_sub(1);
-        let mut successful_index = None;
-        let mut successful_chunk_size = None;
+        let mut lookahead_from = None;
 
         while low <= high {
             let mid = low + (high - low) / 2;
@@ -420,23 +419,20 @@ where
                 Ordering::Less => {
                     if text_end > end {
                         end = text_end;
-                        successful_index = Some(mid);
-                        successful_chunk_size = Some(chunk_size);
+                        lookahead_from = Some((mid, chunk_size));
                     }
                 }
                 Ordering::Equal => {
                     if text_end < end || !equals_found {
                         end = text_end;
-                        successful_index = Some(mid);
-                        successful_chunk_size = Some(chunk_size);
+                        lookahead_from = Some((mid, chunk_size));
                     }
                     equals_found = true;
                 }
                 Ordering::Greater => {
                     if mid == 0 && start == end {
-                        end = text_end;
-                        successful_index = Some(mid);
-                        successful_chunk_size = Some(chunk_size);
+                        // Not accepted yet: a longer prefix can still size within capacity.
+                        lookahead_from = Some((mid, chunk_size));
                     }
                 }
             }
@@ -450,23 +446,27 @@ where
             }
         }
 
-        if let (Some(successful_index), Some(chunk_size)) = (successful_index, successful_chunk_size) {
-            let mut range = successful_index..self.next_sections.len();
-            range.next();
-
-            for index in range {
-                let (offset, str) = self.next_sections[index];
+        if let Some((index, chunk_size)) = lookahead_from {
+            for &(offset, str) in &self.next_sections[index + 1..] {
                 let text_end = offset + str.len();
                 let chunk = self.text.get(start..text_end)?;
                 let size = self.chunk_sizer.chunk_size(start, chunk, self.trim);
                 if size <= chunk_size {
-                    if text_end > end {
+                    if size <= self.capacity.max && text_end > end {
                         end = text_end;
                     }
                 } else {
                     break;
                 }
             }
+        }
+
+        // No prefix fits. Level selection only falls back to a section it has not proven to fit at
+        // the `Char` level, so the first section is a single indivisible `char`: emit it alone,
+        // never merged with neighbours the sizer charges no more for, which would also be over capacity.
+        if end == start {
+            let (offset, first) = self.next_sections[0];
+            end = offset + first.len();
         }
 
         Some((start, end))
