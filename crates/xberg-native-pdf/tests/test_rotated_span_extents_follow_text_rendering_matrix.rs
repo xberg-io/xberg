@@ -103,6 +103,37 @@ fn turn_in_the_ctm_measures_like_the_same_turn_in_the_text_matrix() {
     );
 }
 
+#[test]
+fn quarter_turns_in_the_ctm_and_the_text_matrix_that_cancel_measure_in_the_reading_frame() {
+    // The CTM turns 90 degrees and the text matrix turns 270 degrees with scales 10 and 12. The net
+    // baseline is horizontal, and the rendering matrix is diag(10, 12): advance 10, size across 12.
+    let cancelling = "q 0 1 -1 0 700 0 cm BT /F1 1 Tf 0 -10 12 0 300 400 Tm (alpha) Tj ET Q";
+    let (width, height, font_size) = only_span(cancelling);
+    let (ref_width, _, _) = only_span(&word_with_matrix("10 0 0 10"));
+    assert!(
+        (width - ref_width).abs() < EPS,
+        "advance {width} differs from {ref_width} of the same word at the same advance scale"
+    );
+    assert!((height - 12.0).abs() < EPS, "height {height}, expected 12");
+    assert!((font_size - 12.0).abs() < EPS, "font size {font_size}, expected 12");
+}
+
+#[test]
+fn quarter_turn_in_the_ctm_with_a_sheared_text_matrix_measures_in_the_reading_frame() {
+    // The text matrix keeps the baseline horizontal and only the CTM turns it. The rendering matrix is
+    // `0 -10 12 -3`: advance 10 and size across 120 / 10 = 12. The column norms of the other order
+    // would give 12.4 and 10.4.
+    let in_ctm = "q 0 -1 1 0 0 700 cm BT /F1 1 Tf 10 0 3 12 300 400 Tm (alpha) Tj ET Q";
+    let (width, height, font_size) = only_span(in_ctm);
+    let (ref_width, _, _) = only_span(&word_with_matrix("0 -10 12 -3"));
+    assert!(
+        (width - ref_width).abs() < EPS,
+        "advance {width} differs from {ref_width} of the same turn in the text matrix"
+    );
+    assert!((height - 12.0).abs() < EPS, "height {height}, expected 12");
+    assert!((font_size - 12.0).abs() < EPS, "font size {font_size}, expected 12");
+}
+
 /// Draws `count` copies of `WORD`, each with its own text matrix, along the writing direction
 /// `(dx, dy)`. The pitch is hard-coded from the font: the advance of `WORD` at font size 1 is
 /// `WORD_ADVANCE` (Helvetica widths 556, 556, 222, 556, 556 in thousandths), times the advance scale
