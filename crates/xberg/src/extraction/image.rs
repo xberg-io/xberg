@@ -807,16 +807,7 @@ pub(crate) fn extract_image_metadata_for_processing(
         let exif_data = extract_exif_data(bytes);
         #[cfg(feature = "heic")]
         {
-            use xberg_libheif::HeifContext;
-
-            crate::extraction::heif::require_libheif()?;
-            let context = HeifContext::read_from_bytes(bytes)
-                .map_err(|error| XbergError::parsing(format!("Failed to read HEIF container: {error}")))?;
-            let handle = context
-                .primary_image_handle()
-                .map_err(|error| XbergError::parsing(format!("Failed to read HEIF primary image handle: {error}")))?;
-            let width = handle.width();
-            let height = handle.height();
+            let (width, height) = crate::extraction::heif::heifer_image_size(bytes)?;
             let decoded_bytes =
                 decoded_byte_count(width, height, u64::from(image::ColorType::Rgba8.bytes_per_pixel()))?;
             budget.validate(width, height, decoded_bytes)?;

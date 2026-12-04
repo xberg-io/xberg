@@ -35,11 +35,9 @@ node_package_manager = "pnpm"
 
 # Extra licenses declared in a generated Maven POM's <licenses> block, after the
 # project's MIT entry: the native libraries the Java and Kotlin packages bundle.
-# The notice bundle (THIRD_PARTY_LICENSES.md) carries every license text and the
-# written offer for the LGPL components. ~keep
+# The notice bundle (THIRD_PARTY_LICENSES.md) carries every license text. ~keep
 [workspace.package_metadata]
 additional_licenses = [
-  { name = "LGPL-3.0-or-later", url = "https://www.gnu.org/licenses/lgpl-3.0.html", comments = "libheif and libde265, bundled for HEIC/AVIF" },
   { name = "MPL-2.0", url = "https://www.mozilla.org/MPL/2.0/", comments = "libwpd and librevenge, statically linked for WordPerfect" },
   { name = "Apache-2.0", url = "https://www.apache.org/licenses/LICENSE-2.0", comments = "Tesseract OCR, bundled on the OCR channels" },
   { name = "BSD-3-Clause", url = "https://opensource.org/license/bsd-3-clause", comments = "PDFium, bundled for PDF rendering" },
@@ -1712,9 +1710,6 @@ default_features = false
 
 [crates.ruby]
 gem_name = "xberg"
-# Keep HEIC out of generated wrapper defaults and the core dependency so the
-# MinGW target override cannot be widened back to the unsupported full set.
-excluded_default_features = ["heic"]
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
@@ -2071,10 +2066,10 @@ prefix = "xberg"
 header_name = "xberg.h"
 lib_name = "xberg_ffi"
 visitor_callbacks = false
-# Declare `full-no-heic` as an opt-in passthrough (kept out of `default`) so the
-# swift-bridge shim can depend on `xberg-ffi` with that feature — heic's
-# `libheif-sys` build.rs cannot cross-compile. Not part of the auto-generated
-# passthrough set, so it must be listed here.
+# Declare `full-no-candle` as an opt-in passthrough (kept out of `default`) so the
+# swift-bridge shim can depend on `xberg-ffi` with that feature (candle stays off
+# the cross-compiled Swift targets). Not part of the auto-generated passthrough
+# set, so it must be listed here.
 #
 # `pdf-pdfium` is here for the same reason and must stay out of `default`: the
 # engine dlopen()s libpdfium at run time, so compiling it in by default would
@@ -2097,13 +2092,13 @@ visitor_callbacks = false
 # `candle-ocr` is discovered from cfg gates elsewhere in the shared OCR surface,
 # but native FFI packages do not ship Candle model backends. Declare the feature
 # without enabling it by default so those artifacts remain lean and portable. ~keep
-extra_features = ["full-no-heic", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
+extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
 # Feature list for the desktop `cfg(not(any(android,ios,windows,macos-x86_64)))`
 # core dep. Without this override the FFI crate inherits the global
-# `[[crates]].features`, whose first entry is `full` — that pulls `heic`
-# (`libheif-sys`, no pkg-config cross-compile support) and `candle-*` into the
-# swift-bundle's cross-compiled desktop dep, which broke Swift publishing in
-# v1.0.12. This is the v1.0.11 granular floor: `full` minus heic/candle.
+# `[[crates]].features`, whose first entry is `full` — that pulls `candle-*` (and,
+# until heifer, the native libheif) into the swift-bundle's cross-compiled desktop
+# dep, which broke Swift publishing in v1.0.12. This is the granular floor: `full`
+# minus candle.
 #
 # Go, Java, C#, and Zig consume this one native library. Their feature arrays
 # below MUST remain byte-for-byte equivalent to this list: Alef filters each
@@ -2114,7 +2109,7 @@ features = [
   "pdf",
   # GH#1387: these eight must be listed explicitly here. alef matches the LITERAL
   # feature strings in this list, and this ffi list deliberately omits "full"
-  # (cf7fa0533d, to keep libheif out of no-heic consumers such as Swift's
+  # (cf7fa0533d, to keep the then-native heic out of consumers such as Swift's
   # cross-compiled Linux targets). Without them a regen rewrites
   # crates/xberg-ffi/Cargo.toml without them and silently reverts a0583843a3 --
   # which is exactly what the pending regen had already done before this was caught.
@@ -2124,6 +2119,7 @@ features = [
   "hwpx",
   "iwork",
   "wordperfect",
+  "heic",
   "mdx",
   "xml",
   "qr-codes",
@@ -2180,8 +2176,8 @@ features = [
   # Restored after a second silent drop (the GH#1387 shape recurring): these were in core
   # `full` but absent here, so every C-FFI binding -- Java, Go, C#, Swift, Zig, C -- shipped
   # without them, and Java's summarization e2e got a null `summary()` while node passed the
-  # same fixture. `heic`, `formats` (which contains heic), `candle-vlm-ocr` and `services`
-  # stay out on purpose; the GH#1387 regression test carries the reason for each. ~keep
+  # same fixture. `formats`, `candle-vlm-ocr` and `services` stay out on purpose; the
+  # GH#1387 regression test carries the reason for each. ~keep
   "analysis",
   "redaction-ml",
   "redaction-rehydrate",
@@ -2301,6 +2297,7 @@ features = [
   "hwpx",
   "iwork",
   "wordperfect",
+  "heic",
   "mdx",
   "xml",
   "qr-codes",
@@ -2445,6 +2442,7 @@ features = [
   "hwpx",
   "iwork",
   "wordperfect",
+  "heic",
   "mdx",
   "xml",
   "qr-codes",
@@ -2527,14 +2525,7 @@ style = "frb"
 exclude_types = ["ChunkClassificationEnrichmentConfig"]
 # Wrapper defaults must not re-enable the ORT feature on mobile. Desktop core
 # capabilities remain selected by the explicit desktop dependency override below. ~keep
-excluded_default_features = [
-  "heic",
-  "embeddings",
-  "reranker",
-  "sparse-embeddings",
-  "late-interaction",
-  "layout-detection",
-]
+excluded_default_features = ["embeddings", "reranker", "sparse-embeddings", "late-interaction", "layout-detection"]
 features = [
   "pdf",
   "excel",
@@ -2581,6 +2572,7 @@ features = [
   "classification",
   "captioning",
   "qr-codes",
+  "heic",
   "auto-rotate-types",
   "stopwords",
 ]
@@ -2672,6 +2664,7 @@ features = [
   "classification",
   "captioning",
   "qr-codes",
+  "heic",
   "auto-rotate-types",
   "stopwords",
   "simd-utf8",
@@ -2810,13 +2803,12 @@ min_macos_version = "15.0"
 lenient_serde_types = ["TesseractConfig"]
 # Mobile uses tract; preset types stay default while native inference flags remain opt-in.
 # The desktop FFI dependency below retains the full native inference surface. ~keep
-excluded_default_features = ["heic", "layout-detection", "reranker", "late-interaction"]
+excluded_default_features = ["layout-detection", "reranker", "late-interaction"]
 # The swift shim also links `xberg-ffi` directly. Emit that dependency with
-# `default-features = false` + `full-no-heic` so heic (whose `libheif-sys`
-# build.rs cannot cross-compile) is dropped on every cross-compiled swift
-# target. `full-no-heic` is the everything-minus-heic umbrella, so this matches
-# the primary core dep's effective feature set without enumerating each flag.
-ffi_features = ["full-no-heic"]
+# `default-features = false` + `full-no-candle` so candle is dropped on every
+# cross-compiled swift target. `full-no-candle` is the everything-minus-candle umbrella, so this
+# matches the primary core dep's effective feature set without enumerating each flag.
+ffi_features = ["full-no-candle"]
 features = [
   "pdf",
   "excel",
@@ -2826,7 +2818,7 @@ features = [
   "iwork",
   # `wordperfect` is inert for codegen -- nothing in the parsed sources is gated on the
   # literal feature, so it adds no binding surface, and libwpd is already compiled in via
-  # `ffi_features = ["full-no-heic"]` above. It is listed anyway so this dep array stays
+  # `ffi_features = ["full-no-candle"]` above. It is listed anyway so this dep array stays
   # correct on its own rather than only by accident of what the ffi edge happens to carry:
   # if that edge is ever narrowed the way `full` was in cf7fa0533d, swift would silently
   # lose .wpd extraction while the format table kept advertising it -- the GH#1387 shape. ~keep
@@ -2932,7 +2924,7 @@ default_features = false
 
 # The swift-bridge backend injects the xberg-ffi dependency itself. Without these
 # overrides it emits a single unconditional `[dependencies]` entry carrying
-# `ffi_features` (`full-no-heic`), which pulls `sceptre-ocr` -> `sceptre-ocr-ort`.
+# `ffi_features` (`full-no-candle`), which pulls `sceptre-ocr` -> `sceptre-ocr-ort`.
 # Cargo unifies features across every edge to the same resolved package, so that
 # would activate the desktop/server-only ORT path even on targets where the core
 # `xberg` dep above only asks for `android-target`, tripping the `compile_error!`
@@ -2962,6 +2954,7 @@ features = [
   "hwpx",
   "iwork",
   "wordperfect",
+  "heic",
   "mdx",
   "xml",
   "qr-codes",
@@ -3048,6 +3041,7 @@ features = [
   "hwpx",
   "iwork",
   "wordperfect",
+  "heic",
   "mdx",
   "xml",
   "qr-codes",

@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.16.0'
 scope = 'all'
-tree = 'sha256:475d648a8a5575bdcaff445ecc8fdcbf1238cc1f458a9f8e75924c335e13749a'
+tree = 'sha256:bc2cbc8ee874817e38854c21416be18dd85a587088775a82a66c366b788270f7'
 
 [[include]]
 name = 'xberg-bindings'
@@ -179,7 +179,7 @@ digest = 'sha256:f65064543a03d13e672c1ee7847b75da17791a999eda2ac7dfe0e3ca47a4f2e
 name = 'crate-structure'
 source = '.ai-rulez/skills/crate-structure/SKILL.md'
 commit = ''
-digest = 'sha256:a652380f043f7bc56c798ff23597c05e293519caa65075a3af10ec605e6bf43b'
+digest = 'sha256:ac4981cdc365997c4fd89533b0b6baea6feb52d4bcfee4669bc70f54ad40ee17'
 
 [[served]]
 name = 'dependency-awareness'
@@ -221,7 +221,7 @@ digest = 'sha256:1b7b7f94ee0ee2233d41b80f1e9974283932d69f6b9b14447847921ccbf4980
 name = 'feature-flag-conventions'
 source = '.ai-rulez/skills/feature-flag-conventions/SKILL.md'
 commit = ''
-digest = 'sha256:0c79344bea00d1c9c20b509ba0bf500f25dff708eaa5fb58c01f92752b4f1722'
+digest = 'sha256:e38b4c933849f2e1a0ed73b9ccc4d29eb7f5e632bbc7077f6412581453c1de78'
 
 [[served]]
 name = 'ffi-and-language-interop'
@@ -700,7 +700,7 @@ digest = 'sha256:b86575c65e6c3146242b9f013506e67bbf5822774d0ddcb83e7593680f35357
 kind = 'skill'
 id = 'crate-structure'
 path = 'skills/crate-structure'
-digest = 'sha256:a97c3db63ef0b78eda98235f90230bace3f513bc44412f9013ab8e8194220b5a'
+digest = 'sha256:2726714e822af3505536fc3cf980f6de2b149982e3484b6518685ab7f81a5694'
 
 [[item]]
 kind = 'skill'
@@ -718,7 +718,7 @@ digest = 'sha256:e78f9f11da1c30ad347cbcb2f83bb154db1515cca32db5a1ef4294ea912ac28
 kind = 'skill'
 id = 'feature-flag-conventions'
 path = 'skills/feature-flag-conventions'
-digest = 'sha256:fd7b666c471c08cfc64d32b7aa2501fdcc78b3a5549e7b686613a7487b755768'
+digest = 'sha256:388acad17e2439cdd8a045e92125e81934a5e332e6a82b743fe92560761b81fd'
 
 [[item]]
 kind = 'skill'

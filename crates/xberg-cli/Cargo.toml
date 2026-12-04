@@ -38,14 +38,12 @@ name = "xberg"
 path = "src/main.rs"
 
 [features]
-# `formats-no-heic`, not `formats`: HEIC/HEIF decoding links native `libheif`
-# (libheif-sys), which has no build path on a stock Windows toolchain, so
-# `cargo install xberg-cli` failed there building `libheif-sys` (#1361). The
-# default now installs cleanly on every platform; HEIC is opt-in via
-# `--features heic` (or `all`). The prebuilt release binaries, Docker `all`
-# image, and Homebrew bottle re-add `heic` explicitly (CI has libheif). ~keep
+# `formats` includes pure-Rust HEIC/HEIF/AVIF (`heifer`, which replaced native
+# libheif and its #1361 Windows toolchain blocker), so `cargo install xberg-cli`
+# supports HEIC out of the box. `formats-no-heic` stays for the slim `binstall`
+# profile and opt-out builds. ~keep
 default = [
-    "formats-no-heic",
+    "formats",
     "analysis",
     "core-cli",
     "embeddings",
@@ -85,21 +83,19 @@ pdf-pdfium-surface = ["pdf-surface", "xberg/pdf-pdfium"]
 pdf-heuristic = ["pdf-surface"]
 pdf-ocr = ["pdf-heuristic", "ocr-surface", "xberg/ocr"]
 formula-recognition = ["layout-detection", "xberg/formula-recognition"]
-formats = ["pdf-surface", "xberg/formats"]
+formats = ["formats-no-heic", "pdf-surface", "xberg/formats"]
 # `formats` minus `heic`: the same pure-Rust extractor set (pdf, office, excel,
 # email, html, xml, archives, notebook, hwp/hwpx, iwork, wordperfect, svg, mdx)
-# with NO libheif link-time dependency. Backs `legacy-base` (so the base carries
-# no native heic link) and the self-contained `binstall` profile. HEIC stays
-# available wherever `formats`/`heic`/`default` are listed explicitly. ~keep
+# without the HEIC decoder. Backs `legacy-base` and the self-contained `binstall`
+# profile. ~keep
 formats-no-heic = ["pdf-surface", "xberg/formats-no-heic"]
 analysis = ["xberg/analysis"]
 url-surface = []
 core-cli = ["url-surface", "xberg/url-ingestion", "xberg/cli"]
 # Internal compatibility aggregate. Before lean PDF profiles existed, every
 # xberg-cli feature inherited these capabilities from the dependency declaration.
-# Uses `formats-no-heic` (not `formats`) so the base every feature pulls carries
-# no libheif link-time dep; `default`/`all`/`heic` re-add HEIC explicitly. This is
-# what lets the `binstall` profile produce a fully static, dylib-free binary. ~keep
+# Uses `formats-no-heic` (not `formats`); `default`/`all`/`heic` re-add HEIC
+# explicitly. The `binstall` profile builds on it for a fully static binary. ~keep
 legacy-base = ["formats-no-heic", "analysis", "core-cli", "ocr-surface"]
 ort-bundled = ["legacy-base", "xberg/ort-bundled"]
 # Load ONNX Runtime at runtime (dlopen) instead of linking it, so a process that
@@ -183,18 +179,18 @@ summarization-llm = ["legacy-base", "xberg/summarization-llm"]
 # exposes every capability included by xberg's corresponding full feature set.
 transcription = ["legacy-base", "xberg/transcription"]
 heic = ["legacy-base", "formats", "xberg/heic"]
-# `heic` with libheif opened on the first HEIF decode instead of linked, so a PDF or Office run
-# never maps libheif, libde265 and libaom (ADR-0019). The Linux gnu and macOS release CLIs add
-# this and ship the libheif closure beside the binary. Unix only. ~keep
+# Same as `heic`, kept so existing feature lists still build. It opened a native HEIF library on
+# the first decode (ADR-0019); heifer is compiled in and needs no library. ~keep
 heic-dynamic = ["heic", "xberg/heic-dynamic"]
 # Self-contained static single-file CLI for `cargo binstall xberg-cli`. Every
 # capability here is pure-Rust and statically linkable on musl: document
-# extraction (formats-no-heic), analysis, chunking, tree-sitter, URL ingestion,
+# extraction (`formats-no-heic`), analysis, chunking, tree-sitter, URL ingestion,
 # and LLM-http post-processing. Deliberately EXCLUDES everything that needs a
-# shared native library binstall cannot place: no ONNX (`embeddings`,
-# `layout-detection`, `paddle-ocr`, `ner-onnx`), no Tesseract `ocr`, no `heic`.
+# shared native library binstall cannot place -- no ONNX (`embeddings`,
+# `layout-detection`, `paddle-ocr`, `ner-onnx`) and no Tesseract `ocr` -- and
+# omits `heic` (`heifer`, pure Rust) to keep the static binstall binary slimmer.
 # Built with `--no-default-features --features binstall` on both musl arches.
-# ONNX/Tesseract/HEIC remain available via Homebrew and the bundled tarballs. ~keep
+# `heic` ships in `default`, `cargo install xberg-cli`, Homebrew, and the bundled tarballs. ~keep
 binstall = [
     "formats-no-heic",
     "analysis",

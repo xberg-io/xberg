@@ -14,7 +14,6 @@ from pathlib import Path
 
 import yaml
 from test_macos_deployment_target import macos_floor
-from verify_no_gpl_cli_archive import parse_args as parse_no_gpl_args
 from zigbuild_release_contracts import assert_zigbuild_negative_controls, validate_zigbuild_workflow
 
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "publish.yaml"
@@ -30,9 +29,9 @@ PHP_STAGE_SCRIPT = Path(__file__).parent / "stage-php-linux-ort.sh"
 PUBLISHER_BOT = "xberg-dev-publisher[bot]"
 ANDROID_NOTICE_GATE = "Inject canonical notices into the release AAR"
 
-# The CLI release asset set, in `prepare`'s emission order. Xberg ships ten archives: six
-# bundled tarballs (two macOS, gnu/musl per arch), the dynamic Windows zip, its
-# no-GPL/LGPL counterpart, and two static binstall tarballs.
+# The CLI release asset set, in `prepare`'s emission order. Xberg ships nine archives: six
+# bundled tarballs (two macOS, gnu/musl per arch), the Windows zip and two static binstall
+# tarballs.
 CLI_RELEASE_ASSETS = (
     "xberg-cli-aarch64-apple-darwin.tar.gz",
     "xberg-cli-x86_64-apple-darwin.tar.gz",
@@ -41,7 +40,6 @@ CLI_RELEASE_ASSETS = (
     "xberg-cli-aarch64-unknown-linux-musl.tar.gz",
     "xberg-cli-x86_64-unknown-linux-musl.tar.gz",
     "xberg-cli-x86_64-pc-windows-msvc.zip",
-    "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip",
     "xberg-cli-binstall-aarch64-unknown-linux-musl.tar.gz",
     "xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz",
 )
@@ -737,8 +735,7 @@ def test_cli_asset_list_is_shared_by_check_upload_and_verify() -> None:
     workflow = WORKFLOW.read_text()
     names = prepare_cli_asset_names()
     assert names == list(CLI_RELEASE_ASSETS)
-    assert len(names) == 10
-    assert "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip" in names
+    assert len(names) == 9
 
     check_cli = job_block(workflow, "check-cli")
     assert "assets: ${{ needs.prepare.outputs.cli_assets }}" in check_cli
@@ -1234,116 +1231,11 @@ def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
     assert block.count("candle-metal") == 1
 
 
-def test_cli_no_gpl_archive_is_built_without_heic_and_audited() -> None:
+def test_cli_archives_have_no_suffixed_variant() -> None:
+    # The no-GPL Windows ZIP is gone: heifer leaves no codec to compile out. ~keep
     block = workflow_job(WORKFLOW, "cli-binaries")
-    variants = [entry for entry in matrix_entries(block) if entry.get("archive_suffix")]
-    assert [entry["archive_suffix"] for entry in variants] == ["-no-gpl-lgpl"], (
-        "expected exactly one suffixed CLI archive, the no-GPL Windows ZIP"
-    )
-    [variant] = variants
-    assert variant["target"] == "x86_64-pc-windows-msvc"
-    features = variant["cargo_features"].split(",")
-    assert "heic" not in features, "the no-GPL archive must not compile the HEIC/HEIF codecs in"
-    assert {"mcp", "mcp-http", "api"} <= set(features), "it must keep the capabilities the standard Windows ZIP ships"
-
-    [build] = [
-        step for step in block["steps"] if str(step.get("uses", "")).startswith("xberg-io/actions/build-rust-cli@")
-    ]
-    assert "matrix.cargo_features" in build["with"]["extra-cargo-args"], (
-        "the build must consume the same feature list the license audit checks"
-    )
-    [upload] = [step for step in block["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
-    assert upload["with"]["name"] == "cli-${{ matrix.target }}${{ matrix.archive_suffix }}"
-
-    [gate] = [
-        step for step in block["steps"] if step.get("name") == "Verify no GPL/LGPL codecs in the no-GPL CLI archive"
-    ]
-    assert gate["if"] == "runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'"
-    run = gate["run"]
-    assert '--features "$FEATURES"' in run
-    assert "check licenses" in run
-    verifier_args = run.split("verify_no_gpl_cli_archive.py", 1)[1].replace("\\\n", " ")
-    parsed = parse_no_gpl_args(shlex.split(verifier_args))
-    assert set(parsed.required_formats) == {"pdf", "docx", "xlsx"}, (
-        "the gate must prove PDF and Office extraction survived the feature removal"
-    )
-
-    # The shared prepare list is what check-cli, upload-cli-release and verify-assets gate on,
-    # so membership here is what makes the no-GPL archive required by every gate. ~keep
-    assert "xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip" in prepare_cli_asset_names(), (
-        "the completeness gate must cover the new archive"
-    )
-
-
-def test_windows_cli_archive_ships_dynamic_libheif_with_notices() -> None:
-    block = workflow_job(WORKFLOW, "cli-binaries")
-    [package] = [step for step in block["steps"] if step.get("name") == "Package CLI artifact"]
-    run = package["run"]
-    assert "${XBERG_LIBHEIF_DLL_DIR:?}" in run, "the archive must stage the codec DLLs from vcpkg"
-    assert 'if [[ "$SUFFIX" != "-no-gpl-lgpl" ]]' in run, "the no-GPL archive must stay codec-free"
-    assert "stage_windows_heif_dlls.py" in run, "stage only the codec roots and their imports, not *.dll"
-    assert 'cp "$HEIF_BIN"/*.dll' not in run, "a blind glob copy would ship unneeded DLLs"
-    assert '/z.dll"' in run and 'cp "$ZLIB_DLL" "$STAGE/z.dll"' in run, (
-        "xberg.exe imports the vcpkg zlib through libz-sys, so z.dll must ship in every archive variant"
-    )
-    for notice in ("LGPL-3.0.txt", "GPL-3.0.txt", "libheif-COPYING", "libde265-COPYING", "aom-COPYING"):
-        assert notice in run, f"the archive must stage {notice}"
-    assert "GPL-SOURCE-OFFER-windows-heif.txt" in run, "the archive must stage the written source offer"
-    assert '"$STAGE/GPL-SOURCE-OFFER.txt"' in run, "the offer must ship under the archive's notice name"
-
-    [gate] = [
-        step
-        for step in block["steps"]
-        if step.get("name") == "Verify the Windows HEIF archive links libheif dynamically"
-    ]
-    assert gate["if"] == "runner.os == 'Windows' && matrix.archive_suffix != '-no-gpl-lgpl'"
-    assert "verify_windows_heif_archive.py" in gate["run"]
-
-    [tools] = [
-        step
-        for step in block["steps"]
-        if step.get("uses") == "actions/checkout@v7" and step.get("with", {}).get("path") == ".release-tools"
-    ]
-    sparse = tools["with"]["sparse-checkout"]
-    for path in (
-        "scripts/ci/verify_windows_heif_archive.py",
-        "scripts/ci/stage_windows_heif_dlls.py",
-        "scripts/ci/notices/LGPL-3.0.txt",
-        "scripts/ci/notices/GPL-3.0.txt",
-        "scripts/ci/notices/GPL-SOURCE-OFFER-windows-heif.txt",
-    ):
-        assert path in sparse, f"the release-tools checkout must carry {path}"
-
-
-def test_windows_installer_links_libheif_dynamically() -> None:
-    script = (Path(__file__).parents[2] / "scripts/ci/install-system-deps/install-windows.ps1").read_text()
-    assert "libheif[core,aom,libde265]:x64-windows" in script, (
-        "the Windows port must be the dynamic triplet with the GPL x265 encoder disabled"
-    )
-    assert "XBERG_LIBHEIF_DLL_DIR" in script
-    assert "installed\\x64-windows\\bin" in script, "the installer must export where the DLLs live"
-    assert "x64-windows-static-md" in script, "boost and zlib must stay on the static triplet"
-
-    assert '"zlib:x64-windows"' in script, "libz-sys must keep finding a vcpkg zlib under the dynamic triplet"
-    assert "Assert-LibheifArtifacts" in script, "the artifact checks must be a testable function"
-
-    block = workflow_job(WORKFLOW, "cli-binaries")
-    [select] = [step for step in block["steps"] if step.get("name") == "Select the dynamic libheif triplet"]
-    assert select["if"] == "runner.os == 'Windows'", (
-        "the triplet variables must stay unset on Linux and macOS, where an empty value still counts as set"
-    )
-    assert "VCPKGRS_TRIPLET=x64-windows" in select["run"]
-    assert "VCPKGRS_DYNAMIC=1" in select["run"]
-    assert "$GITHUB_ENV" in select["run"]
-    [build] = [
-        step for step in block["steps"] if str(step.get("uses", "")).startswith("xberg-io/actions/build-rust-cli@")
-    ]
-    assert "VCPKGRS_TRIPLET" not in build.get("env", {}), "the build step must not set an empty triplet on non-Windows"
-
-    [setup] = [step for step in block["steps"] if str(step.get("uses", "")).startswith("xberg-io/actions/setup-rust@")]
-    assert setup["with"]["cache-key-prefix"] == "cli-native-v2", (
-        "vcpkg-rs has no rerun-if-env-changed, so a restored target/ from the static triplet must be invalidated"
-    )
+    assert not [entry for entry in matrix_entries(block) if entry.get("archive_suffix") or entry.get("cargo_features")]
+    assert "archive_suffix" not in WORKFLOW.read_text()
 
 
 def test_python_manylinux_arm64_requires_thin_lto_in_container() -> None:
@@ -1547,16 +1439,6 @@ def test_docker_preflight_checks_out_the_resolved_candidate() -> None:
     assert "ref: ${{ needs.prepare.outputs.tag }}" not in block
 
 
-def test_macos_unit_tests_reclaim_artifacts_before_libheif() -> None:
-    script = RUST_UNIT_SCRIPT.read_text()
-    gliner = script.index("cargo test --locked --no-fail-fast -p xberg-gliner")
-    cleanup = script.index('if [ "$(uname -s)" = "Darwin" ]; then', gliner)
-    libheif = script.index("cargo test --locked --no-fail-fast -p xberg-libheif", cleanup)
-    assert gliner < cleanup < libheif
-    cleanup_block = script[cleanup:libheif]
-    assert "mise run rust:clean" in cleanup_block
-
-
 def test_xberg_unit_artifacts_are_reclaimed_before_workspace_tests() -> None:
     script = RUST_UNIT_SCRIPT.read_text()
     xberg = script.index('cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features"')
@@ -1595,7 +1477,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             )
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
-            base = {"full-no-heic", "heic"} if (system, machine) == ("Linux", "aarch64") else {"full"}
+            base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
             assert features == base | {"formula-recognition", "classification-onnx", "bundle-tessdata-eng"}, (
                 system,
                 machine,
@@ -2275,11 +2157,26 @@ def test_unix_cli_loads_a_shipped_onnx_runtime_instead_of_linking_it() -> None:
     assert 'grep -qi onnxruntime <<<"$linked"' in run, "the archive must prove xberg does not link ONNX Runtime"
     assert names.index("Select ONNX Runtime library to ship") < names.index("Package CLI artifact")
     smoke = run.index('bash scripts/ci/smoke-cli-ort.sh "$STAGE"')
+    heic_smoke = run.index('bash scripts/ci/smoke-cli-heic.sh "$STAGE"')
+    windows_heic_smoke = run.index('PATH="$CLEAN_PATH" bash scripts/ci/smoke-cli-heic.sh "$STAGE"')
     for shipped in ('"$STAGE/libonnxruntime.dylib"', '"$STAGE/libonnxruntime.so"'):
         assert run.index(f'cp -L "${{ORT_VENDOR_LIB:?}}" {shipped}') < smoke, "the smoke must run on the staged runtime"
+    assert windows_heic_smoke < run.index('7z a "${STAGE}.zip" "$STAGE"'), (
+        "the HEIC/AVIF smoke must run on the Windows stage before zipping"
+    )
+    assert heic_smoke < run.index('tar -czf "${STAGE}.tar.gz" "$STAGE"'), (
+        "the HEIC/AVIF smoke must run before the archive"
+    )
     assert smoke < run.index('tar -czf "${STAGE}.tar.gz" "$STAGE"'), (
         "the ONNX Runtime smoke must run before the archive"
     )
+    build_step_args = str(steps[build].get("with", {}).get("extra-cargo-args", ""))
+    default_args_match = re.search(r"\|\|\s*'([^']+)'", build_step_args)
+    default_args = default_args_match.group(1) if default_args_match else build_step_args
+    for entry in entries:
+        args = entry.get("extra_cargo_args") or default_args
+        features = entry.get("cargo_features") or args.removeprefix("--features ")
+        assert "heic" in features.split(","), f"{entry['target']}: CLI release must compile heic"
 
 
 def test_ort_smoke_builds_a_session_without_any_loader_override_and_proves_the_shipped_library() -> None:
@@ -2290,38 +2187,6 @@ def test_ort_smoke_builds_a_session_without_any_loader_override_and_proves_the_s
     assert 'grep -qF "$real_stage/libonnxruntime."' in script, "the session must load the staged library"
     assert 'rm -f "$without"/libonnxruntime.*' in script, "the negative control must remove only the runtime"
     assert "grep -q 'ONNX Runtime library not found'" in script, "the negative control must fail in the resolver"
-
-
-def test_unix_cli_opens_a_shipped_libheif_instead_of_linking_it() -> None:
-    block = workflow_job(WORKFLOW, "cli-binaries")
-    entries = matrix_entries(block)
-    for entry in entries:
-        features = entry.get("cargo_features") or entry.get("extra_cargo_args", "").removeprefix("--features ")
-        dynamic = "heic-dynamic" in features.split(",")
-        assert dynamic == ("windows" not in entry["target"]), f"{entry['target']}: heic-dynamic={dynamic}"
-
-    steps = block["steps"]
-    names = [step.get("name") for step in steps]
-    [override] = [step for step in steps if step.get("name") == "Keep libheif out of the CLI link (heic-dynamic)"]
-    assert override["if"] == "runner.os != 'Windows'"
-    assert "[target.%s.heif]\\nrustc-link-lib = []" in override["run"], "the override must drop libheif-sys's -lheif"
-    build = next(
-        index
-        for index, step in enumerate(steps)
-        if str(step.get("uses", "")).startswith("xberg-io/actions/build-rust-cli@")
-    )
-    assert names.index(override["name"]) < build, "the link override must be in place before the CLI compiles"
-
-    [package] = [step for step in steps if step.get("name") == "Package CLI artifact"]
-    run = package["run"]
-    assert 'grep -qi libheif <<<"$linked"' in run, "the archive must prove xberg does not link libheif"
-    for library in ("libheif.1.dylib", "libheif.so.1"):
-        copy = f'cp -L "$heif_libdir/{library}" "$STAGE/{library}"'
-        assert copy in run, f"the archive must ship {library} from the libheif libheif-sys built against"
-    assert 'bash scripts/ci/vendor-native-closure-macos.sh "$STAGE/libheif.1.dylib"' in run
-    assert 'bash scripts/ci/vendor-native-closure.sh "$STAGE/libheif.so.1"' in run
-    smoke = run.index('bash scripts/ci/smoke-cli-heif.sh "$STAGE"')
-    assert smoke < run.index('tar -czf "${STAGE}.tar.gz" "$STAGE"'), "the HEIF smoke must run before the archive"
 
 
 BENCHMARKS_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "benchmarks.yaml"
@@ -2348,7 +2213,6 @@ def test_cli_order_file_is_trained_on_the_release_build_inputs_and_verified() ->
     [verify] = [step for step in steps if step.get("name") == ORDER_FILE_VERIFY]
     [build] = [step for step in steps if str(step.get("uses", "")).startswith("xberg-io/actions/build-rust-cli@")]
     build_index = steps.index(build)
-    assert names.index("Keep libheif out of the CLI link (heic-dynamic)") < names.index(ORDER_FILE_GENERATE)
     assert names.index(ORDER_FILE_GENERATE) < build_index < names.index(ORDER_FILE_VERIFY)
     assert generate["if"] == verify["if"] == "matrix.order_file"
 
@@ -2500,6 +2364,55 @@ def test_mcp_registry_publish_follows_the_npm_proxy_and_never_runs_on_dry_runs()
     for step in ("Install cosign", "Validate server.json", "Authenticate to the MCP Registry"):
         assert re.search(rf"name: {step}\n\s+if: \$\{{\{{ steps.registry.outputs.exists != 'true' \}}\}}", block), step
     assert "mcp-publisher publish server.json" in block
+
+
+def test_macos_elixir_nif_archive_stages_notices_and_runs_load_smoke() -> None:
+    block = workflow_job(WORKFLOW, "elixir-natives")
+    steps = block["steps"]
+    checkout_index = next(
+        index for index, step in enumerate(steps) if step.get("name") == "Checkout macOS Elixir smoke tools"
+    )
+    checkout = steps[checkout_index]
+    assert checkout["if"] == "runner.os == 'macOS'"
+    assert checkout["uses"] == "actions/checkout@v7"
+    assert checkout["with"]["path"] == ".release-tools"
+    sparse = checkout["with"]["sparse-checkout"]
+    assert "scripts/ci/smoke_macos_elixir_archive.exs" in sparse
+    assert "scripts/ci/package-notices.py" in sparse
+
+    smoke_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("name") == "Stage notices and smoke-test the macOS Elixir NIF archive"
+    )
+    smoke = steps[smoke_index]
+    assert smoke["if"] == "runner.os == 'macOS' && needs.prepare.outputs.dry_run != 'true'"
+    run = smoke["run"]
+    assert 'package-notices.py" verify --canonical-root "$GITHUB_WORKSPACE"' in run
+    assert 'smoke_macos_elixir_archive.exs"' in run
+
+    build_index = next(
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("xberg-io/actions/build-elixir-natives@")
+    )
+    upload_index = next(
+        index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert build_index < checkout_index < smoke_index < upload_index
+
+    script = (Path(__file__).parent / "smoke_macos_elixir_archive.exs").read_text(encoding="utf-8")
+    assert '@project_notices ["LICENSE", "THIRD_PARTY_LICENSES.md"]' in script
+    assert "Enum.filter(mapped, &Regex.match?(@codec, Path.basename(&1)))" in script
+    assert '"output_format":{"type":"heif","quality":80}' in script
+    assert "independent.heic" in script and "independent.avif" in script
+
+
+def test_no_release_job_builds_or_ships_libheif() -> None:
+    # heifer replaced libheif: no job may build, link, stage or verify a native HEIF codec.
+    workflow = WORKFLOW.read_text().lower()
+    for needle in ("libheif", "libde265", "heic-dynamic", "build-macos-heif-deps", "xberg-libheif"):
+        assert needle not in workflow, needle
 
 
 if __name__ == "__main__":

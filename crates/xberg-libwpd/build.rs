@@ -56,7 +56,7 @@ mod build_libwpd {
 
     /// vcpkg triplet used for Windows native deps across this workspace's CI
     /// (see `scripts/ci/install-system-deps/install-windows.ps1`, which installs
-    /// `libheif`/`zlib` the same way). Only used for zlib on Windows.
+    /// boost and zlib that way). Only used for zlib on Windows.
     const VCPKG_TRIPLET: &str = "x64-windows-static-md";
 
     /// The OS we are building *for*, per Cargo. See the module docs for why this

@@ -113,7 +113,7 @@ class CustomBuildHook(BuildHookInterface):
         """Force-include every file the release archive staged beside the binary.
 
         The released tarballs already ship the binary's complete native dependency
-        closure next to it: ``libheif.so*`` and friends on linux-gnu (found via an
+        closure next to it: ``libonnxruntime.so`` on linux-gnu (found via an
         ``$ORIGIN`` rpath), ``*.dylib`` on macOS (``@loader_path``), and on musl an
         ``xberg.bin`` plus a ``lib/`` tree that the ``xberg`` launcher script execs
         by relative path. Copying the staged tree wholesale, rather than globbing a
@@ -138,10 +138,10 @@ class CustomBuildHook(BuildHookInterface):
         ``.github/workflows/publish.yaml`` so the wheel cannot drift away from the
         artifact it repackages.
         """
-        if target.endswith("-unknown-linux-gnu") and not list(stage_dir.glob("libheif.so*")):
+        if target.endswith("-unknown-linux-gnu") and not (stage_dir / "libonnxruntime.so").is_file():
             raise RuntimeError(
-                f"no libheif.so* staged beside the binary for {target}; the wheel would "
-                f"fall through to the system libheif at run time. Contents: "
+                f"no libonnxruntime.so staged beside the binary for {target}; the wheel would "
+                f"fall through to the system ONNX Runtime at run time. Contents: "
                 f"{sorted(path.name for path in stage_dir.iterdir())}"
             )
 

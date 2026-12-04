@@ -38,58 +38,6 @@ COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system
 RUN OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" OCR_TESSDATA_DIR=/usr/share/tesseract/tessdata \
     bash /opt/xberg-ocr/build-ocr-linux.sh
 
-# libde265 -- the HEIC decoder -- has NO EPEL 8 package on either arch, so the
-# previous `dnf install "$codec" || true` loop skipped it silently and libheif
-# came out reporting "HEIC: NO". Nothing read that cmake summary line, so the
-# build stayed green while the artifact could not decode a single .heic input.
-# Built from source here instead; the linkage is asserted after the libheif
-# build below rather than trusted. libaom is source-built as well so both
-# codecs carry the qualified upstream security fixes. ~keep
-RUN cd /tmp && \
-    curl -fsSL -o libde265.tar.gz https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz && \
-    echo "554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905  libde265.tar.gz" | sha256sum -c - && \
-    tar -xzf libde265.tar.gz && \
-    cd libde265-1.1.3 && \
-    cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-        -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON -DENABLE_SDL=OFF && \
-    cmake --build build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" && \
-    cmake --install build && \
-    ldconfig && \
-    cd / && rm -rf /tmp/libde265*
-
-RUN cd /tmp && \
-    curl -fsSL -o libaom.tar.gz https://storage.googleapis.com/aom-releases/libaom-3.15.2.tar.gz && \
-    echo "67bb54b245f33ed98600e08269e6139986e48114e14042474ddd8885801dfddc  libaom.tar.gz" | sha256sum -c - && \
-    tar -xzf libaom.tar.gz && \
-    cd libaom-3.15.2 && \
-    cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-        -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON -DCONFIG_AV1_ENCODER=0 \
-        -DENABLE_APPS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TESTS=OFF -DENABLE_DOCS=OFF -DENABLE_TOOLS=OFF && \
-    cmake --build build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" && \
-    cmake --install build && \
-    ldconfig && \
-    cd / && rm -rf /tmp/libaom*
-
-RUN cd /tmp && \
-    export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig && \
-    curl -fsSL -o libheif.tar.gz https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz && \
-    echo "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475  libheif.tar.gz" | sha256sum -c - && \
-    tar -xzf libheif.tar.gz && \
-    cd libheif-1.23.7 && \
-    cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-        -DCMAKE_INSTALL_LIBDIR=lib -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF \
-        -DBUILD_TESTING=OFF \
-        -DWITH_X265=OFF -DWITH_AOM_ENCODER=OFF -DWITH_AOM_DECODER=ON && \
-    cmake --build build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" && \
-    cmake --install build && \
-    ldconfig && \
-    test "$(pkg-config --modversion libheif)" = 1.23.7 && \
-    test "$(pkg-config --modversion libde265)" = 1.1.3 && \
-    test "$(pkg-config --modversion aom)" = 3.15.2 && \
-    readelf -d /usr/local/lib/libheif.so.1 | grep -q libde265 && \
-    readelf -d /usr/local/lib/libheif.so.1 | grep -q libaom && \
-    cd / && rm -rf /tmp/libheif*
-
 COPY scripts/ci/actions/setup-onnx-runtime/verify-archive.sh /opt/xberg-integrity/verify-archive.sh
 COPY scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh /opt/xberg-integrity/stage-runtime.sh
 COPY scripts/ci/actions/setup-onnx-runtime/checksums.sha256 /opt/xberg-integrity/onnxruntime-checksums.sha256
@@ -137,7 +85,6 @@ COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
 COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
-COPY crates/xberg-libheif/ crates/xberg-libheif/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 
 RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-cli/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml
