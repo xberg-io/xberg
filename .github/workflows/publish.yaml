@@ -200,7 +200,6 @@ jobs:
           set -euo pipefail
           names=(
             xberg-cli-aarch64-apple-darwin.tar.gz
-            xberg-cli-x86_64-apple-darwin.tar.gz
             xberg-cli-aarch64-unknown-linux-gnu.tar.gz
             xberg-cli-x86_64-unknown-linux-gnu.tar.gz
             xberg-cli-aarch64-unknown-linux-musl.tar.gz
@@ -209,7 +208,7 @@ jobs:
             xberg-cli-binstall-aarch64-unknown-linux-musl.tar.gz
             xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz
           )
-          test "${#names[@]}" -eq 9
+          test "${#names[@]}" -eq 8
           {
             (IFS=,; echo "names=${names[*]}")
             printf 'multiline<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${names[@]}")"
@@ -302,7 +301,6 @@ jobs:
           # the builds re-run and publish-pypi uploads just the absent files. ~keep
           required-files: |
             *-macosx_*_arm64.whl
-            *-macosx_*_x86_64.whl
             *-manylinux_*_aarch64.whl
             *-manylinux_*_x86_64.whl
             *-musllinux_*_aarch64.whl
@@ -546,7 +544,7 @@ jobs:
     # `prepare` creates the release as a draft, and `GET /releases/tags/<tag>` only returns a
     # draft to a token with push access. Without `contents: write` every re-run of a failed
     # release would read "no assets", rebuild all seven CLI legs, and clobber the hashes of
-    # archives that are already there; with it, the nine-name check below sees the draft and
+    # archives that are already there; with it, the eight-name check below sees the draft and
     # rebuilds only what is actually missing. ~keep
     permissions:
       contents: write
@@ -569,7 +567,7 @@ jobs:
           repo: xberg-io/xberg
           tag: ${{ needs.prepare.outputs.tag }}
           asset-prefix: xberg-cli-
-          # The nine-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
+          # The eight-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
           # is absent rather than accept a partial set (v1.4.2 kept its seven pre-no-GPL
           # names and skipped the rebuild). ~keep
           assets: ${{ needs.prepare.outputs.cli_assets }}
@@ -589,7 +587,6 @@ jobs:
           version: ${{ needs.prepare.outputs.version }}
           required-files: |
             *-macosx_*_arm64.whl
-            *-macosx_*_x86_64.whl
             *-manylinux_*_aarch64.whl
             *-manylinux_*_x86_64.whl
             *-musllinux_*_aarch64.whl
@@ -636,7 +633,7 @@ jobs:
           repo: xberg-io/xberg
           tag: ${{ needs.prepare.outputs.tag }}
           assets: >-
-            xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-macos-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-macos-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz.sha256
+            xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz.sha256
 
   check-c-ffi:
     name: Check GitHub Release for C FFI assets
@@ -693,7 +690,7 @@ jobs:
       fail-fast: false
       matrix:
         # ~keep Runtime staging requires the reviewed Visual Studio 2022 redistributable.
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-2022, macos-26, macos-26-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-2022, macos-26]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1065,8 +1062,7 @@ jobs:
       matrix:
         include:
           - { os: macos-26, target: aarch64-apple-darwin }
-          # x86_64-apple-darwin (Intel macOS) intentionally omitted: pyke ships
-          # no static ORT for it and Microsoft's last dylib is 1.23.2. Kept in
+          # x86_64-apple-darwin (Intel macOS) is not shipped. Kept in
           # sync with alef's [crates.node].exclude_platforms=["darwin-x64"]. ~keep
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     steps:
@@ -1610,7 +1606,7 @@ jobs:
             # prebuilt). All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64)
             # request `wordperfect` and include pure-Rust `heic` (`heifer`): the three
             # non-Windows legs request `full`, while the Windows leg pulls `heic` through its
-            # `windows-gnu-target` dependency (as `macos-intel-target` would if built). Adding a
+            # `windows-gnu-target` dependency. Adding a
             # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
             # (or its core feature) also carries it. ~keep
             ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,paddle-ocr-types,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
@@ -2093,12 +2089,6 @@ jobs:
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,candle-metal",
               order_file: true,
             }
-          - {
-              os: macos-26-intel,
-              target: x86_64-apple-darwin,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
-              order_file: true,
-            }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
@@ -2191,13 +2181,11 @@ jobs:
 
       # Stage Microsoft's digest-pinned ONNX Runtime after the build so the ort-dynamic
       # compile is unaffected. Linux re-verifies the archive digest even on a cache hit.
-      # Microsoft ships no x86_64 macOS build after 1.23.2, so Intel macOS pins that
-      # last self-contained release. ~keep
       - name: Setup ONNX Runtime (ort-dynamic CLI)
         if: runner.os != 'Windows'
         uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
-          ort-version: ${{ matrix.target == 'x86_64-apple-darwin' && '1.23.2' || '1.32.0' }}
+          ort-version: "1.32.0"
           arch-id: ${{ startsWith(matrix.target, 'x86_64-') && 'x64' || 'arm64' }}
           dest-dir: crates/xberg-cli
           verify-linux-archive: "true"
@@ -2313,10 +2301,6 @@ jobs:
             if [[ "$TARGET" == *-apple-darwin ]]; then
               cp -L "${ORT_VENDOR_LIB:?}" "$STAGE/libonnxruntime.dylib"
               chmod u+w "$STAGE/libonnxruntime.dylib"
-              if [[ "$TARGET" == "x86_64-apple-darwin" ]]; then
-                install_name_tool -id "@loader_path/libonnxruntime.dylib" "$STAGE/libonnxruntime.dylib"
-                codesign --force -s - "$STAGE/libonnxruntime.dylib" || true
-              fi
               # Microsoft's runtime links only system frameworks, so the one file is the
               # whole closure; arm64 kills a dlopen of an unsigned library. ~keep
               deps="$(otool -L "$STAGE/libonnxruntime.dylib" | tail -n +3 | awk '{print $1}' \
@@ -2620,7 +2604,6 @@ jobs:
           - { os: ubuntu-latest, platform: linux-x86_64, target: x86_64-unknown-linux-gnu, musl: false }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64, target: aarch64-unknown-linux-gnu, musl: false }
           - { os: macos-26, platform: macos-arm64, target: aarch64-apple-darwin, musl: false }
-          - { os: macos-26-intel, platform: macos-x86_64, target: x86_64-apple-darwin, musl: false }
           - { os: windows-latest, platform: windows-x86_64, target: x86_64-pc-windows-msvc, musl: false }
           - { os: ubuntu-latest, platform: linux-x86_64-musl, target: x86_64-unknown-linux-musl, musl: true }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64-musl, target: aarch64-unknown-linux-musl, musl: true }
@@ -4223,7 +4206,6 @@ jobs:
           - { target: aarch64-apple-darwin }
           - { target: aarch64-unknown-linux-gnu }
           - { target: aarch64-unknown-linux-musl }
-          - { target: x86_64-apple-darwin }
           - { target: x86_64-unknown-linux-gnu }
           - { target: x86_64-unknown-linux-musl }
           - { target: x86_64-pc-windows-msvc }
@@ -4392,7 +4374,7 @@ jobs:
     name: Upload CLI binaries to GitHub Release
     needs: [prepare, check-cli, cli-binaries, cli-binaries-musl, cli-binaries-binstall]
     # Requiring all three to succeed meant one failed matrix leg skipped this job
-    # outright, publishing a release with NONE of the nine CLI archives: v1.2.0
+    # outright, publishing a release with NONE of the eight CLI archives: v1.2.0
     # shipped 12 assets and v1.2.1 shipped 54, both with zero `xberg-cli-*`, off a
     # single hung aarch64-musl link (#1638). A skipped job reports no failure, so
     # two releases went out before anyone noticed. Upload whatever did build, and
@@ -4483,7 +4465,7 @@ jobs:
           echo "Verified notices in $verified CLI archives"
 
       # `cli-*` also matches the `cli-binstall-*` and `cli-proxy-wheel-*` artifacts, so the
-      # uploader is given prepare's nine explicit names rather than an `xberg-cli-*.zip` glob:
+      # uploader is given prepare's eight explicit names rather than an `xberg-cli-*.zip` glob:
       # only the archives the release is expected to carry can be attached. ~keep
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
@@ -4496,7 +4478,7 @@ jobs:
       # The upload above attaches whatever built. Without a gate the run stays green on a
       # partial CLI set, which is the half of #1638 that let it recur: the release itself
       # looked fine and only a user's `mise install` surfaced it. The gate reads the LIVE
-      # release against prepare's nine explicit names, never `dist/cli`: a local check proves
+      # release against prepare's eight explicit names, never `dist/cli`: a local check proves
       # only what this run built, and a glob such as `xberg-cli-*.zip` can match one archive
       # and hide the absence of another. ~keep
       - name: Verify the live release carries every CLI archive
@@ -4923,7 +4905,7 @@ jobs:
           merge-multiple: true
 
       # Same expected set as the live-release check above, minus Elixir/PHP (not
-      # built on a dry run -- see the job comment). CLI uses prepare's ten exact names;
+      # built on a dry run -- see the job comment). CLI uses prepare's eight exact names;
       # Go FFI and C FFI keep their prefix globs. Checks the run-artifacts directly rather
       # than a GitHub Release, since a dry run never creates one. ~keep
       - name: Verify locally built release assets
@@ -5962,7 +5944,7 @@ jobs:
           # alef renders a runtime package for every PUBLISHED_RUNTIME_IDENTIFIERS entry enabled
           # in alef.toml, but the publish matrix has no leg for these two. Tracked as a known
           # gap: any other unbuilt RID in the template is drift and fails below.
-          known_unbuilt = {"osx-x64", "win-arm64"}
+          known_unbuilt = {"win-arm64"}
           musl_fallbacks = {"linux-musl-x64", "linux-musl-arm64"}
           template = json.loads(pathlib.Path("packages/csharp/Xberg/runtime.json.template").read_text())
           advertised = {

@@ -534,7 +534,7 @@ class CliArchiveNoticeTests(unittest.TestCase):
             assert run_script("verify", str(build_cli_archive(directory, asset)), stage).returncode == 0
 
     def test_should_compare_against_an_explicit_canonical_root(self) -> None:
-        asset = "xberg-cli-x86_64-apple-darwin.tar.gz"
+        asset = "xberg-cli-aarch64-apple-darwin.tar.gz"
         archive = build_cli_archive(self.root, asset)
         stage = asset.removesuffix(".tar.gz")
         canonical = self.root / "canonical"

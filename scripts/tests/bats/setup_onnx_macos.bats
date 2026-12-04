@@ -181,15 +181,15 @@ assert_macos_layout() {
 	downloads | grep -Fq 'microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg'
 }
 
-@test "setup_onnx_macos stages the Intel runtime from the last x86_64 release" {
-	prepare_sources osx-x64 1.23.2 13_0_x86_64
-	intel_root="$RUNNER_TEMP/onnxruntime/onnxruntime-osx-x86_64-1.23.2"
-	run_setup_script 1.32.0 native x64 bundled
-	xberg_assert_status 0
-	xberg_assert_output_contains 'microsoft.ml.onnxruntime.1.23.2.nupkg: SHA-256 verified'
-	assert_macos_layout "$intel_root" 1.23.2 'nuget dylib'
-	downloads | grep -Fq 'microsoft.ml.onnxruntime/1.23.2/microsoft.ml.onnxruntime.1.23.2.nupkg'
-	[ "$(wc -l <"$GITHUB_ENV" | tr -d ' ')" -eq 3 ]
+@test "setup_onnx_macos rejects Intel macOS without downloading anything" {
+	prepare_sources osx-arm64 1.32.0 14_0_arm64
+	for arch in x64 x86_64; do
+		run_setup_script 1.32.0 native "$arch" system
+		xberg_assert_status 1
+		xberg_assert_output_contains '::error::Intel macOS (x86_64) is not supported'
+	done
+	[ "$(downloads | wc -l | tr -d ' ')" -eq 0 ]
+	[ ! -e "$RUNNER_TEMP/onnxruntime" ]
 }
 
 @test "setup_onnx_macos falls back to the verified PyPI wheel when the NuGet download fails" {
@@ -203,17 +203,6 @@ assert_macos_layout() {
 	[ ! -e "$ORT_ROOT/lib/onnxruntime_pybind11_state.so" ]
 	[ "$(downloads | wc -l | tr -d ' ')" -eq 2 ]
 	downloads | sed -n 2p | grep -Fq "https://files.pythonhosted.org/packages/aa/bb/$ORT_WHEEL"
-}
-
-@test "setup_onnx_macos falls back to the Intel PyPI wheel when the NuGet package fails verification" {
-	prepare_sources osx-x64 1.23.2 13_0_x86_64
-	export ORT_NUGET_MODE=tamper
-	intel_root="$RUNNER_TEMP/onnxruntime/onnxruntime-osx-x86_64-1.23.2"
-	run_setup_script 1.32.0 native x64 system
-	xberg_assert_status 0
-	xberg_assert_output_contains 'SHA-256 mismatch for microsoft.ml.onnxruntime.1.23.2.nupkg'
-	xberg_assert_output_contains "$ORT_WHEEL: SHA-256 verified"
-	assert_macos_layout "$intel_root" 1.23.2 'pypi dylib'
 }
 
 @test "setup_onnx_macos rejects a tampered wheel before staging or publishing" {
