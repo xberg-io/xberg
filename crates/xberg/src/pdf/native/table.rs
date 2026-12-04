@@ -9629,3 +9629,6 @@ mod region_order_tests;
 
 #[cfg(test)]
 mod region_gate_tests;
+
+#[cfg(test)]
+mod region_cap_page_tests;
