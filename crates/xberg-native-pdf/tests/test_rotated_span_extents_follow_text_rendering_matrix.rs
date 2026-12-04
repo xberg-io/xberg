@@ -139,6 +139,20 @@ fn assert_every_word_apart(pdf: Vec<u8>, count: usize) {
         vec![WORD; count],
         "text ran words together or lost them: {text:?}"
     );
+    // The words sit in a vertical column at a pitch that holds a gap. The width of a span is its
+    // extent along the baseline, in the reading frame, so it must not exceed the distance to the next
+    // word: a span measured too long reaches into its neighbour.
+    let mut spans = doc.extract_spans(0).expect("extract spans");
+    assert_eq!(spans.len(), count, "one span per word: {spans:?}");
+    spans.sort_by(|a, b| a.bbox.y.total_cmp(&b.bbox.y));
+    for pair in spans.windows(2) {
+        let pitch = (pair[1].bbox.y - pair[0].bbox.y).abs();
+        assert!(
+            pair[0].bbox.width <= pitch + EPS,
+            "span of width {} reaches into the next word {pitch} away: it is measured too long",
+            pair[0].bbox.width
+        );
+    }
 }
 
 #[test]
