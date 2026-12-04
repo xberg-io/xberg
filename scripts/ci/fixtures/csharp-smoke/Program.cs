@@ -8,7 +8,7 @@
 // program therefore makes a real extraction call against a known fixture and
 // asserts the exact expected text comes back -- which forces the native
 // library to load, forces its own shared-lib dependency closure (ONNX
-// Runtime, libheif, ...) to resolve, and proves the FFI call boundary itself
+// Runtime, ...) to resolve, and proves the FFI call boundary itself
 // works end to end.
 //
 // Usage: dotnet exec Smoke.dll <fixture-path> <expected-substring>

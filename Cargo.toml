@@ -6,7 +6,6 @@ members = [
     "crates/xberg-ffi",
     "crates/xberg-gliner",
     "crates/xberg-jni",
-    "crates/xberg-libheif",
     "crates/xberg-libwpd",
     "crates/xberg-native-pdf",
     "crates/xberg-node",

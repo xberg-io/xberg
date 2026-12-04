@@ -206,11 +206,10 @@ jobs:
             xberg-cli-aarch64-unknown-linux-musl.tar.gz
             xberg-cli-x86_64-unknown-linux-musl.tar.gz
             xberg-cli-x86_64-pc-windows-msvc.zip
-            xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip
             xberg-cli-binstall-aarch64-unknown-linux-musl.tar.gz
             xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz
           )
-          test "${#names[@]}" -eq 10
+          test "${#names[@]}" -eq 9
           {
             (IFS=,; echo "names=${names[*]}")
             printf 'multiline<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${names[@]}")"
@@ -461,7 +460,6 @@ jobs:
             tesseract_exists=xberg-tesseract
             paddle_exists=xberg-paddle-ocr
             candle_exists=xberg-candle-ocr
-            libheif_exists=xberg-libheif
             gliner_exists=xberg-gliner
             libwpd_exists=xberg-libwpd
             native_pdf_exists=xberg-native-pdf
@@ -548,7 +546,7 @@ jobs:
     # `prepare` creates the release as a draft, and `GET /releases/tags/<tag>` only returns a
     # draft to a token with push access. Without `contents: write` every re-run of a failed
     # release would read "no assets", rebuild all seven CLI legs, and clobber the hashes of
-    # archives that are already there; with it, the ten-name check below sees the draft and
+    # archives that are already there; with it, the nine-name check below sees the draft and
     # rebuilds only what is actually missing. ~keep
     permissions:
       contents: write
@@ -571,7 +569,7 @@ jobs:
           repo: xberg-io/xberg
           tag: ${{ needs.prepare.outputs.tag }}
           asset-prefix: xberg-cli-
-          # The ten-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
+          # The nine-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
           # is absent rather than accept a partial set (v1.4.2 kept its seven pre-no-GPL
           # names and skipped the rebuild). ~keep
           assets: ${{ needs.prepare.outputs.cli_assets }}
@@ -742,7 +740,6 @@ jobs:
           package-dir: packages/python
           cibw-build: "cp311-*"
           upload-artifact: "false"
-          build-libheif: "true"
           manylinux-x86_64-image: "manylinux_2_28"
           manylinux-aarch64-image: "manylinux_2_28"
           cibw-before-build-linux: |
@@ -780,11 +777,8 @@ jobs:
             ORT_STRATEGY=system ORT_LIB_LOCATION=/opt/msort/lib ORT_SKIP_DOWNLOAD=1 ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=/opt/msort/lib
             ${{ matrix.os == 'ubuntu-24.04-arm' && 'CARGO_PROFILE_RELEASE_LTO=thin' || '' }}
           # The deployment target is the wheel's macOS floor, 15.0: the oldest macOS Apple
-          # still supports. delocate bundles the libheif closure, so the hook builds it
-          # from source at the target and PKG_CONFIG_PATH links the wheel against it
-          # instead of Homebrew's runner-OS bottles (#1243). ~keep
-          cibw-before-build-macos: bash {project}/scripts/ci/build-macos-heif-deps.sh
-          cibw-environment-macos: 'MATURIN_BUILD_ARGS="" CARGO_BUILD_LOCKED=true MACOSX_DEPLOYMENT_TARGET=15.0 PKG_CONFIG_PATH=/tmp/xberg-heif/lib/pkgconfig'
+          # still supports (#1243). ~keep
+          cibw-environment-macos: 'MATURIN_BUILD_ARGS="" CARGO_BUILD_LOCKED=true MACOSX_DEPLOYMENT_TARGET=15.0'
           cibw-before-build-windows: "rustup install 1.100.0-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.0-x86_64-pc-windows-msvc && pip install maturin uv && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
           cibw-environment-windows: 'MATURIN_BUILD_ARGS="--target x86_64-pc-windows-msvc" RUSTUP_TOOLCHAIN="1.100.0-x86_64-pc-windows-msvc" RUSTC_WRAPPER='
 
@@ -855,7 +849,7 @@ jobs:
           "$venv_python" scripts/ci/smoke_test_python_wheel.py \
             scripts/ci/fixtures/musl-python-smoke.pdf "XBERG MUSL SMOKE 490"
 
-      # The wheel bundles the libheif/libde265/libaom closure and links libwpd; PEP 639 puts
+      # The wheel links libwpd; PEP 639 puts
       # license files under .dist-info/licenses, which is also where the shared verifier
       # expects them. `inject` rewrites METADATA, RECORD and the notice files; the shared
       # verify-package-contents action then re-reads the final bytes. ~keep
@@ -1118,18 +1112,11 @@ jobs:
         with:
           ort-version: "1.32.0"
 
-      # Build the libheif closure from source at the macOS floor (#1243) and
-      # make the .node link it instead of Homebrew's runner-OS bottles. ~keep
-      - name: Build libheif stack for the macOS floor
+      # The oldest macOS Apple still supports (#1243). ~keep
+      - name: Set the macOS deployment floor
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
-        run: |
-          export MACOSX_DEPLOYMENT_TARGET=15.0
-          bash scripts/ci/build-macos-heif-deps.sh
-          {
-            echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
-            echo "PKG_CONFIG_PATH=/tmp/xberg-heif/lib/pkgconfig"
-          } >>"$GITHUB_ENV"
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >>"$GITHUB_ENV"
 
       - name: Build NAPI binding
         uses: xberg-io/actions/build-node-napi@v1
@@ -1165,14 +1152,14 @@ jobs:
           tar -czf "node-bindings-${{ matrix.target }}.tar.gz" -C crates/xberg-node "${members[@]}"
           python3 scripts/ci/package-notices.py verify "node-bindings-${{ matrix.target }}.tar.gz" "${notice_roots[@]}"
 
-      - name: Vendor macOS dylib closure (libheif + codecs) into the .node package
+      - name: Vendor macOS dylib closure into the .node package
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
         run: |
           set -euo pipefail
           # build-node-napi staged the .node (+ @rpath-relocatable ONNX Runtime)
-          # into crates/xberg-node/npm/<platform>/ and packed the tarball. The
-          # libheif closure is still absolute paths in the .node, so vendor it
+          # into crates/xberg-node/npm/<platform>/ and packed the tarball. Any
+          # non-system dylib is still an absolute path in the .node, so vendor it
           # beside the .node (@loader_path) and repack.
           node_file="$(find crates/xberg-node/npm -maxdepth 2 -name '*.node' -type f | head -1)"
           [ -n "$node_file" ] || { echo "::error::no .node staged under crates/xberg-node/npm"; exit 1; }
@@ -1620,15 +1607,12 @@ jobs:
             # of the bundle -- native `ocr` is used instead) and `reranker`/`late-interaction`
             # (the ORT-backed engines; `windows-gnu-target` keeps only their ORT-free
             # `reranker-presets`/`late-interaction-presets` siblings, since MinGW has no ORT
-            # prebuilt). `excluded_default_features = ["heic"]` in alef.toml only keeps `heic`
-            # out of xberg-rb's own default list; it does not make the released gems heic-free.
-            # All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64) request
-            # `wordperfect`, so every gem links libwpd/librevenge (MPL-2.0). The three
-            # non-Windows legs request `full`, which also includes `heic` (libheif, LGPL).
-            # There is no macos-x86_64 gem leg; that unreleased macos-intel config and this
-            # Windows leg are the only heic-free ones. Adding a new xberg-rb feature later
-            # means adding it here too whenever `windows-gnu-target` (or its core feature)
-            # also carries it. ~keep
+            # prebuilt). All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64)
+            # request `wordperfect` and include pure-Rust `heic` (`heifer`): the three
+            # non-Windows legs request `full`, while the Windows leg pulls `heic` through its
+            # `windows-gnu-target` dependency (as `macos-intel-target` would if built). Adding a
+            # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
+            # (or its core feature) also carries it. ~keep
             ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,paddle-ocr-types,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
     steps:
       - uses: actions/checkout@v7
@@ -1796,10 +1780,9 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      # PIE installs one file, so on macOS the HEIF stack (libheif, libde265, libaom: decode
-      # only) is linked into xberg.so statically rather than shipped as sibling dylibs, which
-      # PIE would drop (#2547). Tagged source retries use this workflow revision's tools. ~keep
-      - name: Checkout macOS HEIF tools
+      # PIE installs one file, so every import of the macOS xberg.so must be a base-system
+      # library (#2547). Tagged source retries use this workflow revision's tools. ~keep
+      - name: Checkout macOS PHP extension gate
         if: runner.os == 'macOS'
         uses: actions/checkout@v7
         with:
@@ -1808,27 +1791,16 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts/ci/build-macos-heif-deps.sh
-            scripts/ci/notices/GPL-3.0.txt
-            scripts/ci/smoke-php-macos-heif.sh
             scripts/ci/stage-php-macos-notices.sh
             scripts/ci/verify-php-macos-extension.sh
-            scripts/lib/retry.sh
+            scripts/ci/smoke-php-macos-extension.sh
             scripts/lib/macho.sh
 
-      - name: Build the static HEIF stack at the macOS floor
+      # The oldest macOS Apple still supports (#1243). ~keep
+      - name: Set the macOS deployment floor
         if: runner.os == 'macOS'
         shell: bash
-        run: |
-          set -euo pipefail
-          export XBERG_HEIF_PROFILE=php-static
-          export XBERG_HEIF_PREFIX="$RUNNER_TEMP/xberg-php-heif"
-          bash .release-tools/scripts/ci/build-macos-heif-deps.sh
-          {
-            echo "XBERG_HEIF_PREFIX=$XBERG_HEIF_PREFIX"
-            echo "PKG_CONFIG_PATH=$XBERG_HEIF_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-            echo "SYSTEM_DEPS_LIBHEIF_LINK=static"
-          } >> "$GITHUB_ENV"
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >>"$GITHUB_ENV"
 
       # ~keep ext-php-rs bindgen uses the runner's libclang 18. Zig 0.17 ships newer
       # ARM headers that libclang 18 cannot parse (`__mfp8` and NEON type failures).
@@ -1958,11 +1930,10 @@ jobs:
           dry-run: "false"
           output-dir: dist/php-package
 
-      # The static stack's LGPL components (libheif, libde265) need their license texts and the
-      # pinned source inventory to travel with the binary. The gate then rejects any archive whose
-      # xberg.so imports a non-system library, imports any HEIF or codec library, or targets above
-      # the floor. ~keep
-      - name: Ship codec notices and verify the macOS extension imports no codec
+      # PIE installs one file, so ship canonical licence notices beside xberg.so in the
+      # archive, reject an archive whose extension imports a non-system or codec library
+      # or targets above the floor, and load+decode HEIC/AVIF in php -n. ~keep
+      - name: Stage notices and verify the macOS extension imports no codec
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -1973,12 +1944,9 @@ jobs:
             echo "::error::expected exactly one PHP macOS archive, found ${#archives[@]}"
             exit 1
           }
-          bash .release-tools/scripts/ci/stage-php-macos-notices.sh "${archives[0]}" "$XBERG_HEIF_PREFIX" "$GITHUB_WORKSPACE"
+          bash .release-tools/scripts/ci/stage-php-macos-notices.sh "${archives[0]}" "$GITHUB_WORKSPACE"
           bash .release-tools/scripts/ci/verify-php-macos-extension.sh "${archives[0]}"
 
-      # The import gate proves what the extension does not need; this proves it still works. It
-      # loads the archived binary with the job's PHP and decodes the upstream HEIC and AVIF
-      # examples through it. ~keep
       - name: Load the macOS extension and decode HEIC and AVIF
         if: runner.os == 'macOS'
         shell: bash
@@ -1990,7 +1958,7 @@ jobs:
             echo "::error::expected exactly one PHP macOS archive, found ${#archives[@]}"
             exit 1
           }
-          bash .release-tools/scripts/ci/smoke-php-macos-heif.sh "${archives[0]}"
+          bash .release-tools/scripts/ci/smoke-php-macos-extension.sh "${archives[0]}"
 
       # xberg.so carries DT_NEEDED libonnxruntime.so.1 with a $ORIGIN rpath. The archive
       # holds only xberg.so, so add the runtime beside it and refresh the checksum sidecar.
@@ -2094,7 +2062,7 @@ jobs:
           retention-days: 14
 
   cli-binaries:
-    name: Build CLI binary (${{ matrix.target }}${{ matrix.archive_suffix }})
+    name: Build CLI binary (${{ matrix.target }})
     needs: [prepare, check-cli]
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.release_cli == 'true' && (needs.check-cli.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
@@ -2105,47 +2073,33 @@ jobs:
         # `ort-dynamic` keeps ONNX Runtime out of the link: the CLI loads the pinned runtime
         # shipped beside it on first model use, so text-only runs never map it. The Windows
         # archives still link onnxruntime.dll; their closure gates require that import.
-        # `heic-dynamic` does the same for libheif and its codecs on the Unix legs (ADR-0019).
         # `order_file` lays out the code a training run touches contiguously (ADR-0020); the thin-LTO
         # aarch64 gnu leg renames promoted local functions per module, so its names would not match. ~keep
         include:
           - {
               os: ubuntu-24.04,
               target: x86_64-unknown-linux-gnu,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
               order_file: true,
             }
           - {
               os: ubuntu-24.04-arm,
               target: aarch64-unknown-linux-gnu,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
             }
           - {
               os: macos-26,
               target: aarch64-apple-darwin,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic,candle-metal",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,candle-metal",
               order_file: true,
             }
           - {
               os: macos-26-intel,
               target: x86_64-apple-darwin,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,heic-dynamic",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
               order_file: true,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
-          # Second Windows x64 archive without `heic`. The default Windows build links the vcpkg
-          # libheif stack. Until #3338 that stack carried the port's default `hevc` feature (x265,
-          # GPL-2.0-or-later); it is now installed as `libheif[core,aom,libde265]` and linked as
-          # the dynamic triplet's DLLs (#3339), so the default archive is permissive too. This
-          # archive still compiles the HEIC/HEIF codecs out entirely for redistributors that will
-          # not ship libheif/libde265 at all (#3294). `formats-no-heic` stays in `default`, so PDF
-          # and Office extraction are unchanged. ~keep
-          - {
-              os: windows-2022,
-              target: x86_64-pc-windows-msvc,
-              archive_suffix: "-no-gpl-lgpl",
-              cargo_features: "mcp,mcp-http,api",
-            }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2157,27 +2111,17 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
-          # v2: vcpkg-rs keeps no rerun-if-env-changed for VCPKGRS_*, so a restored target/
-          # could reuse libheif-sys built against the static triplet (#3339). ~keep
-          cache-key-prefix: cli-native-v2
+          # v3: drops target/ trees built against the removed native HEIF codec stack. ~keep
+          cache-key-prefix: cli-native-v3
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      # Homebrew's libheif bottle links the GPL-2.0 x265 encoder, and
-      # vendor-native-closure-macos.sh then bundles that dylib into the tarball.
-      # Build the decode-only stack from source at the macOS floor instead, as the
-      # Node, Python and PHP jobs already do (#1243, #3338). ~keep
-      - name: Build libheif stack for the macOS floor
+      # The oldest macOS Apple still supports (#1243). ~keep
+      - name: Set the macOS deployment floor
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
-        run: |
-          export MACOSX_DEPLOYMENT_TARGET=15.0
-          bash scripts/ci/build-macos-heif-deps.sh
-          {
-            echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
-            echo "PKG_CONFIG_PATH=/tmp/xberg-heif/lib/pkgconfig"
-          } >>"$GITHUB_ENV"
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >>"$GITHUB_ENV"
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -2197,35 +2141,6 @@ jobs:
         uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
-
-      # vcpkg-rs reads these process-wide and has no rerun-if-env-changed, and an empty
-      # value still counts as set, so export them only on the Windows leg instead of
-      # giving every other runner a VCPKGRS_DYNAMIC that is present but empty. ~keep
-      - name: Select the dynamic libheif triplet
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo "VCPKGRS_TRIPLET=x64-windows"
-            echo "VCPKGRS_DYNAMIC=1"
-          } >>"$GITHUB_ENV"
-
-      # `heic-dynamic` calls libheif only through dlopen'd wrappers, but `libheif-sys` still asks
-      # cargo to link it, which on macOS records an LC_LOAD_DYLIB that dyld maps at every start.
-      # A build-script override for its `links = "heif"` key replaces that request with nothing.
-      # It lives in the runner's cargo home, outside the checkout, so no tracked file changes. ~keep
-      - name: Keep libheif out of the CLI link (heic-dynamic)
-        if: runner.os != 'Windows'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          config="${CARGO_HOME:-$HOME/.cargo}/config.toml"
-          mkdir -p "$(dirname "$config")"
-          printf '\n[target.%s.heif]\nrustc-link-lib = []\n' "$TARGET" >>"$config"
-          cat "$config"
 
       # ADR-0020. Symbol names match only if this build shares every input of cargo's -C metadata
       # with the release build below: profile (so the same LTO override), features and --target.
@@ -2261,11 +2176,9 @@ jobs:
           package-name: xberg-cli
           binary-name: xberg
           target: ${{ matrix.target }}
-          # `heic` re-adds HEIC/HEIF to the prebuilt binaries — the CLI default
-          # dropped it so `cargo install` works on stock Windows (#1361); CI has
-          # libheif so the official binaries keep HEIC. The no-GPL archive names its
-          # features in `cargo_features`, which the license gate below also audits. ~keep
-          extra-cargo-args: ${{ matrix.cargo_features && format('--features {0}', matrix.cargo_features) || matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
+          # `xberg-cli`'s `default` already enables `formats` (`heic`, pure-Rust heifer);
+          # naming `heic` here keeps the release feature list explicit across every target. ~keep
+          extra-cargo-args: ${{ matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
 
       # A name mismatch or an ignored order file still links; the link map is the only proof. ~keep
       - name: Verify the linker applied the order file
@@ -2316,16 +2229,10 @@ jobs:
           sparse-checkout: |
             scripts/ci/verify-windows-dll-closure.ps1
             scripts/ci/vendor-windows-native-closure.ps1
-            scripts/ci/verify_no_gpl_cli_archive.py
             scripts/ci/verify_no_gpl_codecs.py
             scripts/ci/verify-release-archive.sh
-            scripts/ci/verify_windows_heif_archive.py
-            scripts/ci/stage_windows_heif_dlls.py
             scripts/ci/windows_wheel_closure.py
             scripts/ci/windows_raw_staging.py
-            scripts/ci/notices/LGPL-3.0.txt
-            scripts/ci/notices/GPL-3.0.txt
-            scripts/ci/notices/GPL-SOURCE-OFFER-windows-heif.txt
             mise.toml
             mise.lock
 
@@ -2340,38 +2247,14 @@ jobs:
         env:
           BINARY_PATH: ${{ steps.build.outputs.binary-path }}
           TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
         shell: bash
         run: |
-          STAGE="xberg-cli-${TARGET}${SUFFIX}"
+          STAGE="xberg-cli-${TARGET}"
           mkdir -p "$STAGE"
           cp LICENSE THIRD_PARTY_LICENSES.md "$STAGE/"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cp "$BINARY_PATH" "$STAGE/xberg.exe"
-            # libheif and libde265 are LGPL-3.0 and are linked as shared libraries, never
-            # into xberg.exe (#3339). Stage only the codec roots and the DLLs they actually
-            # import; a blind *.dll copy would also ship unrelated DLLs. z.dll is staged separately below.
-            # Then the §4(b) texts and the §3/§6 corresponding-source offer.
-            # The no-GPL archive compiles `heic` out and stays codec-free. ~keep
             CLOSURE_TOOLS="$GITHUB_WORKSPACE/.release-tools/scripts/ci"
-            if [[ "$SUFFIX" != "-no-gpl-lgpl" ]]; then
-              HEIF_BIN="$(cygpath -u "${XBERG_LIBHEIF_DLL_DIR:?}")"
-              HEIF_SHARE="$(cygpath -u "${XBERG_LIBHEIF_NOTICE_DIR:?}")"
-              python "$CLOSURE_TOOLS/stage_windows_heif_dlls.py" \
-                --source "$HEIF_BIN" --destination "$STAGE"
-              NOTICES="$GITHUB_WORKSPACE/.release-tools/scripts/ci/notices"
-              cp "$NOTICES/LGPL-3.0.txt" "$NOTICES/GPL-3.0.txt" "$STAGE/"
-              cp "$NOTICES/GPL-SOURCE-OFFER-windows-heif.txt" "$STAGE/GPL-SOURCE-OFFER.txt"
-              cp "$HEIF_SHARE/libheif/copyright" "$STAGE/libheif-COPYING"
-              cp "$HEIF_SHARE/libde265/copyright" "$STAGE/libde265-COPYING"
-              cp "$HEIF_SHARE/aom/copyright" "$STAGE/aom-COPYING"
-            fi
-            # libz-sys resolves the vcpkg zlib installed for the dynamic triplet, so xberg.exe
-            # itself imports z.dll in both archive variants; the closure gate rejects the ZIP
-            # without it. zlib is permissively licensed and covered by THIRD_PARTY_LICENSES.md. ~keep
-            ZLIB_DLL="$(cygpath -u "${XBERG_LIBHEIF_DLL_DIR:?}")/z.dll"
-            test -f "$ZLIB_DLL"
-            cp "$ZLIB_DLL" "$STAGE/z.dll"
             ORT_RUNTIME_DLL="$(cygpath -u "${ORT_DYLIB_PATH:?}")"
             test -f "$ORT_RUNTIME_DLL"
             pwsh -NoProfile -File "$CLOSURE_TOOLS/vendor-windows-native-closure.ps1" -Artifact "$STAGE" -DllSourceDir "$(cygpath -w "$(dirname "$ORT_RUNTIME_DLL")")" -NativeGlob "xberg.exe"
@@ -2387,11 +2270,9 @@ jobs:
                   ;;
               esac
               # Drop host copies of every DLL the archive must vendor, so a green smoke
-              # test cannot come from the runner's own vcpkg tree (the codec DLLs are
-              # staged before this loop; a missing one must fail here, not resolve from
-              # C:\xberg-vcpkg-*). ~keep
+              # test cannot come from the runner's own tree. ~keep
               masked=""
-              for dll in onnxruntime.dll heif.dll libheif.dll libde265.dll aom.dll; do
+              for dll in onnxruntime.dll; do
                 if [ -e "$path_entry/$dll" ]; then
                   masked="$dll"
                   break
@@ -2410,7 +2291,8 @@ jobs:
               echo "::warning title=Windows CLI smoke test is weakened::C:\\Windows\\System32\\onnxruntime.dll exists on this runner and is searched before PATH, so xberg.exe --version may succeed here on a host DLL that end users do not have"
             fi
             PATH="$CLEAN_PATH" "$STAGE/xberg.exe" --version
-            echo "Windows CLI smoke test passed: $STAGE/xberg.exe --version ran without a host-provided onnxruntime.dll or HEIF codec DLL"
+            echo "Windows CLI smoke test passed: $STAGE/xberg.exe --version ran without a host-provided onnxruntime.dll"
+            PATH="$CLEAN_PATH" bash scripts/ci/smoke-cli-heic.sh "$STAGE"
             7z a "${STAGE}.zip" "$STAGE" >/dev/null
             pwsh -NoProfile -File "$CLOSURE_TOOLS/verify-windows-dll-closure.ps1" -Artifact "${STAGE}.zip" -NativeGlob "xberg.exe" -ArtifactKind raw -RequireCrtNotices
           else
@@ -2454,31 +2336,12 @@ jobs:
                 echo "::error::vendored ONNX Runtime has unresolved dependencies:"; echo "$missing"; exit 1
               fi
             fi
-            # heic-dynamic opens libheif on the first HEIF decode, from beside the executable
-            # (ADR-0019), so the binary must not link it and the closure walk below no longer
-            # reaches it. Ship the library pkg-config resolves, the one libheif-sys built against,
-            # and vendor its codec closure beside it. ~keep
-            if grep -qi libheif <<<"$linked"; then
-              echo "::error::xberg links libheif at load time; the heic-dynamic build must not"
-              echo "$linked"
-              exit 1
-            fi
-            heif_libdir="$(pkg-config --variable=libdir libheif)"
-            if [[ "$TARGET" == *-apple-darwin ]]; then
-              cp -L "$heif_libdir/libheif.1.dylib" "$STAGE/libheif.1.dylib"
-              chmod u+w "$STAGE/libheif.1.dylib"
-              bash scripts/ci/vendor-native-closure-macos.sh "$STAGE/libheif.1.dylib"
-            else
-              cp -L "$heif_libdir/libheif.so.1" "$STAGE/libheif.so.1"
-              chmod u+w "$STAGE/libheif.so.1"
-              bash scripts/ci/vendor-native-closure.sh "$STAGE/libheif.so.1"
-            fi
             # Bundle any remaining non-system dylib imports of the binary next to it
             # and rewrite their load commands to @loader_path so the tarball is
             # self-contained rather than carrying an absolute Homebrew path that is
             # absent on users' machines (xberg-io/xberg#1357). The dlopen'd ONNX
-            # Runtime and libheif are not link-time dependencies, so this closure
-            # walk does not disturb them.
+            # Runtime is not a link-time dependency, so this closure walk does not
+            # disturb it.
             if [[ "$TARGET" == *-apple-darwin ]]; then
               bash scripts/ci/vendor-native-closure-macos.sh "$STAGE/xberg"
               "$STAGE/xberg" --version
@@ -2488,7 +2351,7 @@ jobs:
               bash scripts/ci/vendor-native-closure.sh "$STAGE/xberg"
               env -u LD_LIBRARY_PATH "$STAGE/xberg" --version
             fi
-            bash scripts/ci/smoke-cli-heif.sh "$STAGE"
+            bash scripts/ci/smoke-cli-heic.sh "$STAGE"
             bash scripts/ci/smoke-cli-ort.sh "$STAGE"
             tar -czf "${STAGE}.tar.gz" "$STAGE"
           fi
@@ -2496,67 +2359,16 @@ jobs:
       # `cargo deny` cannot see C codecs and the macOS/Linux closures are walked by
       # filename, not by what the linked bytes reference. Open the finished artifact
       # and fail on an x265 file name, a `libx265` load command/DT_NEEDED entry or an
-      # `x265_*` symbol. Both Windows archives are audited: the default one links the
-      # vcpkg libheif stack, the no-GPL one compiles it out.
+      # `x265_*` symbol.
       - name: Verify CLI archive is free of the GPL x265 encoder
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
         run: |
           set -euo pipefail
           gate=.release-tools/scripts/ci/verify-release-archive.sh
           test -f "$gate" || { echo "::error::missing $gate; the gate must come from github.workflow_sha"; exit 1; }
-          bash "$gate" "xberg-cli-${TARGET}${SUFFIX}.*"
-
-      - name: Setup cargo-deny for the no-GPL license audit
-        if: runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'
-        uses: xberg-io/actions/setup-mise@v1
-        with:
-          install: "true"
-          install-args: cargo-deny
-
-      # Cargo metadata alone cannot prove this artifact is GPL-free: libheif and libde265 are C
-      # libraries reached through `libheif-sys` and the vcpkg port, so the crate license graph
-      # stays clean whether or not they are in the binary. `cargo deny` covers the Rust crates
-      # of the exact shipped feature graph (no `heic`), and the archive audit covers the
-      # linked/bundled codecs in xberg.exe and its sibling DLLs. ~keep
-      - name: Verify no GPL/LGPL codecs in the no-GPL CLI archive
-        if: runner.os == 'Windows' && matrix.archive_suffix == '-no-gpl-lgpl'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          SUFFIX: ${{ matrix.archive_suffix }}
-          FEATURES: ${{ matrix.cargo_features }}
-        run: |
-          set -euo pipefail
-          STAGE="xberg-cli-${TARGET}${SUFFIX}"
-          # Naming the tool keeps `mise exec` from auto-installing every other tool in mise.toml;
-          # the unrelated dotnet install failed on this runner in 1.5.1 and 1.5.2. ~keep
-          mise exec cargo-deny -- cargo deny --manifest-path crates/xberg-cli/Cargo.toml --locked \
-            --features "$FEATURES" --target "$TARGET" check licenses
-          "$STAGE/xberg.exe" formats --format json > "$RUNNER_TEMP/xberg-formats.json"
-          python .release-tools/scripts/ci/verify_no_gpl_cli_archive.py \
-            --archive "${STAGE}.zip" \
-            --formats-json "$RUNNER_TEMP/xberg-formats.json" \
-            --require-format pdf \
-            --require-format docx \
-            --require-format xlsx
-
-      # The default Windows archive carries the LGPL-3.0 libheif/libde265 codecs (#3339). This
-      # gate reads the shipped bytes: xberg.exe must import heif.dll, the codec DLL closure
-      # must resolve inside the archive, and LGPL-3.0.txt, GPL-3.0.txt, the upstream port
-      # copyright files and THIRD_PARTY_LICENSES.md must travel with it. A return to static
-      # linking fails the import check instead of shipping without relink material. ~keep
-      - name: Verify the Windows HEIF archive links libheif dynamically
-        if: runner.os == 'Windows' && matrix.archive_suffix != '-no-gpl-lgpl'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          python .release-tools/scripts/ci/verify_windows_heif_archive.py \
-            --archive "xberg-cli-${TARGET}.zip"
+          bash "$gate" "xberg-cli-${TARGET}.*"
 
       - name: Checkout Linux CLI installer verification tools
         if: endsWith(matrix.target, '-unknown-linux-gnu')
@@ -2587,10 +2399,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: cli-${{ matrix.target }}${{ matrix.archive_suffix }}
+          name: cli-${{ matrix.target }}
           path: |
-            xberg-cli-${{ matrix.target }}${{ matrix.archive_suffix }}.tar.gz
-            xberg-cli-${{ matrix.target }}${{ matrix.archive_suffix }}.zip
+            xberg-cli-${{ matrix.target }}.tar.gz
+            xberg-cli-${{ matrix.target }}.zip
           if-no-files-found: ignore
           retention-days: 14
 
@@ -2657,7 +2469,7 @@ jobs:
             scripts/ci/verify-release-archive.sh
             scripts/ci/verify_no_gpl_codecs.py
 
-      # The closure copy walks whatever Alpine's libheif plugins pull in; prove the
+      # The closure copy walks whatever the Alpine packages pull in; prove the
       # packed archive carries no x265 plugin or x265-linked binary. ~keep
       - name: Verify musl CLI archive is free of the GPL x265 encoder
         shell: bash
@@ -3329,19 +3141,11 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      # Build the libheif closure from source at the macOS floor (#1243) and make
-      # the FFI dylib link it instead of Homebrew's runner-OS bottles, so the
-      # osx-arm64 NuGet native bundles a heif closure at the macOS floor. ~keep
-      - name: Build libheif stack for the macOS floor
+      # The oldest macOS Apple still supports (#1243). ~keep
+      - name: Set the macOS deployment floor
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
-        run: |
-          export MACOSX_DEPLOYMENT_TARGET=15.0
-          bash scripts/ci/build-macos-heif-deps.sh
-          {
-            echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
-            echo "PKG_CONFIG_PATH=/tmp/xberg-heif/lib/pkgconfig"
-          } >>"$GITHUB_ENV"
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >>"$GITHUB_ENV"
 
       - name: Setup Zig for glibc 2.28 floor
         if: contains(matrix.target, '-linux-gnu')
@@ -3499,48 +3303,11 @@ jobs:
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
 
-      # The NIF links libheif, which Homebrew installs at an absolute path no user Mac has. Build
-      # the encoder codec stack from source at the macOS floor and ship it as archive siblings
-      # resolved through @loader_path (#2547). Tagged source retries use this workflow revision's
-      # tools. ~keep
-      - name: Checkout macOS closure tools
-        if: runner.os == 'macOS'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            scripts/ci/build-macos-heif-deps.sh
-            scripts/ci/macos_elixir_archive.py
-            scripts/ci/smoke_macos_elixir_archive.exs
-            scripts/ci/vendor-native-closure-macos.sh
-            scripts/lib/retry.sh
-            scripts/lib/macho.sh
-            GPL-SOURCE-OFFER.txt
-            mise.toml
-            mise.lock
-
-      - name: Setup Python for the macOS closure tools
-        if: runner.os == 'macOS'
-        uses: xberg-io/actions/setup-mise@v1
-        with:
-          working-directory: .release-tools
-          tools: python
-
-      - name: Build the encoder codec stack at the macOS floor
+      # The oldest macOS Apple still supports (#1243). ~keep
+      - name: Set the macOS deployment floor
         if: runner.os == 'macOS'
         shell: bash
-        run: |
-          set -euo pipefail
-          export XBERG_HEIF_PROFILE=elixir-encoders
-          export XBERG_HEIF_PREFIX="$RUNNER_TEMP/xberg-elixir-heif"
-          bash .release-tools/scripts/ci/build-macos-heif-deps.sh
-          {
-            echo "XBERG_HEIF_PREFIX=$XBERG_HEIF_PREFIX"
-            echo "PKG_CONFIG_PATH=$XBERG_HEIF_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-          } >> "$GITHUB_ENV"
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >>"$GITHUB_ENV"
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -3578,12 +3345,23 @@ jobs:
           nif-api-version: ${{ matrix.nif }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
-      - name: Stage, audit and load the macOS Elixir NIF archive
+      # Retries of older source tags must use smoke tools from this workflow revision. ~keep
+      - name: Checkout macOS Elixir smoke tools
+        if: runner.os == 'macOS'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/smoke_macos_elixir_archive.exs
+            scripts/ci/package-notices.py
+
+      - name: Stage notices and smoke-test the macOS Elixir NIF archive
         if: runner.os == 'macOS' && needs.prepare.outputs.dry_run != 'true'
         shell: bash
         timeout-minutes: 15
-        env:
-          NIF_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -3596,27 +3374,23 @@ jobs:
           name="$(basename "$raw")"
           work="$(mktemp -d "$RUNNER_TEMP/xberg-elixir-stage.XXXXXXXX")"
           work="$(cd "$work" && pwd -P)"
-          mkdir "$work/final" "$work/positive" "$work/negative" "$work/home" "$work/cache"
+          mkdir "$work/stage" "$work/final" "$work/positive" "$work/home" "$work/cache"
           tools=.release-tools/scripts/ci
-          python3 "$tools/macos_elixir_archive.py" stage "$raw" \
-            --codec-prefix "$XBERG_HEIF_PREFIX" --project-source "$GITHUB_WORKSPACE" \
-            --source-offer .release-tools/GPL-SOURCE-OFFER.txt --output-dir "$work/final"
-          python3 "$tools/macos_elixir_archive.py" verify "$work/final/$name" \
-            --codec-prefix "$XBERG_HEIF_PREFIX" --project-source "$GITHUB_WORKSPACE" \
-            --source-offer .release-tools/GPL-SOURCE-OFFER.txt
+          tar -xzf "$raw" -C "$work/stage"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$work/stage/LICENSE"
+          cp "$GITHUB_WORKSPACE/THIRD_PARTY_LICENSES.md" "$work/stage/THIRD_PARTY_LICENSES.md"
+          chmod 0644 "$work/stage/LICENSE" "$work/stage/THIRD_PARTY_LICENSES.md"
+          # Erlang's tar reader rejects the extended attributes macOS tar records. ~keep
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$work/final/$name" -C "$work/stage" .
+          python3 "$tools/package-notices.py" verify --canonical-root "$GITHUB_WORKSPACE" "$work/final/$name" .
+          ( cd "$work/final" && shasum -a 256 "$name" >"$name.sha256" )
           beam_path="$(dirname "$(command -v elixir)"):$(dirname "$(command -v erl)"):/usr/bin:/bin:/usr/sbin:/sbin"
-          probe=(env -i "PATH=$beam_path" "HOME=$work/home" "XBERG_CACHE_DIR=$work/cache"
-            XBERG_EXPECT_HOSTED_BEAM=1 elixir "$tools/smoke_macos_elixir_archive.exs")
-          native="$GITHUB_WORKSPACE/packages/elixir/lib/xberg/native.ex"
-          "${probe[@]}" encode-decode "$work/final/$name" "$native" "$work/positive"
-          if "${probe[@]}" missing-x265 "$work/final/$name" "$native" "$work/negative" >"$work/negative.log" 2>&1; then
-            echo "::error::The missing-x265 control unexpectedly loaded"
-            exit 1
-          fi
-          grep -Fq "Library not loaded: @loader_path/libx265." "$work/negative.log"
+          env -i "PATH=$beam_path" "HOME=$work/home" "XBERG_CACHE_DIR=$work/cache" \
+            XBERG_EXPECT_HOSTED_BEAM=1 \
+            elixir "$tools/smoke_macos_elixir_archive.exs" \
+            "$work/final/$name" "$GITHUB_WORKSPACE/packages/elixir/lib/xberg/native.ex" "$work/positive"
           rm -f "$raw"
           cp "$work/final/$name" "dist/elixir-natives/$name"
-          echo "Staged and loaded $name with four relocated codec siblings." >> "$GITHUB_STEP_SUMMARY"
 
       # Retries of older source tags must use closure tools from this workflow revision. ~keep
       - name: Checkout Windows release closure tools
@@ -3835,11 +3609,10 @@ jobs:
 
       # cargo-zigbuild (the linux-gnu approach used by build-elixir-natives@v1
       # for every other NIF platform) only lowers the glibc floor of
-      # Rust-compiled objects. The `full` feature set pulls in libheif ->
-      # libde265/libaom/libx265/libnuma, vendored as prebuilt/system .so files
-      # by scripts/ci/vendor-native-closure.sh -- zigbuild never touches them,
-      # so they kept the ubuntu-24.04 runner's glibc 2.39 floor. Building
-      # inside manylinux_2_28 compiles that whole codec closure against glibc
+      # Rust-compiled objects. Prebuilt/system .so files vendored by
+      # scripts/ci/vendor-native-closure.sh are never touched by zigbuild,
+      # so they would keep the ubuntu-24.04 runner's glibc 2.39 floor. Building
+      # inside manylinux_2_28 compiles the whole native closure against glibc
       # 2.28 instead; this mirrors node-bindings-manylinux, which runs the
       # same verify-glibc-floor.sh check via docker/Dockerfile.manylinux-node
       # and already passes it. ~keep
@@ -4546,8 +4319,8 @@ jobs:
           find "$STAGE" -type f -exec chmod u+rx {} +
           case "$TARGET" in
             *-unknown-linux-gnu)
-              compgen -G "$STAGE/libheif.so*" >/dev/null \
-                || { echo "::error::wheel payload for ${TARGET} has no libheif.so* beside the binary"; ls -la "$STAGE"; exit 1; }
+              test -f "$STAGE/libonnxruntime.so" \
+                || { echo "::error::wheel payload for ${TARGET} has no libonnxruntime.so beside the binary"; ls -la "$STAGE"; exit 1; }
               ;;
             *-unknown-linux-musl)
               test -f "$STAGE/xberg.bin" \
@@ -4581,7 +4354,7 @@ jobs:
           fi
           echo "Wheel smoke test passed for ${TARGET}: $(basename "${wheels[0]}")"
 
-      # The payload is copied from the CLI release tarball, which carries libheif and friends.
+      # The payload is copied from the CLI release tarball, which carries ONNX Runtime beside xberg.
       # The tarball's own LICENSE/THIRD_PARTY files land under xberg_cli/bin/<target>/; add the
       # canonical set to .dist-info/licenses as well, then gate both copies.
       - name: Inject canonical notices (CLI proxy wheel)
@@ -4710,7 +4483,7 @@ jobs:
           echo "Verified notices in $verified CLI archives"
 
       # `cli-*` also matches the `cli-binstall-*` and `cli-proxy-wheel-*` artifacts, so the
-      # uploader is given prepare's ten explicit names rather than an `xberg-cli-*.zip` glob:
+      # uploader is given prepare's nine explicit names rather than an `xberg-cli-*.zip` glob:
       # only the archives the release is expected to carry can be attached. ~keep
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
@@ -4723,9 +4496,9 @@ jobs:
       # The upload above attaches whatever built. Without a gate the run stays green on a
       # partial CLI set, which is the half of #1638 that let it recur: the release itself
       # looked fine and only a user's `mise install` surfaced it. The gate reads the LIVE
-      # release against prepare's ten explicit names, never `dist/cli`: a local check proves
-      # only what this run built, and the glob pair it used (`xberg-cli-*.zip`) matched the
-      # plain Windows zip, so a missing `-no-gpl-lgpl` archive was invisible. ~keep
+      # release against prepare's nine explicit names, never `dist/cli`: a local check proves
+      # only what this run built, and a glob such as `xberg-cli-*.zip` can match one archive
+      # and hide the absence of another. ~keep
       - name: Verify the live release carries every CLI archive
         if: ${{ needs.prepare.outputs.dry_run != 'true' }}
         uses: xberg-io/actions/verify-release-assets@v1
@@ -5078,8 +4851,8 @@ jobs:
           tag: ${{ needs.prepare.outputs.tag }}
           token: ${{ steps.app-token.outputs.token }}
           # Exact names from `prepare`, shared with check-cli and upload-cli-release. No
-          # glob: `xberg-cli-*.zip` matched the plain Windows zip and hid an absent
-          # `-no-gpl-lgpl` archive. ~keep
+          # glob: a pattern such as `xberg-cli-*.zip` can match one archive and hide an
+          # absent one. ~keep
           expected-assets: ${{ needs.prepare.outputs.cli_assets_multiline }}
 
       - uses: xberg-io/actions/verify-release-assets@v1
@@ -5230,7 +5003,7 @@ jobs:
 
       - uses: xberg-io/actions/publish-crates@v1
         with:
-          crates: xberg-libheif xberg-tesseract xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf xberg-pdfium-render xberg xberg-cli
+          crates: xberg-tesseract xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf xberg-pdfium-render xberg xberg-cli
           version: ${{ needs.prepare.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
@@ -7077,7 +6850,7 @@ jobs:
           mkdir -p cli-archives
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir cli-archives \
             --pattern 'xberg-cli-*.tar.gz' --pattern 'xberg-cli-*.zip' --clobber
-          rm -f cli-archives/xberg-cli-binstall-* cli-archives/*-no-gpl-lgpl.zip
+          rm -f cli-archives/xberg-cli-binstall-*
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | select(.name | startswith("xberg-cli-") and (startswith("xberg-cli-binstall-") | not) and (endswith(".tar.gz") or endswith(".zip"))) | "\(.digest // "")  \(.name)"' \
             | grep -E '^sha256:[0-9a-f]{64}  ' | sed 's/^sha256://' > cli-archives/cli-SHA256SUMS

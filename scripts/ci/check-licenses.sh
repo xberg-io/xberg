@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Enforce deny.toml on every dependency graph a released artifact is built from.
 #
-# The release jobs only audit the Windows no-heic CLI, so a license that reaches any other
-# shipped graph (the `all` CLI used by the Docker images, a language binding, or the default
-# CLI) went unaudited until release time. This checks each graph on every push instead.
+# A license that reaches a shipped graph (the `all` CLI used by the Docker images, a language
+# binding, or the default CLI) must not go unaudited until release time. This checks each
+# graph on every push instead.
 #
 # Each row below roots the graph at that crate's OWN manifest. With `--manifest-path` pointing
 # row of scripts/ci/license-graphs.txt roots the graph at a crate's OWN manifest. With

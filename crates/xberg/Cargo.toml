@@ -285,20 +285,14 @@ ocr-wasm = [
     "dep:hayro-jpeg2000",
     "dep:hayro-jbig2",
 ]
-# HEIF / HEIC / AVIF / HEICS / AVCS decoding via vendored libheif bindings.
-# Native-only — libheif is a C library with no working WASM/Android story.
+# HEIF / HEIC / AVIF decoding and HEIF output via the pure-Rust `heifer` crate: no system library.
 # Pulls in `nom-exif` so HEIC EXIF blocks are readable even without the full `ocr` feature.
-# libheif is provisioned as a system library by the `install-system-deps` composite action (built
-# from source + cached on Linux/macOS, vcpkg on Windows). Any CI/publish job that builds `heic` must
-# run that action first. An embedded source build was tried (commit c16b101ffe) but libheif 1.23.0's
-# bundled dav1d plugin fails to compile against current libdav1d, and it stripped the libheif version
-# feature on Windows — see CHANGELOG and the `system-libheif-provisioning` note.
-heic = ["dep:xberg-libheif", "dep:image", "dep:nom-exif", "image-encode"]
-# `heic` with libheif opened on the first HEIF decode instead of linked (ADR-0019), so other
-# documents never map libheif and its codecs at start. Unix only. ~keep
-heic-dynamic = ["heic", "xberg-libheif?/dynamic"]
+heic = ["dep:heifer", "dep:image", "dep:nom-exif", "image-encode"]
+# Same as `heic`. It opened libheif on the first HEIF decode (ADR-0019); heifer needs no library,
+# so it is kept only so existing feature lists still build. ~keep
+heic-dynamic = ["heic"]
 # WordPerfect (.wpd) extraction via the vendored libwpd/librevenge shim in
-# xberg-libwpd. Native C++ dependency (vendors boost), same shape as `heic`.
+# xberg-libwpd. Native C++ dependency (vendors boost).
 wordperfect = ["dep:xberg-libwpd"]
 # Deprecated no-op compatibility alias; PaddleOCR config types compile in every build.
 # Planned for removal in 2.0.
@@ -840,6 +834,8 @@ no-ort-target = [
     "summarization",
     "qr-codes",
     "svg",
+    # HEIF / HEIC / AVIF through heifer, pure Rust (no ONNX Runtime, no C).
+    "heic",
     "transcription-types",
 ]
 # wasm-target: no-ort-target plus WASM-specific overrides (excel-wasm, ocr-wasm),
@@ -925,14 +921,11 @@ android-target = [
     "url-ingestion",
 ]
 # windows-target: curated feature set for Windows host builds across every
-# binding crate. Native libheif/libheif-sys is not installed on the standard
-# GitHub `windows-latest` runner image (no libheif.pc on the pkg-config path,
-# no vcpkg integration wired into our publish workflow), so this aggregate
-# drops `heic`. Windows links the full ONNX Runtime ML surface: pyke ships a
+# binding crate. Windows links the full ONNX Runtime ML surface: pyke ships a
 # win-x64 ORT prebuilt, so every ORT-dependent feature below resolves via
 # `ort-bundled` (downloaded at build time — no system ORT required), matching
 # the ML surface every other native (non-WASM/Android) target carries. `heic`
-# is the only capability still excluded, for the libheif runner reason above.
+# is included: heifer is pure Rust.
 # CAUTION (xberg-io/xberg#1456): "no system ORT required" describes what this
 # feature set alone controls, not the whole story. pyke's Windows download
 # strategy (the one this comment says needs no system ORT) always links
@@ -1083,6 +1076,7 @@ windows-target = [
     # WordPerfect vendors its Boost subset and builds zlib through libz-sys, so this
     # feature needs a C++ toolchain but no system Boost or zlib installation. ~keep
     "wordperfect",
+    "heic",
 ]
 # windows-gnu-target: Ruby-on-Windows only (gem platform x64-mingw-ucrt).
 # RubyInstaller's Windows Ruby is a MinGW/UCRT build, not MSVC, so
@@ -1188,6 +1182,7 @@ windows-gnu-target = [
     # see `windows-target`'s identical entry for the full per-crate verification).
     "otel",
     "wordperfect",
+    "heic",
 ]
 # macos-intel-target: native Intel macOS (x86_64-apple-darwin). FULL feature
 # parity with every other platform — including all ONNX Runtime ML (paddle-ocr,
@@ -1200,9 +1195,9 @@ windows-gnu-target = [
 # from a bundled libonnxruntime.dylib via ORT_DYLIB_PATH, so no build-time
 # prebuilt is needed. ort-sys `disable-linking` (pulled by load-dynamic) short-
 # circuits its build script before any download resolution, so pairing it with
-# `full-no-heic` (whose ML features still name `ort-bundled`) is safe: dynamic
+# `full-no-candle` (whose ML features still name `ort-bundled`) is safe: dynamic
 # wins workspace-wide. Same combo CI already exercises in ci-gpu.yaml.
-macos-intel-target = ["full-no-heic", "ort-dynamic"]
+macos-intel-target = ["full-no-candle", "ort-dynamic"]
 # Mobile deployment preset — formats + analysis + Tesseract OCR + code intelligence + API types.
 # Excludes ORT-dependent features (paddle-ocr, layout-detection, embeddings, reranker,
 # auto-rotate, transcription)
@@ -1229,10 +1224,8 @@ formats = [
     "heic",
     "wordperfect",
 ]
-# `formats` minus `heic`. Exists solely so `full-no-heic` (below) can express
-# "everything `full` has, except `heic`" without duplicating cargo's inability
-# to subtract a feature from an already-aggregated one. Keep in sync with
-# `formats` (same list, `heic` omitted).
+# `formats` minus `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall`
+# profiles. Keep in sync with `formats` (same list, `heic` omitted).
 formats-no-heic = [
     "pdf",
     "excel",
@@ -1305,16 +1298,14 @@ full = [
     "heic",
     "wordperfect",
 ]
-# `full` minus `heic` — for targets that must cross-compile (no pkg-config
-# support for `libheif-sys`) but otherwise want full feature parity. See
-# `macos-intel-target` for the canonical consumer and rationale. Keep in sync
-# with `full` (same list, `formats` swapped for `formats-no-heic`, `heic`
-# omitted). Candle is intentionally EXCLUDED here: `full-no-heic` feeds the
-# cross-compiled Swift-bundle and Intel-macOS targets, and we keep candle off the
-# Swift binding (and out of that CI cross-build). Candle stays on the native
-# `full` / `windows-target` paths (arm64-macOS, Linux, Windows).
-full-no-heic = [
-    "formats-no-heic",
+# `full` minus candle. See `macos-intel-target` for the canonical consumer and
+# rationale. Keep in sync with `full` (same list, `candle-vlm-ocr` omitted). Candle
+# is intentionally EXCLUDED here: `full-no-candle` feeds the cross-compiled
+# Swift-bundle and Intel-macOS targets, and we keep candle off the Swift binding
+# (and out of that CI cross-build). Candle stays on the native `full` /
+# `windows-target` paths (arm64-macOS, Linux, Windows).
+full-no-candle = [
+    "formats",
     "analysis",
     "services",
     "url-ingestion",
@@ -1348,6 +1339,7 @@ full-no-heic = [
     "classification",
     "captioning",
     "qr-codes",
+    "heic",
     "wordperfect",
 ]
 # Server deployment preset — formats + analysis + services + OCR.
@@ -1401,6 +1393,8 @@ flate2 = { version = "1.1", optional = true }
 geo = { workspace = true, optional = true }
 hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"], optional = true }
 hayro-jpeg2000 = { version = "0.5.0", default-features = false, features = ["std", "simd"], optional = true }
+# Pure-Rust HEIC/HEIF/AVIF decoder and HEVC encoder behind `heic` (xberg-io/xberg#3478). ~keep
+heifer = { version = "0.11.0", default-features = false, features = ["avif", "encoder"], optional = true }
 hex = { workspace = true }
 html-escape = { version = "0.3.1", optional = true }
 html-to-markdown-rs = { workspace = true, features = ["inline-images", "metadata"], optional = true }
@@ -1581,15 +1575,6 @@ uuid = { version = "1", features = ["v4"], optional = true }
 v_htmlescape = { version = "1.0", optional = true }
 whatlang = { version = "0.18.0", optional = true }
 xberg-gliner = { workspace = true, optional = true }
-# `default-features = false` + `v1_19`, pinned explicitly rather than inherited: the
-# prebuilt artifacts link libheif dynamically, so every symbol they reference must exist in the
-# oldest libheif a supported distro ships. Debian 13 (trixie, current stable) has 1.19.8 and
-# bookworm-backports only 1.19.7, so a `v1_20`+ floor makes the PHP/PIE extension unloadable
-# there -- `undefined symbol: heif_image_get_plane_readonly2`, which libheif added in 1.20
-# (xberg-io/xberg#1541). `xberg-libheif` gates every version-dependent call, including a
-# `#[cfg(not(feature = "v1_20"))]` fallback to `heif_image_get_plane_readonly`, so this only
-# gives up newer libheif APIs, not functionality. ~keep
-xberg-libheif = { path = "../xberg-libheif", version = "1.6.0", optional = true, default-features = false, features = ["v1_19"] }
 xberg-libwpd = { path = "../xberg-libwpd", version = "1.6.0", optional = true }
 xberg-native-pdf = { workspace = true, optional = true }
 # No `version` on this path-dep: xberg-tesseract carries `links =
@@ -1919,6 +1904,11 @@ required-features = ["chunking"]
 name = "chunking_scaling"
 harness = false
 required-features = ["chunking"]
+
+[[bench]]
+name = "heif_decode"
+harness = false
+required-features = ["heic"]
 
 [[bench]]
 name = "redaction_literals"

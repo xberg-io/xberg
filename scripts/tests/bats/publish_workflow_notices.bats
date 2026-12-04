@@ -111,7 +111,7 @@ PYTHON
 
 @test "musl Elixir publish should smoke the checksummed archive with its relative SONAME links" {
 	ln -s libonnxruntime.so.1 build-output/libonnxruntime.so
-	printf codec >build-output/libheif.so.1
+	printf codec >build-output/libexample.so.1
 	extract_run elixir-natives-musl 'Package NIF as RustlerPrecompiled tarball'
 	run bash "$XBERG_WORK/step.sh"
 	xberg_assert_status 0
@@ -125,7 +125,7 @@ tar -xzf "$1" -C "$XBERG_WORK/staged"
 test "$(cat "$XBERG_WORK/staged/${name%.tar.gz}")" = native
 test "$(readlink "$XBERG_WORK/staged/libonnxruntime.so")" = libonnxruntime.so.1
 test "$(cat "$XBERG_WORK/staged/libonnxruntime.so")" = closure
-test "$(cat "$XBERG_WORK/staged/libheif.so.1")" = codec
+test "$(cat "$XBERG_WORK/staged/libexample.so.1")" = codec
 echo "archive reached smoke"
 SH
 	mkdir staged
@@ -428,7 +428,6 @@ run_cli_notice_gate() {
 		xberg-cli-aarch64-apple-darwin.tar.gz
 		xberg-cli-x86_64-unknown-linux-gnu.tar.gz
 		xberg-cli-x86_64-pc-windows-msvc.zip
-		xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip
 		xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz
 	)
 	prepare_cli_notice_gate
@@ -443,19 +442,19 @@ run_cli_notice_gate() {
 	run_cli_notice_gate "$assets_multiline"
 	xberg_assert_status 0
 	xberg_assert_output_contains "Verified notices in $count CLI archives"
-	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip"
+	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-pc-windows-msvc.zip"
 	xberg_assert_output_contains "Verified 2 canonical notice files in dist/cli/xberg-cli-x86_64-unknown-linux-gnu.tar.gz"
 }
 
 @test "CLI notice gate should reject an archive that dropped a notice, naming archive and file" {
 	prepare_cli_notice_gate
 	build_cli_archive xberg-cli-x86_64-unknown-linux-gnu.tar.gz
-	build_cli_archive xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip missing
+	build_cli_archive xberg-cli-x86_64-pc-windows-msvc.zip missing
 	run_cli_notice_gate "$(printf '%s\n' \
 		xberg-cli-x86_64-unknown-linux-gnu.tar.gz \
-		xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip)"
+		xberg-cli-x86_64-pc-windows-msvc.zip)"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'dist/cli/xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip: expected one xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl/THIRD_PARTY_LICENSES.md, found 0'
+	xberg_assert_output_contains 'dist/cli/xberg-cli-x86_64-pc-windows-msvc.zip: expected one xberg-cli-x86_64-pc-windows-msvc/THIRD_PARTY_LICENSES.md, found 0'
 	[[ "$output" != *"Verified notices in"* ]]
 }
 

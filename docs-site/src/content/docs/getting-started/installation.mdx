@@ -57,6 +57,8 @@ scoop install xberg
 cargo install xberg-cli
 ```
 
+Includes all built-in extractors — including pure-Rust HEIC, HEIF, and AVIF decoding (via `heifer`, no system libraries required).
+
 </TabItem>
 <TabItem label="Docker (CLI image)">
 
@@ -226,13 +228,9 @@ Apple Silicon (arm64) macOS is fully supported across every package. On **Intel 
   ```
 
   The Apple Silicon (macOS 15 and later) PHP extension is one self-contained
-  file: PIE installs only the extension binary, so the HEIF stack (`libheif`,
-  `libde265`, `libaom`) is linked into it statically and no Homebrew `libheif`
-  is needed. It decodes HEIC and AVIF but cannot encode HEIF output. The
-  statically linked libraries, their licenses and how to relink them are listed
-  in [Third-party licenses](https://github.com/xberg-io/xberg/blob/main/THIRD_PARTY_LICENSES.md#php-macos-extension-static-heif-stack)
-  and in the notices shipped inside each macOS PHP archive. Xberg 1.3.10 and
-  earlier macOS PHP archives still require `brew install libheif`.
+  file: PIE installs only the extension binary. HEIC, HEIF and AVIF are decoded
+  inside it by the pure-Rust heifer crate, so no Homebrew library is needed.
+  Xberg 1.3.10 and earlier macOS PHP archives still require `brew install libheif`.
 
   [API Reference](/reference/api-php/)
   [Quick Start](/getting-started/quickstart/)
@@ -385,7 +383,6 @@ Only relevant if building from source or enabling OCR:
 | Rust toolchain (`rustup`) | Building any native binding from source                                                |
 | C/C++ compiler            | Building native bindings (Xcode command-line tools / `build-essential` / MSVC)         |
 | Tesseract OCR             | Optional — `brew install tesseract` / `apt install tesseract-ocr`                      |
-| libheif (HEIC / HEIF / AVIF) | Optional — `brew install libheif` / `apt install libheif-dev` / `dnf install libheif-devel` |
 
 PDF extraction uses xberg-native-pdf and has no external PDF runtime dependency. The
 optional `pdfium` backend is the one exception — see [Pdfium PDF
@@ -397,20 +394,9 @@ The Wasm package (`@xberg-io/xberg-wasm`) has **zero** system dependencies.
 
 Pixel decoding for Apple HEIC photos, HEIF still images, AVIF, HEIC sequences
 (`.heics`), HEIF sequences (`.heifs`), `.hif`, and AVCS requires the **`heic`
-Cargo feature** plus the system
-`libheif` library (with `libde265` for HEVC and `libaom` for AV1):
-
-- **macOS**: `brew install libheif` (only when building from source; the
-  prebuilt macOS PHP extension links its HEIF stack statically and the macOS
-  Elixir NIF archive ships its codec libraries beside the NIF, so neither needs
-  Homebrew)
-- **Debian / Ubuntu**: `apt install libheif-dev`
-- **Fedora**: `dnf install libheif-devel`
-- **Windows (vcpkg)**: `vcpkg install libheif[core,aom,libde265]:x64-windows`
-  and set `VCPKGRS_TRIPLET=x64-windows` plus `VCPKGRS_DYNAMIC=1` before building,
-  so `libheif-sys` links the import library instead of the static archive. The
-  official ZIP bundles the DLLs; use `libheif[aom]` instead if you need HEVC
-  encoding and accept the GPL-2.0-or-later x265 it pulls in.
+Cargo feature**. Images are decoded, and HEIF output encoded, by the pure-Rust
+[heifer](https://crates.io/crates/heifer) crate, so there is no system library
+to install on any platform.
 
 Enable the feature when building from source:
 
@@ -418,9 +404,8 @@ Enable the feature when building from source:
 xberg = { version = "1", features = ["heic", "ocr"] }
 ```
 
-`heic` is included in the `full` aggregate feature. HEIC pixel decoding is
-**not available** on `wasm-target` or `android-target` (libheif is a C library
-with no working WASM/Android build story). EXIF metadata extraction from HEIC
+`heic` is included in `full` and in every target aggregate (`windows-target`,
+`macos-intel-target`, `wasm-target`, `android-target`). EXIF metadata extraction from HEIC
 / HEIF / AVIF works on **every** target via the pure-Rust `nom-exif`
 integration.
 
