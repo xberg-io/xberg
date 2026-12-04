@@ -55,7 +55,7 @@ error. `RedactionFinding` and `PatternMatch` carry `country` and `identifier`
 `text/redaction/patterns/national/` holds a detector table per country: a
 candidate regex, a validator, a category, a tier and keywords. A strong detector
 fires alone; a contextual detector, for formats random text passes too often,
-needs a keyword within 48 bytes before the candidate or later on the same line.
+needs a keyword within 48 bytes before the candidate or within 48 bytes after it on the same line.
 When detectors validate the same span, one with a matched keyword wins, then the
 first country in `countries`, then registry order. Validators live in
 `national/validate/`, shared check-digit algorithms in `checksum.rs`, and each
@@ -88,7 +88,7 @@ numbers (ICAO 9303). Later phases add countries without public API changes.
 Each detector has unit tests in its country file with exact spans, country and
 identifier for compact, grouped and in-sentence forms, plus negatives for a wrong
 check digit, a longer digit run and, for contextual detectors, the same number
-with and without a keyword. `max_builtin_label_len_is_the_longest_builtin_label`
+with and without a keyword. `builtin_label_bound_covers_its_label_and_keeps_the_prior_bound`
 and `builtin_labels_round_trip_through_the_wire_name` cover every variant, and
 `national_categories_are_absent_from_the_default_set` keeps them opt-in.
 
