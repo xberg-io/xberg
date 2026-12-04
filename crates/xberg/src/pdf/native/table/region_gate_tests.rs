@@ -562,3 +562,145 @@ fn an_indented_two_line_paragraph_is_not_a_table() {
     assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
     assert_eq!(unruled_table_count(words), 0);
 }
+
+/// Two rows of three cells, the last cell of each row `last`.
+fn leader_rows(last: &str) -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for top in [100, 114] {
+        cell_row(&mut words, &[("1,564", 40), ("1,352", 140), (last, 240)], top);
+    }
+    words
+}
+
+#[test]
+fn a_run_of_three_dots_fills_a_numeric_cell_and_a_run_of_two_does_not() {
+    let leader = leader_rows("...");
+    let short = leader_rows("..");
+
+    assert!(has_numeric_data_rows(&token_rows(&leader)));
+    assert!(!has_numeric_data_rows(&token_rows(&short)));
+    assert!(is_leader_placeholder("\u{2026}\u{2026}\u{2026}"));
+    assert!(!is_leader_placeholder("\u{2026}\u{2026}"));
+    assert!(!is_numeric_cell_word("..."), "only the placeholder rule admits a run of dots");
+}
+
+/// The page's exercises with only the first item's axis row.
+fn one_axis_row_region() -> Vec<HocrWord> {
+    stacked_fraction_exercises().into_iter().filter(|word| word.top < 150).collect()
+}
+
+#[test]
+fn one_axis_row_is_not_a_column_of_stacked_fractions() {
+    let region = one_axis_row_region();
+
+    assert!(!is_stacked_fraction_region(&region));
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn axis_rows_without_an_item_number_are_not_stacked_fractions() {
+    let mut words = Vec::new();
+    for top in [120u32, 180] {
+        for (left, text) in [(60, "2a"), (120, "3b"), (180, "5c")] {
+            words.push(word(text, left, top - 12));
+        }
+        for (left, text) in [(100, "\u{d7}"), (160, "\u{d7}")] {
+            words.push(word(text, left, top));
+        }
+        for (left, text) in [(60, "bc"), (120, "ac"), (180, "ab")] {
+            words.push(word(text, left, top + 12));
+        }
+    }
+
+    assert!(!is_stacked_fraction_region(&words));
+}
+
+#[test]
+fn two_axis_rows_among_a_dozen_rows_are_not_stacked_fractions() {
+    let mut table = Vec::new();
+    for row in 0..12u32 {
+        let top = 100 + row * 20;
+        let label = format!("{}.", row + 1);
+        if row == 3 || row == 8 {
+            cell_row(&mut table, &[(label.as_str(), 20), ("-", 60)], top);
+        } else {
+            cell_row(&mut table, &[(label.as_str(), 20), ("alpha", 100), ("beta", 200)], top);
+        }
+    }
+
+    assert!(!is_stacked_fraction_region(&table));
+}
+
+#[test]
+fn the_page_loop_leaves_stacked_fractions_to_the_math_pass() {
+    let region = stacked_fraction_exercises();
+    take_region_path_log();
+
+    let tables = reconstruct_page(std::slice::from_ref(&region), &[0]);
+
+    let log = take_region_path_log();
+    assert!(
+        !log.iter().any(|(path, _)| *path == "generic"),
+        "the gate must refuse stacked fractions, got {log:?}"
+    );
+    assert!(tables.is_empty(), "stacked fractions yield no table, got {}", tables.len());
+}
+
+#[test]
+fn the_definition_grid_refuses_stacked_fractions() {
+    let region = stacked_fraction_exercises();
+    let frame = definition_grid::GridFrame {
+        page_height: 792.0,
+        page_number: 1,
+        allow_single_column: false,
+        paths: &[],
+    };
+
+    assert!(definition_grid::segment_region(&region, frame).is_none());
+}
+
+#[test]
+fn a_page_that_allows_single_column_tables_keeps_the_old_path() {
+    let paragraph = indented_paragraph();
+    assert!(!admits_generic_reconstruction(&paragraph, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&paragraph, 0, true, &[]));
+
+    take_region_path_log();
+    reconstruct_page_region_tables(
+        std::slice::from_ref(&paragraph),
+        792.0,
+        1,
+        true,
+        &[0],
+        &source_columns::PageRules::new(&[], true),
+    );
+    let log = take_region_path_log();
+    assert!(log.contains(&("generic", 100)), "got {log:?}");
+}
+
+#[test]
+fn a_ruling_right_of_the_last_cell_or_short_of_the_region_does_not_admit_it() {
+    let labels = chart_label_rows();
+
+    // Right of the last cell's left edge: the left cell lies before it, the right cell does not
+    // lie after it.
+    assert!(!admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling { x: 250.0, top: 50.0, bottom: 300.0 }]
+    ));
+    // A rule that ends above the last row.
+    assert!(!admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling { x: 120.0, top: 50.0, bottom: 110.0 }]
+    ));
+    assert!(admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling { x: 120.0, top: 50.0, bottom: 300.0 }]
+    ));
+}
