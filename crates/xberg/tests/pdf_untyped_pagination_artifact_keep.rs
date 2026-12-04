@@ -503,10 +503,16 @@ fn a_typed_tag_beside_an_untyped_tag_keeps_its_own_rule() {
         line_at(visible, 0, Some(TYPED_FOOTER), 20, "Typed Footer Dahlia"),
     ])];
     assert_count(&pages, MIDDLE, "untyped body tag", |_| 1);
-    assert_count(&pages, "Typed Header Zinnia", "typed header in the body", |(headers, _)| {
-        usize::from(headers)
-    });
-    assert_count(&pages, "Typed Footer Dahlia", "typed footer in the top band", |(_, footers)| {
-        usize::from(footers)
-    });
+    assert_count(
+        &pages,
+        "Typed Header Zinnia",
+        "typed header in the body",
+        |(headers, _)| usize::from(headers),
+    );
+    assert_count(
+        &pages,
+        "Typed Footer Dahlia",
+        "typed footer in the top band",
+        |(_, footers)| usize::from(footers),
+    );
 }
