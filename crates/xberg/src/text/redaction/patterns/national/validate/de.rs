@@ -130,7 +130,8 @@ mod tests {
 
     #[test]
     fn pension_insurance_weights_the_last_serial_digit_by_one() {
-        // VKVV § 2 (6) weights the twelfth digit by 1; under a weight of 7 the second vector of each pair would pass. ~keep
+        // VKVV § 2 (6) weights the twelfth digit by 1; under a weight of 7 the second vector of
+        // each pair would pass instead. ~keep
         assert!(pension_insurance("21150685K425"));
         assert!(!pension_insurance("21150685K428"));
         assert!(pension_insurance("65010190M122"));

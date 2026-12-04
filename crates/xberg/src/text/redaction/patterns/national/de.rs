@@ -237,7 +237,8 @@ mod tests {
         );
     }
 
-    // Tabelle 2-1 of the ELSTER/BZSt document "Prüfung der Steuer- und Steueridentifikationsnummer" (Stand 16 November 2026). ~keep
+    // Tabelle 2-1 of the ELSTER/BZSt document "Prüfung der Steuer- und Steueridentifikationsnummer",
+    // Stand 16 November 2026. ~keep
     const ELSTER_TAX_IDS: [&str; 5] = [
         "86095742719",
         "47036892816",
