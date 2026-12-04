@@ -113,7 +113,7 @@ fn normalize_text(text: &str) -> String {
 /// `$tex$` or `$$tex$$` otherwise, the form GitHub, Pandoc, Obsidian and MathJax read. Math whose
 /// TeX holds a backtick, or that shares a block (widened to its outermost tight list item) with
 /// code holding `$`, is written as code instead. The HTML writer escapes all of these itself.
-pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>, escape_markdown: bool) {
     for node in root.descendants().collect::<Vec<_>>() {
         let math = match &mut node.data.borrow_mut().value {
             NodeValue::CodeBlock(block) => {
@@ -177,7 +177,7 @@ pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Ar
         }
     }
     for node in root.descendants().collect::<Vec<_>>() {
-        sanitize_dollar_math(node);
+        sanitize_dollar_math(node, escape_markdown);
     }
     // comrak writes no "**" for a Strong inside a Strong, so code spans either side of one are
     // adjacent in the output. Flatten it, as the writer does, so the merge below sees them.
@@ -324,7 +324,7 @@ fn write_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath) {
 /// A GitHub-style reader applies the CommonMark escapes and the inline rules to the TeX before it
 /// looks for math, so inline and one-line math is written as escaped text between `$` delimiters.
 /// Only math between `$$` lines is read as it is.
-fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
+fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>, escape_markdown: bool) {
     let paragraph = node.parent().filter(|parent| holds_only(parent, node));
     let block_ok = paragraph
         .and_then(|paragraph| paragraph.parent())
@@ -346,10 +346,10 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
         }
     } else {
         let tex = std::mem::take(&mut math.literal);
-        match dollar_math_display(&tex, block_ok) {
+        match dollar_math_display(&tex, block_ok, escape_markdown) {
             // comrak 1.3 stops writing a math node verbatim when the math extensions are off: it joins its lines
             // and escapes it as text, so the block is written as raw text like every other math form here. ~keep
-            Some(DisplayTex::Block(literal)) => data.value = NodeValue::Raw(format!("$${literal}$$")),
+            Some(DisplayTex::Block(block)) => data.value = NodeValue::Raw(block),
             Some(DisplayTex::Line(tex)) => {
                 drop(data);
                 write_escaped_math(node, "$$", &tex);
@@ -443,7 +443,8 @@ fn write_backtick_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath, alone:
 
 /// How display TeX alone in a paragraph is written.
 enum DisplayTex {
-    /// The literal between `$$` delimiter lines, which a reader takes as it is.
+    /// The `$$` delimiter lines and the TeX between them, with the escapes `finish_markdown` strips
+    /// doubled, so the output holds the TeX as it is.
     Block(String),
     /// The TeX on one line, for `$$tex$$` written as escaped text.
     Line(String),
@@ -455,27 +456,31 @@ enum DisplayTex {
 /// footnote a container prefix would indent each of those lines, and redaction cannot map a
 /// payload broken by prefixes, so the TeX is written on one line, `$$tex$$`; so it is when a line
 /// opens a Markdown block (a quote, list or heading marker), which would end the paragraph for a
-/// reader without math. A `%` comment makes the line breaks significant, so TeX with one that
-/// needs the one-line form has no `$$` form and keeps the fence. The TeX holds no blank line,
-/// which would end the block, and no unescaped `$`.
-fn dollar_math_display(tex: &str, block_ok: bool) -> Option<DisplayTex> {
+/// reader without math, and when `finish_markdown`'s unescape pass would rewrite one of its lines
+/// even with the escapes it strips doubled (with escaping on, a line starting `\* ` or `\#.`). A `%`
+/// comment makes the line breaks significant, so TeX with one that needs the one-line form has no
+/// `$$` form and keeps the fence. The TeX holds no blank line, which would end the block, and no
+/// unescaped `$`.
+fn dollar_math_display(tex: &str, block_ok: bool, escape_markdown: bool) -> Option<DisplayTex> {
     let comment = has_tex_comment(tex);
     let tex = escape_math_dollars(&unix_lines(tex));
-    let one_line = !block_ok || tex.lines().any(opens_block);
-    if one_line && comment {
+    if block_ok && !tex.lines().any(opens_block) {
+        let tex = neutralize_markup(&tex);
+        let lines: Vec<&str> = tex
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let block = format!("$$\n{}\n$$", lines.join("\n"));
+        if let Some(block) = super::markdown::protect_from_unescape(&block, escape_markdown) {
+            return Some(DisplayTex::Block(block));
+        }
+    }
+    if comment {
         return None;
     }
-    if one_line {
-        let lines: Vec<&str> = tex.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-        return Some(DisplayTex::Line(guard_trailing_backslash(lines.join(" "))));
-    }
-    let tex = neutralize_markup(&tex);
-    let lines: Vec<&str> = tex
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    Some(DisplayTex::Block(format!("\n{}\n", lines.join("\n"))))
+    let lines: Vec<&str> = tex.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    Some(DisplayTex::Line(guard_trailing_backslash(lines.join(" "))))
 }
 
 fn opens_block(line: &str) -> bool {
@@ -4027,6 +4032,41 @@ mod tests {
             markdown,
             "$$a - b > c$$\n\n```math\na % note\n- b\n```\n\n$$\na % note\nb\n$$\n"
         );
+    }
+
+    /// `finish_markdown` drops the backslash of `\_` and its like across the whole output, so a `$$`
+    /// block must come through it with its TeX unchanged.
+    #[test]
+    fn should_keep_backslash_escapes_in_block_tex_in_both_escape_modes() {
+        let tex = "\\text{a\\_b} \\[ x \\] \\* \\=\n\\( y \\) \\- \\#";
+        for escape_markdown in [true, false] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_formula(tex, None, None);
+            let mut doc = builder.build();
+            doc.escape_markdown = escape_markdown;
+            let markdown = crate::rendering::render_markdown(&doc);
+            assert_eq!(
+                markdown,
+                format!("$$\n{tex}\n$$\n"),
+                "escape_markdown={escape_markdown}"
+            );
+        }
+    }
+
+    /// A TeX line that the unescape pass would turn into a setext underline, list item or heading.
+    #[test]
+    fn should_not_let_the_unescape_pass_turn_a_block_tex_line_into_a_block_marker() {
+        for (escape_markdown, tex, expected) in [
+            (true, "a\n\\=\\=\\=", "$$\na\n\\=\\=\\=\n$$\n"),
+            (true, "a\n\\* b", "$$a &#92;&#42; b$$\n"),
+            (false, "a\n\\- b\n\\# c", "$$\na\n\\- b\n\\# c\n$$\n"),
+        ] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_formula(tex, None, None);
+            let mut doc = builder.build();
+            doc.escape_markdown = escape_markdown;
+            assert_eq!(crate::rendering::render_markdown(&doc), expected, "{tex:?}");
+        }
     }
 
     #[test]

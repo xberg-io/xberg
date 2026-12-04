@@ -129,7 +129,7 @@ pub(crate) fn render_markdown_observed(
     if !doc.include_watermarks {
         strip_arxiv_watermark_noise(root);
     }
-    keep_code_literal(root, &arena);
+    keep_code_literal(root, &arena, doc.escape_markdown);
     let mut nodes = tag_budget.as_deref().is_some_and(|budget| *budget > 0).then(Vec::new);
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
     if !doc.escape_markdown {
@@ -280,11 +280,34 @@ fn lower_standard_inline_html<'a>(
     }
 }
 
+/// The characters whose escaping backslash [`unescape_markdown_output`] drops.
+fn unescape_targets(escape_markdown: bool) -> &'static [char] {
+    if escape_markdown {
+        &['_', '[', ']', '*', '=']
+    } else {
+        &['_', '[', ']', '(', ')', '*', '=', '-', '#']
+    }
+}
+
+/// `text` with one more backslash before each target the unescape pass would unescape, so the pass
+/// gives `text` back, or `None` when the pass would still change it (it also rewrites some line starts).
+pub(super) fn protect_from_unescape(text: &str, escape_markdown: bool) -> Option<String> {
+    let targets = unescape_targets(escape_markdown);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        out.push(ch);
+        if ch == '\\' && chars.peek().is_some_and(|next| targets.contains(next)) {
+            out.push('\\');
+        }
+    }
+    (unescape_markdown_output(out.clone(), escape_markdown) == text).then_some(out)
+}
+
 /// Apply the `escape_markdown`-dependent unescape pass to rendered output.
 fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String {
     if escape_markdown {
-        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '*', '='];
-        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
+        let cow = unescape_backslash_sequences(&output, unescape_targets(true));
         if let Cow::Owned(s) = cow {
             output = s;
         }
@@ -304,8 +327,7 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
                 .join("\n");
         }
     } else {
-        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '(', ')', '*', '=', '-', '#'];
-        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
+        let cow = unescape_backslash_sequences(&output, unescape_targets(false));
         if let Cow::Owned(s) = cow {
             output = s;
         }
