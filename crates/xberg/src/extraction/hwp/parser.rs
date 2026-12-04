@@ -487,19 +487,23 @@ fn parse_cell_at(records: &[Record], depth: usize, nested: &mut Vec<HwpTable>) -
 
     let mut lines: Vec<String> = Vec::new();
     let mut current: Option<Paragraph> = None;
+    let mut text_only_until = 0;
     let mut i = 1;
     while i < records.len() {
         let record = &records[i];
-        if record.tag_id == TAG_TABLE && depth < MAX_NESTED_TABLE_DEPTH {
+        if record.tag_id == TAG_TABLE && depth < MAX_NESTED_TABLE_DEPTH && i >= text_only_until {
             let table_end = find_block_end(records, i, record.level);
             let mut deeper = Vec::new();
-            // A nested table that cannot be read keeps its text in this cell, as before.
             if let Some(table) = parse_table_at(&records[i..table_end], depth + 1, &mut deeper) {
                 nested.push(table);
                 nested.append(&mut deeper);
                 i = table_end;
                 continue;
             }
+            // A nested table that cannot be read keeps its text in this cell, as before,
+            // and so does everything under it: tables inside it are not extracted, and its
+            // records are walked once instead of searched again for every table among them.
+            text_only_until = table_end;
         }
         i += 1;
         match record.tag_id {
@@ -788,6 +792,34 @@ mod tests {
         );
         let last = sections[0].paragraphs.last().and_then(|p| p.text.as_ref());
         assert_eq!(last.map(|t| t.content.as_str()), Some("After table"));
+    }
+
+    #[test]
+    fn should_keep_text_of_a_rejected_nested_table_and_its_children_in_the_cell() {
+        // The outer cell holds a nested table with zero rows (rejected) whose block
+        // contains a valid 1 x 1 table: both keep their text in the outer cell.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(0, 1)));
+        stream.extend(cell_header(3, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 5, &utf16le("rejected")));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 5, &table_record_data(1, 1)));
+        stream.extend(cell_header(5, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 6, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 7, &utf16le("inner")));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        assert_eq!(sections[0].tables.len(), 1, "only the outer table is a table");
+        assert_eq!(sections[0].tables[0].rows, vec![vec!["rejected\ninner".to_string()]]);
     }
 
     #[test]
