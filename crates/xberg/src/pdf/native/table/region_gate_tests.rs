@@ -534,7 +534,13 @@ fn two_unruled_rows_whose_cells_do_not_line_up_are_not_a_table() {
     // The data cell of the second column sits right of the header cell, with no overlap.
     let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100)
         .into_iter()
-        .map(|word| if word.text == "Animal" { HocrWord { left: 300, ..word } } else { word })
+        .map(|word| {
+            if word.text == "Animal" {
+                HocrWord { left: 300, ..word }
+            } else {
+                word
+            }
+        })
         .collect::<Vec<_>>();
 
     assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
@@ -583,12 +589,18 @@ fn a_run_of_three_dots_fills_a_numeric_cell_and_a_run_of_two_does_not() {
     assert!(!has_numeric_data_rows(&token_rows(&short)));
     assert!(is_leader_placeholder("\u{2026}\u{2026}\u{2026}"));
     assert!(!is_leader_placeholder("\u{2026}\u{2026}"));
-    assert!(!is_numeric_cell_word("..."), "only the placeholder rule admits a run of dots");
+    assert!(
+        !is_numeric_cell_word("..."),
+        "only the placeholder rule admits a run of dots"
+    );
 }
 
 /// The page's exercises with only the first item's axis row.
 fn one_axis_row_region() -> Vec<HocrWord> {
-    stacked_fraction_exercises().into_iter().filter(|word| word.top < 150).collect()
+    stacked_fraction_exercises()
+        .into_iter()
+        .filter(|word| word.top < 150)
+        .collect()
 }
 
 #[test]
@@ -645,7 +657,11 @@ fn the_page_loop_leaves_stacked_fractions_to_the_math_pass() {
         !log.iter().any(|(path, _)| *path == "generic"),
         "the gate must refuse stacked fractions, got {log:?}"
     );
-    assert!(tables.is_empty(), "stacked fractions yield no table, got {}", tables.len());
+    assert!(
+        tables.is_empty(),
+        "stacked fractions yield no table, got {}",
+        tables.len()
+    );
 }
 
 #[test]
@@ -690,20 +706,32 @@ fn a_ruling_right_of_the_last_cell_or_short_of_the_region_does_not_admit_it() {
         &labels,
         0,
         false,
-        &[ColumnRuling { x: 250.0, top: 50.0, bottom: 300.0 }]
+        &[ColumnRuling {
+            x: 250.0,
+            top: 50.0,
+            bottom: 300.0
+        }]
     ));
     // A rule that ends above the last row.
     assert!(!admits_generic_reconstruction(
         &labels,
         0,
         false,
-        &[ColumnRuling { x: 120.0, top: 50.0, bottom: 110.0 }]
+        &[ColumnRuling {
+            x: 120.0,
+            top: 50.0,
+            bottom: 110.0
+        }]
     ));
     assert!(admits_generic_reconstruction(
         &labels,
         0,
         false,
-        &[ColumnRuling { x: 120.0, top: 50.0, bottom: 300.0 }]
+        &[ColumnRuling {
+            x: 120.0,
+            top: 50.0,
+            bottom: 300.0
+        }]
     ));
 }
 
@@ -728,7 +756,11 @@ fn stacked_fractions_in_a_label_grid() -> Vec<HocrWord> {
     let mut words = Vec::new();
     for row in 0..6u32 {
         let label = format!("Label{row}");
-        cell_row(&mut words, &[(label.as_str(), 20), ("alpha", 120), ("beta", 220)], 100 + row * 14);
+        cell_row(
+            &mut words,
+            &[(label.as_str(), 20), ("alpha", 120), ("beta", 220)],
+            100 + row * 14,
+        );
     }
     for (item, top) in [("1.", 190u32), ("2.", 204)] {
         cell_row(&mut words, &[(item, 20), ("\u{d7}", 120)], top);
