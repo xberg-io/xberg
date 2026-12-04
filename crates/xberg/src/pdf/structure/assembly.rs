@@ -3852,6 +3852,84 @@ mod tests {
         );
     }
 
+    /// A paragraph of `text` at `baseline` whose text starts at `x`, in the 40..560 block.
+    fn wrapped_line(text: &str, baseline: f32, x: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_in_box(text, baseline, 40.0, 560.0);
+        paragraph.lines[0].segments[0].x = x;
+        paragraph
+    }
+
+    fn item_anchor(text: &str, x: f32) -> PdfParagraph {
+        let mut anchor = wrapped_line(text, 700.0, x);
+        anchor.is_list_item = true;
+        anchor
+    }
+
+    fn continues(anchor: &PdfParagraph, tail: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+        continues_list_item(anchor, tail, paragraph, &Default::default())
+    }
+
+    #[test]
+    fn a_continuation_must_sit_in_the_text_column_of_the_line_above_it() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let tail_in_column = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        let tail_in_far_column = wrapped_line("epsilon zeta eta theta", 685.0, 400.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+
+        assert!(continues(&anchor, &tail_in_column, &next));
+        // The next line sits in the item's column but far left of the line above it.
+        assert!(!continues(&anchor, &tail_in_far_column, &next));
+    }
+
+    #[test]
+    fn a_continuation_must_sit_in_the_column_of_its_item() {
+        let anchor = item_anchor("- alpha beta gamma delta", 400.0);
+        let tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+
+        assert!(!continues(&anchor, &tail, &next));
+    }
+
+    #[test]
+    fn an_unpositioned_bare_integer_line_does_not_continue_an_item() {
+        let mut anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        anchor.block_bbox = None;
+        let mut tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        tail.block_bbox = None;
+        let mut word = wrapped_line("pursuant to the rule", 670.0, 40.0);
+        word.block_bbox = None;
+        let mut integer = wrapped_line("12 pursuant to the rule", 670.0, 40.0);
+        integer.block_bbox = None;
+
+        assert!(continues(&anchor, &tail, &word));
+        assert!(!continues(&anchor, &tail, &integer));
+    }
+
+    #[test]
+    fn a_continuation_needs_a_tail_of_four_words_that_does_not_end_a_sentence() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+        let tail_of = |text: &str| wrapped_line(text, 685.0, 40.0);
+
+        assert!(continues(&anchor, &tail_of("epsilon zeta eta theta"), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta"), &next));
+        assert!(continues(&anchor, &tail_of("epsilon zeta eta theta iota kappa"), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta theta."), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta theta:"), &next));
+    }
+
+    #[test]
+    fn a_continuation_must_follow_within_one_and_a_half_line_heights() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        // The tail's block spans 673..685 and the font is 12: a gap is the tail's bottom minus the
+        // next block's top.
+        let after_gap = |gap: f32| wrapped_line("iota kappa lambda mu", 673.0 - gap, 40.0);
+
+        assert!(continues(&anchor, &tail, &after_gap(12.0)), "one line height apart");
+        assert!(!continues(&anchor, &tail, &after_gap(24.0)), "two line heights apart");
+    }
+
     #[test]
     fn bold_text_backed_continuation_keeps_its_annotation() {
         let item = list_item_at("- the distance is measured in", 700.0);

@@ -2187,3 +2187,37 @@ fn should_keep_a_sentence_point_outside_a_degree_radical() {
     let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
     assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}.$$"]);
 }
+
+/// A numerator `x` over a denominator `2`, with one glyph on the bar line `gap` points right of
+/// both rows.
+fn fraction_with_axis_glyph(axis: &str, font: &str, gap: f32) -> Vec<TextSpan> {
+    vec![
+        span("x", "CMMI12", 11.96, 100.0, 6.65, 77.60),
+        span("2", "CMR12", 11.96, 100.0, 5.86, 61.32),
+        span(axis, font, 11.96, 106.65 + gap, 9.11, 69.52),
+    ]
+}
+
+fn fraction_rewrite(spans: &[TextSpan]) -> String {
+    rewrite_math_spans(spans).map_or_else(|| "unchanged".to_string(), |rewritten| texts(&rewritten).join("|"))
+}
+
+#[test]
+fn an_operator_two_ems_from_the_rows_is_their_axis_and_one_at_three_ems_is_not() {
+    let em = 11.96;
+    let near = fraction_rewrite(&fraction_with_axis_glyph("+", "CMR12", 1.5 * em));
+    let far = fraction_rewrite(&fraction_with_axis_glyph("+", "CMR12", 3.0 * em));
+
+    assert_eq!(near, "near", "an operator within the reach binds the rows");
+    assert_eq!(far, "far", "an operator beyond the reach leaves the rows apart");
+}
+
+#[test]
+fn prose_beside_stacked_rows_binds_them_within_one_em_and_not_beyond_it() {
+    let em = 11.96;
+    let within = fraction_rewrite(&fraction_with_axis_glyph("of", "Times-Roman", 0.75 * em));
+    let beyond = fraction_rewrite(&fraction_with_axis_glyph("of", "Times-Roman", 1.5 * em));
+
+    assert_eq!(within, "within");
+    assert_eq!(beyond, "beyond");
+}
