@@ -146,8 +146,11 @@ impl SparseEmbeddingEngine {
 }
 
 /// Output names a SPLADE model may expose its `[batch, seq, vocab]` MLM logits under, best first.
-/// Some exports (fastembed's SPLADE++) name them `last_hidden_state`. A model with a single output
-/// uses it regardless of name; otherwise the first output is the fallback.
+/// A model with a single output uses it regardless of name; otherwise the first output is the
+/// fallback. fastembed-rs picks the name per model: `last_hidden_state` for its SPLADE++ export,
+/// which names its MLM logits that, and `logits` for OpenSearch. This engine has no per-model
+/// branch, so `logits` leads: in a standard masked-LM export holding both outputs,
+/// `last_hidden_state` is the encoder's `[batch, seq, hidden]` state, not vocabulary logits.
 const SPARSE_OUTPUT_PRECEDENCE: &[&str] = &["logits", "last_hidden_state"];
 
 /// SPLADE pooling: `log(1 + relu(x))` → attention-masked → max-pool over the

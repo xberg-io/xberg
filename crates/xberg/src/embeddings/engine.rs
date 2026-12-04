@@ -8,7 +8,7 @@
 //! modified by Xberg: `embed()` takes `&self` instead of `&mut self` for concurrent
 //! inference without mutex contention, and the engine is adapted to Xberg's ONNX Runtime
 //! integration, error handling, embedding configuration and model management. It carries the
-//! applicable fastembed-rs fixes up to v7.8.0, which ATTRIBUTIONS.md lists. The Apache-2.0 text
+//! applicable fastembed-rs fixes up to v7.7.1, which ATTRIBUTIONS.md lists. The Apache-2.0 text
 //! ships in `LICENSE-THIRD-PARTY`.
 
 use ndarray::{Array2, ArrayView, Dim, Dimension, IxDynImpl, s};

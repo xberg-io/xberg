@@ -13,6 +13,14 @@
 //! ONNX-Runtime-missing failures are reported as [`crate::XbergError::MissingDependency`]
 //! regardless of the caller.
 //!
+//! The tokenizer configuration (`configure_tokenizer`, `add_declared_special_tokens`,
+//! `check_special_token_room` and `check_pair_truncation`) is derived from fastembed-rs
+//! `load_tokenizer`, `check_special_tokens` and `check_pair_truncation` (v7.7.1; Apache-2.0,
+//! Copyright 2026 Anush008 and contributors), and modified by Xberg: it reads already-downloaded
+//! files, takes a caller-supplied error constructor, defaults a missing `model_max_length` and
+//! `pad_token`, and registers special tokens through a function a test can replace. The Apache-2.0
+//! text ships in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
+//!
 
 #[cfg(onnx_retrieval)]
 use crate::core::config::DownloadProgress;

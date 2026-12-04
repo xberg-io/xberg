@@ -21,6 +21,11 @@
 //! constants [`QWEN3_QUERY_PREFIX`] / [`QWEN3_DOCUMENT_SUFFIX`] for the
 //! prompt wrapping applied at encode time.
 //!
+//! [`cross_encoder_scores`] and its tests are ported from fastembed-rs `logits_to_scores`
+//! (v7.7.1; Apache-2.0, Copyright 2026 Anush008 and contributors), and modified by Xberg: renamed,
+//! returning [`RerankError`], and called for the cross-encoder head only. The Apache-2.0 text ships
+//! in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
+//!
 
 use ndarray::{ArrayView, ArrayView3, Dim, Dimension, IxDynImpl, s};
 use ort::session::Session;
