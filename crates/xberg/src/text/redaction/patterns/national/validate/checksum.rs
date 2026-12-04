@@ -53,16 +53,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icao9303_matches_the_specimen_document_number() {
-        // The specimen German identity card number `T22000129` carries check digit 3. ~keep
-        assert_eq!(icao9303("T22000129"), Some(3));
-        assert_eq!(icao9303("T2200012a"), None);
+    fn icao9303_matches_the_specimen_document_numbers() {
+        // MRZ check digits of the specimens in PAuswV Anlage 1 and PassV Anlage 2 (BGBl. 2024 I Nr. 125). ~keep
+        assert_eq!(icao9303("LZ6311T47"), Some(5));
+        assert_eq!(icao9303("CZ6311T47"), Some(2));
+        assert_eq!(icao9303("LZ6311T4a"), None);
     }
 
     #[test]
     fn iso7064_mod_11_10_computes_the_check_digit() {
-        assert_eq!(iso7064_mod_11_10(&digits_of("6593821400")), 2);
-        assert_eq!(iso7064_mod_11_10(&digits_of("2725324890")), 1);
+        // Tabelle 2-1 of the ELSTER/BZSt document "Prüfung der Steuer- und Steueridentifikationsnummer". ~keep
+        for id in [
+            "02476291358",
+            "86095742719",
+            "47036892816",
+            "65929970489",
+            "57549285017",
+            "25768131411",
+        ] {
+            let digits = digits_of(id);
+            assert_eq!(iso7064_mod_11_10(&digits[..10]), digits[10], "{id}");
+        }
     }
 
     #[test]

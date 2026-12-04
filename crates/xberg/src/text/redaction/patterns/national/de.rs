@@ -193,6 +193,25 @@ mod tests {
         );
     }
 
+    // Tabelle 2-1 of the ELSTER/BZSt document "Prüfung der Steuer- und Steueridentifikationsnummer" (Stand 16 November 2026). ~keep
+    const ELSTER_TAX_IDS: [&str; 5] = [
+        "86095742719",
+        "47036892816",
+        "65929970489",
+        "57549285017",
+        "25768131411",
+    ];
+
+    #[test]
+    fn elster_example_tax_ids_match_grouped_and_after_a_keyword() {
+        for id in ELSTER_TAX_IDS {
+            let grouped = format!("{} {} {} {}", &id[..2], &id[2..5], &id[5..8], &id[8..]);
+            assert_eq!(texts(&grouped, PiiCategory::TaxId), vec![grouped.clone()], "{id}");
+            let keyed = format!("IdNr {id}");
+            assert_eq!(texts(&keyed, PiiCategory::TaxId), vec![id.to_string()], "{id}");
+        }
+    }
+
     #[test]
     fn compact_tax_id_matches_after_a_keyword() {
         assert_eq!(
@@ -310,6 +329,18 @@ mod tests {
     }
 
     #[test]
+    fn gkv_richtlinie_example_health_insurance_numbers_match() {
+        // Tabellen 2 and 3 of the GKV-Spitzenverband Richtlinie nach § 290 SGB V (Stand 21.10.2025). ~keep
+        assert_eq!(
+            found("KVNR A000500015 und C000500021", PiiCategory::HealthInsuranceId),
+            vec![
+                de(5, 15, "A000500015", "de.health_insurance"),
+                de(20, 30, "C000500021", "de.health_insurance"),
+            ]
+        );
+    }
+
+    #[test]
     fn health_insurance_number_without_a_keyword_does_not_match() {
         assert_eq!(
             texts("Auftrag A123456780 versandt.", PiiCategory::HealthInsuranceId),
@@ -325,12 +356,13 @@ mod tests {
         assert_eq!(texts("KVNR a123456780", PiiCategory::HealthInsuranceId), none());
     }
 
+    // Muster des Personalausweises, PAuswV Anlage 1 (BGBl. 2024 I Nr. 125): `LZ6311T47`, MRZ check digit 5. ~keep
     #[test]
     fn id_card_number_matches_after_a_keyword() {
         assert_eq!(
-            found("Personalausweis T220001293, L01X00T471.", PiiCategory::IdentityDocument),
+            found("Personalausweis LZ6311T475, L01X00T471.", PiiCategory::IdentityDocument),
             vec![
-                de(16, 26, "T220001293", "de.id_card"),
+                de(16, 26, "LZ6311T475", "de.id_card"),
                 de(28, 38, "L01X00T471", "de.id_card"),
             ]
         );
@@ -339,16 +371,16 @@ mod tests {
     #[test]
     fn id_card_number_without_a_keyword_does_not_match() {
         assert_eq!(
-            texts("Artikel T220001293 im Lager.", PiiCategory::IdentityDocument),
+            texts("Artikel LZ6311T475 im Lager.", PiiCategory::IdentityDocument),
             none()
         );
     }
 
     #[test]
     fn id_card_number_with_wrong_check_digit_or_issuer_letter_does_not_match() {
-        assert_eq!(texts("Ausweis T220001294", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis LZ6311T476", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis A220001293", PiiCategory::IdentityDocument), none());
-        assert_eq!(texts("Ausweis T2200012930", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis LZ6311T4750", PiiCategory::IdentityDocument), none());
         assert_eq!(texts("Ausweis C01X00T478", PiiCategory::IdentityDocument), none());
     }
 
@@ -360,6 +392,15 @@ mod tests {
                 de(10, 20, "C01X00T478", "de.passport"),
                 de(25, 35, "CFGHJK1237", "de.passport"),
             ]
+        );
+    }
+
+    #[test]
+    fn passport_specimen_number_matches() {
+        // Passmuster Reisepass, PassV Anlage 2 (BGBl. 2024 I Nr. 125): `CZ6311T47`, MRZ check digit 2. ~keep
+        assert_eq!(
+            found("Reisepass CZ6311T472", PiiCategory::PassportNumber),
+            vec![de(10, 20, "CZ6311T472", "de.passport")]
         );
     }
 
@@ -380,7 +421,7 @@ mod tests {
 
     #[test]
     fn national_categories_do_not_fire_when_no_category_is_requested() {
-        let source = "Steuer-ID 65938214002, KVNR A123456780, Ausweis T220001293, RVNR 21150685K425";
+        let source = "Steuer-ID 65938214002, KVNR A123456780, Ausweis LZ6311T475, RVNR 21150685K425";
         let matches = super::super::super::scan_text(source, &[]);
         assert!(
             matches
