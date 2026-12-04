@@ -22257,6 +22257,14 @@ extension PatternMatchRef {
     public func text() -> RustString {
         RustString(ptr: __swift_bridge__$PatternMatch$text(ptr))
     }
+
+    public func country() -> Optional<RustString> {
+        { let val = __swift_bridge__$PatternMatch$country(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func identifier() -> Optional<RustString> {
+        { let val = __swift_bridge__$PatternMatch$identifier(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
 }
 extension PatternMatch: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
@@ -24797,8 +24805,8 @@ public class RedactionConfig: RedactionConfigRefMut {
     }
 }
 extension RedactionConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ categories: RustVec<PiiCategory>, _ strategy: RedactionStrategy, _ ner: Optional<NerConfig>, _ preserve_offsets: Bool, _ custom_terms: RustVec<RedactionTerm>, _ custom_patterns: RustVec<RedactionPattern>, _ findings: RustVec<ExternalRedactionFinding>, _ min_score: Optional<Float>, _ findings_path: Optional<GenericIntoRustString>, _ findings_offset_encoding: RedactionOffsetEncoding) {
-        self.init(ptr: __swift_bridge__$RedactionConfig$new({ let val = categories; val.isOwned = false; return val.ptr }(), {strategy.isOwned = false; return strategy.ptr;}(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), preserve_offsets, { let val = custom_terms; val.isOwned = false; return val.ptr }(), { let val = custom_patterns; val.isOwned = false; return val.ptr }(), { let val = findings; val.isOwned = false; return val.ptr }(), min_score.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(findings_path) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {findings_offset_encoding.isOwned = false; return findings_offset_encoding.ptr;}()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ categories: RustVec<PiiCategory>, _ strategy: RedactionStrategy, _ countries: RustVec<GenericIntoRustString>, _ ner: Optional<NerConfig>, _ preserve_offsets: Bool, _ custom_terms: RustVec<RedactionTerm>, _ custom_patterns: RustVec<RedactionPattern>, _ findings: RustVec<ExternalRedactionFinding>, _ min_score: Optional<Float>, _ findings_path: Optional<GenericIntoRustString>, _ findings_offset_encoding: RedactionOffsetEncoding) {
+        self.init(ptr: __swift_bridge__$RedactionConfig$new({ let val = categories; val.isOwned = false; return val.ptr }(), {strategy.isOwned = false; return strategy.ptr;}(), { let val = countries; val.isOwned = false; return val.ptr }(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), preserve_offsets, { let val = custom_terms; val.isOwned = false; return val.ptr }(), { let val = custom_patterns; val.isOwned = false; return val.ptr }(), { let val = findings; val.isOwned = false; return val.ptr }(), min_score.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(findings_path) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {findings_offset_encoding.isOwned = false; return findings_offset_encoding.ptr;}()))
     }
 }
 public class RedactionConfigRefMut: RedactionConfigRef {
@@ -24820,6 +24828,10 @@ extension RedactionConfigRef {
 
     public func strategy() -> RustString {
         RustString(ptr: __swift_bridge__$RedactionConfig$strategy(ptr))
+    }
+
+    public func __alef_owned_vec_countries() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$RedactionConfig$countries(ptr))
     }
 
     public func ner() -> Optional<NerConfig> {
@@ -24948,6 +24960,14 @@ extension RedactionFindingRef {
 
     public func replacementToken() -> RustString {
         RustString(ptr: __swift_bridge__$RedactionFinding$replacement_token(ptr))
+    }
+
+    public func country() -> Optional<RustString> {
+        { let val = __swift_bridge__$RedactionFinding$country(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func identifier() -> Optional<RustString> {
+        { let val = __swift_bridge__$RedactionFinding$identifier(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 }
 extension RedactionFinding: Vectorizable {
