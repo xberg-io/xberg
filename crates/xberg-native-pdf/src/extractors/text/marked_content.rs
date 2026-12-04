@@ -498,7 +498,8 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// # Returns
     ///
-    /// The classified artifact type, or None if no type is specified
+    /// The classified artifact type, or None if no type is specified or the tag is `/Type /Pagination`
+    /// with no `/Subtype`
     pub(super) fn parse_artifact_type(props_dict: &HashMap<String, Object>) -> Option<ArtifactType> {
         let artifact_type_name = props_dict
             .get("Type")
@@ -513,6 +514,9 @@ impl<'doc> TextExtractor<'doc> {
         match artifact_type_name.as_deref() {
             Some("pagination") => {
                 let subtype = match subtype_name.as_deref() {
+                    // ~keep A pagination tag with no subtype is not trusted: its text stays ordinary text, and the
+                    // running-margin passes decide whether it drops.
+                    None => return None,
                     Some("header") => PaginationSubtype::Header,
                     Some("footer") => PaginationSubtype::Footer,
                     Some("watermark") => PaginationSubtype::Watermark,
