@@ -477,8 +477,11 @@ def build_inputs(root: Path) -> BuildInputs:
 
 
 def attach_channels(root: Path, inputs: BuildInputs) -> None:
-    """Add the channel table. heifer decodes HEIC/HEIF/AVIF in Rust, so no published artifact
-    builds a copyleft native library any more and the table is empty."""
+    """Add the channel table.
+
+    heifer decodes HEIC/HEIF/AVIF in Rust, so no published artifact builds a copyleft native
+    library any more and the table is empty.
+    """
     inputs.channels = []
 
 
