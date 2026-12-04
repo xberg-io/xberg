@@ -123,7 +123,9 @@ pub(crate) use open::{
     read_xlsx_family_file_with_options,
 };
 #[cfg(test)]
-pub(crate) use open::{read_excel_bytes, read_excel_file, read_xlsx_family_file};
+pub(crate) use open::{read_excel_bytes, read_excel_file};
+#[cfg(all(test, unix))]
+pub(crate) use open::read_xlsx_family_file;
 
 /// Result of reading a spreadsheet: the parsed workbook plus any
 /// [`ProcessingWarning`]s accumulated while reading it (a sheet that failed

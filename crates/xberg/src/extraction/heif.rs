@@ -7,7 +7,7 @@
 
 #[cfg(feature = "heic")]
 use crate::error::{Result, XbergError};
-#[cfg(feature = "heic")]
+#[cfg(all(feature = "heic", any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
 #[cfg(feature = "heic")]
 use crate::extractors::security::SecurityLimits;
@@ -33,12 +33,12 @@ pub(crate) fn heifer_image_size(bytes: &[u8]) -> Result<(u32, u32)> {
     Ok((info.width, info.height))
 }
 
-#[cfg(feature = "heic")]
+#[cfg(all(feature = "heic", any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
 fn validate_heif_encoded_input_budget(bytes: &[u8], limits: &SecurityLimits) -> Result<()> {
     ImageDecodeBudget::from_security_limits(limits).validate(1, 1, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
 }
 
-#[cfg(feature = "heic")]
+#[cfg(all(feature = "heic", any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
 fn validate_heif_decode_budget(width: u32, height: u32, encoded_bytes: usize, limits: &SecurityLimits) -> Result<()> {
     let rgba_bytes = decoded_byte_count(width, height, u64::from(image::ColorType::Rgba8.bytes_per_pixel()))?;
     let peak_decoded_bytes = rgba_bytes
@@ -82,7 +82,8 @@ pub(crate) fn is_heif_container(bytes: &[u8]) -> bool {
 ///
 /// Decoded as interleaved sRGB RGBA (HDR is tone-mapped), then re-encoded as PNG so the
 /// result can flow through the existing OCR / image pipeline without further special-casing.
-#[cfg(feature = "heic")]
+/// Its only caller is the image extractor, compiled with the OCR features.
+#[cfg(all(feature = "heic", any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
 pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Result<Vec<u8>> {
     use image::ImageEncoder;
     use image::codecs::png::PngEncoder;
