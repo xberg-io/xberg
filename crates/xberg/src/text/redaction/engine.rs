@@ -320,7 +320,7 @@ fn redact_pass(
     } else {
         HashSet::new()
     };
-    let categories: Vec<PiiCategory> = active.iter().cloned().collect();
+    let categories = ordered_categories(&active);
     let countries = config.normalized_countries()?;
     let custom = if include_configured_sources {
         let budgeted_markup = surfaces.formatted_markup().is_some();
@@ -1907,16 +1907,65 @@ fn scan_regexes<'a>(text: &str, matchers: impl Iterator<Item = (PiiCategory, &'a
     out
 }
 
+/// Position of `category` in the fixed precedence among findings on one span:
+/// the national identifier categories, the other built-in categories, then
+/// custom labels by name.
+fn category_key(category: &PiiCategory) -> (u8, &str) {
+    let rank = match category {
+        PiiCategory::NationalId => 0,
+        PiiCategory::TaxId => 1,
+        PiiCategory::SocialSecurityId => 2,
+        PiiCategory::HealthInsuranceId => 3,
+        PiiCategory::IdentityDocument => 4,
+        PiiCategory::PassportNumber => 5,
+        PiiCategory::DriverLicense => 6,
+        PiiCategory::VatId => 7,
+        PiiCategory::Email => 8,
+        PiiCategory::Phone => 9,
+        PiiCategory::Ssn => 10,
+        PiiCategory::CreditCard => 11,
+        PiiCategory::PostalCode => 12,
+        PiiCategory::IpAddress => 13,
+        PiiCategory::Iban => 14,
+        PiiCategory::SwiftBic => 15,
+        PiiCategory::DateOfBirth => 16,
+        PiiCategory::Person => 17,
+        PiiCategory::Organization => 18,
+        PiiCategory::Location => 19,
+        PiiCategory::Custom(_) => 20,
+    };
+    let label = match category {
+        PiiCategory::Custom(label) => label.as_str(),
+        _ => "",
+    };
+    (rank, label)
+}
+
+/// The active categories in [`category_key`] order, so scans run, and
+/// same-span ties resolve, the same way on every run regardless of hash order.
+fn ordered_categories(active: &HashSet<PiiCategory>) -> Vec<PiiCategory> {
+    let mut categories: Vec<PiiCategory> = active.iter().cloned().collect();
+    categories.sort_by(|a, b| category_key(a).cmp(&category_key(b)));
+    categories
+}
+
 /// Pick the highest-priority match among overlapping spans.
 ///
 /// Strategy: walk matches in (start, -length) order; keep a match only if its
 /// start is at or after the previously-kept end. This is a standard interval
-/// dedupe that prefers earlier and longer spans.
+/// dedupe that prefers earlier and longer spans. Among matches of one span, a
+/// validated national identifier wins, then the [`category_key`] order.
 fn dedupe_overlaps(mut matches: Vec<PatternMatch>) -> Vec<PatternMatch> {
     if matches.is_empty() {
         return matches;
     }
-    matches.sort_by(|a, b| a.start.cmp(&b.start).then((b.end - b.start).cmp(&(a.end - a.start))));
+    matches.sort_by(|a, b| {
+        a.start
+            .cmp(&b.start)
+            .then((b.end - b.start).cmp(&(a.end - a.start)))
+            .then_with(|| a.identifier.is_none().cmp(&b.identifier.is_none()))
+            .then_with(|| category_key(&a.category).cmp(&category_key(&b.category)))
+    });
     let mut kept: Vec<PatternMatch> = Vec::with_capacity(matches.len());
     for m in matches {
         if let Some(last) = kept.last()
@@ -2098,6 +2147,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn same_span_phone_and_tax_id_resolve_to_the_tax_id_in_either_order() {
+        let text = "Steuer-ID 65938214002";
+        let phone = crate::text::redaction::patterns::scan_text(text, &[PiiCategory::Phone]);
+        let tax = crate::text::redaction::patterns::scan_text(text, &[PiiCategory::TaxId]);
+        let span = |matches: &[PatternMatch]| matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>();
+        assert_eq!(span(&phone), vec![(10, 21)]);
+        assert_eq!(span(&tax), vec![(10, 21)]);
+        for matches in [
+            phone.iter().chain(&tax).cloned().collect::<Vec<_>>(),
+            tax.iter().chain(&phone).cloned().collect(),
+        ] {
+            let kept = dedupe_overlaps(matches);
+            assert_eq!(
+                kept.iter()
+                    .map(|m| (m.category.clone(), m.identifier.as_deref()))
+                    .collect::<Vec<_>>(),
+                vec![(PiiCategory::TaxId, Some("de.tax_id"))]
+            );
+        }
+    }
+
+    #[test]
+    fn same_span_generic_categories_resolve_in_a_fixed_order() {
+        let at = |category: PiiCategory| PatternMatch {
+            start: 0,
+            end: 11,
+            category,
+            text: "123-45-6789".into(),
+            country: None,
+            identifier: None,
+        };
+        for matches in [
+            vec![at(PiiCategory::Ssn), at(PiiCategory::Phone)],
+            vec![at(PiiCategory::Phone), at(PiiCategory::Ssn)],
+        ] {
+            assert_eq!(dedupe_overlaps(matches)[0].category, PiiCategory::Phone);
+        }
+    }
+
+    #[test]
+    fn active_categories_are_ordered_national_first_then_by_declaration() {
+        let active: HashSet<PiiCategory> = [
+            PiiCategory::Custom("b".into()),
+            PiiCategory::Phone,
+            PiiCategory::Custom("a".into()),
+            PiiCategory::TaxId,
+            PiiCategory::Email,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            ordered_categories(&active),
+            vec![
+                PiiCategory::TaxId,
+                PiiCategory::Email,
+                PiiCategory::Phone,
+                PiiCategory::Custom("a".into()),
+                PiiCategory::Custom("b".into()),
+            ]
+        );
     }
 
     #[test]
