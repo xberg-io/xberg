@@ -129,7 +129,7 @@ pub(crate) fn render_markdown_observed(
     if !doc.include_watermarks {
         strip_arxiv_watermark_noise(root);
     }
-    keep_code_literal(root, &arena, doc.escape_markdown);
+    keep_code_literal(root, &arena);
     let mut nodes = tag_budget.as_deref().is_some_and(|budget| *budget > 0).then(Vec::new);
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
     if !doc.escape_markdown {
@@ -162,7 +162,9 @@ pub(crate) fn render_markdown_observed(
     (output, owned)
 }
 
+/// The passes below rewrite the output as text, so block math and code are masked while they run.
 fn finish_markdown(output: String, doc: &InternalDocument) -> String {
+    let (output, spans) = literal_span::mask(output);
     let output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
     let mut output = unescape_markdown_output(output, doc.escape_markdown);
     if let Cow::Owned(s) = collapse_excess_newlines(&output) {
@@ -171,6 +173,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     if let Cow::Owned(s) = table_item_marker::join_table_to_item_marker(&output) {
         output = s;
     }
+    output = literal_span::restore(output, &spans);
     output = append_annotations_section(output, doc.annotations.as_deref());
     output.truncate(output.trim_end().len());
     if !output.is_empty() {
@@ -179,6 +182,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     output
 }
 
+pub(super) mod literal_span;
 mod table_item_marker;
 mod tag_ownership;
 
@@ -280,34 +284,11 @@ fn lower_standard_inline_html<'a>(
     }
 }
 
-/// The characters whose escaping backslash [`unescape_markdown_output`] drops.
-fn unescape_targets(escape_markdown: bool) -> &'static [char] {
-    if escape_markdown {
-        &['_', '[', ']', '*', '=']
-    } else {
-        &['_', '[', ']', '(', ')', '*', '=', '-', '#']
-    }
-}
-
-/// `text` with one more backslash before each target the unescape pass would unescape, so the pass
-/// gives `text` back, or `None` when the pass would still change it (it also rewrites some line starts).
-pub(super) fn protect_from_unescape(text: &str, escape_markdown: bool) -> Option<String> {
-    let targets = unescape_targets(escape_markdown);
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        out.push(ch);
-        if ch == '\\' && chars.peek().is_some_and(|next| targets.contains(next)) {
-            out.push('\\');
-        }
-    }
-    (unescape_markdown_output(out.clone(), escape_markdown) == text).then_some(out)
-}
-
 /// Apply the `escape_markdown`-dependent unescape pass to rendered output.
 fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String {
     if escape_markdown {
-        let cow = unescape_backslash_sequences(&output, unescape_targets(true));
+        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '*', '='];
+        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
         if let Cow::Owned(s) = cow {
             output = s;
         }
@@ -327,7 +308,8 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
                 .join("\n");
         }
     } else {
-        let cow = unescape_backslash_sequences(&output, unescape_targets(false));
+        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '(', ')', '*', '=', '-', '#'];
+        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
         if let Cow::Owned(s) = cow {
             output = s;
         }
