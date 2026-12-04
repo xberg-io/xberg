@@ -33,6 +33,12 @@ pub(crate) fn tax_id(raw: &str) -> bool {
 /// The area number is not checked. The VKVV Anlage lists only the carriers' current Bereichsnummern
 /// (as replaced in BGBl. I 2004, 3290), while a number keeps its area for life, so numbers assigned
 /// under earlier carrier lists would be rejected.
+///
+/// Per § 2 (3) positions three to eight are the two-digit day, the two-digit month and the last two
+/// digits of the birth year, so day 01-31 and month 01-12 are accepted. For a birth date that is not
+/// proven, § 2 (3) leaves those positions, or the whole number, to an agreement between the health
+/// and care insurance associations, the Deutsche Rentenversicherung Bund and the Bundesagentur für
+/// Arbeit, and § 2 defines no encoding of its own, so such numbers are not matched.
 pub(crate) fn pension_insurance(raw: &str) -> bool {
     const WEIGHTS: [u32; 12] = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1];
     let compact: Vec<char> = raw.chars().filter(|c| *c != ' ').collect();
@@ -164,6 +170,17 @@ mod tests {
             assert!(pension_insurance(number), "{number}");
         }
         assert!(!pension_insurance("A2010270M504"));
+    }
+
+    #[test]
+    fn pension_insurance_birth_date_is_a_calendar_day_and_month() {
+        // Check digits are valid in every vector, so only the § 2 (3) date rule decides. ~keep
+        assert!(pension_insurance("12010100M506"));
+        assert!(pension_insurance("12311299M508"));
+        assert!(!pension_insurance("12000170M506"));
+        assert!(!pension_insurance("12320170M503"));
+        assert!(!pension_insurance("12010070M500"));
+        assert!(!pension_insurance("12011370M500"));
     }
 
     #[test]
