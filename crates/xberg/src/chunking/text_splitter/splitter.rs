@@ -323,6 +323,7 @@ where
             sizer,
             trim: trim_enabled,
         } = chunk_config;
+        let trim = if *trim_enabled { trim.for_text(text) } else { Trim::None };
         Self {
             capacity: *capacity,
             chunk_sizer: MemoizedChunkSizer::new(sizer),
@@ -333,7 +334,7 @@ where
             prev_item_end: 0,
             semantic_split: SemanticSplitRanges::new(offsets),
             text,
-            trim: if *trim_enabled { trim } else { Trim::None },
+            trim,
         }
     }
 
