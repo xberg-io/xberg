@@ -43,16 +43,11 @@ class Spec:
     spdx: tuple[str, ...] = ()
     # A committed archive shared by every pin (the vendored libwpd sources).
     repo_archive: str = ""
-    # Texts required by license terms even when no pin names them (LGPL-3.0 section 4(b)).
+    # Texts required by license terms even when no pin names them.
     always: bool = False
 
 
 SPECS = (
-    Spec("libheif", "LGPL-3.0-or-later", "HEIF/HEIC/AVIF container (shared library)", (("COPYING", "COPYING"),)),
-    Spec("libde265", "LGPL-3.0-or-later", "HEVC decoder", (("COPYING", "COPYING"),)),
-    Spec("libaom", "BSD-2-Clause", "AV1 encoder/decoder", (("LICENSE", "LICENSE"), ("PATENTS", "PATENTS"))),
-    Spec("x265", "GPL-2.0-or-later", "HEVC encoder", (("COPYING", "COPYING"),)),
-    Spec("libdav1d", "BSD-2-Clause", "AV1 decoder", spdx=("BSD-2-Clause",)),
     Spec(
         "tesseract",
         "Apache-2.0",
@@ -106,13 +101,6 @@ SPECS = (
         "Noto Emoji (embedded emoji form font)",
         repo_texts=(("crates/xberg-native-pdf/src/fonts/assets/LICENSE-fallback-fonts", "NOTICE"),),
         spdx=("OFL-1.1",),
-    ),
-    Spec(
-        "gpl-3.0-text",
-        "GPL-3.0-only",
-        "GNU GPL v3 text carried beside the LGPL v3 components (LGPL-3.0 section 4(b))",
-        repo_texts=(("scripts/ci/notices/GPL-3.0.txt", "GPL-3.0.txt"),),
-        always=True,
     ),
 )
 
@@ -237,54 +225,6 @@ def component_texts(
     return texts
 
 
-VCPKG_RAW = "https://raw.githubusercontent.com/microsoft/vcpkg/{baseline}/ports/{port}/{file}"
-VCPKG_PORTS = {
-    "libheif": ("libheif", None),
-    "libde265": ("libde265", "libde265"),
-    "libaom": ("aom", "aom"),
-    "libdav1d": ("dav1d", "dav1d"),
-}
-
-
-def vendor_vcpkg(root: Path, cache: Path) -> tuple[str, list[tuple[str, str, str, str, list[str]]]]:
-    """Vendor the port metadata the Windows build compiles, keyed by its pinned baseline."""
-    script = (root / "scripts/ci/install-system-deps/install-windows.ps1").read_text(encoding="utf-8")
-    baseline = re.search(r"\$baseline = '([0-9a-f]{40})'", script)
-    if baseline is None:
-        raise ValueError("install-windows.ps1 has no pinned vcpkg baseline")
-    enabled = set(sources.heif_feature_set(script))
-    ports = []
-    for component in ("libheif", "libde265", "libaom", "libdav1d"):
-        port, feature = VCPKG_PORTS[component]
-        if feature is not None and feature not in enabled:
-            continue
-        portfile_url = VCPKG_RAW.format(baseline=baseline.group(1), port=port, file="portfile.cmake")
-        manifest_url = VCPKG_RAW.format(baseline=baseline.group(1), port=port, file="vcpkg.json")
-        portfile = download_text(portfile_url, cache / "vcpkg" / f"{port}-portfile.cmake")
-        manifest = json.loads(download_text(manifest_url, cache / "vcpkg" / f"{port}-vcpkg.json"))
-        version = manifest.get("version") or manifest.get("version-semver") or manifest.get("version-string")
-        digest = re.search(r"SHA512\s+([0-9a-f]{128})", portfile)
-        commit = re.search(r"\bREF\s+([0-9a-f]{40})\b", portfile)
-        recorded = digest.group(1) if digest else (f"commit {commit.group(1)}" if commit else "")
-        patches = []
-        block = re.search(r"PATCHES\s*(.*?)\n\)", portfile, re.DOTALL)
-        if block:
-            patches = [
-                line.strip().strip('"')
-                for line in block.group(1).splitlines()
-                if line.strip() and not line.strip().startswith("#")
-            ]
-        repo = re.search(r"REPO\s+(\S+)", portfile)
-        git_url = re.search(r"URL\s+\"([^\"]+)\"", portfile)
-        source = (
-            f"https://github.com/{repo.group(1)}"
-            if repo
-            else (git_url.group(1) if git_url else manifest.get("homepage", ""))
-        )
-        ports.append((port, str(version or ""), source, recorded, patches))
-    return baseline.group(1), ports
-
-
 def download_text(url: str, destination: Path) -> str:
     """Fetch one pinned text file, reusing the cache."""
     download(url, destination)
@@ -368,7 +308,7 @@ def component_rows(root: Path, spec: Spec, pins: list[sources.Pin], cache: Path)
 
 
 def release_rows(root: Path, cache: Path, vendored_spdx: dict[str, tuple[str, str]]) -> list[str]:
-    """Render the offers, vcpkg ports and SPDX texts the generator also consumes."""
+    """Render the offers and SPDX texts the generator also consumes."""
     rows: list[str] = []
     for path, digest, channels, shipped_as in discover_offers(root):
         rows.extend(
@@ -381,21 +321,6 @@ def release_rows(root: Path, cache: Path, vendored_spdx: dict[str, tuple[str, st
                 "",
             ]
         )
-    baseline, ports = vendor_vcpkg(root, cache)
-    rows.extend(["[[vcpkg]]", f"baseline = {toml_value(baseline)}"])
-    for name, version, source, digest, patches in ports:
-        rows.extend(
-            [
-                "",
-                "[[vcpkg.port]]",
-                f"name = {toml_value(name)}",
-                f"version = {toml_value(version)}",
-                f"source = {toml_value(source)}",
-                f"digest = {toml_value(digest)}",
-                *toml_array("patches", patches),
-            ]
-        )
-    rows.append("")
     for license_id, (path, digest) in sorted(vendored_spdx.items()):
         rows.extend(
             [
