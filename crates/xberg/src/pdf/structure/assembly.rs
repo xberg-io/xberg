@@ -6038,8 +6038,16 @@ mod tests {
     fn overlapping_scripts_do_not_join() {
         let text = "2--x";
         let mut annotations = vec![
-            TextAnnotation { start: 1, end: 3, kind: AnnotationKind::Superscript },
-            TextAnnotation { start: 2, end: 4, kind: AnnotationKind::Superscript },
+            TextAnnotation {
+                start: 1,
+                end: 3,
+                kind: AnnotationKind::Superscript,
+            },
+            TextAnnotation {
+                start: 2,
+                end: 4,
+                kind: AnnotationKind::Superscript,
+            },
         ];
         merge_adjacent_scripts(text, &mut annotations);
         assert_eq!(annotations.len(), 2);
