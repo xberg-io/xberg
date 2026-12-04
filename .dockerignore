@@ -22,7 +22,6 @@
 !crates/xberg-pdfium-render/
 !crates/xberg-native-pdf/
 !crates/xberg-ffi/
-!crates/xberg-libheif/
 !crates/xberg-libwpd/
 !crates/xberg-py/
 !packages/python/

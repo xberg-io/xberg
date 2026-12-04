@@ -38,8 +38,15 @@ assert_staging() {
 	assert_staging Linux arm64 libxberg_ffi.so linux-arm64 linux-aarch64
 }
 
-@test "local native staging should preserve Intel macOS artifacts in both package layouts" {
-	assert_staging Darwin x86_64 libxberg_ffi.dylib osx-x64 macos-x86_64
+@test "local native staging should reject Intel macOS in both package layouts" {
+	export STAGING_SYSTEM=Darwin STAGING_ARCH=x86_64
+	printf 'ffi\n' >"$XBERG_WORK/target/release/libxberg_ffi.dylib"
+	for script in stage_csharp_native_local.sh stage_go_native_local.sh; do
+		run bash "$XBERG_WORK/scripts/$script"
+		xberg_assert_status 1
+		xberg_assert_output_contains 'Intel macOS (x86_64) is not supported'
+	done
+	[ ! -e "$XBERG_WORK/packages" ]
 }
 
 @test "local native staging should normalize both macOS ARM architecture names" {

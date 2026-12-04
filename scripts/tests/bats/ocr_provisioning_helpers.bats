@@ -83,7 +83,7 @@ SH
 	run "$BASH" macos-runner.sh
 	xberg_assert_status 0
 	grep '^brew install ' "$XBERG_TRACE" >installs
-	xberg_assert_file installs "$(printf 'brew install %s\n' cmake tesseract tesseract-lang libmagic libheif boost pkg-config)"
+	xberg_assert_file installs "$(printf 'brew install %s\n' cmake tesseract tesseract-lang libmagic boost pkg-config)"
 	[ "$(grep -c '^brew update$' "$XBERG_TRACE")" -eq 1 ]
 	[ "$(grep -c '^verify-ocr$' "$XBERG_TRACE")" -eq 1 ]
 	[ "$(grep -c '^php --version$' "$XBERG_TRACE")" -eq 2 ]
@@ -95,7 +95,7 @@ SH
 	run env ALREADY_INSTALLED=true "$BASH" macos-runner.sh
 	xberg_assert_status 0
 	grep '^brew upgrade ' "$XBERG_TRACE" >upgrades
-	xberg_assert_file upgrades "$(printf 'brew upgrade %s\n' cmake tesseract leptonica tesseract-lang libmagic libheif boost pkg-config)"
+	xberg_assert_file upgrades "$(printf 'brew upgrade %s\n' cmake tesseract leptonica tesseract-lang libmagic boost pkg-config)"
 	run grep -q '^brew install ' "$XBERG_TRACE"
 	xberg_assert_status 1
 }

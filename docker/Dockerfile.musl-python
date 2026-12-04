@@ -16,7 +16,7 @@ RUN apk add --no-cache \
     perl linux-headers git file python3 python3-dev py3-pip && \
     apk add --no-cache \
         gcc g++ libstdc++ libstdc++-dev \
-        onnxruntime-dev libheif-dev libde265-dev aom-dev dav1d-dev \
+        onnxruntime-dev \
     --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
     --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
 
@@ -45,7 +45,6 @@ COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
 COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
-COPY crates/xberg-libheif/ crates/xberg-libheif/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 COPY packages/python/ packages/python/
 

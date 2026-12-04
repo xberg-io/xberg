@@ -294,46 +294,11 @@ fn svg_to_jpeg_rasterizes() {
     assert_eq!(guessed, ImageFormat::Jpeg);
 }
 
-#[cfg(feature = "heic")]
-fn hevc_encoder_is_registered() -> bool {
-    xberg_libheif::LibHeif::new()
-        .encoder_for_format(xberg_libheif::CompressionFormat::Hevc)
-        .is_ok()
-}
-
-/// Decode-only builds link libheif without x265, so HEIF output must fail as
-/// `EncoderUnavailable` instead of silently falling back or panicking. ~keep
-#[cfg(feature = "heic")]
-#[test]
-fn png_to_heif_without_hevc_encoder_reports_encoder_unavailable() {
-    if hevc_encoder_is_registered() {
-        eprintln!("skipping: this build registers an HEVC encoder");
-        return;
-    }
-    let original = make_png_bytes();
-    let mut image = make_image(original.clone(), "png");
-    let result = re_encode_default(&mut image, ImageOutputFormat::Heif { quality: 80 });
-    assert!(
-        matches!(result, Err(EncodeWarning::EncoderUnavailable { target_format, .. }) if target_format == "heif"),
-        "a decode-only libheif must report EncoderUnavailable for heif; got {result:?}"
-    );
-    assert_eq!(image.format.as_ref(), "png");
-    assert_eq!(image.data, original, "a rejected re-encode must preserve source bytes");
-}
-
-/// Opt in on encoder-enabled builds (Homebrew libheif or the macOS
-/// `elixir-encoders` profile) with `XBERG_TEST_HEIC_ENCODER=1`. ~keep
+/// HEIF output comes from heifer's pure-Rust encoder, so every build writes HEIF; its container
+/// is read back for the primary image size.
 #[cfg(feature = "heic")]
 #[test]
 fn png_to_heif_round_trip() {
-    if std::env::var_os("XBERG_TEST_HEIC_ENCODER").is_none() {
-        eprintln!("skipping: set XBERG_TEST_HEIC_ENCODER=1 to exercise HEIF output");
-        return;
-    }
-    assert!(
-        hevc_encoder_is_registered(),
-        "XBERG_TEST_HEIC_ENCODER requires a libheif build with an HEVC encoder"
-    );
     let mut image = make_image(make_png_bytes(), "png");
     let result = re_encode_default(&mut image, ImageOutputFormat::Heif { quality: 80 });
     assert!(
@@ -341,10 +306,49 @@ fn png_to_heif_round_trip() {
         "png→heif must return Ok(true); got {result:?}"
     );
     assert_eq!(image.format.as_ref(), "heif");
-    let context = xberg_libheif::HeifContext::read_from_bytes(&image.data).expect("output should be valid HEIF");
-    let handle = context.primary_image_handle().expect("should have primary image");
-    assert_eq!(handle.width(), 4);
-    assert_eq!(handle.height(), 4);
+    let info = heifer::read_info(&image.data).expect("output should be valid HEIF");
+    assert_eq!((info.width, info.height), (4, 4));
+}
+
+/// A HEIF written by heifer decodes back through the re-encode path to the same size, with
+/// every sample close to the source: a quality-100 HEVC round trip of a flat image.
+#[cfg(feature = "heic")]
+#[test]
+fn heif_output_decodes_back_through_heifer() {
+    let source = image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 120, 40, 255]));
+    let encoded = encode_heif(&DynamicImage::ImageRgba8(source.clone()), 100).expect("encode HEIF");
+    let decoded = decode_heic(&encoded, "heif", &SecurityLimits::default()).expect("decode HEIF");
+    let decoded = decoded.to_rgba8();
+    assert_eq!(decoded.dimensions(), (64, 48));
+    let worst = decoded
+        .as_raw()
+        .iter()
+        .zip(source.as_raw())
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        worst <= 3,
+        "largest sample difference after a quality-100 round trip: {worst}"
+    );
+}
+
+/// HEIC and AVIF sources decode through heifer.
+#[cfg(feature = "heic")]
+#[test]
+fn heic_and_avif_sources_route_to_heifer() {
+    let limits = SecurityLimits::default();
+    for (name, format) in [("images/test.heic", "heic"), ("images/test.avif", "avif")] {
+        let Some(bytes) = crate::utils::read_test_fixture(name) else {
+            continue;
+        };
+        let decoded = decode_heic(&bytes, format, &limits)
+            .expect("decode the fixture")
+            .to_rgba8();
+        let expected =
+            heifer::decode_srgb_rgba8(&bytes, &heifer::Options::default()).expect("heifer decodes the fixture");
+        assert_eq!(decoded.as_raw(), &expected.data, "{name} must be heifer's pixels");
+    }
 }
 
 #[cfg(feature = "heic")]
