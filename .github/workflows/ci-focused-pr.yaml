@@ -258,6 +258,10 @@ jobs:
         with:
           verify-linux-archive: "true"
 
+      - name: Stage the layout models for the OCR regression pages
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        uses: ./.github/actions/setup-layout-models
+
       - name: Install OCR build dependencies and pinned English data
         if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-regression-pages-ocr'
         shell: bash

@@ -732,8 +732,15 @@ pdf-regression-pages-ocr)
   # own suite: the native suite above builds with `pdf` only and never compiles this test.
   test_name=regression_pages_match_their_ocr_layout_snapshots
   expected=1
-  # ~keep The table layout model comes from the Hugging Face hub, and the runner has no cache.
-  export HF_HUB_OFFLINE=0
+  # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite
+  # reads them offline from a copy in its own cache, so no result cache carries over between runs.
+  staged_layout="${XBERG_STAGED_LAYOUT_DIR:-$HOME/.cache/xberg/layout}"
+  if [ ! -d "$staged_layout" ]; then
+    printf 'The layout models are not staged in %s: run the setup-layout-models step first\n' "$staged_layout" >&2
+    exit 1
+  fi
+  mkdir -p "$XBERG_CACHE_DIR"
+  cp -R "$staged_layout" "$XBERG_CACHE_DIR/layout"
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --exact "$test_name" --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$test_name: test" "$log_dir/list.log" ||
