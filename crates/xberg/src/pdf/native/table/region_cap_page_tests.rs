@@ -64,7 +64,10 @@ fn page_with_a_split_pair_above_a_full_cap() -> Vec<u8> {
 }
 
 fn all_cells(tables: &[Table]) -> Vec<String> {
-    tables.iter().flat_map(|table| table.cells.iter().flatten().cloned()).collect()
+    tables
+        .iter()
+        .flat_map(|table| table.cells.iter().flatten().cloned())
+        .collect()
 }
 
 #[test]
@@ -83,7 +86,10 @@ fn the_page_loop_counts_a_split_pair_as_one_band_under_the_region_cap() {
 
     let cells = all_cells(&extraction.tables);
     let has = |needle: &str| cells.iter().any(|cell| cell.contains(needle));
-    assert!(has("Left0") && has("Right0"), "both halves of the pair are tables, got {cells:?}");
+    assert!(
+        has("Left0") && has("Right0"),
+        "both halves of the pair are tables, got {cells:?}"
+    );
     let last_kept = MAX_REGIONS_PER_PAGE - 2;
     assert!(
         has(&format!("Band{last_kept:02}x0")),
