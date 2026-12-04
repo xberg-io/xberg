@@ -89,7 +89,7 @@ pub(super) struct OcrRouteInputs<'a> {
     pub(super) boundaries: Option<&'a [crate::types::PageBoundary]>,
     pub(super) page_contents: Option<&'a [crate::types::PageContent]>,
     pub(super) has_pre_rendered_doc: bool,
-    pub(super) outlined_ocr_pages: &'a mut Vec<u32>,
+    pub(super) outlined_ocr_pages: &'a mut super::extraction::OutlinedPages,
     #[cfg(feature = "layout-detection")]
     pub(super) layout: MarkdownLayoutInputs<'a>,
 }

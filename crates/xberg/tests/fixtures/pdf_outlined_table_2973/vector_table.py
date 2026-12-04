@@ -61,12 +61,26 @@ pdfmetrics.registerFont(RLFont("Vera", FONT))
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "table"
 SIZE = float(sys.argv[3]) if len(sys.argv) > 3 else 10
-SHORT = len(sys.argv) > 4 and sys.argv[4] == "short"
+SHORT = len(sys.argv) > 4 and sys.argv[4] in ("short", "stars")
+MARK = "*" * 30 + " Running header of a sample page " + "*" * 30 if sys.argv[4:5] == ["stars"] else None
+PROSE_LINES = [
+    "The committee met on Tuesday to review the plan for the new library building.",
+    "Members asked about the schedule, the budget and the plan for the parking area.",
+    "The architect said that building work would start after the winter season ends.",
+    "A vote on the final design is planned for the next regular meeting of the council.",
+    "Residents may send written comments to the office before the end of the month.",
+]
 c = canvas.Canvas(sys.argv[2] if len(sys.argv) > 2 else "vector_table.pdf", pagesize=letter, invariant=1)
+if MARK:
+    # Page 1 is an ordinary text page, so that the page under test is judged beside a page that passes. ~keep
+    c.setFont("Vera", 10)
+    for i, line in enumerate(PROSE_LINES):
+        c.drawString(72, 650 - i * 22, line)
+    c.showPage()
 if SHORT:
     c.setFont("Vera", 10)
-    c.drawString(72, 750, "Header")
-    c.drawString(500, 40, "Page 7")
+    c.drawString(72, 750, MARK or "Header")
+    c.drawString(72 if MARK else 500, 40, MARK or "Page 7")
 elif MODE != "headless":
     c.setFont("Vera", 14)
     c.drawString(72, 720, "Water Department Fund Statement")
@@ -82,13 +96,7 @@ rows = [
     ("Total expenditures", "168,030", "237,623", "264,485"),
 ]
 if MODE == "prose":
-    lines = [
-        "The committee met on Tuesday to review the plan for the new library building.",
-        "Members asked about the schedule, the budget and the plan for the parking area.",
-        "The architect said that building work would start after the winter season ends.",
-        "A vote on the final design is planned for the next regular meeting of the council.",
-        "Residents may send written comments to the office before the end of the month.",
-    ]
+    lines = PROSE_LINES
     for i, line in enumerate(lines):
         outline(c, line, 72, 650 - i * 22, SIZE)
 elif MODE == "geometry":
