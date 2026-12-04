@@ -2193,6 +2193,7 @@ fn should_keep_a_sentence_point_outside_a_degree_radical() {
 fn fraction_with_axis_glyph(axis: &str, font: &str, gap: f32) -> Vec<TextSpan> {
     let rows_x = 215.8 + gap;
     vec![
+        span("y", "CMMI10", 10.0, 195.0, 5.5, 700.0),
         span(axis, font, 10.0, 208.0, 7.8, 700.0),
         span("x", "CMMI10", 10.0, rows_x, 5.0, 706.8),
         span("2", "CMR10", 10.0, rows_x, 5.0, 693.1),
