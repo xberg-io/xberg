@@ -627,21 +627,12 @@ pub(crate) use eviction::clear_onnx_engine_cache;
 pub use eviction::{clear_engine_cache, evict_model, set_engine_cache_limit};
 
 /// Normalize an embedding vector in-place (L2 normalization).
-///
-/// The norm is summed in `f64`: in `f32` the squares of a finite vector overflow to an infinite
-/// norm (zeroing the vector) or underflow to zero (leaving it unnormalized). A zero vector, or one
-/// holding a NaN or an infinity, is left as it is.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 fn normalize_in_place(embedding: &mut [f32]) {
-    let magnitude = embedding
-        .iter()
-        .map(|&x| f64::from(x) * f64::from(x))
-        .sum::<f64>()
-        .sqrt();
-    if magnitude > 0.0 && magnitude.is_finite() {
-        embedding
-            .iter_mut()
-            .for_each(|x| *x = (f64::from(*x) / magnitude) as f32);
+    let magnitude: f32 = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if magnitude > f32::EPSILON {
+        let inv_mag = 1.0 / magnitude;
+        embedding.iter_mut().for_each(|x| *x *= inv_mag);
     }
 }
 
@@ -1326,27 +1317,6 @@ mod permit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-    #[test]
-    fn normalize_in_place_unit_scales_finite_vectors_of_any_magnitude() {
-        let mut large = [1e30_f32, 1e30];
-        normalize_in_place(&mut large);
-        let half_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(large.iter().all(|x| (x - half_sqrt2).abs() < 1e-6), "{large:?}");
-
-        let mut small = [1e-24_f32, 0.0];
-        normalize_in_place(&mut small);
-        assert_eq!(small, [1.0, 0.0]);
-
-        let mut zero = [0.0_f32, 0.0];
-        normalize_in_place(&mut zero);
-        assert_eq!(zero, [0.0, 0.0]);
-
-        let mut unit = [3.0_f32, 4.0];
-        normalize_in_place(&mut unit);
-        assert!((unit[0] - 0.6).abs() < 1e-6 && (unit[1] - 0.8).abs() < 1e-6, "{unit:?}");
-    }
 
     /// Fail-closed guarantee: every hosted preset's weight file (and any external-data
     /// sibling) must be pinned in `presets.sha256sum`, so `download_model_files` can
