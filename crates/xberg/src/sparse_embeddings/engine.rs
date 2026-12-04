@@ -132,7 +132,7 @@ impl SparseEmbeddingEngine {
             let mut session = self.session.lock();
             let mut outputs = session.run(session_inputs).map_err(SparseEmbedError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
-            let selected = crate::onnx::select_output_name(&names, &["logits"]).map(str::to_owned);
+            let selected = crate::onnx::select_output_name(&names, SPARSE_OUTPUT_PRECEDENCE).map(str::to_owned);
             selected.and_then(|name| outputs.remove(name))
         }
         .ok_or(SparseEmbedError::NoOutput)?;
@@ -144,6 +144,11 @@ impl SparseEmbeddingEngine {
         splade_pool(&logits, &mask_nd)
     }
 }
+
+/// Output names a SPLADE model may expose its `[batch, seq, vocab]` MLM logits under, best first.
+/// Some exports (fastembed's SPLADE++) name them `last_hidden_state`. A model with a single output
+/// uses it regardless of name; otherwise the first output is the fallback.
+const SPARSE_OUTPUT_PRECEDENCE: &[&str] = &["logits", "last_hidden_state"];
 
 /// SPLADE pooling: `log(1 + relu(x))` → attention-masked → max-pool over the
 /// sequence → L2-normalize → keep strictly-positive terms as a sparse vector.
@@ -220,6 +225,18 @@ mod tests {
     fn sparse_embedding_engine_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<SparseEmbeddingEngine>();
+    }
+
+    #[test]
+    fn sparse_output_precedence_reads_logits_then_last_hidden_state() {
+        fn select(names: &[&'static str]) -> Option<&'static str> {
+            crate::onnx::select_output_name(names, SPARSE_OUTPUT_PRECEDENCE)
+        }
+        assert_eq!(
+            select(&["pooler_output", "last_hidden_state"]),
+            Some("last_hidden_state")
+        );
+        assert_eq!(select(&["last_hidden_state", "logits"]), Some("logits"));
     }
 
     #[test]
