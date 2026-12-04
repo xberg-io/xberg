@@ -7850,6 +7850,42 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     outcome.text = join_pipeline_xobject_text(&outcome.page_texts, config, &mut budget)?;
     Ok(Some(outcome))
 }
+/// Judge a page's retry read by the caller's thresholds. This route has no page-level assessment
+/// after it, so a read kept under `discard_suspected_ocr_noise = false` warns here, and a refused
+/// one leaves no text and no "text was retained" warning.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn judge_page_retry_read(
+    recovery: &mut XObjectRecoveryOutcome,
+    page_idx: usize,
+    thresholds: &crate::core::config::OcrQualityThresholds,
+    semantics: crate::plugins::ConfidenceSemantics,
+) {
+    let mut assessment = Vec::new();
+    let acceptance = accept_or_reject_ocr_page(
+        page_idx,
+        recovery.text.clone(),
+        thresholds,
+        &mut assessment,
+        None,
+        semantics,
+        recovery.mean_confidence,
+    );
+    if recovery.read_is_noise || acceptance.discarded {
+        recovery.text.clear();
+        recovery.text_outside_tables.clear();
+        recovery.tables.clear();
+        recovery.formulas.clear();
+        recovery.document = None;
+        recovery
+            .warnings
+            .retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+        push_proven_noise_cause(&mut recovery.failure_causes);
+        return;
+    }
+    for warning in assessment {
+        crate::core::diagnostics::push_warning_deduped(&mut recovery.warnings, warning);
+    }
+}
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 async fn recover_pipeline_page_from_image_xobjects(
     doc: &xberg_native_pdf::PdfDocument,
@@ -7877,21 +7913,28 @@ async fn recover_pipeline_page_from_image_xobjects(
     }
     let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
     let recovery_ocr_config = pipeline_xobject_recovery_ocr_config(config, ocr_config);
+    let thresholds = route_noise_thresholds(config);
+    let mut context = XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref());
+    context.proven_read = Some(ProvenReadPolicy {
+        thresholds: &thresholds,
+        warn_when_kept: false,
+    });
     let recovery = recover_page_text_from_bounded_image_xobjects(
         &backend,
         doc,
         page_idx,
         page_count,
         &recovery_ocr_config,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        context,
     )
     .await?;
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled);
     }
-    let Some(recovery) = recovery else {
+    let Some(mut recovery) = recovery else {
         return Ok(None);
     };
+    judge_page_retry_read(&mut recovery, page_idx, &thresholds, backend.confidence_semantics());
     let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
     append_pipeline_xobject_page(&mut outcome, recovery, page_idx, 0, true);
     if !outcome.has_content() {
