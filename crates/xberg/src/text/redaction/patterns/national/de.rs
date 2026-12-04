@@ -83,12 +83,19 @@ const HEALTH_INSURANCE_KEYWORDS: &[&str] = &[
     "health insurance",
 ];
 
+// Inflected forms are listed because a keyword must be a whole word. ~keep
 const ID_CARD_KEYWORDS: &[&str] = &[
     "Personalausweis",
+    "Personalausweises",
     "Personalausweisnummer",
+    "Personalausweisnummern",
     "Ausweisnummer",
+    "Ausweisnummern",
     "Ausweis-Nr",
     "Ausweis",
+    "Ausweises",
+    "Seriennummer",
+    "Perso",
     "Dokumentennummer",
     "identity card",
     "ID card",
@@ -96,8 +103,12 @@ const ID_CARD_KEYWORDS: &[&str] = &[
 
 const PASSPORT_KEYWORDS: &[&str] = &[
     "Reisepass",
+    "Reisepasses",
+    "Passes",
     "Reisepassnummer",
+    "Reisepassnummern",
     "Passnummer",
+    "Passnummern",
     "Pass-Nr",
     "Dokumentennummer",
     "passport",
@@ -478,6 +489,42 @@ mod tests {
             found("Reisepass CZ6311T47 vom 2. Mai", PiiCategory::PassportNumber),
             vec![de(10, 19, "CZ6311T47", "de.passport")]
         );
+    }
+
+    #[test]
+    fn inflected_document_keywords_match() {
+        assert_eq!(
+            texts(
+                "Seriennummer des Personalausweises LZ6311T47",
+                PiiCategory::IdentityDocument
+            ),
+            vec!["LZ6311T47"]
+        );
+        assert_eq!(
+            texts("Nummer des Reisepasses CZ6311T47", PiiCategory::PassportNumber),
+            vec!["CZ6311T47"]
+        );
+        assert_eq!(
+            texts("Nummer des Passes CZ6311T47", PiiCategory::PassportNumber),
+            vec!["CZ6311T47"]
+        );
+        assert_eq!(
+            texts("Nummer des Ausweises LZ6311T47", PiiCategory::IdentityDocument),
+            vec!["LZ6311T47"]
+        );
+        assert_eq!(
+            texts("Personalausweisnummern: LZ6311T47", PiiCategory::IdentityDocument),
+            vec!["LZ6311T47"]
+        );
+        assert_eq!(
+            texts("Reisepassnummern: CZ6311T47", PiiCategory::PassportNumber),
+            vec!["CZ6311T47"]
+        );
+        assert_eq!(
+            texts("Perso LZ6311T47", PiiCategory::IdentityDocument),
+            vec!["LZ6311T47"]
+        );
+        assert_eq!(texts("Personen LZ6311T47", PiiCategory::IdentityDocument), none());
     }
 
     #[test]
