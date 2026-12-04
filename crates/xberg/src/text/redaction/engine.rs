@@ -45,7 +45,7 @@ use super::external::compile_configured_findings_async;
 use super::external::{ExternalRedactionRequest, compile_configured_findings, compile_external_findings};
 use super::literal_leaf::plan::{self as literal_plan, LiteralPlan, Matchers};
 use super::literal_matcher::{LiteralMatcher, compile_literal};
-use super::patterns::{BorrowedMatch, PatternMatch, scan_text, visit_category};
+use super::patterns::{BorrowedMatch, PatternMatch, default_pattern_categories, scan_text_in, visit_category_in};
 use super::strategy::{TokenCounter, apply_strategy};
 
 /// Maximum nesting depth followed into embedded sub-documents (image OCR
@@ -321,6 +321,7 @@ fn redact_pass(
         HashSet::new()
     };
     let categories: Vec<PiiCategory> = active.iter().cloned().collect();
+    let countries = config.normalized_countries()?;
     let custom = if include_configured_sources {
         let budgeted_markup = surfaces.formatted_markup().is_some();
         let can_share_literals = !budgeted_markup && surfaces.formatted_literal_backup().is_none();
@@ -340,6 +341,7 @@ fn redact_pass(
 
     let mut pass = RedactionPass {
         categories: &categories,
+        countries: &countries,
         config,
         custom_regexes: &custom.regexes,
         custom_literals: custom.literals.as_ref(),
@@ -482,6 +484,7 @@ struct MarkdownOrigin {
 
 struct RedactionPass<'a> {
     categories: &'a [PiiCategory],
+    countries: &'a [String],
     config: &'a RedactionConfig,
     custom_regexes: &'a [(String, regex::Regex)],
     custom_literals: Option<&'a LiteralMatcher<'a>>,
@@ -516,6 +519,7 @@ impl<'a> RedactionPass<'a> {
                 source,
                 Matchers {
                     categories: self.categories,
+                    countries: self.countries,
                     requested: &self.config.categories,
                     custom: self.custom_regexes,
                     ner: self.ner_terms,
@@ -692,9 +696,13 @@ impl<'a> RedactionPass<'a> {
         if self.include_configured_sources {
             for category in self.categories {
                 budget.charge(text.len().saturating_add(1))?;
-                visit_category(text, category, &mut |_| budget.charge(1), &mut |matched| {
-                    budget.record(&mut matches, matched, category)
-                })?;
+                visit_category_in(
+                    text,
+                    category,
+                    self.countries,
+                    &mut |_| budget.charge(1),
+                    &mut |matched| budget.record(&mut matches, matched, category),
+                )?;
             }
         }
         let custom = self.custom_regexes.iter().enumerate().map(|(index, (label, regex))| {
@@ -760,7 +768,7 @@ impl<'a> RedactionPass<'a> {
     /// Every match in `text`, deduped and in ascending byte order.
     fn matches_for(&self, text: &str) -> Vec<PatternMatch> {
         let mut matches = if self.include_configured_sources {
-            scan_text(text, self.categories)
+            scan_text_in(text, self.categories, self.countries)
         } else {
             Vec::new()
         };
@@ -842,6 +850,8 @@ impl<'a> RedactionPass<'a> {
             category: matched.category.clone(),
             strategy: self.config.strategy,
             replacement_token: replacement.clone(),
+            country: matched.country.clone(),
+            identifier: matched.identifier.clone(),
         });
         replacement
     }
@@ -868,6 +878,8 @@ impl<'a> RedactionPass<'a> {
                 category: finding.category,
                 strategy: self.config.strategy,
                 replacement_token: replacement.clone(),
+                country: finding.detector.map(|detector| detector.country.to_string()),
+                identifier: finding.detector.map(|detector| detector.id.to_string()),
             });
             // Drop preflights data and owned syntax removals together; finding spans remain original. ~keep
             if !matches!(self.config.strategy, crate::types::redaction::RedactionStrategy::Drop) {
@@ -1667,6 +1679,7 @@ fn append_html_regex_matches(
                     start: item.start(),
                     end: item.end(),
                     text: item.as_str(),
+                    detector: None,
                 },
                 category,
             )?;
@@ -1695,18 +1708,7 @@ fn is_applicable(text: &str, m: &PatternMatch) -> bool {
 /// Compute the set of categories the engine will consider during this run.
 fn active_categories(config: &RedactionConfig) -> HashSet<PiiCategory> {
     if config.categories.is_empty() {
-        let mut s: HashSet<PiiCategory> = [
-            PiiCategory::Email,
-            PiiCategory::Phone,
-            PiiCategory::Ssn,
-            PiiCategory::CreditCard,
-            PiiCategory::PostalCode,
-            PiiCategory::IpAddress,
-            PiiCategory::Iban,
-            PiiCategory::SwiftBic,
-        ]
-        .into_iter()
-        .collect();
+        let mut s: HashSet<PiiCategory> = default_pattern_categories().into_iter().collect();
         if config.ner.is_some() {
             s.insert(PiiCategory::Person);
             s.insert(PiiCategory::Organization);
@@ -1896,6 +1898,8 @@ fn scan_regexes<'a>(text: &str, matchers: impl Iterator<Item = (PiiCategory, &'a
                 end: m.end(),
                 category: category.clone(),
                 text: m.as_str().to_string(),
+                country: None,
+                identifier: None,
             });
         }
     }
@@ -2103,12 +2107,16 @@ mod tests {
                 end: 10,
                 category: PiiCategory::Email,
                 text: "long@x.com".into(),
+                country: None,
+                identifier: None,
             },
             PatternMatch {
                 start: 5,
                 end: 8,
                 category: PiiCategory::Phone,
                 text: "555".into(),
+                country: None,
+                identifier: None,
             },
         ];
         let kept = dedupe_overlaps(matches);
@@ -2124,6 +2132,8 @@ mod tests {
             end: 7,
             category: PiiCategory::Person,
             text: "Ada Lovelace".into(),
+            country: None,
+            identifier: None,
         };
         assert!(!is_applicable(text, &stale));
 
@@ -2132,6 +2142,8 @@ mod tests {
             end: 112,
             category: PiiCategory::Person,
             text: "Ada Lovelace".into(),
+            country: None,
+            identifier: None,
         };
         assert!(!is_applicable(text, &out_of_range));
 
@@ -2140,6 +2152,8 @@ mod tests {
             end: 20,
             category: PiiCategory::Person,
             text: "Ada Lovelace".into(),
+            country: None,
+            identifier: None,
         };
         assert!(is_applicable(text, &good));
     }

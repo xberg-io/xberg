@@ -140,12 +140,7 @@ impl HtmlBudget {
             .ok_or_else(html_budget_error)?;
         self.reserve(bytes)?;
         matches.try_reserve(1).map_err(|_| html_budget_error())?;
-        matches.push(PatternMatch {
-            start: item.start,
-            end: item.end,
-            category: category.clone(),
-            text: item.text.to_owned(),
-        });
+        matches.push(PatternMatch::from_borrowed(item, category));
         Ok(())
     }
 }

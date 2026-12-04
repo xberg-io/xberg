@@ -320,3 +320,55 @@ fn invalid_user_regex_pattern_is_rejected_at_validation() {
     };
     assert!(bad.validate().is_err(), "invalid regex must fail validation");
 }
+
+#[test]
+fn redacts_german_tax_ids_with_country_and_identifier_in_the_report() {
+    let redaction = RedactionConfig {
+        strategy: RedactionStrategy::TokenReplace,
+        categories: std::iter::once(PiiCategory::TaxId).collect(),
+        countries: vec!["de".to_string()],
+        ..RedactionConfig::default()
+    };
+    redaction.validate().expect("DE has national identifier detectors");
+    let result = run_with_config(
+        "Steuer-ID: 65938214002 und 27 253 248 901. Bestellung 65938214002x.",
+        redaction,
+    );
+    assert_eq!(
+        result.content,
+        "Steuer-ID: [TAX_ID_1] und [TAX_ID_2]. Bestellung 65938214002x."
+    );
+    let report = result.redaction_report.expect("report");
+    let findings = report
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.start,
+                f.end,
+                f.category.clone(),
+                f.country.as_deref(),
+                f.identifier.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        findings,
+        vec![
+            (11, 22, PiiCategory::TaxId, Some("DE"), Some("de.tax_id")),
+            (27, 41, PiiCategory::TaxId, Some("DE"), Some("de.tax_id")),
+        ]
+    );
+}
+
+#[test]
+fn country_without_detectors_fails_validation_and_lists_supported_codes() {
+    let redaction = RedactionConfig {
+        strategy: RedactionStrategy::Mask,
+        categories: std::iter::once(PiiCategory::TaxId).collect(),
+        countries: vec!["FR".to_string()],
+        ..RedactionConfig::default()
+    };
+    let err = redaction.validate().expect_err("FR has no detectors yet");
+    assert!(err.to_string().contains("supported: DE"), "{err}");
+}

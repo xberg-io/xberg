@@ -1,11 +1,14 @@
 use super::{Error, Limits, Range, Work, projection};
 use crate::extractors::security::SecurityLimits;
-use crate::text::redaction::patterns::{BorrowedMatch, visit_category};
+use crate::text::redaction::patterns::national::{self, Detector};
+use crate::text::redaction::patterns::{BorrowedMatch, visit_category_in};
+use crate::text::redaction::strategy::MAX_BUILTIN_LABEL_LEN;
 use crate::types::redaction::{PiiCategory, RedactionFinding, RedactionStrategy};
 use std::{cell::RefCell, collections::HashSet, mem::size_of};
 
 pub(in crate::text::redaction) struct Matchers<'a> {
     pub categories: &'a [PiiCategory],
+    pub countries: &'a [String],
     pub requested: &'a HashSet<PiiCategory>,
     pub custom: &'a [(String, regex::Regex)],
     pub ner: &'a [(PiiCategory, regex::Regex)],
@@ -30,20 +33,7 @@ impl<'a> Category<'a> {
         match self {
             Self::Custom(label) => label.len(),
             Self::Known(PiiCategory::Custom(label)) => label.len(),
-            Self::Known(
-                PiiCategory::Email
-                | PiiCategory::Phone
-                | PiiCategory::Ssn
-                | PiiCategory::CreditCard
-                | PiiCategory::PostalCode
-                | PiiCategory::IpAddress
-                | PiiCategory::Iban
-                | PiiCategory::SwiftBic
-                | PiiCategory::DateOfBirth
-                | PiiCategory::Person
-                | PiiCategory::Organization
-                | PiiCategory::Location,
-            ) => "date_of_birth".len(),
+            Self::Known(_) => MAX_BUILTIN_LABEL_LEN,
         }
     }
     fn same(self, other: Self) -> bool {
@@ -65,6 +55,7 @@ struct Candidate<'a> {
     identity: Range<usize>,
     decoded: bool,
     category: Category<'a>,
+    detector: Option<&'static Detector>,
 }
 
 pub(in crate::text::redaction) struct LiteralMatch {
@@ -72,6 +63,7 @@ pub(in crate::text::redaction) struct LiteralMatch {
     pub identity: Range<usize>,
     pub decoded: bool,
     pub category: PiiCategory,
+    pub detector: Option<&'static Detector>,
 }
 
 pub(in crate::text::redaction) struct LiteralPlan {
@@ -81,7 +73,10 @@ pub(in crate::text::redaction) struct LiteralPlan {
     pub replacements: Vec<(usize, usize, String)>,
 }
 
-fn streams(category: &PiiCategory) -> usize {
+fn streams(category: &PiiCategory, countries: &[String]) -> usize {
+    if national::is_national(category) {
+        return national::streams(category, countries);
+    }
     match category {
         PiiCategory::IpAddress => 2,
         PiiCategory::PostalCode => 3,
@@ -105,15 +100,21 @@ impl<'a> Matchers<'a> {
     ) -> Result<(), Error> {
         if self.builtins {
             for category in self.categories {
-                let count = streams(category);
+                let count = streams(category, self.countries);
                 work.borrow_mut()
                     .charge(text.len().checked_mul(count).ok_or(Error::Budget)?, limits)?;
                 if matches!(category, PiiCategory::Iban | PiiCategory::PostalCode) {
                     work.borrow_mut().reserve(text.len(), limits)?;
                 }
-                visit_category(
+                // National detectors buffer keyword hits and validated spans per stream. ~keep
+                if national::is_national(category) {
+                    work.borrow_mut()
+                        .reserve(text.len().checked_mul(count).ok_or(Error::Budget)?, limits)?;
+                }
+                visit_category_in(
                     text,
                     category,
+                    self.countries,
                     &mut |hit| {
                         let mut budget = work.borrow_mut();
                         if matches!(category, PiiCategory::CreditCard | PiiCategory::Iban) {
@@ -145,6 +146,7 @@ impl<'a> Matchers<'a> {
                             start: hit.start(),
                             end: hit.end(),
                             text: hit.as_str(),
+                            detector: None,
                         },
                         category,
                     )?;
@@ -391,7 +393,9 @@ fn collect<'a>(
         .categories
         .iter()
         .filter(|_| matchers.builtins)
-        .try_fold(0usize, |sum, category| sum.checked_add(streams(category)))
+        .try_fold(0usize, |sum, category| {
+            sum.checked_add(streams(category, matchers.countries))
+        })
         .and_then(|n| n.checked_add(matchers.custom.len()))
         .and_then(|n| n.checked_add(matchers.ner.len()))
         .and_then(|n| n.checked_add(matchers.external.len()))
@@ -435,6 +439,7 @@ fn collect<'a>(
                     identity,
                     decoded,
                     category,
+                    detector: hit.detector,
                 },
                 bound,
                 limits,
@@ -566,6 +571,7 @@ fn prepare<'a>(
             identity: item.identity.clone(),
             decoded: item.decoded,
             category: item.category.owned(),
+            detector: item.detector,
         });
     }
     Ok(LiteralPlan {

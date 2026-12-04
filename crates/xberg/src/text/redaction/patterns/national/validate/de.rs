@@ -1,0 +1,94 @@
+//! German identifier validators.
+
+use super::checksum::{cross_sum, digits_of, icao9303, iso7064_mod_11_10, letter_position};
+
+/// Steuerliche Identifikationsnummer, per BZSt (§ 139b AO, StIdV) and ISO/IEC 7064 MOD 11,10:
+/// no leading zero, exactly one digit occurs two or three times among the first ten, a digit
+/// occurring three times never stands three in a row, and the eleventh digit is the check digit.
+pub(crate) fn tax_id(raw: &str) -> bool {
+    let digits = digits_of(raw);
+    if digits.len() != 11 || digits[0] == 0 {
+        return false;
+    }
+    let body = &digits[..10];
+    let mut counts = [0u8; 10];
+    for &d in body {
+        counts[d as usize] += 1;
+    }
+    let mut repeated = counts.iter().copied().filter(|&n| n > 1);
+    let (Some(times), None) = (repeated.next(), repeated.next()) else {
+        return false;
+    };
+    if times > 3 || (times == 3 && body.windows(3).any(|w| w[0] == w[1] && w[1] == w[2])) {
+        return false;
+    }
+    iso7064_mod_11_10(body) == digits[10]
+}
+
+/// Rentenversicherungsnummer, per DRV and VKVV § 2: area, birth date `DDMMYY`, the surname's
+/// initial, a serial and a check digit. The letter becomes its two-digit alphabet position, the
+/// twelve digits are weighted 2,1,2,5,7,1,2,1,2,1,2,7, each product is reduced to its cross-sum
+/// and the total modulo 10 is the check digit.
+pub(crate) fn pension_insurance(raw: &str) -> bool {
+    const WEIGHTS: [u32; 12] = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 7];
+    let compact: Vec<char> = raw.chars().filter(|c| *c != ' ').collect();
+    if compact.len() != 12 {
+        return false;
+    }
+    let pair = |i: usize| Some(compact[i].to_digit(10)? * 10 + compact[i + 1].to_digit(10)?);
+    let (Some(area), Some(day), Some(month)) = (pair(0), pair(2), pair(4)) else {
+        return false;
+    };
+    if area == 0 || !(1..=31).contains(&day) || !(1..=12).contains(&month) {
+        return false;
+    }
+    let Some(letter) = letter_position(compact[8]) else {
+        return false;
+    };
+    let mut digits: Vec<u32> = compact[..8].iter().filter_map(|c| c.to_digit(10)).collect();
+    digits.extend([letter / 10, letter % 10]);
+    digits.extend(compact[9..11].iter().filter_map(|c| c.to_digit(10)));
+    if digits.len() != WEIGHTS.len() {
+        return false;
+    }
+    let sum: u32 = digits.iter().zip(WEIGHTS).map(|(d, w)| cross_sum(d * w)).sum();
+    compact[11].to_digit(10) == Some(sum % 10)
+}
+
+/// Krankenversichertennummer, per GKV-Spitzenverband, Richtlinie nach § 290 Abs. 2 SGB V,
+/// Anlage 1: the leading letter becomes its two-digit alphabet position, those two digits and the
+/// first eight serial digits are weighted alternately 1,2, and the cross-sums of the products add
+/// up to the check digit modulo 10.
+pub(crate) fn health_insurance(raw: &str) -> bool {
+    let mut chars = raw.chars();
+    let Some(position) = chars.next().and_then(letter_position) else {
+        return false;
+    };
+    let rest = chars.as_str();
+    if rest.len() != 9 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let serial = digits_of(rest);
+    let mut digits = vec![position / 10, position % 10];
+    digits.extend(&serial[..8]);
+    let sum: u32 = digits
+        .iter()
+        .enumerate()
+        .map(|(i, d)| cross_sum(d * if i % 2 == 0 { 1 } else { 2 }))
+        .sum();
+    sum % 10 == serial[8]
+}
+
+/// Personalausweis and Reisepass document number, per ICAO Doc 9303 Part 3 section 4.9: nine
+/// characters followed by their 7-3-1 check digit, as printed in the machine-readable zone.
+pub(crate) fn icao_document_number(raw: &str) -> bool {
+    if raw.len() != 10 || !raw.is_ascii() {
+        return false;
+    }
+    let (field, check) = raw.split_at(9);
+    check
+        .chars()
+        .next()
+        .and_then(|c| c.to_digit(10))
+        .is_some_and(|c| icao9303(field) == Some(c))
+}

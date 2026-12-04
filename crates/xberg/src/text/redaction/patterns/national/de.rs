@@ -1,0 +1,377 @@
+//! German identifier detectors.
+//!
+//! - `de.tax_id`: Steuerliche Identifikationsnummer, 11 digits. The grouped
+//!   `12 345 678 901` form is strong; a bare 11-digit run needs a keyword.
+//! - `de.pension_insurance`: Rentenversicherungsnummer, `AA DDMMYY L NNC`.
+//! - `de.health_insurance`: Krankenversichertennummer, a letter plus 9 digits.
+//! - `de.id_card` and `de.passport`: Personalausweis and Reisepass numbers,
+//!   nine characters from the ICAO 9303 document-number alphabet plus the
+//!   7-3-1 check digit, told apart by the issuing letter.
+//!
+//! The Steuernummer is not detected: its layout differs per Bundesland and no
+//! checksum is public for all of them, so a pattern would match ordinary digit runs.
+//!
+//! Test numbers are official specimens or carry check digits computed by our
+//! own validators; none belongs to a real person.
+
+use super::validate::de as validate;
+use super::{Detector, Tier};
+use crate::types::redaction::PiiCategory;
+use once_cell::sync::Lazy;
+use regex::Regex;
+
+static RE_TAX_ID_GROUPED: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[0-9]{2} [0-9]{3} [0-9]{3} [0-9]{3}\b").expect("grouped tax id regex compiles"));
+
+static RE_TAX_ID_COMPACT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[0-9]{11}\b").expect("compact tax id regex compiles"));
+
+static RE_PENSION_INSURANCE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[0-9]{2} ?[0-9]{6} ?[A-Z] ?[0-9]{3}\b").expect("pension insurance regex compiles"));
+
+static RE_HEALTH_INSURANCE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[A-Z][0-9]{9}\b").expect("health insurance regex compiles"));
+
+static RE_ID_CARD: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[LMNPRTVWXYZ][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("id card regex compiles"));
+
+static RE_PASSPORT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("passport regex compiles"));
+
+const TAX_ID_KEYWORDS: &[&str] = &[
+    "Steuer-ID",
+    "Steuer-IdNr",
+    "Steuer-Identifikationsnummer",
+    "Steueridentifikationsnummer",
+    "steuerliche Identifikationsnummer",
+    "Identifikationsnummer",
+    "IdNr",
+    "tax id",
+    "tax identification number",
+];
+
+const PENSION_INSURANCE_KEYWORDS: &[&str] = &[
+    "Rentenversicherungsnummer",
+    "Sozialversicherungsnummer",
+    "Versicherungsnummer",
+    "RVNR",
+    "SV-Nummer",
+    "social security",
+];
+
+const HEALTH_INSURANCE_KEYWORDS: &[&str] = &[
+    "Krankenversichertennummer",
+    "Krankenversicherungsnummer",
+    "Versichertennummer",
+    "Versicherten-Nr",
+    "KVNR",
+    "health insurance",
+];
+
+const ID_CARD_KEYWORDS: &[&str] = &[
+    "Personalausweis",
+    "Ausweisnummer",
+    "Ausweis-Nr",
+    "Ausweis",
+    "Dokumentennummer",
+    "identity card",
+    "ID card",
+];
+
+const PASSPORT_KEYWORDS: &[&str] = &["Reisepass", "Passnummer", "Pass-Nr", "Dokumentennummer", "passport"];
+
+/// German detectors in registry order.
+///
+/// Tiers follow the share of random strings of the candidate shape that pass the
+/// validator: a single mod-10 check digit on a letter-plus-digits shape common in
+/// order and invoice numbers passes one in ten, so those detectors need a keyword.
+pub(crate) static DETECTORS: [Detector; 6] = [
+    Detector {
+        id: "de.tax_id",
+        country: "DE",
+        category: PiiCategory::TaxId,
+        candidate: &RE_TAX_ID_GROUPED,
+        validate: validate::tax_id,
+        // The 2-3-3-3 grouping plus the check digit and repetition rule rarely occur by chance. ~keep
+        tier: Tier::Strong,
+        keywords: TAX_ID_KEYWORDS,
+    },
+    Detector {
+        id: "de.tax_id",
+        country: "DE",
+        category: PiiCategory::TaxId,
+        candidate: &RE_TAX_ID_COMPACT,
+        validate: validate::tax_id,
+        // A bare 11-digit run is a common shape for phone, account and order numbers. ~keep
+        tier: Tier::Contextual,
+        keywords: TAX_ID_KEYWORDS,
+    },
+    Detector {
+        id: "de.pension_insurance",
+        country: "DE",
+        category: PiiCategory::SocialSecurityId,
+        candidate: &RE_PENSION_INSURANCE,
+        validate: validate::pension_insurance,
+        // A letter between digit groups, a plausible birth date and a check digit are distinctive. ~keep
+        tier: Tier::Strong,
+        keywords: PENSION_INSURANCE_KEYWORDS,
+    },
+    Detector {
+        id: "de.health_insurance",
+        country: "DE",
+        category: PiiCategory::HealthInsuranceId,
+        candidate: &RE_HEALTH_INSURANCE,
+        validate: validate::health_insurance,
+        // One random letter-plus-9-digit reference in ten passes the mod-10 check digit. ~keep
+        tier: Tier::Contextual,
+        keywords: HEALTH_INSURANCE_KEYWORDS,
+    },
+    Detector {
+        id: "de.id_card",
+        country: "DE",
+        category: PiiCategory::IdentityDocument,
+        candidate: &RE_ID_CARD,
+        validate: validate::icao_document_number,
+        // One random letter-plus-digits code in ten passes the 7-3-1 check digit. ~keep
+        tier: Tier::Contextual,
+        keywords: ID_CARD_KEYWORDS,
+    },
+    Detector {
+        id: "de.passport",
+        country: "DE",
+        category: PiiCategory::PassportNumber,
+        candidate: &RE_PASSPORT,
+        validate: validate::icao_document_number,
+        // Same check digit and shape as the identity card. ~keep
+        tier: Tier::Contextual,
+        keywords: PASSPORT_KEYWORDS,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::scan_text_in;
+    use crate::types::redaction::PiiCategory;
+
+    type Found = (usize, usize, String, Option<String>, Option<String>);
+
+    fn found_in(text: &str, category: PiiCategory, countries: &[&str]) -> Vec<Found> {
+        let countries: Vec<String> = countries.iter().map(|code| code.to_string()).collect();
+        scan_text_in(text, &[category], &countries)
+            .into_iter()
+            .map(|m| (m.start, m.end, m.text, m.country, m.identifier))
+            .collect()
+    }
+
+    fn found(text: &str, category: PiiCategory) -> Vec<Found> {
+        found_in(text, category, &[])
+    }
+
+    fn de(start: usize, end: usize, text: &str, identifier: &str) -> Found {
+        (
+            start,
+            end,
+            text.to_string(),
+            Some("DE".to_string()),
+            Some(identifier.to_string()),
+        )
+    }
+
+    fn texts(text: &str, category: PiiCategory) -> Vec<String> {
+        found(text, category).into_iter().map(|(_, _, t, _, _)| t).collect()
+    }
+
+    fn none() -> Vec<String> {
+        Vec::new()
+    }
+
+    #[test]
+    fn grouped_tax_id_matches_without_a_keyword() {
+        assert_eq!(
+            found("Nummer 27 253 248 901 laut Bescheid.", PiiCategory::TaxId),
+            vec![de(7, 21, "27 253 248 901", "de.tax_id")]
+        );
+    }
+
+    #[test]
+    fn compact_tax_id_matches_after_a_keyword() {
+        assert_eq!(
+            found("Steuer-ID: 65938214002", PiiCategory::TaxId),
+            vec![de(11, 22, "65938214002", "de.tax_id")]
+        );
+    }
+
+    #[test]
+    fn compact_tax_id_matches_with_a_keyword_later_on_the_same_line() {
+        assert_eq!(
+            found("65938214002 ist meine IdNr.", PiiCategory::TaxId),
+            vec![de(0, 11, "65938214002", "de.tax_id")]
+        );
+    }
+
+    #[test]
+    fn compact_tax_id_keyword_is_case_insensitive() {
+        assert_eq!(
+            found("STEUER-IDNR 65938214002", PiiCategory::TaxId),
+            vec![de(12, 23, "65938214002", "de.tax_id")]
+        );
+    }
+
+    #[test]
+    fn compact_tax_id_without_a_keyword_does_not_match() {
+        assert_eq!(texts("Bestellung 65938214002 vom Montag.", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn compact_tax_id_with_the_keyword_on_the_next_line_does_not_match() {
+        assert_eq!(texts("65938214002\nSteuer-ID folgt", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn compact_tax_id_with_the_keyword_too_far_before_does_not_match() {
+        let text = format!("Steuer-ID{}65938214002", " ".repeat(49));
+        assert_eq!(texts(&text, PiiCategory::TaxId), none());
+        let text = format!("Steuer-ID{}65938214002", " ".repeat(48));
+        assert_eq!(texts(&text, PiiCategory::TaxId), vec!["65938214002"]);
+    }
+
+    #[test]
+    fn tax_id_with_wrong_check_digit_does_not_match() {
+        assert_eq!(texts("Steuer-ID 65938214003", PiiCategory::TaxId), none());
+        assert_eq!(texts("65 938 214 003", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn tax_id_inside_a_longer_digit_run_does_not_match() {
+        assert_eq!(texts("Steuer-ID 9965938214002", PiiCategory::TaxId), none());
+        assert_eq!(texts("Steuer-ID 6593821400", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn tax_id_breaking_the_repetition_rule_does_not_match_despite_valid_checksum() {
+        assert_eq!(texts("Steuer-ID 65938214078", PiiCategory::TaxId), none());
+        assert_eq!(texts("Steuer-ID 11123456786", PiiCategory::TaxId), none());
+        assert_eq!(texts("Steuer-ID 33004567893", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn pension_insurance_number_matches_spaced_compact_and_in_sentence_forms() {
+        assert_eq!(
+            found("RVNR 21 150685 K 428 und 65010190M125.", PiiCategory::SocialSecurityId),
+            vec![
+                de(5, 20, "21 150685 K 428", "de.pension_insurance"),
+                de(25, 37, "65010190M125", "de.pension_insurance"),
+            ]
+        );
+    }
+
+    #[test]
+    fn pension_insurance_number_with_wrong_check_digit_or_letter_does_not_match() {
+        assert_eq!(texts("21150685K429", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685L428", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("04311375S773", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685k428", PiiCategory::SocialSecurityId), none());
+    }
+
+    #[test]
+    fn pension_insurance_number_inside_a_longer_run_does_not_match() {
+        assert_eq!(texts("921150685K428", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685K4281", PiiCategory::SocialSecurityId), none());
+    }
+
+    #[test]
+    fn health_insurance_number_matches_after_a_keyword() {
+        assert_eq!(
+            found(
+                "KVNR A123456780, K987654329 und Z102938476",
+                PiiCategory::HealthInsuranceId
+            ),
+            vec![
+                de(5, 15, "A123456780", "de.health_insurance"),
+                de(17, 27, "K987654329", "de.health_insurance"),
+                de(32, 42, "Z102938476", "de.health_insurance"),
+            ]
+        );
+    }
+
+    #[test]
+    fn health_insurance_number_without_a_keyword_does_not_match() {
+        assert_eq!(
+            texts("Auftrag A123456780 versandt.", PiiCategory::HealthInsuranceId),
+            none()
+        );
+    }
+
+    #[test]
+    fn health_insurance_number_with_wrong_check_digit_or_shape_does_not_match() {
+        assert_eq!(texts("KVNR A123456781", PiiCategory::HealthInsuranceId), none());
+        assert_eq!(texts("KVNR A12345678", PiiCategory::HealthInsuranceId), none());
+        assert_eq!(texts("KVNR A1234567800", PiiCategory::HealthInsuranceId), none());
+        assert_eq!(texts("KVNR a123456780", PiiCategory::HealthInsuranceId), none());
+    }
+
+    #[test]
+    fn id_card_number_matches_after_a_keyword() {
+        assert_eq!(
+            found("Personalausweis T220001293, L01X00T471.", PiiCategory::IdentityDocument),
+            vec![
+                de(16, 26, "T220001293", "de.id_card"),
+                de(28, 38, "L01X00T471", "de.id_card"),
+            ]
+        );
+    }
+
+    #[test]
+    fn id_card_number_without_a_keyword_does_not_match() {
+        assert_eq!(
+            texts("Artikel T220001293 im Lager.", PiiCategory::IdentityDocument),
+            none()
+        );
+    }
+
+    #[test]
+    fn id_card_number_with_wrong_check_digit_or_issuer_letter_does_not_match() {
+        assert_eq!(texts("Ausweis T220001294", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis A220001293", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis T2200012930", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Ausweis C01X00T478", PiiCategory::IdentityDocument), none());
+    }
+
+    #[test]
+    fn passport_number_matches_after_a_keyword() {
+        assert_eq!(
+            found("Reisepass C01X00T478 und CFGHJK1237.", PiiCategory::PassportNumber),
+            vec![
+                de(10, 20, "C01X00T478", "de.passport"),
+                de(25, 35, "CFGHJK1237", "de.passport"),
+            ]
+        );
+    }
+
+    #[test]
+    fn passport_number_with_wrong_check_digit_or_id_card_letter_does_not_match() {
+        assert_eq!(texts("Reisepass C01X00T479", PiiCategory::PassportNumber), none());
+        assert_eq!(texts("Reisepass L01X00T471", PiiCategory::PassportNumber), none());
+    }
+
+    #[test]
+    fn german_findings_are_excluded_when_only_france_is_requested() {
+        assert_eq!(found_in("27 253 248 901", PiiCategory::TaxId, &["FR"]), Vec::new());
+        assert_eq!(
+            found_in("27 253 248 901", PiiCategory::TaxId, &["FR", "DE"]),
+            vec![de(0, 14, "27 253 248 901", "de.tax_id")]
+        );
+    }
+
+    #[test]
+    fn national_categories_do_not_fire_when_no_category_is_requested() {
+        let source = "Steuer-ID 65938214002, KVNR A123456780, Ausweis T220001293, RVNR 21150685K428";
+        let matches = super::super::super::scan_text(source, &[]);
+        assert!(
+            matches
+                .iter()
+                .all(|m| !super::super::is_national(&m.category) && m.identifier.is_none()),
+            "{matches:?}"
+        );
+    }
+}

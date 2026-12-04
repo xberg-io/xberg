@@ -27,6 +27,13 @@ pub struct RedactionConfig {
     /// Strategy applied to every match.
     #[serde(default)]
     pub strategy: RedactionStrategy,
+    /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
+    /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
+    /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
+    /// A code with no detectors is a validation error.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub countries: Vec<String>,
     /// Optional NER backend — required to redact PERSON / ORGANIZATION / LOCATION
     /// categories (the pure-Rust pattern engine only covers regex-detectable PII).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -379,6 +386,7 @@ impl Default for RedactionConfig {
         Self {
             categories: HashSet::new(),
             strategy: RedactionStrategy::default(),
+            countries: Vec::new(),
             ner: None,
             preserve_offsets: true,
             custom_terms: Vec::new(),
@@ -437,6 +445,7 @@ impl RedactionConfig {
         for (index, finding) in self.findings.iter().enumerate() {
             finding.validate(&format!("RedactionConfig.findings[{index}]"))?;
         }
+        self.normalized_countries()?;
         #[cfg(target_arch = "wasm32")]
         if self.findings_path.is_some() {
             return Err(crate::XbergError::validation(
@@ -447,9 +456,155 @@ impl RedactionConfig {
     }
 }
 
+/// Countries that have national identifier detectors in this build.
+#[cfg(feature = "redaction")]
+fn supported_countries() -> Vec<&'static str> {
+    crate::text::redaction::patterns::national::supported_countries()
+}
+
+/// Upper-case a country code and map the non-ISO aliases `UK` and `EL`.
+fn normalize_country_code(raw: &str) -> String {
+    let code = raw.trim().to_ascii_uppercase();
+    match code.as_str() {
+        "UK" => "GB".to_string(),
+        "EL" => "GR".to_string(),
+        _ => code,
+    }
+}
+
+impl RedactionConfig {
+    /// [`countries`](Self::countries) upper-cased, with `UK` mapped to `GB` and
+    /// `EL` to `GR`, duplicates dropped and the first occurrence's order kept.
+    ///
+    /// # Errors
+    ///
+    /// A code that is not two ASCII letters, or (with the `redaction` feature)
+    /// a code with no detectors, is a validation error that lists the supported codes.
+    pub(crate) fn normalized_countries(&self) -> Result<Vec<String>> {
+        let mut normalized: Vec<String> = Vec::with_capacity(self.countries.len());
+        for (index, raw) in self.countries.iter().enumerate() {
+            let code = normalize_country_code(raw);
+            let well_formed = code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase());
+            #[cfg(feature = "redaction")]
+            let supported = well_formed && supported_countries().iter().any(|supported| *supported == code);
+            #[cfg(not(feature = "redaction"))]
+            let supported = well_formed;
+            if !supported {
+                let (shown, reason) = if well_formed {
+                    (code.as_str(), "has no national identifier detectors")
+                } else {
+                    (raw.as_str(), "is not an ISO 3166-1 alpha-2 code")
+                };
+                #[cfg(feature = "redaction")]
+                let listed = supported_countries().join(", ");
+                #[cfg(not(feature = "redaction"))]
+                let listed = "none (built without the `redaction` feature)";
+                return Err(crate::XbergError::validation(format!(
+                    "RedactionConfig.countries[{index}]: `{shown}` {reason}; supported: {listed}"
+                )));
+            }
+            if !normalized.contains(&code) {
+                normalized.push(code);
+            }
+        }
+        Ok(normalized)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::ExternalRedactionFinding;
+    use super::RedactionConfig;
+
+    fn with_countries(countries: &[&str]) -> RedactionConfig {
+        RedactionConfig {
+            countries: countries.iter().map(|code| code.to_string()).collect(),
+            ..RedactionConfig::default()
+        }
+    }
+
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn countries_are_upper_cased_deduplicated_and_validated() {
+        let config = with_countries(&["de", " DE ", "De"]);
+        config.validate().expect("German detectors exist");
+        assert_eq!(config.normalized_countries().expect("valid"), vec!["DE".to_string()]);
+    }
+
+    #[test]
+    fn empty_countries_mean_every_country() {
+        let config = RedactionConfig::default();
+        config.validate().expect("empty countries are valid");
+        assert!(config.normalized_countries().expect("valid").is_empty());
+    }
+
+    #[test]
+    fn uk_and_el_normalise_to_their_iso_codes() {
+        assert_eq!(super::normalize_country_code("uk"), "GB");
+        assert_eq!(super::normalize_country_code("UK"), "GB");
+        assert_eq!(super::normalize_country_code("el"), "GR");
+        assert_eq!(super::normalize_country_code(" de "), "DE");
+        assert_eq!(super::normalize_country_code("fr"), "FR");
+    }
+
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn uk_is_validated_as_gb() {
+        let message = with_countries(&["uk"])
+            .validate()
+            .expect_err("no British detectors yet")
+            .to_string();
+        assert!(
+            message.contains("`GB` has no national identifier detectors"),
+            "{message}"
+        );
+    }
+
+    #[cfg(not(feature = "redaction"))]
+    #[test]
+    fn well_formed_codes_pass_without_the_detector_registry() {
+        let config = with_countries(&["uk", "fr"]);
+        assert_eq!(
+            config.normalized_countries().expect("well-formed"),
+            vec!["GB".to_string(), "FR".to_string()]
+        );
+    }
+
+    #[test]
+    fn malformed_country_code_is_a_validation_error() {
+        for code in ["DEU", "D3", "", "Ü1"] {
+            let message = with_countries(&[code])
+                .validate()
+                .expect_err("malformed codes are rejected")
+                .to_string();
+            assert!(
+                message.contains("is not an ISO 3166-1 alpha-2 code"),
+                "{code}: {message}"
+            );
+        }
+    }
+
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn unknown_country_code_lists_the_supported_codes() {
+        let message = with_countries(&["DE", "ZZ"])
+            .validate()
+            .expect_err("ZZ has no detectors")
+            .to_string();
+        assert!(
+            message.contains("RedactionConfig.countries[1]: `ZZ` has no national identifier detectors"),
+            "{message}"
+        );
+        assert!(message.contains("supported: DE"), "{message}");
+    }
+
+    #[test]
+    fn countries_deserialize_and_default_to_empty() {
+        let config: RedactionConfig = serde_json::from_str(r#"{"countries":["de"]}"#).expect("countries parse");
+        assert_eq!(config.countries, vec!["de".to_string()]);
+        let config: RedactionConfig = serde_json::from_str("{}").expect("empty config parses");
+        assert!(config.countries.is_empty());
+    }
 
     #[test]
     fn should_deserialize_raw_azure_language_finding() {
