@@ -32,10 +32,13 @@ fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
     !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
 }
 
+/// A keyword list and the byte spans of its whole-word hits in the text.
+type KeywordHits = (&'static [&'static str], Vec<(usize, usize)>);
+
 pub(super) struct KeywordContext<'s> {
     text: &'s str,
     /// Keyword hits per keyword list, in the order first needed.
-    hits: Vec<(&'static [&'static str], Vec<(usize, usize)>)>,
+    hits: Vec<KeywordHits>,
 }
 
 impl<'s> KeywordContext<'s> {
