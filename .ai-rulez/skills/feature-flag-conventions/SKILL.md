@@ -93,7 +93,7 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 
 - `xberg-paddle-ocr`, `hf-hub`, `pprof` — excluded on `wasm32`
 - `ureq`: `rustls` on non-Windows; `native-tls` on Windows
-- `xberg-ffi` and `xberg-dart` cargo dependencies are target-conditional: `cfg(target_os = "android")` (**both** ABIs — `aarch64` and `x86_64`) and `cfg(target_os = "ios")` select `android-target`, the pure-Rust tract ML surface with no ONNX Runtime; `cfg(target_os = "windows")` selects `windows-target` (full ORT ML via `ort-bundled`); `cfg(all(target_os = "macos", target_arch = "x86_64"))` selects `macos-intel-target`. All other targets (Linux, macOS arm64) get the full ORT-enabled feature set. Android and iOS run inference through `tract`, not ORT, on every ABI — there is no arch split that gives arm64 Android phones a native ORT build.
+- `xberg-ffi` and `xberg-dart` cargo dependencies are target-conditional: `cfg(target_os = "android")` (**both** ABIs — `aarch64` and `x86_64`) and `cfg(target_os = "ios")` select `android-target`, the pure-Rust tract ML surface with no ONNX Runtime; `cfg(target_os = "windows")` selects `windows-target` (full ORT ML via `ort-bundled`). All other targets (Linux, macOS arm64) get the full ORT-enabled feature set. Android and iOS run inference through `tract`, not ORT, on every ABI — there is no arch split that gives arm64 Android phones a native ORT build.
 
 ### Aggregate Sets
 
@@ -110,7 +110,6 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 | `android-target` | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator |
 | `windows-target` | Curated Windows host set: everything `full` has |
 | `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt |
-| `macos-intel-target` | `["full-no-candle", "ort-dynamic"]` — no osx-x86_64 ORT prebuilt exists past 1.23 |
 | `mobile` | formats + analysis + ocr + tree-sitter + api-types + tokio-runtime |
 
 Member lists change often. Read `crates/xberg/Cargo.toml` before relying on any of these
@@ -132,7 +131,6 @@ Guarded pairs, with the deltas each subset is allowed:
 | `full` | `windows-target` | nothing |
 | `formats` | `formats-no-heic` | `heic` |
 | `full` | `full-no-candle` | candle |
-| `full` | `macos-intel-target` | candle |
 | `full` | `windows-gnu-target` | candle + ORT-dependent |
 
 `android-target` and `no-ort-target` are **deliberately unguarded** (`UNGUARDED` in the

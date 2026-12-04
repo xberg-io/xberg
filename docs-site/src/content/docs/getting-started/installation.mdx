@@ -101,8 +101,8 @@ The `XbergIo.Xberg` NuGet package ships its native library as a per-RID runtime 
 2. **Point the dynamic loader at your app directory.** The bundled `libxberg_ffi.so` loads `libonnxruntime.so.1` beside it, but the container's loader may not resolve it via the library's `RUNPATH`, surfacing as `DllNotFoundException` on the first extraction. Set `LD_LIBRARY_PATH` to your app directory — `ENV LD_LIBRARY_PATH=/app` in a Dockerfile, or `.WithEnvironment("LD_LIBRARY_PATH", "/app")` in .NET Aspire (`/app` is the working directory in the standard .NET container images).
 :::
 
-:::caution[Intel Macs (x86_64) — prebuilt binaries are limited]
-Apple Silicon (arm64) macOS is fully supported across every package. On **Intel Macs (x86_64)**, prebuilt binaries ship only for the **CLI** (install script, Homebrew, and the release tarball) and the **Python** wheel. The TypeScript/Node, Go, Java, Kotlin, C#, Dart, C/C++, Ruby, PHP, and Elixir packages ship macOS prebuilts for **Apple Silicon only** — on an Intel Mac they fall back to building the native library from source (a Rust toolchain is required). Intel-macOS is a legacy target: GitHub retires its last x86_64 macOS CI runner in 2027 and the bundled ONNX Runtime has no Intel-macOS build, so Intel support is best-effort and will be removed. Prefer Apple Silicon where you can.
+:::note[Intel Macs are not supported]
+macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package, wheel, CLI archive or library is published, because ONNX Runtime 1.24 and later ship no x86_64 macOS build.
 :::
 
 ## Choose your language
@@ -405,7 +405,7 @@ xberg = { version = "1", features = ["heic", "ocr"] }
 ```
 
 `heic` is included in `full` and in every target aggregate (`windows-target`,
-`macos-intel-target`, `wasm-target`, `android-target`). EXIF metadata extraction from HEIC
+`wasm-target`, `android-target`). EXIF metadata extraction from HEIC
 / HEIF / AVIF works on **every** target via the pure-Rust `nom-exif`
 integration.
 
@@ -447,7 +447,7 @@ The pdfium engine is deliberately narrower in scope than `native`: page count,
 per-page text and Info-dictionary metadata. Use it as a retry path for PDFs the
 native engine reads poorly, not as a default.
 
-**Not available on:** Windows and Intel macOS packages (they build from a reduced
+**Not available on:** Windows packages (they build from a reduced
 feature set), WebAssembly (no shared-library loading), Android and iOS. Selecting
 `pdfium` there returns a validation error naming the missing `pdf-pdfium` feature.
 

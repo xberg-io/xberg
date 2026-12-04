@@ -406,3 +406,38 @@ fn should_have_the_glyph_coverage_the_guide_describes() {
         assert!(!metrics.has_glyph(c), "{c} should have no glyph");
     }
 }
+
+/// lopdf writes a real with every digit of its `f64`, so a value rounded as `f32` and then
+/// widened would come out as `0.10000000149011612` instead of `0.1`.
+#[test]
+fn should_write_every_real_operand_with_at_most_two_decimals() {
+    let document = load("# Heading\n\nA paragraph with **bold** text and [a link](https://example.com).\n\n- item\n");
+    let mut reals = Vec::new();
+    for page in document.get_pages().values() {
+        let content = Content::decode(&document.get_page_content(*page)).unwrap();
+        for operation in content.operations {
+            reals.extend(
+                operation
+                    .operands
+                    .iter()
+                    .filter_map(|operand| operand.as_float_f64().ok()),
+            );
+        }
+        let page_dictionary = document.get_dictionary(*page).unwrap();
+        if let Ok(media_box) = page_dictionary.get(b"MediaBox").and_then(Object::as_array) {
+            reals.extend(media_box.iter().filter_map(|value| value.as_float_f64().ok()));
+        }
+    }
+    let fractional: Vec<f64> = reals.into_iter().filter(|value| value.fract() != 0.0).collect();
+    assert!(
+        !fractional.is_empty(),
+        "the document should carry a fractional operand to check"
+    );
+    for value in fractional {
+        assert_eq!(
+            (value * 100.0).round() / 100.0,
+            value,
+            "{value} has more than two decimals"
+        );
+    }
+}

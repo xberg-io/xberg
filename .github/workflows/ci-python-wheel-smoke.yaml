@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         # ~keep Runtime staging requires the reviewed Visual Studio 2022 redistributable.
-        os: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2022"]' || '["ubuntu-latest","ubuntu-24.04-arm","windows-2022","macos-26","macos-26-intel"]') }}
+        os: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2022"]' || '["ubuntu-latest","ubuntu-24.04-arm","windows-2022","macos-26"]') }}
     steps:
       - uses: actions/checkout@v7
         with:

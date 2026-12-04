@@ -10,7 +10,10 @@ Darwin)
   ext=dylib
   case "$(uname -m)" in
   arm64 | aarch64) plat=macos-arm64 ;;
-  *) plat=macos-x86_64 ;;
+  *)
+    echo "Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only" >&2
+    exit 1
+    ;;
   esac
   ;;
 Linux)

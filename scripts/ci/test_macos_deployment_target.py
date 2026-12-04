@@ -35,9 +35,9 @@ def test_every_macos_build_targets_the_manifest_floor() -> None:
 
     alef = re.findall(r'(?m)^min_macos_version = "([0-9.]+)"$', (ROOT / "alef.toml").read_text())
     assert alef == [expected]
-    wheel_tags = re.findall(r"macosx_(\d+)_(\d+)_", (ROOT / "cli-proxy" / "pypi" / "hatch_build.py").read_text())
-    assert len(wheel_tags) == 2
-    assert {f"{major}.{minor}" for major, minor in wheel_tags} == {expected}
+    wheel_tags = re.findall(r"macosx_(\d+)_(\d+)_(\w+)", (ROOT / "cli-proxy" / "pypi" / "hatch_build.py").read_text())
+    assert [arch for _, _, arch in wheel_tags] == ["arm64"]
+    assert {f"{major}.{minor}" for major, minor, _ in wheel_tags} == {expected}
 
 
 if __name__ == "__main__":
