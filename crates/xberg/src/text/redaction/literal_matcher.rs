@@ -107,6 +107,8 @@ fn append_match(matches: &mut Vec<PatternMatch>, text: &str, start: usize, end: 
         end,
         category: PiiCategory::Custom(label.to_string()),
         text: text[start..end].to_string(),
+        country: None,
+        identifier: None,
     });
 }
 

@@ -466,6 +466,8 @@ For GPU acceleration, install a GPU-enabled ONNX Runtime and set `ORT_DYLIB_PATH
 | Python (any OS) | `pip install onnxruntime-gpu`                                                            | Point at the pip package's `capi/` directory       |
 | macOS (CoreML)  | Works with bundled ORT — no extra setup needed                                           | —                                                  |
 
+A system ONNX Runtime loaded through `ort-dynamic` or `ORT_DYLIB_PATH` must be version 1.24 or newer; older releases are not supported.
+
 See [AccelerationConfig](/reference/configuration/#accelerationconfig) and [ORT_DYLIB_PATH](/reference/environment-variables/#ort_dylib_path) for details.
 
 ---
