@@ -9,14 +9,16 @@ use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use once_cell::sync::Lazy;
 
 /// One case-insensitive keyword automaton per registry position; `None` for a
-/// detector without keywords.
+/// detector without keywords. Standard match semantics allow overlapping
+/// search, so a keyword inside a longer one that is not a whole word (`IdNr` in
+/// `Lohnsteuer-IdNr`) is still found.
 static KEYWORD_INDEX: Lazy<Vec<Option<AhoCorasick>>> = Lazy::new(|| {
     registry()
         .map(|(_, detector)| {
             (!detector.keywords.is_empty()).then(|| {
                 AhoCorasickBuilder::new()
                     .ascii_case_insensitive(true)
-                    .match_kind(MatchKind::LeftmostLongest)
+                    .match_kind(MatchKind::Standard)
                     .build(detector.keywords)
                     .expect("national identifier keywords compile")
             })
@@ -32,8 +34,10 @@ fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
     !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
 }
 
-/// A keyword list and the byte spans of its whole-word hits in the text.
-type KeywordHits = (&'static [&'static str], Vec<(usize, usize)>);
+/// A keyword list and the start and end offsets of its whole-word hits in the
+/// text, each sorted ascending on its own: overlapping hits can nest, so one
+/// order does not fit both.
+type KeywordHits = (&'static [&'static str], Vec<usize>, Vec<usize>);
 
 pub(super) struct KeywordContext<'s> {
     text: &'s str,
@@ -67,27 +71,30 @@ impl<'s> KeywordContext<'s> {
         };
         let text = self.text;
         // Compared by content: a `const` list is not guaranteed one address across its uses. ~keep
-        let slot = match self.hits.iter().position(|(list, _)| *list == keywords) {
+        let slot = match self.hits.iter().position(|(list, _, _)| *list == keywords) {
             Some(slot) => slot,
             None => {
-                let mut found = Vec::new();
-                for hit in automaton.find_iter(text) {
+                let mut starts = Vec::new();
+                let mut ends = Vec::new();
+                for hit in automaton.find_overlapping_iter(text) {
                     if on_word_boundaries(text, hit.start(), hit.end()) {
-                        push_charged(&mut found, (hit.start(), hit.end()), scratch)?;
+                        push_charged(&mut starts, hit.start(), scratch)?;
+                        push_charged(&mut ends, hit.end(), scratch)?;
                     }
                 }
-                push_charged(&mut self.hits, (keywords, found), scratch)?;
+                starts.sort_unstable();
+                ends.sort_unstable();
+                push_charged(&mut self.hits, (keywords, starts, ends), scratch)?;
                 self.hits.len() - 1
             }
         };
-        let hits = &self.hits[slot].1;
-        // Leftmost non-overlapping hits ascend in both start and end. ~keep
-        let before = hits.partition_point(|&(_, hit_end)| hit_end <= start);
-        if before > 0 && start - hits[before - 1].1 <= KEYWORD_WINDOW {
+        let (_, starts, ends) = &self.hits[slot];
+        let before = ends.partition_point(|&hit_end| hit_end <= start);
+        if before > 0 && start - ends[before - 1] <= KEYWORD_WINDOW {
             return Ok(true);
         }
-        let after = hits.partition_point(|&(hit_start, _)| hit_start < end);
-        let Some(&(next_start, _)) = hits.get(after) else {
+        let after = starts.partition_point(|&hit_start| hit_start < end);
+        let Some(&next_start) = starts.get(after) else {
             return Ok(false);
         };
         Ok(next_start - end <= KEYWORD_WINDOW && memchr::memchr(b'\n', &text.as_bytes()[end..next_start]).is_none())
@@ -97,6 +104,39 @@ impl<'s> KeywordContext<'s> {
 #[cfg(test)]
 mod tests {
     use super::on_word_boundaries;
+    use crate::text::redaction::patterns::scan_text_in;
+    use crate::types::redaction::PiiCategory;
+
+    fn tax_ids(text: &str) -> Vec<(usize, usize, String)> {
+        scan_text_in(text, &[PiiCategory::TaxId], &[])
+            .expect("no countries requested")
+            .into_iter()
+            .map(|m| (m.start, m.end, m.text))
+            .collect()
+    }
+
+    #[test]
+    fn keyword_ending_a_hyphenated_compound_counts() {
+        assert_eq!(tax_ids("IdNr 65938214002"), vec![(5, 16, "65938214002".to_string())]);
+        assert_eq!(
+            tax_ids("Lohnsteuer-IdNr 65938214002"),
+            vec![(16, 27, "65938214002".to_string())]
+        );
+        assert_eq!(
+            tax_ids("Einkommensteuer-IdNr 65938214002"),
+            vec![(21, 32, "65938214002".to_string())]
+        );
+        assert_eq!(
+            tax_ids("65938214002 laut Lohnsteuer-Identifikationsnummer"),
+            vec![(0, 11, "65938214002".to_string())]
+        );
+    }
+
+    #[test]
+    fn keyword_inside_a_longer_word_without_a_boundary_does_not_count() {
+        assert_eq!(tax_ids("LohnsteuerIdNr 65938214002"), vec![]);
+        assert_eq!(tax_ids("Lohnsteuer-IdNrn 65938214002"), vec![]);
+    }
 
     #[test]
     fn word_boundaries_reject_a_keyword_inside_a_longer_word() {
