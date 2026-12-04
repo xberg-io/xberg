@@ -2,8 +2,7 @@
 """Guard the per-target feature aggregates in `crates/xberg/Cargo.toml` against silent drift.
 
 GH#1443. `windows-target` is a hand-maintained list that is supposed to carry everything
-`full` does except the one capability with a real native blocker on Windows (`heic`, which
-needs libheif via vcpkg). It had silently lost nine features -- `captioning`, `translation`,
+`full` does. It had silently lost nine features -- `captioning`, `translation`,
 `summarization-llm`, `ner-llm`, `redaction-ml`, `redaction-rehydrate`, `static-embeddings`,
 `enrichment` and `otel` -- each of them a `#[cfg(feature = ...)]` gate over shipped code. Every
 Windows wheel, gem and native artifact resolving through `windows-target` shipped without them.
@@ -12,15 +11,15 @@ Windows wheel, gem and native artifact resolving through `windows-target` shippe
 again: the only Windows CI job, `clippy-windows`, compiles `--features windows-target` and so
 proves that the list builds, never that it is complete. `full` is exercised on Linux, and
 nothing correlates the two. Adding a feature to `full` therefore silently re-opens GH#1443.
-The same "keep in sync" pairs exist for `full`/`full-no-heic`, `formats`/`formats-no-heic`,
-`windows-gnu-target` and `macos-intel-target`, all enforced by comment alone.
+The same "keep in sync" pairs exist for `full`/`full-no-candle`, `formats`/`formats-no-heic`,
+and `windows-gnu-target`, all enforced by comment alone.
 
 ## Why "code-bearing"
 
 A naive closure diff is useless here: it reports the aggregate NAMES (`formats`, `analysis`,
 `services`) as missing from `windows-target`, because that list names their members
 individually instead of the aggregate. Those names gate nothing -- grep confirms zero
-`#[cfg(feature = "formats")]` (and likewise `analysis`, `services`, `full`, `full-no-heic`,
+`#[cfg(feature = "formats")]` (and likewise `analysis`, `services`, `full`, `full-no-candle`,
 `formats-no-heic`) anywhere in `crates/xberg/src`. Excluding them by name would be an ad-hoc
 patch that goes stale the moment another alias appears.
 
@@ -51,14 +50,13 @@ from pathlib import Path
 CORE_MANIFEST = Path("crates/xberg/Cargo.toml")
 CORE_SRC = Path("crates/xberg/src")
 
-# `heic` is the one capability with a genuine native blocker: it needs libheif, which is not on
-# the standard GitHub windows-latest image and is not wired into the publish workflow's vcpkg
-# step. Every other exclusion below is a platform toolchain limit, not a policy choice. ~keep
+# Only `formats-no-heic` (the opt-out / `binstall` aggregate) leaves `heic` out; every desktop
+# and cross-target aggregate enables pure-Rust `heic` via `heifer`. ~keep
 HEIC = frozenset({"heic"})
 
 # candle's gemm-f16 matmul backend carries aarch64 inline asm requiring the `fullfp16` target
-# feature, which the Linux aarch64 runner's rustc baseline lacks. The `*-no-heic` aggregates and
-# the Intel-macOS target drop the candle VLM-OCR leaves for that reason. ~keep
+# feature, which the Linux aarch64 runner's rustc baseline lacks. The `full-no-candle` aggregate drops
+# the candle VLM-OCR leaves for that reason. ~keep
 CANDLE = frozenset(
     {
         "candle-ocr",
@@ -91,11 +89,10 @@ ORT_DEPENDENT = frozenset(
 # (superset, subset, features the subset may legitimately lack, why).
 # A subset missing anything NOT listed here is the GH#1443 failure and fails this check.
 GUARDED_PAIRS = (
-    ("full", "windows-target", HEIC, "libheif is not available on the Windows runner"),
+    ("full", "windows-target", frozenset(), "Windows carries everything `full` does"),
     ("formats", "formats-no-heic", HEIC, "the whole point of the -no-heic variant"),
-    ("full", "full-no-heic", HEIC | CANDLE, "libheif, plus candle needs aarch64 fullfp16"),
-    ("full", "macos-intel-target", HEIC | CANDLE, "libheif, plus candle needs aarch64 fullfp16"),
-    ("full", "windows-gnu-target", HEIC | CANDLE | ORT_DEPENDENT, "no gnu-ABI ONNX Runtime prebuilt"),
+    ("full", "full-no-candle", CANDLE, "candle needs aarch64 fullfp16"),
+    ("full", "windows-gnu-target", CANDLE | ORT_DEPENDENT, "no gnu-ABI ONNX Runtime prebuilt"),
 )
 
 UNGUARDED = ("android-target", "no-ort-target")

@@ -1,8 +1,6 @@
-//! Where to find the ONNX Runtime library for `ort-dynamic` builds, decided without loading it.
-//!
-//! `xberg-libheif`'s `dynamic` module searches for libheif with the same algorithm: an explicit
-//! override, the directory of the image that holds the code, `<prefix>/lib` for a `<prefix>/bin`
-//! image, fixed system paths, each discovered file passing the same owner check.
+//! Where to find the ONNX Runtime library for `ort-dynamic` builds, decided without loading it:
+//! an explicit override, the directory of the image that holds the code, `<prefix>/lib` for a
+//! `<prefix>/bin` image, fixed system paths, each discovered file passing the same owner check.
 
 /// How far the search for the ONNX Runtime library may reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +157,6 @@ pub(super) fn release_directories(image: Option<&std::path::Path>) -> Vec<std::p
 /// symlink swapped after this check is not followed. Ancestor directories are not checked; a
 /// shared one such as `/tmp` is sticky, so another user cannot rename what is below it.
 ///
-/// `xberg-libheif`'s `dynamic::trusted_library` applies the same rule; keep the two in step.
 /// Windows has no owner check; no Windows build xberg ships loads ONNX Runtime dynamically. ~keep
 pub(super) fn trusted_library(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     #[cfg(unix)]

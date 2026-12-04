@@ -21,7 +21,7 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 RUN apk add --no-cache \
     curl musl-dev cmake make pkgconf perl linux-headers git file \
     gcc g++ libstdc++ libstdc++-dev \
-    onnxruntime-dev libheif-dev libde265-dev aom-dev dav1d-dev
+    onnxruntime-dev
 
 # The pins come from the matching rustup-init.sha256 files in Rust's release archive. ~keep
 RUN RUSTUP_VERSION=1.29.3 && \
@@ -75,7 +75,6 @@ COPY vendored/sysinfo/ vendored/sysinfo/
 COPY crates/xberg/ crates/xberg/
 COPY crates/xberg-gliner/ crates/xberg-gliner/
 COPY crates/xberg-cli/ crates/xberg-cli/
-COPY crates/xberg-libheif/ crates/xberg-libheif/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 COPY crates/xberg-tesseract/ crates/xberg-tesseract/
 COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
@@ -103,12 +102,8 @@ RUN file /build/xberg && \
 FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
 
 # Remove unused ONNX/protobuf test and codegen executables in the install layer.
-# Keep the libheif decoders, not the GPL-2.0 x265 encoder: this image does not
-# support HEIF output (ImageOutputFormat::Heif reports EncoderUnavailable), while
-# HEIC/AVIF decoding still uses libde265 and libaom. ~keep
 RUN apk add --no-cache \
-        libgcc libstdc++ onnxruntime \
-        libheif libheif-libde265 libheif-aom libheif-dav1d && \
+        libgcc libstdc++ onnxruntime && \
     rm -f /usr/bin/onnx_test_runner /usr/bin/protoc /usr/bin/protoc-[0-9]* \
           /usr/bin/protoc-gen-upb-* /usr/bin/protoc-gen-upbdefs-* && \
     if [ -n "$(find /usr/lib /usr/local/lib -name '*x265*' -print -quit)" ]; then \
@@ -121,11 +116,10 @@ COPY --from=builder /build/pdfium/lib/libpdfium.so /usr/local/lib/
 
 LABEL org.opencontainers.image.source="https://github.com/xberg-io/xberg"
 LABEL org.opencontainers.image.description="Xberg document intelligence - CLI variant"
-# The image bundles libheif/libde265 (LGPL-3.0-or-later), libaom/libdav1d and
-# PDFium (BSD-2/3-Clause) and statically linked libwpd/librevenge (MPL-2.0); the
-# core/full images also carry the statically built Tesseract (Apache-2.0). No image
-# ships GPL code: x265 is compiled out everywhere (#3340). ~keep
-LABEL org.opencontainers.image.licenses="MIT AND LGPL-3.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND MPL-2.0"
+# The image bundles PDFium (BSD-2/3-Clause) and statically linked libwpd/librevenge
+# (MPL-2.0); the core/full images also carry the statically built Tesseract (Apache-2.0).
+# HEIC/HEIF/AVIF are decoded by heifer, pure Rust, so no image ships LGPL or GPL codecs. ~keep
+LABEL org.opencontainers.image.licenses="MIT AND BSD-2-Clause AND BSD-3-Clause AND MPL-2.0"
 
 ARG XBERG_BUILD_ID
 
