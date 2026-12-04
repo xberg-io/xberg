@@ -10,7 +10,7 @@
 //! format and then rejects it with `XbergError::UnsupportedFormat`.
 //!
 //! That is exactly what shipped in 1.0.13/1.0.14: `crates/xberg-ffi/Cargo.toml`'s
-//! `cfg(not(any(android, ios, windows, macos-x86_64)))` dependency — the block that builds the
+//! `cfg(not(any(android, ios, windows)))` dependency — the block that builds the
 //! native libraries for linux-x64, linux-aarch64 and macos-arm64 — lost its baked `"full"`
 //! feature and was left with a hand-enumerated list that omitted `excel`, `hwp`, `hwpx`,
 //! `iwork`, `wordperfect`, `mdx`, `xml` and `qr-codes`. Reporters saw `.xlsx` listed by

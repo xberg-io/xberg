@@ -12,7 +12,7 @@ again: the only Windows CI job, `clippy-windows`, compiles `--features windows-t
 proves that the list builds, never that it is complete. `full` is exercised on Linux, and
 nothing correlates the two. Adding a feature to `full` therefore silently re-opens GH#1443.
 The same "keep in sync" pairs exist for `full`/`full-no-candle`, `formats`/`formats-no-heic`,
-`windows-gnu-target` and `macos-intel-target`, all enforced by comment alone.
+and `windows-gnu-target`, all enforced by comment alone.
 
 ## Why "code-bearing"
 
@@ -92,7 +92,6 @@ GUARDED_PAIRS = (
     ("full", "windows-target", frozenset(), "Windows carries everything `full` does"),
     ("formats", "formats-no-heic", HEIC, "the whole point of the -no-heic variant"),
     ("full", "full-no-candle", CANDLE, "candle needs aarch64 fullfp16"),
-    ("full", "macos-intel-target", CANDLE, "candle needs aarch64 fullfp16"),
     ("full", "windows-gnu-target", CANDLE | ORT_DEPENDENT, "no gnu-ABI ONNX Runtime prebuilt"),
 )
 

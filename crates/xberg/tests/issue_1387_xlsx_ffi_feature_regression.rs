@@ -3,7 +3,7 @@
 //! On 1.0.9-1.0.14, `crates/xberg-ffi/Cargo.toml` dropped the baked `"full"` feature from
 //! the `xberg` dependency (commit cf7fa0533d, "stop forcing heic/candle into no-heic
 //! consumers") and replaced it with an explicit, hand-maintained feature list for the
-//! `not(android/ios/windows/macos-x86_64)` target — the block that builds the native
+//! `not(android/ios/windows)` target — the block that builds the native
 //! libraries shipped for linux-x64, linux-aarch64, and macos-arm64 (osx-arm64) across every
 //! `xberg-ffi` consumer (C, C#, Go, Java). That list omitted `"excel"`, so the sole extractor
 //! for xlsx/xlsm/xlsb/xltx/ods (`crates/xberg/src/extractors/excel.rs`, gated by
@@ -108,7 +108,7 @@ fn string_array_at(manifest: &Table, path: &[&str]) -> Vec<String> {
 
 /// The exact `cfg(...)` target key (without surrounding brackets/quotes) used for the
 /// default native build target: linux-x64, linux-aarch64, and macos-arm64.
-const DEFAULT_NATIVE_TARGET_CFG: &str = r#"cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows", all(target_os = "macos", target_arch = "x86_64"))))"#;
+const DEFAULT_NATIVE_TARGET_CFG: &str = r#"cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))"#;
 
 /// Deliberate, written-down exclusions from the "every `full` feature must be requested by the
 /// desktop-target `xberg` dependency" invariant checked below. Each entry is
