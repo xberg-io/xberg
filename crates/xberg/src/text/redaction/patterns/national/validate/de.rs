@@ -25,12 +25,12 @@ pub(crate) fn tax_id(raw: &str) -> bool {
     iso7064_mod_11_10(body) == digits[10]
 }
 
-/// Rentenversicherungsnummer, per DRV and VKVV § 2: area, birth date `DDMMYY`, the surname's
-/// initial, a serial and a check digit. The letter becomes its two-digit alphabet position, the
-/// twelve digits are weighted 2,1,2,5,7,1,2,1,2,1,2,7, each product is reduced to its cross-sum
+/// Rentenversicherungsnummer, per VKVV § 2: area, birth date `DDMMYY`, the surname's initial, a
+/// serial and a check digit. Per § 2 (6) the letter becomes its two-digit alphabet position, the
+/// twelve digits are weighted 2,1,2,5,7,1,2,1,2,1,2,1, each product is reduced to its cross-sum
 /// and the total modulo 10 is the check digit.
 pub(crate) fn pension_insurance(raw: &str) -> bool {
-    const WEIGHTS: [u32; 12] = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 7];
+    const WEIGHTS: [u32; 12] = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1];
     let compact: Vec<char> = raw.chars().filter(|c| *c != ' ').collect();
     if compact.len() != 12 {
         return false;
@@ -91,4 +91,24 @@ pub(crate) fn icao_document_number(raw: &str) -> bool {
         .next()
         .and_then(|c| c.to_digit(10))
         .is_some_and(|c| icao9303(field) == Some(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pension_insurance_weights_the_last_serial_digit_by_one() {
+        // VKVV § 2 (6) weights the twelfth digit by 1; under a weight of 7 the second vector of each pair would pass. ~keep
+        assert!(pension_insurance("21150685K425"));
+        assert!(!pension_insurance("21150685K428"));
+        assert!(pension_insurance("65010190M122"));
+        assert!(!pension_insurance("65010190M125"));
+    }
+
+    #[test]
+    fn pension_insurance_accepts_a_zero_serial_digit_under_either_weight() {
+        assert!(pension_insurance("12010270M502"));
+        assert!(pension_insurance("12 010270 M 502"));
+    }
 }

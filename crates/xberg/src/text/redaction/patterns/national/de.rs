@@ -257,10 +257,14 @@ mod tests {
     #[test]
     fn pension_insurance_number_matches_spaced_compact_and_in_sentence_forms() {
         assert_eq!(
-            found("RVNR 21 150685 K 428 und 65010190M125.", PiiCategory::SocialSecurityId),
+            found(
+                "RVNR 21 150685 K 425 und 65010190M122, 12 010270 M 502.",
+                PiiCategory::SocialSecurityId
+            ),
             vec![
-                de(5, 20, "21 150685 K 428", "de.pension_insurance"),
-                de(25, 37, "65010190M125", "de.pension_insurance"),
+                de(5, 20, "21 150685 K 425", "de.pension_insurance"),
+                de(25, 37, "65010190M122", "de.pension_insurance"),
+                de(39, 54, "12 010270 M 502", "de.pension_insurance"),
             ]
         );
     }
@@ -268,15 +272,26 @@ mod tests {
     #[test]
     fn pension_insurance_number_with_wrong_check_digit_or_letter_does_not_match() {
         assert_eq!(texts("21150685K429", PiiCategory::SocialSecurityId), none());
-        assert_eq!(texts("21150685L428", PiiCategory::SocialSecurityId), none());
-        assert_eq!(texts("04311375S773", PiiCategory::SocialSecurityId), none());
-        assert_eq!(texts("21150685k428", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685L425", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685k425", PiiCategory::SocialSecurityId), none());
+    }
+
+    #[test]
+    fn pension_insurance_number_weighted_seven_on_the_last_serial_digit_does_not_match() {
+        assert_eq!(texts("21150685K428", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("65010190M125", PiiCategory::SocialSecurityId), none());
+    }
+
+    #[test]
+    fn pension_insurance_number_with_an_impossible_birth_date_does_not_match_despite_valid_checksum() {
+        assert_eq!(texts("12011370M500", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("12320170M503", PiiCategory::SocialSecurityId), none());
     }
 
     #[test]
     fn pension_insurance_number_inside_a_longer_run_does_not_match() {
-        assert_eq!(texts("921150685K428", PiiCategory::SocialSecurityId), none());
-        assert_eq!(texts("21150685K4281", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("921150685K425", PiiCategory::SocialSecurityId), none());
+        assert_eq!(texts("21150685K4251", PiiCategory::SocialSecurityId), none());
     }
 
     #[test]
@@ -365,7 +380,7 @@ mod tests {
 
     #[test]
     fn national_categories_do_not_fire_when_no_category_is_requested() {
-        let source = "Steuer-ID 65938214002, KVNR A123456780, Ausweis T220001293, RVNR 21150685K428";
+        let source = "Steuer-ID 65938214002, KVNR A123456780, Ausweis T220001293, RVNR 21150685K425";
         let matches = super::super::super::scan_text(source, &[]);
         assert!(
             matches
