@@ -86,6 +86,7 @@ exclude = [
   "/skills/**",
   "/adrs/**",
   "/crates/xberg/tests/fixtures/pdf/regression_pages/**",
+  "/crates/xberg/tests/fixtures/pdf/regression_pages_ocr/**",
   "/THIRD_PARTY_LICENSES.md",
 ]
 
@@ -1222,6 +1223,7 @@ lint = { exclude = [
   "skills/**",
   "adrs/**",
   "crates/xberg/tests/fixtures/pdf/regression_pages/**",
+  "crates/xberg/tests/fixtures/pdf/regression_pages_ocr/**",
   "THIRD_PARTY_LICENSES.md",
 ] }
 fmt = { exclude = [
@@ -1298,6 +1300,7 @@ fmt = { exclude = [
   "skills/**",
   "adrs/**",
   "crates/xberg/tests/fixtures/pdf/regression_pages/**",
+  "crates/xberg/tests/fixtures/pdf/regression_pages_ocr/**",
   "THIRD_PARTY_LICENSES.md",
 ] }
 file_safety = { exclude = [
@@ -1402,6 +1405,7 @@ file_safety = { exclude = [
   "skills/**",
   "adrs/**",
   "crates/xberg/tests/fixtures/pdf/regression_pages/**",
+  "crates/xberg/tests/fixtures/pdf/regression_pages_ocr/**",
   "crates/xberg/tests/fixtures/pdf/wrong-script-tounicode-2830/arabic-and-bengali.pdf",
   "THIRD_PARTY_LICENSES.md",
 ] }

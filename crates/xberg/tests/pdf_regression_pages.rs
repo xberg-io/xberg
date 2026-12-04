@@ -199,6 +199,19 @@ impl Route {
         }
     }
 
+    /// What else turns a page red on this route besides an intended change.
+    fn environment_note(self) -> &'static str {
+        match self {
+            Route::Native => "",
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => {
+                "\nA page whose tables changed can also mean the table layout model did not load: \
+it comes from the Hugging Face hub, so check network access and that HF_HUB_OFFLINE is not 1 when the \
+model is not in the cache."
+            }
+        }
+    }
+
     fn config(self) -> ExtractionConfig {
         let base = ExtractionConfig {
             use_cache: false,
@@ -402,8 +415,9 @@ fn check_route(route: Route) {
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
     let regenerate = format!(
-        "If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}",
-        route.test_command()
+        "If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}{}",
+        route.test_command(),
+        route.environment_note()
     );
     let problems = check_snapshots(&snapshots, &list);
     let header = "Snapshots do not match regression_pages.sha256:";
