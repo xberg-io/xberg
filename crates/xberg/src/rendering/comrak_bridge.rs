@@ -4102,6 +4102,11 @@ mod tests {
                 format!("$$\n{tex}\n$$\n"),
                 "escape_markdown={escape_markdown}"
             );
+            assert_eq!(
+                block_tex(&markdown),
+                Some(tex.to_string()),
+                "escape_markdown={escape_markdown}"
+            );
         }
     }
 
@@ -4121,7 +4126,14 @@ mod tests {
             builder.push_formula(tex, None, None);
             let markdown = render_escaped(builder, escape_markdown);
             assert_eq!(markdown, format!("$$\n{tex}\n$$\n"), "{tex:?}");
+            assert_eq!(block_tex(&markdown), Some(tex.to_string()), "{tex:?}");
         }
+    }
+
+    /// The TeX a reader recovers from a `$$` block: its one math literal, less the delimiter lines' newlines.
+    fn block_tex(markdown: &str) -> Option<String> {
+        let literal = only_math_literal(markdown);
+        literal.strip_prefix('\n')?.strip_suffix('\n').map(str::to_string)
     }
 
     fn render_escaped(builder: InternalDocumentBuilder, escape_markdown: bool) -> String {
