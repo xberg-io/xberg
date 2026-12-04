@@ -108,7 +108,8 @@ fn string_array_at(manifest: &Table, path: &[&str]) -> Vec<String> {
 
 /// The exact `cfg(...)` target key (without surrounding brackets/quotes) used for the
 /// default native build target: linux-x64, linux-aarch64, and macos-arm64.
-const DEFAULT_NATIVE_TARGET_CFG: &str = r#"cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))"#;
+const DEFAULT_NATIVE_TARGET_CFG: &str =
+    r#"cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))"#;
 
 /// Deliberate, written-down exclusions from the "every `full` feature must be requested by the
 /// desktop-target `xberg` dependency" invariant checked below. Each entry is

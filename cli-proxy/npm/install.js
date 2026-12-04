@@ -28,7 +28,8 @@ function targetTriple() {
   }
   if (type === "Darwin") {
     if (arch === "arm64") return "aarch64-apple-darwin";
-    if (arch === "x64") throw new Error("Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only");
+    if (arch === "x64")
+      throw new Error("Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only");
     throw new Error(`unsupported macOS arch: ${arch}`);
   }
   throw new Error(`unsupported platform: ${type} ${arch}`);
