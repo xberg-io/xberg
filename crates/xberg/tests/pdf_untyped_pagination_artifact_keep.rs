@@ -46,6 +46,7 @@ fn line(tag: Option<&'static str>, y: i32, text: &str) -> Line {
 
 struct Page {
     media_box: [i32; 4],
+    crop_box: Option<[i32; 4]>,
     rotate: i32,
     pad_bytes: usize,
     wrap_cm: bool,
@@ -56,6 +57,7 @@ impl Page {
     fn new(lines: Vec<Line>) -> Self {
         Self {
             media_box: [0, 0, 612, 792],
+            crop_box: None,
             rotate: 0,
             pad_bytes: 0,
             wrap_cm: false,
@@ -99,8 +101,11 @@ fn pdf(pages: &[Page]) -> Vec<u8> {
     ];
     for (index, page) in pages.iter().enumerate() {
         let [x0, y0, x1, y1] = page.media_box;
+        let crop = page
+            .crop_box
+            .map_or(String::new(), |[a, b, c, d]| format!("/CropBox [{a} {b} {c} {d}] "));
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [{x0} {y0} {x1} {y1}] /Rotate {} /Contents {} 0 R \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [{x0} {y0} {x1} {y1}] {crop}/Rotate {} /Contents {} 0 R \
              /Resources << /Font << /F1 3 0 R >> >> >>",
             page.rotate,
             5 + 2 * index
@@ -394,4 +399,114 @@ fn repeated_lines_without_a_tag_stay_in_every_mode() {
         |_| 6,
     );
     assert_count(&repeated_lines_without_tags(), FOOTER, "untagged repeated foot", |_| 6);
+}
+
+/// A line `rows` points below the displayed top edge of the visible box, on a page turned by `rotate`
+/// degrees. The text is drawn turned back, so it reads upright on the display, and it is 10 points high.
+fn line_at(visible: [i32; 4], rotate: i32, tag: Option<&'static str>, rows: i32, text: &str) -> Line {
+    let [x0, y0, x1, y1] = visible;
+    let (x, y) = match rotate {
+        90 => (x0 + rows + 10, y0 + 100),
+        180 => (x1 - 72, y0 + rows + 10),
+        270 => (x1 - rows - 10, y1 - 100),
+        _ => (x0 + 72, y1 - rows - 10),
+    };
+    Line {
+        tag,
+        x,
+        y,
+        text: text.to_string(),
+    }
+}
+
+/// The height of the displayed page: the box height, or the box width when the page is turned a quarter.
+fn displayed_height([x0, y0, x1, y1]: [i32; 4], rotate: i32) -> i32 {
+    if matches!(rotate, 90 | 270) { x1 - x0 } else { y1 - y0 }
+}
+
+const TOP_INSIDE: &str = RUNNING_HEAD;
+const TOP_STRADDLE: &str = "Straddle Top Zinnia";
+const TOP_TWENTY: &str = "Twenty Top Marigold";
+const MIDDLE: &str = COLUMN_HEADER;
+const BOTTOM_TWENTY: &str = "Twenty Bottom Dahlia";
+const BOTTOM_STRADDLE: &str = "Straddle Bottom Zinnia";
+const BOTTOM_INSIDE: &str = FOOTER;
+
+/// One page with an untyped tag on seven lines, from the top edge to the bottom edge of the displayed page: one
+/// inside the top band, one that crosses the 10 percent line below it, one at 20 percent, one in the middle, and
+/// the same three from the bottom edge. The positions follow the visible box, so the page may be turned and its
+/// boxes may start away from zero.
+fn band_page(media_box: [i32; 4], crop_box: Option<[i32; 4]>, rotate: i32) -> Page {
+    let visible = crop_box.unwrap_or(media_box);
+    let height = displayed_height(visible, rotate);
+    let band = height / 10;
+    let at = |rows: i32, text: &str| line_at(visible, rotate, Some(UNTYPED), rows, text);
+    let mut page = Page::new(vec![
+        at(band / 4, TOP_INSIDE),
+        at(band - 5, TOP_STRADDLE),
+        at(2 * band - 5, TOP_TWENTY),
+        at(height / 2, MIDDLE),
+        at(height - 2 * band - 5, BOTTOM_TWENTY),
+        at(height - band - 5, BOTTOM_STRADDLE),
+        at(height - band / 4 - 10, BOTTOM_INSIDE),
+    ]);
+    page.media_box = media_box;
+    page.crop_box = crop_box;
+    page.rotate = rotate;
+    page
+}
+
+/// A line wholly inside a band follows the band. A line that crosses the 10 percent line, or sits at 20 percent,
+/// is body text and stays in every mode.
+fn assert_band_page(page: Page, what: &str) {
+    let pages = [page];
+    assert_count(&pages, TOP_INSIDE, what, |(headers, _)| usize::from(headers));
+    assert_count(&pages, BOTTOM_INSIDE, what, kept_with_either_setting);
+    for text in [TOP_STRADDLE, TOP_TWENTY, MIDDLE, BOTTOM_TWENTY, BOTTOM_STRADDLE] {
+        assert_count(&pages, text, what, |_| 1);
+    }
+}
+
+#[test]
+fn bands_end_at_ten_percent_of_an_upright_page() {
+    assert_band_page(band_page([0, 0, 612, 792], None, 0), "upright page");
+}
+
+#[test]
+fn bands_follow_the_origin_and_rotation_of_the_page_box() {
+    for rotate in [0, 90, 180, 270] {
+        assert_band_page(
+            band_page([100, 200, 712, 992], None, rotate),
+            &format!("page turned {rotate} degrees, box starting at (100, 200)"),
+        );
+    }
+}
+
+#[test]
+fn bands_follow_the_crop_box_and_not_the_media_box() {
+    for rotate in [0, 90] {
+        assert_band_page(
+            band_page([0, 0, 800, 1000], Some([100, 200, 612, 792]), rotate),
+            &format!("page turned {rotate} degrees with a crop box inside the media box"),
+        );
+    }
+}
+
+#[test]
+fn a_typed_tag_beside_an_untyped_tag_keeps_its_own_rule() {
+    // A typed header in the body and a typed footer in the top band keep the rule of their type, so they
+    // follow no band. Only the untyped tag is resolved by its position.
+    let visible = [0, 0, 612, 792];
+    let pages = [Page::new(vec![
+        line_at(visible, 0, Some(UNTYPED), 396, MIDDLE),
+        line_at(visible, 0, Some(TYPED_HEADER), 300, "Typed Header Zinnia"),
+        line_at(visible, 0, Some(TYPED_FOOTER), 20, "Typed Footer Dahlia"),
+    ])];
+    assert_count(&pages, MIDDLE, "untyped body tag", |_| 1);
+    assert_count(&pages, "Typed Header Zinnia", "typed header in the body", |(headers, _)| {
+        usize::from(headers)
+    });
+    assert_count(&pages, "Typed Footer Dahlia", "typed footer in the top band", |(_, footers)| {
+        usize::from(footers)
+    });
 }
