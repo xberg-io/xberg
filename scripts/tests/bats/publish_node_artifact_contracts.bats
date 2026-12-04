@@ -35,14 +35,13 @@ write_platform() {
 		rm -r unpacked
 	done <<'TARGETS'
 aarch64-apple-darwin darwin-arm64 xberg-node.darwin-arm64.node libpdfium.dylib
-x86_64-apple-darwin darwin-x64 xberg-node.darwin-x64.node libpdfium.dylib
 x86_64-pc-windows-msvc win32-x64-msvc xberg-node.win32-x64-msvc.node pdfium.dll
 aarch64-pc-windows-msvc win32-arm64-msvc xberg-node.win32-arm64-msvc.node pdfium.dll
 x86_64-unknown-linux-gnu linux-x64-gnu xberg-node.linux-x64-gnu.node libpdfium.so
 aarch64-unknown-linux-gnu linux-arm64-gnu xberg-node.linux-arm64-gnu.node libpdfium.so
 armv7-unknown-linux-gnueabihf linux-arm-gnueabihf xberg-node.linux-arm-gnueabihf.node libpdfium.so
 TARGETS
-	[ "$target_count" -eq 7 ]
+	[ "$target_count" -eq 6 ]
 }
 
 @test "Node packaging should use the crate-local binary fallback when artifacts are absent" {
