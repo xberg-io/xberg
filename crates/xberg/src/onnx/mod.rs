@@ -478,18 +478,12 @@ fn configure_tokenizer(
     max_length: usize,
     err: ErrCtor,
 ) -> crate::Result<tokenizers::Tokenizer> {
-    use tokenizers::{AddedToken, PaddingParams, PaddingStrategy, PostProcessor, TruncationParams};
+    use tokenizers::{AddedToken, PaddingParams, PaddingStrategy, TruncationParams};
 
     let model_max_length = tokenizer_config["model_max_length"].as_f64().unwrap_or(512.0) as usize;
     let max_length = max_length.min(model_max_length);
 
-    let special_token_count = tokenizer.get_post_processor().map_or(0, |p| p.added_tokens(false));
-    if max_length < special_token_count {
-        return Err(err(format!(
-            "max_sequence_length is {max_length} and must be at least {special_token_count}, \
-             the number of special tokens the tokenizer adds to a text"
-        )));
-    }
+    check_special_token_room(&tokenizer, max_length, false, err)?;
 
     let pad_token_value = &tokenizer_config["pad_token"];
     let pad_token = pad_token_value
@@ -553,6 +547,39 @@ fn configure_tokenizer(
     }
 
     Ok(tokenizer)
+}
+
+/// Fails when `max_length` is below the number of special tokens the post-processor adds to one
+/// text, or to one text pair when `pair` is set: `tokenizers` subtracts that count from the
+/// truncation length unchecked.
+#[cfg(onnx_retrieval)]
+fn check_special_token_room(
+    tokenizer: &tokenizers::Tokenizer,
+    max_length: usize,
+    pair: bool,
+    err: ErrCtor,
+) -> crate::Result<()> {
+    use tokenizers::PostProcessor;
+
+    let special_token_count = tokenizer.get_post_processor().map_or(0, |p| p.added_tokens(pair));
+    if max_length < special_token_count {
+        let input = if pair { "text pair" } else { "text" };
+        return Err(err(format!(
+            "max_sequence_length is {max_length} and must be at least {special_token_count}, \
+             the number of special tokens the tokenizer adds to a {input}"
+        )));
+    }
+    Ok(())
+}
+
+/// The text-pair counterpart of the check in [`configure_tokenizer`], for cross-encoders, which
+/// encode `(query, document)` pairs and so add more special tokens than a single text.
+#[cfg(all(onnx_retrieval, any(test, feature = "reranker")))]
+pub(crate) fn check_pair_truncation(tokenizer: &tokenizers::Tokenizer, err: ErrCtor) -> crate::Result<()> {
+    match tokenizer.get_truncation() {
+        Some(truncation) => check_special_token_room(tokenizer, truncation.max_length, true, err),
+        None => Ok(()),
+    }
 }
 
 /// Pick the model output to read: the only output if there is one, else the first name in
@@ -759,6 +786,37 @@ mod tests {
                 .expect_err("max_length 1 cannot hold [CLS] and [SEP]")
                 .to_string();
             assert!(message.contains("at least 2"), "got {message}");
+        }
+
+        /// [`bert_like`] with a pair template: two special tokens for a text, three for a pair.
+        fn bert_pair_like() -> Tokenizer {
+            let mut tokenizer = bert_like();
+            tokenizer.with_post_processor(Some(
+                TemplateProcessing::builder()
+                    .try_single("[CLS] $A [SEP]")
+                    .unwrap()
+                    .try_pair("[CLS] $A [SEP] $B:1 [SEP]:1")
+                    .unwrap()
+                    .special_tokens(vec![("[CLS]", 1), ("[SEP]", 2)])
+                    .build()
+                    .unwrap(),
+            ));
+            tokenizer
+        }
+
+        #[test]
+        fn pair_truncation_rejects_max_length_below_the_pair_special_token_count() {
+            let tokenizer = configure_tokenizer(bert_pair_like(), &json!({}), &json!({}), None, 2, embed_err).unwrap();
+            let message = check_pair_truncation(&tokenizer, embed_err)
+                .expect_err("max_length 2 cannot hold [CLS], [SEP] and [SEP]")
+                .to_string();
+            assert!(message.contains("at least 3"), "got {message}");
+            assert!(message.contains("text pair"), "got {message}");
+
+            let tokenizer = configure_tokenizer(bert_pair_like(), &json!({}), &json!({}), None, 3, embed_err).unwrap();
+            check_pair_truncation(&tokenizer, embed_err).unwrap();
+            let encoding = tokenizer.encode(("hello world", "hello"), true).unwrap();
+            assert_eq!(encoding.get_ids(), [1, 2, 2]);
         }
 
         #[test]

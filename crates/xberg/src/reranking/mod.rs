@@ -473,6 +473,9 @@ fn get_or_init_engine(
             rerank_err,
         )?;
         let tokenizer = crate::onnx::load_tokenizer(&files, max_length, rerank_err)?;
+        if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
+            crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
+        }
         let session = crate::onnx::build_session(&files.model, accel.as_ref(), rerank_err)?;
 
         let (true_token_id, false_token_id) = match head {
