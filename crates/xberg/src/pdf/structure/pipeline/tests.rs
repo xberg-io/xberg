@@ -9701,6 +9701,74 @@ fn a_section_label_that_repeats_in_the_head_of_two_pages_is_a_running_head() {
     }
 }
 
+/// Run the margin pass over pages that open with the given labels, `None` meaning no head, and
+/// return each page's head: `Some(true)` when it was dropped as furniture, `Some(false)` when it
+/// stays a heading, `None` for a page without a head.
+fn head_outcomes(labels: &[Option<&[&str]>]) -> Vec<Option<bool>> {
+    let mut pages: Vec<Vec<PdfParagraph>> = labels
+        .iter()
+        .enumerate()
+        .map(|(page, heads)| {
+            let mut paragraphs = running_page("", false, page);
+            for (offset, label) in heads.iter().flat_map(|heads| heads.iter()).enumerate() {
+                let mut head = outline_para(label);
+                head.heading_level = Some(2);
+                let top = 740.0 - 15.0 * offset as f32;
+                head.block_bbox = Some((50.0, top, 400.0, top + 10.0));
+                paragraphs.insert(offset, head);
+            }
+            paragraphs
+        })
+        .collect();
+    let frames = vec![PageBandFrame::from_height(792.0); labels.len()];
+    classify_running_margin_regions(&mut pages, &frames, false, false, None);
+    pages
+        .iter()
+        .zip(labels)
+        .map(|(page, heads)| heads.map(|_| page[0].is_page_furniture))
+        .collect()
+}
+
+/// A label that twice heads one page is one page of evidence, not two: it repeats on no other page,
+/// so it is the title of its section and stays a heading.
+#[test]
+fn a_section_label_twice_on_one_page_is_not_a_repeat() {
+    let twice: &[&str] = &["\u{a7} 2.1", "\u{a7} 2.1"];
+    let outcomes = head_outcomes(&[
+        Some(twice),
+        Some(&["\u{a7} 2.2"]),
+        Some(&["\u{a7} 2.3"]),
+        Some(&["\u{a7} 2.4"]),
+    ]);
+    assert_eq!(outcomes, [Some(false), Some(false), Some(false), Some(false)]);
+    let control = head_outcomes(&[
+        Some(&["\u{a7} 2.1"]),
+        Some(&["\u{a7} 2.1"]),
+        Some(&["\u{a7} 2.3"]),
+        Some(&["\u{a7} 2.4"]),
+    ]);
+    assert_eq!(
+        control,
+        [Some(true), Some(true), Some(false), Some(false)],
+        "control: the same label on two pages is a repeat"
+    );
+}
+
+/// Two labels that differ only in the spacing between their words are the same label.
+#[test]
+fn a_section_label_with_irregular_spacing_repeats_the_label_with_regular_spacing() {
+    let outcomes = head_outcomes(&[Some(&["\u{a7} 2.1"]), Some(&["\u{a7}  2.1"]), Some(&["\u{a7} 2.2"])]);
+    assert_eq!(outcomes, [Some(true), Some(true), Some(false)]);
+}
+
+/// A label on two of four pages is a running head only when it stands on every body page: the
+/// pages without a head show no running line, so the label stays the title of its section.
+#[test]
+fn a_section_label_on_two_of_four_pages_stays_a_heading() {
+    let outcomes = head_outcomes(&[Some(&["\u{a7} 2.1"]), Some(&["\u{a7} 2.1"]), None, None]);
+    assert_eq!(outcomes, [Some(false), Some(false), None, None]);
+}
+
 /// A head label that the same page repeats in its body is dropped from the head: the body still
 /// holds the words. A label that another page's body repeats is no reason to drop this head.
 #[test]

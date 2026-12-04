@@ -9480,9 +9480,9 @@ fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool
         && is_letterless_section_label(paragraph_text_raw(paragraph).trim())
 }
 
-/// The section labels that head two pages or more. A label that repeats word for word is a
-/// running head; a label that heads one page is the title of its section, whatever repeats
-/// elsewhere in the document.
+/// The section labels that head two pages or more. Only such a label can be a running head, and
+/// the caller drops it only when its head also stands on every body page. A label that heads
+/// one page is the title of its section, whatever repeats elsewhere in the document.
 fn repeated_head_section_labels(
     pages: &[Vec<PdfParagraph>],
     frame_of: &dyn Fn(usize) -> PageBandFrame,
