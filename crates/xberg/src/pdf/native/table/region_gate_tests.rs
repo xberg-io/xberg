@@ -375,8 +375,10 @@ fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
     .with_stroke_width(2.04);
     let rulings = column_rulings(std::slice::from_ref(&divider), FORM_PAGE_HEIGHT);
 
-    assert!(!has_multi_cell_rows(&token_rows(&boxes)));
-    assert!(!admits_generic_reconstruction(&boxes, 0, false, &[]));
+    let rows = token_rows(&boxes);
+    assert!(!has_multi_cell_rows(&rows));
+    assert!(!has_ruled_column_gap(&rows, &[]));
+    assert!(has_ruled_column_gap(&rows, &rulings_spanning(&boxes, &rulings)));
     assert!(admits_generic_reconstruction(&boxes, 0, false, &rulings));
 }
 
