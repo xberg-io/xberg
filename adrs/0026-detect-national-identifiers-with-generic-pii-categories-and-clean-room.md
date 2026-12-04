@@ -129,3 +129,7 @@ and `builtin_labels_round_trip_through_the_wire_name` cover every variant, and
 
 * ICAO Doc 9303, Part 3, section 4.9 (check digits in the machine-readable zone).
 * ISO/IEC 7064:2003, MOD 11,10.
+* BZSt/ELSTER, "Prüfung der Steuer- und Steueridentifikationsnummer" (tax identification number check and examples).
+* Verordnung über die Versicherungsnummer (VKVV) § 2 and Anlage (pension insurance number structure, check digit and area numbers).
+* GKV-Spitzenverband, Richtlinie nach § 290 Abs. 2 SGB V and its Anlage 1 (health insurance number structure, exclusions and check digit).
+* Personalausweisverordnung Anlage 1 and Passverordnung Anlage 2 (identity card and passport specimens).
