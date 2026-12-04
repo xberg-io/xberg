@@ -4140,7 +4140,12 @@ fn has_aligned_header_row(rows: &CellTokenRows<'_>) -> bool {
 /// Whether a cell token of a header row holds a relation or arithmetic operator (`=`, `×`, `+`):
 /// two lines of a worked formula or an exercise set in wide spacing, not column names. ~keep
 fn has_math_operator(members: &[&crate::pdf::table_reconstruct::HocrWord]) -> bool {
-    let is_operator = |c: char| matches!(c, '=' | '\u{d7}' | '\u{f7}' | '+' | '\u{2212}' | '\u{b1}' | '<' | '>' | '^');
+    let is_operator = |c: char| {
+        matches!(
+            c,
+            '=' | '\u{d7}' | '\u{f7}' | '+' | '\u{2212}' | '\u{b1}' | '<' | '>' | '^'
+        )
+    };
     members.iter().any(|word| word.text.chars().any(is_operator))
 }
 
