@@ -7851,8 +7851,8 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     Ok(Some(outcome))
 }
 /// Judge a page's retry read by the caller's thresholds. This route has no page-level assessment
-/// after it, so a read kept under `discard_suspected_ocr_noise = false` warns here, and a refused
-/// one leaves no text and no "text was retained" warning.
+/// after it, so a low-confidence read kept under `discard_suspected_ocr_noise = false` warns here,
+/// and a discarded read leaves no text and no "text was retained" warning.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn judge_page_retry_read(
     recovery: &mut XObjectRecoveryOutcome,
@@ -7870,7 +7870,7 @@ fn judge_page_retry_read(
         semantics,
         recovery.mean_confidence,
     );
-    if recovery.read_is_noise || acceptance.discarded {
+    if acceptance.discarded {
         recovery.text.clear();
         recovery.text_outside_tables.clear();
         recovery.tables.clear();
