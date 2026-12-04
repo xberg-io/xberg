@@ -29,7 +29,6 @@ Version source of truth: root `Cargo.toml` `[workspace.package] version`.
 - `xberg-tesseract` — Tesseract OCR bindings
 - `xberg-candle-ocr` — candle VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR)
 - `xberg-gliner` — GLiNER NER inference
-- `xberg-libheif` — libheif bindings for HEIC/HEIF
 - `xberg-libwpd` — libwpd bindings for WordPerfect (`.wpd`)
 
 Two members live outside `crates/`: `packages/dart/rust` and `packages/swift/rust`.
