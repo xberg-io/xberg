@@ -9480,31 +9480,50 @@ fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool
         && is_letterless_section_label(paragraph_text_raw(paragraph).trim())
 }
 
-/// Whether the same label heads two pages. A section label that opens each page with another
-/// number on every page is the title of a section; one that repeats word for word is a running head.
-fn head_section_labels_repeat(pages: &[Vec<PdfParagraph>], frame_of: &dyn Fn(usize) -> PageBandFrame) -> bool {
+/// The section labels that head two pages or more. A label that repeats word for word is a
+/// running head; a label that heads one page is the title of its section, whatever repeats
+/// elsewhere in the document.
+fn repeated_head_section_labels(
+    pages: &[Vec<PdfParagraph>],
+    frame_of: &dyn Fn(usize) -> PageBandFrame,
+) -> ahash::AHashSet<String> {
     let mut seen = ahash::AHashSet::<String>::new();
-    pages.iter().enumerate().any(|(page_index, page)| {
+    let mut repeated = ahash::AHashSet::<String>::new();
+    for (page_index, page) in pages.iter().enumerate() {
         let frame = frame_of(page_index);
-        page.iter()
+        let labels: ahash::AHashSet<String> = page
+            .iter()
             .filter(|paragraph| is_head_section_label(paragraph, frame))
-            .any(|paragraph| !seen.insert(paragraph_text_whitespace_collapsed(paragraph)))
-    })
+            .map(paragraph_text_whitespace_collapsed)
+            .collect();
+        for label in labels {
+            if !seen.insert(label.clone()) {
+                repeated.insert(label);
+            }
+        }
+    }
+    repeated
 }
 
-/// Whether a top-margin section label is a section title that the page does not repeat in its
-/// body. Dropping it as a running head would lose its words; a label that the body repeats loses
-/// none.
-fn is_section_title_of_page(paragraph: &PdfParagraph, page: &[PdfParagraph], frame: PageBandFrame) -> bool {
+/// Whether a top-margin section label is a section title: no other page repeats it in its head,
+/// and the page does not repeat it in its body. Dropping it as a running head would lose its
+/// words; a label that the body repeats loses none.
+fn is_section_title_of_page(
+    paragraph: &PdfParagraph,
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    repeated_labels: &ahash::AHashSet<String>,
+) -> bool {
     if !is_head_section_label(paragraph, frame) {
         return false;
     }
     let label = paragraph_text_whitespace_collapsed(paragraph);
-    !page.iter().any(|other| {
-        finite_paragraph_bbox(other).is_some()
-            && running_margin_band(other, frame).is_none()
-            && paragraph_text_whitespace_collapsed(other) == label
-    })
+    !repeated_labels.contains(&label)
+        && !page.iter().any(|other| {
+            finite_paragraph_bbox(other).is_some()
+                && running_margin_band(other, frame).is_none()
+                && paragraph_text_whitespace_collapsed(other) == label
+        })
 }
 
 fn classify_running_margin_regions(
@@ -9545,14 +9564,14 @@ fn classify_running_margin_regions(
             .copied()
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS))
     };
-    let head_labels_repeat = head_section_labels_repeat(pages, &frame_of);
+    let repeated_labels = repeated_head_section_labels(pages, &frame_of);
     // ~keep Require the same short margin text on every page with substantive body text before assigning furniture semantics.
     for (page_index, page) in pages.iter_mut().enumerate() {
         let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
         let section_titles: Vec<bool> = page
             .iter()
-            .map(|paragraph| !head_labels_repeat && is_section_title_of_page(paragraph, page, frame))
+            .map(|paragraph| is_section_title_of_page(paragraph, page, frame, &repeated_labels))
             .collect();
         for (paragraph, is_title) in page.iter_mut().zip(section_titles) {
             let Some(key) = running_margin_key(paragraph, frame, hints) else {

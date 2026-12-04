@@ -164,10 +164,44 @@ fn a_running_head_made_of_a_section_sign_and_a_number_stays_out_of_the_content()
     let pages = [
         page(head("\u{a7} 2.1")),
         page(head("\u{a7} 2.1")),
-        page(head("\u{a7} 2.2")),
+        page(head("\u{a7} 2.1")),
     ];
     let content = extract("running-head", &pages);
     assert!(!content.contains('\u{a7}'), "no running head in the content: {content}");
+}
+
+/// One label that repeats in the head drops only itself: each label that heads one page is the
+/// title of its section and keeps its words.
+#[test]
+fn a_repeated_head_label_does_not_drop_the_distinct_labels_of_other_pages() {
+    let one_repeat = [
+        page(head("\u{a7} 2.1")),
+        page(head("\u{a7} 2.1")),
+        page(head("\u{a7} 2.2")),
+    ];
+    let content = extract("one-repeat", &one_repeat);
+    assert!(
+        !has_heading(&content, "\u{a7} 2.1"),
+        "the repeated head is dropped: {content}"
+    );
+    assert!(
+        has_heading(&content, "\u{a7} 2.2"),
+        "the distinct head stays: {content}"
+    );
+
+    let labels = ["\u{a7} 2.1", "\u{a7} 2.2", "\u{a7} 2.3", "\u{a7} 2.2", "\u{a7} 2.5"];
+    let pages: Vec<Vec<u8>> = labels.iter().map(|label| page(head(label))).collect();
+    let content = extract("mixed-repeat", &pages);
+    assert!(
+        !has_heading(&content, "\u{a7} 2.2"),
+        "the repeated head is dropped: {content}"
+    );
+    for label in ["\u{a7} 2.1", "\u{a7} 2.3", "\u{a7} 2.5"] {
+        assert!(
+            has_heading(&content, label),
+            "{label} heads one page and stays: {content}"
+        );
+    }
 }
 
 #[test]

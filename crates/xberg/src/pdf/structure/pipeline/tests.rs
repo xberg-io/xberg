@@ -9664,19 +9664,40 @@ fn a_section_label_that_opens_each_page_with_another_number_is_a_heading() {
     }
 }
 
-/// A head that repeats word for word on two pages is a running head on each page of the slot,
-/// the page that carries another number included.
+/// A head that repeats word for word on two pages is a running head on each of them. A label
+/// that heads one page only is the title of its section, however many other labels repeat.
 #[test]
 fn a_section_label_that_repeats_in_the_head_of_two_pages_is_a_running_head() {
-    let mut pages: Vec<Vec<PdfParagraph>> = ["\u{a7} 2.1", "\u{a7} 2.1", "\u{a7} 2.2"]
-        .iter()
-        .enumerate()
-        .map(|(page, label)| running_page(label, true, page))
-        .collect();
-    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 3], false, false, None);
-    for (index, page) in pages.iter().enumerate() {
-        assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader), "page {index}");
-        assert_eq!(page[0].heading_level, None, "page {index}");
+    let cases: [(&[&str], &[bool]); 3] = [
+        (&["\u{a7} 2.1", "\u{a7} 2.1", "\u{a7} 2.2"], &[true, true, false]),
+        (&["\u{a7} 2.1", "\u{a7} 2.2", "\u{a7} 2.1"], &[true, false, true]),
+        (
+            &["\u{a7} 2.1", "\u{a7} 2.2", "\u{a7} 2.3", "\u{a7} 2.2", "\u{a7} 2.5"],
+            &[false, true, false, true, false],
+        ),
+    ];
+    for (labels, dropped) in cases {
+        let mut pages: Vec<Vec<PdfParagraph>> = labels
+            .iter()
+            .enumerate()
+            .map(|(page, label)| running_page(label, true, page))
+            .collect();
+        let frames = vec![PageBandFrame::from_height(792.0); labels.len()];
+        classify_running_margin_regions(&mut pages, &frames, false, false, None);
+        for (index, page) in pages.iter().enumerate() {
+            let head = &page[0];
+            if dropped[index] {
+                assert_eq!(
+                    head.layout_class,
+                    Some(LayoutHintClass::PageHeader),
+                    "{labels:?} page {index}"
+                );
+                assert_eq!(head.heading_level, None, "{labels:?} page {index}");
+            } else {
+                assert_eq!(head.heading_level, Some(2), "{labels:?} page {index} is a title");
+                assert_eq!(head.layout_class, None, "{labels:?} page {index}");
+            }
+        }
     }
 }
 
@@ -9699,10 +9720,22 @@ fn a_section_label_in_the_head_is_dropped_when_the_page_body_repeats_it() {
         .collect();
     classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], false, false, None);
     for page in [0, 1, 3] {
-        assert_eq!(pages[page][0].layout_class, Some(LayoutHintClass::PageHeader), "page {page}");
-        assert_eq!(pages[page][2].heading_level, Some(2), "page {page}: the body label stays");
+        assert_eq!(
+            pages[page][0].layout_class,
+            Some(LayoutHintClass::PageHeader),
+            "page {page}"
+        );
+        assert_eq!(
+            pages[page][2].heading_level,
+            Some(2),
+            "page {page}: the body label stays"
+        );
     }
-    assert_eq!(pages[2][0].heading_level, Some(2), "page 2: no body label repeats this head");
+    assert_eq!(
+        pages[2][0].heading_level,
+        Some(2),
+        "page 2: no body label repeats this head"
+    );
     assert_eq!(pages[2][0].layout_class, None);
 }
 
