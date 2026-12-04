@@ -1770,6 +1770,20 @@ mod tree_sitter_cli_tests {
         assert_eq!(format, WireFormat::Text);
     }
 
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[test]
+    fn should_split_cache_warm_tessdata_languages_on_commas_only() {
+        let cli = Cli::try_parse_from(["xberg", "cache", "warm", "--tessdata-languages", "deu,deu_latf,frk"])
+            .expect("clap should parse a German and Fraktur language list");
+        let Commands::Cache {
+            command: CacheCommands::Warm { tessdata_languages, .. },
+        } = cli.command
+        else {
+            panic!("expected CacheCommands::Warm");
+        };
+        assert_eq!(tessdata_languages, ["deu", "deu_latf", "frk"]);
+    }
+
     #[cfg(feature = "paddle-ocr")]
     #[test]
     fn should_parse_cache_warm_tessdata_model_and_language_filters() {
