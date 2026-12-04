@@ -106,11 +106,6 @@ impl<'a> Matchers<'a> {
                 if matches!(category, PiiCategory::Iban | PiiCategory::PostalCode) {
                     work.borrow_mut().reserve(text.len(), limits)?;
                 }
-                // National detectors buffer keyword hits and validated spans per stream. ~keep
-                if national::is_national(category) {
-                    work.borrow_mut()
-                        .reserve(text.len().checked_mul(count).ok_or(Error::Budget)?, limits)?;
-                }
                 visit_category_in(
                     text,
                     category,
@@ -123,6 +118,8 @@ impl<'a> Matchers<'a> {
                         budget.charge(hit.text.len().checked_add(1).ok_or(Error::Budget)?, limits)
                     },
                     &mut |hit| eligible(hit, Category::Known(category)),
+                    // National detectors buffer keyword hits and validated spans until the scan ends. ~keep
+                    &mut |bytes| work.borrow_mut().reserve(bytes, limits),
                 )?;
             }
         }
@@ -601,4 +598,58 @@ pub(in crate::text::redaction) fn plan(
         };
         crate::XbergError::validation(format!("formatted literal Markdown redaction: {reason}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINES: usize = 10_000;
+
+    /// `LINES` keyword paragraphs before a tax ID whose check digit is `check`.
+    fn keyword_flood(check: char) -> String {
+        format!("{}IdNr 6593821400{check}\n", "IdNr\n\n".repeat(LINES))
+    }
+
+    fn plan_tax_ids(source: &str, max_content_size: usize) -> (Result<usize, Error>, usize) {
+        let categories = [PiiCategory::TaxId];
+        let requested = HashSet::new();
+        let matchers = Matchers {
+            categories: &categories,
+            countries: &[],
+            requested: &requested,
+            custom: &[],
+            ner: &[],
+            external: &[],
+            builtins: true,
+        };
+        let security = SecurityLimits {
+            max_content_size,
+            ..SecurityLimits::default()
+        };
+        let work = RefCell::new(Work::default());
+        let result =
+            prepare(source, &matchers, &security, RedactionStrategy::Mask, &work).map(|plan| plan.matches.len());
+        let reserved = work.borrow().reserved;
+        (result, reserved)
+    }
+
+    #[test]
+    fn keyword_flood_reserves_its_keyword_hits() {
+        let (without, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
+        assert_eq!(without, Ok(0));
+        let (with, reserved) = plan_tax_ids(&keyword_flood('2'), SecurityLimits::default().max_content_size);
+        assert_eq!(with, Ok(1));
+        assert!(
+            reserved - baseline >= LINES * size_of::<(usize, usize)>(),
+            "{reserved} - {baseline}"
+        );
+    }
+
+    #[test]
+    fn keyword_flood_is_rejected_by_the_owned_budget() {
+        let (_, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
+        let (result, _) = plan_tax_ids(&keyword_flood('2'), baseline + 64 * 1024);
+        assert_eq!(result, Err(Error::Budget));
+    }
 }

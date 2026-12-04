@@ -3,8 +3,7 @@
 //! Keyword hits are computed once per text and detector, on the first candidate
 //! that needs them, so each candidate costs two binary searches.
 
-use super::{KEYWORD_WINDOW, registry};
-use ahash::AHashMap;
+use super::{KEYWORD_WINDOW, push_charged, registry};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use once_cell::sync::Lazy;
 
@@ -34,45 +33,63 @@ fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
 
 pub(super) struct KeywordContext<'s> {
     text: &'s str,
-    hits: AHashMap<usize, Vec<(usize, usize)>>,
+    /// Keyword hits per registry position, in the order first needed.
+    hits: Vec<(usize, Vec<(usize, usize)>)>,
 }
 
 impl<'s> KeywordContext<'s> {
     pub(super) fn new(text: &'s str) -> Self {
-        Self {
-            text,
-            hits: AHashMap::new(),
-        }
+        Self { text, hits: Vec::new() }
     }
 
     /// Whether a whole-word keyword of the detector at registry position `index`
     /// ends at most [`KEYWORD_WINDOW`] bytes before `start`, or starts at most
     /// [`KEYWORD_WINDOW`] bytes after `end` on the same line.
-    pub(super) fn has_keyword(&mut self, index: usize, keywords: &[&str], start: usize, end: usize) -> bool {
+    ///
+    /// Every allocation for the keyword hits is passed to `scratch` in bytes
+    /// before it is made; its error aborts the search.
+    pub(super) fn has_keyword<E>(
+        &mut self,
+        index: usize,
+        keywords: &[&str],
+        (start, end): (usize, usize),
+        scratch: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<bool, E> {
         if keywords.is_empty() {
-            return false;
+            return Ok(false);
         }
         let Some(Some(automaton)) = KEYWORD_INDEX.get(index) else {
-            return false;
+            return Ok(false);
         };
         let text = self.text;
-        let hits = self.hits.entry(index).or_insert_with(|| {
-            automaton
-                .find_iter(text)
-                .map(|found| (found.start(), found.end()))
-                .filter(|&(hit_start, hit_end)| on_word_boundaries(text, hit_start, hit_end))
-                .collect()
-        });
+        let slot = match self
+            .hits
+            .iter()
+            .position(|(registry_index, _)| *registry_index == index)
+        {
+            Some(slot) => slot,
+            None => {
+                let mut found = Vec::new();
+                for hit in automaton.find_iter(text) {
+                    if on_word_boundaries(text, hit.start(), hit.end()) {
+                        push_charged(&mut found, (hit.start(), hit.end()), scratch)?;
+                    }
+                }
+                push_charged(&mut self.hits, (index, found), scratch)?;
+                self.hits.len() - 1
+            }
+        };
+        let hits = &self.hits[slot].1;
         // Leftmost non-overlapping hits ascend in both start and end. ~keep
         let before = hits.partition_point(|&(_, hit_end)| hit_end <= start);
         if before > 0 && start - hits[before - 1].1 <= KEYWORD_WINDOW {
-            return true;
+            return Ok(true);
         }
         let after = hits.partition_point(|&(hit_start, _)| hit_start < end);
         let Some(&(next_start, _)) = hits.get(after) else {
-            return false;
+            return Ok(false);
         };
-        next_start - end <= KEYWORD_WINDOW && memchr::memchr(b'\n', &text.as_bytes()[end..next_start]).is_none()
+        Ok(next_start - end <= KEYWORD_WINDOW && memchr::memchr(b'\n', &text.as_bytes()[end..next_start]).is_none())
     }
 }
 

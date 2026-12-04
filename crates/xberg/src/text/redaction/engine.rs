@@ -702,6 +702,7 @@ impl<'a> RedactionPass<'a> {
                     self.countries,
                     &mut |_| budget.charge(1),
                     &mut |matched| budget.record(&mut matches, matched, category),
+                    &mut |bytes| budget.reserve(bytes),
                 )?;
             }
         }

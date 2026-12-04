@@ -112,6 +112,7 @@ fn collect_matches_in(text: &str, category: &PiiCategory, countries: &[String]) 
             matches.push(PatternMatch::from_borrowed(matched, category));
             Ok(())
         },
+        &mut |_| Ok(()),
     );
     match result {
         Ok(()) => matches,
@@ -126,15 +127,19 @@ pub(super) fn visit_category<'s, E>(
     candidate: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
     eligible: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
 ) -> Result<(), E> {
-    visit_category_in(text, category, &[], candidate, eligible)
+    visit_category_in(text, category, &[], candidate, eligible, &mut |_| Ok(()))
 }
 
+/// Visit the candidates and eligible matches of `category`. `scratch` is passed
+/// the bytes of each allocation a national identifier scan buffers before it
+/// reports its matches; the other categories buffer nothing.
 pub(super) fn visit_category_in<'s, E>(
     text: &'s str,
     category: &PiiCategory,
     countries: &[String],
     candidate: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
     eligible: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
+    scratch: &mut impl FnMut(usize) -> Result<(), E>,
 ) -> Result<(), E> {
     match category {
         PiiCategory::CreditCard => credit_card::visit_matches(text, candidate, eligible),
@@ -152,7 +157,7 @@ pub(super) fn visit_category_in<'s, E>(
         | PiiCategory::IdentityDocument
         | PiiCategory::PassportNumber
         | PiiCategory::DriverLicense
-        | PiiCategory::VatId => national::visit_matches(text, category, countries, candidate, eligible),
+        | PiiCategory::VatId => national::visit_matches(text, category, countries, candidate, eligible, scratch),
         PiiCategory::Person
         | PiiCategory::Organization
         | PiiCategory::Location

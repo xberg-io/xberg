@@ -17,6 +17,7 @@ use crate::types::redaction::PiiCategory;
 use context::KeywordContext;
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::mem::size_of;
 
 /// Bytes before and after a candidate searched for a keyword of a contextual detector.
 pub const KEYWORD_WINDOW: usize = 48;
@@ -100,6 +101,18 @@ pub(crate) fn streams(category: &PiiCategory, countries: &[String]) -> usize {
         .sum()
 }
 
+/// Append `item` to `items`, first passing `scratch` the bytes of any capacity
+/// the push has to allocate.
+fn push_charged<T, E>(items: &mut Vec<T>, item: T, scratch: &mut impl FnMut(usize) -> Result<(), E>) -> Result<(), E> {
+    if items.len() == items.capacity() {
+        let additional = items.capacity().max(4);
+        scratch(additional.saturating_mul(size_of::<T>()))?;
+        items.reserve_exact(additional);
+    }
+    items.push(item);
+    Ok(())
+}
+
 struct Hit {
     start: usize,
     end: usize,
@@ -114,12 +127,16 @@ struct Hit {
 /// When several detectors validate the same span one wins: a detector whose
 /// keyword matched, then the detector whose country comes first in
 /// `countries`, then registry order.
+///
+/// The keyword hits and validated spans buffered until then are passed to
+/// `scratch` in bytes before each allocation, so a caller can bound them.
 pub(super) fn visit_matches<'s, E>(
     text: &'s str,
     category: &PiiCategory,
     countries: &[String],
     candidate: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
     eligible: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
+    scratch: &mut impl FnMut(usize) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut context = KeywordContext::new(text);
     let mut hits = Vec::new();
@@ -135,18 +152,19 @@ pub(super) fn visit_matches<'s, E>(
             if !(detector.validate)(matched.text) {
                 continue;
             }
-            let keyword = context.has_keyword(index, detector.keywords, matched.start, matched.end);
+            let keyword = context.has_keyword(index, detector.keywords, (matched.start, matched.end), scratch)?;
             if detector.tier == Tier::Contextual && !keyword {
                 continue;
             }
-            hits.push(Hit {
+            let hit = Hit {
                 start: matched.start,
                 end: matched.end,
                 keyword,
                 country_rank: countries.iter().position(|code| code == detector.country).unwrap_or(0),
                 index,
                 detector,
-            });
+            };
+            push_charged(&mut hits, hit, scratch)?;
         }
     }
     for hit in winners(hits) {
@@ -163,7 +181,8 @@ pub(super) fn visit_matches<'s, E>(
 /// One hit per span in source order: a detector whose keyword matched, then
 /// the earliest requested country, then registry order.
 fn winners(mut hits: Vec<Hit>) -> Vec<Hit> {
-    hits.sort_by_key(|hit| (hit.start, hit.end, !hit.keyword, hit.country_rank, hit.index));
+    // Keys are unique (one detector never yields one span twice), so the in-place unstable sort is deterministic. ~keep
+    hits.sort_unstable_by_key(|hit| (hit.start, hit.end, !hit.keyword, hit.country_rank, hit.index));
     hits.dedup_by_key(|hit| (hit.start, hit.end));
     hits
 }
@@ -248,6 +267,50 @@ mod tests {
             kept.iter().map(|hit| (hit.start, hit.index)).collect::<Vec<_>>(),
             vec![(4, 1), (20, 0)]
         );
+    }
+
+    fn charged_scan(text: &str, limit: usize) -> (Result<usize, usize>, usize) {
+        let mut charged = 0usize;
+        let mut found = 0usize;
+        let result = visit_matches(
+            text,
+            &PiiCategory::TaxId,
+            &[],
+            &mut |_| Ok(()),
+            &mut |_| {
+                found += 1;
+                Ok(())
+            },
+            &mut |bytes| {
+                charged += bytes;
+                if charged > limit { Err(charged) } else { Ok(()) }
+            },
+        );
+        (result.map(|()| found), charged)
+    }
+
+    #[test]
+    fn keyword_hits_and_buffered_spans_are_charged_before_they_are_allocated() {
+        let lines = 10_000;
+        let text = format!("{}IdNr 65938214002", "IdNr\n".repeat(lines));
+        let (result, charged) = charged_scan(&text, usize::MAX);
+        assert_eq!(result, Ok(1));
+        assert!(charged >= (lines + 1) * size_of::<(usize, usize)>(), "{charged}");
+        assert!(charged >= size_of::<Hit>());
+    }
+
+    #[test]
+    fn a_scratch_budget_error_stops_the_scan() {
+        let text = format!("{}IdNr 65938214002", "IdNr\n".repeat(10_000));
+        let (result, charged) = charged_scan(&text, 4096);
+        assert!(matches!(result, Err(total) if total > 4096), "{result:?}");
+        assert!(charged <= 4096 + 2 * 10_001 * size_of::<(usize, usize)>());
+    }
+
+    #[test]
+    fn a_text_without_a_valid_candidate_charges_nothing() {
+        let text = format!("{}IdNr 65938214003", "IdNr\n".repeat(10_000));
+        assert_eq!(charged_scan(&text, usize::MAX), (Ok(0), 0));
     }
 
     #[test]
