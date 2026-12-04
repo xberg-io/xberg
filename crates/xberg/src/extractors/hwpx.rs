@@ -704,19 +704,50 @@ fn cell_plain_text(
     lines.join("\n")
 }
 
+/// Most grid positions a table is laid out on (rows times columns), the same budget the
+/// HWP extractor applies to a table record. A small package can declare a few cells with
+/// very wide spans, so the grid is checked before it is allocated.
+const MAX_TABLE_GRID_CELLS: usize = 100_000;
+
 /// Lays a table's cells out on its grid, one `String` per column in every row.
 ///
 /// `unhwp` records a merge once, on the cell that owns it, and gives the positions it
 /// covers no cell of their own. A cell's index in its row is therefore not its column once
 /// a vertical span from a row above sits to its left, so each cell goes to the column
 /// `Table::cell_columns` reports. Positions a merge covers stay empty, as the HWP
-/// extractor leaves them.
+/// extractor leaves them. A table whose grid would exceed [`MAX_TABLE_GRID_CELLS`] keeps
+/// its cells in row order, without their positions, and a warning says so.
 fn table_cell_grid(
     builder: &mut InternalDocumentBuilder,
     table: &unhwp::model::Table,
     footnote_counter: &mut u32,
 ) -> Vec<Vec<String>> {
     let width = table.column_count();
+    let within_budget = table
+        .rows
+        .len()
+        .checked_mul(width)
+        .is_some_and(|cells| cells <= MAX_TABLE_GRID_CELLS);
+    if !within_budget {
+        builder.add_warning(crate::core::diagnostics::warning(
+            HWPX_WARNING_SOURCE,
+            format!(
+                "A table of {} rows and {width} columns exceeds the {MAX_TABLE_GRID_CELLS}-cell grid limit; \
+                 its cells were kept in row order without their merged-cell positions",
+                table.rows.len()
+            ),
+        ));
+        return table
+            .rows
+            .iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| cell_plain_text(builder, cell, footnote_counter))
+                    .collect()
+            })
+            .collect();
+    }
     let columns = table.cell_columns();
     let mut grid = vec![vec![String::new(); width]; table.rows.len()];
     for ((row, row_columns), grid_row) in table.rows.iter().zip(&columns).zip(grid.iter_mut()) {
@@ -1494,6 +1525,39 @@ mod tests {
                 to_strings(&["", "1월", "2월"]),
                 to_strings(&["매출", "10", "20"]),
             ]
+        );
+    }
+
+    #[test]
+    fn should_keep_row_order_and_warn_when_a_grid_exceeds_the_cell_limit() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // 101 rows of one cell spanning 1,000 columns: 101,000 grid positions.
+        let mut table = Table::new();
+        for index in 0..101 {
+            let mut row = TableRow::new();
+            let mut cell = TableCell::text(format!("row {index}"));
+            cell.colspan = 1_000;
+            row.cells.push(cell);
+            table.rows.push(row);
+        }
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let cells = &internal.tables[0].cells;
+        assert_eq!(cells.len(), 101);
+        assert_eq!(cells[0], vec!["row 0".to_string()]);
+        assert_eq!(cells[100], vec!["row 100".to_string()]);
+        assert!(
+            internal
+                .processing_warnings
+                .iter()
+                .any(|w| w.message.contains("grid limit")),
+            "a warning must explain why the merged-cell positions were not kept"
         );
     }
 
