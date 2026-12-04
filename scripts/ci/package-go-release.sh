@@ -79,7 +79,6 @@ case "$TARGET" in
 x86_64-unknown-linux-gnu) PLATFORM="linux-x86_64" ;;
 aarch64-unknown-linux-gnu) PLATFORM="linux-aarch64" ;;
 aarch64-apple-darwin) PLATFORM="macos-arm64" ;;
-x86_64-apple-darwin) PLATFORM="macos-x86_64" ;;
 x86_64-pc-windows-msvc) PLATFORM="windows-x86_64" ;;
 esac
 ARCHIVE="$OUTPUT_DIR/xberg-go-v$VERSION-$PLATFORM.tar.gz"

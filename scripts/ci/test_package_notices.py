@@ -478,7 +478,7 @@ class CliArchiveNoticeTests(unittest.TestCase):
         self.root = Path(self.directory.name)
 
     def test_should_verify_cli_archive_notice_bytes_under_the_archive_root(self) -> None:
-        for asset in ("xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip", "xberg-cli-aarch64-unknown-linux-gnu.tar.gz"):
+        for asset in ("xberg-cli-x86_64-pc-windows-msvc.zip", "xberg-cli-aarch64-unknown-linux-gnu.tar.gz"):
             archive = build_cli_archive(self.root, asset)
             result = run_script("verify", str(archive), asset.removesuffix(".tar.gz").removesuffix(".zip"))
             assert result.returncode == 0, result.stderr
@@ -534,7 +534,7 @@ class CliArchiveNoticeTests(unittest.TestCase):
             assert run_script("verify", str(build_cli_archive(directory, asset)), stage).returncode == 0
 
     def test_should_compare_against_an_explicit_canonical_root(self) -> None:
-        asset = "xberg-cli-x86_64-apple-darwin.tar.gz"
+        asset = "xberg-cli-aarch64-apple-darwin.tar.gz"
         archive = build_cli_archive(self.root, asset)
         stage = asset.removesuffix(".tar.gz")
         canonical = self.root / "canonical"
