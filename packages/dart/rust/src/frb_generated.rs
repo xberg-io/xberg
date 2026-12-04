@@ -15760,7 +15760,6 @@ const _: fn() = || {
         let RedactionConfig = None::<crate::RedactionConfig>.unwrap();
         let _: Vec<crate::PiiCategory> = RedactionConfig.categories;
         let _: crate::RedactionStrategy = RedactionConfig.strategy;
-        let _: Vec<String> = RedactionConfig.countries;
         let _: Option<crate::NerConfig> = RedactionConfig.ner;
         let _: bool = RedactionConfig.preserve_offsets;
         let _: Vec<crate::RedactionTerm> = RedactionConfig.custom_terms;
@@ -15769,6 +15768,7 @@ const _: fn() = || {
         let _: Option<f64> = RedactionConfig.min_score;
         let _: Option<String> = RedactionConfig.findings_path;
         let _: crate::RedactionOffsetEncoding = RedactionConfig.findings_offset_encoding;
+        let _: Vec<String> = RedactionConfig.countries;
     }
     {
         let RedactionFinding = None::<crate::RedactionFinding>.unwrap();
@@ -26697,7 +26697,6 @@ impl SseDecode for crate::RedactionConfig {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_categories = <Vec<crate::PiiCategory>>::sse_decode(deserializer);
         let mut var_strategy = <crate::RedactionStrategy>::sse_decode(deserializer);
-        let mut var_countries = <Vec<String>>::sse_decode(deserializer);
         let mut var_ner = <Option<crate::NerConfig>>::sse_decode(deserializer);
         let mut var_preserveOffsets = <bool>::sse_decode(deserializer);
         let mut var_customTerms = <Vec<crate::RedactionTerm>>::sse_decode(deserializer);
@@ -26706,10 +26705,10 @@ impl SseDecode for crate::RedactionConfig {
         let mut var_minScore = <Option<f64>>::sse_decode(deserializer);
         let mut var_findingsPath = <Option<String>>::sse_decode(deserializer);
         let mut var_findingsOffsetEncoding = <crate::RedactionOffsetEncoding>::sse_decode(deserializer);
+        let mut var_countries = <Vec<String>>::sse_decode(deserializer);
         return crate::RedactionConfig {
             categories: var_categories,
             strategy: var_strategy,
-            countries: var_countries,
             ner: var_ner,
             preserve_offsets: var_preserveOffsets,
             custom_terms: var_customTerms,
@@ -26718,6 +26717,7 @@ impl SseDecode for crate::RedactionConfig {
             min_score: var_minScore,
             findings_path: var_findingsPath,
             findings_offset_encoding: var_findingsOffsetEncoding,
+            countries: var_countries,
         };
     }
 }
@@ -35419,7 +35419,6 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::RedactionConfig> {
         [
             self.0.categories.into_into_dart().into_dart(),
             self.0.strategy.into_into_dart().into_dart(),
-            self.0.countries.into_into_dart().into_dart(),
             self.0.ner.into_into_dart().into_dart(),
             self.0.preserve_offsets.into_into_dart().into_dart(),
             self.0.custom_terms.into_into_dart().into_dart(),
@@ -35428,6 +35427,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::RedactionConfig> {
             self.0.min_score.into_into_dart().into_dart(),
             self.0.findings_path.into_into_dart().into_dart(),
             self.0.findings_offset_encoding.into_into_dart().into_dart(),
+            self.0.countries.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -44872,7 +44872,6 @@ impl SseEncode for crate::RedactionConfig {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::PiiCategory>>::sse_encode(self.categories, serializer);
         <crate::RedactionStrategy>::sse_encode(self.strategy, serializer);
-        <Vec<String>>::sse_encode(self.countries, serializer);
         <Option<crate::NerConfig>>::sse_encode(self.ner, serializer);
         <bool>::sse_encode(self.preserve_offsets, serializer);
         <Vec<crate::RedactionTerm>>::sse_encode(self.custom_terms, serializer);
@@ -44881,6 +44880,7 @@ impl SseEncode for crate::RedactionConfig {
         <Option<f64>>::sse_encode(self.min_score, serializer);
         <Option<String>>::sse_encode(self.findings_path, serializer);
         <crate::RedactionOffsetEncoding>::sse_encode(self.findings_offset_encoding, serializer);
+        <Vec<String>>::sse_encode(self.countries, serializer);
     }
 }
 

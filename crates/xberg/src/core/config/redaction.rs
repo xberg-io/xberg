@@ -20,20 +20,15 @@ use std::str::FromStr;
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "alef-meta", alef(since = "1.0.0"))]
 pub struct RedactionConfig {
-    /// Categories to redact. Empty means "every category supported by the engine."
+    /// Categories to redact. Empty selects the default pattern categories, plus
+    /// person, organization and location when `ner` is set. The national
+    /// identifier categories are never defaults: select them explicitly.
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(value_type = Vec<PiiCategory>))]
     pub categories: HashSet<PiiCategory>,
     /// Strategy applied to every match.
     #[serde(default)]
     pub strategy: RedactionStrategy,
-    /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
-    /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
-    /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
-    /// A code with no detectors is a validation error.
-    #[serde(default)]
-    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
-    pub countries: Vec<String>,
     /// Optional NER backend — required to redact PERSON / ORGANIZATION / LOCATION
     /// categories (the pure-Rust pattern engine only covers regex-detectable PII).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +71,13 @@ pub struct RedactionConfig {
     /// Unit used by configured findings that derive their text from offsets. ~keep
     #[serde(default)]
     pub findings_offset_encoding: RedactionOffsetEncoding,
+    /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
+    /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
+    /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
+    /// A code with no detectors is a validation error.
+    #[serde(default)]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub countries: Vec<String>,
 }
 
 /// One finding reported by an external content-inspection engine.

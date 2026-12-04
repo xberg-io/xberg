@@ -26117,15 +26117,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return RedactionConfig(
       categories: dco_decode_list_pii_category(arr[0]),
       strategy: dco_decode_redaction_strategy(arr[1]),
-      countries: dco_decode_list_String(arr[2]),
-      ner: dco_decode_opt_box_autoadd_ner_config(arr[3]),
-      preserveOffsets: dco_decode_bool(arr[4]),
-      customTerms: dco_decode_list_redaction_term(arr[5]),
-      customPatterns: dco_decode_list_redaction_pattern(arr[6]),
-      findings: dco_decode_list_external_redaction_finding(arr[7]),
-      minScore: dco_decode_opt_box_autoadd_f_64(arr[8]),
-      findingsPath: dco_decode_opt_String(arr[9]),
-      findingsOffsetEncoding: dco_decode_redaction_offset_encoding(arr[10]),
+      ner: dco_decode_opt_box_autoadd_ner_config(arr[2]),
+      preserveOffsets: dco_decode_bool(arr[3]),
+      customTerms: dco_decode_list_redaction_term(arr[4]),
+      customPatterns: dco_decode_list_redaction_pattern(arr[5]),
+      findings: dco_decode_list_external_redaction_finding(arr[6]),
+      minScore: dco_decode_opt_box_autoadd_f_64(arr[7]),
+      findingsPath: dco_decode_opt_String(arr[8]),
+      findingsOffsetEncoding: dco_decode_redaction_offset_encoding(arr[9]),
+      countries: dco_decode_list_String(arr[10]),
     );
   }
 
@@ -38204,7 +38204,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_categories = sse_decode_list_pii_category(deserializer);
     var var_strategy = sse_decode_redaction_strategy(deserializer);
-    var var_countries = sse_decode_list_String(deserializer);
     var var_ner = sse_decode_opt_box_autoadd_ner_config(deserializer);
     var var_preserveOffsets = sse_decode_bool(deserializer);
     var var_customTerms = sse_decode_list_redaction_term(deserializer);
@@ -38215,10 +38214,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_findingsOffsetEncoding = sse_decode_redaction_offset_encoding(
       deserializer,
     );
+    var var_countries = sse_decode_list_String(deserializer);
     return RedactionConfig(
       categories: var_categories,
       strategy: var_strategy,
-      countries: var_countries,
       ner: var_ner,
       preserveOffsets: var_preserveOffsets,
       customTerms: var_customTerms,
@@ -38227,6 +38226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minScore: var_minScore,
       findingsPath: var_findingsPath,
       findingsOffsetEncoding: var_findingsOffsetEncoding,
+      countries: var_countries,
     );
   }
 
@@ -49383,7 +49383,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_pii_category(self.categories, serializer);
     sse_encode_redaction_strategy(self.strategy, serializer);
-    sse_encode_list_String(self.countries, serializer);
     sse_encode_opt_box_autoadd_ner_config(self.ner, serializer);
     sse_encode_bool(self.preserveOffsets, serializer);
     sse_encode_list_redaction_term(self.customTerms, serializer);
@@ -49395,6 +49394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.findingsOffsetEncoding,
       serializer,
     );
+    sse_encode_list_String(self.countries, serializer);
   }
 
   @protected

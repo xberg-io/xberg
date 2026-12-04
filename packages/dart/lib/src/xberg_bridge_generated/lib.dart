@@ -17023,6 +17023,7 @@ sealed class PiiCategory with _$PiiCategory {
       PiiCategory_Custom;
 
   /// National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`.
+  /// No country has a detector for it yet, so selecting it matches nothing.
   const factory PiiCategory.nationalId() = PiiCategory_NationalId;
 
   /// Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in.
@@ -17040,10 +17041,12 @@ sealed class PiiCategory with _$PiiCategory {
   /// Passport number. Opt-in.
   const factory PiiCategory.passportNumber() = PiiCategory_PassportNumber;
 
-  /// Driving licence number. Opt-in.
+  /// Driving licence number. Opt-in. No country has a detector for it yet,
+  /// so selecting it matches nothing.
   const factory PiiCategory.driverLicense() = PiiCategory_DriverLicense;
 
-  /// VAT identification number. Opt-in.
+  /// VAT identification number. Opt-in. No country has a detector for it yet,
+  /// so selecting it matches nothing.
   const factory PiiCategory.vatId() = PiiCategory_VatId;
 }
 
@@ -18116,17 +18119,13 @@ class RecognizedTable {
 
 /// Configuration for the redaction post-processor.
 class RedactionConfig {
-  /// Categories to redact. Empty means "every category supported by the engine."
+  /// Categories to redact. Empty selects the default pattern categories, plus
+  /// person, organization and location when `ner` is set. The national
+  /// identifier categories are never defaults: select them explicitly.
   final List<PiiCategory> categories;
 
   /// Strategy applied to every match.
   final RedactionStrategy strategy;
-
-  /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
-  /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
-  /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
-  /// A code with no detectors is a validation error.
-  final List<String> countries;
 
   /// Optional NER backend — required to redact PERSON / ORGANIZATION / LOCATION
   /// categories (the pure-Rust pattern engine only covers regex-detectable PII).
@@ -18168,10 +18167,15 @@ class RedactionConfig {
   /// Unit used by configured findings that derive their text from offsets.
   final RedactionOffsetEncoding findingsOffsetEncoding;
 
+  /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
+  /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
+  /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
+  /// A code with no detectors is a validation error.
+  final List<String> countries;
+
   const RedactionConfig({
     required this.categories,
     required this.strategy,
-    required this.countries,
     this.ner,
     required this.preserveOffsets,
     required this.customTerms,
@@ -18180,13 +18184,13 @@ class RedactionConfig {
     this.minScore,
     this.findingsPath,
     required this.findingsOffsetEncoding,
+    required this.countries,
   });
 
   @override
   int get hashCode =>
       categories.hashCode ^
       strategy.hashCode ^
-      countries.hashCode ^
       ner.hashCode ^
       preserveOffsets.hashCode ^
       customTerms.hashCode ^
@@ -18194,7 +18198,8 @@ class RedactionConfig {
       findings.hashCode ^
       minScore.hashCode ^
       findingsPath.hashCode ^
-      findingsOffsetEncoding.hashCode;
+      findingsOffsetEncoding.hashCode ^
+      countries.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -18203,7 +18208,6 @@ class RedactionConfig {
           runtimeType == other.runtimeType &&
           categories == other.categories &&
           strategy == other.strategy &&
-          countries == other.countries &&
           ner == other.ner &&
           preserveOffsets == other.preserveOffsets &&
           customTerms == other.customTerms &&
@@ -18211,7 +18215,8 @@ class RedactionConfig {
           findings == other.findings &&
           minScore == other.minScore &&
           findingsPath == other.findingsPath &&
-          findingsOffsetEncoding == other.findingsOffsetEncoding;
+          findingsOffsetEncoding == other.findingsOffsetEncoding &&
+          countries == other.countries;
 }
 
 /// One redaction event: which span was rewritten, why, and with what.
