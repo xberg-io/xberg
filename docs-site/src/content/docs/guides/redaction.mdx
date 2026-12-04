@@ -75,6 +75,52 @@ Redaction runs as the Late stage. After it runs, the original content is dropped
 | `Organization` | NER | Same. |
 | `Location` | NER | Same. |
 | `Custom(label)` | User-supplied | `custom_terms`, `custom_patterns` or `findings`. |
+| `NationalId` | Pattern + check digit | Opt-in. National identity or citizen numbers; see [National identifiers](#national-identifiers). |
+| `TaxId` | Pattern + check digit | Opt-in. Personal tax identification numbers. |
+| `SocialSecurityId` | Pattern + check digit | Opt-in. Social security and pension insurance numbers. |
+| `HealthInsuranceId` | Pattern + check digit | Opt-in. Health insurance numbers. |
+| `IdentityDocument` | Pattern + check digit | Opt-in. Identity card numbers. |
+| `PassportNumber` | Pattern + check digit | Opt-in. Passport numbers. |
+| `DriverLicense` | Pattern + check digit | Opt-in. No detectors yet. |
+| `VatId` | Pattern + check digit | Opt-in. No detectors yet. |
+
+An empty `categories` set selects every category above except the national identifier categories, which run only when listed.
+
+## National Identifiers
+
+The national identifier categories are generic: one category, such as `tax_id`, covers every country's tax number. Each finding names the country and the identifier that fired:
+
+```json
+{ "start": 11, "end": 22, "category": "tax_id", "strategy": "mask", "replacement_token": "[REDACTED]", "country": "DE", "identifier": "de.tax_id" }
+```
+
+`RedactionConfig.countries` narrows the detectors to ISO 3166-1 alpha-2 codes. Codes are case-insensitive, `UK` is read as `GB` and `EL` as `GR`, and an empty list means every country. A malformed code, or a code with no detectors yet, fails validation with the list of supported codes.
+
+```toml
+[redaction]
+categories = ["tax_id", "health_insurance_id"]
+countries = ["DE"]
+```
+
+Every candidate must pass the check digit and structure rules of the issuing authority's published specification. Detectors then come in two tiers:
+
+- **Strong** detectors fire on their own: the format and check digit rarely occur by chance.
+- **Contextual** detectors fire only when one of their keywords occurs, case-insensitively, within 48 bytes before the number or later on the same line. They cover formats that random text passes too often, such as a bare 11-digit run or a letter followed by nine digits with a single check digit.
+
+When two detectors validate the same span, the one whose keyword matched wins, then the country listed first in `countries`, then the built-in order.
+
+### Germany
+
+| Identifier | Category | Format | Tier | Keywords (excerpt) |
+|---|---|---|---|---|
+| `de.tax_id` | `tax_id` | Steuer-IdNr, grouped `27 253 248 901` | Strong | not required |
+| `de.tax_id` | `tax_id` | Steuer-IdNr, 11 digits | Contextual | Steuer-ID, Steuer-IdNr, IdNr, Steueridentifikationsnummer, tax id |
+| `de.pension_insurance` | `social_security_id` | Rentenversicherungsnummer `21 150685 K 428` | Strong | not required |
+| `de.health_insurance` | `health_insurance_id` | Krankenversichertennummer, letter + 9 digits | Contextual | KVNR, Krankenversichertennummer, Versichertennummer |
+| `de.id_card` | `identity_document` | Personalausweis number, 9 characters + ICAO 9303 check digit | Contextual | Personalausweis, Ausweisnummer, Ausweis |
+| `de.passport` | `passport_number` | Reisepass number, 9 characters + ICAO 9303 check digit | Contextual | Reisepass, Passnummer, passport |
+
+The Steuer-IdNr follows the BZSt rules (ISO/IEC 7064 MOD 11,10 check digit, exactly one repeated digit, never three equal digits in a row); the Rentenversicherungsnummer the DRV check digit and a plausible birth date; the Krankenversichertennummer the GKV-Spitzenverband check digit; identity card and passport numbers the ICAO 9303 7-3-1 check digit, told apart by their first letter. The Steuernummer is not detected: its layout differs per Bundesland.
 
 ## Strategies
 
