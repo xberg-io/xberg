@@ -7620,6 +7620,174 @@ mod plain_budget_recovery_list_document_tests {
     }
 }
 
+#[cfg(all(test, feature = "pdf", feature = "ocr"))]
+mod recovered_document_tests {
+    use super::*;
+    use crate::types::internal::InternalDocument;
+
+    /// One page's embedded-image retry as the multi-page recovery receives it.
+    fn read(
+        text: &str,
+        document: Option<InternalDocument>,
+        tables: Vec<crate::types::Table>,
+    ) -> XObjectRecoveryOutcome {
+        XObjectRecoveryOutcome {
+            text: text.to_owned(),
+            text_outside_tables: text.to_owned(),
+            attempted: 1,
+            images: Vec::new(),
+            llm_usage: Vec::new(),
+            tables,
+            formulas: Vec::new(),
+            image_preprocessing: None,
+            tesseract_psm: None,
+            failure_causes: Vec::new(),
+            warnings: Vec::new(),
+            mean_confidence: None,
+            read_is_noise: false,
+            document,
+        }
+    }
+
+    fn parsed_page(heading: &str) -> InternalDocument {
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+        builder.push_heading(1, heading, None, None);
+        builder.build()
+    }
+
+    fn table_on(page_number: u32) -> crate::types::Table {
+        crate::types::Table {
+            cells: vec![vec!["Item".to_owned()]],
+            markdown: "| Item |\n|---|".to_owned(),
+            page_number,
+            ..Default::default()
+        }
+    }
+
+    fn headings(document: &InternalDocument) -> Vec<&str> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Heading { .. }))
+            .map(|element| element.text.as_str())
+            .collect()
+    }
+
+    /// A page with text that kept only flat text would drop out of the joined document, so the page
+    /// set stays flat. A page with no text and no document does not count as flat text.
+    #[test]
+    fn a_page_set_with_an_unparsed_text_page_stays_flat() {
+        let mut flat_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
+        append_pipeline_xobject_page(
+            &mut flat_beside_parsed,
+            read("Minutes", Some(parsed_page("Minutes")), vec![]),
+            0,
+            0,
+            false,
+        );
+        append_pipeline_xobject_page(
+            &mut flat_beside_parsed,
+            read("Flat second page.", None, vec![]),
+            1,
+            1,
+            false,
+        );
+        assert!(flat_beside_parsed.recovered_document().is_none());
+
+        let mut blank_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
+        append_pipeline_xobject_page(
+            &mut blank_beside_parsed,
+            read("Minutes", Some(parsed_page("Minutes")), vec![]),
+            0,
+            0,
+            false,
+        );
+        let joined = blank_beside_parsed
+            .recovered_document()
+            .expect("a blank page beside a parsed page does not keep the recovery flat");
+        assert_eq!(headings(&joined), ["Minutes"]);
+
+        let mut whitespace_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
+        append_pipeline_xobject_page(
+            &mut whitespace_beside_parsed,
+            read("Minutes", Some(parsed_page("Minutes")), vec![]),
+            0,
+            0,
+            false,
+        );
+        append_pipeline_xobject_page(
+            &mut whitespace_beside_parsed,
+            read("  \n\t ", None, vec![]),
+            1,
+            1,
+            false,
+        );
+        let joined = whitespace_beside_parsed
+            .recovered_document()
+            .expect("a page of whitespace beside a parsed page does not keep the recovery flat");
+        assert_eq!(headings(&joined), ["Minutes"]);
+
+        let mut both_parsed = PipelineXObjectRecoveryOutcome::new(2);
+        for (page, heading) in [(0, "First"), (1, "Second")] {
+            append_pipeline_xobject_page(
+                &mut both_parsed,
+                read(heading, Some(parsed_page(heading)), vec![]),
+                page,
+                page,
+                false,
+            );
+        }
+        let joined = both_parsed
+            .recovered_document()
+            .expect("every page with text is parsed");
+        assert_eq!(headings(&joined), ["First", "Second"]);
+    }
+
+    /// A recovered table of a page with no parsed document has no place in the joined document, so
+    /// the whole recovery stays flat. The same table on the parsed page does not.
+    #[test]
+    fn a_table_on_an_unparsed_page_keeps_the_recovery_flat() {
+        let recovery = |table_page: u32| {
+            let mut recovery = PipelineXObjectRecoveryOutcome::new(2);
+            append_pipeline_xobject_page(
+                &mut recovery,
+                read("Minutes", Some(parsed_page("Minutes")), vec![]),
+                0,
+                0,
+                false,
+            );
+            append_pipeline_xobject_page(&mut recovery, read("", None, vec![table_on(table_page)]), 1, 1, false);
+            recovery
+        };
+        assert!(recovery(2).recovered_document().is_none());
+        assert!(recovery(1).recovered_document().is_some());
+    }
+
+    /// The page document of a page read through a later slot of the recovery belongs to the page it
+    /// was read from: a table on document page 3 sits on a parsed page when the third page of the
+    /// document was read into the first slot.
+    #[test]
+    fn a_recovered_page_is_numbered_by_its_document_page() {
+        let recovery = |table_page: u32| {
+            let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
+            append_pipeline_xobject_page(
+                &mut recovery,
+                read("Minutes", Some(parsed_page("Minutes")), vec![table_on(table_page)]),
+                2,
+                0,
+                false,
+            );
+            recovery
+        };
+        let joined = recovery(3)
+            .recovered_document()
+            .expect("the table is on the page that was read");
+        assert_eq!(headings(&joined), ["Minutes"]);
+        assert!(joined.elements.iter().all(|element| element.page == Some(3)));
+        assert!(recovery(1).recovered_document().is_none());
+    }
+}
+
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) struct XObjectRecoveryContext<'a> {
     pub(super) budget: &'a mut crate::extractors::security::SecurityBudget,
