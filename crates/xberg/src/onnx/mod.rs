@@ -517,11 +517,13 @@ fn configure_tokenizer(
                 if tokenizer.get_added_vocabulary().is_special_token(content) {
                     continue;
                 }
-                let _ = tokenizer.add_special_tokens([AddedToken {
-                    content: content.to_string(),
-                    special: true,
-                    ..Default::default()
-                }]);
+                tokenizer
+                    .add_special_tokens([AddedToken {
+                        content: content.to_string(),
+                        special: true,
+                        ..Default::default()
+                    }])
+                    .map_err(|e| err(format!("Failed to add special token {content:?}: {e}")))?;
             } else if value.is_object()
                 && let (Some(content), Some(single_word), Some(lstrip), Some(rstrip), Some(normalized)) = (
                     value["content"].as_str(),
@@ -534,14 +536,16 @@ fn configure_tokenizer(
                 if tokenizer.get_added_vocabulary().is_special_token(content) {
                     continue;
                 }
-                let _ = tokenizer.add_special_tokens([AddedToken {
-                    content: content.to_string(),
-                    special: true,
-                    single_word,
-                    lstrip,
-                    rstrip,
-                    normalized,
-                }]);
+                tokenizer
+                    .add_special_tokens([AddedToken {
+                        content: content.to_string(),
+                        special: true,
+                        single_word,
+                        lstrip,
+                        rstrip,
+                        normalized,
+                    }])
+                    .map_err(|e| err(format!("Failed to add special token {content:?}: {e}")))?;
             }
         }
     }
