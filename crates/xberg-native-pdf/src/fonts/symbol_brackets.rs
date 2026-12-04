@@ -1,11 +1,12 @@
 //! Private-use glyphs a Word Symbol-font subset uses to draw a stretchy bracket.
 //!
 //! Word sets a bracket tall enough to span a fraction as a run of bracket pieces, and the
-//! producer's `ToUnicode` map gives each piece a private-use code point instead of a character:
-//! U+F8EB..U+F8FE on NIST SP 800-22 p. 74. The pieces carry no Unicode meaning of their own, so
-//! they decode as tofu and break every math run they touch. Each piece maps to the Unicode
-//! bracket piece it draws, which the text layer already reads as a large delimiter rather than a
-//! script (`pdf::structure::pipeline::stray_scripts`).
+//! producer's `ToUnicode` map or the glyph names (`parenlefttp`) give each piece a private-use
+//! code point instead of a character: U+F8EB..U+F8FE on NIST SP 800-22 p. 74. The pieces carry no
+//! Unicode meaning of their own, so they decode as tofu and break every math run they touch. Each
+//! piece maps to the Unicode bracket piece it draws, which the text layer already reads as a large
+//! delimiter rather than a script. The decoder applies the map to a symbol font
+//! ([`FontInfo::is_symbol_font`](super::FontInfo::is_symbol_font)), so every output format reads it.
 
 /// The Unicode bracket piece `ch` draws, or `None` for a character outside the Symbol-font
 /// bracket range.
@@ -34,18 +35,6 @@ pub(crate) fn symbol_bracket(ch: char) -> Option<char> {
     })
 }
 
-/// Whether `font_name` names a Symbol font. A subset name carries the base font after its tag
-/// (`FDXEPR+Symbol`), and the Microsoft variants add a suffix (`SymbolMT`, `Symbol,Bold`). The
-/// name must be one of them, not merely start with `Symbol`: `SymbolicMath` shares the private-use
-/// range without being a Symbol font.
-pub(crate) fn is_symbol_font(font_name: &str) -> bool {
-    font_name.rsplit('+').next().is_some_and(|base| {
-        ["symbol", "symbolmt", "symbol,bold"]
-            .iter()
-            .any(|variant| base.eq_ignore_ascii_case(variant))
-    })
-}
-
 /// `text` with every Symbol-font bracket piece replaced by the piece it draws.
 pub(crate) fn normalize_brackets(text: &str) -> String {
     if !text.chars().any(|ch| symbol_bracket(ch).is_some()) {
@@ -56,32 +45,7 @@ pub(crate) fn normalize_brackets(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_symbol_font, normalize_brackets, symbol_bracket};
-
-    #[test]
-    fn should_recognize_symbol_fonts_by_their_subset_base_name() {
-        for font in [
-            "Symbol",
-            "FDXEPR+Symbol",
-            "SymbolMT",
-            "Symbol,Bold",
-            "symbol",
-            "symbol,bold",
-        ] {
-            assert!(is_symbol_font(font), "{font}");
-        }
-        for font in [
-            "HIOWEK+TimesNewRomanPSMT",
-            "Arial",
-            "BVNBEP+ArialMT",
-            "",
-            "SymbolicMath",
-            "SymbolSomething",
-            "FDXEPR+SymbolicMath",
-        ] {
-            assert!(!is_symbol_font(font), "{font}");
-        }
-    }
+    use super::{normalize_brackets, symbol_bracket};
 
     #[test]
     fn should_map_every_piece_of_a_stretchy_bracket_to_the_piece_it_draws() {
