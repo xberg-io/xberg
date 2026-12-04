@@ -5,7 +5,9 @@
 //! across inference — keeps the lock off the decode path while still building at
 //! most `RECOGNIZER_SLOTS` recognizers.
 
-use super::{AccelerationConfig, FormulaRecognizer, LAST_INIT_FAILURE, ensure_models};
+use super::{
+    AccelerationConfig, FailureScope, FormulaRecognizer, models_for_load, record_init_failure, record_session_outcome,
+};
 
 /// Pool state: the loaded recognizer plus the acceleration it was built with,
 /// so a changed acceleration config rebuilds the sessions, like the layout
@@ -136,25 +138,15 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
         &RECOGNIZER_READY,
         |pooled| pooled.acceleration.as_ref() == accel,
         || {
-            let recognizer = ensure_models().and_then(|paths| {
-                FormulaRecognizer::load(&paths, accel).map_err(|e| format!("formula model load failed: {e}"))
-            });
-            match recognizer {
-                Ok(recognizer) => {
-                    *LAST_INIT_FAILURE
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    Ok(PooledRecognizer {
-                        recognizer,
-                        acceleration: accel.cloned(),
-                    })
-                }
-                Err(error) => {
-                    *LAST_INIT_FAILURE
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
-                    Err(error)
-                }
+            let paths = models_for_load().inspect_err(|_| record_init_failure(FailureScope::Models))?;
+            let loaded = FormulaRecognizer::load(&paths, accel);
+            record_session_outcome(accel, loaded.is_ok());
+            match loaded {
+                Ok(recognizer) => Ok(PooledRecognizer {
+                    recognizer,
+                    acceleration: accel.cloned(),
+                }),
+                Err(error) => Err(format!("formula model load failed: {error}")),
             }
         },
     )?;

@@ -474,6 +474,123 @@ pub(crate) fn apply_execution_providers(
     Ok(builder)
 }
 
+/// How a recognition run failed when the automatic provider could not be recovered on CPU.
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) enum CpuRetryFailure<E> {
+    /// The first attempt failed and no CPU retry applied: an explicit provider, or an error `retryable` refused.
+    Initial(E),
+    /// The first attempt failed and the CPU retry failed too.
+    Retried { initial: E, cpu: E },
+}
+
+/// The acceleration config of the one CPU retry.
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn cpu_retry_acceleration() -> crate::core::config::acceleration::AccelerationConfig {
+    crate::core::config::acceleration::AccelerationConfig {
+        provider: crate::core::config::acceleration::ExecutionProviderType::Cpu,
+        ..Default::default()
+    }
+}
+
+/// Run `run` (the whole operation: session build and inference) with `accel`. When it fails
+/// under the automatic provider and `retryable` accepts the error, run it once more on CPU.
+///
+/// An explicit provider, including the `XBERG_ORT_EP` override (`provider_overridden`), never
+/// retries: the first error is returned. On recovery the result carries the first error, for
+/// [`cpu_recovery_warning`].
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn run_with_auto_cpu_retry<T, E: std::fmt::Display>(
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    provider_overridden: bool,
+    retryable: impl Fn(&E) -> bool,
+    mut run: impl FnMut(Option<&crate::core::config::acceleration::AccelerationConfig>) -> Result<T, E>,
+) -> Result<(T, Option<E>), CpuRetryFailure<E>> {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    let initial = match run(accel) {
+        Ok(output) => return Ok((output, None)),
+        Err(error) => error,
+    };
+    let uses_auto = !provider_overridden && accel.is_none_or(|a| a.provider == ExecutionProviderType::Auto);
+    if !uses_auto || !retryable(&initial) {
+        return Err(CpuRetryFailure::Initial(initial));
+    }
+    tracing::warn!(error = %initial, "automatic execution provider failed, retrying once with CPU");
+    match run(Some(&cpu_retry_acceleration())) {
+        Ok(output) => Ok((output, Some(initial))),
+        Err(cpu) => Err(CpuRetryFailure::Retried { initial, cpu }),
+    }
+}
+
+/// Warning for an operation that failed under the automatic provider and recovered on CPU.
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn cpu_recovery_warning(
+    source: &'static str,
+    what: &str,
+    error: &impl std::fmt::Display,
+) -> crate::types::ProcessingWarning {
+    crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed(source),
+        message: std::borrow::Cow::Owned(format!("automatic {what} failed ({error}); recovered on CPU")),
+    }
+}
+
+/// The user-facing name of an execution provider, as `provider` is written in a config file.
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn provider_name(provider: &crate::core::config::acceleration::ExecutionProviderType) -> &'static str {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    match provider {
+        ExecutionProviderType::Auto => "auto",
+        ExecutionProviderType::Cpu => "cpu",
+        ExecutionProviderType::CoreMl => "coreml",
+        ExecutionProviderType::Cuda => "cuda",
+        ExecutionProviderType::TensorRt => "tensorrt",
+    }
+}
+
+/// For a failure under an explicit GPU provider, the sentence that names it and says why no
+/// CPU retry ran. `None` for `auto` and `cpu`.
+#[cfg(any(
+    test,
+    all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn explicit_provider_note(
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+) -> Option<String> {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    let provider = resolve_execution_provider(accel);
+    if matches!(provider, ExecutionProviderType::Auto | ExecutionProviderType::Cpu) {
+        return None;
+    }
+    Some(format!(
+        "the {} execution provider was requested explicitly, so there was no CPU retry",
+        provider_name(&provider)
+    ))
+}
+
 #[cfg(all(test, ort_session_providers))]
 thread_local! {
     pub(crate) static SPINNING_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -979,3 +1096,145 @@ mod unloaded_runtime_tests;
 ))]
 #[path = "ort_discovery/runtime_route_tests.rs"]
 mod runtime_route_tests;
+
+#[cfg(test)]
+mod auto_cpu_retry_tests {
+    use super::{
+        CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration, execution_provider_override,
+        explicit_provider_note, provider_name, run_with_auto_cpu_retry,
+    };
+    use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+
+    fn accel(provider: ExecutionProviderType) -> AccelerationConfig {
+        AccelerationConfig {
+            provider,
+            ..Default::default()
+        }
+    }
+
+    type Outcome = Result<(u8, Option<String>), CpuRetryFailure<String>>;
+
+    /// Runs `failures` leading attempts as errors, then succeeds; returns the providers tried.
+    fn attempts(
+        config: Option<&AccelerationConfig>,
+        overridden: bool,
+        failures: usize,
+        retryable: bool,
+    ) -> (Vec<ExecutionProviderType>, Outcome) {
+        let mut tried = Vec::new();
+        let outcome = run_with_auto_cpu_retry(
+            config,
+            overridden,
+            |_| retryable,
+            |attempt| {
+                tried.push(attempt.map_or(ExecutionProviderType::Auto, |a| a.provider.clone()));
+                if tried.len() <= failures {
+                    Err(format!("attempt {} failed", tried.len()))
+                } else {
+                    Ok(7)
+                }
+            },
+        );
+        (tried, outcome)
+    }
+
+    #[test]
+    fn auto_recovers_on_cpu_after_one_failure() {
+        for config in [None, Some(accel(ExecutionProviderType::Auto))] {
+            let (tried, outcome) = attempts(config.as_ref(), false, 1, true);
+
+            assert_eq!(tried, [ExecutionProviderType::Auto, ExecutionProviderType::Cpu]);
+            let (value, recovered) = outcome.ok().expect("the CPU retry recovers");
+            assert_eq!((value, recovered.as_deref()), (7, Some("attempt 1 failed")));
+        }
+    }
+
+    #[test]
+    fn auto_reports_both_errors_when_the_cpu_retry_fails() {
+        let (tried, outcome) = attempts(None, false, 2, true);
+
+        assert_eq!(tried, [ExecutionProviderType::Auto, ExecutionProviderType::Cpu]);
+        match outcome {
+            Err(CpuRetryFailure::Retried { initial, cpu }) => {
+                assert_eq!(
+                    (initial.as_str(), cpu.as_str()),
+                    ("attempt 1 failed", "attempt 2 failed")
+                );
+            }
+            other => panic!("expected both errors, got ok={}", other.is_ok()),
+        }
+    }
+
+    #[test]
+    fn a_success_on_the_first_attempt_runs_once() {
+        let (tried, outcome) = attempts(None, false, 0, true);
+
+        assert_eq!(tried, [ExecutionProviderType::Auto]);
+        assert_eq!(outcome.ok().expect("first attempt succeeds"), (7, None));
+    }
+
+    #[test]
+    fn an_explicit_provider_never_retries() {
+        for provider in [
+            ExecutionProviderType::Cpu,
+            ExecutionProviderType::CoreMl,
+            ExecutionProviderType::Cuda,
+            ExecutionProviderType::TensorRt,
+        ] {
+            let (tried, outcome) = attempts(Some(&accel(provider.clone())), false, 1, true);
+
+            assert_eq!(tried, [provider]);
+            assert!(matches!(outcome, Err(CpuRetryFailure::Initial(error)) if error == "attempt 1 failed"));
+        }
+    }
+
+    #[test]
+    fn an_environment_override_never_retries() {
+        let (tried, outcome) = attempts(None, true, 1, true);
+
+        assert_eq!(tried, [ExecutionProviderType::Auto]);
+        assert!(matches!(outcome, Err(CpuRetryFailure::Initial(_))));
+    }
+
+    #[test]
+    fn an_error_the_caller_refuses_is_not_retried() {
+        let (tried, outcome) = attempts(None, false, 1, false);
+
+        assert_eq!(tried, [ExecutionProviderType::Auto]);
+        assert!(matches!(outcome, Err(CpuRetryFailure::Initial(_))));
+    }
+
+    #[test]
+    fn the_retry_runs_on_the_cpu_config() {
+        assert_eq!(cpu_retry_acceleration().provider, ExecutionProviderType::Cpu);
+    }
+
+    #[test]
+    fn the_recovery_warning_names_the_source_the_operation_and_the_error() {
+        let warning = cpu_recovery_warning("formula_recognition", "formula recognition", &"load failed");
+
+        assert_eq!(warning.source, "formula_recognition");
+        assert_eq!(
+            warning.message,
+            "automatic formula recognition failed (load failed); recovered on CPU"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_explicit_note_names_a_gpu_provider_and_stays_silent_for_auto_and_cpu() {
+        assert!(
+            execution_provider_override().is_none(),
+            "XBERG_ORT_EP must be unset for this test"
+        );
+        let note = explicit_provider_note(Some(&accel(ExecutionProviderType::CoreMl))).expect("coreml is explicit");
+
+        assert_eq!(
+            note,
+            "the coreml execution provider was requested explicitly, so there was no CPU retry"
+        );
+        assert_eq!(explicit_provider_note(None), None);
+        assert_eq!(explicit_provider_note(Some(&accel(ExecutionProviderType::Cpu))), None);
+        assert_eq!(provider_name(&ExecutionProviderType::TensorRt), "tensorrt");
+    }
+}
