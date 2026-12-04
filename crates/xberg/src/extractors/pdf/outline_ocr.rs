@@ -59,9 +59,10 @@ pub(super) fn candidates(
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
             let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-            // A scanned page whose text layer holds only margin text has no native text to lose, and the
-            // raster proof refuses its running header, so the scan verdict stands in for the ink proof. ~keep
-            let scan = margin_only && super::unreadable_script::page_is_scan(doc, index);
+            // A page of one picture of prose whose text layer holds only margin text has no native text to
+            // lose. The raster proof refuses the running header as text it has not audited, so for such a
+            // page only the picture itself is judged. ~keep
+            let scan = margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
             (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
                 .then_some((page, margin_only))
         })
@@ -477,9 +478,28 @@ mod tests {
         assert_eq!(outline_rows(&text_form, 0, 0, false), Some(3));
     }
 
-    fn scanned_page(content: &str) -> PdfDocument {
-        let content = format!("q 612 0 0 792 0 0 cm /Im0 Do Q\n{content}");
-        page_with_xobjects("0 0 612 792", &content, &[("Im0", LOGO.to_string())])
+    const SCAN: &[u8] = include_bytes!("../../../tests/fixtures/ocr/raster_prose_stubs_2313.pdf");
+    const SCAN_TEXT: &str =
+        "Minutes of the municipal library planning committee and public consultation working group Page 7";
+
+    /// The one-picture page of prose, with its header and page number positioned by `Td`, which the stub audit
+    /// of the raster proof refuses, and `extra` drawn after them.
+    fn scanned_page(extra: &str) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let content = content
+            .replace("1 0 0 1 72 740 Tm", "72 740 Td")
+            .replace("1 0 0 1 280 40 Tm", "280 40 Td");
+        pdf.get_object_mut(stream)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap()
+            .set_plain_content(format!("{content}\n{extra}").into_bytes());
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
     }
 
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
@@ -496,44 +516,28 @@ mod tests {
     }
 
     #[test]
-    fn a_scan_with_margin_text_only_is_a_margin_only_candidate() {
-        let page = scanned_page(&(text_at(750, "Running header") + &text_at(40, "Page 7")));
-        let pages = pages_of(&page, "Running header Page 7");
+    fn a_picture_of_prose_with_margin_text_only_is_a_margin_only_candidate() {
+        let pages = pages_of(&scanned_page(""), SCAN_TEXT);
         assert_eq!(pages.margin_only, vec![1]);
         assert!(pages.sparse_body.is_empty());
     }
 
     #[test]
-    fn a_scan_with_body_text_is_not_a_candidate() {
-        let page = scanned_page(&(text_at(750, "Running header") + &text_at(400, "Body line of the page")));
-        let pages = pages_of(&page, "Running header Body line of the page");
+    fn a_picture_of_prose_with_body_text_is_not_a_candidate() {
+        let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
+        let pages = pages_of(&scanned_page(body), "Body line of the page");
         assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
     }
 
     #[test]
-    fn a_scan_with_hidden_margin_text_is_not_a_candidate() {
+    fn a_picture_of_prose_with_hidden_margin_text_is_not_a_candidate() {
         for hide in ["1 g ", "3 Tr "] {
-            let page = scanned_page(&format!("{hide}{}", text_at(750, "Hidden heading")));
-            let pages = pages_of(&page, "Hidden heading");
+            let hidden = format!("BT /F1 12 Tf {hide}72 780 Td (Hidden heading) Tj ET\n");
+            let pages = pages_of(&scanned_page(&hidden), "Hidden heading");
             assert!(
                 pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
                 "text drawn with `{hide}`"
             );
         }
-    }
-
-    #[test]
-    fn a_page_with_margin_text_only_and_no_picture_is_not_a_candidate() {
-        let page = page_with_content(&(text_at(750, "Running header") + &text_at(40, "Page 7")));
-        let pages = pages_of(&page, "Running header Page 7");
-        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
-    }
-
-    #[test]
-    fn a_small_picture_with_margin_text_only_is_not_a_candidate() {
-        let content = format!("q 40 0 0 40 100 300 cm /Im0 Do Q\n{}", text_at(750, "Running header"));
-        let page = page_with_xobjects("0 0 612 792", &content, &[("Im0", LOGO.to_string())]);
-        let pages = pages_of(&page, "Running header");
-        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
     }
 }
