@@ -229,6 +229,15 @@ model is not in the cache."
                 ocr: Some(xberg::OcrConfig {
                     backend: "tesseract".to_string(),
                     language: vec!["eng".to_string()],
+                    // An explicit one-stage pipeline pins the read to Tesseract. Without it a build
+                    // with `paddle-ocr` adds a PaddleOCR fallback stage to the default pipeline,
+                    // and the snapshots would depend on the compiled features.
+                    pipeline: Some(
+                        serde_json::from_value(serde_json::json!({
+                            "stages": [{"backend": "tesseract", "priority": 100}]
+                        }))
+                        .expect("a one-stage Tesseract pipeline"),
+                    ),
                     ..Default::default()
                 }),
                 layout: Some(xberg::core::config::layout::LayoutDetectionConfig::default()),
