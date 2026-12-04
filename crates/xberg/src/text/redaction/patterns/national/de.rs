@@ -201,6 +201,7 @@ mod tests {
     fn found_in(text: &str, category: PiiCategory, countries: &[&str]) -> Vec<Found> {
         let countries: Vec<String> = countries.iter().map(|code| code.to_string()).collect();
         scan_text_in(text, &[category], &countries)
+            .expect("countries are supported")
             .into_iter()
             .map(|m| (m.start, m.end, m.text, m.country, m.identifier))
             .collect()
@@ -516,12 +517,35 @@ mod tests {
     }
 
     #[test]
-    fn german_findings_are_excluded_when_only_france_is_requested() {
-        assert_eq!(found_in("27 253 248 901", PiiCategory::TaxId, &["FR"]), Vec::new());
-        assert_eq!(
-            found_in("27 253 248 901", PiiCategory::TaxId, &["FR", "DE"]),
-            vec![de(0, 14, "27 253 248 901", "de.tax_id")]
-        );
+    fn scan_text_in_normalises_country_codes() {
+        for countries in [&["de"][..], &[" De ", "DE"][..]] {
+            assert_eq!(
+                found_in("27 253 248 901", PiiCategory::TaxId, countries),
+                vec![de(0, 14, "27 253 248 901", "de.tax_id")],
+                "{countries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_text_in_rejects_unsupported_and_malformed_country_codes() {
+        for (countries, message) in [
+            (
+                &["FR"][..],
+                "RedactionConfig.countries[0]: `FR` has no national identifier detectors; supported: DE",
+            ),
+            (
+                &["DE", "uk"][..],
+                "RedactionConfig.countries[1]: `GB` has no national identifier detectors",
+            ),
+            (&["DEU"][..], "`DEU` is not an ISO 3166-1 alpha-2 code"),
+        ] {
+            let countries: Vec<String> = countries.iter().map(|code| code.to_string()).collect();
+            let error = scan_text_in("27 253 248 901", &[PiiCategory::TaxId], &countries)
+                .expect_err("unsupported countries are rejected")
+                .to_string();
+            assert!(error.contains(message), "{error}");
+        }
     }
 
     #[test]

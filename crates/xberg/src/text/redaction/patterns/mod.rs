@@ -76,13 +76,26 @@ impl PatternMatch {
 /// Person / Organization / Location are *not* covered by the pattern engine —
 /// they must be supplied by a NER backend through the redaction engine.
 pub fn scan_text(text: &str, categories: &[PiiCategory]) -> Vec<PatternMatch> {
-    scan_text_in(text, categories, &[])
+    scan_text_normalized(text, categories, &[])
 }
 
 /// [`scan_text`] with the national identifier categories narrowed to
-/// `countries`: upper-case ISO 3166-1 alpha-2 codes as normalised by
-/// `RedactionConfig` validation, empty for every country.
-pub fn scan_text_in(text: &str, categories: &[PiiCategory], countries: &[String]) -> Vec<PatternMatch> {
+/// `countries`, ISO 3166-1 alpha-2 codes read as `RedactionConfig::countries`
+/// is: case-insensitive, `UK` as `GB` and `EL` as `GR`; empty means every
+/// country.
+///
+/// # Errors
+///
+/// A malformed code, or one with no detectors, is the validation error
+/// `RedactionConfig::validate` reports for it.
+pub fn scan_text_in(text: &str, categories: &[PiiCategory], countries: &[String]) -> crate::Result<Vec<PatternMatch>> {
+    let countries = crate::core::config::redaction::normalize_countries(countries)?;
+    Ok(scan_text_normalized(text, categories, &countries))
+}
+
+/// [`scan_text_in`] for `countries` already normalised by
+/// `RedactionConfig::normalized_countries`.
+pub(super) fn scan_text_normalized(text: &str, categories: &[PiiCategory], countries: &[String]) -> Vec<PatternMatch> {
     let active: Vec<PiiCategory> = if categories.is_empty() {
         default_pattern_categories()
     } else {

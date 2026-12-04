@@ -45,7 +45,9 @@ use super::external::compile_configured_findings_async;
 use super::external::{ExternalRedactionRequest, compile_configured_findings, compile_external_findings};
 use super::literal_leaf::plan::{self as literal_plan, LiteralPlan, Matchers};
 use super::literal_matcher::{LiteralMatcher, compile_literal};
-use super::patterns::{BorrowedMatch, PatternMatch, default_pattern_categories, scan_text_in, visit_category_in};
+use super::patterns::{
+    BorrowedMatch, PatternMatch, default_pattern_categories, scan_text_normalized, visit_category_in,
+};
 use super::strategy::{TokenCounter, apply_strategy};
 
 /// Maximum nesting depth followed into embedded sub-documents (image OCR
@@ -769,7 +771,7 @@ impl<'a> RedactionPass<'a> {
     /// Every match in `text`, deduped and in ascending byte order.
     fn matches_for(&self, text: &str) -> Vec<PatternMatch> {
         let mut matches = if self.include_configured_sources {
-            scan_text_in(text, self.categories, self.countries)
+            scan_text_normalized(text, self.categories, self.countries)
         } else {
             Vec::new()
         };
