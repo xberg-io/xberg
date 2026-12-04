@@ -103,8 +103,8 @@ All image formats support OCR when configured with `ocr` parameter in `Extractio
 | JPEG 2000 codestream | `.j2c`, `.j2k`, `.jpc` | `image/j2c`                        | Native Rust (hayro-jpeg2000) | Yes         | OCR for raw JPEG 2000 codestreams, table detection               |
 | JBIG2      | `.jbig2`, `.jb2`               | `image/x-jbig2`                                    | Native Rust (hayro-jbig2)    | Yes         | OCR: Pure Rust bi-level decoder, commonly found in scanned PDFs                                                             |
 | PNM Family | `.pnm`, `.pbm`, `.pgm`, `.ppm` | `image/x-portable-anymap`, and so on.              | Native Rust (image-rs)       | Yes         | NetPBM formats                                                                                                              |
-| HEIC / HEIF | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif` | `image/heic`, `image/heic-sequence`, `image/heif`, `image/heif-sequence` | Native libheif binding | Yes | Pixel decoding requires `heic` and libheif; EXIF metadata is pure Rust |
-| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native libheif binding       | Yes         | Available through the HEIC-family aggregate                                         |
+| HEIC / HEIF | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif` | `image/heic`, `image/heic-sequence`, `image/heif`, `image/heif-sequence` | Native Rust (heifer) | Yes | Pixel decoding requires `heic`; EXIF metadata is pure Rust |
+| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native Rust (heifer)         | Yes         | Available through the HEIC-family aggregate                                         |
 
 ### Audio and Video
 
@@ -241,7 +241,7 @@ Xberg uses Cargo feature flags to enable optional format and processing support.
 | `archives`   | ZIP, TAR, Gzip, and 7-Zip archives |
 | `mdx`        | MDX documents |
 | `svg`        | SVG parse/sanitize/rasterize and normalized image output |
-| `heic`       | HEIC/HEIF/AVIF/AVCS pixel decoding through libheif |
+| `heic`       | HEIC/HEIF/AVIF/AVCS pixel decoding through heifer (pure Rust) |
 | `wordperfect` | WordPerfect (`.wpd`) extraction via vendored libwpd/librevenge (desktop only: Linux, macOS, Windows) |
 | `transcription-types` | Audio/video transcription config and DTOs without ONNX Runtime |
 | `transcription` | Whisper ONNX audio/video transcription extractor |
@@ -312,7 +312,7 @@ scoop install tesseract
 
 ### HEIC / HEIF / AVIF (Optional)
 
-Pixel decoding for HEIC-family formats requires the `heic` feature and libheif at build and runtime. The Windows target aggregate omits `heic` because the standard Windows runner image does not provide libheif. Metadata extraction from HEIC-family files still works through the pure-Rust EXIF path.
+Pixel decoding for HEIC-family formats requires the `heic` feature, which uses the pure-Rust heifer crate and needs no system library. Every target aggregate, Windows, WASM and Android included, enables it. Metadata extraction from HEIC-family files still works through the pure-Rust EXIF path.
 
 ## Format Detection
 

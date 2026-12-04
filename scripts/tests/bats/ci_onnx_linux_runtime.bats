@@ -70,7 +70,7 @@ action_path = ".github/actions/setup-onnx-runtime"
 scripts = root / "scripts/ci/actions/setup-onnx-runtime"
 action = (root / action_path / "action.yml").read_text()
 default, = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
-intel, = re.findall(r'(?m)^  ort_version="([^"]+)"$', (scripts / "macos.sh").read_text())
+assert "1.23.2" not in (scripts / "macos.sh").read_text()
 versions = {default}
 callers = 0
 inline = 0
@@ -90,10 +90,7 @@ for workflow in (root / ".github/workflows").glob("*.y*ml"):
             if pin == '${{ env.ORT_VERSION }}':
                 assert env, workflow
                 versions.update(value.strip().strip("'\"") for value in env)
-            elif split := re.fullmatch(r"\$\{\{ matrix\.target == 'x86_64-apple-darwin' && '([0-9.]+)' \|\| '([0-9.]+)' \}\}", pin):
-                assert split[1] == intel, (workflow, pin)
-                versions.add(split[2])
-            elif not (pin == intel and "matrix.target == 'x86_64-apple-darwin'" in step):
+            else:
                 versions.add(pin)
     assert remaining == 0, (workflow, remaining)
     for pin in re.findall(r"(?m)^\s+ort_version=([^\s]+)$", text):
@@ -123,17 +120,16 @@ for line in (scripts / "checksums.sha256").read_text().splitlines():
             "linux-x64": r"manylinux_\d+_\d+_x86_64",
             "linux-arm64": r"manylinux_\d+_\d+_aarch64",
             "osx-arm64": r"macosx_\d+_\d+_arm64",
-            "osx-x64": r"macosx_\d+_\d+_x86_64",
         }
         assert rid in expected and re.fullmatch(expected[rid], platform), (rid, name)
         wheels.append((name, rid))
     else:
         assert re.fullmatch(r"microsoft\.ml\.onnxruntime\.[0-9.]+\.nupkg", fields[1]), line
 assert all(count == 1 for count in names.values()), names
-for version in versions | {intel}:
+for version in versions:
     assert names[f"microsoft.ml.onnxruntime.{version}.nupkg"] == 1, version
 wanted = [(version, rid) for version in versions for rid in ("linux-x64", "linux-arm64", "osx-arm64")]
-wanted.append((intel, "osx-x64"))
+assert "1.23.2" not in names and not any("osx-x64" in rid for _, rid in wheels), "Intel macOS pins are gone"
 for version, rid in wanted:
     matching = [name for name, row_rid in wheels if row_rid == rid and name.startswith(f"onnxruntime-{version}-")]
     assert len(matching) == 1, (version, rid, matching)
