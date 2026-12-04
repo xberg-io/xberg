@@ -427,9 +427,7 @@ impl<'doc> TextExtractor<'doc> {
                                         let fill_color_rgb = state.fill_color_rgb;
                                         let white = super::paints_invisible_text(state);
 
-                                        let combined = ctm.multiply(&text_matrix);
-                                        let effective_font_size =
-                                            font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
+                                        let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
 
                                         let font = font_name.as_ref().and_then(|name| self.fonts.get(name));
                                         let font_weight = if let Some(font) = font {

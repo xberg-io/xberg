@@ -22,4 +22,5 @@ mod primary_lead_classification;
 mod run_continuation_bounds;
 mod script_gap_merge;
 mod space_span_weight;
+mod turned_text_matrix_extents;
 mod utf8_cmap_advance;

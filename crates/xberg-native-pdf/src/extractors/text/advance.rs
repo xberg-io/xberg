@@ -595,8 +595,7 @@ impl<'doc> TextExtractor<'doc> {
         let font_size = state.font_size;
         let text_matrix = state.text_matrix;
         let ctm = state.ctm;
-        let combined = ctm.multiply(&text_matrix);
-        let effective_font_size = font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
+        let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
         let word_space = state.word_space;
         let horizontal_scaling = state.horizontal_scaling;
         let wmode = state.text_wmode;
@@ -1115,8 +1114,7 @@ impl<'doc> TextExtractor<'doc> {
             let pos = ctm.transform_point(text_pos.x, text_pos.y);
 
             let combined_char = ctm.multiply(&text_matrix);
-            let effective_font_size =
-                font_size * (combined_char.d * combined_char.d + combined_char.b * combined_char.b).sqrt();
+            let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
 
             let glyph_width_font_units = if let Some(widths) = simple_widths.as_ref() {
                 widths[char_code as usize]
