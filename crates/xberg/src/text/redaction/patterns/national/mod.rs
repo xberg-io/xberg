@@ -4,9 +4,9 @@
 //! Each [`Detector`] pairs a candidate regex with a validator written from the
 //! issuing authority's published specification. A [`Tier::Strong`] detector
 //! fires on its own; a [`Tier::Contextual`] one only when one of its keywords
-//! occurs within [`KEYWORD_WINDOW`] bytes before the candidate or later on the
-//! same line. The national categories are opt-in and never part of the default
-//! category set.
+//! occurs as a whole word within [`KEYWORD_WINDOW`] bytes before the candidate,
+//! or within [`KEYWORD_WINDOW`] bytes after it on the same line. The national
+//! categories are opt-in and never part of the default category set.
 
 mod context;
 pub(crate) mod de;
@@ -18,7 +18,7 @@ use context::KeywordContext;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-/// Bytes before a candidate searched for a keyword of a contextual detector.
+/// Bytes before and after a candidate searched for a keyword of a contextual detector.
 pub const KEYWORD_WINDOW: usize = 48;
 
 /// Whether a detector's validator alone is enough to report a match.
@@ -44,8 +44,8 @@ pub struct Detector {
     pub validate: fn(&str) -> bool,
     /// Whether a keyword is required.
     pub tier: Tier,
-    /// Keywords matched ASCII-case-insensitively; they also rank a detector
-    /// above others that match the same span.
+    /// Keywords matched ASCII-case-insensitively as whole words; they also rank
+    /// a detector above others that match the same span.
     pub keywords: &'static [&'static str],
 }
 

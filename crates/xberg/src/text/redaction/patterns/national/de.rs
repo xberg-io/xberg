@@ -85,6 +85,7 @@ const HEALTH_INSURANCE_KEYWORDS: &[&str] = &[
 
 const ID_CARD_KEYWORDS: &[&str] = &[
     "Personalausweis",
+    "Personalausweisnummer",
     "Ausweisnummer",
     "Ausweis-Nr",
     "Ausweis",
@@ -93,7 +94,14 @@ const ID_CARD_KEYWORDS: &[&str] = &[
     "ID card",
 ];
 
-const PASSPORT_KEYWORDS: &[&str] = &["Reisepass", "Passnummer", "Pass-Nr", "Dokumentennummer", "passport"];
+const PASSPORT_KEYWORDS: &[&str] = &[
+    "Reisepass",
+    "Reisepassnummer",
+    "Passnummer",
+    "Pass-Nr",
+    "Dokumentennummer",
+    "passport",
+];
 
 /// German detectors in registry order.
 ///
@@ -287,6 +295,39 @@ mod tests {
         assert_eq!(texts(&text, PiiCategory::TaxId), none());
         let text = format!("Steuer-ID{}65938214002", " ".repeat(48));
         assert_eq!(texts(&text, PiiCategory::TaxId), vec!["65938214002"]);
+    }
+
+    #[test]
+    fn keyword_window_before_the_candidate_counts_bytes_not_characters() {
+        let text = format!("Steuer-ID:{}{}65938214002", "Ä".repeat(10), "€".repeat(9));
+        assert_eq!(texts(&text, PiiCategory::TaxId), vec!["65938214002"]);
+        let text = format!("Steuer-ID: {}{}65938214002", "Ä".repeat(10), "€".repeat(9));
+        assert_eq!(texts(&text, PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn keyword_after_the_candidate_must_start_within_the_window() {
+        let text = format!("65938214002{}IdNr", " ".repeat(48));
+        assert_eq!(texts(&text, PiiCategory::TaxId), vec!["65938214002"]);
+        let text = format!("65938214002{}IdNr", " ".repeat(49));
+        assert_eq!(texts(&text, PiiCategory::TaxId), none());
+        let text = format!("65938214002 {} IdNr", "€".repeat(16));
+        assert_eq!(texts(&text, PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn keyword_inside_a_longer_word_does_not_count() {
+        assert_eq!(texts("Ausweise LZ6311T475", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("Kinderausweis LZ6311T475", PiiCategory::IdentityDocument), none());
+        assert_eq!(texts("XIdNr 65938214002", PiiCategory::TaxId), none());
+        assert_eq!(
+            texts("Personalausweisnummer: LZ6311T475", PiiCategory::IdentityDocument),
+            vec!["LZ6311T475"]
+        );
+        assert_eq!(
+            texts("Reisepassnummer CZ6311T472", PiiCategory::PassportNumber),
+            vec!["CZ6311T472"]
+        );
     }
 
     #[test]

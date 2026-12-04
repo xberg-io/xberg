@@ -1,7 +1,7 @@
 //! Keyword proximity for contextual detectors.
 //!
-//! Keyword hits and line ends are computed once per text and detector, on the
-//! first candidate that needs them, so each candidate costs two binary searches.
+//! Keyword hits are computed once per text and detector, on the first candidate
+//! that needs them, so each candidate costs two binary searches.
 
 use super::{KEYWORD_WINDOW, registry};
 use ahash::AHashMap;
@@ -24,9 +24,16 @@ static KEYWORD_INDEX: Lazy<Vec<Option<AhoCorasick>>> = Lazy::new(|| {
         .collect()
 });
 
+/// Whether `text[start..end]` stands as a whole word: no letter or digit
+/// directly before or after it.
+fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
+    let before = text[..start].chars().next_back();
+    let after = text[end..].chars().next();
+    !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+}
+
 pub(super) struct KeywordContext<'s> {
     text: &'s str,
-    newlines: Option<Vec<usize>>,
     hits: AHashMap<usize, Vec<(usize, usize)>>,
 }
 
@@ -34,14 +41,13 @@ impl<'s> KeywordContext<'s> {
     pub(super) fn new(text: &'s str) -> Self {
         Self {
             text,
-            newlines: None,
             hits: AHashMap::new(),
         }
     }
 
-    /// Whether a keyword of the detector at registry position `index` ends at
-    /// most [`KEYWORD_WINDOW`] bytes before `start`, or starts at or after `end`
-    /// on the same line.
+    /// Whether a whole-word keyword of the detector at registry position `index`
+    /// ends at most [`KEYWORD_WINDOW`] bytes before `start`, or starts at most
+    /// [`KEYWORD_WINDOW`] bytes after `end` on the same line.
     pub(super) fn has_keyword(&mut self, index: usize, keywords: &[&str], start: usize, end: usize) -> bool {
         if keywords.is_empty() {
             return false;
@@ -54,6 +60,7 @@ impl<'s> KeywordContext<'s> {
             automaton
                 .find_iter(text)
                 .map(|found| (found.start(), found.end()))
+                .filter(|&(hit_start, hit_end)| on_word_boundaries(text, hit_start, hit_end))
                 .collect()
         });
         // Leftmost non-overlapping hits ascend in both start and end. ~keep
@@ -65,13 +72,21 @@ impl<'s> KeywordContext<'s> {
         let Some(&(next_start, _)) = hits.get(after) else {
             return false;
         };
-        let newlines = self
-            .newlines
-            .get_or_insert_with(|| memchr::memchr_iter(b'\n', text.as_bytes()).collect());
-        let line_end = newlines
-            .get(newlines.partition_point(|&newline| newline < end))
-            .copied()
-            .unwrap_or(text.len());
-        next_start < line_end
+        next_start - end <= KEYWORD_WINDOW && memchr::memchr(b'\n', &text.as_bytes()[end..next_start]).is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_word_boundaries;
+
+    #[test]
+    fn word_boundaries_reject_a_keyword_inside_a_longer_word() {
+        let text = "Ausweise, Kinderausweis und Ausweis-Nr";
+        assert!(!on_word_boundaries(text, 0, 7));
+        assert!(!on_word_boundaries(text, 16, 23));
+        assert!(on_word_boundaries(text, 28, 35));
+        assert!(on_word_boundaries("Ä Ausweis €", 3, 10));
+        assert!(!on_word_boundaries("ÄAusweis", 2, 9));
     }
 }

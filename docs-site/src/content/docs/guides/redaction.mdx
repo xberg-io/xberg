@@ -105,7 +105,7 @@ countries = ["DE"]
 Every candidate must pass the check digit and structure rules of the issuing authority's published specification. Detectors then come in two tiers:
 
 - **Strong** detectors fire on their own: the format and check digit rarely occur by chance.
-- **Contextual** detectors fire only when one of their keywords occurs, case-insensitively, within 48 bytes before the number or later on the same line. They cover formats that random text passes too often, such as a bare 11-digit run or a letter followed by nine digits with a single check digit.
+- **Contextual** detectors fire only when one of their keywords occurs, case-insensitively and as a whole word, within 48 bytes before the number or within 48 bytes after it on the same line. They cover formats that random text passes too often, such as a bare 11-digit run or a letter followed by nine digits with a single check digit.
 
 When two detectors validate the same span, the one whose keyword matched wins, then the country listed first in `countries`, then the built-in order.
 
