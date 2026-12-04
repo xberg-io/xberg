@@ -60,7 +60,10 @@ detect_target() {
     *) error "XBERG_LINUX_LIBC must be musl or gnu" ;;
     esac
     ;;
-  darwin) echo "${arch}-apple-darwin" ;;
+  darwin)
+    [ "$arch" = "aarch64" ] || error "Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only"
+    echo "${arch}-apple-darwin"
+    ;;
   esac
 }
 

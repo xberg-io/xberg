@@ -1089,8 +1089,7 @@ windows-target = [
 # never for -gnu ("no prebuilt binaries available for target
 # x86_64-pc-windows-gnu"), which is task #507's build failure.
 #
-# Unlike `macos-intel-target`, switching to `ort-dynamic` is not a safe
-# substitute here: that trades a build failure for a runtime one. The Ruby
+# Switching to `ort-dynamic` is not a safe substitute here: that trades a build failure for a runtime one. The Ruby
 # gem pipeline (../actions/build-ruby-gem, this repo's `ruby-gem` publish
 # job) never runs a setup-onnx-runtime step and never stages, vendors, or
 # points ORT_DYLIB_PATH at an onnxruntime.dll for Windows, so a
@@ -1184,20 +1183,6 @@ windows-gnu-target = [
     "wordperfect",
     "heic",
 ]
-# macos-intel-target: native Intel macOS (x86_64-apple-darwin). FULL feature
-# parity with every other platform — including all ONNX Runtime ML (paddle-ocr,
-# layout-detection, embeddings, reranker, transcription, ner-onnx, auto-rotate).
-#
-# ort dropped its prebuilt x86_64-apple-darwin *static* binaries in v2.0.0-rc.11
-# and Microsoft stopped shipping onnxruntime-osx-x86_64 after 1.23, so the
-# `download-binaries` (static) strategy has no artifact for this target. Instead
-# we select `ort-dynamic` (ort/load-dynamic): ONNX Runtime is loaded at runtime
-# from a bundled libonnxruntime.dylib via ORT_DYLIB_PATH, so no build-time
-# prebuilt is needed. ort-sys `disable-linking` (pulled by load-dynamic) short-
-# circuits its build script before any download resolution, so pairing it with
-# `full-no-candle` (whose ML features still name `ort-bundled`) is safe: dynamic
-# wins workspace-wide. Same combo CI already exercises in ci-gpu.yaml.
-macos-intel-target = ["full-no-candle", "ort-dynamic"]
 # Mobile deployment preset — formats + analysis + Tesseract OCR + code intelligence + API types.
 # Excludes ORT-dependent features (paddle-ocr, layout-detection, embeddings, reranker,
 # auto-rotate, transcription)
@@ -1298,10 +1283,9 @@ full = [
     "heic",
     "wordperfect",
 ]
-# `full` minus candle. See `macos-intel-target` for the canonical consumer and
-# rationale. Keep in sync with `full` (same list, `candle-vlm-ocr` omitted). Candle
+# `full` minus candle. Keep in sync with `full` (same list, `candle-vlm-ocr` omitted). Candle
 # is intentionally EXCLUDED here: `full-no-candle` feeds the cross-compiled
-# Swift-bundle and Intel-macOS targets, and we keep candle off the Swift binding
+# Swift-bundle target, and we keep candle off the Swift binding
 # (and out of that CI cross-build). Candle stays on the native `full` /
 # `windows-target` paths (arm64-macOS, Linux, Windows).
 full-no-candle = [
@@ -1463,7 +1447,7 @@ opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "testing"], opti
 org = { version = "0.3", optional = true }
 # ort 2.0.0-rc.13 gates ort::ep::CoreML/CUDA/TensorRT behind same-named Cargo features
 # (previously ungated in rc.12). Do NOT blanket-enable coreml/cuda/tensorrt here: ort's
-# `download-binaries` (`ort-bundled`, used by every target except macos-intel) branches on
+# `download-binaries` (`ort-bundled`) branches on
 # the enabled EP feature set to pick a prebuilt archive, and no `coreml,cuda,tensorrt`
 # prebuilt exists (macOS arm64 only ships `coreml` / `coreml,webgpu` prebuilts) — enabling
 # all three unconditionally compiles fine but fails at runtime with a dyld

@@ -29,7 +29,6 @@ _TAG_MAP = {
     "x86_64-unknown-linux-musl": "musllinux_1_2_x86_64",
     "aarch64-unknown-linux-musl": "musllinux_1_2_aarch64",
     "aarch64-apple-darwin": "macosx_15_0_arm64",
-    "x86_64-apple-darwin": "macosx_15_0_x86_64",
 }
 
 

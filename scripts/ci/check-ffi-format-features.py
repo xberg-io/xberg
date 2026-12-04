@@ -87,7 +87,7 @@ def manifest_core_features(manifest: Path) -> tuple[str, list[str]]:
     """Return the (cfg, features) of the ffi manifest's desktop `xberg` dependency.
 
     The manifest declares `xberg` once per platform under `[target.'cfg(..)'.dependencies]`.
-    Only the desktop entry -- the `cfg(not(any(android, ios, windows, macos-x86_64)))`
+    Only the desktop entry -- the `cfg(not(any(android, ios, windows)))`
     catch-all -- carries the format features; the mobile and Windows entries deliberately
     request a single narrow target feature instead. Picking the wrong one silently makes
     this check vacuous, so select the entry with the largest feature list and report which

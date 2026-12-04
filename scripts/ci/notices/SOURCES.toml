@@ -153,16 +153,6 @@ path = "scripts/ci/notices/vendored/onnxruntime/1.32.0/LICENSE"
 sha256 = "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
 
 [[component.pin]]
-version = "1.23.2"
-url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.23.2/microsoft.ml.onnxruntime.1.23.2.nupkg"
-sha256 = "25fe172f7fcdf34f2b5b02c8b997f6b88abc282956849d4af4335af23d0c4e4a"
-
-[[component.pin.texts]]
-name = "LICENSE"
-path = "scripts/ci/notices/vendored/onnxruntime/1.23.2/LICENSE"
-sha256 = "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
-
-[[component.pin]]
 version = "1.32.0"
 url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg"
 sha256 = "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db"

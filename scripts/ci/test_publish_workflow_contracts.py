@@ -29,12 +29,11 @@ PHP_STAGE_SCRIPT = Path(__file__).parent / "stage-php-linux-ort.sh"
 PUBLISHER_BOT = "xberg-dev-publisher[bot]"
 ANDROID_NOTICE_GATE = "Inject canonical notices into the release AAR"
 
-# The CLI release asset set, in `prepare`'s emission order. Xberg ships nine archives: six
-# bundled tarballs (two macOS, gnu/musl per arch), the Windows zip and two static binstall
-# tarballs.
+# The CLI release asset set, in `prepare`'s emission order. Xberg ships eight archives: five
+# bundled tarballs (one macOS, gnu/musl per arch), the Windows zip and two static binstall
+# tarballs. Intel macOS is not shipped.
 CLI_RELEASE_ASSETS = (
     "xberg-cli-aarch64-apple-darwin.tar.gz",
-    "xberg-cli-x86_64-apple-darwin.tar.gz",
     "xberg-cli-aarch64-unknown-linux-gnu.tar.gz",
     "xberg-cli-x86_64-unknown-linux-gnu.tar.gz",
     "xberg-cli-aarch64-unknown-linux-musl.tar.gz",
@@ -735,7 +734,7 @@ def test_cli_asset_list_is_shared_by_check_upload_and_verify() -> None:
     workflow = WORKFLOW.read_text()
     names = prepare_cli_asset_names()
     assert names == list(CLI_RELEASE_ASSETS)
-    assert len(names) == 9
+    assert len(names) == 8
 
     check_cli = job_block(workflow, "check-cli")
     assert "assets: ${{ needs.prepare.outputs.cli_assets }}" in check_cli
@@ -1048,12 +1047,12 @@ def test_go_release_matrix_covers_every_generated_setup_platform() -> None:
         ("linux-x86_64-musl", "x86_64-unknown-linux-musl", "true"),
         ("linux-aarch64-musl", "aarch64-unknown-linux-musl", "true"),
         ("macos-arm64", "aarch64-apple-darwin", "false"),
-        ("macos-x86_64", "x86_64-apple-darwin", "false"),
         ("windows-x86_64", "x86_64-pc-windows-msvc", "false"),
     }
     actual = set(re.findall(r"platform: ([^, }]+), target: ([^, }]+), musl: (true|false)", block))
 
     assert actual == expected
+    assert "macos-26-intel" not in block
     setup = GO_SETUP.read_text()
     assert 'fmt.Sprintf("%s-go-v%s-%s.tar.gz", assetPrefix, version, platform)' in setup
     assert 'return base + "-musl", nil' in setup
@@ -1068,7 +1067,7 @@ def test_go_preflight_requires_every_archive_and_checksum() -> None:
     version = "1.4.0"
     required = assets.replace("${{ needs.prepare.outputs.version }}", version).split(",")
     platforms = re.findall(r"platform: ([^, }]+), target:", build)
-    assert len(platforms) == 7 and len(required) == 14
+    assert len(platforms) == 6 and len(required) == 12
     archives = {f"xberg-go-v{version}-{platform}.tar.gz" for platform in platforms}
     expected = archives | {f"{archive}.sha256" for archive in archives}
     assert set(required) == expected
@@ -2130,8 +2129,8 @@ def test_unix_cli_loads_a_shipped_onnx_runtime_instead_of_linking_it() -> None:
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu",
         "aarch64-apple-darwin",
-        "x86_64-apple-darwin",
     }
+    assert "x86_64-apple-darwin" not in {entry["target"] for entry in entries}
     for entry in entries:
         features = entry.get("cargo_features") or entry.get("extra_cargo_args", "").removeprefix("--features ")
         dynamic = "ort-dynamic" in features.split(",")
@@ -2201,7 +2200,6 @@ def test_cli_order_file_is_trained_on_the_release_build_inputs_and_verified() ->
     assert {entry["target"] for entry in ordered} == {
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
-        "x86_64-apple-darwin",
     }, "the order file needs fat LTO; the thin-LTO aarch64 gnu leg renames promoted locals per module"
     for entry in ordered:
         assert "cargo_features" not in entry, f"{entry['target']}: the generator reads extra_cargo_args only"
