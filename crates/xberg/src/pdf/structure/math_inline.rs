@@ -840,6 +840,12 @@ mod tests {
     }
 
     #[test]
+    fn should_cut_at_the_first_opening_bracket_when_a_second_one_follows_it() {
+        assert_eq!(spans("then x = 0 (t and (u is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 (t) and (u is true."), ["x = 0 (t)"]);
+    }
+
+    #[test]
     fn should_read_no_math_when_the_only_relation_sits_inside_an_unclosed_bracket() {
         assert!(spans("then (x = 0 and y is true)").is_empty());
     }
