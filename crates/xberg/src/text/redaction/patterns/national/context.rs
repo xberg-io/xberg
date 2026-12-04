@@ -1,7 +1,8 @@
 //! Keyword proximity for contextual detectors.
 //!
-//! Keyword hits are computed once per text and detector, on the first candidate
-//! that needs them, so each candidate costs two binary searches.
+//! Keyword hits are computed once per text and keyword list, on the first
+//! candidate that needs them, so each candidate costs two binary searches and
+//! detectors sharing a list scan and charge it once.
 
 use super::{KEYWORD_WINDOW, push_charged, registry};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
@@ -33,8 +34,8 @@ fn on_word_boundaries(text: &str, start: usize, end: usize) -> bool {
 
 pub(super) struct KeywordContext<'s> {
     text: &'s str,
-    /// Keyword hits per registry position, in the order first needed.
-    hits: Vec<(usize, Vec<(usize, usize)>)>,
+    /// Keyword hits per keyword list, in the order first needed.
+    hits: Vec<(&'static [&'static str], Vec<(usize, usize)>)>,
 }
 
 impl<'s> KeywordContext<'s> {
@@ -42,8 +43,8 @@ impl<'s> KeywordContext<'s> {
         Self { text, hits: Vec::new() }
     }
 
-    /// Whether a whole-word keyword of the detector at registry position `index`
-    /// ends at most [`KEYWORD_WINDOW`] bytes before `start`, or starts at most
+    /// Whether a whole-word keyword from `keywords`, the list of the detector at
+    /// registry position `index`, ends at most [`KEYWORD_WINDOW`] bytes before `start`, or starts at most
     /// [`KEYWORD_WINDOW`] bytes after `end` on the same line.
     ///
     /// Every allocation for the keyword hits is passed to `scratch` in bytes
@@ -51,7 +52,7 @@ impl<'s> KeywordContext<'s> {
     pub(super) fn has_keyword<E>(
         &mut self,
         index: usize,
-        keywords: &[&str],
+        keywords: &'static [&'static str],
         (start, end): (usize, usize),
         scratch: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<bool, E> {
@@ -62,11 +63,8 @@ impl<'s> KeywordContext<'s> {
             return Ok(false);
         };
         let text = self.text;
-        let slot = match self
-            .hits
-            .iter()
-            .position(|(registry_index, _)| *registry_index == index)
-        {
+        // Compared by content: a `const` list is not guaranteed one address across its uses. ~keep
+        let slot = match self.hits.iter().position(|(list, _)| *list == keywords) {
             Some(slot) => slot,
             None => {
                 let mut found = Vec::new();
@@ -75,7 +73,7 @@ impl<'s> KeywordContext<'s> {
                         push_charged(&mut found, (hit.start(), hit.end()), scratch)?;
                     }
                 }
-                push_charged(&mut self.hits, (index, found), scratch)?;
+                push_charged(&mut self.hits, (keywords, found), scratch)?;
                 self.hits.len() - 1
             }
         };

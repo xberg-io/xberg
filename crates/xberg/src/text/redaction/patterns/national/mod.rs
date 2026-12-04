@@ -310,6 +310,17 @@ mod tests {
     }
 
     #[test]
+    fn detectors_sharing_a_keyword_list_scan_and_charge_it_once() {
+        let flood = "IdNr\n".repeat(10_000);
+        // The grouped and the compact tax ID detectors share one keyword list. ~keep
+        let (one, compact_only) = charged_scan(&format!("{flood}IdNr 65938214002"), usize::MAX);
+        let (both, shared) = charged_scan(&format!("{flood}IdNr 65938214002 und 27 253 248 901"), usize::MAX);
+        assert_eq!((one, both), (Ok(1), Ok(2)));
+        assert!(compact_only >= 10_000 * size_of::<(usize, usize)>(), "{compact_only}");
+        assert_eq!(shared, compact_only);
+    }
+
+    #[test]
     fn a_text_without_a_valid_candidate_charges_nothing() {
         let text = format!("{}IdNr 65938214003", "IdNr\n".repeat(10_000));
         assert_eq!(charged_scan(&text, usize::MAX), (Ok(0), 0));
