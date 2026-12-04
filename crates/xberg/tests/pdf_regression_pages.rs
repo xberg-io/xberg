@@ -467,6 +467,28 @@ fn regression_page_keeps_negative_exponent_with_its_prose_base() {
     assert_regression_page_has_script("plos-journal.pcbi.1012696-p8.pdf", "5.0 × 10<sup>−4</sup>.");
 }
 
+/// The first fault in the brackets of `span`: a closer that does not match the innermost opener,
+/// or an opener that nothing closes.
+fn bracket_fault(span: &str) -> Option<String> {
+    let mut open = Vec::new();
+    for ch in span.chars() {
+        let opener = match ch {
+            '(' | '[' | '{' => {
+                open.push(ch);
+                continue;
+            }
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => continue,
+        };
+        if open.pop() != Some(opener) {
+            return Some(format!("{ch:?} does not close the innermost opener"));
+        }
+    }
+    (!open.is_empty()).then(|| format!("{open:?} left open"))
+}
+
 /// Word sets the page in Times New Roman and Symbol only, so no math-font span starts the native
 /// pass. The heuristic pass must still read its exponents, including a raised run that starts with
 /// the operator (`2^{−m}`), and the Symbol bracket pieces must decode as their Unicode pieces.
@@ -495,17 +517,9 @@ fn regression_page_reads_word_symbol_font_math() {
     }
     // Every inline math span closes the brackets it opens: the odd pieces of a split on `$`.
     for span in content.split('$').skip(1).step_by(2) {
-        let mut open = Vec::new();
-        for ch in span.chars() {
-            match ch {
-                '(' | '[' | '{' => open.push(ch),
-                ')' | ']' | '}' => {
-                    open.pop();
-                }
-                _ => {}
-            }
+        if let Some(fault) = bracket_fault(span) {
+            panic!("{file_name}: math span {span:?}: {fault}");
         }
-        assert!(open.is_empty(), "{file_name}: math span {span:?} leaves {open:?} open");
     }
     let left: Vec<char> = content
         .chars()
@@ -707,5 +721,17 @@ mod input_checks {
             dir.path(),
         );
         assert_eq!(failures, vec!["b.pdf: no output"]);
+    }
+}
+
+/// Negative controls for the bracket check of the math-span test: only a closer that matches the
+/// innermost opener passes.
+#[test]
+fn the_bracket_check_rejects_a_closer_of_another_kind_and_an_unclosed_opener() {
+    for balanced in ["(a) + [b] \u{2212} {c}", "f(x[i], {j})"] {
+        assert_eq!(bracket_fault(balanced), None, "{balanced:?}");
+    }
+    for faulty in ["(a]", "[a)", "{(a}", "a)", "(a", "(a)("] {
+        assert!(bracket_fault(faulty).is_some(), "{faulty:?} passes the bracket check");
     }
 }
