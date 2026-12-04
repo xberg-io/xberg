@@ -221,6 +221,7 @@ impl LateInteractionEngine {
         let embeddings = embeddings
             .into_dimensionality::<ndarray::Ix3>()
             .map_err(|e| LateInteractionError::Shape(format!("expected [batch, seq, dim] embeddings: {e}")))?;
+        check_token_rows(&embeddings, &mask_nd)?;
 
         Ok(normalize_tokens(&embeddings, &mask_nd))
     }
@@ -266,6 +267,20 @@ fn pad_query(ids: &mut Vec<i64>, mask: &mut Vec<i64>, mask_id: Option<u32>, quer
         ids.push(pad_id);
         mask.push(1);
     }
+}
+
+/// Fails unless the output holds one row per input token: [`normalize_tokens`] zips the output with
+/// the attention mask, so a shorter output would silently drop tokens or whole texts.
+fn check_token_rows(embeddings: &ArrayView3<f32>, mask: &Array2<i64>) -> Result<(), LateInteractionError> {
+    let (batch, seq, _) = embeddings.dim();
+    if (batch, seq) != mask.dim() {
+        return Err(LateInteractionError::Shape(format!(
+            "expected token embeddings for an input of shape {:?}, got {:?}",
+            mask.shape(),
+            embeddings.shape()
+        )));
+    }
+    Ok(())
 }
 
 /// Zero out padded positions (mask broadcast over the embedding axis) and
@@ -378,6 +393,16 @@ mod tests {
         assert_eq!(out[0].data.len(), 6);
         assert!((out[0].data[4] - 0.6).abs() < 1e-5);
         assert!((out[0].data[5] - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn check_token_rows_rejects_an_output_without_a_row_per_token() {
+        let mask = Array2::<i64>::ones((2, 3));
+        check_token_rows(&Array3::<f32>::zeros((2, 3, 4)).view(), &mask).unwrap();
+        for short in [Array3::<f32>::zeros((1, 3, 4)), Array3::<f32>::zeros((2, 2, 4))] {
+            let err = check_token_rows(&short.view(), &mask).expect_err("a short output must error");
+            assert!(matches!(err, LateInteractionError::Shape(_)));
+        }
     }
 
     #[test]
