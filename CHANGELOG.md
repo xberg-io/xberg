@@ -107,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a wrapped remainder of a list item is merged into the item when it sits in the item's text column, on the next line and after a line of at least four words that does not end a sentence. (#3652)
 - **pdf:** a hanging label (a heading number or a footnote mark) at the margin of a body is read in line with the body text, not before it. (#3652)
 - **pdf:** an underscore in text that can open emphasis is escaped in Markdown and HTML output, and the vertical rules of a page are read so that a rule between two cells admits a region as a table. (#3652)
+- **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), an en dash (U+2013) that opens a number is compared as a minus, as `-` and U+2212 are, so an answer that drops the sign no longer replaces the native table or paragraph, and one that writes the value with `-` now does.
 
 ## [1.5.5] - 2026-11-30
 
