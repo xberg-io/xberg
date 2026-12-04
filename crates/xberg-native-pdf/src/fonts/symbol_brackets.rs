@@ -1,8 +1,8 @@
 //! Private-use glyphs a Word Symbol-font subset uses to draw a stretchy bracket.
 //!
 //! Word sets a bracket tall enough to span a fraction as a run of bracket pieces, and the
-//! producer's `ToUnicode` map or the glyph names (`parenlefttp`) give each piece a private-use
-//! code point instead of a character: U+F8EB..U+F8FE on NIST SP 800-22 p. 74. The pieces carry no
+//! producer's `ToUnicode` map gives each piece a private-use code point instead of a character:
+//! U+F8EB..U+F8FE on NIST SP 800-22 p. 74. The pieces carry no
 //! Unicode meaning of their own, so they decode as tofu and break every math run they touch. Each
 //! piece maps to the Unicode bracket piece it draws, which the text layer already reads as a large
 //! delimiter rather than a script. The decoder applies the map to a symbol font

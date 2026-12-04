@@ -65,13 +65,7 @@ pub(crate) fn inline_math_annotations(text: &str) -> Vec<(u32, u32)> {
 fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     let leading = run.iter().take_while(|token| token.role == Role::Operator).count();
     run.drain(..leading);
-    drop_trailing_operators(run);
-    while let (Some(first), Some(last)) = (run.first(), run.last())
-        && leaves_bracket_open(&text[first.start..last.end])
-    {
-        run.pop();
-        drop_trailing_operators(run);
-    }
+    trim_to_balanced(text, run);
     let qualifies = !run_has_stray_number(text, run)
         && !run_juxtaposes_relations(run)
         && match run.len() {
@@ -87,35 +81,43 @@ fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     run.clear();
 }
 
-fn drop_trailing_operators(run: &mut Vec<Token>) {
-    while run.last().is_some_and(|token| token.role == Role::Operator) {
-        run.pop();
-    }
-}
-
-/// Whether `text` opens a bracket that it does not close. A span that ends inside a bracket
-/// splits the group from its closer: the closer stays in the prose after the span. The run then
-/// stops at its longest prefix whose brackets balance, so a trailing `(t` of `... > 0 (t is a
-/// real variable)` stays prose. ~keep
-fn leaves_bracket_open(text: &str) -> bool {
+/// Cut `run` to its longest prefix that ends on an operand and leaves no bracket open, and return
+/// the number of characters read. A span that ends inside a bracket splits the group from its
+/// closer: the closer stays in the prose after the span, so a trailing `(t` of `... > 0 (t is a
+/// real variable)` stays prose. One pass over the run keeps the cost linear in the text. ~keep
+fn trim_to_balanced(text: &str, run: &mut Vec<Token>) -> usize {
+    let Some(first) = run.first() else {
+        return 0;
+    };
     let mut open: Vec<char> = Vec::new();
-    for ch in text.chars() {
-        match ch {
-            '(' | '[' | '{' => open.push(ch),
-            ')' | ']' | '}' => {
-                let opener = match ch {
-                    ')' => '(',
-                    ']' => '[',
-                    _ => '{',
-                };
-                if open.last() == Some(&opener) {
-                    open.pop();
+    let mut cursor = first.start;
+    let mut keep = 0usize;
+    let mut read = 0usize;
+    for (index, token) in run.iter().enumerate() {
+        for ch in text[cursor..token.end].chars() {
+            read += 1;
+            match ch {
+                '(' | '[' | '{' => open.push(ch),
+                ')' | ']' | '}' => {
+                    let opener = match ch {
+                        ')' => '(',
+                        ']' => '[',
+                        _ => '{',
+                    };
+                    if open.last() == Some(&opener) {
+                        open.pop();
+                    }
                 }
+                _ => {}
             }
-            _ => {}
+        }
+        cursor = token.end;
+        if open.is_empty() && token.role != Role::Operator {
+            keep = index + 1;
         }
     }
-    !open.is_empty()
+    run.truncate(keep);
+    read
 }
 
 /// Byte ranges of bracketed reference lists (`[45, 48]`, `[3-5]`).
@@ -828,6 +830,11 @@ mod tests {
     }
 
     #[test]
+    fn should_drop_the_operator_that_ends_a_run_with_balanced_brackets() {
+        assert_eq!(spans("then x = (0) + is true."), ["x = (0)"]);
+    }
+
+    #[test]
     fn should_not_close_a_bracket_with_a_closer_of_another_kind() {
         assert_eq!(spans("then x = 0 (t] is true."), ["x = 0"]);
     }
@@ -837,6 +844,16 @@ mod tests {
         assert_eq!(spans("then x = 0 (t) is true."), ["x = 0 (t)"]);
         assert_eq!(spans("then x \u{2208} [0, 1] and more."), ["x \u{2208} [0, 1]"]);
         assert_eq!(spans("then (x = 0) is true."), ["(x = 0)"]);
+    }
+
+    #[test]
+    fn should_read_a_long_spaced_run_once_when_it_trims_to_its_balanced_prefix() {
+        let text = format!("x = ({}", " 1 +".repeat(8000));
+        let mut run: Vec<Token> = tokenize(&text).into_iter().map_while(|token| token).collect();
+        assert!(run.len() > 10_000, "the run holds {} tokens", run.len());
+        let read = trim_to_balanced(&text, &mut run);
+        assert!(read <= text.chars().count(), "{read} characters read for a text of {}", text.len());
+        assert!(run.len() <= 2, "the run keeps {} tokens", run.len());
     }
 
     #[test]
