@@ -181,7 +181,8 @@ pub(super) fn visit_matches<'s, E>(
 /// One hit per span in source order: a detector whose keyword matched, then
 /// the earliest requested country, then registry order.
 fn winners(mut hits: Vec<Hit>) -> Vec<Hit> {
-    // Keys are unique (one detector never yields one span twice), so the in-place unstable sort is deterministic. ~keep
+    // Keys are unique (one detector never yields one span twice), so the unstable in-place
+    // sort is deterministic and needs no scratch buffer. ~keep
     hits.sort_unstable_by_key(|hit| (hit.start, hit.end, !hit.keyword, hit.country_rank, hit.index));
     hits.dedup_by_key(|hit| (hit.start, hit.end));
     hits
@@ -304,7 +305,8 @@ mod tests {
         let text = format!("{}IdNr 65938214002", "IdNr\n".repeat(10_000));
         let (result, charged) = charged_scan(&text, 4096);
         assert!(matches!(result, Err(total) if total > 4096), "{result:?}");
-        assert!(charged <= 4096 + 2 * 10_001 * size_of::<(usize, usize)>());
+        // Buffers grow by doubling, so the refused growth is at most the budget again. ~keep
+        assert!(charged <= 2 * 4096, "{charged}");
     }
 
     #[test]
