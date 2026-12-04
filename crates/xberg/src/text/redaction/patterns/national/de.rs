@@ -352,6 +352,12 @@ mod tests {
     }
 
     #[test]
+    fn tax_id_with_one_digit_four_times_does_not_match_despite_valid_checksum() {
+        assert_eq!(texts("Steuer-ID 12131415674", PiiCategory::TaxId), none());
+        assert_eq!(texts("12 131 415 674", PiiCategory::TaxId), none());
+    }
+
+    #[test]
     fn pension_insurance_number_matches_spaced_compact_and_in_sentence_forms() {
         assert_eq!(
             found(
