@@ -721,7 +721,7 @@ Xberg supports 107 file formats across 140 unique file extensions and accepts 53
 | Category          | Example extensions                                       | Notes                               |
 | ----------------- | -------------------------------------------------------- | ----------------------------------- |
 | **PDF**           | `.pdf`                                                   | Native text + OCR for scanned pages |
-| **Images**        | `.png`, `.jpg`, `.jpeg`, `.tiff`, `.bmp`, `.webp`, `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif` | OCR backend; HEIC/HEIF/AVIF need `heic` feature + libheif |
+| **Images**        | `.png`, `.jpg`, `.jpeg`, `.tiff`, `.bmp`, `.webp`, `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif` | OCR backend; HEIC/HEIF/AVIF need the `heic` feature |
 | **Office**        | `.docx`, `.pptx`, `.xlsx`, `.odt`, `.ods`, `.odp`        | Modern + OpenDocument via native parsers |
 | **Legacy Office** | `.doc`, `.ppt`, `.pps`, `.wpd`, `.wp`, `.wp5`, `.wp6`    | Native OLE/CFB parsing; WordPerfect via libwpd |
 | **Email**         | `.eml`, `.msg`, `.pst`                                   | Full support including attachments  |
@@ -751,11 +751,10 @@ provenance fields (Copyright, ImageDescription, ImageUniqueID).
 
 EXIF works on every target, including `wasm-target` and `android-target`,
 because `nom-exif` is pure Rust. HEIC / HEIF / AVIF pixel decoding requires
-the `heic` Cargo feature and the system `libheif` library, and is therefore
-**native-only** — see the [installation guide](/getting-started/installation/#heif--heic--avif-support).
+the `heic` Cargo feature — see the [installation guide](/getting-started/installation/#heif--heic--avif-support).
 
 When the `heic` feature is enabled, HEIC / HEIF / AVIF inputs are decoded to
-RGBA via `libheif`, re-encoded as PNG, and then flow through the standard
+RGBA by the pure-Rust `heifer` crate, re-encoded as PNG, and then flow through the standard
 OCR / layout pipeline. EXIF is read from the original HEIC bytes before the
 PNG re-encode so no metadata is lost.
 

@@ -3,8 +3,9 @@
 
 GH#1387 / task #339. `crates/xberg-ffi/Cargo.toml` selects the core crate's
 features by hand rather than via `full`, because `cf7fa0533d` had to drop
-`full` to keep `libheif-sys`/candle out of Swift's cargo-zigbuild Linux
-targets. That hand-written list silently lost eight formats, and every
+`full` to keep the then-native `libheif-sys` and candle out of Swift's
+cargo-zigbuild Linux targets (`heic` is now pure Rust via `heifer`, while candle
+still keeps `full` excluded). That hand-written list silently lost eight formats, and every
 non-Windows .NET / Go / Java-native / C-tarball artifact shipped without them.
 
 `a0583843a3` put the formats back in the manifest -- but that manifest is
@@ -86,7 +87,7 @@ def manifest_core_features(manifest: Path) -> tuple[str, list[str]]:
     """Return the (cfg, features) of the ffi manifest's desktop `xberg` dependency.
 
     The manifest declares `xberg` once per platform under `[target.'cfg(..)'.dependencies]`.
-    Only the desktop entry -- the `cfg(not(any(android, ios, windows, macos-x86_64)))`
+    Only the desktop entry -- the `cfg(not(any(android, ios, windows)))`
     catch-all -- carries the format features; the mobile and Windows entries deliberately
     request a single narrow target feature instead. Picking the wrong one silently makes
     this check vacuous, so select the entry with the largest feature list and report which
@@ -116,7 +117,7 @@ def check(alef_toml: Path) -> int:
         source_features = alef_crate_features(alef_toml, "ffi")
         # The swift crate keeps its own hand-maintained copy of the same list. It has no
         # output-side counterpart to check: the generated packages/swift/rust/Cargo.toml reaches
-        # the formats through `ffi_features = ["full-no-heic"]` on the xberg-ffi edge, not through
+        # the formats through `ffi_features = ["full-no-candle"]` on the xberg-ffi edge, not through
         # a granular list. Guarding the source side is what stops the two drifting -- swift was
         # missing `wordperfect` while ffi had all eight, and this script did not catch it because
         # it only ever looked at ffi. ~keep
@@ -135,7 +136,7 @@ def check(alef_toml: Path) -> int:
     swift_consequence = (
         "The swift crate keeps its own copy of this list. A missing leaf is inert for codegen "
         "today (nothing in the parsed sources is gated on these literals) and the formats still "
-        'reach the build through `ffi_features = ["full-no-heic"]` -- but that makes the dep '
+        'reach the build through `ffi_features = ["full-no-candle"]` -- but that makes the dep '
         "array correct only by accident of what the ffi edge carries. Narrow that edge the way "
         "cf7fa0533d narrowed `full` and swift silently loses the format while the format table "
         "keeps advertising it."
@@ -154,8 +155,8 @@ def check(alef_toml: Path) -> int:
         if "full" in features:
             _fail(
                 f"{label} lists `full`. That covers the formats transitively, but "
-                f"cf7fa0533d removed it deliberately: `full` pulls in libheif-sys and "
-                f"candle, which break Swift's cargo-zigbuild Linux targets. Restore the "
+                f"cf7fa0533d removed it deliberately: `full` pulls in candle, which "
+                f"breaks Swift's cargo-zigbuild Linux targets. Restore the "
                 f"granular list instead ({path})."
             )
             failed = True
