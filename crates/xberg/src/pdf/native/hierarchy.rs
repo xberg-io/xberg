@@ -1215,7 +1215,8 @@ fn resolve_untyped_pagination(
         page_text_data.page_height,
     ));
     // Each case maps the run's physical box to the rows `(low, high)` of the display, high being the display top.
-    let (frame, display_rows): (PageBandFrame, fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32)) = match rotation {
+    type DisplayRows = fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32);
+    let (frame, display_rows): (PageBandFrame, DisplayRows) = match rotation {
         90 => (PageBandFrame::new(-left, -right), |r| (-(r.x + r.width), -r.x)),
         180 => (PageBandFrame::new(-bottom, -top), |r| (-(r.y + r.height), -r.y)),
         270 => (PageBandFrame::new(right, left), |r| (r.x, r.x + r.width)),
