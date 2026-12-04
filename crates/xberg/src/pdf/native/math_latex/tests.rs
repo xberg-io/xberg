@@ -2205,6 +2205,40 @@ fn an_operator_within_two_ems_of_a_stacked_fraction_binds_to_it() {
 
 #[test]
 fn an_operator_beyond_the_axis_reach_stays_apart_from_a_stacked_fraction() {
-    let spans = fraction_with_trailing_axis("+", "CMR12", 18.0);
+    let spans = fraction_with_trailing_axis("+", "CMR12", 30.0);
     assert!(rewrite_math_spans(&spans).is_none());
+}
+
+/// A script `2` on a base `y`, a row `x` stacked 15 points below it, and one axis glyph between the
+/// rows whose left edge lies `gap` points right of both. Whether the script's row binding reaches
+/// the lower row.
+fn binding_reaches_across(axis: &str, font: &str, gap: f32) -> bool {
+    use super::{Piece, binding::RowBinding};
+    let spans = [
+        span("y", "CMMI10", 10.0, 100.0, 5.5, 700.0),
+        span("2", "CMR10", 7.0, 105.6, 3.5, 704.0),
+        span("x", "CMMI10", 10.0, 100.0, 5.0, 685.0),
+        span(axis, font, 10.0, 109.1 + gap, 7.8, 692.0),
+    ];
+    let pieces: Vec<Piece> = spans
+        .iter()
+        .enumerate()
+        .map(|(index, source)| Piece::new(index, source, source.bbox.y).expect("an upright span"))
+        .collect();
+    let by_base = [&pieces[2], &pieces[0], &pieces[1]];
+    let prose = [&pieces[3]];
+    let binding = RowBinding::of(&pieces[1], &by_base, &prose, 10.0).expect("the script hangs on y");
+    binding.reaches(&pieces[2], &by_base, &prose)
+}
+
+#[test]
+fn a_relation_within_two_ems_of_both_rows_is_their_axis_and_one_beyond_it_is_not() {
+    assert!(binding_reaches_across("=", "CMR10", 15.0), "1.5 em");
+    assert!(!binding_reaches_across("=", "CMR10", 25.0), "2.5 em");
+}
+
+#[test]
+fn prose_within_one_em_of_both_rows_is_their_axis_and_prose_beyond_it_is_not() {
+    assert!(binding_reaches_across("of", "Times-Roman", 7.5), "0.75 em");
+    assert!(!binding_reaches_across("of", "Times-Roman", 15.0), "1.5 em");
 }
