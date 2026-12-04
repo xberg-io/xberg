@@ -805,7 +805,9 @@ fn is_math_punctuation(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_math_annotations, relations_join_operands, relations_side_by_side};
+    use super::{
+        Token, inline_math_annotations, relations_join_operands, relations_side_by_side, tokenize, trim_to_balanced,
+    };
 
     fn spans(text: &str) -> Vec<&str> {
         inline_math_annotations(text)
@@ -852,7 +854,11 @@ mod tests {
         let mut run: Vec<Token> = tokenize(&text).into_iter().map_while(|token| token).collect();
         assert!(run.len() > 10_000, "the run holds {} tokens", run.len());
         let read = trim_to_balanced(&text, &mut run);
-        assert!(read <= text.chars().count(), "{read} characters read for a text of {}", text.len());
+        assert!(
+            read <= text.chars().count(),
+            "{read} characters read for a text of {}",
+            text.len()
+        );
         assert!(run.len() <= 2, "the run keeps {} tokens", run.len());
     }
 
