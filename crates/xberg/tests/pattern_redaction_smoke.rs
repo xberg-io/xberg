@@ -330,13 +330,14 @@ fn redacts_german_tax_ids_with_country_and_identifier_in_the_report() {
         ..RedactionConfig::default()
     };
     redaction.validate().expect("DE has national identifier detectors");
+    // The bare tax ID on the last line is valid but more than 48 bytes from any keyword. ~keep
     let result = run_with_config(
-        "Steuer-ID: 65938214002 und 27 253 248 901. Bestellung 65938214002x.",
+        "Steuer-ID: 65938214002 und 27 253 248 901.\nBestellungen dieser Woche wurden heute verschickt.\n65938214002",
         redaction,
     );
     assert_eq!(
         result.content,
-        "Steuer-ID: [TAX_ID_1] und [TAX_ID_2]. Bestellung 65938214002x."
+        "Steuer-ID: [TAX_ID_1] und [TAX_ID_2].\nBestellungen dieser Woche wurden heute verschickt.\n65938214002"
     );
     let report = result.redaction_report.expect("report");
     let findings = report
