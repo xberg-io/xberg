@@ -5,10 +5,6 @@ description: |
   Features robust caching with architecture/version awareness, timeout handling, and retry logic.
 
 inputs:
-  libheif-version:
-    description: "Linux libheif runtime; 1.19.8 is an explicit ABI-floor experiment only"
-    required: false
-    default: "1.23.7"
   enable-retry:
     description: Enable retry logic with exponential backoff
     required: false
@@ -62,28 +58,9 @@ runs:
           tesseract-linux-${{ runner.arch }}-v5-
           tesseract-linux-${{ runner.arch }}-
 
-    - name: Identify Linux distribution for libheif cache
-      if: runner.os == 'Linux'
-      id: libheif-linux-distro
-      shell: bash
-      run: |
-        set -euo pipefail
-        source /etc/os-release
-        printf 'distro=%s-%s\n' "$ID" "${VERSION_ID:-rolling}" >>"$GITHUB_OUTPUT"
-
-    - name: Restore libheif cache (Linux)
-      if: runner.os == 'Linux'
-      id: cache-libheif-linux
-      uses: actions/cache@v6
-      with:
-        path: /tmp/libheif-cache
-        key: libheif-linux-${{ steps.libheif-linux-distro.outputs.distro }}-${{ runner.arch }}-v${{ inputs.libheif-version }}-cache-v8
-
     - name: Install dependencies (Linux)
       if: runner.os == 'Linux'
       shell: bash
-      env:
-        LIBHEIF_VERSION: ${{ inputs.libheif-version }}
       run: scripts/ci/install-system-deps/install-linux.sh
 
     - name: Identify MSVC toolset for Windows native caches
@@ -133,17 +110,13 @@ runs:
           C:\ProgramData\chocolatey\lib\cmake
         key: cmake-windows-${{ runner.arch }}-4.4.4-v2
 
-    - name: Cache libheif + boost + zlib vcpkg (Windows)
+    - name: Cache boost + zlib vcpkg (Windows)
       if: runner.os == 'Windows'
-      id: cache-libheif-windows
+      id: cache-vcpkg-windows
       uses: actions/cache@v6
       with:
         path: C:\xberg-vcpkg-5363acb7
-        # v7: libheif moved from the static x64-windows-static-md triplet to the dynamic
-        # x64-windows one (LGPL obligations, #3339); a v6 cache holds no DLLs. ~keep
-        key: libheif-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v1.23.7-vcpkg-5363acb7-v7
-        restore-keys: |
-          libheif-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v1.23.7-vcpkg-5363acb7-v7-
+        key: vcpkg-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-vcpkg-5363acb7-boost-zlib-v1
 
     - name: Install dependencies (Windows)
       if: runner.os == 'Windows'
@@ -152,5 +125,5 @@ runs:
         TESSERACT_CACHE_HIT: ${{ steps.cache-tesseract-windows.outputs.cache-hit }}
         LLVM_CACHE_HIT: ${{ steps.cache-llvm-windows.outputs.cache-hit }}
         CMAKE_CACHE_HIT: ${{ steps.cache-cmake-windows.outputs.cache-hit }}
-        LIBHEIF_CACHE_HIT: ${{ steps.cache-libheif-windows.outputs.cache-hit }}
+        VCPKG_CACHE_HIT: ${{ steps.cache-vcpkg-windows.outputs.cache-hit }}
       run: pwsh -File scripts/ci/install-system-deps/install-windows.ps1

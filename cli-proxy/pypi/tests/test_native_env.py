@@ -68,3 +68,20 @@ def test_should_pass_the_magazine_setting_to_the_bundled_binary(
 
     assert exited.value.code == 0
     assert report.read_text() == expected
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "AMD64"])
+def test_should_reject_intel_macos_as_unsupported(monkeypatch, machine: str) -> None:
+    _use_system(monkeypatch, "Darwin")
+    monkeypatch.setattr(downloader.platform, "machine", lambda: machine)
+
+    with pytest.raises(RuntimeError, match="Intel macOS"):
+        downloader._target_triple()
+
+
+@pytest.mark.parametrize("machine", ["arm64", "aarch64"])
+def test_should_resolve_apple_silicon_macos(monkeypatch, machine: str) -> None:
+    _use_system(monkeypatch, "Darwin")
+    monkeypatch.setattr(downloader.platform, "machine", lambda: machine)
+
+    assert downloader._target_triple() == "aarch64-apple-darwin"

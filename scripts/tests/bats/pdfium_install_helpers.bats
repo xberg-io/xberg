@@ -252,17 +252,27 @@ prepare_macos_archive() {
 
 @test "macOS PDFium system installer requires a trusted manifest for a custom version" {
 	prepare_macos_archive
-	export PDFIUM_VERSION=9999 PDFIUM_ARCH=x86_64
+	export PDFIUM_VERSION=9999
 	run bash "$XBERG_WORK/scripts/install-system-pdfium-macos.sh"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'Expected exactly one pinned SHA-256 for 9999-pdfium-mac-x64.tgz'
+	xberg_assert_output_contains 'Expected exactly one pinned SHA-256 for 9999-pdfium-mac-arm64.tgz'
 	xberg_assert_trace_empty
 	[ ! -e "$PREFIX" ]
 
 	export PDFIUM_CHECKSUMS_FILE="$XBERG_WORK/custom.sha256"
-	pin_fixture_archive 9999 mac x64 >"$PDFIUM_CHECKSUMS_FILE"
+	pin_fixture_archive 9999 mac arm64 >"$PDFIUM_CHECKSUMS_FILE"
 	run bash "$XBERG_WORK/scripts/install-system-pdfium-macos.sh"
 	xberg_assert_status 0
-	xberg_assert_output_contains '9999-pdfium-mac-x64.tgz: SHA-256 verified'
+	xberg_assert_output_contains '9999-pdfium-mac-arm64.tgz: SHA-256 verified'
 	grep -Fxq 'Version: 9999' "$PREFIX/lib/pkgconfig/pdfium.pc"
+}
+
+@test "macOS PDFium system installer rejects Intel macOS before downloading" {
+	prepare_macos_archive
+	export PDFIUM_ARCH=x86_64
+	run bash "$XBERG_WORK/scripts/install-system-pdfium-macos.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only'
+	xberg_assert_trace_empty
+	[ ! -e "$PREFIX" ]
 }

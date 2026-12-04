@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Vendor a macOS .node's non-system dylib closure (the libheif stack) beside
+# Vendor a macOS .node's non-system dylib closure beside
 # it, rewrite absolute load commands to @loader_path, and ad-hoc re-sign, so
 # the darwin package dlopens without anything preinstalled. ONNX Runtime is
 # untouched: @rpath-relocatable and resolved by co-location.
@@ -87,7 +87,7 @@ while [ $i -lt ${#queue[@]} ]; do
     if [ ! -f "$DIR/$b" ]; then
       src="$(resolve "$dep")"
       # Homebrew bottles target the runner's own macOS and would raise the
-      # package's floor; the heif closure comes from build-macos-heif-deps.sh. ~keep
+      # package's floor. ~keep
       case "$src" in
       /opt/homebrew/* | /usr/local/*)
         echo "::error::refusing to vendor Homebrew dylib $dep"

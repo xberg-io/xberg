@@ -298,7 +298,7 @@ fn color_operation(operator: &str, color: Color) -> Operation {
 /// Two decimal places is a hundredth of a point, well below anything visible, and keeps
 /// the content streams short.
 fn real(value: f32) -> Object {
-    let rounded = (value * 100.0).round() / 100.0;
+    let rounded = (f64::from(value) * 100.0).round() / 100.0;
     if rounded.fract() == 0.0 {
         Object::Integer(rounded as i64)
     } else {

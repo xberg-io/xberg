@@ -20,7 +20,7 @@ fn main() {
         // The executable exports ~5k C/C++ symbols from its static libraries, 18 of them weak, which
         // makes dyld coalesce weak definitions across every loaded image at each start, and keeps
         // unused exported C code alive through -dead_strip. Nothing resolves symbols from it: the
-        // libraries it dlopens (ONNX Runtime, libheif and its codecs, tree-sitter grammars) import
+        // libraries it dlopens (ONNX Runtime, tree-sitter grammars) import
         // only system libraries and each other. ~keep
         println!("cargo:rustc-link-arg-bins=-Wl,-no_exported_symbols");
     } else if target.contains("linux") {

@@ -318,12 +318,6 @@ class BuildInputTest(unittest.TestCase):
     def setUp(self) -> None:
         self.inputs = notices_sources.build_inputs(ROOT)
 
-    def test_libheif_versions_come_from_the_build_script_and_dockerfiles(self) -> None:
-        versions = self.inputs.versions("libheif")
-        assert len(versions) == 1
-        assert re.fullmatch(r"\d+\.\d+\.\d+", versions[0])
-        assert len({pin.sha256 for pin in self.inputs.pins["libheif"]}) == 1
-
     def test_a_final_alias_stage_ships_the_packages_of_the_stage_it_names(self) -> None:
         lines = [
             "FROM rust:1 AS builder",
@@ -342,15 +336,6 @@ class BuildInputTest(unittest.TestCase):
     def test_the_debian_images_disclose_their_distribution_packages(self) -> None:
         providers = {dist.provider for dists in self.inputs.distributions.values() for dist in dists}
         assert any(provider.startswith("Debian ") for provider in providers), providers
-
-    def test_libaom_tracks_both_pinned_profiles(self) -> None:
-        assert len(self.inputs.versions("libaom")) >= 2
-
-    def test_each_pinned_version_keeps_its_own_url(self) -> None:
-        for version in ("3.15.2", "3.15.3"):
-            pin = self.inputs.pin("libaom", version)
-            assert pin.url.endswith(f"libaom-{version}.tar.gz"), pin.url
-            assert pin.sha256
 
     def test_a_swapped_release_url_is_rejected(self) -> None:
         pins = [
@@ -390,29 +375,9 @@ class BuildInputTest(unittest.TestCase):
     def test_every_input_has_a_vendored_manifest_row(self) -> None:
         components = notices_sources.load_manifest(ROOT)
         resolved = notices_sources.resolve_texts(self.inputs, components)
-        assert "libheif" in resolved
-        assert "x265" in resolved
-
-    def test_windows_channel_discloses_the_vcpkg_patches(self) -> None:
-        notices_sources.attach_channels(ROOT, self.inputs)
-        windows = self.inputs.channel("windows-cli")
-        assert windows.patched
-        assert windows.build == "vcpkg-port"
-        vcpkg = notices_sources.load_vcpkg(ROOT)
-        assert vcpkg is not None
-        patched = {port.name for port in vcpkg.ports if port.patches}
-        assert {"libheif", "libde265", "aom"} <= patched
-
-    def test_source_built_channels_are_marked_unmodified(self) -> None:
-        notices_sources.attach_channels(ROOT, self.inputs)
-        assert not self.inputs.channel("elixir-macos-arm64").patched
-        assert not self.inputs.channel("php-macos-arm64").patched
-
-    def test_the_offer_covers_the_gpl_elixir_archive(self) -> None:
-        notices_sources.attach_channels(ROOT, self.inputs)
-        offers = notices_sources.load_offers(ROOT)
-        notices_sources.assert_offers(ROOT, self.inputs, offers)
-        assert any("elixir-macos-arm64" in offer.channels for offer in offers)
+        assert "tesseract" in resolved
+        # heifer replaced libheif: no native HEIF/HEVC/AV1 codec may reappear in the bundle.
+        assert not {"libheif", "libde265", "libaom", "x265", "libdav1d"} & set(resolved)
 
     def test_pdfium_pin_comes_from_the_pin_file(self) -> None:
         revision = (ROOT / "scripts/pdfium-version").read_text().strip()

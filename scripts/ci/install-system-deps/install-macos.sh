@@ -20,7 +20,7 @@ if [[ -d "/usr/local/bin" ]]; then
 fi
 
 retry_with_backoff brew update
-for formula in cmake tesseract leptonica tesseract-lang libmagic libheif boost pkg-config; do
+for formula in cmake tesseract leptonica tesseract-lang libmagic boost pkg-config; do
   if brew list "$formula" &>/dev/null; then
     retry_with_backoff brew upgrade "$formula"
   fi
@@ -72,15 +72,6 @@ if ! brew list libmagic &>/dev/null; then
   }
 else
   echo "✓ libmagic already installed"
-fi
-
-if ! brew list libheif &>/dev/null; then
-  echo "Installing libheif..."
-  retry_with_backoff brew install libheif || {
-    echo "::warning::Failed to install libheif after retries"
-  }
-else
-  echo "✓ libheif already installed"
 fi
 
 if ! brew list boost &>/dev/null; then

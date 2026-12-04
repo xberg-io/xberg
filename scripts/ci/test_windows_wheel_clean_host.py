@@ -314,7 +314,8 @@ class CleanHostGuards(unittest.TestCase):
         assert "default: all" in workflow
         assert "inputs.platform == 'windows'" in workflow
         assert "'[\"windows-2022\"]'" in workflow
-        assert '\'["ubuntu-latest","ubuntu-24.04-arm","windows-2022","macos-26","macos-26-intel"]\'' in workflow
+        assert '\'["ubuntu-latest","ubuntu-24.04-arm","windows-2022","macos-26"]\'' in workflow
+        assert "macos-26-intel" not in workflow
 
 
 class RuntimeModuleGuards(unittest.TestCase):

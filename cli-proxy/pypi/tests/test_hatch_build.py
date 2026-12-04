@@ -60,8 +60,8 @@ def test_should_include_linux_shared_libraries_beside_the_binary(tmp_path: Path,
             f"stage/{name}": data
             for name, data in (
                 ("xberg", b"\x7fELF"),
-                ("libheif.so.1", b"lib"),
-                ("libde265.so.0", b"lib"),
+                ("libonnxruntime.so", b"lib"),
+                ("libexample.so.0", b"lib"),
             )
         },
         monkeypatch,
@@ -69,8 +69,8 @@ def test_should_include_linux_shared_libraries_beside_the_binary(tmp_path: Path,
 
     assert _included(build_data) == {
         f"xberg_cli/bin/{_GNU_TARGET}/xberg",
-        f"xberg_cli/bin/{_GNU_TARGET}/libheif.so.1",
-        f"xberg_cli/bin/{_GNU_TARGET}/libde265.so.0",
+        f"xberg_cli/bin/{_GNU_TARGET}/libonnxruntime.so",
+        f"xberg_cli/bin/{_GNU_TARGET}/libexample.so.0",
     }
 
 
@@ -82,7 +82,7 @@ def test_should_preserve_relative_paths_of_the_musl_lib_tree(tmp_path: Path, mon
             "stage/xberg": b"#!/bin/sh\n",
             "stage/xberg.bin": b"\x7fELF",
             "stage/lib/ld-musl-x86_64.so.1": b"ld",
-            "stage/lib/libheif.so.1": b"lib",
+            "stage/lib/libexample.so.1": b"lib",
         },
         monkeypatch,
     )
@@ -97,15 +97,15 @@ def test_should_still_include_dylibs_on_macos(tmp_path: Path, monkeypatch) -> No
     build_data = _build(
         tmp_path,
         _DARWIN_TARGET,
-        {"stage/xberg": b"\xcf\xfa\xed\xfe", "stage/libheif.1.dylib": b"lib"},
+        {"stage/xberg": b"\xcf\xfa\xed\xfe", "stage/libexample.1.dylib": b"lib"},
         monkeypatch,
     )
 
-    assert f"xberg_cli/bin/{_DARWIN_TARGET}/libheif.1.dylib" in _included(build_data)
+    assert f"xberg_cli/bin/{_DARWIN_TARGET}/libexample.1.dylib" in _included(build_data)
 
 
-def test_should_reject_a_gnu_wheel_with_no_libheif_staged(tmp_path: Path, monkeypatch) -> None:
-    with pytest.raises(RuntimeError, match=r"no libheif\.so"):
+def test_should_reject_a_gnu_wheel_with_no_onnx_runtime_staged(tmp_path: Path, monkeypatch) -> None:
+    with pytest.raises(RuntimeError, match=r"no libonnxruntime\.so"):
         _build(tmp_path, _GNU_TARGET, {"stage/xberg": b"\x7fELF"}, monkeypatch)
 
 

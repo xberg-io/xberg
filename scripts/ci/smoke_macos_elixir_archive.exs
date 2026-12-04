@@ -4,12 +4,11 @@ defmodule MacosElixirArchiveSmoke do
   @moduledoc false
 
   @use_block ~r/^  use RustlerPrecompiled,.*?force_build:[^\n]*$/ms
-  @codec ~r/^lib(?:heif|x265|de265|aom)(?:\.\d+)+\.dylib$/
-  @codec_count 4
-  @project_notices ["LICENSE", "THIRD_PARTY_LICENSES.md", "GPL-SOURCE-OFFER.txt"]
+  @codec ~r/^lib(?:heif|x265|de265|aom)/
+  @project_notices ["LICENSE", "THIRD_PARTY_LICENSES.md"]
   @size 64
 
-  # Synthetic 64 × 64 gradient, encoded independently through pinned x265
+  # Synthetic 64 x 64 gradient, encoded independently through pinned x265
   # 4.3 and libaom 3.15.3. These are deliberately small non-corpus controls.
   @heic_hash "4fc4171ff78864c8d0bfdd52af01eb8f30020a636132c037a4ac9c172cfb85cc"
   @avif_hash "43b824636e65ec008ad692dff3c3f0391aca73d554ec598c274dd217cf3e1239"
@@ -33,22 +32,17 @@ defmodule MacosElixirArchiveSmoke do
   sQiHGbOPGGBKDEnuOfPlWlqfToze2cihQM+GNhqH9kA=
   """
 
-  def run([mode, archive, native_source, unpacked])
-      when mode in ["encode-decode", "missing-x265"] do
+  def run([archive, native_source, unpacked]) do
     verify_hosted_beam!()
     unpacked = Path.expand(unpacked)
-    {nif, codecs} = extract!(Path.expand(archive), unpacked)
-    if mode == "missing-x265", do: withhold_x265!(unpacked, codecs)
+    nif = extract!(Path.expand(archive), unpacked)
     load_nif!(native_source, Path.rootname(nif))
-
-    if mode == "missing-x265", do: raise("NIF unexpectedly loaded without its x265 sibling")
-
     verify_codecs!(unpacked)
-    verify_loaded_paths!(unpacked, codecs)
+    verify_loaded_paths!(nif)
   end
 
   def run(_args) do
-    raise("usage: elixir smoke_macos_elixir_archive.exs MODE ARCHIVE NATIVE_EX EMPTY_DIRECTORY")
+    raise("usage: elixir smoke_macos_elixir_archive.exs ARCHIVE NATIVE_EX EMPTY_DIRECTORY")
   end
 
   defp verify_hosted_beam! do
@@ -78,35 +72,15 @@ defmodule MacosElixirArchiveSmoke do
     :ok = :erl_tar.extract({:binary, bytes}, [:compressed, cwd: String.to_charlist(directory)])
 
     members = File.ls!(directory)
-    count = length(members)
-
-    for name <- @project_notices ++ ["sources.tsv", "notices.sha256"] do
-      true = name in members
-    end
-
-    # The NIF, the codecs, the project notices, every file notices.sha256 lists and the manifest
-    # itself; macos_elixir_archive.py owns the exact inventory, so the count follows its manifest. ~keep
-    listed =
-      directory
-      |> Path.join("notices.sha256")
-      |> File.read!()
-      |> String.split("\n", trim: true)
-
-    ^count = 1 + @codec_count + length(@project_notices) + length(listed) + 1
-
     root = Path.basename(basename, ".tar.gz")
     [^root] = Enum.filter(members, &String.ends_with?(&1, ".so"))
-    codecs = Enum.filter(members, &Regex.match?(@codec, &1))
-    @codec_count = length(codecs)
+    [] = Enum.filter(members, &Regex.match?(@codec, &1))
 
-    IO.puts("OTP archive extraction verified #{count} members, SHA-256 #{hash}")
+    expected_members = Enum.sort([root | @project_notices])
+    ^expected_members = Enum.sort(members)
 
-    {Path.join(directory, root), codecs}
-  end
-
-  defp withhold_x265!(directory, codecs) do
-    [x265] = Enum.filter(codecs, &String.starts_with?(&1, "libx265."))
-    File.rm!(Path.join(directory, x265))
+    IO.puts("OTP archive extraction verified #{length(members)} members, SHA-256 #{hash}")
+    Path.join(directory, root)
   end
 
   defp load_nif!(source_path, nif) do
@@ -186,7 +160,7 @@ defmodule MacosElixirArchiveSmoke do
     document
   end
 
-  defp verify_loaded_paths!(directory, codecs) do
+  defp verify_loaded_paths!(nif) do
     {maps, 0} = System.cmd("/usr/sbin/lsof", ["-p", System.pid(), "-Fn"])
 
     mapped =
@@ -194,12 +168,10 @@ defmodule MacosElixirArchiveSmoke do
       |> String.split("\n")
       |> Enum.filter(&String.starts_with?(&1, "n/"))
       |> Enum.map(&String.trim_leading(&1, "n"))
-      |> Enum.filter(&Regex.match?(@codec, Path.basename(&1)))
-      |> Enum.sort()
 
-    expected = codecs |> Enum.map(&Path.join(directory, &1)) |> Enum.sort()
-    ^expected = mapped
-    Enum.each(mapped, &IO.puts("Loaded archive sibling #{&1}"))
+    [] = Enum.filter(mapped, &Regex.match?(@codec, Path.basename(&1)))
+    true = nif in mapped
+    IO.puts("Loaded verified archive NIF #{nif} with zero native codec libraries")
   end
 
   defp synthetic_pdf do

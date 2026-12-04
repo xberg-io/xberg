@@ -20,11 +20,6 @@ aarch64-apple-darwin)
   node_file="xberg-node.darwin-arm64.node"
   pdfium_file="libpdfium.dylib"
   ;;
-x86_64-apple-darwin)
-  platform_dir="darwin-x64"
-  node_file="xberg-node.darwin-x64.node"
-  pdfium_file="libpdfium.dylib"
-  ;;
 x86_64-pc-windows-msvc)
   platform_dir="win32-x64-msvc"
   node_file="xberg-node.win32-x64-msvc.node"

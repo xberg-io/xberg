@@ -96,7 +96,7 @@ jobs:
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-libheif-v1.23.0-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v2
+          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3
 
       - name: Setup Rust
         if: steps.ffi-cache.outputs.cache-hit != 'true'
@@ -265,33 +265,6 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      - name: Verify libheif installation (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          PKG_CONFIG_PATH: /usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}
-          LD_LIBRARY_PATH: /usr/local/lib:${LD_LIBRARY_PATH:-}
-        run: |
-          echo "Checking libheif installation..."
-          if [ -f /usr/local/lib/pkgconfig/libheif.pc ]; then
-            version=$(pkg-config --modversion libheif 2>/dev/null || echo "unknown")
-            echo "✓ Found libheif at /usr/local/lib (version: $version)"
-          elif pkg-config --exists libheif; then
-            version=$(pkg-config --modversion libheif)
-            location=$(pkg-config --variable=libdir libheif)
-            echo "⚠ libheif found at $location (version: $version), not /usr/local/lib"
-            if [ "$(printf '%s\n' "$version" "1.21" | sort -V | head -n1)" = "1.21" ] && [ "$version" != "1.21" ]; then
-              echo "::notice::System libheif version $version >= 1.21, should be compatible"
-            else
-              echo "::warning::System libheif version $version < 1.21, may cause ABI mismatches"
-            fi
-          else
-            echo "::error::libheif not found on system"
-            exit 1
-          fi
-          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH"
-
       - name: Setup ONNX Runtime
         uses: ./.github/actions/setup-onnx-runtime
         with:
@@ -442,7 +415,6 @@ jobs:
         run: |
           export PKG_CONFIG_PATH="${PWD}/crates/xberg-ffi:${PKG_CONFIG_PATH}"
           # Ensure /usr/local/lib is on LD_LIBRARY_PATH for source-built system libs
-          # (e.g., libheif 1.23.0 from install-system-deps, not apt's older version)
           export LD_LIBRARY_PATH="/usr/local/lib:${PWD}/target/release:${ORT_LIB_LOCATION}:${LD_LIBRARY_PATH}"
           echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"

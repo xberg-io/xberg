@@ -203,7 +203,7 @@ The secondary surfaces are re-scanned by the pattern engine (and custom terms/pa
 Rehydration is not exposed through the Python, TypeScript, or any other binding today. Everything in
 this section is a `xberg` Rust crate API, gated behind the `redaction-rehydrate` Cargo feature
 (`redaction-rehydrate = ["redaction", "dep:aes-gcm", "dep:scrypt", "dep:zeroize"]`). It ships in `full` and
-`full-no-heic`, but is off by default.
+`full-no-candle`, but is off by default.
 :::
 
 `TokenReplace` is the only strategy that is reversible. `Mask`, `Hash`, and `Drop` destroy the original

@@ -2,7 +2,7 @@
 
 The notice bundle must state the versions and provenance the build actually used, so nothing in
 this module types a version: every pin is parsed out of the build input that selects it --
-`scripts/ci/build-macos-heif-deps.sh`, the Dockerfiles, the OCR build scripts, the crates that
+the Dockerfiles, the OCR build scripts, the crates that
 vendor native sources, and the pinned asset checksum manifests. `generate-notices.py` renders
 those pins and `vendor-notice-sources.py` fetches their license texts, so a bumped pin either
 finds its vendored text or fails the freshness check.
@@ -23,9 +23,6 @@ MANIFEST_NAME = "SOURCES.toml"
 TEMPLATE_NAME = "THIRD_PARTY_LICENSES.md.in"
 OUTPUT_NAME = "THIRD_PARTY_LICENSES.md"
 
-DOCKER_URL = re.compile(
-    r"(?P<component>libheif|libde265|libaom|x265)[-_]v?(?P<version>\d+(?:\.\d+)+)\.(?:tar\.gz|tgz|zip)"
-)
 SHA256 = re.compile(r"\b[0-9a-f]{64}\b")
 ASSIGNMENT = re.compile(r"^(?P<name>[A-Z][A-Z0-9_]*)=[\"']?(?P<value>[^\"'\s]+)[\"']?$")
 HEX_DIGEST = re.compile(r"^(?P<digest>[0-9a-f]{64})\s+(?P<name>\S+)$")
@@ -34,10 +31,6 @@ CONST_STR = re.compile(r'const (?P<name>[A-Z0-9_]+): &str = "(?P<value>[^"]+)";'
 # apk/apt package names that carry each bundled component. The Dockerfile package list is the
 # only record of what the final image installs, so these map the two spellings and nothing else.
 DISTRO_PACKAGES = {
-    "libheif": ("libheif", "libheif-dev"),
-    "libde265": ("libde265", "libde265-dev", "libheif-libde265"),
-    "libaom": ("aom", "aom-dev", "libaom", "libheif-aom"),
-    "libdav1d": ("dav1d", "dav1d-dev", "libdav1d", "libdav1d7", "libheif-dav1d"),
     "onnxruntime": ("onnxruntime", "onnxruntime-dev"),
     "tesseract": ("tesseract", "libtesseract", "libtesseract-dev", "tesseract-ocr"),
     "leptonica": ("libleptonica", "libleptonica-dev"),
@@ -266,39 +259,6 @@ def _assignments(path: Path) -> dict[str, list[str]]:
     return values
 
 
-def _heif_script_pins(root: Path, inputs: BuildInputs) -> None:
-    script = root / "scripts/ci/build-macos-heif-deps.sh"
-    values = _assignments(script)
-    for name, versions in values.items():
-        if not name.endswith("_VERSION"):
-            continue
-        base = name.removesuffix("_VERSION")
-        digests = values.get(f"{base}_SHA256", [])
-        urls = values.get(f"{base}_URL", [])
-        if len(digests) != len(versions) or len(urls) not in (1, len(versions)):
-            raise ValueError(f"{script}: {name} has no matching digest/URL for every version")
-        for index, version in enumerate(versions):
-            sha256 = digests[index]
-            url = urls[index if len(urls) > 1 else 0]
-            inputs.add(Pin(base.lower(), version, sha256, url.replace(f"${name}", version), script.as_posix()))
-
-
-def _docker_pins(root: Path, inputs: BuildInputs) -> None:
-    for dockerfile in sorted((root / "docker").glob("Dockerfile*")):
-        lines = dockerfile.read_text(encoding="utf-8").splitlines()
-        for index, line in enumerate(lines):
-            match = DOCKER_URL.search(line)
-            if not match:
-                continue
-            digests = [found for row in lines[index : index + 4] for found in SHA256.findall(row)]
-            if not digests:
-                raise ValueError(f"{dockerfile}:{index + 1}: no digest beside {match.group(0)}")
-            url = next((token for token in line.split() if match.group(0) in token), match.group(0))
-            inputs.add(
-                Pin(match.group("component").lower(), match.group("version"), digests[0], url, dockerfile.as_posix())
-            )
-
-
 def _docker_arg(path: Path, name: str) -> str | None:
     match = re.search(rf"(?m)^ARG {name}=(\S+)$", path.read_text(encoding="utf-8"))
     return match.group(1) if match else None
@@ -499,102 +459,11 @@ def _workspace_version(root: Path) -> str:
     return match.group(1)
 
 
-def _windows_target(root: Path) -> str:
-    workflow = (root / ".github/workflows/publish.yaml").read_text(encoding="utf-8")
-    match = re.search(r"\{ os: windows-2022, target: (?P<target>[\w-]+) \}", workflow)
-    if match is None:
-        raise ValueError("publish.yaml has no Windows CLI matrix target")
-    return match.group("target")
-
-
-def _windows_baseline(root: Path) -> str:
-    script = root / "scripts/ci/install-system-deps/install-windows.ps1"
-    match = re.search(r"\$baseline = '([0-9a-f]{40})'", script.read_text(encoding="utf-8"))
-    if match is None:
-        raise ValueError(f"{script} has no pinned vcpkg baseline")
-    return match.group(1)
-
-
-def heif_feature_set(text: str) -> tuple[str, ...]:
-    """Read the libheif feature list from the Windows install script (ignoring comments)."""
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        match = re.search(r"libheif\[([a-z0-9,]+)\]", line)
-        if match:
-            return tuple(match.group(1).split(","))
-    raise ValueError("install-windows.ps1 names no libheif feature set")
-
-
-def _windows_components(script: str) -> tuple[str, ...]:
-    features = set(heif_feature_set(script))
-    components = ["libheif"]
-    for feature, component in (("libde265", "libde265"), ("aom", "libaom"), ("dav1d", "libdav1d")):
-        if feature in features:
-            components.append(component)
-    return tuple(components)
-
-
-def _channels(root: Path, inputs: BuildInputs, vcpkg: Vcpkg | None) -> list[Channel]:
-    """Derive how each published artifact builds the copyleft libraries it conveys."""
-    windows_components = _windows_components(
-        (root / "scripts/ci/install-system-deps/install-windows.ps1").read_text(encoding="utf-8")
-    )
-    windows_patched = bool(vcpkg and any(port.patches for port in vcpkg.ports if port.name in windows_components))
-    elixir_components = tuple(
-        component for component in ("libheif", "libde265", "libaom", "x265") if inputs.pins.get(component)
-    )
-    source_components = tuple(
-        component for component in ("libheif", "libde265", "libaom") if inputs.pins.get(component)
-    )
-    version = inputs.version
-    return [
-        Channel(
-            "windows-cli",
-            f"xberg-cli-{_windows_target(root)}.zip",
-            "vcpkg-port",
-            windows_components,
-            "scripts/ci/install-system-deps/install-windows.ps1",
-            vcpkg.baseline if vcpkg else "",
-            windows_patched,
-        ),
-        Channel(
-            "elixir-macos-arm64",
-            "macOS arm64 Elixir NIF archive",
-            "upstream-tarball",
-            elixir_components,
-            "scripts/ci/build-macos-heif-deps.sh",
-            version,
-            False,
-        ),
-        Channel(
-            "cli-source-builds",
-            "macOS and Linux CLI archives, Docker images and manylinux wheels",
-            "upstream-tarball",
-            source_components,
-            "scripts/ci/build-macos-heif-deps.sh, docker/Dockerfile.*",
-            version,
-            False,
-        ),
-        Channel(
-            "php-macos-arm64",
-            "macOS arm64 PHP extension archive",
-            "upstream-tarball-static",
-            tuple(component for component in source_components if component != "x265"),
-            "scripts/ci/build-macos-heif-deps.sh",
-            version,
-            False,
-        ),
-    ]
-
-
 def build_inputs(root: Path) -> BuildInputs:
     """Collect every pin, distribution package and font from the repository's build inputs."""
     inputs = BuildInputs()
     inputs.version = _workspace_version(root)
-    _heif_script_pins(root, inputs)
     for dockerfile in sorted((root / "docker").glob("Dockerfile*")):
-        _docker_pins(root, inputs)
         _docker_base(dockerfile, inputs)
     _ocr_pins(root, inputs)
     _tesseract_pins(root, inputs)
@@ -608,12 +477,9 @@ def build_inputs(root: Path) -> BuildInputs:
 
 
 def attach_channels(root: Path, inputs: BuildInputs) -> None:
-    """Add the channel table, which needs the vendored vcpkg port metadata."""
-    vcpkg = load_vcpkg(root)
-    baseline = _windows_baseline(root)
-    if vcpkg is None or vcpkg.baseline != baseline:
-        raise ValueError(f"no vendored vcpkg metadata for baseline {baseline}; run scripts/ci/vendor-notice-sources.py")
-    inputs.channels = _channels(root, inputs, vcpkg)
+    """Add the channel table. heifer decodes HEIC/HEIF/AVIF in Rust, so no published artifact
+    builds a copyleft native library any more and the table is empty."""
+    inputs.channels = []
 
 
 def load_manifest(root: Path) -> dict[str, Component]:

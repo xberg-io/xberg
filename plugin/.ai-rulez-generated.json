@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:be891aabd04eeb7a0ff7a03ef08525178445383ed478bfa5980f0be8a5e4e862",
+  "source_hash": "blake3:3162ed5c7a9310ebea4a7503f138524c3746ef42b3c24344246d35449f3028f9",
   "outputs": {
     ".agents/plugins/marketplace.json": {
       "content_hash": "blake3:4aa0304ff4c021c282876c972e3135524221a9d11c3a291bd8db4395f2cc1c86",
@@ -1563,7 +1563,7 @@
       "mode": "0644"
     },
     "scripts/mcp-launch.sh": {
-      "content_hash": "blake3:f4f7f241242f8590ac8e6b5eef5f0fc093883ee147e9d1f0ef13dadeff474763",
+      "content_hash": "blake3:f15dce01b66a8398d5a6ac4984c396c5ed322713eabd722c801b4d2adeeb3bd1",
       "mode": "0755"
     },
     "skills/xberg-batch-extraction/SKILL.md": {

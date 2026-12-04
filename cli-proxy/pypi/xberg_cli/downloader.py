@@ -49,7 +49,9 @@ def _target_triple() -> str:
         if machine in {"aarch64", "arm64"}:
             return "aarch64-apple-darwin"
         if machine in {"amd64", "x86_64"}:
-            return "x86_64-apple-darwin"
+            raise RuntimeError(
+                "Intel macOS (x86_64) is not supported; xberg-io ships Apple Silicon (arm64) builds only"
+            )
         raise RuntimeError(f"unsupported macOS arch: {machine}")
     raise RuntimeError(f"unsupported platform: {system} {machine}")
 

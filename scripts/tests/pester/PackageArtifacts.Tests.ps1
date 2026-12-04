@@ -67,14 +67,13 @@ Describe 'package-artifacts.ps1' {
 
     It 'should_place_the_napi_binary_under_the_platform_directory_for_<target>' -ForEach @(
         @{ Target = 'aarch64-apple-darwin'; PlatformDir = 'darwin-arm64' }
-        @{ Target = 'x86_64-apple-darwin'; PlatformDir = 'darwin-x64' }
         @{ Target = 'x86_64-pc-windows-msvc'; PlatformDir = 'win32-x64-msvc' }
         @{ Target = 'aarch64-pc-windows-msvc'; PlatformDir = 'win32-arm64-msvc' }
         @{ Target = 'x86_64-unknown-linux-gnu'; PlatformDir = 'linux-x64-gnu' }
         @{ Target = 'aarch64-unknown-linux-gnu'; PlatformDir = 'linux-arm64-gnu' }
         @{ Target = 'armv7-unknown-linux-gnueabihf'; PlatformDir = 'linux-arm-gnueabihf' }
     ) {
-        # The seven-way switch is the whole contract of this script: a wrong platform directory
+        # The six-way switch is the whole contract of this script: a wrong platform directory
         # publishes a binary npm will never resolve for that platform.
         $root = New-Workspace
         $nodeFile = "$script:NodePrefix.$PlatformDir.node"

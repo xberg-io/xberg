@@ -489,7 +489,7 @@ def build(root: Path, *, rust_inventory: Path | None = None, native_inputs: Path
     sources.assert_offers(root, inputs, offers)
     texts_by_component = sources.resolve_texts(inputs, components)
     crates = read_rust_inventory(root, rust_inventory, spdx) if rust_inventory else collect_crates(root, graphs, spdx)
-    term, contact = sources.offer_terms(root, offers)
+    term, contact = sources.offer_terms(root, offers) if offers else ("", "")
     bundle = Bundle(
         inputs, components, texts_by_component, crates, graphs, spdx, offers, term, contact, sources.load_vcpkg(root)
     )
