@@ -1179,6 +1179,55 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     }
 }
 
+/// PROTOTYPE (design lane 3665c): the margin-only pages of this run, set by the route, and the
+/// candidate rule picked by `XBERG_3665C` (off, c, g, b). One document runs per process.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+static MARGIN_ONLY_PAGES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(crate) fn set_margin_only_pages(pages: &[u32]) {
+    if let Ok(mut held) = MARGIN_ONLY_PAGES.lock() {
+        *held = pages.to_vec();
+    }
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn is_margin_only_page(page: u32) -> bool {
+    MARGIN_ONLY_PAGES.lock().is_ok_and(|held| held.contains(&page))
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn candidate_3665c() -> Option<char> {
+    std::env::var("XBERG_3665C")
+        .ok()
+        .and_then(|value| value.chars().next())
+        .filter(|c| matches!(c, 'c' | 'g' | 'b'))
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn margin_page_first(
+    rule: char,
+    layer: &str,
+    read: &str,
+    boxes: Option<&super::document::PageLineBoxes>,
+    plain_rows: super::document::PlainOcrRows,
+    page_height: f32,
+) -> Option<super::document::LayerFirst> {
+    match (rule, boxes) {
+        ('g', Some(boxes)) => {
+            super::document::layer_lines_to_put_first_ungated(layer, read, false, Some(boxes), plain_rows)
+        }
+        ('b', Some(boxes)) => super::document::band_rows_to_put_first(
+            layer,
+            read,
+            boxes,
+            page_height,
+            crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION,
+        ),
+        _ => super::document::layer_lines_to_put_first_ungated(layer, read, true, None, plain_rows),
+    }
+}
+
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn mixed_layer_lines_to_put_first(
     layer: &str,
@@ -5041,12 +5090,27 @@ impl MixedOcrContext<'_> {
         let mut clean_native_ink_pages = std::collections::HashSet::new();
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let clean_native_ink_pages = std::collections::HashSet::new();
-        if let Some(layers) = self.page_layers.as_ref() {
+        let proto = candidate_3665c();
+        let proto_layers: Option<ahash::AHashMap<u32, String>> = proto.map(|_| {
+            let mut layers = self.page_layers.as_deref().cloned().unwrap_or_default();
+            for boundary in self.boundaries {
+                if is_margin_only_page(boundary.page_number)
+                    && !layers.contains_key(&boundary.page_number)
+                    && let Some(layer) = self.native_text.get(boundary.byte_start..boundary.byte_end)
+                    && !layer.trim().is_empty()
+                {
+                    layers.insert(boundary.page_number, layer.trim().to_string());
+                }
+            }
+            layers
+        });
+        if let Some(layers) = proto_layers.as_ref().or(self.page_layers.as_deref()) {
             let mut geometry = MergeGeometrySession::new(self.content, self.config);
             for (page_number, text) in accepted_replacements.iter_mut() {
                 if geometry.cancelled() {
                     break;
                 }
+                let proto_page = proto.filter(|_| is_margin_only_page(*page_number));
                 let ocr_scale = match self.ocr_raster_by_page.get(page_number) {
                     Some(&(width_px, height_px)) => {
                         let (width_pt, height_pt) =
@@ -5063,8 +5127,13 @@ impl MixedOcrContext<'_> {
                     .get(page_number)
                     .map_or(confirmation_text, String::as_str);
                 let boxes = layers.get(page_number).and_then(|layer| {
-                    if self.noise_verdict_pages.contains(page_number)
-                        || !super::document::ocr_confirms_layer(layer, confirmation_text, &self.ocr_output_thresholds)
+                    if !matches!(proto_page, Some('g' | 'b'))
+                        && (self.noise_verdict_pages.contains(page_number)
+                            || !super::document::ocr_confirms_layer(
+                                layer,
+                                confirmation_text,
+                                &self.ocr_output_thresholds,
+                            ))
                     {
                         return None;
                     }
@@ -5131,17 +5200,28 @@ impl MixedOcrContext<'_> {
                     && let Some(layer) = layers.get(page_number)
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
-                    && let Some(first) = mixed_layer_lines_to_put_first(
-                        source,
-                        independent_read,
-                        read,
-                        self.noise_verdict_pages.contains(page_number),
-                        &self.ocr_output_thresholds,
-                        boxes
-                            .as_ref()
-                            .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
-                        super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
-                    )
+                    && let Some(first) = (if let Some(rule) = proto_page {
+                        margin_page_first(
+                            rule,
+                            source,
+                            read,
+                            boxes.as_ref(),
+                            super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                            page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize).1,
+                        )
+                    } else {
+                        mixed_layer_lines_to_put_first(
+                            source,
+                            independent_read,
+                            read,
+                            self.noise_verdict_pages.contains(page_number),
+                            &self.ocr_output_thresholds,
+                            boxes
+                                .as_ref()
+                                .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
+                            super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                        )
+                    })
                 {
                     if let Some(warning) =
                         super::super::unmapped_glyphs::lost_glyph_warning(first.lost_glyphs, self.config)

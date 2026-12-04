@@ -1733,11 +1733,23 @@ pub(crate) fn layer_lines_to_put_first(
     noise_verdict: bool,
     thresholds: &OcrQualityThresholds,
     boxes: Option<&PageLineBoxes>,
-    mut plain_rows: PlainOcrRows,
+    plain_rows: PlainOcrRows,
 ) -> Option<LayerFirst> {
     if !noise_verdict && !ocr_confirms_layer(layer, ocr_text, thresholds) {
         return None;
     }
+    layer_lines_to_put_first_ungated(layer, ocr_text, noise_verdict, boxes, plain_rows)
+}
+/// PROTOTYPE (design lane 3665c): the rows of `layer` that `ocr_text` lacks, without the check that the
+/// OCR text confirms the layer.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn layer_lines_to_put_first_ungated(
+    layer: &str,
+    ocr_text: &str,
+    noise_verdict: bool,
+    boxes: Option<&PageLineBoxes>,
+    mut plain_rows: PlainOcrRows,
+) -> Option<LayerFirst> {
     let restore = match boxes {
         Some(boxes) if !noise_verdict => {
             let geometry = layer_lines_missing_and_owned(layer, boxes, &boxed_row_lines(ocr_text, boxes));
@@ -1756,6 +1768,35 @@ pub(crate) fn layer_lines_to_put_first(
         .into_iter()
         .filter(|row| plain_rows.take(&row.key))
         .map(|row| MisreadOcrRow { page, ..row })
+        .collect();
+    (!lines.is_empty()).then_some(LayerFirst {
+        lines,
+        lost_glyphs,
+        misread_ocr_rows,
+    })
+}
+/// PROTOTYPE (design lane 3665c, candidate b): every native row of the layer goes first, and every OCR
+/// row whose box centre lies in the top or bottom `band` share of the page height leaves the OCR text.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn band_rows_to_put_first(
+    layer: &str,
+    ocr_text: &str,
+    boxes: &PageLineBoxes,
+    page_height: f32,
+    band: f32,
+) -> Option<LayerFirst> {
+    let mut lines = layer_source_rows(layer).collect::<Vec<_>>().join("\n");
+    let lost_glyphs = super::super::unmapped_glyphs::strip_native_fragment(&mut lines);
+    let at = boxed_row_lines(ocr_text, boxes);
+    let misread_ocr_rows: Vec<MisreadOcrRow> = boxes
+        .ocr
+        .iter()
+        .zip(at)
+        .filter_map(|(row, line)| {
+            let centre = (row.bbox.top + row.bbox.bottom) / 2.0;
+            let in_band = centre < page_height * band || centre > page_height * (1.0 - band);
+            in_band.then(|| MisreadOcrRow::at_line(line?, &row.key, String::new()))
+        })
         .collect();
     (!lines.is_empty()).then_some(LayerFirst {
         lines,

@@ -244,6 +244,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    ocr::set_margin_only_pages(&margin_only);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
