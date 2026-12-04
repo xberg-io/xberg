@@ -231,6 +231,38 @@ mod tests {
     }
 
     #[test]
+    fn embed_reads_splade_logits_from_last_hidden_state_when_it_is_not_the_first_output() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        // "hello" encodes to three tokens. Pooling `pooler_output` would keep term 0,
+        // pooling `last_hidden_state` keeps term 2.
+        let model = constant_outputs_model(&[
+            (
+                "pooler_output",
+                &[1, 3, 3],
+                &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ),
+            (
+                "last_hidden_state",
+                &[1, 3, 3],
+                &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+            ),
+        ]);
+        let Some(session) = session(
+            "embed_reads_splade_logits_from_last_hidden_state_when_it_is_not_the_first_output",
+            &model,
+        ) else {
+            return;
+        };
+        let engine = SparseEmbeddingEngine::new(word_tokenizer(), session);
+
+        let embeddings = engine.embed(&["hello"], 8).unwrap();
+        assert_eq!(embeddings.len(), 1);
+        assert_eq!(embeddings[0].indices, [2]);
+        assert_eq!(embeddings[0].values, [1.0]);
+    }
+
+    #[test]
     fn sparse_output_precedence_reads_logits_then_last_hidden_state() {
         fn select(names: &[&'static str]) -> Option<&'static str> {
             crate::onnx::select_output_name(names, SPARSE_OUTPUT_PRECEDENCE)

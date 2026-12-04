@@ -506,6 +506,40 @@ mod tests {
     }
 
     #[test]
+    fn rerank_rejects_logits_without_one_score_per_document() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("logits", &[3], &[0.5, -1.0, 2.0])]);
+        let Some(session) = session("rerank_rejects_logits_without_one_score_per_document", &model) else {
+            return;
+        };
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        let scores = engine.rerank("hello", &["hello", "world", "hello"], 8).unwrap();
+        assert_eq!(scores, [0.5, -1.0, 2.0]);
+        let err = engine
+            .rerank("hello", &["hello", "world"], 8)
+            .expect_err("three logits for two documents must error");
+        assert!(matches!(err, RerankError::Shape(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn rerank_reads_the_logits_output_when_it_is_not_first() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[
+            ("hidden_states", &[2, 1], &[9.0, 9.0]),
+            ("logits", &[2, 1], &[0.5, -1.0]),
+        ]);
+        let Some(session) = session("rerank_reads_the_logits_output_when_it_is_not_first", &model) else {
+            return;
+        };
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        assert_eq!(engine.rerank("hello", &["hello", "world"], 8).unwrap(), [0.5, -1.0]);
+    }
+
+    #[test]
     fn rerank_output_precedence_reads_logits_before_the_first_output() {
         let names = ["hidden_states", "logits"];
         assert_eq!(

@@ -396,6 +396,26 @@ mod tests {
     }
 
     #[test]
+    fn embed_rejects_an_output_without_a_row_per_input_token() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        // "hello" and "world" each encode to three tokens; the model returns rows for one text.
+        let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
+        let Some(session) = session("embed_rejects_an_output_without_a_row_per_input_token", &model) else {
+            return;
+        };
+        let engine = LateInteractionEngine::new(word_tokenizer(), session, None, None, None, 0);
+
+        let one = engine.embed(&["hello"], 8, false).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].num_tokens, 3);
+        let err = engine
+            .embed(&["hello", "world"], 8, false)
+            .expect_err("token rows for one text cannot embed two");
+        assert!(matches!(err, LateInteractionError::Shape(_)), "got {err:?}");
+    }
+
+    #[test]
     fn check_token_rows_rejects_an_output_without_a_row_per_token() {
         let mask = Array2::<i64>::ones((2, 3));
         check_token_rows(&Array3::<f32>::zeros((2, 3, 4)).view(), &mask).unwrap();

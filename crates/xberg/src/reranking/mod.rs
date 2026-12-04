@@ -472,28 +472,39 @@ fn get_or_init_engine(
             Some(RERANKER_SHA256_MANIFEST),
             rerank_err,
         )?;
-        let tokenizer = crate::onnx::load_tokenizer(&files, max_length, rerank_err)?;
-        if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
-            crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
-        }
-        let session = crate::onnx::build_session(&files.model, accel.as_ref(), rerank_err)?;
-
-        let (true_token_id, false_token_id) = match head {
-            crate::core::config::reranker::RerankerHead::Qwen3Generative => {
-                let (true_id, false_id) = resolve_qwen3_token_ids(&tokenizer)?;
-                (Some(true_id), Some(false_id))
-            }
-            crate::core::config::reranker::RerankerHead::CrossEncoder => (None, None),
-        };
-
-        Ok(RerankerEngine::new(
-            tokenizer,
-            session,
-            head,
-            true_token_id,
-            false_token_id,
-        ))
+        build_engine(&files, max_length, accel.as_ref(), head)
     })
+}
+
+/// Load the tokenizer and ORT session from a model's downloaded files and build its engine.
+#[cfg(feature = "reranker")]
+fn build_engine(
+    files: &crate::onnx::DownloadedModel,
+    max_length: usize,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    head: crate::core::config::reranker::RerankerHead,
+) -> crate::Result<RerankerEngine> {
+    let tokenizer = crate::onnx::load_tokenizer(files, max_length, rerank_err)?;
+    if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
+        crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
+    }
+    let session = crate::onnx::build_session(&files.model, accel, rerank_err)?;
+
+    let (true_token_id, false_token_id) = match head {
+        crate::core::config::reranker::RerankerHead::Qwen3Generative => {
+            let (true_id, false_id) = resolve_qwen3_token_ids(&tokenizer)?;
+            (Some(true_id), Some(false_id))
+        }
+        crate::core::config::reranker::RerankerHead::CrossEncoder => (None, None),
+    };
+
+    Ok(RerankerEngine::new(
+        tokenizer,
+        session,
+        head,
+        true_token_id,
+        false_token_id,
+    ))
 }
 
 /// Resolve the repository and model file that identify `model` in the engine cache.
@@ -1383,6 +1394,33 @@ mod tests {
             vec!["qwen3-reranker-0.6b/model.onnx.data".to_string()]
         );
         assert_eq!(qwen3.head, crate::core::config::reranker::RerankerHead::Qwen3Generative);
+    }
+
+    #[cfg(feature = "reranker")]
+    #[test]
+    fn build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens() {
+        use crate::core::config::reranker::RerankerHead;
+        use crate::onnx::test_models::{constant_outputs_model, cpu, model_files};
+
+        let test = "build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens";
+        if crate::ort_discovery::test_ort_environment(test).is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let files = model_files(dir.path(), &constant_outputs_model(&[("logits", &[1], &[0.0])]));
+        let accel = cpu();
+
+        // The test tokenizer adds two special tokens to a text and three to a pair: max_length 2
+        // passes the single-text check and must fail the pair check.
+        let message = match build_engine(&files, 2, Some(&accel), RerankerHead::CrossEncoder) {
+            Ok(_) => panic!("max_length 2 cannot hold [CLS], [SEP] and [SEP]"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            message.contains("at least 3") && message.contains("text pair"),
+            "got {message}"
+        );
+        assert!(build_engine(&files, 3, Some(&accel), RerankerHead::CrossEncoder).is_ok());
     }
 
     #[cfg(feature = "reranker")]

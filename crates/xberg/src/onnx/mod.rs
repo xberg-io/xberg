@@ -326,6 +326,10 @@ fn model_file_manifest(
 #[path = "manifest_preflight_tests.rs"]
 mod manifest_preflight_tests;
 
+#[cfg(all(test, onnx_retrieval))]
+#[path = "test_models.rs"]
+pub(crate) mod test_models;
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(onnx_retrieval)]
 fn download_model_files_inner(

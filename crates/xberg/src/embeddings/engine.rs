@@ -391,6 +391,24 @@ mod tests {
     }
 
     #[test]
+    fn embed_rejects_a_pooled_output_without_one_row_per_text() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("sentence_embedding", &[3, 2], &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0])]);
+        let Some(session) = session("embed_rejects_a_pooled_output_without_one_row_per_text", &model) else {
+            return;
+        };
+        let engine = EmbeddingEngine::new(word_tokenizer(), session, Pooling::Cls, false);
+
+        let rows = engine.embed(&["hello", "world", "hello"], 8).unwrap();
+        assert_eq!(rows, [vec![1.0, 0.0], vec![0.0, 1.0], vec![1.0, 1.0]]);
+        let err = engine
+            .embed(&["hello", "world"], 8)
+            .expect_err("three pooled rows for two texts must error");
+        assert!(matches!(err, EmbedError::Shape(_)), "got {err:?}");
+    }
+
+    #[test]
     fn pooled_rows_requires_one_row_per_text() {
         let pooled = Array2::from_shape_vec((2, 2), vec![1.0, 2.0, 3.0, 4.0]).unwrap();
         assert_eq!(pooled_rows(&pooled, 2).unwrap(), vec![vec![1.0, 2.0], vec![3.0, 4.0]]);
