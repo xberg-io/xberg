@@ -366,3 +366,32 @@ fn page_turned_half_a_turn_puts_the_running_head_at_the_low_edge_of_the_box() {
         |(headers, _)| usize::from(headers),
     );
 }
+
+/// Six pages with no tags at all and a line that repeats at the same place on every page, between 10 and
+/// 12 percent from the top edge, and another between 10 and 12 percent from the bottom edge.
+fn repeated_lines_without_tags() -> Vec<Page> {
+    (1..=6)
+        .map(|n| {
+            let body = format!("Chapter {n} describes the cider press at mill number {}", 40 + n);
+            Page::new(vec![
+                line(None, 700, &format!("{RUNNING_HEAD} {n}")),
+                line(None, 680, &body),
+                line(None, 500, &format!("Apples {} {}", 10 + n, 30 + n)),
+                line(None, 80, &format!("{FOOTER} {n}")),
+            ])
+        })
+        .collect()
+}
+
+#[test]
+fn repeated_lines_without_a_tag_stay_in_every_mode() {
+    // The lines carry no tag, so the band rule has nothing to resolve: the output equals the base in every
+    // mode. A change that reads repeated text as a running head or foot turns this red.
+    assert_count(
+        &repeated_lines_without_tags(),
+        RUNNING_HEAD,
+        "untagged repeated head",
+        |_| 6,
+    );
+    assert_count(&repeated_lines_without_tags(), FOOTER, "untagged repeated foot", |_| 6);
+}
