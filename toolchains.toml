@@ -16,5 +16,3 @@ task_sets = [
 [task_overrides]
 "plugin:generate" = "Refresh plugin source and root served-skill pins after Xberg public skill export"
 "plugin:verify" = "Check plugin source and root served-skill locks before Xberg artifact verification"
-
-
