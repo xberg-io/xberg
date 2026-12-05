@@ -460,6 +460,40 @@ fn bounded_page_local_paths_share_the_byte_limit_between_forms() {
     assert_eq!(doc.extract_bounded_page_local_paths(0, 2000, 10_000).unwrap().len(), 1);
 }
 
+#[test]
+fn bounded_page_local_paths_accept_a_form_that_exactly_fills_the_byte_limit() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 2026 >>\nstream\n{}BT /F1 9 Tf (header) Tj ET\nendstream",
+        " ".repeat(2000)
+    );
+    let doc = page_with_xobject("/X1 Do", &padded);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2026, 10_000).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2025, 10_000).unwrap().len(), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_give_each_form_stream_the_full_operator_limit() {
+    let form = form_with(&"q Q ".repeat(50));
+    let content = "/X1 Do /X2 Do 100 100 m 150 200 200 200 250 100 c S";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                /Resources << /XObject << /X1 5 0 R /X2 6 0 R >> >> >>";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, page.as_bytes()),
+            (4, stream.as_bytes()),
+            (5, form.as_bytes()),
+            (6, form.as_bytes()),
+        ],
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    // Each form holds 100 operators. A limit of 150 admits each one alone, but not the two together.
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1 << 20, 150).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1 << 20, 50).unwrap().len(), 0);
+}
+
 fn form_with(content: &str) -> String {
     format!(
         "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length {} >>\nstream\n{content}\nendstream",

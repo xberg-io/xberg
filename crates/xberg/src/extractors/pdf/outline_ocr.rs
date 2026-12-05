@@ -10,9 +10,9 @@ use xberg_native_pdf::layout::TextSpan;
 const MAX_NATIVE_NONSPACE: usize = 200;
 const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
-// The operator ceiling is the parser's own, which clamps this value. ~keep
+// The operator ceiling equals the parser's own ceiling. ~keep
 const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_PAGE_OPERATORS: usize = usize::MAX;
+const MAX_PAGE_OPERATORS: usize = 1_000_000;
 const MIN_CONTOURS_PER_ROW: usize = 16;
 const MIN_PROSE_ROWS: usize = 3;
 const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
@@ -365,7 +365,11 @@ mod tests {
 
     /// Three rows of 16 curved, glyph-sized outlines under a margin header, then `filler`.
     fn outlined_rows_page(filler: &str) -> PdfDocument {
-        let mut content = text_at(750, "Running header");
+        outlined_rows_under("Running header", filler)
+    }
+
+    fn outlined_rows_under(header: &str, filler: &str) -> PdfDocument {
+        let mut content = text_at(750, header);
         for row in 0..3 {
             for column in 0..16 {
                 let (x, y) = (72 + column * 30, 400 - row * 30);
@@ -385,6 +389,23 @@ mod tests {
     #[test]
     fn rows_of_glyph_outlines_are_read() {
         assert_eq!(outline_rows(&outlined_rows_page(""), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn a_margin_only_page_with_sparse_ink_is_still_detected() {
+        // Three rows are 48 outlines, the least that counts as prose. The long header would need 2 outlines
+        // per header character if the page kept its native allowance, so only the margin-only verdict
+        // lets these three rows through. ~keep
+        let header = "Annual Report of the Planning Committee, Summary Tables of the Quarter";
+        let native = header.chars().filter(|c| !c.is_whitespace()).count();
+        assert!(native * MIN_CONTOURS_PER_NATIVE_CHARACTER > MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS);
+        let page = outlined_rows_under(header, "");
+
+        let (allowance, margin_only) = native_allowance(body_nonspace(&page, 0), native);
+        assert!(margin_only);
+        assert_eq!(allowance, 0);
+        assert_eq!(outline_rows(&page, 0, allowance), Some(MIN_PROSE_ROWS));
+        assert_eq!(outline_rows(&page, 0, native), None);
     }
 
     #[test]

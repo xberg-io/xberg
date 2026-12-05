@@ -51,6 +51,9 @@ impl FormPathBudget {
 
 impl PdfDocument {
     /// Inspect only a bounded page-local stream before materializing its vector paths.
+    ///
+    /// The page stream must fit `byte_limit`. The form streams read for it share one `byte_limit` between
+    /// them, and each stream, page or form, gets the full `operator_limit`.
     #[doc(hidden)]
     pub fn extract_bounded_page_local_paths(
         &self,
@@ -67,7 +70,8 @@ impl PdfDocument {
         }
         let mut has_curve = false;
         let mut page_resources = None;
-        // Each form is read once, and all form streams together stay inside the byte limit. ~keep
+        // Each form is read once. All form streams together stay inside one byte limit; each form stream
+        // gets the full operator limit. ~keep
         let mut form_verdicts: HashMap<String, bool> = HashMap::new();
         let mut form_bytes_left = byte_limit;
         let supported = visit_complete_content_stream(&content, operator_limit, |op| {
@@ -134,7 +138,9 @@ impl PdfDocument {
         let Ok(data) = self.decode_form_stream_with_limit(&form, reference, *bytes_left) else {
             return false;
         };
-        *bytes_left -= data.len();
+        // The decode refuses a stream longer than the bytes left, so this never saturates; the guard keeps
+        // the budget from wrapping if that decode ever returns more. ~keep
+        *bytes_left = bytes_left.saturating_sub(data.len());
         matches!(
             visit_complete_content_stream(&data, operator_limit, |op| !matches!(
                 op,
