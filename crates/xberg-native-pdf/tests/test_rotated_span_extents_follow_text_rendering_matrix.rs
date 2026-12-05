@@ -195,3 +195,48 @@ fn words_placed_one_by_one_on_a_270_text_matrix_stay_apart() {
 fn words_placed_one_by_one_on_a_90_text_matrix_stay_apart() {
     assert_every_word_apart(column_of_words("0 10 -12 0", 10.0, (0.0, 1.0), 6), 6);
 }
+
+/// Per-character widths of the one word drawn with `tm`: `(advance_width, bbox width, rendered_advance)`.
+fn char_widths(tm: &str) -> Vec<(f32, f32, f32)> {
+    let doc = PdfDocument::from_bytes(pdf(&word_with_matrix(tm))).expect("parse fixture");
+    let chars = doc.extract_chars(0).expect("extract chars");
+    assert_eq!(chars.len(), WORD.len(), "one char per letter: {chars:?}");
+    let mut widths: Vec<_> = chars
+        .iter()
+        .map(|c| (c.advance_width, c.bbox.width, c.rendered_advance))
+        .collect();
+    // Text that runs upward lists its characters in the other order: compare by width, not position.
+    widths.sort_by(|a, b| a.0.total_cmp(&b.0));
+    widths
+}
+
+/// A turned text matrix gives each character the width of the same word at the same advance scale.
+fn assert_char_widths_follow_the_advance(tm: &str, reference: &str) {
+    let expected = char_widths(reference);
+    let turned = char_widths(tm);
+    for ((advance, bbox, rendered), (ref_advance, ref_bbox, ref_rendered)) in turned.iter().zip(&expected) {
+        assert!(*ref_advance > 1.0, "reference char has no width: {ref_advance}");
+        assert!(
+            (advance - ref_advance).abs() < EPS,
+            "{tm}: advance_width {advance}, expected {ref_advance}"
+        );
+        assert!(
+            (bbox - ref_bbox).abs() < EPS,
+            "{tm}: bbox width {bbox}, expected {ref_bbox}"
+        );
+        assert!(
+            (rendered - ref_rendered).abs() < EPS,
+            "{tm}: rendered_advance {rendered}, expected {ref_rendered}"
+        );
+    }
+}
+
+#[test]
+fn characters_on_a_270_text_matrix_keep_their_width() {
+    assert_char_widths_follow_the_advance("0 -10 12 0", "10 0 0 12");
+}
+
+#[test]
+fn characters_on_a_90_text_matrix_keep_their_width() {
+    assert_char_widths_follow_the_advance("0 10 -12 0", "10 0 0 12");
+}

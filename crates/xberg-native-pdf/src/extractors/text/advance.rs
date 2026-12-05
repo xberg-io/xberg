@@ -1113,8 +1113,8 @@ impl<'doc> TextExtractor<'doc> {
             let text_pos = text_matrix.transform_point(0.0, 0.0);
             let pos = ctm.transform_point(text_pos.x, text_pos.y);
 
-            let combined_char = ctm.multiply(&text_matrix);
-            let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
+            let (advance_scale, across_scale) = Matrix::text_scales(&text_matrix, &ctm);
+            let effective_font_size = font_size * across_scale;
 
             let glyph_width_font_units = if let Some(widths) = simple_widths.as_ref() {
                 widths[char_code as usize]
@@ -1158,8 +1158,8 @@ impl<'doc> TextExtractor<'doc> {
                 w1y * fs_factor + char_space + if ws_applies { word_space } else { 0.0 }
             };
 
-            let glyph_width_device_space = glyph_width_user_space * combined_char.a.abs();
-            let tx_device_space = tx * combined_char.a.abs();
+            let glyph_width_device_space = glyph_width_user_space * advance_scale;
+            let tx_device_space = tx * advance_scale;
             let height_device_space = effective_font_size;
             // Quiet unused-mut warning when wmode != 0 and tx is read-only after this point. ~keep
             let _ = &mut tx;
