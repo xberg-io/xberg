@@ -96,8 +96,9 @@ impl PdfDocument {
     /// The bounded read of [`Self::extract_bounded_page_local_paths`], except that it follows a Form
     /// XObject that paints a rule, a fill or an image, and the forms that form paints, charging their
     /// streams to the byte limit of the page, which they share. Each stream gets the operator limit in
-    /// full, so the operators of a read are bounded by the form count times that limit. The caller owns the claim that the paths of such a
-    /// form are not evidence, as for a running header on a page that holds no body text. ~keep
+    /// full, so the operators of a read are bounded by the form count times that limit. The caller owns
+    /// the claim that the paths of such a form are not evidence, as for a running header on a page that
+    /// holds no body text. ~keep
     #[doc(hidden)]
     pub fn extract_bounded_page_local_paths_through_forms(
         &self,
