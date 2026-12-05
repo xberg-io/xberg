@@ -569,7 +569,8 @@ fn read_detected_spreadsheet_file(
     read_excel_bytes_with_options(&data, extension, limits, options)
 }
 
-#[cfg(test)]
+// Only the unix-gated spreadsheet_compatibility tests call it.
+#[cfg(all(test, unix))]
 pub(crate) fn read_xlsx_family_file(reader: &mut BufReader<File>, limits: &SecurityLimits) -> Result<ExcelReadResult> {
     read_xlsx_family_file_with_options(reader, limits, SpreadsheetOptions::default())
 }
