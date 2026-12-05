@@ -178,6 +178,27 @@ best --tessdata-languages eng,osd,chi_sim`, which also prefetches `best` models 
 WebAssembly and mobile builds default to `fast`; the Wasm package bundles only `tessdata_fast`
 English and refuses `best` unless you pass the model bytes in `tessdata_bytes`.
 
+### Offline and air-gapped installs
+
+The library and the CLI binary bundle English only. Any other Tesseract language, German (`deu`)
+and Fraktur (`deu_latf`) included, is downloaded on first use, checked against its pinned SHA-256
+and size, and never kept when the digest differs. `frk` is fetched from the same upstream
+`deu_latf` file but stored as its own `frk.traineddata`, so warm the name you request. The Docker
+images already ship German and the other Debian `tesseract-ocr-*` languages, and their `best`
+target adds the `tessdata_best` models. On a host without network access, fetch the languages once
+where a network is reachable:
+
+```bash title="Terminal"
+xberg cache warm --tessdata-model fast --tessdata-languages deu,deu_latf
+```
+
+Pass `--tessdata-model best` for the `best` set, and `--cache-dir` to choose the cache. Copy
+`<cache>/tessdata/<set>/` (`fast` or `best`) to the same place on the offline host, or point
+`TESSDATA_PREFIX` or `ocr.tessdata_path` at a directory that holds the files. A language with no
+pin is refused before anything is downloaded. When a language is missing and cannot be downloaded,
+the error names the missing file and this command. To bake other languages into your own image, run
+the same command in a build stage and copy the directory into the image.
+
 ### Tesseract in Wasm
 
 The Wasm package has no packaged helper that wires up a Tesseract backend for you (there is no

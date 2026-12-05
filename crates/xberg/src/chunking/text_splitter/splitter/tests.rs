@@ -217,3 +217,44 @@ fn reuses_the_size_of_a_probed_chunk() {
     // The probe and the chunk selection both measure the same three bytes at offset 2.
     assert_eq!(calls.0.get(), 1);
 }
+
+#[test]
+fn indivisible_oversized_chars_are_not_merged() {
+    struct MinimumCharge;
+
+    impl ChunkSizer for MinimumCharge {
+        fn size(&self, chunk: &str) -> usize {
+            chunk.len().max(5)
+        }
+    }
+
+    let splitter = TextSplitter::new(ChunkConfig {
+        capacity: 4.into(),
+        overlap: 0,
+        sizer: &MinimumCharge,
+        trim: true,
+    });
+
+    // Every char alone already exceeds the capacity, so each is emitted on its own.
+    assert_eq!(splitter.chunks("abc").collect::<Vec<_>>(), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_longer_prefix_can_fit_after_an_oversized_first_char() {
+    struct PackedPair;
+
+    impl ChunkSizer for PackedPair {
+        fn size(&self, chunk: &str) -> usize {
+            if chunk == "ab" { 1 } else { 5 + chunk.len() }
+        }
+    }
+
+    let splitter = TextSplitter::new(ChunkConfig {
+        capacity: 5.into(),
+        overlap: 0,
+        sizer: &PackedPair,
+        trim: true,
+    });
+
+    assert_eq!(splitter.chunks("abcdef").next(), Some("ab"));
+}
