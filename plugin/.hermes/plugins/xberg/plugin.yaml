@@ -1,6 +1,6 @@
 name: "xberg"
 version: "1.6.0"
-description: "Local document extraction: text, tables, metadata, images from 109 formats with optional OCR."
+description: "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR."
 author: "Kreuzberg, Inc."
 kind: "standalone"
 python_dependencies:

@@ -14087,6 +14087,24 @@ class OcrConfig {
   /// When [`OcrConfig::pipeline`] is explicitly set, this field is ignored.
   final VlmFallbackPolicy vlmFallback;
 
+  /// Upper bound on the pages of one document that automatic VLM escalation may send to the
+  /// VLM provider.
+  ///
+  /// Applies to the VLM stage of a pipeline whose requested order puts another stage first (an
+  /// unavailable earlier stage still makes the VLM stage an escalation), so
+  /// [`VlmFallbackPolicy::OnLowQuality`] and an explicit `pipeline` whose `vlm` stage is not
+  /// first. It is enforced on the per-page PDF OCR routes and on the standalone-image pipeline
+  /// route. A [`VlmFallbackPolicy::Always`] run, a `vlm` backend selected directly, and a pipeline
+  /// run that reads the whole document in one call read every page with the VLM and are not
+  /// limited. A page takes a slot the first time it reaches the
+  /// VLM stage and keeps it, so a page re-read counts once and provider retries never use a
+  /// second slot; slots go to the pages that reach the stage first, which under parallel page
+  /// processing depends on scheduling. The budget is built per OCR pass over a document's pages,
+  /// so a second pass over the same document starts with the full limit. A page refused a slot
+  /// keeps its ordinary extraction and local OCR result and the result carries an `ocr_pipeline`
+  /// processing warning naming the page. `Some(0)` disables escalation; `None` (the default) leaves it unlimited.
+  final PlatformInt64? vlmEscalationMaxPages;
+
   /// VLM (Vision Language Model) OCR configuration.
   ///
   /// Required when `backend` is `"vlm"` or when `vlm_fallback` is not
@@ -14218,6 +14236,7 @@ class OcrConfig {
     this.pipeline,
     this.autoRotate,
     required this.vlmFallback,
+    this.vlmEscalationMaxPages,
     this.vlmConfig,
     this.vlmPrompt,
     this.acceleration,
@@ -14244,6 +14263,7 @@ class OcrConfig {
       pipeline.hashCode ^
       autoRotate.hashCode ^
       vlmFallback.hashCode ^
+      vlmEscalationMaxPages.hashCode ^
       vlmConfig.hashCode ^
       vlmPrompt.hashCode ^
       acceleration.hashCode ^
@@ -14272,6 +14292,7 @@ class OcrConfig {
           pipeline == other.pipeline &&
           autoRotate == other.autoRotate &&
           vlmFallback == other.vlmFallback &&
+          vlmEscalationMaxPages == other.vlmEscalationMaxPages &&
           vlmConfig == other.vlmConfig &&
           vlmPrompt == other.vlmPrompt &&
           acceleration == other.acceleration &&

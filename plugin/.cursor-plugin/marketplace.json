@@ -6,12 +6,12 @@
     "url": "https://xberg.io"
   },
   "metadata": {
-    "description": "Local document extraction: text, tables, metadata, images from 109 formats with optional OCR."
+    "description": "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR."
   },
   "plugins": [
     {
       "name": "xberg",
-      "description": "Local document extraction: text, tables, metadata, images from 109 formats with optional OCR.",
+      "description": "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.",
       "version": "1.6.0",
       "source": ".",
       "category": "document-intelligence",

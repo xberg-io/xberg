@@ -21,6 +21,16 @@ on:
         required: false
         type: boolean
         default: false
+      tessdata_fast_langs:
+        description: "Extra Debian tessdata codes for the fast targets (e.g. deu_frak,frk); empty adds none"
+        required: false
+        type: string
+        default: ""
+      tessdata_best_langs:
+        description: "Extra tessdata_best codes for the best targets (e.g. deu_latf,frk); empty adds none"
+        required: false
+        type: string
+        default: ""
   # Fire when the GitHub Release is published, which publish.yaml now does only at
   # `finalize-github-release-after-uploads` after `verify-assets` has confirmed every
   # expected asset on the live release. publish.yaml creates the release as a draft, and
@@ -323,6 +333,7 @@ jobs:
           build-args: |
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}
           load: true
           provenance: false
           tags: xberg-publish:${{ matrix.variant }}-test
@@ -364,6 +375,7 @@ jobs:
           build-args: |
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.description=Xberg document intelligence - ${{ matrix.variant }} variant
@@ -403,6 +415,7 @@ jobs:
           build-args: |
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}
           load: true
           provenance: false
           tags: xberg-publish:${{ matrix.variant }}-best-test
@@ -429,6 +442,7 @@ jobs:
           build-args: |
             XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
             CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.description=Xberg document intelligence - ${{ matrix.variant }}-best variant
