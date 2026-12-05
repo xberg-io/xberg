@@ -179,6 +179,7 @@ fn two_image_pdf() -> Vec<u8> {
 /// raster, so the page is read from its two images. The native page text is kept when it fails.
 async fn read_two_image_page(
     first_read_clamped: bool,
+    pipeline: bool,
 ) -> (Vec<crate::types::ProcessingWarning>, Vec<crate::types::OcrPageFailure>) {
     register_ocr_backend(Arc::new(ClampedThenFragmented {
         next: AtomicUsize::new(0),
@@ -189,10 +190,10 @@ async fn read_two_image_page(
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND.to_owned(),
-            pipeline: Some(
+            pipeline: pipeline.then(|| {
                 serde_json::from_value(serde_json::json!({ "stages": [{"backend": BACKEND, "priority": 100}] }))
-                    .unwrap(),
-            ),
+                    .unwrap()
+            }),
             ..Default::default()
         }),
         security_limits: Some(SecurityLimits {
@@ -248,11 +249,28 @@ fn retained(warnings: &[crate::types::ProcessingWarning]) -> usize {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
-    let (warnings, failures) = read_two_image_page(false).await;
+    let (warnings, failures) = read_two_image_page(false, true).await;
     assert_eq!(retained(&warnings), 1, "{warnings:?}");
     assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
 
-    let (warnings, failures) = read_two_image_page(true).await;
+    let (warnings, failures) = read_two_image_page(true, true).await;
+    assert_eq!(retained(&warnings), 0, "{warnings:?}");
+    assert!(
+        failures.iter().any(|failure| !failure.recovered),
+        "the page stays a failure: {failures:?}"
+    );
+}
+
+/// On the direct single-backend route the page retry refuses the same read, so it must drop the
+/// "text was retained" warning too. The unclamped first read keeps both reads and the warning.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_page_the_direct_route_refuses_keeps_no_retained_warning() {
+    let (warnings, failures) = read_two_image_page(false, false).await;
+    assert_eq!(retained(&warnings), 1, "{warnings:?}");
+    assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
+
+    let (warnings, failures) = read_two_image_page(true, false).await;
     assert_eq!(retained(&warnings), 0, "{warnings:?}");
     assert!(
         failures.iter().any(|failure| !failure.recovered),
