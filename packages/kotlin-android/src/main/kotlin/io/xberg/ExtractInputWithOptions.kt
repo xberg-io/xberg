@@ -30,26 +30,12 @@ package io.xberg
  *
  * The contained input retains its existing file overrides. An omitted layout
  * option inherits the batch setting; an explicit boolean selects it for this input.
- * Construct with `Self.new` or `Default` to allow future options to be added.
+ * Use [Xberg.extractBatchWithInputOptionsJson] for per-input PDF page limits.
  */
 @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-data class ExtractInputWithOptions @com.fasterxml.jackson.annotation.JsonCreator constructor(
+data class ExtractInputWithOptions(
     /** The bytes or URI input, including its existing file overrides. */
     val input: ExtractInput = ExtractInput(),
     /** Override the existing native PDF layout setting for this input. */
     val useLayoutForMarkdown: Boolean? = null,
-    /**
-     * Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
-     */
-    val pdfPageLimit: Long? = null,
-) {
-    /** Retains the two-argument JVM signature and its default-argument bridge. */
-    constructor(input: ExtractInput = ExtractInput(), useLayoutForMarkdown: Boolean? = null) :
-        this(input, useLayoutForMarkdown, null)
-
-    /** Copies the original options while preserving the page limit. */
-    fun copy(
-        input: ExtractInput = this.input,
-        useLayoutForMarkdown: Boolean? = this.useLayoutForMarkdown,
-    ): ExtractInputWithOptions = ExtractInputWithOptions(input, useLayoutForMarkdown, pdfPageLimit)
-}
+)

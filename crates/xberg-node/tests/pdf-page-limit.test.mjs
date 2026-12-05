@@ -18,14 +18,23 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
   };
   const config = { disableOcr: true, pages: { extractPages: false }, useCache: false };
 
-  const output = await xberg.extractBatchWithInputOptions([{ input, pdfPageLimit: 2 }], config);
+  let reads = 0;
+  const options = {
+    input,
+    get pdfPageLimit() {
+      return ++reads === 1 ? 2 : 1.9;
+    },
+  };
+  const output = await xberg.extractBatchWithInputOptions([options], config);
+  assert.equal(reads, 1);
   assert.deepEqual(output.errors ?? [], []);
   assert.equal(output.results?.length, 1);
   const [document] = output.results;
   assert.equal(document.counts.pages, 3);
   assert.match(document.content, /First page body/);
   assert.doesNotMatch(document.content, /Last page body/);
-  assert.ok(document.processingWarnings.some(({ source }) => source === "pdf_page_limit"));
+  const warning = document.processingWarnings.find(({ source }) => source === "pdf_page_limit");
+  assert.match(warning.message, /1 through 2/);
 
   const validationError = { name: "Error", code: "GenericFailure", kind: "Validation", errorCode: 1003 };
   assert.equal(esm.extractBatchWithInputOptions, extractBatchWithInputOptions);

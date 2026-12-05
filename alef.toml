@@ -61,7 +61,7 @@ user_owned = [
   # Preserve two-component Java record patterns. Per-input PDF limits use the JSON entry point.
   "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
-  # Keep legacy JVM constructor and copy descriptors, including their default-argument bridges.
+  # Keep Kotlin constructor and copy references unambiguous. PDF limits use the JSON entry point.
   "packages/kotlin-android/src/main/kotlin/io/xberg/ExtractInputWithOptions.kt",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",

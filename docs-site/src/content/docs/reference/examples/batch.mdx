@@ -70,9 +70,8 @@ batch = await extract_batch_with_input_options([preview, full], config)
 The WebAssembly binding takes a JavaScript `bigint` for this field. Set `options.pdfPageLimit = 2n` on a
 `WasmExtractInputWithOptions` instance to request the first two pages.
 
-In Java, pass the input options to `Xberg.extractBatchWithInputOptionsJson`.
-The existing `ExtractInputWithOptions` record retains its two components for
-callers that use record patterns.
+In Java and Kotlin (Android), pass the input options to `Xberg.extractBatchWithInputOptionsJson`.
+Both bindings retain the two-field `ExtractInputWithOptions` API.
 
 ```java
 var result = Xberg.extractBatchWithInputOptionsJson("""
