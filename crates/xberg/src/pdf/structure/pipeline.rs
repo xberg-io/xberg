@@ -10724,6 +10724,9 @@ mod list_marker_tests;
 mod accent_line_tests;
 
 #[cfg(test)]
+mod section_sign_label_tests;
+
+#[cfg(test)]
 mod matrix_fragment_tests {
     use super::super::classify::is_matrix_fragment;
 
