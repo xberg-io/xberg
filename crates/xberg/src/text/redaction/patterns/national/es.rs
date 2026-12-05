@@ -45,6 +45,7 @@ pub(crate) static DETECTORS: [Detector; 2] = [
         category: PiiCategory::NationalId,
         candidate: &RE_DNI,
         validate: validate::dni,
+        report: None,
         // Eight digits are a common shape and the control letter passes one in 23. ~keep
         tier: Tier::Contextual,
         keywords: DNI_KEYWORDS,
@@ -55,6 +56,7 @@ pub(crate) static DETECTORS: [Detector; 2] = [
         category: PiiCategory::NationalId,
         candidate: &RE_NIE,
         validate: validate::nie,
+        report: None,
         // The X, Y or Z prefix with seven digits and a matching letter is rare in other text. ~keep
         tier: Tier::Strong,
         keywords: NIE_KEYWORDS,

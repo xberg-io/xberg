@@ -28,6 +28,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     category: PiiCategory::NationalId,
     candidate: &RE_PESEL,
     validate: validate::pesel,
+    report: None,
     // A bare 11-digit run is a common shape for phone, account and order numbers. ~keep
     tier: Tier::Contextual,
     keywords: PESEL_KEYWORDS,

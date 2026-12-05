@@ -42,6 +42,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     category: PiiCategory::SocialSecurityId,
     candidate: &RE_NIR,
     validate: validate::nir,
+    report: None,
     // Sex digit, month 01-12 and a mod-97 key pass roughly one random 15-digit run in 4,000. ~keep
     tier: Tier::Strong,
     keywords: NIR_KEYWORDS,

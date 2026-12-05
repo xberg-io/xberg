@@ -34,6 +34,7 @@ pub(crate) static DETECTORS: [Detector; 1] = [Detector {
     category: PiiCategory::NationalId,
     candidate: &RE_BSN,
     validate: validate::bsn,
+    report: None,
     // Nine digits are a common shape and the 11-proef passes about one in eleven. ~keep
     tier: Tier::Contextual,
     keywords: BSN_KEYWORDS,
