@@ -642,7 +642,7 @@ async fn run_pipeline_impl(
     ))]
     placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
 ) -> Result<ExtractedDocument> {
-    let source_page_count = doc.source_page_count;
+    let source_page_count = doc.take_source_page_count();
     // Embedding a long cut-short document runs for minutes and would carry the pages already read
     // past the grace period into a hard Timeout; the chunks stay, without vectors. ~keep
     let without_vectors;
@@ -1105,7 +1105,7 @@ async fn run_pipeline_impl(
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
-    let source_page_count = doc.source_page_count;
+    let source_page_count = doc.take_source_page_count();
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
     crate::rendering::table_math::follow_markdown_escaping(&mut doc);

@@ -25,7 +25,6 @@ pub async fn extract(input: ExtractInput, config: &ExtractionConfig) -> Result<E
 }
 
 /// Extract one input with per-input options, preserving single-document diagnostics and timeouts.
-#[cfg_attr(alef, alef(skip))]
 pub async fn extract_with_input_options(
     input: ExtractInputWithOptions,
     config: &ExtractionConfig,

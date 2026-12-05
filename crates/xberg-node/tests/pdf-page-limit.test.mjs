@@ -36,6 +36,12 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
   }
 });
 
+test("legacy argument conversion errors are synchronous", () => {
+  for (const extract of [xberg.extractBatchWithInputOptions, extractBatchWithInputOptions]) {
+    assert.throws(() => extract([{ input: { kind: "invalid" } }], {}), { code: "InvalidArg" });
+  }
+});
+
 test("JSON inputs validate the page limit before extraction", async () => {
   const input = { kind: "uri", uri: fileURLToPath(fixture) };
   const config = { disableOcr: true, useCache: false };

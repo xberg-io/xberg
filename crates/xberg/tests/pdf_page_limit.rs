@@ -40,6 +40,11 @@ fn check_prefix(backend: &str) {
     for (limit, visible) in [(Some(1), 1), (Some(2), 2), (Some(3), 3), (Some(8), 3), (None, 3)] {
         let doc = run(input(limit), &config(backend)).unwrap();
         assert_eq!(doc.counts.pages, 3);
+        assert!(
+            !doc.metadata
+                .additional
+                .contains_key("xberg:internal:pdf-source-page-count")
+        );
         let warnings: Vec<_> = doc
             .processing_warnings
             .iter()

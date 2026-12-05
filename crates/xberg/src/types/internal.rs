@@ -225,9 +225,6 @@ pub struct InternalDocument {
 
     /// Source format identifier (e.g., "pdf", "docx", "html", "markdown").
     pub source_format: String,
-    /// Physical source page count independent of optional metadata and output range.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_page_count: Option<u32>,
 
     /// Document-level metadata (title, author, dates, etc.).
     pub metadata: Metadata,
@@ -470,7 +467,25 @@ impl From<InternalDocument> for crate::types::extraction::ExtractedDocument {
     }
 }
 
+const SOURCE_PAGE_COUNT_KEY: &str = "xberg:internal:pdf-source-page-count";
+
 impl InternalDocument {
+    #[cfg(feature = "pdf")]
+    pub(crate) fn set_source_page_count(&mut self, count: u32) {
+        self.metadata
+            .additional
+            .insert(SOURCE_PAGE_COUNT_KEY.into(), count.into());
+    }
+
+    pub(crate) fn take_source_page_count(&mut self) -> Option<u32> {
+        self.metadata
+            .additional
+            .remove(SOURCE_PAGE_COUNT_KEY)?
+            .as_u64()?
+            .try_into()
+            .ok()
+    }
+
     /// Apply the content filter to header and footer elements: drop the layers it excludes and opt the
     /// retained ones into body rendering, which otherwise skips furniture layers.
     #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
@@ -526,7 +541,6 @@ impl InternalDocument {
             elements: Vec::new(),
             relationships: Vec::new(),
             source_format: source_format.into(),
-            source_page_count: None,
             metadata: Metadata::default(),
             images: Vec::new(),
             tables: Vec::new(),

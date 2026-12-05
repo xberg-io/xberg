@@ -3937,7 +3937,7 @@ impl PdfExtractor {
         }
 
         if let Some(TruncatedPages { limit, total }) = native_output.truncated_pages {
-            doc.source_page_count = Some(total as u32);
+            doc.set_source_page_count(total as u32);
             doc.processing_warnings.push(prefix_warning(limit, total));
             if let Some(pages) = doc.metadata.pages.as_mut() {
                 pages.total_count = total as u32;

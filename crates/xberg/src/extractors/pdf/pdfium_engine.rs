@@ -503,7 +503,7 @@ fn extract_blocking_serialized(
     );
 
     if count < page_count as usize {
-        doc.source_page_count = Some(page_count);
+        doc.set_source_page_count(page_count);
         doc.processing_warnings
             .push(super::prefix_warning(count, page_count as usize));
     }

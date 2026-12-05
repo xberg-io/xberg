@@ -1615,6 +1615,7 @@ module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_types = ["PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1676,6 +1677,7 @@ package_name = "@xberg-io/xberg"
 exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
 exclude_types = ["StreamReader", "PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1707,6 +1709,7 @@ default_features = false
 [crates.ruby]
 gem_name = "xberg"
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1755,6 +1758,7 @@ exclude_types = [
   "OcrBoundingGeometry",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1803,6 +1807,7 @@ nif_targets = [
   "x86_64-pc-windows-msvc",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1919,15 +1924,22 @@ features = [
 # per-file cap when wasm-pack's default wasm-opt is off. Run wasm-opt -Oz to
 # claw the binary back under the cap. ~keep
 wasm_opt = ["-Oz"]
-# Hand-written modules (src/bridge/, src/engine.rs): the injectable OCR bridge
-# and the stateful XbergEngine handle. alef declares them in the generated
-# lib.rs but does not manage their contents. ~keep
-custom_rust_modules = ["bridge", "engine"]
+# The OCR bridge, engine handle and BigInt-checked input options are implemented
+# in hand-written modules and re-exported by the generated lib.rs. ~keep
+custom_rust_modules = ["bridge", "engine", "input_options"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
 extra_features = ["sceptre-wasm"]
-exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
+exclude_types = [
+  "ExtractInputWithOptions",
+  "OcrFallbackDecision",
+  "OcrProcessor",
+  "OcrCacheStats",
+  "TessdataManager",
+  "PageLayoutResult",
+]
 exclude_functions = [
+  "extract_with_input_options",
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
   "extract_with_external_redaction",
@@ -2170,6 +2182,7 @@ features = [
 plugin_error_constructor = "xberg::XbergError::Plugin { message: msg, plugin_name: String::new() }"
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "find_all",
@@ -2329,6 +2342,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2406,7 +2420,8 @@ exclude_functions = [
   "embed_multi_vector",
   "embed_multi_vector_async",
 ]
-exclude_types = []
+# Keep the original two-field Go struct usable in positional literals.
+exclude_types = ["ExtractInputWithOptions"]
 
 [crates.java]
 package = "io.xberg"
@@ -2475,6 +2490,7 @@ features = [
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2495,6 +2511,8 @@ exclude_functions = [
 ]
 
 [crates.dart]
+# The single-input entry point changes FRB's function-name hash so an old
+# two-field input codec cannot initialize against the page-limit bridge. ~keep
 pubspec_name = "xberg"
 lib_name = "xberg"
 style = "frb"
@@ -2723,6 +2741,7 @@ features = [
 ]
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "embed_texts_async",
   "calculate_quality_score",
   "count_tokens",
@@ -2833,6 +2852,7 @@ features = [
 ]
 exclude_types = ["ExtractInputWithOptions", "PolygonAnnotationInput"]
 exclude_functions = [
+  "extract_with_input_options",
   # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
   # referenced a missing `RustBridge` member and the package did not compile. Drop it from
   # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
@@ -2972,6 +2992,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   # The generated vector wrapper allocates unmanaged input memory before
   # validating the config. Expose the safe JSON entry point in C# instead. ~keep
   "extract_batch_with_input_options",
@@ -3059,6 +3080,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",

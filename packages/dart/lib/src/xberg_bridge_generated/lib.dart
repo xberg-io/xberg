@@ -19,6 +19,15 @@ Future<ExtractionResult> extract({
   required ExtractionConfig config,
 }) => RustLib.instance.api.crateExtract(input: input, config: config);
 
+/// Extract one input with per-input options, preserving single-document diagnostics and timeouts.
+Future<ExtractionResult> extractWithInputOptions({
+  required ExtractInputWithOptions input,
+  required ExtractionConfig config,
+}) => RustLib.instance.api.crateExtractWithInputOptions(
+  input: input,
+  config: config,
+);
+
 /// Extract one bytes input and redact a JSON array or JSON Lines payload from an external inspection engine.
 ///
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
