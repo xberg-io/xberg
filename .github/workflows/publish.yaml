@@ -1126,8 +1126,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # napi regenerates both files. Restore the loader that wraps native errors
-          # via binding.cjs and the Alef declarations with the public type names (#1351).
+          # `napi build` (run inside build-node-napi) regenerates
+          # crates/xberg-node/index.d.ts from the Rust napi idents, reintroducing
+          # dangling `Js*` type references that TypeScript resolves to `any`
+          # (#1351). The committed file is alef-generated and correct, so restore
+          # it and repack the per-target tarball so the clean declaration file is
+          # what ships. On macOS the vendor step below repacks again with the
+          # dylib closure, reusing this restored file; on the other targets this
+          # repack produces the final tarball (build-node-napi does not repack).
+          # Restore index.js too so binding.cjs can wrap native errors in the published package.
           git checkout HEAD -- crates/xberg-node/index.js crates/xberg-node/index.d.ts
           notice_roots=()
           for platform_dir in crates/xberg-node/npm/*/; do
