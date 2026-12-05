@@ -4014,6 +4014,11 @@ impl ImageExtractor {
                 known_full_page_scan: true,
                 single_block_pages: None,
                 native_page_layers: None,
+                vlm_escalation: config
+                    .ocr
+                    .as_ref()
+                    .and_then(|ocr| ocr.vlm_escalation_max_pages)
+                    .map(|limit| std::sync::Arc::new(crate::extractors::pdf::ocr::VlmEscalationBudget::new(limit))),
                 ..Default::default()
             }),
         ))
@@ -4756,6 +4761,15 @@ fn enforce_image_page_limit_stub_with_guard(
     Ok(())
 }
 
+/// Record a TIFF's GeoTIFF georeferencing as `metadata.additional.geotiff_summary`.
+fn attach_geotiff(metadata: &mut Metadata, geotiff: Option<serde_json::Value>) {
+    if let Some(summary) = geotiff {
+        metadata
+            .additional
+            .insert(std::borrow::Cow::Borrowed("geotiff_summary"), summary);
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for ImageExtractor {
@@ -4787,6 +4801,7 @@ impl InternalDocumentExtractor for ImageExtractor {
         // Computed against the original bytes (before any HEIC->PNG rebinding
         // below) so it reflects the same input `extract_image_metadata` saw. ~keep
         let exif_warning = crate::extraction::exif::extract_exif_warning(content);
+        let geotiff = crate::extraction::geotiff::georeferencing(content);
 
         #[cfg(feature = "heic")]
         let owned_png;
@@ -4880,6 +4895,7 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
+            attach_geotiff(&mut doc.metadata, geotiff);
             #[cfg(feature = "ocr")]
             if let Some(walk) = tiff_walk
                 .as_ref()
@@ -4909,6 +4925,7 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
+                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -4931,6 +4948,7 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
+                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -4949,6 +4967,7 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
+            attach_geotiff(&mut doc.metadata, geotiff);
             if let Some(warning) = exif_warning.clone() {
                 doc.processing_warnings.push(warning);
             }

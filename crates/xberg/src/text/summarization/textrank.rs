@@ -11,6 +11,8 @@
 //!
 //! The implementation has no external dependencies and is fully deterministic.
 
+use std::collections::BTreeMap;
+
 use ahash::{AHashMap, AHashSet};
 
 /// Convergence tolerance for the PageRank iteration.
@@ -31,7 +33,13 @@ const MAX_SENTENCES: usize = 256;
 /// `language` is an ISO 639 (or locale) code used to pick a stopword list;
 /// pass `None` (or an unknown code) to fall back to English.
 /// `max_tokens` bounds the summary length by whitespace-separated tokens;
-/// `None` falls back to `DEFAULT_MAX_TOKENS`.
+/// `None` falls back to `DEFAULT_MAX_TOKENS`; a budget of 0 is treated as 1.
+/// The result never exceeds the budget: sentences that do not fit are skipped
+/// in favour of lower-ranked ones that do, and when no sentence fits, the
+/// highest-ranked sentence is cut to its first `max_tokens` whitespace tokens.
+///
+/// Only the first `MAX_SENTENCES` (256) sentences are scored and eligible;
+/// anything after that is ignored.
 pub fn summarize(text: &str, language: Option<&str>, max_tokens: Option<u32>) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -42,8 +50,9 @@ pub fn summarize(text: &str, language: Option<&str>, max_tokens: Option<u32>) ->
     if sentences.is_empty() {
         return None;
     }
+    let budget = max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).max(1) as usize;
     if sentences.len() == 1 {
-        return Some(sentences.into_iter().next().unwrap().to_string());
+        return Some(truncate_to_tokens(sentences[0], budget));
     }
 
     let working = if sentences.len() > MAX_SENTENCES {
@@ -57,13 +66,16 @@ pub fn summarize(text: &str, language: Option<&str>, max_tokens: Option<u32>) ->
 
     let scores = pagerank_scores(&tokens);
 
-    let budget = max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).max(1) as usize;
     let selected = select_top_sentences(working, &scores, budget);
     if selected.is_empty() {
         return None;
     }
 
     Some(selected.join(" "))
+}
+
+fn truncate_to_tokens(sentence: &str, budget: usize) -> String {
+    sentence.split_whitespace().take(budget).collect::<Vec<_>>().join(" ")
 }
 
 /// Count whitespace-separated tokens (used for token-budget bookkeeping by
@@ -146,7 +158,7 @@ fn pagerank_scores(token_lists: &[Vec<String>]) -> Vec<f32> {
         }
     }
 
-    let vectors: Vec<AHashMap<&str, f32>> = token_lists
+    let vectors: Vec<BTreeMap<&str, f32>> = token_lists
         .iter()
         .map(|tokens| {
             let mut tf: AHashMap<&str, f32> = AHashMap::new();
@@ -154,7 +166,7 @@ fn pagerank_scores(token_lists: &[Vec<String>]) -> Vec<f32> {
                 *tf.entry(tok.as_str()).or_insert(0.0) += 1.0;
             }
             let len = tokens.len().max(1) as f32;
-            let mut vec = AHashMap::with_capacity(tf.len());
+            let mut vec = BTreeMap::new();
             for (term, count) in tf {
                 let tf_val = count / len;
                 let dfn = *df.get(term).unwrap_or(&1) as f32;
@@ -225,7 +237,7 @@ fn power_iteration(transition: &[Vec<f32>], dangling: &[usize], n: usize) -> Vec
     scores
 }
 
-fn cosine_similarity(a: &AHashMap<&str, f32>, b: &AHashMap<&str, f32>, norm_a: f32, norm_b: f32) -> f32 {
+fn cosine_similarity(a: &BTreeMap<&str, f32>, b: &BTreeMap<&str, f32>, norm_a: f32, norm_b: f32) -> f32 {
     if a.is_empty() || b.is_empty() || norm_a <= MIN_EDGE_SIMILARITY || norm_b <= MIN_EDGE_SIMILARITY {
         return 0.0;
     }
@@ -241,18 +253,15 @@ fn cosine_similarity(a: &AHashMap<&str, f32>, b: &AHashMap<&str, f32>, norm_a: f
 
 /// Pick the highest-scoring sentences whose combined token count fits the
 /// budget, then re-sort them by original index.
-fn select_top_sentences<'a>(sentences: &'a [&'a str], scores: &[f32], budget_tokens: usize) -> Vec<&'a str> {
+fn select_top_sentences(sentences: &[&str], scores: &[f32], budget_tokens: usize) -> Vec<String> {
     let mut ranked: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
     ranked.sort_by(|a, b| crate::utils::cmp_desc_nan_last(a.1, b.1).then(a.0.cmp(&b.0)));
 
     let mut chosen_indices: Vec<usize> = Vec::new();
     let mut accumulated = 0usize;
-    for (idx, _) in ranked {
+    for &(idx, _) in &ranked {
         let tokens = sentences[idx].split_whitespace().count();
-        if tokens == 0 {
-            continue;
-        }
-        if accumulated > 0 && accumulated + tokens > budget_tokens {
+        if tokens == 0 || accumulated + tokens > budget_tokens {
             continue;
         }
         chosen_indices.push(idx);
@@ -262,18 +271,17 @@ fn select_top_sentences<'a>(sentences: &'a [&'a str], scores: &[f32], budget_tok
         }
     }
 
-    if chosen_indices.is_empty()
-        && let Some((idx, _)) = scores
+    if chosen_indices.is_empty() {
+        return ranked
             .iter()
-            .copied()
-            .enumerate()
-            .max_by(|a, b| crate::utils::cmp_nan_lowest(a.1, b.1))
-    {
-        chosen_indices.push(idx);
+            .map(|&(idx, _)| truncate_to_tokens(sentences[idx], budget_tokens))
+            .find(|s| !s.is_empty())
+            .into_iter()
+            .collect();
     }
 
     chosen_indices.sort_unstable();
-    chosen_indices.into_iter().map(|i| sentences[i]).collect()
+    chosen_indices.into_iter().map(|i| sentences[i].to_string()).collect()
 }
 
 #[cfg(test)]
@@ -348,5 +356,73 @@ mod tests {
     fn summarize_respects_budget() {
         let summary = summarize(PARAGRAPH, Some("en"), Some(8)).expect("summary produced");
         assert!(PARAGRAPH.contains(summary.split('.').next().unwrap_or(&summary).trim()));
+        assert!(token_count(&summary) <= 8);
+    }
+
+    #[test]
+    fn summarize_truncates_single_long_sentence_to_budget() {
+        assert_eq!(summarize("One short sentence.", None, Some(1)).unwrap(), "One");
+        let long = "alpha beta gamma delta epsilon zeta eta theta";
+        assert_eq!(summarize(long, None, Some(3)).unwrap(), "alpha beta gamma");
+    }
+
+    #[test]
+    fn summarize_skips_oversized_top_sentence_for_shorter_fallback() {
+        let text = "Rust compiler borrow checker lifetimes traits generics macros crates cargo. \
+            Rust compiler borrow checker. \
+            Bananas are yellow.";
+        let summary = summarize(text, Some("en"), Some(4)).unwrap();
+        assert!(token_count(&summary) <= 4, "over budget: {summary}");
+        assert!(!summary.contains("lifetimes"));
+    }
+
+    #[test]
+    fn summarize_truncates_top_sentence_when_nothing_fits() {
+        let text = "Alpha beta gamma delta epsilon. Alpha beta gamma delta zeta.";
+        let summary = summarize(text, Some("en"), Some(2)).unwrap();
+        assert_eq!(token_count(&summary), 2);
+        assert!(summary.starts_with("Alpha beta"));
+    }
+
+    #[test]
+    fn summarize_never_exceeds_budget_for_any_budget() {
+        for budget in 1..=30 {
+            let summary = summarize(PARAGRAPH, Some("en"), Some(budget)).unwrap();
+            assert!(token_count(&summary) <= budget, "budget {budget}: {summary}");
+        }
+    }
+
+    #[test]
+    fn summarize_ignores_sentences_past_the_cap() {
+        let mut text = String::new();
+        for i in 0..MAX_SENTENCES {
+            text.push_str(&format!("Filler sentence number{i} here. "));
+        }
+        text.push_str("Zebra zebra zebra zebra zebra zebra.");
+        let summary = summarize(&text, Some("en"), Some(10_000)).unwrap();
+        assert!(!summary.contains("Zebra"));
+    }
+
+    #[test]
+    fn pagerank_scores_are_bit_identical_across_runs() {
+        let tokens: Vec<Vec<String>> = PARAGRAPH
+            .split('.')
+            .map(|s| tokenize(s, resolve_stopwords(Some("en"))))
+            .collect();
+        let first = pagerank_scores(&tokens);
+        for _ in 0..50 {
+            let again = pagerank_scores(&tokens);
+            assert_eq!(
+                first.iter().map(|f| f.to_bits()).collect::<Vec<_>>(),
+                again.iter().map(|f| f.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn select_top_sentences_breaks_near_ties_by_source_position() {
+        let sentences = ["a b", "c d", "e f"];
+        let scores = [0.5f32, 0.5, 0.5];
+        assert_eq!(select_top_sentences(&sentences, &scores, 2), vec!["a b"]);
     }
 }

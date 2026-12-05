@@ -15204,6 +15204,7 @@ const _: fn() = || {
         let _: Option<crate::OcrPipelineConfig> = OcrConfig.pipeline;
         let _: Option<bool> = OcrConfig.auto_rotate;
         let _: crate::VlmFallbackPolicy = OcrConfig.vlm_fallback;
+        let _: Option<i64> = OcrConfig.vlm_escalation_max_pages;
         let _: Option<crate::LlmConfig> = OcrConfig.vlm_config;
         let _: Option<String> = OcrConfig.vlm_prompt;
         let _: Option<crate::AccelerationConfig> = OcrConfig.acceleration;
@@ -23483,6 +23484,7 @@ impl SseDecode for crate::OcrConfig {
         let mut var_pipeline = <Option<crate::OcrPipelineConfig>>::sse_decode(deserializer);
         let mut var_autoRotate = <Option<bool>>::sse_decode(deserializer);
         let mut var_vlmFallback = <crate::VlmFallbackPolicy>::sse_decode(deserializer);
+        let mut var_vlmEscalationMaxPages = <Option<i64>>::sse_decode(deserializer);
         let mut var_vlmConfig = <Option<crate::LlmConfig>>::sse_decode(deserializer);
         let mut var_vlmPrompt = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -23506,6 +23508,7 @@ impl SseDecode for crate::OcrConfig {
             pipeline: var_pipeline,
             auto_rotate: var_autoRotate,
             vlm_fallback: var_vlmFallback,
+            vlm_escalation_max_pages: var_vlmEscalationMaxPages,
             vlm_config: var_vlmConfig,
             vlm_prompt: var_vlmPrompt,
             acceleration: var_acceleration,
@@ -33910,6 +33913,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::OcrConfig> {
             self.0.pipeline.into_into_dart().into_dart(),
             self.0.auto_rotate.into_into_dart().into_dart(),
             self.0.vlm_fallback.into_into_dart().into_dart(),
+            self.0.vlm_escalation_max_pages.into_into_dart().into_dart(),
             self.0.vlm_config.into_into_dart().into_dart(),
             self.0.vlm_prompt.into_into_dart().into_dart(),
             self.0.acceleration.into_into_dart().into_dart(),
@@ -42233,6 +42237,7 @@ impl SseEncode for crate::OcrConfig {
         <Option<crate::OcrPipelineConfig>>::sse_encode(self.pipeline, serializer);
         <Option<bool>>::sse_encode(self.auto_rotate, serializer);
         <crate::VlmFallbackPolicy>::sse_encode(self.vlm_fallback, serializer);
+        <Option<i64>>::sse_encode(self.vlm_escalation_max_pages, serializer);
         <Option<crate::LlmConfig>>::sse_encode(self.vlm_config, serializer);
         <Option<String>>::sse_encode(self.vlm_prompt, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);

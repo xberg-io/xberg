@@ -103,6 +103,8 @@ mod tall_geometry;
     not(target_arch = "wasm32")
 ))]
 mod tall_source;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+mod vlm_escalation;
 #[cfg(all(
     feature = "ocr",
     feature = "pdf",
@@ -204,6 +206,8 @@ pub(crate) use pipeline::{
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::estimate_png_encode_page_peak_bytes;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) use vlm_escalation::VlmEscalationBudget;
 
 #[cfg(all(test, feature = "ocr"))]
 mod cache_policy_tests;
@@ -227,6 +231,8 @@ mod proven_read_tests;
 mod recognition_noise_tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod security_limits_tests;
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod vlm_escalation_tests;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 fn run_on_ocr_test_stack<F: std::future::Future<Output = ()>>(
     stack_bytes: usize,
