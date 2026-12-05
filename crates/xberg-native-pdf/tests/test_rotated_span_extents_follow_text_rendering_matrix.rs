@@ -240,3 +240,22 @@ fn characters_on_a_270_text_matrix_keep_their_width() {
 fn characters_on_a_90_text_matrix_keep_their_width() {
     assert_char_widths_follow_the_advance("0 10 -12 0", "10 0 0 12");
 }
+
+#[test]
+fn characters_on_a_sheared_upright_baseline_scale_by_the_column_norm() {
+    // No turn, so the column norms stay: the advance scale is hypot(10, 3), not the 10 of the `a` term.
+    // Helvetica widths in text space at font size 1: "alpha" is 556, 222, 556, 556, 556 sorted as below.
+    let scale = 10.0_f32.hypot(3.0);
+    let mut expected = [0.556_f32, 0.222, 0.556, 0.556, 0.556].map(|w| w * scale);
+    expected.sort_by(f32::total_cmp);
+    let widths = char_widths("10 0 3 12");
+    assert_eq!(widths.len(), expected.len());
+    for ((advance, bbox, rendered), want) in widths.iter().zip(expected) {
+        assert!((advance - want).abs() < EPS, "advance_width {advance}, expected {want}");
+        assert!((bbox - want).abs() < EPS, "bbox width {bbox}, expected {want}");
+        assert!(
+            (rendered - want).abs() < EPS,
+            "rendered_advance {rendered}, expected {want}"
+        );
+    }
+}
