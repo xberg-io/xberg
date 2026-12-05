@@ -243,8 +243,16 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     pdf.objects.insert(page_tree, dictionary! {
         "Type" => "Pages", "Count" => 2, "Kids" => vec![Object::Reference(first_page), Object::Reference(second_page)],
     }.into());
-    let acroform = pdf
-        .add_object(dictionary! { "Fields" => vec![Object::Reference(first_field), Object::Reference(second_field)] });
+    let no_widget = pdf.add_object(dictionary! {
+        "FT" => "Tx", "T" => Object::string_literal("no widget"), "V" => Object::string_literal("unplaced"),
+    });
+    let direct = dictionary! {
+        "FT" => "Tx", "T" => Object::string_literal("direct field"), "V" => Object::string_literal("direct value"),
+    };
+    let acroform = pdf.add_object(dictionary! {
+        "Fields" => vec![Object::Reference(first_field), Object::Reference(second_field),
+                         Object::Reference(no_widget), Object::Dictionary(direct)],
+    });
     let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => page_tree, "AcroForm" => acroform });
     pdf.trailer.set("Root", catalog);
     let mut bytes = Vec::new();
@@ -254,12 +262,15 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     let mut cfg = config("native");
     cfg.output_format = xberg::core::config::OutputFormat::Markdown;
     let full = run(request.clone(), &cfg).unwrap();
-    assert_eq!(full.form_fields.len(), 2);
+    assert_eq!(full.form_fields.len(), 4);
+    assert!(full.form_fields.iter().any(|f| f.name == "no widget"));
+    assert!(full.form_fields.iter().any(|f| f.name == "direct field"));
     assert!(full.content.contains("first choice, second choice"));
 
     request.pdf_page_limit = Some(1);
     let limited = run(request, &cfg).unwrap();
     assert_eq!(limited.form_fields.len(), 1);
+    assert_eq!(limited.form_fields[0].name, "visible");
     assert_eq!(
         limited.form_fields[0].value.as_deref(),
         Some("first choice, second choice")
