@@ -516,3 +516,57 @@ fn a_typed_tag_beside_an_untyped_tag_keeps_its_own_rule() {
         |(_, footers)| usize::from(footers),
     );
 }
+
+/// Three lines at the left edge of a page box, the first untagged and the other two untyped tags. The native
+/// extractor keeps a line that touches the edge of a box with no extent, so these lines survive on it.
+fn edge_page(media_box: [i32; 4], rotate: i32) -> [Page; 1] {
+    let at_edge = |tag: Option<&'static str>, y: i32, text: &str| Line {
+        x: 0,
+        ..line(tag, y, text)
+    };
+    let mut page = Page::new(vec![
+        at_edge(None, 0, "Flat Edge Marigold"),
+        at_edge(Some(UNTYPED), 1, "Flat Edge Zinnia"),
+        at_edge(Some(UNTYPED), 2, "Flat Edge Dahlia"),
+    ]);
+    page.media_box = media_box;
+    page.rotate = rotate;
+    [page]
+}
+
+/// A page whose displayed height is zero has no band to measure a tag against, so its tag stays unresolved.
+/// An unresolved tag is never confirmed bottom-band text: it is dropped in every mode, as it was before position
+/// decided. The untagged line shows that the page itself is still read.
+#[test]
+fn untyped_tag_on_a_page_box_with_no_displayed_height_is_dropped_in_every_mode() {
+    for (what, media_box, rotate) in [
+        ("no height", [0, 0, 612, 0], 0),
+        ("no width, turned 90 degrees", [0, 0, 0, 792], 90),
+        ("no width, turned 270 degrees", [0, 0, 0, 792], 270),
+    ] {
+        let pages = edge_page(media_box, rotate);
+        let what = format!("page box with {what}");
+        assert_count(&pages, "Flat Edge Marigold", &what, |_| 1);
+        assert_count(&pages, "Flat Edge Zinnia", &what, |_| 0);
+        assert_count(&pages, "Flat Edge Dahlia", &what, |_| 0);
+    }
+}
+
+/// A box with no width but a height has a band, so the lines near its bottom edge follow the band rule.
+#[test]
+fn untyped_tag_on_an_upright_page_box_with_no_width_follows_the_bottom_band() {
+    let pages = edge_page([0, 0, 0, 792], 0);
+    assert_count(&pages, "Flat Edge Marigold", "page box with no width", |_| 1);
+    assert_count(
+        &pages,
+        "Flat Edge Zinnia",
+        "page box with no width",
+        kept_with_either_setting,
+    );
+    assert_count(
+        &pages,
+        "Flat Edge Dahlia",
+        "page box with no width",
+        kept_with_either_setting,
+    );
+}
