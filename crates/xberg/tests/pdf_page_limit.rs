@@ -99,6 +99,29 @@ fn page_limit_applies_when_extract_pages_is_disabled() {
     );
 }
 
+#[tokio::test]
+async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
+    use xberg::cancellation::CancellationToken;
+    use xberg::core::extract::extract_with_input_options;
+
+    let token = CancellationToken::new();
+    let mut cfg = config("native");
+    cfg.cancel_token = Some(token.clone());
+    cfg.extraction_timeout_secs = Some(30);
+
+    let limited = extract_with_input_options(input(Some(1)), &cfg).await.unwrap();
+    assert!(limited.results[0].content.contains("First page body"));
+    assert!(!limited.results[0].content.contains("Last page body"));
+    let full = extract_with_input_options(input(None), &cfg).await.unwrap();
+    assert!(full.results[0].content.contains("Last page body"));
+
+    token.cancel();
+    assert!(matches!(
+        extract_with_input_options(input(Some(1)), &cfg).await,
+        Err(xberg::XbergError::Cancelled)
+    ));
+}
+
 #[test]
 fn parent_limit_does_not_truncate_an_attached_pdf() {
     use lopdf::{Document, Object, Stream, dictionary};
