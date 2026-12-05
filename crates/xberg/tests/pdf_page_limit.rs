@@ -128,6 +128,66 @@ fn parent_limit_does_not_truncate_an_attached_pdf() {
 }
 
 #[test]
+fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut pdf = Document::load_mem(PDF).unwrap();
+    let pages = pdf.get_pages();
+    let first = pages[&1];
+    let last = pages[&3];
+    let image = pdf.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        vec![255, 0, 0],
+    ));
+    let paint = pdf.add_object(Stream::new(dictionary! {}, b"q 32 0 0 32 0 0 cm /Im Do Q".to_vec()));
+    for page in [first, last] {
+        let dict = pdf.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+        dict.set("Resources", dictionary! { "XObject" => dictionary! { "Im" => image } });
+        dict.set("Contents", paint);
+    }
+
+    let root = pdf.new_object_id();
+    let section = pdf.new_object_id();
+    let hidden = pdf.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "Figure", "P" => section, "Pg" => last,
+        "Alt" => Object::string_literal("last page figure"),
+    });
+    let visible = pdf.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "Figure", "P" => section,
+        "Alt" => Object::string_literal("first page figure"),
+    });
+    pdf.set_object(
+        section,
+        dictionary! {
+            "Type" => "StructElem", "S" => "Sect", "P" => root, "Pg" => first,
+            "K" => vec![Object::Reference(hidden), Object::Reference(visible)],
+        },
+    );
+    pdf.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => section });
+    pdf.catalog_mut().unwrap().set("StructTreeRoot", root);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+
+    let mut config = config("native");
+    config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
+    for limit in [None, Some(1)] {
+        let mut request =
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        request.pdf_page_limit = limit;
+        let images = run(request, &config).unwrap().images.unwrap();
+        assert_eq!(images[0].description.as_deref(), Some("first page figure"));
+        if limit.is_none() {
+            assert_eq!(images[1].description.as_deref(), Some("last page figure"));
+        } else {
+            assert_eq!(images.len(), 1);
+        }
+    }
+}
+
+#[test]
 fn native_page_limit_only_returns_fields_on_visible_pages() {
     use lopdf::{Document, Object, dictionary};
 

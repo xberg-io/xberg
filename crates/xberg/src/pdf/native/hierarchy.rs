@@ -1794,11 +1794,10 @@ fn walk_struct_elem_resolved(
         return;
     };
 
-    let own_page = dict
-        .get("Pg")
-        .and_then(|pg| pg.as_reference())
-        .and_then(|pg_ref| page_id_map.get(&pg_ref.id).copied());
-    let effective_page = own_page.or(inherited_page);
+    let effective_page = match dict.get("Pg") {
+        Some(pg) => pg.as_reference().and_then(|page| page_id_map.get(&page.id).copied()),
+        None => inherited_page,
+    };
 
     if struct_type == "Figure"
         && let Some(page) = effective_page
