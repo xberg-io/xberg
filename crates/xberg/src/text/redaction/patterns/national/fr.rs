@@ -98,10 +98,10 @@ mod tests {
     #[test]
     fn nir_matches_a_corsican_department() {
         assert_eq!(
-            find("Securite sociale 1 84 12 2A 004 071 40"),
-            vec![fr(17, 38, "1 84 12 2A 004 071 40")]
+            find("Securite sociale 1 84 12 2A 004 071 75"),
+            vec![fr(17, 38, "1 84 12 2A 004 071 75")]
         );
-        assert_eq!(find("291032B01102652"), vec![fr(0, 15, "291032B01102652")]);
+        assert_eq!(find("291032B01102679"), vec![fr(0, 15, "291032B01102679")]);
     }
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
             texts("1 85 05 78 006 084 90", PiiCategory::SocialSecurityId, "FR"),
             none()
         );
-        assert_eq!(texts("184122B00407140", PiiCategory::SocialSecurityId, "FR"), none());
+        assert_eq!(texts("184122B00407175", PiiCategory::SocialSecurityId, "FR"), none());
     }
 
     #[test]

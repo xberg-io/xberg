@@ -56,11 +56,11 @@ mod tests {
 
     #[test]
     fn nir_subtracts_the_corsican_offset_before_taking_the_key() {
-        assert!(nir("184122A00407140"));
-        assert!(nir("291032B01102652"));
-        assert!(!nir("184122B00407140"));
-        assert!(!nir("291032A01102652"));
-        assert!(!nir("184122A00407141"));
+        assert!(nir("184122A00407175"));
+        assert!(nir("291032B01102679"));
+        assert!(!nir("184122B00407175"));
+        assert!(!nir("291032A01102679"));
+        assert!(!nir("184122A00407176"));
     }
 
     #[test]
@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn nir_rejects_letters_outside_the_department() {
-        assert!(!nir("18412AA00407140"));
-        assert!(!nir("184122C00407140"));
+        assert!(!nir("18412AA00407175"));
+        assert!(!nir("184122C00407175"));
     }
 }
