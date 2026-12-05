@@ -28,13 +28,19 @@ If a stands for 10, b for 4, and c for 3, find the value of the expression 5$ab-
 
 5ab stands for 5 × 10 × 4 = 200; $10c^{2}$ stands for
 
-$$ 10\\times3\^{2}=90; $$
+$$
+10\times3^{2}=90;
+$$
 
 $5b^{2}$ stands for
 
-$$ 5\\times4\^{2}=80. $$
+$$
+5\times4^{2}=80.
+$$
 
-$$ ∴5ab-10c\^{2}-5b\^{2} $$
+$$
+∴5ab-10c^{2}-5b^{2}
+$$
 
 $$=200-90-80$$
 

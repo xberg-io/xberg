@@ -8,7 +8,9 @@ The notations are the same as those in Table IV.
 
 $I(J^{P})$ Systems [th.]
 
-$$ E_{B}/E_{V} $$
+$$
+E_{B}/E_{V}
+$$
 
 Decay channels
 
@@ -18,7 +20,9 @@ $1\\;1^{-}$
 
 $$3345.4_{-1.8}^{+0.1}\frac{\dagger}{V}$$
 
-$$ D_{s}\^{(*)}N,\\Lambda_{c}K $$
+$$
+D_{s}^{(*)}N,\Lambda_{c}K
+$$
 
 2
 
@@ -28,7 +32,9 @@ $$ D_{s}\^{(*)}N,\\Lambda_{c}K $$
 
 $$3344.8_{-2.5}^{+0.6}\frac{\dagger}{V}$$
 
-$$ D_{s}\^{*}N,\\Lambda_{c}K\^{*} $$
+$$
+D_{s}^{*}N,\Lambda_{c}K^{*}
+$$
 
 2
 
@@ -56,7 +62,9 @@ $\Sigma_{c}K^{&#42;}&#91;3345.5&#93;$
 
 $$3409.5_{-1.2}^{+0.6}\frac{\dagger}{V}&#95;{\dagger}$$
 
-$$ D_{s}\^{(*)}N,\\Lambda_{c}K $$
+$$
+D_{s}^{(*)}N,\Lambda_{c}K
+$$
 
 2
 
@@ -66,7 +74,9 @@ $$ D_{s}\^{(*)}N,\\Lambda_{c}K $$
 
 $$3409.2_{-1.0}^{+0.3}{}&#95;{V}$$
 
-$$ D_{s}\^{*}N,\\Lambda_{c}K\^{*} $$
+$$
+D_{s}^{*}N,\Lambda_{c}K^{*}
+$$
 
 2
 
@@ -76,7 +86,9 @@ $$ D_{s}\^{*}N,\\Lambda_{c}K\^{*} $$
 
 $$3409.0_{-3.6}^{+0.7}\frac{\dagger}{V}$$
 
-$$ D_{s}\^{(*)}N,\\Lambda_{c}K\^{(*)} $$
+$$
+D_{s}^{(*)}N,\Lambda_{c}K^{(*)}
+$$
 
 2
 
@@ -122,7 +134,9 @@ $$3359.7_{-6.6}^{+1.3}{}&#95;{V}{}&#95;{\dagger}D_{s}^{(&#42;)}\Lambda,\Lambda_{
 
 $$3356.0_{-7.6}^{+3.7}{}&#95;{V}$$
 
-$$ D_{s}\^{*}\\Lambda,\\Lambda_{c}\\phi,\\Xi_{c}K\\pi $$
+$$
+D_{s}^{*}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -146,7 +160,9 @@ $\Xi_{c}K^{&#42;}&#91;3361.1&#93;$
 
 $$3466.1_{-5.3}^{+2.8}{}&#95;{V}$$
 
-$$ D_{s}\^{(*)}\\Lambda,\\Lambda_{c}\\phi(\\eta),\\Xi_{c}K $$
+$$
+D_{s}^{(*)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -156,7 +172,9 @@ $$ D_{s}\^{(*)}\\Lambda,\\Lambda_{c}\\phi(\\eta),\\Xi_{c}K $$
 
 $$3467.5_{-3.1}^{+1.8}{}&#95;{V}$$
 
-$$ D_{s}\^{*}\\Lambda,\\Lambda_{c}\\phi,\\Xi_{c}K\\pi $$
+$$
+D_{s}^{*}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -180,7 +198,9 @@ $\Xi_{c}'K^{&#42;}&#91;3470.2&#93;$
 
 $$3535.8_{-5.5}^{+1.3}{}&#95;{V}$$
 
-$$ D_{s}\^{(*)}\\Lambda,\\Lambda_{c}\\phi(\\eta),\\Xi_{c}K $$
+$$
+D_{s}^{(*)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -190,7 +210,9 @@ $$ D_{s}\^{(*)}\\Lambda,\\Lambda_{c}\\phi(\\eta),\\Xi_{c}K $$
 
 $$3534.9_{-3.6}^{+1.7}{}&#95;{V}$$
 
-$$ D_{s}\^{*}\\Lambda,\\Lambda_{c}\\phi,\\Xi_{c}K\\pi $$
+$$
+D_{s}^{*}\Lambda,\Lambda_{c}\phi,\Xi_{c}K\pi
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -200,7 +222,9 @@ $$ D_{s}\^{*}\\Lambda,\\Lambda_{c}\\phi,\\Xi_{c}K\\pi $$
 
 $$3532.7_{-7.1}^{+3.3}{}&#95;{V}$$
 
-$$ D_{s}\^{(*)}\\Lambda,\\Lambda_{c}\\phi(\\eta),\\Xi_{c}K $$
+$$
+D_{s}^{(*)}\Lambda,\Lambda_{c}\phi(\eta),\Xi_{c}K
+$$
 
 **Ä**<sup>2</sup> **ä**
 
@@ -238,7 +262,9 @@ cssqq¯, such as the ΞD , have been extensively studied in recent years to unde
 
 Systems
 
-$$ E_{B}/E_{V} $$
+$$
+E_{B}/E_{V}
+$$
 
 Decay channels − − ¯
 

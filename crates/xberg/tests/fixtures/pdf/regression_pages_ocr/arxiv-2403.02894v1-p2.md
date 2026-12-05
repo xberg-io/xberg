@@ -44,7 +44,9 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 *N*
 
-$$ n =1 $$
+$$
+n =1
+$$
 
 ⎛⎞ (4) *J* sin ππ *f t* + 2 *mf t*
 
@@ -120,7 +122,9 @@ wbi<sub>cm</sub>
 
 Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate.
 
-$$ n =1 $$
+$$
+n =1
+$$
 
 Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate. When *k* The sinusoidal modulation interference can be represented <sub>*RFI*</sub> as: is small, RFI is a narrowband interference, and when *k*<sub>*RFI*</sub> is
 

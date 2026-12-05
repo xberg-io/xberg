@@ -12,13 +12,21 @@ Pure Quadratic Equations.
 
 We have Collect the terms, Divide by 3, Extract the square root,
 
-$$ 5x\^{2}-48=2x\^{2}. $$
+$$
+5x^{2}-48=2x^{2}.
+$$
 
-$$ 3x\^{2}=48. $$
+$$
+3x^{2}=48.
+$$
 
-$$ x\^{2}=16. $$
+$$
+x^{2}=16.
+$$
 
-$$ x=\\pm4. $$
+$$
+x=\pm4.
+$$
 
 The sign ± before the 4, read plus or minus, shows that the root is either + or −. For $(+4) × (+4) = 16$, and $(−4) × (−4) = 16$ The square root of any number is positive or negative. Hitherto we have given only the positive value. In this chapter we shall give √ both values. This sign , called the **radical sign**, is used to indicate √ that a root is to be extracted. Thus 4 means the square root of 4 is √
 
