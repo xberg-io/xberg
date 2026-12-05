@@ -6,12 +6,18 @@
 //! - `es.nie`: Número de Identidad de Extranjero, `X`, `Y` or `Z`, seven
 //!   digits and a control letter. The prefix makes the shape distinctive enough
 //!   to fire alone.
+//! - `es.cif`: NIF of a legal person or entity (formerly CIF), a legal-form
+//!   letter, seven digits and a control digit or letter. A letter plus eight
+//!   digits is a common reference-number shape and one in ten passes the
+//!   control, so a keyword (`CIF`, `NIF`) must be nearby.
 //!
-//! The company tax numbers (CIF) are not detected. A single space or hyphen is
-//! accepted before the control letter and after the NIE prefix.
+//! A single space or hyphen is accepted before the control character and after
+//! the leading letter. Not detected: the NIF of persons without a DNI or NIE
+//! (`K`, `L`, `M`) and the CIF with the `ES` prefix of a VAT number.
 //!
 //! Test numbers are the Ministerio del Interior examples or carry control
-//! letters computed by our own validators; none belongs to a real person.
+//! characters computed by our own validators; none belongs to a real person or
+//! entity.
 
 use super::validate::es as validate;
 use super::{Detector, Tier};
@@ -22,6 +28,9 @@ use regex::Regex;
 static RE_DNI: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[0-9]{8}[- ]?[A-Z]\b").expect("dni regex compiles"));
 
 static RE_NIE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[XYZ][- ]?[0-9]{7}[- ]?[A-Z]\b").expect("nie regex compiles"));
+
+static RE_CIF: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[A-HJNP-SUVW][- ]?[0-9]{7}[- ]?[0-9A-J]\b").expect("cif regex compiles"));
 
 const DNI_KEYWORDS: &[&str] = &[
     "DNI",
@@ -37,8 +46,19 @@ const NIE_KEYWORDS: &[&str] = &[
     "numero de identidad de extranjero",
 ];
 
+const CIF_KEYWORDS: &[&str] = &[
+    "CIF",
+    "C.I.F.",
+    "NIF",
+    "N.I.F.",
+    "código de identificación fiscal",
+    "codigo de identificacion fiscal",
+    "número de identificación fiscal",
+    "numero de identificacion fiscal",
+];
+
 /// Spanish detectors in registry order.
-pub(crate) static DETECTORS: [Detector; 2] = [
+pub(crate) static DETECTORS: [Detector; 3] = [
     Detector {
         id: "es.dni",
         country: "ES",
@@ -60,6 +80,17 @@ pub(crate) static DETECTORS: [Detector; 2] = [
         // The X, Y or Z prefix with seven digits and a matching letter is rare in other text. ~keep
         tier: Tier::Strong,
         keywords: NIE_KEYWORDS,
+    },
+    Detector {
+        id: "es.cif",
+        country: "ES",
+        category: PiiCategory::TaxId,
+        candidate: &RE_CIF,
+        validate: validate::cif,
+        report: None,
+        // A letter and eight digits is a common reference shape and the control passes one in ten. ~keep
+        tier: Tier::Contextual,
+        keywords: CIF_KEYWORDS,
     },
 ];
 
@@ -143,5 +174,48 @@ mod tests {
         assert_eq!(texts_of("X1234567A"), none());
         assert_eq!(texts_of("A1234567L"), none());
         assert_eq!(texts_of("X1234567LL"), none());
+    }
+
+    fn find_cif(text: &str) -> Vec<Found> {
+        found(text, PiiCategory::TaxId, "ES")
+    }
+
+    fn cif_texts(text: &str) -> Vec<String> {
+        texts(text, PiiCategory::TaxId, "ES")
+    }
+
+    #[test]
+    fn cif_matches_after_a_keyword() {
+        assert_eq!(
+            find_cif("CIF: B12345674 y Q2850019G"),
+            vec![es(5, 14, "B12345674", "es.cif"), es(17, 26, "Q2850019G", "es.cif")]
+        );
+        assert_eq!(find_cif("C.I.F. B-1234567-4"), vec![es(7, 18, "B-1234567-4", "es.cif")]);
+        assert_eq!(find_cif("S3141592J es el NIF."), vec![es(0, 9, "S3141592J", "es.cif")]);
+    }
+
+    #[test]
+    fn cif_without_a_keyword_does_not_match() {
+        assert_eq!(cif_texts("Referencia B12345674 enviada."), none());
+    }
+
+    #[test]
+    fn cif_with_a_wrong_control_or_control_type_does_not_match() {
+        assert_eq!(cif_texts("CIF B12345675"), none());
+        assert_eq!(cif_texts("CIF B1234567D"), none());
+        assert_eq!(cif_texts("CIF Q28500197"), none());
+    }
+
+    #[test]
+    fn cif_with_an_unassigned_letter_or_the_wrong_length_does_not_match() {
+        assert_eq!(cif_texts("CIF K12345674"), none());
+        assert_eq!(cif_texts("CIF B1234567"), none());
+        assert_eq!(cif_texts("CIF B123456744"), none());
+        assert_eq!(cif_texts("CIF ESB12345674"), none());
+    }
+
+    #[test]
+    fn cif_is_not_reported_as_a_national_id() {
+        assert_eq!(texts_of("CIF B12345674"), none());
     }
 }
