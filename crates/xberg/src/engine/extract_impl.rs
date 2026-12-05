@@ -1603,7 +1603,7 @@ async fn output_from_scrape(scrape: ScrapeResult, config: &ExtractionConfig, ind
     };
 
     if let Some(document) = scrape.downloaded_document {
-        let result = extract_downloaded_document(document, config, index).await?;
+        let result = extract_downloaded_document(document, config, index, 0).await?;
         output.results.push(result);
         output.summary.documents_downloaded = 1;
     } else {
@@ -1656,7 +1656,7 @@ async fn output_from_crawl(
 
     for page in crawl.pages {
         if let Some(document) = page.downloaded_document.clone() {
-            match extract_downloaded_document(document, config, index).await {
+            match extract_downloaded_document(document, config, index, page.depth).await {
                 Ok(result) => {
                     output.results.push(result);
                     output.summary.documents_downloaded += 1;
@@ -1715,11 +1715,17 @@ async fn extract_downloaded_document(
     document: DownloadedDocument,
     config: &ExtractionConfig,
     index: usize,
+    crawl_depth: usize,
 ) -> Result<ExtractedDocument> {
     let mime_hint = Some(document.mime_type.clone().into_owned());
     let filename_hint = document.filename.as_deref().map(str::to_owned);
     let (content, mime_type) = resolve_owned_bytes_mime(document.content, mime_hint, filename_hint, config).await?;
     let mut cfg = config.clone();
+    if crawl_depth > 0
+        && let Some(token) = cfg.cancel_token.as_mut()
+    {
+        token.pdf_page_limit = None;
+    }
     cfg.source_name = document.filename.as_deref().map(str::to_string);
     let mut result = extract_bytes(&content, &mime_type, &cfg).await?;
     annotate_source(&mut result, "url_document", &document.url, &document.url, index);
