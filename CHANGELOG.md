@@ -168,6 +168,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the revision list no longer reports a linearized file's first-page `/Prev` as an incremental update, finds `/Prev` in a cross-reference stream dictionary, and reads a bounded window at each xref section instead of scanning to the end of the file (#3894).
 - **pdf,security:** embedded attachments are inflated one at a time with an output limit of the smaller of `max_compression_ratio` times the compressed size and `max_embedded_file_bytes`, so a Flate bomb stops at the limit instead of being fully inflated before the caps apply, and the attachment parse and inflate run on the blocking pool. A bomb is reported as exceeding the limit, with the byte count where decoding stopped. An attachment with any other filter chain still decodes through lopdf, and only when its compressed length is within `max_embedded_file_bytes` (#3895).
 - **pdf:** page-limited extraction keeps the shared checkbox and radio selections visible on retained pages and omits selections supported only by skipped widgets or malformed form data. (#3798)
+- **pdf:** the running-margin pass removes a repeated top or bottom line only when the line also sits on at least half of the pages that hold text, so a section label on 3 of 12 pages stays in the text. A line on every page with body text is also kept when pages with little text, such as forms or appendices, outnumber those pages and hold no such line. (#3757)
 
 ## [1.5.5] - 2026-11-30
 
