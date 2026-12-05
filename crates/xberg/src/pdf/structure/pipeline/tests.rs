@@ -6467,7 +6467,7 @@ fn monospace_style_transition_remains_a_boundary() {
     assert_eq!(blocks_to_paragraphs(vec![plain, bold], &[], &[]).len(), 2);
 }
 
-fn line(segments: Vec<SegmentData>) -> PdfLine {
+pub(super) fn line(segments: Vec<SegmentData>) -> PdfLine {
     PdfLine {
         native_scripts: Vec::new(),
         segments,
@@ -6478,7 +6478,7 @@ fn line(segments: Vec<SegmentData>) -> PdfLine {
     }
 }
 
-fn para(lines: Vec<PdfLine>) -> PdfParagraph {
+pub(super) fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     let word_count = PdfParagraph::compute_word_count("", &lines);
     PdfParagraph {
         text: String::new(),
@@ -9808,7 +9808,7 @@ fn non_bold_numbered_line_above_body_size_stays_a_list_item() {
 
 /// Paragraph carrying real geometry, for the page-number validation tests.
 /// `y` is a PDF-space bottom coordinate on a 792pt page.
-fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
+pub(super) fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
     let segment = seg_at(text, x, y, 12.0, false);
     let mut paragraph = para(vec![line(vec![segment])]);
     paragraph.text = text.to_string();
@@ -13153,7 +13153,7 @@ fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocu
 
 /// Page boxes whose CropBox starts at `bottom`, so the visible region is
 /// `(0, bottom, width, top)` while `top` stays the MediaBox height.
-fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
+pub(super) fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
     use lopdf::{Document, Object, dictionary};
 
     let mut document = Document::with_version("1.4");
@@ -13190,7 +13190,7 @@ fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_nat
     xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open synthetic page boxes")
 }
 
-fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
+pub(super) fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
     SegmentStructureConfig {
         k_clusters: 4,
         tables: &[],
@@ -13223,7 +13223,7 @@ fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStr
     }
 }
 
-fn issue_3650_document(
+pub(super) fn issue_3650_document(
     pdf: &xberg_native_pdf::PdfDocument,
     pages: Vec<Vec<SegmentData>>,
     include_headers: bool,
@@ -13412,244 +13412,6 @@ fn a_run_in_list_body_page_counts_toward_running_margin_evidence() {
     }
 }
 
-/// The body line of a dense packet page: well over the 80 characters a body page needs.
-const PACKET_BODY: &str = "The board reviewed the annual report and confirmed that every regional office met its sustainability targets this year.";
-
-/// A packet of `page_count` pages. A page in `line_on` is dense and starts with "Attachment B" in
-/// its top band; every other page holds four short form lines and no top line.
-fn packet_pages(line_on: &[usize], page_count: usize) -> Vec<Vec<PdfParagraph>> {
-    (0..page_count)
-        .map(|index| {
-            if line_on.contains(&index) {
-                let mut header = outline_para("Attachment B");
-                header.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
-                let mut body = outline_para(PACKET_BODY);
-                body.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
-                vec![header, body]
-            } else {
-                (0..4)
-                    .map(|row| {
-                        let mut line = outline_para(&format!("Field {}: ____", row + 1));
-                        let y = 600.0 - 30.0 * row as f32;
-                        line.block_bbox = Some((50.0, y, 200.0, y + 12.0));
-                        line
-                    })
-                    .collect()
-            }
-        })
-        .collect()
-}
-
-/// The pages whose "Attachment B" line the classifier marked as a running header.
-fn packet_header_pages(pages: &[Vec<PdfParagraph>]) -> Vec<usize> {
-    pages
-        .iter()
-        .enumerate()
-        .filter(|(_, page)| {
-            page.iter().any(|paragraph| {
-                paragraph_text_whitespace_collapsed(paragraph) == "Attachment B"
-                    && paragraph.layout_class == Some(LayoutHintClass::PageHeader)
-                    && paragraph.is_page_furniture
-            })
-        })
-        .map(|(index, _)| index)
-        .collect()
-}
-
-fn classify_packet(line_on: &[usize], page_count: usize) -> Vec<usize> {
-    let mut pages = packet_pages(line_on, page_count);
-    let frames = vec![PageBandFrame::from_height(792.0); page_count];
-    classify_running_margin_regions(&mut pages, &frames, false, false, None);
-    packet_header_pages(&pages)
-}
-
-/// A line on 3 of 12 pages, all dense, is a section label. The nine sparse pages must still
-/// count against it: the share is taken over every page that holds text.
-#[test]
-fn a_line_on_a_quarter_of_the_pages_is_not_running_margin() {
-    assert_eq!(classify_packet(&[1, 4, 8], 12), Vec::<usize>::new());
-}
-
-#[test]
-fn a_line_on_three_quarters_of_the_pages_is_running_margin() {
-    let line_on: Vec<usize> = (1..10).collect();
-    assert_eq!(classify_packet(&line_on, 12), line_on);
-}
-
-/// The share is "at least half": 6 of 12 qualifies and 5 of 12 does not.
-#[test]
-fn a_line_on_exactly_half_of_the_pages_is_running_margin() {
-    let half: Vec<usize> = (0..6).collect();
-    assert_eq!(classify_packet(&half, 12), half);
-    assert_eq!(classify_packet(&half[..5], 12), Vec::<usize>::new());
-}
-
-/// A page with no text does not count against a running line: the share is taken over the
-/// pages that hold text.
-#[test]
-fn pages_without_text_do_not_count_against_a_running_margin() {
-    let mut pages = packet_pages(&[0, 1, 2], 3);
-    pages.extend((0..4).map(|_| Vec::new()));
-    let frames = vec![PageBandFrame::from_height(792.0); 7];
-    classify_running_margin_regions(&mut pages, &frames, false, false, None);
-    assert_eq!(packet_header_pages(&pages), vec![0, 1, 2]);
-}
-
-/// Two dense pages are too few evidence, even when a third page repeats the line on a
-/// sparse page of its own.
-#[test]
-fn two_body_pages_do_not_establish_a_running_margin() {
-    let build = |dense_pages: usize| -> Vec<Vec<PdfParagraph>> {
-        let mut pages = packet_pages(&(0..dense_pages).collect::<Vec<_>>(), dense_pages);
-        while pages.len() < 3 {
-            let mut header = outline_para("Attachment B");
-            header.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
-            let mut note = outline_para("See the cover note.");
-            note.block_bbox = Some((50.0, 400.0, 300.0, 412.0));
-            pages.push(vec![header, note]);
-        }
-        pages
-    };
-    let frames = vec![PageBandFrame::from_height(792.0); 3];
-    let mut two = build(2);
-    classify_running_margin_regions(&mut two, &frames, false, false, None);
-    assert_eq!(packet_header_pages(&two), Vec::<usize>::new(), "two dense pages");
-    let mut three = build(3);
-    classify_running_margin_regions(&mut three, &frames, false, false, None);
-    assert_eq!(
-        packet_header_pages(&three),
-        vec![0, 1, 2],
-        "three dense pages (control)"
-    );
-}
-
-/// A box with no usable vertical extent is not a page: the frame falls back to the inferred
-/// page. Each input is one the box filter alone decides.
-#[test]
-fn a_box_with_no_usable_extent_falls_back_to_the_inferred_page() {
-    for (label, visible_box) in [
-        ("negative height", (0.0, 500.0, 612.0, 300.0)),
-        ("zero height", (0.0, 300.0, 612.0, 300.0)),
-        ("NaN edge", (0.0, f32::NAN, 612.0, 792.0)),
-        ("infinite edge", (0.0, 0.0, 612.0, f32::INFINITY)),
-    ] {
-        let frame = page_band_frame(Some(visible_box), 700.0);
-        assert_eq!((frame.top, frame.bottom), (792.0, 0.0), "{label}");
-    }
-    let frame = page_band_frame(Some((0.0, 0.0, 612.0, f32::NAN)), 850.0);
-    assert_eq!(
-        (frame.top, frame.bottom),
-        (850.0, 0.0),
-        "no box: the inferred top lifts the Letter floor"
-    );
-}
-
-/// The visible box sets the page height. Inferring it from the topmost text reads an A4
-/// page whose header starts 40pt below the edge as 813pt, and a landscape page as 792pt.
-#[test]
-fn the_box_and_not_the_topmost_text_sets_the_page_height() {
-    let a4 = page_band_frame(Some((0.0, 0.0, 595.0, 842.0)), 813.0);
-    assert_eq!((a4.top, a4.bottom, a4.height()), (842.0, 0.0, 842.0), "A4");
-    let landscape = page_band_frame(Some((0.0, 0.0, 842.0, 595.0)), 555.0);
-    assert_eq!(landscape.height(), 595.0, "landscape");
-    let cropped = page_band_frame(Some((0.0, 100.0, 612.0, 892.0)), 880.0);
-    assert_eq!(
-        (cropped.top, cropped.bottom, cropped.height()),
-        (892.0, 100.0, 792.0),
-        "crop box above zero"
-    );
-    let unboxed = page_band_frame(None, 813.0);
-    assert_eq!((unboxed.top, unboxed.bottom), (813.0, 0.0), "no box: the inferred top");
-    let short = page_band_frame(None, 500.0);
-    assert_eq!((short.top, short.bottom), (792.0, 0.0), "no box: the Letter floor");
-}
-
-/// Text that reaches above its box lifts the top edge, so the frame still contains it.
-#[test]
-fn text_above_the_box_lifts_the_top_edge_of_the_frame() {
-    let frame = page_band_frame(Some((0.0, 0.0, 612.0, 792.0)), 850.0);
-    assert_eq!((frame.top, frame.bottom), (850.0, 0.0));
-}
-
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn ocr_header_pages(header_y: f32, page_count: usize) -> Vec<Vec<PdfParagraph>> {
-    (0..page_count)
-        .map(|_| {
-            let mut header = outline_para("Annual Review");
-            header.block_bbox = Some((50.0, header_y, 300.0, header_y + 20.0));
-            let mut body = outline_para(PACKET_BODY);
-            body.block_bbox = Some((50.0, 300.0, 500.0, 320.0));
-            vec![header, body]
-        })
-        .collect()
-}
-
-/// An OCR page shorter than Letter keeps its own band: a header 40pt below the top of a
-/// 595pt page sits in the top band of that page, and in no band of a 792pt page.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-#[test]
-fn an_ocr_page_shorter_than_letter_keeps_its_own_running_margin_band() {
-    let survivors = |height: f32| -> Vec<usize> {
-        let mut pages = ocr_header_pages(545.0, 5);
-        strip_repeating_text_from_pages(&mut pages, &[height; 5], false, false);
-        pages
-            .iter()
-            .map(|page| {
-                page.iter()
-                    .filter(|paragraph| paragraph_text_whitespace_collapsed(paragraph) == "Annual Review")
-                    .count()
-            })
-            .collect()
-    };
-    assert_eq!(survivors(595.0), vec![0; 5], "the 595pt page's band holds the header");
-    assert_eq!(
-        survivors(792.0),
-        vec![1; 5],
-        "a 792pt page has no band at that row (control)"
-    );
-}
-
-fn isolated_folio_test_page(dy: f32) -> Vec<PdfParagraph> {
-    let mut folio = seg_at("1116", 60.0, 691.0 + dy, 11.0, false);
-    folio.width = 23.0;
-    let mut title = seg_at("A. B. Author and C. D. Writer", 106.0, 691.0 + dy, 11.0, false);
-    title.is_italic = true;
-    let header = para(vec![line(vec![folio]), line(vec![title])]);
-    let body = positioned_para(
-        "ation. The previous section continues here and develops the same argument with more examples and observations.",
-        60.0,
-        660.0 + dy,
-    );
-    vec![header, body]
-}
-
-/// The isolated-folio check reads the page's frame, not only its height: the same page
-/// content is a header in a box that starts at 200 and a body row in a box that starts at 0.
-#[test]
-fn the_isolated_folio_header_reads_the_page_frame_and_not_its_height() {
-    let frame = PageBandFrame::new(938.0, 200.0);
-
-    let mut shifted = isolated_folio_test_page(200.0);
-    assert!(
-        classify_isolated_folio_header(&mut shifted, frame).is_some(),
-        "header inside the shifted frame"
-    );
-    assert_eq!(shifted[0].layout_class, Some(LayoutHintClass::PageHeader));
-
-    let mut unshifted = isolated_folio_test_page(0.0);
-    assert!(
-        classify_isolated_folio_header(&mut unshifted, frame).is_none(),
-        "row below the shifted band"
-    );
-    assert_eq!(unshifted[0].layout_class, None);
-
-    let mut zero_origin = isolated_folio_test_page(0.0);
-    assert!(
-        classify_isolated_folio_header(&mut zero_origin, PageBandFrame::from_height(738.0)).is_some(),
-        "the same row is the header band of a box that starts at zero (control)"
-    );
-}
-
 /// The classifier itself, with the page heights the native path supplies, must mark
 /// every page's margin line; the output tests above could otherwise hide a missed
 /// page behind the short-furniture deletion.
@@ -13713,237 +13475,4 @@ fn every_page_margin_line_is_classified_as_furniture() {
             }
         }
     }
-}
-
-/// The same running head on every page of a packet, whatever the page: the dense pages in
-/// `dense` carry body text, every other page holds four short form lines.
-fn running_head_packet(dense: &[usize], page_count: usize) -> Vec<Vec<PdfParagraph>> {
-    let mut pages = packet_pages(dense, page_count);
-    for (index, page) in pages.iter_mut().enumerate() {
-        if !dense.contains(&index) {
-            let mut header = outline_para("Attachment B");
-            header.block_bbox = Some((50.0, 740.0, 400.0, 760.0));
-            page.insert(0, header);
-        }
-    }
-    pages
-}
-
-/// A running head that sits on every page is furniture even when most pages are sparse: the
-/// share counts the pages that carry the line, not only the dense pages that carry it.
-#[test]
-fn a_running_head_on_every_page_is_removed_when_most_pages_are_sparse() {
-    for dense in [vec![0, 1, 2], vec![0, 1, 2, 3, 4], vec![2, 5, 9]] {
-        let mut pages = running_head_packet(&dense, 12);
-        let frames = vec![PageBandFrame::from_height(792.0); 12];
-        classify_running_margin_regions(&mut pages, &frames, false, false, None);
-        assert_eq!(
-            packet_header_pages(&pages),
-            (0..12).collect::<Vec<_>>(),
-            "head on 12 of 12 pages, {} dense",
-            dense.len()
-        );
-    }
-}
-
-/// The head must still sit on every dense page: a head that is missing from one dense page is
-/// not running furniture, however many sparse pages carry it.
-#[test]
-fn a_head_missing_from_a_dense_page_is_not_removed() {
-    let mut pages = running_head_packet(&[0, 1, 2, 3], 12);
-    pages[3].remove(0);
-    let frames = vec![PageBandFrame::from_height(792.0); 12];
-    classify_running_margin_regions(&mut pages, &frames, false, false, None);
-    assert_eq!(packet_header_pages(&pages), Vec::<usize>::new());
-}
-
-/// The margin band is 10 percent of the page: a line whose box starts 79pt below the top of
-/// a 792pt page is in the band, and a line at 11 percent is body text.
-#[test]
-fn the_running_margin_band_is_ten_percent_of_the_page() {
-    let classify = |bottom: f32| -> Vec<usize> {
-        let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
-            .map(|_| {
-                let mut header = outline_para("Attachment B");
-                header.block_bbox = Some((50.0, bottom, 400.0, bottom + 12.0));
-                let mut body = outline_para(PACKET_BODY);
-                body.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
-                vec![header, body]
-            })
-            .collect();
-        let frames = vec![PageBandFrame::from_height(792.0); 6];
-        classify_running_margin_regions(&mut pages, &frames, false, false, None);
-        packet_header_pages(&pages)
-    };
-    assert_eq!(classify(714.0), (0..6).collect::<Vec<_>>(), "9.8 percent from the top");
-    assert_eq!(classify(700.0), Vec::<usize>::new(), "11.6 percent from the top");
-}
-
-/// The extent of a page's text is its highest `y` plus the height of that text.
-#[test]
-fn the_text_extent_of_a_page_includes_the_height_of_its_text() {
-    let frames = document_page_band_frames(None, &[vec![seg_at("Tall line", 60.0, 790.0, 30.0, false)]]);
-    assert_eq!(frames[0].top, 820.0);
-}
-
-/// Six pages in a document whose page boxes start above zero: the segments of each page are
-/// given in the user space of its box.
-fn shifted_box_document(
-    bottom: f32,
-    top: f32,
-    pages: Vec<Vec<SegmentData>>,
-) -> crate::types::internal::InternalDocument {
-    let pdf = issue_3650_page_box_with_crop(612.0, bottom, top);
-    issue_3650_document(&pdf, pages, false, false)
-}
-
-fn body_row(page: usize, y: f32) -> SegmentData {
-    seg_at(
-        &format!("Section {page}: the committee examined the budget for the coming year and recorded its findings."),
-        60.0,
-        y,
-        10.0,
-        false,
-    )
-}
-
-fn kept_as_body(document: &crate::types::internal::InternalDocument, text: &str) -> usize {
-    document
-        .elements
-        .iter()
-        .filter(|element| element.text.contains(text) && element.layer == crate::types::ContentLayer::Body)
-        .count()
-}
-
-/// The cross-page marking pass reads the page frames: a footer on four of six pages sits in
-/// the bottom band of a box that starts at 100, and in no band of a box that starts at zero.
-#[test]
-fn the_cross_page_pass_marks_a_footer_in_the_band_of_a_box_above_zero() {
-    let pages: Vec<Vec<SegmentData>> = (0..6)
-        .map(|page| {
-            let mut segments = vec![body_row(page, 500.0)];
-            if page < 4 {
-                segments.push(seg_at("Quarterly Digest Review", 60.0, 120.0, 10.0, false));
-            }
-            segments
-        })
-        .collect();
-    let document = shifted_box_document(100.0, 892.0, pages);
-    assert_eq!(
-        kept_as_body(&document, "Quarterly Digest Review"),
-        1,
-        "first page keeps its copy"
-    );
-}
-
-/// Page heights come from the page frames: a page whose box starts at 20 and is 500 tall has
-/// its folio 50pt below the top edge, in the top 12 percent of that height. Read as a page of
-/// 520, of 792 or of the Letter floor, the same folio is body text.
-#[test]
-fn page_heights_come_from_the_frames_of_a_box_with_a_nonzero_bottom() {
-    let pages: Vec<Vec<SegmentData>> = (0..6)
-        .map(|page| {
-            let mut folio = seg_at(&format!("Page {}", page + 1), 300.0, 445.0, 10.0, false);
-            folio.width = 40.0;
-            vec![folio, body_row(page, 250.0)]
-        })
-        .collect();
-    let document = shifted_box_document(20.0, 520.0, pages);
-    for page in 1..=6 {
-        assert_eq!(
-            kept_as_body(&document, &format!("Page {page}")),
-            0,
-            "folio of page {page}"
-        );
-    }
-}
-
-#[cfg(feature = "layout-detection")]
-static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
-    page_width_pts: 612.0,
-    page_height_pts: 792.0,
-}];
-
-/// The media box is 100 points taller than the crop box, so the layout height (892) is not the
-/// top of the page box (792).
-#[cfg(feature = "layout-detection")]
-static FOLIO_LAYOUT_TALL: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
-    page_width_pts: 612.0,
-    page_height_pts: 892.0,
-}];
-
-/// With layout detection on, the isolated-folio frame comes from the page box alone. A box
-/// that starts at 100 and ends at the media top of 792 holds the header at y 780; pairing
-/// the box bottom with the media height put the frame top at 892 and rejected it. A layout
-/// taller than the box (a media box above the crop box) gives the same result: the frame
-/// is the box, not the layout height.
-#[cfg(feature = "layout-detection")]
-#[test]
-fn the_isolated_folio_frame_comes_from_one_page_box() {
-    let title = "A. B. Author and C. D. Writer";
-    let body = "ation. The previous section continues here and develops the same argument with more examples and observations.";
-    for (include_headers, layout) in [
-        (false, &FOLIO_LAYOUT[..]),
-        (true, &FOLIO_LAYOUT[..]),
-        (false, &FOLIO_LAYOUT_TALL[..]),
-        (true, &FOLIO_LAYOUT_TALL[..]),
-    ] {
-        let mut folio = seg_at("1116", 60.0, 780.0, 11.0, false);
-        folio.width = 23.0;
-        let mut author = seg_at(title, 106.0, 780.0, 11.0, false);
-        author.width = 164.0;
-        author.is_italic = true;
-        let pdf = issue_3650_page_box_with_crop(612.0, 100.0, 792.0);
-        let mut config = issue_3650_config(include_headers, false);
-        config.strip_repeating_text = false;
-        config.k_clusters = 1;
-        config.layout_results = Some(layout);
-        let document = build_document_structure_with_native(
-            vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
-            None,
-            Some(&pdf),
-            NativeTableInputs::default(),
-            config,
-            TABLE_MODEL_LOADERS,
-        )
-        .expect("structure extraction succeeds");
-        let markdown = crate::rendering::render_markdown(&document);
-        assert_eq!(
-            markdown.matches(title).count(),
-            usize::from(include_headers),
-            "include_headers {include_headers}: {markdown}"
-        );
-        assert_eq!(markdown.matches(body).count(), 1, "{markdown}");
-    }
-}
-
-/// A document that has a structure tree takes its headers from the tree, so the isolated-folio
-/// check does not run on its one page: the author line stays when headers are off.
-#[cfg(feature = "layout-detection")]
-#[test]
-fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
-    let title = "A. B. Author and C. D. Writer";
-    let body = "ation. The previous section continues here and develops the same argument with more examples and observations.";
-    let mut folio = seg_at("1116", 60.0, 780.0, 11.0, false);
-    folio.width = 23.0;
-    let mut author = seg_at(title, 106.0, 780.0, 11.0, false);
-    author.width = 164.0;
-    author.is_italic = true;
-    let pdf = issue_3650_page_box_with_crop(612.0, 100.0, 792.0);
-    let mut config = issue_3650_config(false, false);
-    config.strip_repeating_text = false;
-    config.k_clusters = 1;
-    config.used_structure_tree = true;
-    config.layout_results = Some(&FOLIO_LAYOUT);
-    let document = build_document_structure_with_native(
-        vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
-        None,
-        Some(&pdf),
-        NativeTableInputs::default(),
-        config,
-        TABLE_MODEL_LOADERS,
-    )
-    .expect("structure extraction succeeds");
-    let markdown = crate::rendering::render_markdown(&document);
-    assert_eq!(markdown.matches(title).count(), 1, "{markdown}");
 }

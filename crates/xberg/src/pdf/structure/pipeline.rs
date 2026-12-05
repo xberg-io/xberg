@@ -11109,6 +11109,9 @@ mod running_margin_tests;
 mod section_sign_label_tests;
 
 #[cfg(test)]
+mod running_margin_tests;
+
+#[cfg(test)]
 mod matrix_fragment_tests {
     use super::super::classify::is_matrix_fragment;
 
