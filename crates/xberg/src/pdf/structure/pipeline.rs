@@ -10580,6 +10580,9 @@ mod list_marker_tests;
 mod accent_line_tests;
 
 #[cfg(test)]
+mod running_margin_tests;
+
+#[cfg(test)]
 mod matrix_fragment_tests {
     use super::super::classify::is_matrix_fragment;
 
