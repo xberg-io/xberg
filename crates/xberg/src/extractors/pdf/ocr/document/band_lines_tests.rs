@@ -105,3 +105,85 @@ fn a_band_line_with_no_words_does_not_take_an_ocr_row_with_no_words() {
     assert!(text.contains("***"), "the OCR rule line stays: {text:?}");
     assert!(text.contains("Quarterly Review 2025"), "{text:?}");
 }
+
+/// A structured read of `rows`, one element each, one page.
+fn structured_read(rows: &[(crate::types::internal::ElementKind, &str)]) -> crate::types::internal::InternalDocument {
+    use crate::types::internal::{InternalDocument, InternalElement};
+    let mut doc = InternalDocument::new("pdf");
+    for (kind, text) in rows {
+        let mut element = InternalElement::text(kind.clone(), *text, 0);
+        element.page = Some(1);
+        doc.push_element(element);
+    }
+    doc
+}
+
+fn page_text_of(layer: &str, read: &str, doc: &crate::types::internal::InternalDocument) -> String {
+    let first = band_lines_to_put_first(layer, read, PlainOcrRows::of_page(Some(doc), Some(1)));
+    first.map_or_else(|| read.to_string(), |first| text_with_layer_first(read, &first))
+}
+
+#[test]
+fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_once() {
+    use crate::types::internal::ElementKind;
+    let twin = "- Quarterly - Review - 2025 -";
+    let read = format!("{twin}\n{BODY}");
+    let doc = structured_read(&[(ElementKind::Heading { level: 1 }, twin), (ElementKind::Paragraph, BODY)]);
+    let text = page_text_of(HEADER, &read, &doc);
+    assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
+    assert!(text.contains(twin), "the heading keeps its row: {text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_line() {
+    use crate::types::internal::ElementKind;
+    let twin = "- Quarterly - Review - 2025 -";
+    let read = format!("{twin}\n{BODY}");
+    let doc = structured_read(&[(ElementKind::Paragraph, twin), (ElementKind::Paragraph, BODY)]);
+    let text = page_text_of(HEADER, &read, &doc);
+    assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
+    assert!(text.contains(HEADER) && !text.contains(twin), "{text:?}");
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its_own_twin() {
+    use crate::types::internal::ElementKind;
+    let layer = format!("{HEADER}\nFootnote words of the page");
+    let (heading, note) = ("- Quarterly - Review - 2025 -", ": Footnote words of the page :");
+    let read = format!("{heading}\n{note}\n{BODY}");
+    let doc = structured_read(&[
+        (ElementKind::Heading { level: 1 }, heading),
+        (ElementKind::Paragraph, note),
+        (ElementKind::Paragraph, BODY),
+    ]);
+    let text = page_text_of(&layer, &read, &doc);
+    assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
+    assert_eq!(text.to_lowercase().matches("footnote").count(), 1, "{text:?}");
+    assert!(text.contains(heading), "{text:?}");
+    assert!(!text.contains(note), "the paragraph twin left for the native line: {text:?}");
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn a_heading_twin_the_words_rule_finds_holds_the_band_line_too() {
+    use crate::types::internal::ElementKind;
+    let mut by_the_words = 0;
+    for (layer, twin) in TWINS {
+        let read = format!("{twin}\n{BODY}");
+        let Some(restore) = layer_lines_absent_from_ocr(layer, &read) else {
+            continue;
+        };
+        if !restore.misread.is_empty() {
+            continue;
+        }
+        by_the_words += 1;
+        let doc = structured_read(&[(ElementKind::Heading { level: 1 }, twin), (ElementKind::Paragraph, BODY)]);
+        let text = page_text_of(layer, &read, &doc);
+        assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{layer:?} {twin:?}: {text:?}");
+        assert!(text.contains(twin), "the heading keeps its row: {text:?}");
+    }
+    assert!(by_the_words > 0, "no pair is left to the words rule alone");
+}

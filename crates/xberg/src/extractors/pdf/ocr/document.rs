@@ -1776,9 +1776,14 @@ fn alphanumeric_words(row: &str) -> Vec<String> {
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer: the page holds only band text, so no body text can confirm it. An OCR row whose
 /// alphanumeric words equal those of a restored row is that row read again and leaves the OCR text, so
-/// the band prints once. ~keep
+/// the band prints once. When the equal OCR row sits in a block of its own (a heading, a table cell),
+/// the block stays and the native row is not restored: the block already holds every word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, plain_rows: PlainOcrRows) -> Option<LayerFirst> {
+pub(crate) fn band_lines_to_put_first(
+    layer: &str,
+    ocr_text: &str,
+    mut plain_rows: PlainOcrRows,
+) -> Option<LayerFirst> {
     let mut restore = layer_lines_absent_from_ocr(layer, ocr_text)?;
     let ocr_rows: Vec<(usize, String)> = ocr_text
         .lines()
@@ -1786,26 +1791,59 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, plain_rows: P
         .map(|(at, line)| (at, line_key(line)))
         .filter(|(_, key)| !key.is_empty())
         .collect();
+    let misread_is_plain: Vec<bool> = restore.misread.iter().map(|row| plain_rows.take(&row.key)).collect();
     let mut twins: Vec<MisreadOcrRow> = Vec::new();
-    for row in &restore.rows {
+    let mut held: Vec<usize> = Vec::new();
+    let mut claimed: Vec<usize> = Vec::new();
+    let mut covered = vec![false; restore.rows.len()];
+    for (index, row) in restore.rows.iter().enumerate() {
         let native_key = line_key(row);
         let words = alphanumeric_words(row);
-        if words.is_empty()
-            || restore.misread.iter().any(|read| read.native_key == native_key)
+        if words.is_empty() {
+            continue;
+        }
+        // A misread block of its own that holds every word of the row holds the row. ~keep
+        if let Some(read) = restore
+            .misread
+            .iter()
+            .enumerate()
+            .position(|(at, read)| read.native_key == native_key && !misread_is_plain[at] && !claimed.contains(&at))
+        {
+            claimed.push(read);
+            covered[index] = alphanumeric_words(&restore.misread[read].key) == words;
+            continue;
+        }
+        if restore.misread.iter().any(|read| read.native_key == native_key)
             || twins.iter().any(|read| read.native_key == native_key)
         {
             continue;
         }
-        let taken = |at: usize| restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
+        let taken = |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
         if let Some((at, key)) = ocr_rows
             .iter()
             .find(|(at, key)| !taken(*at) && alphanumeric_words(key) == words)
         {
-            twins.push(MisreadOcrRow::at_line(*at, key, native_key));
+            if plain_rows.take(key) {
+                twins.push(MisreadOcrRow::at_line(*at, key, native_key));
+            } else {
+                held.push(*at);
+                covered[index] = true;
+            }
         }
     }
+    let mut plain = misread_is_plain.into_iter();
+    restore.misread.retain(|_| plain.next().unwrap_or(false));
     restore.misread.extend(twins);
-    layer_first_of(restore, plain_rows)
+    let mut rows = covered.into_iter();
+    restore.rows.retain(|_| !rows.next().unwrap_or(false));
+    // Each misread row took its plain row above: every row that remains is plain. ~keep
+    layer_first_of(
+        restore,
+        PlainOcrRows {
+            page: plain_rows.page,
+            rows: None,
+        },
+    )
 }
 /// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

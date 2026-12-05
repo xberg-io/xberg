@@ -69,15 +69,19 @@ fn words_of(text: &str, word: &str) -> usize {
 }
 
 async fn selected_page(band_kept: &[u32]) -> String {
+    selected_page_of(HEADER, band_kept).await
+}
+
+async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
     register_ocr_backend(Arc::new(BandBackend)).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
-        byte_end: HEADER.len(),
+        byte_end: native.len(),
         page_number: 1,
     }];
     let run = extract_mixed_ocr_native_with_layout_inputs(
-        HEADER,
+        native,
         &boundaries,
         MixedOcrPageSelection {
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -171,4 +175,55 @@ async fn a_listed_page_keeps_its_native_band_line_once_on_the_whole_document_rou
 async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_whole_document_route() {
     let text = whole_document_page(&[]).await;
     assert!(!text.contains(HEADER), "{text:?}");
+}
+
+/// A band text that the clean-layer rule refuses, so no layer reaches the page unless the band lines add one.
+const RULE: &str = "***** *****";
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_listed_page_whose_band_text_has_no_clean_layer_still_keeps_it_on_the_selected_page_route() {
+    let text = selected_page_of(RULE, &[1]).await;
+    assert!(text.contains(RULE), "the band text is kept as a layer: {text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_page_that_is_not_listed_loses_a_band_text_with_no_clean_layer_on_the_selected_page_route() {
+    let text = selected_page_of(RULE, &[]).await;
+    assert!(!text.contains(RULE), "{text:?}");
+}
+
+#[cfg(feature = "tokio-runtime")]
+async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
+    register_ocr_backend(Arc::new(BandBackend)).unwrap();
+    let _guard = BackendGuard;
+    let hints = PageOcrHints {
+        band_kept,
+        native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
+        ..Default::default()
+    };
+    let output = extract_pages_with_per_page_pipeline(
+        PAGE,
+        &config(),
+        None,
+        Some(hints),
+        #[cfg(feature = "layout-detection")]
+        None,
+    )
+    .await
+    .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
+    output.0
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+#[serial_test::serial]
+async fn the_per_page_pipeline_reads_the_band_pages_from_its_hints() {
+    let kept = per_page_pipeline_page(vec![1]).await;
+    assert!(kept.contains(HEADER), "the native band line is kept: {kept:?}");
+    assert_eq!(words_of(&kept, "quarterly"), 1, "the OCR twin left: {kept:?}");
+    let unlisted = per_page_pipeline_page(Vec::new()).await;
+    assert!(!unlisted.contains(HEADER), "{unlisted:?}");
 }

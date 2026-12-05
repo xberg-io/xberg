@@ -1002,3 +1002,13 @@ mod outlined_pages_tests {
         assert!(decision.failing_pages.is_empty());
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "native_auto_route/band_route_tests.rs"]
+mod band_route_tests;
