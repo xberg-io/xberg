@@ -2,7 +2,7 @@
 
 ["docs:generate"]
 description = "Regenerate the API reference and apply configured output corrections"
-run = ["alef docs", "alef sync-versions"]
+run = ["alef docs", "python3 scripts/docs/generate_wasm_reference.py"]
 
 ["docs:verify:changelog"]
 description = "Test and verify current and archived changelog synchronization"
