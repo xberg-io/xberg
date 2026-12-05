@@ -43,6 +43,15 @@ pub struct RedactionFinding {
     /// String that replaced the original mention. Always present; for `Drop` the
     /// replacement is the empty string.
     pub replacement_token: String,
+    /// ISO 3166-1 alpha-2 code of the country whose identifier fired, for the
+    /// national identifier categories (e.g. `"DE"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub country: Option<String>,
+    /// Identifier that fired, for the national identifier categories (e.g. `"de.tax_id"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    pub identifier: Option<String>,
 }
 
 /// Strategy applied when a PII match is rewritten.
@@ -64,6 +73,9 @@ pub enum RedactionStrategy {
 }
 
 /// PII categories the pattern engine recognises.
+///
+/// Variants are append-only: generated FFI bindings number them by position, so a
+/// new variant goes after the last one, never between existing ones.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +114,33 @@ pub enum PiiCategory {
     /// `categories` filter — the pattern engine cannot detect arbitrary text
     /// from a category name alone.
     Custom(String),
+    /// National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`.
+    /// No country has a detector for it yet, so selecting it matches nothing.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    NationalId,
+    /// Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    TaxId,
+    /// Social security or pension insurance number. Opt-in.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    SocialSecurityId,
+    /// Health insurance number. Opt-in.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    HealthInsuranceId,
+    /// Identity card or other identity document number. Opt-in.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    IdentityDocument,
+    /// Passport number. Opt-in.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    PassportNumber,
+    /// Driving licence number. Opt-in. No country has a detector for it yet,
+    /// so selecting it matches nothing.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    DriverLicense,
+    /// VAT identification number. Opt-in. No country has a detector for it yet,
+    /// so selecting it matches nothing.
+    #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
+    VatId,
 }
 
 impl Default for PiiCategory {
@@ -125,6 +164,14 @@ impl From<String> for PiiCategory {
             "person" => Self::Person,
             "organization" => Self::Organization,
             "location" => Self::Location,
+            "national_id" => Self::NationalId,
+            "tax_id" => Self::TaxId,
+            "social_security_id" => Self::SocialSecurityId,
+            "health_insurance_id" => Self::HealthInsuranceId,
+            "identity_document" => Self::IdentityDocument,
+            "passport_number" => Self::PassportNumber,
+            "driver_license" => Self::DriverLicense,
+            "vat_id" => Self::VatId,
             other => Self::Custom(other.to_string()),
         }
     }

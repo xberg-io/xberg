@@ -6,7 +6,9 @@ So far as divergence for s \< 1 is concerned, this result might have been derive
 
 ξ
 
-$$ dx Φ(ξ) = , x $$
+$$
+dx Φ(ξ) = , x
+$$
 
 1
 
@@ -23,7 +25,9 @@ But by putting $x=2^{r}u$ we obtain Z r+1 Z 2
 
 dx du = ,
 
-$$ 2\^{r} $$
+$$
+2^{r}
+$$
 
 x
 
@@ -37,6 +41,8 @@ u and so Φ$(\xi)>n^{Z}{}&#95;{1}\frac{{}^{2}du}{u}$, which shows that Φ(ξ) �
 3. The series ${}^{P}n^{s}/(n^{t}+a)$, where a \> 0, is convergent or divergent according as t \> 1 + s or t ≦ 1 + s. [Compare with ${}^{P}n^{s-t}.&#93;$
 4. Discuss the convergence or divergence of the series
 
-$$ {}\^{P}(a_{1}n\^{s_{1}}+a_{2}n\^{s_{2}}+\\cdot\\cdot\\cdot+a_{k}n\^{s_{k}})/(b_{1}n\^{t_{1}}+b_{2}n\^{t_{2}}+\\cdot\\cdot\\cdot+b_{l}n\^{t_{l}}), $$
+$$
+{}^{P}(a_{1}n^{s_{1}}+a_{2}n^{s_{2}}+\cdot\cdot\cdot+a_{k}n^{s_{k}})/(b_{1}n^{t_{1}}+b_{2}n^{t_{2}}+\cdot\cdot\cdot+b_{l}n^{t_{l}}),
+$$
 
 where all the letters denote positive numbers and the s's and t's are rational and arranged in descending order of magnitude.

@@ -32,7 +32,9 @@ The corresponding probabilities can be expressed in terms of the confluent hyper
 
 2<sup>*u*</sup> ⎝ *l* −1⎠ *l*\! 2
 
-$$ l =1 $$
+$$
+l =1
+$$
 
 For example, *P* ( *U* = 0)= *e*<sup>−η</sup>, η *P* (*U* = 1)= *e*<sup>−η</sup>, 2 ηe<sup>−η</sup> *P* ( *U* = 2)= [η + 2]<sup>,</sup> 8 ⎡
 

@@ -92,6 +92,7 @@
     "c/smoke/ocr_image_png.md",
     "c/smoke/smoke_docx_basic.md",
     "c/smoke/smoke_html_basic.md",
+    "c/smoke/smoke_image_heic.md",
     "c/smoke/smoke_image_png.md",
     "c/smoke/smoke_json_basic.md",
     "c/smoke/smoke_pdf_basic.md",
@@ -196,6 +197,7 @@
     "csharp/smoke/ocr_image_png.md",
     "csharp/smoke/smoke_docx_basic.md",
     "csharp/smoke/smoke_html_basic.md",
+    "csharp/smoke/smoke_image_heic.md",
     "csharp/smoke/smoke_image_png.md",
     "csharp/smoke/smoke_json_basic.md",
     "csharp/smoke/smoke_pdf_basic.md",
@@ -300,6 +302,7 @@
     "dart/smoke/ocr_image_png.md",
     "dart/smoke/smoke_docx_basic.md",
     "dart/smoke/smoke_html_basic.md",
+    "dart/smoke/smoke_image_heic.md",
     "dart/smoke/smoke_image_png.md",
     "dart/smoke/smoke_json_basic.md",
     "dart/smoke/smoke_pdf_basic.md",
@@ -404,6 +407,7 @@
     "elixir/smoke/ocr_image_png.md",
     "elixir/smoke/smoke_docx_basic.md",
     "elixir/smoke/smoke_html_basic.md",
+    "elixir/smoke/smoke_image_heic.md",
     "elixir/smoke/smoke_image_png.md",
     "elixir/smoke/smoke_json_basic.md",
     "elixir/smoke/smoke_pdf_basic.md",
@@ -508,6 +512,7 @@
     "go/smoke/ocr_image_png.md",
     "go/smoke/smoke_docx_basic.md",
     "go/smoke/smoke_html_basic.md",
+    "go/smoke/smoke_image_heic.md",
     "go/smoke/smoke_image_png.md",
     "go/smoke/smoke_json_basic.md",
     "go/smoke/smoke_pdf_basic.md",
@@ -612,6 +617,7 @@
     "java/smoke/ocr_image_png.md",
     "java/smoke/smoke_docx_basic.md",
     "java/smoke/smoke_html_basic.md",
+    "java/smoke/smoke_image_heic.md",
     "java/smoke/smoke_image_png.md",
     "java/smoke/smoke_json_basic.md",
     "java/smoke/smoke_pdf_basic.md",
@@ -716,6 +722,7 @@
     "kotlin-android/smoke/ocr_image_png.md",
     "kotlin-android/smoke/smoke_docx_basic.md",
     "kotlin-android/smoke/smoke_html_basic.md",
+    "kotlin-android/smoke/smoke_image_heic.md",
     "kotlin-android/smoke/smoke_image_png.md",
     "kotlin-android/smoke/smoke_json_basic.md",
     "kotlin-android/smoke/smoke_pdf_basic.md",
@@ -820,6 +827,7 @@
     "php/smoke/ocr_image_png.md",
     "php/smoke/smoke_docx_basic.md",
     "php/smoke/smoke_html_basic.md",
+    "php/smoke/smoke_image_heic.md",
     "php/smoke/smoke_image_png.md",
     "php/smoke/smoke_json_basic.md",
     "php/smoke/smoke_pdf_basic.md",
@@ -924,6 +932,7 @@
     "python/smoke/ocr_image_png.md",
     "python/smoke/smoke_docx_basic.md",
     "python/smoke/smoke_html_basic.md",
+    "python/smoke/smoke_image_heic.md",
     "python/smoke/smoke_image_png.md",
     "python/smoke/smoke_json_basic.md",
     "python/smoke/smoke_pdf_basic.md",
@@ -1028,6 +1037,7 @@
     "ruby/smoke/ocr_image_png.md",
     "ruby/smoke/smoke_docx_basic.md",
     "ruby/smoke/smoke_html_basic.md",
+    "ruby/smoke/smoke_image_heic.md",
     "ruby/smoke/smoke_image_png.md",
     "ruby/smoke/smoke_json_basic.md",
     "ruby/smoke/smoke_pdf_basic.md",
@@ -1144,6 +1154,7 @@
     "rust/smoke/ocr_image_png.md",
     "rust/smoke/smoke_docx_basic.md",
     "rust/smoke/smoke_html_basic.md",
+    "rust/smoke/smoke_image_heic.md",
     "rust/smoke/smoke_image_png.md",
     "rust/smoke/smoke_json_basic.md",
     "rust/smoke/smoke_pdf_basic.md",
@@ -1248,6 +1259,7 @@
     "swift/smoke/ocr_image_png.md",
     "swift/smoke/smoke_docx_basic.md",
     "swift/smoke/smoke_html_basic.md",
+    "swift/smoke/smoke_image_heic.md",
     "swift/smoke/smoke_image_png.md",
     "swift/smoke/smoke_json_basic.md",
     "swift/smoke/smoke_pdf_basic.md",
@@ -1352,6 +1364,7 @@
     "typescript/smoke/ocr_image_png.md",
     "typescript/smoke/smoke_docx_basic.md",
     "typescript/smoke/smoke_html_basic.md",
+    "typescript/smoke/smoke_image_heic.md",
     "typescript/smoke/smoke_image_png.md",
     "typescript/smoke/smoke_json_basic.md",
     "typescript/smoke/smoke_pdf_basic.md",
@@ -1453,6 +1466,7 @@
     "wasm/smoke/ocr_image_png.md",
     "wasm/smoke/smoke_docx_basic.md",
     "wasm/smoke/smoke_html_basic.md",
+    "wasm/smoke/smoke_image_heic.md",
     "wasm/smoke/smoke_image_png.md",
     "wasm/smoke/smoke_json_basic.md",
     "wasm/smoke/smoke_pdf_basic.md",
@@ -1557,6 +1571,7 @@
     "zig/smoke/ocr_image_png.md",
     "zig/smoke/smoke_docx_basic.md",
     "zig/smoke/smoke_html_basic.md",
+    "zig/smoke/smoke_image_heic.md",
     "zig/smoke/smoke_image_png.md",
     "zig/smoke/smoke_json_basic.md",
     "zig/smoke/smoke_pdf_basic.md",
@@ -2658,6 +2673,18 @@
         "language": "c"
       },
       "path": "c/smoke/smoke_html_basic.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "c"
+      },
+      "path": "c/smoke/smoke_image_heic.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -3914,6 +3941,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "csharp"
+      },
+      "path": "csharp/smoke/smoke_image_heic.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "csharp"
       },
@@ -5154,6 +5193,18 @@
         "language": "dart"
       },
       "path": "dart/smoke/smoke_html_basic.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "dart"
+      },
+      "path": "dart/smoke/smoke_image_heic.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -6410,6 +6461,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "elixir"
+      },
+      "path": "elixir/smoke/smoke_image_heic.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "elixir"
       },
@@ -7650,6 +7713,18 @@
         "language": "go"
       },
       "path": "go/smoke/smoke_html_basic.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "go"
+      },
+      "path": "go/smoke/smoke_image_heic.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -8906,6 +8981,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "java"
+      },
+      "path": "java/smoke/smoke_image_heic.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "java"
       },
@@ -10146,6 +10233,18 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/smoke/smoke_html_basic.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/smoke/smoke_image_heic.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -11402,6 +11501,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "php"
+      },
+      "path": "php/smoke/smoke_image_heic.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "php"
       },
@@ -12650,6 +12761,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "python"
+      },
+      "path": "python/smoke/smoke_image_heic.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "python"
       },
@@ -13890,6 +14013,18 @@
         "language": "ruby"
       },
       "path": "ruby/smoke/smoke_html_basic.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "ruby"
+      },
+      "path": "ruby/smoke/smoke_image_heic.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -15488,6 +15623,21 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "rust"
+      },
+      "path": "rust/smoke/smoke_image_heic.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "rust"
       },
@@ -16775,6 +16925,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "swift"
+      },
+      "path": "swift/smoke/smoke_image_heic.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "swift"
       },
@@ -18023,6 +18185,18 @@
     },
     {
       "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "node"
+      },
+      "path": "typescript/smoke/smoke_image_heic.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "smoke_image_png",
         "language": "node"
       },
@@ -19227,6 +19401,18 @@
         "language": "wasm"
       },
       "path": "wasm/smoke/smoke_html_basic.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "wasm"
+      },
+      "path": "wasm/smoke/smoke_image_heic.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -20475,6 +20661,18 @@
         "language": "zig"
       },
       "path": "zig/smoke/smoke_html_basic.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "smoke_image_heic",
+        "language": "zig"
+      },
+      "path": "zig/smoke/smoke_image_heic.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -25753,6 +25951,66 @@
     },
     {
       "fixture_id": "smoke_html_basic",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "c"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "go"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "java"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "node"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "php"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "python"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
       "language": "zig"
     },
     {
@@ -32031,6 +32289,66 @@
     },
     {
       "fixture_id": "smoke_html_basic",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "c"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "go"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "java"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "node"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "php"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "python"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "smoke_image_heic",
       "language": "zig"
     },
     {

@@ -321,6 +321,8 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
   "table_teds": 0.81, // Optional, v2.14.0+; omitted for plaintext or without ground-truth tables
   "table_teds_structure": 0.9, // Optional, v2.14.0+; TEDS-S, present whenever table_teds is
   "formula_edit_distance_hungarian": 0.2, // Optional, v2.14.0+; omitted for plaintext or without ground-truth formulas
+  "cer": 0.05, // Optional, report-only; character error rate, omitted when the ground truth is empty or past the per-page cap
+  "wer": 0.1, // Optional, report-only; word error rate, same omission rule as cer
   "iterations": [
     {
       "iteration": 1,
