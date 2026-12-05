@@ -14,7 +14,13 @@ def main() -> None:
     args = parser.parse_args()
     # Use a stable path because Alef records ownership of generated output paths.
     output = Path(".alef/wasm-reference")
-    subprocess.run(["alef", "docs", "--lang", "wasm", "--output", str(output), "--skip-snippet-validation"], check=True)
+    command = ["alef", "docs", "--lang", "wasm", "--skip-snippet-validation"]
+    try:
+        subprocess.run([*command, "--output", str(output)], check=True)
+    finally:
+        # Alef also renders the API skill with links relative to --output. Restore
+        # the published reference paths in those companion files.
+        subprocess.run(command, check=True)
     page = (output / REFERENCE.name).read_text()
 
     # Alef 0.132 renders optional i64 as number in its WASM field table.
