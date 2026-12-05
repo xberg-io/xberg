@@ -902,6 +902,26 @@ fn many_section_labels_on_a_baseline_of_text_columns_stay_headings() {
     );
 }
 
+/// A line without glyphs has no left edge and takes no part in the rule, also when it belongs to
+/// the label: it must not cancel a row line of a neighbour in the count of row lines.
+#[test]
+fn a_label_line_without_glyphs_does_not_hide_a_row_line_beside_the_label() {
+    let mut label = placed_paragraph("\u{a7} 12", &[(200.0, 30.0, 498.0)]);
+    let mut empty = label.lines[0].clone();
+    empty.segments.clear();
+    label.lines.push(empty);
+    label.heading_level = Some(2);
+    let mut paragraphs = vec![label];
+    paragraphs.extend(placed_row(&[(72.0, "A")], 498.0));
+    paragraphs.push(placed_paragraph(
+        "Filed and kept",
+        &[(330.0, 60.0, 498.0), (330.0, 60.0, 484.0)],
+    ));
+    paragraphs.extend(placed_row(&[(72.0, "B"), (200.0, "\u{a7} 13")], 476.0));
+    demote_section_label_cells(&mut paragraphs);
+    assert_eq!(paragraphs[0].heading_level, None);
+}
+
 /// A heading can stand between two side notes on its baseline. No other row of the page lines up
 /// with the heading and the notes, so it stays a heading, also above a column of text that starts
 /// where the heading starts. When a row below repeats the notes' column, the label is a cell.

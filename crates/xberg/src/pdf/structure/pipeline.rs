@@ -4174,11 +4174,14 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
     for (index, baseline, left) in labels {
         let window = baseline_window(&lines, baseline);
         let label_lines = &paragraphs[index].lines;
+        // The label's own row lines on its baseline, counted as `lines` holds them: a line with
+        // no finite left edge is not in `lines`, so it does not count here either. ~keep
         let own_row_lines = (0..label_lines.len())
             .filter(|&position| {
                 label_lines[position]
                     .baseline_y
                     .is_some_and(|y| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE)
+                    && line_span_across(&label_lines[position]).0.is_finite()
                     && is_row_line(label_lines, position)
             })
             .count();
