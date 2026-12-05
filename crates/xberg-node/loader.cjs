@@ -7,8 +7,12 @@ async function extractBatchWithInputOptions(inputs, config) {
   if (Array.isArray(inputs)) {
     for (const input of inputs) {
       const limit = input?.pdfPageLimit;
-      if (limit != null && (!Number.isInteger(limit) || limit <= 0 || limit >= 2 ** 63)) {
-        throw new RangeError("pdf_page_limit must be a positive integer in the supported range");
+      if (limit != null && (!Number.isInteger(limit) || limit < -(2 ** 63) || limit >= 2 ** 63)) {
+        throw Object.assign(new Error("Validation error: pdf_page_limit must be an integer in the supported range"), {
+          code: "GenericFailure",
+          kind: "Validation",
+          errorCode: 1003,
+        });
       }
     }
   }

@@ -64,7 +64,7 @@ single = await extract_batch_with_input_options([preview], config)
 batch = await extract_batch_with_input_options([preview, full], config)
 ```
 
-In the WebAssembly binding, set `options.pdfPageLimit = 2n` on an
+The WebAssembly binding takes a JavaScript `bigint` for this field. Set `options.pdfPageLimit = 2n` on an
 `ExtractInputWithOptions` instance to request the first two pages.
 
 When a PDF has more pages than requested, the result includes one

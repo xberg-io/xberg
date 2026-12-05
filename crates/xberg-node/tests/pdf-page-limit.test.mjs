@@ -27,11 +27,12 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
   assert.doesNotMatch(document.content, /Last page body/);
   assert.ok(document.processingWarnings.some(({ source }) => source === "pdf_page_limit"));
 
-  await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit: -1 }], config), /pdf_page_limit/);
+  const validationError = { name: "Error", code: "GenericFailure", kind: "Validation", errorCode: 1003 };
   assert.equal(esm.extractBatchWithInputOptions, extractBatchWithInputOptions);
-  for (const pdfPageLimit of [0, -1, 1.9, Infinity, NaN, 2 ** 63]) {
-    await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit }], config), /pdf_page_limit/);
-    await assert.rejects(extractBatchWithInputOptions([{ input, pdfPageLimit }], config), /pdf_page_limit/);
+  for (const pdfPageLimit of [0, -1, 1.9, Infinity, NaN, 2 ** 63, -(2 ** 64)]) {
+    const expected = { ...validationError, message: /pdf_page_limit/ };
+    await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit }], config), expected);
+    await assert.rejects(extractBatchWithInputOptions([{ input, pdfPageLimit }], config), expected);
   }
 });
 
