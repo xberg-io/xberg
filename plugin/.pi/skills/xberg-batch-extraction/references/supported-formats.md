@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:85f774425ac4f2846224c3621650b201db636e0963fa3c23e85a0f18f74d4b03
-Source-Hash: blake3:096035105b7634fc58f1064fd90ae7d662b56fef915f40b36a75b2a300f7a462
+Content-Hash: blake3:ba22870a5db837956f21d2c0223cf085fa1ccdf8a2953525ff6b0fdb31f7c83a
+Source-Hash: blake3:17d235e1dc856c69e65908af6ed688046d247fc7ab759051edce392e2ee69bd6
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-Xberg supports 109 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 111 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -66,6 +66,8 @@ Xberg supports 109 formats across 140 unique file extensions and accepts 53 comp
 | Format | Extensions | MIME Type           | Capabilities                                          |
 | ------ | ---------- | ------------------- | ----------------------------------------------------- |
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
+| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature sample |
+| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Geometry summary plus dBASE fields and sample rows |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |
 

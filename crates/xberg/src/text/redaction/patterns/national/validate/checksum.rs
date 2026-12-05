@@ -61,6 +61,16 @@ mod tests {
     }
 
     #[test]
+    fn icao9303_matches_the_doc_9303_part_4_specimen_fields() {
+        // The TD3 specimen line `L898902C36UTO7408122F1204159ZE184226B<<<<<10` of ICAO Doc 9303 Part 4:
+        // document number, birth date, expiry date and optional data fields. ~keep
+        assert_eq!(icao9303("L898902C3"), Some(6));
+        assert_eq!(icao9303("740812"), Some(2));
+        assert_eq!(icao9303("120415"), Some(9));
+        assert_eq!(icao9303("ZE184226B<<<<<"), Some(1));
+    }
+
+    #[test]
     fn iso7064_mod_11_10_computes_the_check_digit() {
         // Tabelle 2-1 of the ELSTER/BZSt document "Prüfung der Steuer- und Steueridentifikationsnummer". ~keep
         for id in [

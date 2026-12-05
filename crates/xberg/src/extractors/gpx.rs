@@ -6,16 +6,16 @@
 //! rather than emitting every point, so output stays proportional to the number of
 //! features and not to the number of recorded positions.
 
+use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::GPX_MIME_TYPE;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
+use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
-use crate::types::ProcessingWarning;
-use crate::Result;
 use async_trait::async_trait;
 use roxmltree::Node;
 use std::borrow::Cow;
@@ -265,17 +265,19 @@ fn push_waypoints(
     totals: &mut Totals,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<()> {
-    let mut rows = vec![[
-        "Name",
-        "Latitude",
-        "Longitude",
-        "Elevation (m)",
-        "Time",
-        "Description",
-        "Symbol",
-    ]
-    .map(String::from)
-    .to_vec()];
+    let mut rows = vec![
+        [
+            "Name",
+            "Latitude",
+            "Longitude",
+            "Elevation (m)",
+            "Time",
+            "Description",
+            "Symbol",
+        ]
+        .map(String::from)
+        .to_vec(),
+    ];
     for node in named_children(root, "wpt") {
         let Some(point) = parse_point(node) else {
             totals.invalid_points += 1;
@@ -598,10 +600,11 @@ mod tests {
         let summary = &doc.metadata.additional["gpx_summary"];
         assert_eq!(summary["waypoint_count"], 1);
         assert_eq!(summary["invalid_point_count"], 3);
-        assert!(doc
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points")));
+        assert!(
+            doc.processing_warnings
+                .iter()
+                .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points"))
+        );
     }
 
     fn paragraph_texts(doc: &InternalDocument) -> Vec<&str> {
@@ -727,8 +730,10 @@ mod tests {
         assert_eq!(summary["bounds"], serde_json::json!([13.0, 10.0, 20.0, 52.0]));
         let texts = paragraph_texts(&doc);
         assert!(texts.contains(&"1 points; from 52.000000, 13.000000 to 52.000000, 13.000000"));
-        assert!(texts
-            .contains(&"1 segments; 2 points; from 10.000000, 20.000000 to 11.000000, 20.000000; length 111.20 km"));
+        assert!(
+            texts
+                .contains(&"1 segments; 2 points; from 10.000000, 20.000000 to 11.000000, 20.000000; length 111.20 km")
+        );
         assert_eq!(
             warning_messages(&doc),
             ["3 points with a missing, non-numeric or out-of-range `lat`/`lon` were skipped"]
