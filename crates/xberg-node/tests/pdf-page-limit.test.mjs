@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import xberg from "../index.js";
-import { extractBatchWithInputOptions } from "../index.mjs";
+import esm, { extractBatchWithInputOptions, extractBatchWithInputOptionsJson } from "@xberg-io/xberg";
+
+const xberg = createRequire(import.meta.url)("@xberg-io/xberg");
 
 const fixture = new URL("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf", import.meta.url);
 
@@ -25,8 +28,22 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
   assert.ok(document.processingWarnings.some(({ source }) => source === "pdf_page_limit"));
 
   await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit: -1 }], config), /pdf_page_limit/);
-  for (const pdfPageLimit of [1.9, Infinity, NaN, 2 ** 63]) {
+  assert.equal(esm.extractBatchWithInputOptions, extractBatchWithInputOptions);
+  for (const pdfPageLimit of [0, -1, 1.9, Infinity, NaN, 2 ** 63]) {
     await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit }], config), /pdf_page_limit/);
     await assert.rejects(extractBatchWithInputOptions([{ input, pdfPageLimit }], config), /pdf_page_limit/);
+  }
+});
+
+test("JSON inputs validate the page limit before extraction", async () => {
+  const input = { kind: "uri", uri: fileURLToPath(fixture) };
+  const config = { disableOcr: true, useCache: false };
+  const withLimit = (pdf_page_limit) => JSON.stringify([{ input, pdf_page_limit }]);
+  const result = await extractBatchWithInputOptionsJson(withLimit(1), config);
+  assert.deepEqual(result.errors ?? [], []);
+  assert.match(result.results[0].content, /First page body/);
+  assert.doesNotMatch(result.results[0].content, /Last page body/);
+  for (const limit of [0, -1, 1.9, 2 ** 63]) {
+    await assert.rejects(xberg.extractBatchWithInputOptionsJson(withLimit(limit), config), /pdf_page_limit|Invalid batch inputs/);
   }
 });

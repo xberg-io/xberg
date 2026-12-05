@@ -1212,17 +1212,3 @@ module.exports.JsWhitespaceMode = nativeBinding.JsWhitespaceMode;
 module.exports.yakeParamsDefault = nativeBinding.yakeParamsDefault;
 
 module.exports = require("./binding.cjs")(nativeBinding);
-
-// Validate the original JavaScript number before N-API reads it as an i64.
-const extractBatchWithInputOptions = module.exports.extractBatchWithInputOptions;
-module.exports.extractBatchWithInputOptions = async function (inputs, config) {
-  if (Array.isArray(inputs)) {
-    for (const input of inputs) {
-      const limit = input?.pdfPageLimit;
-      if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || limit >= 2 ** 63)) {
-        throw new RangeError("pdf_page_limit must be a positive integer in the supported range");
-      }
-    }
-  }
-  return extractBatchWithInputOptions(inputs, config);
-};
