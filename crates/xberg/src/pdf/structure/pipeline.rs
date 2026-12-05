@@ -4185,6 +4185,7 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
                     && is_row_line(label_lines, position)
             })
             .count();
+        // A cell needs a line of another paragraph on its baseline that stands as a row. ~keep
         if row_lines_before[window.end] - row_lines_before[window.start] <= own_row_lines {
             continue;
         }
@@ -4199,13 +4200,11 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
             .collect();
         row_lefts.sort_by(f32::total_cmp);
         let mut neighbours: Vec<usize> = Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS);
-        let mut beside_a_row_line = false;
         let mut in_a_column_of_rows = false;
         for line in &lines[window] {
             if line.paragraph == index {
                 continue;
             }
-            beside_a_row_line |= line.is_row;
             if !in_a_column_of_rows {
                 let start = row_lefts.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
                 in_a_column_of_rows = row_lefts.get(start).is_some_and(|&x| starts_one_column(x, line.left));
@@ -4213,7 +4212,7 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
             if neighbours.len() < SECTION_LABEL_CELL_NEIGHBOURS && !neighbours.contains(&line.paragraph) {
                 neighbours.push(line.paragraph);
             }
-            if beside_a_row_line && in_a_column_of_rows && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
+            if in_a_column_of_rows && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
                 paragraphs[index].heading_level = None;
                 break;
             }
