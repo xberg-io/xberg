@@ -94,12 +94,15 @@ impl ArtifactRetention {
         match artifact {
             ArtifactType::Pagination(PaginationSubtype::Header) => self.headers,
             ArtifactType::Pagination(PaginationSubtype::Footer) => self.footers,
-            // ~keep A page number or a tag with no subtype names no region; either running region may hold it.
-            ArtifactType::Pagination(PaginationSubtype::PageNumber | PaginationSubtype::Other) => {
-                self.headers || self.footers
-            }
+            // ~keep Page numbers sit in either running region; the spec does not say which.
+            ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
-            ArtifactType::Layout | ArtifactType::Page | ArtifactType::Background => false,
+            // ~keep A tag with no subtype that `resolve_untyped_pagination` could not place stays unresolved, and
+            // an unresolved tag is dropped in every mode: only a confirmed position keeps it.
+            ArtifactType::Pagination(PaginationSubtype::Other)
+            | ArtifactType::Layout
+            | ArtifactType::Page
+            | ArtifactType::Background => false,
         }
     }
 }
@@ -1186,9 +1189,11 @@ fn extract_final_spans_from_page_with_primes(
 }
 
 /// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
-/// running-margin band the page's other margin passes read, it stays pagination: a tag in the top band
-/// follows the header setting, a tag in the bottom band follows the page-number rule. Outside the band it
-/// is a column header or a caption, and its text is ordinary body text. The band is the one the structure
+/// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
+/// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
+/// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
+/// ordinary body text. A tag that no band can place, because the visible box has no height or the span
+/// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
 /// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees.
 fn resolve_untyped_pagination(
@@ -1196,7 +1201,7 @@ fn resolve_untyped_pagination(
     page_index: usize,
     page_text_data: &mut xberg_native_pdf::layout::PageText,
 ) {
-    use crate::pdf::structure::pipeline::{PageBandFrame, margin_band_of_extent};
+    use crate::pdf::structure::pipeline::PageBandFrame;
     use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
 
     let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
@@ -1230,14 +1235,28 @@ fn resolve_untyped_pagination(
             continue;
         }
         let (low, high) = display_rows(&span.page_bbox());
-        if !(low.is_finite() && high.is_finite()) {
-            continue;
-        }
-        match margin_band_of_extent(low, high, frame) {
-            Some(true) => span.artifact_type = Some(ArtifactType::Pagination(PaginationSubtype::Header)),
-            Some(false) => {}
-            None => span.artifact_type = None,
-        }
+        span.artifact_type = untyped_tag_at_rows(low, high, frame);
+    }
+}
+
+/// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top
+/// band, a page number in the bottom band, none outside both. A run with no finite extent has no position, so it
+/// keeps the untyped tag, which `ArtifactRetention` drops in every mode.
+fn untyped_tag_at_rows(
+    low: f32,
+    high: f32,
+    frame: crate::pdf::structure::pipeline::PageBandFrame,
+) -> Option<xberg_native_pdf::extractors::text::ArtifactType> {
+    use crate::pdf::structure::pipeline::margin_band_of_extent;
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    if !(low.is_finite() && high.is_finite()) {
+        return Some(ArtifactType::Pagination(PaginationSubtype::Other));
+    }
+    match margin_band_of_extent(low, high, frame) {
+        Some(true) => Some(ArtifactType::Pagination(PaginationSubtype::Header)),
+        Some(false) => Some(ArtifactType::Pagination(PaginationSubtype::PageNumber)),
+        None => None,
     }
 }
 
@@ -1882,9 +1901,13 @@ mod tests {
         let header = ArtifactType::Pagination(PaginationSubtype::Header);
         let footer = ArtifactType::Pagination(PaginationSubtype::Footer);
         let page_number = ArtifactType::Pagination(PaginationSubtype::PageNumber);
-        let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
         let watermark = ArtifactType::Pagination(PaginationSubtype::Watermark);
-        let always_dropped = [ArtifactType::Layout, ArtifactType::Page, ArtifactType::Background];
+        let always_dropped = [
+            ArtifactType::Pagination(PaginationSubtype::Other),
+            ArtifactType::Layout,
+            ArtifactType::Page,
+            ArtifactType::Background,
+        ];
 
         let none = ArtifactRetention::default();
         let all = ArtifactRetention {
@@ -1892,7 +1915,7 @@ mod tests {
             footers: true,
             watermarks: true,
         };
-        for artifact in [&header, &footer, &page_number, &untyped, &watermark] {
+        for artifact in [&header, &footer, &page_number, &watermark] {
             assert!(!none.keeps(artifact), "{artifact:?} must be dropped by default");
             assert!(all.keeps(artifact), "{artifact:?} must be kept when opted in");
         }
@@ -1906,7 +1929,6 @@ mod tests {
         };
         assert!(headers_only.keeps(&header));
         assert!(headers_only.keeps(&page_number));
-        assert!(headers_only.keeps(&untyped));
         assert!(!headers_only.keeps(&footer));
         assert!(!headers_only.keeps(&watermark));
 
@@ -1916,8 +1938,50 @@ mod tests {
         };
         assert!(footers_only.keeps(&footer));
         assert!(footers_only.keeps(&page_number));
-        assert!(footers_only.keeps(&untyped));
         assert!(!footers_only.keeps(&header));
+    }
+
+    #[test]
+    fn untyped_tag_takes_its_type_from_its_band_and_stays_untyped_without_a_position() {
+        use super::untyped_tag_at_rows;
+        use crate::pdf::structure::pipeline::PageBandFrame;
+        use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+        let frame = PageBandFrame::new(800.0, 0.0);
+        let unresolved = ArtifactType::Pagination(PaginationSubtype::Other);
+        assert_eq!(
+            untyped_tag_at_rows(740.0, 750.0, frame),
+            Some(ArtifactType::Pagination(PaginationSubtype::Header))
+        );
+        assert_eq!(
+            untyped_tag_at_rows(20.0, 30.0, frame),
+            Some(ArtifactType::Pagination(PaginationSubtype::PageNumber))
+        );
+        assert_eq!(untyped_tag_at_rows(390.0, 400.0, frame), None);
+        for (low, high) in [
+            (f32::NAN, 30.0),
+            (20.0, f32::NAN),
+            (f32::NEG_INFINITY, 30.0),
+            (20.0, f32::INFINITY),
+        ] {
+            assert_eq!(
+                untyped_tag_at_rows(low, high, frame),
+                Some(unresolved.clone()),
+                "rows {low}..{high}"
+            );
+        }
+
+        for (headers, footers) in [(false, false), (true, false), (false, true), (true, true)] {
+            let retention = ArtifactRetention {
+                headers,
+                footers,
+                watermarks: true,
+            };
+            assert!(
+                !retention.keeps(&unresolved),
+                "an unresolved tag is dropped with headers={headers} footers={footers}"
+            );
+        }
     }
 
     #[test]

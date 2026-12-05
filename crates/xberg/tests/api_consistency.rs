@@ -267,6 +267,7 @@ fn test_extraction_config_no_unknown_fields_in_default() {
         "max_embedded_file_bytes",
         "mime_detection_policy",
         "strict_parse",
+        "spreadsheet_options",
         "extraction_timeout_secs",
         "tree_sitter",
         "use_layout_for_markdown",
