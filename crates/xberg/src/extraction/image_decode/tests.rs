@@ -552,9 +552,7 @@ fn direct_image_decode_api_calls_are_audited() {
 fn is_test_submodule(relative: &str) -> bool {
     let mut parts = relative.split('/');
     let name = parts.next_back().unwrap_or(relative);
-    name == "tests.rs"
-        || name.ends_with("_tests.rs")
-        || parts.any(|dir| dir == "tests" || dir.ends_with("_tests"))
+    name == "tests.rs" || name.ends_with("_tests.rs") || parts.any(|dir| dir == "tests" || dir.ends_with("_tests"))
 }
 
 fn decoder_audit_violations(relative: &str, source: &str) -> Vec<String> {

@@ -29,6 +29,7 @@ const MAX_LATITUDE: f64 = 90.0;
 const MAX_LONGITUDE: f64 = 180.0;
 
 /// GPX extractor.
+#[cfg_attr(alef, alef(skip))]
 pub struct GpxExtractor;
 
 impl GpxExtractor {
@@ -190,7 +191,11 @@ struct Totals {
     bounds: Option<Bounds>,
 }
 
-fn feed_points<'a, 'input: 'a>(nodes: impl Iterator<Item = Node<'a, 'input>>, stats: &mut PathStats, totals: &mut Totals) {
+fn feed_points<'a, 'input: 'a>(
+    nodes: impl Iterator<Item = Node<'a, 'input>>,
+    stats: &mut PathStats,
+    totals: &mut Totals,
+) {
     for node in nodes {
         match parse_point(node) {
             Some(point) => {

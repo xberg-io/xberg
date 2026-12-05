@@ -21,6 +21,7 @@ use std::io::{Cursor, Read};
 const MAIN_KML_NAME: &str = "doc.kml";
 
 /// KMZ extractor.
+#[cfg_attr(alef, alef(skip))]
 pub struct KmzExtractor;
 
 impl KmzExtractor {
