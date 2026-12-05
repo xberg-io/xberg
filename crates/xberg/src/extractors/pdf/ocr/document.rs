@@ -1501,12 +1501,14 @@ pub(crate) fn page_line_boxes(
     (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
-/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. ~keep
+/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in
+/// `band_kept` is a margin-only page whose native band lines stay: it takes the band rule. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageLayers<'a> {
     pub(crate) lines: &'a ahash::AHashMap<u32, String>,
     pub(crate) boxes: &'a ahash::AHashMap<u32, PageLineBoxes>,
+    pub(crate) band_kept: &'a [u32],
 }
 // OCR lines this thread's `OcrRowIndex::band` windows held, so a test can bound the matching work without
 // timing it. ~keep
@@ -2041,6 +2043,25 @@ fn structured_misread_lines(
         .collect()
 }
 
+/// Whether an element or a table cell of `page` (of the row's page, when it names one) still
+/// holds a line with the row's key. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn document_holds_row(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &MisreadOcrRow) -> bool {
+    let on_page = |at: Option<u32>| page.or(row.page).is_none_or(|page| at == Some(page));
+    let in_elements = doc
+        .elements
+        .iter()
+        .filter(|element| on_page(element.page))
+        .any(|element| element.text.lines().any(|line| line_key(line) == row.key));
+    in_elements
+        || doc
+            .tables
+            .iter()
+            .filter(|table| on_page(Some(table.page_number)))
+            .flat_map(|table| table.cells.iter().flatten())
+            .any(|cell| cell.lines().any(|line| line_key(line) == row.key))
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn unique_structured_misread(
     doc: &crate::types::internal::InternalDocument,
@@ -2200,17 +2221,26 @@ fn finish_layer_prepend_on_page(
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();
         for (row, position) in first.misread_ocr_rows.iter().zip(positions) {
-            if let Some((flat, structured)) = flat_misread_line(&keys, row).zip(position) {
-                *flat_counts.entry(flat).or_insert(0) += 1;
-                *structured_counts.entry(structured).or_insert(0) += 1;
-                pairs.push((row, flat, structured));
+            let Some(flat) = flat_misread_line(&keys, row) else {
+                continue;
+            };
+            // A row that no element or table cell holds any more was taken out of the structure
+            // after the decision read it as plain OCR text (the running-header pass of a run does
+            // this): nothing is left to protect, so its text line alone certifies it. ~keep
+            if position.is_none() && document_holds_row(doc, page, row) {
+                continue;
             }
+            *flat_counts.entry(flat).or_insert(0) += 1;
+            if let Some(structured) = position {
+                *structured_counts.entry(structured).or_insert(0) += 1;
+            }
+            pairs.push((row, flat, position));
         }
         let mut positions = ahash::AHashSet::new();
         for (row, flat, structured) in pairs {
-            if flat_counts[&flat] == 1 && structured_counts[&structured] == 1 {
+            if flat_counts[&flat] == 1 && structured.is_none_or(|at| structured_counts[&at] == 1) {
                 certified.misread_ocr_rows.push(row.clone());
-                positions.insert(structured);
+                positions.extend(structured);
             }
         }
         remove_misread_rows_from_document(doc, &positions);
@@ -2341,17 +2371,22 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
             continue;
         };
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
-        let Some(first) = layer_lines_to_put_first(
-            source,
-            read,
-            noise_verdict,
-            &thresholds,
-            layers
-                .boxes
-                .get(&page)
-                .filter(|_| matches!(recovered, NativePrepend::Original)),
-            plain_rows,
-        ) else {
+        let first = if layers.band_kept.contains(&page) {
+            band_lines_to_put_first(source, read, plain_rows)
+        } else {
+            layer_lines_to_put_first(
+                source,
+                read,
+                noise_verdict,
+                &thresholds,
+                layers
+                    .boxes
+                    .get(&page)
+                    .filter(|_| matches!(recovered, NativePrepend::Original)),
+                plain_rows,
+            )
+        };
+        let Some(first) = first else {
             continue;
         };
         lost_glyphs = lost_glyphs.saturating_add(first.lost_glyphs);

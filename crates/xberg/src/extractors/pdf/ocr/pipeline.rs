@@ -6256,6 +6256,10 @@ async fn extract_with_ocr_with_unpruned_text(
     let run_layers = page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
+    let band_kept = page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.band_kept.clone())
+        .unwrap_or_default();
     let run = Box::pin(extract_with_ocr_for_page(
         content,
         images,
@@ -6327,6 +6331,7 @@ async fn extract_with_ocr_with_unpruned_text(
             page_index_offset: 0,
             content,
             raw_page_paragraphs: &raw_page_paragraphs,
+            band_kept: &band_kept,
         },
         text,
         page_texts,
@@ -8452,6 +8457,7 @@ fn with_run_layers_first(
             super::document::PageLayers {
                 lines: &layers,
                 boxes: &boxes,
+                band_kept: run.band_kept,
             },
             run.verdicts,
             run.page_index_offset,
@@ -8508,13 +8514,14 @@ fn run_merge_geometry(
 
 /// What a whole-document run gives the layer merge beside its text: the noise verdicts, the
 /// document bytes for the native segment pass, and the OCR paragraphs of each page by local
-/// index. ~keep
+/// index, and the margin-only pages whose native band lines stay. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 struct RunLayerSources<'a> {
     verdicts: &'a [OcrPageNoiseVerdict],
     page_index_offset: usize,
     content: Option<&'a [u8]>,
     raw_page_paragraphs: &'a [RunPageParagraphs],
+    band_kept: &'a [u32],
 }
 
 #[cfg(all(
@@ -9018,6 +9025,11 @@ async fn run_ocr_pipeline_stages(
         .page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
+    let band_kept = inputs
+        .page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.band_kept.clone())
+        .unwrap_or_default();
 
     let mut stages = pipeline.stages.clone();
     stages.sort_by_key(|b| std::cmp::Reverse(b.priority));
@@ -9261,6 +9273,7 @@ async fn run_ocr_pipeline_stages(
                             page_index_offset: inputs.page_index_offset,
                             content: inputs.content,
                             raw_page_paragraphs: &stage_raw_paragraphs,
+                            band_kept: &band_kept,
                         },
                         text,
                         stage_page_texts,
@@ -9385,6 +9398,7 @@ async fn run_ocr_pipeline_stages(
                     page_index_offset: inputs.page_index_offset,
                     content: inputs.content,
                     raw_page_paragraphs: &raw_page_paragraphs,
+                    band_kept: &band_kept,
                 },
                 text,
                 page_texts,

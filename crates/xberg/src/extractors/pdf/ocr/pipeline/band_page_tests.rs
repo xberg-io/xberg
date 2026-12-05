@@ -13,7 +13,8 @@ const BODY: &str = "The committee met on Tuesday to discuss the budget for the c
                     Members agreed that the library needs new shelving before the spring.";
 const TWIN: &str = "- Quarterly - Review - 2025 -";
 
-struct BandBackend;
+/// Reads every page as its first row over the body.
+struct BandBackend(&'static str);
 
 impl Plugin for BandBackend {
     fn name(&self) -> &str {
@@ -40,7 +41,7 @@ impl OcrBackend for BandBackend {
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         Ok(crate::ExtractedDocument {
-            content: format!("{TWIN}\n{BODY}"),
+            content: format!("{}\n{BODY}", self.0),
             ..Default::default()
         })
     }
@@ -73,7 +74,7 @@ async fn selected_page(band_kept: &[u32]) -> String {
 }
 
 async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
-    register_ocr_backend(Arc::new(BandBackend)).unwrap();
+    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -109,7 +110,7 @@ async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
 }
 
 async fn whole_document_page(band_kept: &[u32]) -> String {
-    register_ocr_backend(Arc::new(BandBackend)).unwrap();
+    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -197,7 +198,7 @@ async fn a_page_that_is_not_listed_loses_a_band_text_with_no_clean_layer_on_the_
 
 #[cfg(feature = "tokio-runtime")]
 async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
-    register_ocr_backend(Arc::new(BandBackend)).unwrap();
+    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
     let _guard = BackendGuard;
     let hints = PageOcrHints {
         band_kept,
@@ -226,4 +227,45 @@ async fn the_per_page_pipeline_reads_the_band_pages_from_its_hints() {
     assert_eq!(words_of(&kept, "quarterly"), 1, "the OCR twin left: {kept:?}");
     let unlisted = per_page_pipeline_page(Vec::new()).await;
     assert!(!unlisted.contains(HEADER), "{unlisted:?}");
+}
+
+/// A band line framed by symbols, as a running header often is: its words equal those of the plain
+/// OCR row `HEADER`.
+const FRAMED: &str = "*** Quarterly Review 2025 ***";
+/// The native band of a margin-only scan: the framed header, a footer line the OCR read does not hold,
+/// and the page number.
+const BAND_LAYER: &str = "*** Quarterly Review 2025 ***\nkestrel harbor finch\n2";
+
+async fn whole_document_read(band_kept: Vec<u32>) -> String {
+    register_ocr_backend(Arc::new(BandBackend(HEADER))).unwrap();
+    let _guard = BackendGuard;
+    let hints = PageOcrHints {
+        band_kept,
+        native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, BAND_LAYER.to_owned())]))),
+        ..Default::default()
+    };
+    let (output, _) = extract_with_ocr_with_page_hints_and_evidence(
+        Some(PAGE),
+        None,
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config(),
+        None,
+        Some(hints),
+    )
+    .await
+    .unwrap_or_else(|failed| panic!("the document reads: {:?}", failed.error));
+    output.0
+}
+
+/// The whole-document read in one OCR run puts the native band line of a listed page first and drops
+/// its plain OCR twin, as the per-page pipeline does.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_listed_page_keeps_its_native_band_line_once_on_the_one_run_whole_document_read() {
+    let text = whole_document_read(vec![1]).await;
+    assert_eq!(words_of(&text, "quarterly"), 1, "the OCR twin left: {text:?}");
+    assert!(text.contains(FRAMED), "the native band line is kept: {text:?}");
+    assert!(text.contains("kestrel harbor finch"), "{text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
 }
