@@ -6759,7 +6759,7 @@ fn table_dominant_page_removes_spill_but_preserves_annotations() {
     let mut pages = vec![vec![heading, spill, short_prose, side_prose, note, caption]];
     let tables = vec![table_with_body_rows(
         TABLE_DOMINANT_MIN_BODY_ROWS,
-        "long-table-value-1234567890-long-table-value-1234567890-long-table-value-1234567890",
+        "AB Carval Euro CLO Series Class D three month EURIBOR at 3.75 percent 02/15/37 2,350",
     )];
 
     suppress_table_dominant_paragraph_spill(&mut pages, &tables);
@@ -6770,6 +6770,49 @@ fn table_dominant_page_removes_spill_but_preserves_annotations() {
     assert_eq!(paragraph_text_raw(&pages[0][2]), expected_side_prose);
     assert_eq!(paragraph_text_raw(&pages[0][3]), "Note: values are unaudited");
     assert_eq!(paragraph_text_raw(&pages[0][4]), "Source: annual filing");
+}
+
+#[test]
+fn table_dominant_cleanup_keeps_a_paragraph_whose_words_no_table_holds() {
+    let header = "Single, head of household, or qualifying surviving spouse and you have \
+                  Married filing jointly and you have";
+    let mut paragraph = outline_para(header);
+    paragraph.block_bbox = Some((10.0, 640.0, 490.0, 690.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(
+        TABLE_DOMINANT_MIN_BODY_ROWS,
+        "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
+    )];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(
+        pages[0].len(),
+        1,
+        "a column header that no table cell holds was removed"
+    );
+    assert_eq!(paragraph_text_raw(&pages[0][0]), header);
+}
+
+#[test]
+fn table_dominant_cleanup_keeps_a_paragraph_when_only_some_of_its_words_are_in_a_table() {
+    let text = "44,000 44,050 808 2,473 3,343 1,914 3,931 4,801 Header";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 640.0, 490.0, 690.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(
+        TABLE_DOMINANT_MIN_BODY_ROWS,
+        "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
+    )];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(
+        pages[0].len(),
+        1,
+        "a paragraph with one word no table holds was removed"
+    );
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
 }
 
 #[test]
