@@ -301,6 +301,8 @@ pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
 pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
 pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
 pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
+pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
+const DXF_SNIFF_BYTES: usize = 4096;
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -746,6 +748,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["shz"],
         mime_type: SHAPEFILE_ZIP_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["dxf"],
+        mime_type: DXF_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1513,6 +1520,27 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
     detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive)
 }
 
+/// An ASCII DXF starts with the group-code pair `0` / `SECTION`, optionally after `999`
+/// comment pairs and a UTF-8 BOM. Lines end in LF, CRLF or a bare CR.
+pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
+    let head = &content[..content.len().min(DXF_SNIFF_BYTES)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let mut lines = head
+        .split(|byte| *byte == b'\n' || *byte == b'\r')
+        .map(<[u8]>::trim_ascii)
+        .filter(|line| !line.is_empty());
+    loop {
+        let (Some(code), Some(value)) = (lines.next(), lines.next()) else {
+            return false;
+        };
+        match code {
+            b"999" => {}
+            b"0" => return value == b"SECTION",
+            _ => return false,
+        }
+    }
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -1580,6 +1608,10 @@ fn detect_mime_type_from_bytes_with_inspection(
         && (content.len() < 104 || content[100..104] == [0x00, 0x00, 0x00, 0x01])
     {
         return Ok(SHP_MIME_TYPE.to_string());
+    }
+
+    if looks_like_ascii_dxf(content) {
+        return Ok(DXF_MIME_TYPE.to_string());
     }
 
     // WordPerfect (Windows/DOS variants): magic bytes `\xffWPC`. The Mac
@@ -2747,6 +2779,63 @@ mod tests {
             .unwrap();
         assert_eq!(result.mime_type, SHAPEFILE_ZIP_MIME_TYPE);
         assert!(result.content.contains("Point"), "{}", result.content);
+    }
+
+    #[test]
+    fn should_detect_ascii_dxf_by_its_section_start_in_every_line_ending() {
+        for text in [
+            "0\nSECTION\n2\nHEADER\n",
+            "0\r\nSECTION\r\n2\r\nHEADER\r\n",
+            "0\rSECTION\r2\rHEADER\r",
+            "  0\n  SECTION\n",
+            "999\nwritten by a test\n0\nSECTION\n",
+        ] {
+            assert_eq!(
+                detect_mime_type_from_bytes(text.as_bytes()).unwrap(),
+                DXF_MIME_TYPE,
+                "{text:?}"
+            );
+        }
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(b"0\nSECTION\n");
+        assert_eq!(detect_mime_type_from_bytes(&with_bom).unwrap(), DXF_MIME_TYPE);
+
+        for text in ["0\nHELLO\n", "SECTION\n0\n", "0\n", "2\nSECTION\n", "hello world\n"] {
+            assert_ne!(
+                detect_mime_type_from_bytes(text.as_bytes()).ok().as_deref(),
+                Some(DXF_MIME_TYPE),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_map_the_dxf_extension() {
+        assert_eq!(EXT_TO_MIME.get("dxf"), Some(&DXF_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(DXF_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_dxf_through_the_dxf_extractor() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("plan.dxf");
+        std::fs::write(
+            &path,
+            "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n1\nGround floor plan\n0\nENDSEC\n0\nEOF\n",
+        )
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, DXF_MIME_TYPE);
+        assert!(result.content.contains("Ground floor plan"), "{}", result.content);
     }
 
     #[test]
