@@ -114,12 +114,13 @@ fn nonspace<'a>(spans: impl Iterator<Item = &'a TextSpan>) -> usize {
 }
 
 /// Whether the page holds non-artifact text that paints nothing: white text, or text in render mode 3
-/// or 7. The painting read leaves out the render-mode text, so its shorter count shows that text.
+/// or 7. The painting read leaves out the render-mode text and reads white text under the same rule,
+/// so its shorter count shows that text.
 fn hides_text(doc: &PdfDocument, index: usize, spans: &[TextSpan]) -> bool {
     own_spans(spans).any(|span| span.color.is_white())
         || doc
-            .extract_painting_text_and_spans(index)
-            .is_ok_and(|(_, painting)| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
+            .extract_painting_spans(index)
+            .is_ok_and(|painting| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
 }
 
 fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
@@ -308,6 +309,43 @@ mod tests {
             body_nonspace(&page_with_content(&content), 0),
             Some("VisibleHiddenfooter".len())
         );
+    }
+
+    #[test]
+    fn hidden_margin_text_counts_beside_white_margin_text_the_read_drops() {
+        // The read drops the white footer and keeps the render mode 3 one. Both hold 12 non-space
+        // characters, so two reads under different white-text rules would count the same. ~keep
+        let content = format!(
+            "{}3 Tr {}0 Tr 1 g {}",
+            text_at(780, "Visible"),
+            text_at(30, "Hiddenfooter"),
+            text_at(50, "Whitefooter1")
+        );
+        let page = page_with_content(&content);
+        page.set_keep_white_text(false);
+        let native = "VisibleHiddenfooter".len();
+
+        let body = body_nonspace(&page, 0);
+
+        assert_eq!(body, Some(native));
+        assert_eq!(
+            native_allowance(body, native),
+            (native, false),
+            "the page keeps the native-line check"
+        );
+    }
+
+    #[test]
+    fn white_margin_text_the_read_drops_leaves_a_margin_only_page() {
+        let page = page_with_content(&format!(
+            "{}1 g {}",
+            text_at(780, "Visible"),
+            text_at(30, "Whitefooter1")
+        ));
+        page.set_keep_white_text(false);
+        let body = body_nonspace(&page, 0);
+        assert_eq!(body, Some(0));
+        assert_eq!(native_allowance(body, "Visible".len()), (0, true));
     }
 
     #[test]
