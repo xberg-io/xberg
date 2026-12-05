@@ -178,7 +178,7 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
         limited.form_fields[0].value.as_deref(),
         Some("first choice, second choice")
     );
-    assert!(!limited.content.contains("first choice, second choice"));
+    assert!(limited.content.contains("first choice, second choice"));
     assert!(!limited.content.contains("second page value"));
 }
 

@@ -3814,9 +3814,7 @@ impl PdfExtractor {
         // Issue #64: surface filled field values in rendered content for
         // output shapes (Markdown/HTML/Djot) that the plain-text widget
         // splice in `native::text` never touches.
-        if native_output.original_page_count.is_none() {
-            inject_unrepresented_form_field_elements(&mut doc, &pdf_form_fields);
-        }
+        inject_unrepresented_form_field_elements(&mut doc, &pdf_form_fields);
         doc.form_fields = pdf_form_fields;
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
