@@ -2649,6 +2649,7 @@ mod tests {
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
     }
 
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn empty_dbf() -> Vec<u8> {
         let mut dbf = vec![0u8; 33];
         dbf[0] = 0x03;
