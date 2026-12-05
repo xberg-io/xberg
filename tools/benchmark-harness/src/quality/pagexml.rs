@@ -26,7 +26,6 @@
 //! [`char_error_rate`](super::char_error_rate) there is no length cap: lines are short.
 
 use thiserror::Error;
-use unicode_normalization::UnicodeNormalization;
 
 use super::edit_distance;
 

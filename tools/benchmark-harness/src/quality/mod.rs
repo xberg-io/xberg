@@ -602,9 +602,9 @@ fn edit_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     }
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut curr = vec![0usize; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
+    for (i, ca) in a.iter().enumerate() {
         curr[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
+        for (j, cb) in b.iter().enumerate() {
             let substitution = prev[j] + usize::from(ca != cb);
             curr[j + 1] = substitution.min(prev[j + 1] + 1).min(curr[j] + 1);
         }
