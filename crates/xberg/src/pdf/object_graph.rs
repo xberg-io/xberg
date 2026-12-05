@@ -6,6 +6,7 @@
 //! (dereference limit, page-tree walk, catalog lookup) so both sources yield the same result.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Object, ObjectId};
 
@@ -171,11 +172,67 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
     }
 }
 
+/// Index each visited parent once, even when many bookmarks resolve through the same subtree.
+#[derive(Default)]
+pub(crate) struct PageTreeMembership {
+    parents: HashMap<ObjectId, Option<PageTreeParent>>,
+}
+
+struct PageTreeParent {
+    parent: Option<ObjectId>,
+    kids: HashSet<ObjectId>,
+}
+
+impl PageTreeMembership {
+    pub(crate) fn contains<G: ObjectGraph>(&mut self, graph: &G, id: ObjectId) -> bool {
+        let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
+            return false;
+        };
+        let Some(node) = get_dictionary(graph, id) else {
+            return false;
+        };
+        if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
+            return false;
+        }
+        let mut parent = node.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
+        let mut child = id;
+        for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
+            let Some(id) = parent else { return false };
+            let entry = self.parents.entry(id).or_insert_with(|| {
+                let node = get_dictionary(graph, id)?;
+                if id != root && node.get_type().ok() != Some(b"Pages") {
+                    return None;
+                }
+                let (_, kids) = dereference(graph, node.get(b"Kids").ok()?)?;
+                Some(PageTreeParent {
+                    parent: node.get(b"Parent").ok().and_then(|p| p.as_reference().ok()),
+                    kids: kids
+                        .as_array()
+                        .ok()?
+                        .iter()
+                        .filter_map(|kid| kid.as_reference().ok())
+                        .collect(),
+                })
+            });
+            let Some(entry) = entry else { return false };
+            if !entry.kids.contains(&child) {
+                return false;
+            }
+            if id == root {
+                return true;
+            }
+            parent = entry.parent;
+            child = id;
+        }
+        false
+    }
+}
+
 /// lopdf's `Document::page_iter`: page object ids in page order.
 ///
 /// A kid that does not load as a dictionary with a type is kept as a stand-in page, as lopdf
 /// keeps it, so later page numbers do not shift.
-pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G) -> Vec<ObjectId> {
+pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G, page_limit: Option<usize>) -> Vec<ObjectId> {
     let mut pages = Vec::new();
     let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
         return pages;
@@ -185,7 +242,7 @@ pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G) -> Vec<ObjectId> {
     let mut stack = Vec::new();
     loop {
         while let Some(kid) = kids.next() {
-            if iter_limit == 0 {
+            if iter_limit == 0 || page_limit.is_some_and(|limit| pages.len() >= limit) {
                 return pages;
             }
             iter_limit -= 1;
@@ -340,7 +397,7 @@ mod tests {
     }
 
     fn read_outline_and_revisions<G: ObjectGraph>(content: &[u8], graph: &G) -> OutlineAndRevisions {
-        let entries = crate::pdf::bookmarks::extract_outline_entries(graph);
+        let entries = crate::pdf::bookmarks::extract_outline_entries(graph, None);
         let uris = crate::pdf::bookmarks::extract_bookmarks_from_entries(&entries);
         let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(content, graph)
             .map(|revisions| format!("{revisions:?}"));

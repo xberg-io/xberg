@@ -40,7 +40,7 @@ impl OcrBackend for FailingOcrBackend {
     }
 }
 
-fn extract_backend_failure() -> (XbergError, anyhow::Error) {
+fn extract_backend_failure() -> (XbergError, [anyhow::Error; 2]) {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../xberg/tests/fixtures/ocr/scanned_hello.pdf"
@@ -70,7 +70,10 @@ fn extract_backend_failure() -> (XbergError, anyhow::Error) {
     let raw = runtime.block_on(xberg::extract(ExtractInput::from_uri(fixture), &config));
     drop(runtime);
     let raw_calls = backend.calls.load(Ordering::Relaxed);
-    let cli = extract_input_sync(ExtractInputSource::Uri(fixture.into()), None, &config);
+    let cli = [None, std::num::NonZeroUsize::new(10)].map(|limit| {
+        extract_input_sync(ExtractInputSource::Uri(fixture.into()), None, &config, limit)
+            .expect_err("the CLI PDF OCR call must fail")
+    });
     let total_calls = backend.calls.load(Ordering::Relaxed);
     unregister_ocr_backend(BACKEND_NAME).expect("unregister the diagnostic test backend");
 
@@ -78,10 +81,7 @@ fn extract_backend_failure() -> (XbergError, anyhow::Error) {
         raw_calls > 0 && total_calls > raw_calls,
         "both paths must invoke the backend"
     );
-    (
-        raw.expect_err("the raw PDF OCR call must fail"),
-        cli.expect_err("the CLI PDF OCR call must fail"),
-    )
+    (raw.expect_err("the raw PDF OCR call must fail"), cli)
 }
 
 fn contains_backend_diagnostics(error: &anyhow::Error) -> [(bool, bool); 2] {
@@ -91,7 +91,7 @@ fn contains_backend_diagnostics(error: &anyhow::Error) -> [(bool, bool); 2] {
 
 #[test]
 fn cli_pdf_ocr_failure_omits_backend_diagnostics_in_both_formats() {
-    let (raw, cli) = std::thread::Builder::new()
+    let (raw, cli_errors) = std::thread::Builder::new()
         .stack_size(RUNTIME_WORKER_STACK_SIZE_BYTES)
         .spawn(extract_backend_failure)
         .expect("start the extraction test with the CLI stack budget")
@@ -123,25 +123,27 @@ fn cli_pdf_ocr_failure_omits_backend_diagnostics_in_both_formats() {
     );
     assert_eq!(contains_backend_diagnostics(&raw), [(true, true); 2]);
 
-    assert_eq!(contains_backend_diagnostics(&cli), [(false, false); 2]);
-    let projected = cli
-        .downcast_ref::<XbergError>()
-        .expect("CLI retains the typed aggregate");
-    let summary = projected.to_string();
-    let expected = [
-        "OCR error: OCR failed on all 1 page(s) and no text could be recovered from the pages' embedded images",
-        concat!(
-            "OCR error: OCR failed on all 1 page(s). ",
-            "The embedded-image retry ran on 1 of these page(s) and also returned no text."
-        ),
-    ];
-    let category = "; first failure category: ocr (Other)";
-    assert!(
-        expected
-            .iter()
-            .any(|headline| summary == format!("{headline}{category}")),
-        "{summary}"
-    );
-    assert!(format!("{cli:#}").ends_with(&summary));
-    assert!(projected.source().is_none());
+    for cli in cli_errors {
+        assert_eq!(contains_backend_diagnostics(&cli), [(false, false); 2]);
+        let projected = cli
+            .downcast_ref::<XbergError>()
+            .expect("CLI retains the typed aggregate");
+        let summary = projected.to_string();
+        let expected = [
+            "OCR error: OCR failed on all 1 page(s) and no text could be recovered from the pages' embedded images",
+            concat!(
+                "OCR error: OCR failed on all 1 page(s). ",
+                "The embedded-image retry ran on 1 of these page(s) and also returned no text."
+            ),
+        ];
+        let category = "; first failure category: ocr (Other)";
+        assert!(
+            expected
+                .iter()
+                .any(|headline| summary == format!("{headline}{category}")),
+            "{summary}"
+        );
+        assert!(format!("{cli:#}").ends_with(&summary));
+        assert!(projected.source().is_none());
+    }
 }

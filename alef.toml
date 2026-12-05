@@ -46,6 +46,8 @@ additional_licenses = [
 
 [workspace.ownership]
 user_owned = [
+  # Rebuilt from Alef output by scripts/docs/generate_wasm_reference.py.
+  "docs-site/src/content/docs/reference/api-wasm.md",
   "e2e/csharp/Xberg.E2eTests.csproj",
   "e2e/dart/pubspec.yaml",
   "e2e/go/go.mod",
@@ -58,7 +60,11 @@ user_owned = [
   "e2e/zig/build.zig",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
+  # Keep the published two-argument record constructor alongside the canonical constructor.
+  "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
+  # Keep legacy JVM constructor and copy descriptors, including their default-argument bridges.
+  "packages/kotlin-android/src/main/kotlin/io/xberg/ExtractInputWithOptions.kt",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
 ]

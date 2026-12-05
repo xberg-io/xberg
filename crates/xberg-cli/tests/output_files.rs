@@ -4,6 +4,84 @@ fn xberg_bin() -> &'static str {
     env!("CARGO_BIN_EXE_xberg")
 }
 
+#[cfg(feature = "pdf-surface")]
+#[test]
+fn extract_pdf_page_limit_keeps_the_original_page_count() {
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
+    let output = Command::new(xberg_bin())
+        .args([
+            "extract",
+            input.to_str().unwrap(),
+            "--no-config-discovery",
+            "--pdf-page-limit",
+            "2",
+            "--config-json",
+            r#"{"disable_ocr":true,"use_cache":false}"#,
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &envelope["result"];
+    let content = result["content"].as_str().unwrap();
+    assert!(content.contains("First page body"), "{content}");
+    assert!(!content.contains("Last page body"), "{content}");
+    assert_eq!(result["counts"]["pages"], 3);
+    assert!(result["processing_warnings"].as_array().unwrap().iter().any(|warning| {
+        warning["source"] == "pdf_page_limit" && warning["message"].as_str().unwrap().contains("1 through 2 of 3")
+    }));
+}
+
+#[cfg(feature = "pdf-surface")]
+#[test]
+fn extract_pdf_page_limit_applies_to_stdin() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let pdf = include_bytes!("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
+    let mut child = Command::new(xberg_bin())
+        .args([
+            "extract",
+            "--stdin",
+            "--mime-type",
+            "application/pdf",
+            "--no-config-discovery",
+            "--config-json",
+            r#"{"disable_ocr":true,"use_cache":false}"#,
+            "--pdf-page-limit",
+            "1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(pdf).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let content = String::from_utf8_lossy(&output.stdout);
+    assert!(content.contains("First page body"), "{content}");
+    assert!(!content.contains("Last page body"), "{content}");
+    assert!(stderr.contains("1 through 1 of 3"), "{stderr}");
+}
+
+#[test]
+fn extract_pdf_page_limit_rejects_zero() {
+    let output = Command::new(xberg_bin())
+        .args(["extract", "--stdin", "--pdf-page-limit", "0"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--pdf-page-limit"));
+}
+
 fn html_input(dir: &tempfile::TempDir, name: &str, heading: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     std::fs::write(&path, format!("<h1>{heading}</h1><p>Converted body.</p>")).expect("write HTML input");

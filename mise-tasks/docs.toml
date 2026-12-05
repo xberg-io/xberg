@@ -1,5 +1,9 @@
 # Documentation site and snippet tasks, included from mise.toml [task_config]. ~keep
 
+["docs:generate"]
+description = "Regenerate the API reference and apply configured output corrections"
+run = ["alef docs", "python3 scripts/docs/generate_wasm_reference.py"]
+
 ["docs:verify:changelog"]
 description = "Test and verify current and archived changelog synchronization"
 run = ["python3 -m unittest scripts/ci/test_changelog_sync.py", "python3 scripts/ci/check-changelog-sync.py"]

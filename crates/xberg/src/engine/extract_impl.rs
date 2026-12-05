@@ -42,7 +42,8 @@ use crawlberg::{CrawlConfig, CrawlEngine, CrawlPageResult, DownloadedDocument, S
 #[cfg(feature = "url-ingestion")]
 use crate::core::config::UrlExtractionMode;
 use crate::core::config::{
-    ExtractInput, ExtractInputKind, ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
+    ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
+    ExtractionSummary,
 };
 #[cfg(feature = "url-ingestion")]
 use crate::types::ExtractedUri;
@@ -93,7 +94,7 @@ const BATCH_CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-batch-v2";
 /// inject nothing see byte-identical behavior.
 pub(crate) async fn extract(
     inner: &super::EngineInner,
-    input: ExtractInput,
+    input: ExtractInputWithOptions,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     crate::core::runtime::pin_boxed(|| cacheability::scope(extract_scoped(inner, input, config))).await
@@ -101,7 +102,7 @@ pub(crate) async fn extract(
 
 async fn extract_scoped(
     inner: &super::EngineInner,
-    input: ExtractInput,
+    input: ExtractInputWithOptions,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     inner.progress.emit(ProgressEvent {
@@ -112,7 +113,7 @@ async fn extract_scoped(
 
     if let Err(error) = config
         .validate()
-        .and_then(|()| validate_input_overrides(std::slice::from_ref(&input)))
+        .and_then(|()| validate_input_options(std::iter::once(&input)))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
     {
         inner.progress.emit(ProgressEvent {
@@ -247,9 +248,9 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
 
 /// The extraction path proper, unwrapped from cache/progress bookkeeping so
 /// [`extract`] can wrap it uniformly for both the cache-hit and cache-miss cases.
-async fn extract_uncached(input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(std::slice::from_ref(&input));
-    let seed_hosts = initial_seed_hosts(std::slice::from_ref(&input));
+async fn extract_uncached(input: ExtractInputWithOptions, config: &ExtractionConfig) -> Result<ExtractionResult> {
+    let mut seen = initial_seen_urls(std::iter::once(input.input()));
+    let seed_hosts = initial_seed_hosts(std::iter::once(input.input()));
     let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0)).await?;
 
     follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
@@ -308,6 +309,14 @@ fn content_cache_key<I: BatchInputRef>(item: &I, base_config: &ExtractionConfig)
     hasher.update(input.filename.as_deref().unwrap_or_default().as_bytes());
     hasher.update(b"\0");
     hasher.update(&config_json);
+    if let Some(limit) = resolved_config
+        .cancel_token
+        .as_ref()
+        .and_then(|token| token.pdf_page_limit)
+    {
+        hasher.update(b"pdf_page_limit_v2");
+        hasher.update(&(limit as u64).to_le_bytes());
+    }
     Some(hasher.finalize().to_hex().to_string())
 }
 
@@ -349,7 +358,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
 
     if let Err(error) = config
         .validate()
-        .and_then(|()| validate_input_overrides(inputs.iter().map(BatchInputRef::input)))
+        .and_then(|()| validate_input_options(inputs.iter()))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
     {
         inner.progress.emit(ProgressEvent {
@@ -1209,9 +1218,30 @@ fn append_extraction_output(output: &mut ExtractionResult, mut item_output: Extr
     );
 }
 
-async fn extract_one(input: ExtractInput, base_config: &ExtractionConfig, index: usize) -> Result<ExtractionResult> {
+async fn extract_one<I: BatchInputRef>(
+    input: I,
+    base_config: &ExtractionConfig,
+    index: usize,
+) -> Result<ExtractionResult> {
     let config = resolve_input_config(&input, base_config);
-    extract_one_resolved(input, &config, index).await
+    extract_one_resolved(input.into_input(), &config, index).await
+}
+
+fn validate_input_options<'a, I: BatchInputRef>(inputs: impl IntoIterator<Item = &'a I>) -> Result<()> {
+    for input in inputs {
+        if let Some(limit) = input.pdf_page_limit() {
+            if limit <= 0 {
+                return Err(XbergError::validation("pdf_page_limit must be greater than zero"));
+            }
+            if usize::try_from(limit).is_err() {
+                return Err(XbergError::validation(
+                    "pdf_page_limit exceeds the supported page range",
+                ));
+            }
+        }
+        validate_input_overrides(std::iter::once(input.input()))?;
+    }
+    Ok(())
 }
 
 /// Validate the page settings and layout model of each input that overrides them.
@@ -1249,6 +1279,13 @@ fn effective_input_config<'a, I: BatchInputRef>(
         Some(overrides) => Cow::Owned(base_config.with_file_overrides(overrides)),
         None => Cow::Borrowed(base_config),
     };
+    if let Some(limit) = input.pdf_page_limit().and_then(|limit| usize::try_from(limit).ok()) {
+        resolved
+            .to_mut()
+            .cancel_token
+            .get_or_insert_with(Default::default)
+            .pdf_page_limit = Some(limit);
+    }
     if let Some(use_layout_for_markdown) = input.use_layout_for_markdown() {
         resolved.to_mut().use_layout_for_markdown = use_layout_for_markdown;
     }
@@ -1566,7 +1603,7 @@ async fn output_from_scrape(scrape: ScrapeResult, config: &ExtractionConfig, ind
     };
 
     if let Some(document) = scrape.downloaded_document {
-        let result = extract_downloaded_document(document, config, index).await?;
+        let result = extract_downloaded_document(document, config, index, 0).await?;
         output.results.push(result);
         output.summary.documents_downloaded = 1;
     } else {
@@ -1619,7 +1656,7 @@ async fn output_from_crawl(
 
     for page in crawl.pages {
         if let Some(document) = page.downloaded_document.clone() {
-            match extract_downloaded_document(document, config, index).await {
+            match extract_downloaded_document(document, config, index, page.depth).await {
                 Ok(result) => {
                     output.results.push(result);
                     output.summary.documents_downloaded += 1;
@@ -1678,11 +1715,17 @@ async fn extract_downloaded_document(
     document: DownloadedDocument,
     config: &ExtractionConfig,
     index: usize,
+    crawl_depth: usize,
 ) -> Result<ExtractedDocument> {
     let mime_hint = Some(document.mime_type.clone().into_owned());
     let filename_hint = document.filename.as_deref().map(str::to_owned);
     let (content, mime_type) = resolve_owned_bytes_mime(document.content, mime_hint, filename_hint, config).await?;
     let mut cfg = config.clone();
+    if crawl_depth > 0
+        && let Some(token) = cfg.cancel_token.as_mut()
+    {
+        token.pdf_page_limit = None;
+    }
     cfg.source_name = document.filename.as_deref().map(str::to_string);
     let mut result = extract_bytes(&content, &mime_type, &cfg).await?;
     annotate_source(&mut result, "url_document", &document.url, &document.url, index);

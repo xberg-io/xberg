@@ -14227,6 +14227,7 @@ const _: fn() = || {
         let ExtractInputWithOptions = None::<crate::ExtractInputWithOptions>.unwrap();
         let _: crate::ExtractInput = ExtractInputWithOptions.input;
         let _: Option<bool> = ExtractInputWithOptions.use_layout_for_markdown;
+        let _: Option<i64> = ExtractInputWithOptions.pdf_page_limit;
     }
     {
         let ExtractedDocument = None::<crate::ExtractedDocument>.unwrap();
@@ -19764,9 +19765,11 @@ impl SseDecode for crate::ExtractInputWithOptions {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_input = <crate::ExtractInput>::sse_decode(deserializer);
         let mut var_useLayoutForMarkdown = <Option<bool>>::sse_decode(deserializer);
+        let mut var_pdfPageLimit = <Option<i64>>::sse_decode(deserializer);
         return crate::ExtractInputWithOptions {
             input: var_input,
             use_layout_for_markdown: var_useLayoutForMarkdown,
+            pdf_page_limit: var_pdfPageLimit,
         };
     }
 }
@@ -31551,6 +31554,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractInputWithOptions
         [
             self.0.input.into_into_dart().into_dart(),
             self.0.use_layout_for_markdown.into_into_dart().into_dart(),
+            self.0.pdf_page_limit.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -39281,6 +39285,7 @@ impl SseEncode for crate::ExtractInputWithOptions {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::ExtractInput>::sse_encode(self.input, serializer);
         <Option<bool>>::sse_encode(self.use_layout_for_markdown, serializer);
+        <Option<i64>>::sse_encode(self.pdf_page_limit, serializer);
     }
 }
 

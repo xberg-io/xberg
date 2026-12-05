@@ -642,6 +642,7 @@ async fn run_pipeline_impl(
     ))]
     placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
 ) -> Result<ExtractedDocument> {
+    let source_page_count = doc.source_page_count;
     // Embedding a long cut-short document runs for minutes and would carry the pages already read
     // past the grace period into a hard Timeout; the chunks stay, without vectors. ~keep
     let without_vectors;
@@ -1051,7 +1052,7 @@ async fn run_pipeline_impl(
     // ordering note on this function's doc comment (#213).
     execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1104,6 +1105,7 @@ async fn run_pipeline_impl(
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
+    let source_page_count = doc.source_page_count;
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
     crate::rendering::table_math::follow_markdown_escaping(&mut doc);
@@ -1226,7 +1228,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     // ordering note on `run_pipeline`'s doc comment (#213).
     execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1254,7 +1256,11 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
 /// page tree up front), and finally `0` for inputs that are not page-addressable
 /// (plain text, etc.). Table and image counts are the lengths of the
 /// already-populated collections.
-fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after_ocr: usize) {
+fn populate_document_counts(
+    result: &mut ExtractedDocument,
+    images_dropped_after_ocr: usize,
+    source_page_count: Option<u32>,
+) {
     // ~keep `counts.pages` is documented as the SOURCE document's page count, so the format's own
     // count is a floor and not merely a last resort. Page tracking counts the pages that produced
     // content, which is fewer than the document has whenever a page yields none: with OCR off, a
@@ -1274,7 +1280,7 @@ fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after
         (None, declared) => declared.unwrap_or(0),
     };
     result.counts = crate::types::DocumentCounts {
-        pages,
+        pages: source_page_count.map_or(pages, |total| total as usize),
         tables: result.tables.len(),
         images: result.images.as_ref().map_or(images_dropped_after_ocr, Vec::len),
     };

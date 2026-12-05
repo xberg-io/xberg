@@ -11439,6 +11439,26 @@ int32_t xberg_extract_input_with_options_use_layout_for_markdown(XBERGAlefHandle
 int32_t xberg_extract_input_with_options_has_use_layout_for_markdown(XBERGAlefHandle handle);
 
 /**
+ * Get the `pdf_page_limit` field from a `ExtractInputWithOptions`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int64_t xberg_extract_input_with_options_pdf_page_limit(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `pdf_page_limit` field on a `ExtractInputWithOptions` is `Some`.
+ *
+ * `xberg_extract_input_with_options_pdf_page_limit` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_extract_input_with_options_has_pdf_page_limit(XBERGAlefHandle handle);
+
+/**
  * Create a `ExtractedDocument` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.

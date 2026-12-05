@@ -352,6 +352,7 @@ impl PdfDocument {
             paired_geometry_pages: AtomicUsize::new(0),
             painted_regions_cache: Mutex::new(None),
             keep_white_text: AtomicBool::new(false),
+            page_limit: None,
             dropped_white_text: Mutex::new(HashMap::new()),
             small_painted_text: std::sync::OnceLock::new(),
             search_index: Mutex::new(HashMap::new()),

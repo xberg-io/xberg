@@ -466,6 +466,9 @@ impl PdfDocument {
         // brings this walker in line with the other four page-tree walkers, which all
         // skip a bad branch instead of failing the whole traversal. ~keep
         for kid in kids {
+            if self.page_limit.is_some_and(|count| out.len() >= count) {
+                break;
+            }
             if let Some(kid_ref) = kid.as_reference()
                 && let Err(error) = self.collect_page_refs(kid_ref, out, visited, depth + 1)
             {

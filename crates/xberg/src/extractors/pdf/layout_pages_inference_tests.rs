@@ -76,7 +76,7 @@ fn pinned_memo() -> Vec<u8> {
     bytes
 }
 
-fn infer_with_capture(bytes: &[u8], pages: Vec<u32>) -> (LayoutRunOutput, Vec<u64>) {
+fn infer_with_capture(bytes: &[u8], pages: Vec<u32>, page_limit: Option<usize>) -> (LayoutRunOutput, Vec<u64>) {
     let capture = InferenceCapture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
     // ~keep The synchronous runner stays on this subscriber's thread; spawn_blocking does not inherit it.
@@ -93,6 +93,7 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>) -> (LayoutRunOutput, Vec<u6
             &SecurityLimits::default(),
             None,
             Some(&LayoutPageSelection::new(pages)),
+            page_limit,
         )
         .expect("real selected-page layout inference must succeed")
     });
@@ -102,6 +103,15 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>) -> (LayoutRunOutput, Vec<u6
     );
     let batches = capture.0.lock().unwrap().clone();
     (output, batches)
+}
+
+#[test]
+fn page_limit_skips_rendering_and_inference_for_selected_later_pages() {
+    let pdf = include_bytes!("../../../../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
+    let (output, batches) = infer_with_capture(pdf, vec![2, 3], Some(1));
+    assert!(output.rendered_pages.is_empty());
+    assert!(batches.is_empty());
+    assert_eq!(output.gate_decisions.unwrap().len(), 1);
 }
 
 fn assert_public_gate(document: &crate::ExtractedDocument, selected: bool) {
@@ -146,14 +156,14 @@ fn should_infer_selected_corpus_page_with_real_model_and_preserve_public_route_g
         page_count, 1,
         "the bounded layout-pdf-fast memo control is one physical page"
     );
-    let (skipped, skipped_batches) = infer_with_capture(&bytes, Vec::new());
+    let (skipped, skipped_batches) = infer_with_capture(&bytes, Vec::new(), None);
     assert!(skipped.data.is_none());
     assert_eq!(
         skipped_batches,
         Vec::<u64>::new(),
         "an excluded page must never invoke the detector"
     );
-    let (selected, selected_batches) = infer_with_capture(&bytes, vec![1]);
+    let (selected, selected_batches) = infer_with_capture(&bytes, vec![1], None);
     assert_eq!(
         selected_batches,
         vec![1],

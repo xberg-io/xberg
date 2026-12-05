@@ -241,6 +241,8 @@ async fn run_byte_extraction(
     }
 
     let validated_mime = resolve_validated_mime(content, mime_type, config)?;
+    let scoped_config = config.without_pdf_limit_for_other_formats(&validated_mime);
+    let config = scoped_config.as_deref().unwrap_or(config);
 
     #[cfg(not(feature = "office"))]
     match validated_mime.as_str() {

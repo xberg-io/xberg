@@ -7945,13 +7945,18 @@ class ExtractInputWithOptions {
   /// Override the existing native PDF layout setting for this input.
   final bool? useLayoutForMarkdown;
 
+  /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
+  final PlatformInt64? pdfPageLimit;
+
   const ExtractInputWithOptions({
     required this.input,
     this.useLayoutForMarkdown,
+    this.pdfPageLimit,
   });
 
   @override
-  int get hashCode => input.hashCode ^ useLayoutForMarkdown.hashCode;
+  int get hashCode =>
+      input.hashCode ^ useLayoutForMarkdown.hashCode ^ pdfPageLimit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7959,7 +7964,8 @@ class ExtractInputWithOptions {
       other is ExtractInputWithOptions &&
           runtimeType == other.runtimeType &&
           input == other.input &&
-          useLayoutForMarkdown == other.useLayoutForMarkdown;
+          useLayoutForMarkdown == other.useLayoutForMarkdown &&
+          pdfPageLimit == other.pdfPageLimit;
 }
 
 /// Document extracted by the core extraction pipeline.

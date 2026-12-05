@@ -44,3 +44,33 @@ let inputs = """
 """
 let result = try await extractBatchWithInputOptionsJson(inputs, "{}")
 ```
+
+## Read the first pages of a PDF
+
+Set `pdf_page_limit` on an input to extract its first N physical pages. Blank
+pages count toward the limit. The same input options work with bytes and URIs.
+
+```python
+from xberg import (
+    ExtractInput, ExtractInputWithOptions, ExtractionConfig,
+    extract_batch_with_input_options,
+)
+
+pdf = ExtractInput(kind="uri", uri="report.pdf")
+preview = ExtractInputWithOptions(input=pdf, pdf_page_limit=2)
+full = ExtractInputWithOptions(input=pdf)
+config = ExtractionConfig()
+single = await extract_batch_with_input_options([preview], config)
+batch = await extract_batch_with_input_options([preview, full], config)
+```
+
+In the WebAssembly binding, set `options.pdfPageLimit = 2n` on an
+`ExtractInputWithOptions` instance to request the first two pages.
+
+When a PDF has more pages than requested, the result includes one
+`pdf_page_limit` processing warning with the extracted and skipped ranges and the
+original page count. `counts.pages` reports that original count even when PDF metadata
+extraction is disabled. Omitting the limit reads the full document. Specify a
+positive page count. The security limit `max_pages` applies to the full PDF.
+When a PDF is truncated, `form_fields` includes AcroForm fields associated with
+widgets on the retained pages. XFA fields have no page attribution and are omitted.
