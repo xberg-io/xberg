@@ -363,7 +363,7 @@ fn form_boxes_seven_and_eight() -> Vec<HocrWord> {
 const FORM_PAGE_HEIGHT: f32 = 792.0;
 
 #[test]
-fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
+fn a_form_box_pair_is_admitted_only_with_its_vertical_ruling() {
     let boxes = form_boxes_seven_and_eight();
     // The page strokes the divider between the two boxes and the one above them as one path.
     let divider = PathContent::from_operations(vec![
@@ -380,6 +380,8 @@ fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
     assert!(!has_ruled_column_gap(&rows, &[]));
     assert!(has_ruled_column_gap(&rows, &rulings_spanning(&boxes, &rulings)));
     assert!(admits_generic_reconstruction(&boxes, 0, false, &rulings));
+    // Without the ruling no clause admits the pair, so the ruling is what admits it.
+    assert!(!admits_generic_reconstruction(&boxes, 0, false, &[]));
 }
 
 #[test]
@@ -829,8 +831,12 @@ fn two_aligned_instruction_lines_among_single_cell_lines_are_not_a_table() {
     assert_eq!(unruled_table_count(listing), 0);
 }
 
+/// Known tradeoff: two aligned lines that are alone in their region have the shape of a header
+/// row over one data row, which is the shortest table (#3682), so they are admitted. Nothing in
+/// the words tells the pair of instruction lines from a two-row table; the other lines of the
+/// listing are what keep it text (`two_aligned_instruction_lines_among_single_cell_lines_are_not_a_table`).
 #[test]
-fn the_same_two_lines_with_no_line_around_them_are_a_table() {
+fn two_aligned_lines_alone_in_their_region_are_admitted_as_a_header_and_a_row() {
     let pair = code_listing()
         .into_iter()
         .filter(|word| (110..140).contains(&word.top))

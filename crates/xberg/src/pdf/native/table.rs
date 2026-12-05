@@ -3946,13 +3946,14 @@ type CellTokenRows<'a> = [Vec<(
 ///
 /// Vertical clustering only checks that a region has three rows and two distinct left edges, which
 /// every indented paragraph meets, so prose regions ran the whole generic reconstruction before
-/// being rejected. An unruled region now needs [`REGION_MIN_MULTI_CELL_ROWS`] rows that split into
-/// two or more cells, rows of numeric data ([`has_numeric_data_rows`]) or a vertical rule between
-/// two of its cells ([`has_ruled_column_gap`]), or a text header over one aligned row that are
-/// the only two lines of the region ([`has_aligned_header_row`]). A region with horizontal rules of its own, or a
-/// page that allows single-column tables, keeps the old path, and the definition-grid fallback
-/// still runs on a skipped region: its wrapped label rows can merge into one token. Titled splits,
-/// ruled band rejoins and label-heavy financial chains are decided before this point. ~keep
+/// being rejected. An unruled region now needs [`REGION_MIN_MULTI_CELL_ROWS`] rows that split
+/// into two or more cells, rows of numeric data ([`has_numeric_data_rows`]), a vertical rule
+/// between two of its cells ([`has_ruled_column_gap`]), or a text header over one aligned row
+/// that are the only two lines of the region ([`has_aligned_header_row`]). A region with
+/// horizontal rules of its own, or a page that allows single-column tables, keeps the old path,
+/// and the definition-grid fallback still runs on a skipped region: its wrapped label rows can
+/// merge into one token. Titled splits, ruled band rejoins and label-heavy financial chains are
+/// decided before this point. ~keep
 fn admits_generic_reconstruction(
     region: &[crate::pdf::table_reconstruct::HocrWord],
     horizontal_rules: usize,
