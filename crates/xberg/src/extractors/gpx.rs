@@ -408,7 +408,8 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
     // The XML extractor's streaming parse enforces depth, entity-length and iteration
     // limits before the whole document is materialised as a tree below, and its text
     // is kept beside the summary so no text node of the file is lost.
-    let full_text = XmlExtractor::new().extract_sync(text.as_bytes(), "application/xml", config)?;
+    let utf8_source = declare_utf8(&text);
+    let full_text = XmlExtractor::new().extract_sync(utf8_source.as_bytes(), "application/xml", config)?;
     let tree = roxmltree::Document::parse(&text)
         .map_err(|error| crate::error::XbergError::parsing(format!("Invalid GPX document: {error}")))?;
     let root = tree.root_element();
@@ -483,6 +484,36 @@ fn decode_gpx_source(content: &[u8]) -> (String, bool) {
         }
         None => crate::utils::xml_utils::decode_xml_to_utf8(content),
     }
+}
+
+/// Rewrite the XML declaration's `encoding` to UTF-8. The text is already decoded, and the
+/// XML extractor would otherwise decode it a second time by the original label.
+fn declare_utf8(text: &str) -> std::borrow::Cow<'_, str> {
+    let Some(prolog_end) = text.strip_prefix('\u{FEFF}').unwrap_or(text).find("?>") else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let offset = text.len() - text.strip_prefix('\u{FEFF}').unwrap_or(text).len();
+    let prolog = &text[offset..offset + prolog_end];
+    if !prolog.starts_with("<?xml") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let Some(label) = prolog.find("encoding") else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let after = &prolog[label + "encoding".len()..];
+    let Some(quote_at) = after.find(['"', '\'']) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let quote = after.as_bytes()[quote_at] as char;
+    let value_start = offset + label + "encoding".len() + quote_at + 1;
+    let Some(value_len) = text[value_start..].find(quote) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..value_start]);
+    out.push_str("UTF-8");
+    out.push_str(&text[value_start + value_len..]);
+    std::borrow::Cow::Owned(out)
 }
 
 impl Plugin for GpxExtractor {
