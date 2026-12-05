@@ -6795,6 +6795,27 @@ fn table_dominant_cleanup_keeps_a_paragraph_whose_words_no_table_holds() {
 }
 
 #[test]
+fn table_dominant_cleanup_keeps_a_paragraph_when_only_some_of_its_words_are_in_a_table() {
+    let text = "44,000 44,050 808 2,473 3,343 1,914 3,931 4,801 Header";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 640.0, 490.0, 690.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(
+        TABLE_DOMINANT_MIN_BODY_ROWS,
+        "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
+    )];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(
+        pages[0].len(),
+        1,
+        "a paragraph with one word no table holds was removed"
+    );
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
 fn table_dominant_cleanup_preserves_mixed_prose_pages() {
     let prose = "This explanatory paragraph is intentionally much longer than the compact table values. ".repeat(12);
     let mut pages = vec![vec![outline_para(&prose)]];
