@@ -1065,8 +1065,10 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
             &[hints],
             &[detection],
             &table_region_llm_config(server.uri()),
+            None,
         )
-        .await;
+        .await
+        .results;
         let mut document = table_region_document();
         let before = texts(&document);
         inject_region_results(&mut document, results, None);
@@ -1080,4 +1082,128 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
         assert_eq!(document.tables.len(), 2);
         assert_eq!(document.relationships.len(), 2);
     }
+}
+
+fn chat_answer(content: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": "chatcmpl-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "openai/gpt-4o-mini",
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": content },
+            "finish_reason": "stop"
+        }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20 }
+    })
+}
+
+/// Three pages: two table regions on the first, one on each of the others.
+fn three_region_pages() -> (Vec<image::RgbImage>, Vec<Vec<LayoutHint>>, Vec<DetectionResult>) {
+    let detection = |boxes: &[BBox]| {
+        DetectionResult::new(
+            1_275,
+            1_650,
+            boxes
+                .iter()
+                .map(|bbox| LayoutDetection::new(LayoutClass::Table, 0.9, *bbox))
+                .collect(),
+        )
+    };
+    let upper = BBox::new(100.0, 100.0, 1_100.0, 600.0);
+    let lower = BBox::new(100.0, 900.0, 1_100.0, 1_400.0);
+    let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);
+    (
+        vec![image::RgbImage::new(1_275, 1_650); 3],
+        vec![vec![hint(), hint()], vec![hint()], vec![hint()]],
+        vec![detection(&[upper, lower]), detection(&[upper]), detection(&[upper])],
+    )
+}
+
+#[tokio::test]
+async fn should_send_regions_only_of_pages_the_escalation_budget_admits() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+    let budget = crate::extractors::security::VlmEscalationBudget::new(2);
+    assert!(budget.try_admit(2), "an earlier OCR pass escalated the third page");
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        Some(&budget),
+    )
+    .await;
+
+    assert_eq!(
+        server.received_requests().await.map(|requests| requests.len()),
+        Some(3),
+        "both regions of the first page and the region of the already admitted third page are sent"
+    );
+    assert_eq!(reads.refused_pages, [1]);
+    let pages: Vec<usize> = reads.results.iter().map(|result| result.page_index).collect();
+    assert_eq!(pages, [0, 0, 2]);
+    assert_eq!(budget.admitted_pages(), 2);
+}
+
+#[tokio::test]
+async fn should_send_no_region_under_a_zero_escalation_budget() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+    let budget = crate::extractors::security::VlmEscalationBudget::new(0);
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        Some(&budget),
+    )
+    .await;
+
+    assert_eq!(server.received_requests().await.map(|requests| requests.len()), Some(0));
+    assert_eq!(reads.refused_pages, [0, 1, 2]);
+    assert!(reads.results.is_empty());
+}
+
+#[tokio::test]
+async fn should_send_every_region_without_an_escalation_budget() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        None,
+    )
+    .await;
+
+    assert_eq!(server.received_requests().await.map(|requests| requests.len()), Some(4));
+    assert!(reads.refused_pages.is_empty());
+    assert_eq!(reads.results.len(), 4);
 }

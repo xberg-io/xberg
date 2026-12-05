@@ -3359,6 +3359,10 @@ impl PdfExtractor {
         let scoped_region_config = ocr::with_document_region_ocr_budget(config);
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let config = scoped_region_config.as_ref();
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let scoped_vlm_config = ocr::with_document_vlm_escalation_budget(config);
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
         enforce_page_limit(&content, config)?;
