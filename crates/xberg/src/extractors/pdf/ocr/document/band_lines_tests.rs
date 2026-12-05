@@ -111,7 +111,7 @@ fn structured_read(rows: &[(crate::types::internal::ElementKind, &str)]) -> crat
     use crate::types::internal::{InternalDocument, InternalElement};
     let mut doc = InternalDocument::new("pdf");
     for (kind, text) in rows {
-        let mut element = InternalElement::text(kind.clone(), *text, 0);
+        let mut element = InternalElement::text(*kind, *text, 0);
         element.page = Some(1);
         doc.push_element(element);
     }
@@ -128,7 +128,10 @@ fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_o
     use crate::types::internal::ElementKind;
     let twin = "- Quarterly - Review - 2025 -";
     let read = format!("{twin}\n{BODY}");
-    let doc = structured_read(&[(ElementKind::Heading { level: 1 }, twin), (ElementKind::Paragraph, BODY)]);
+    let doc = structured_read(&[
+        (ElementKind::Heading { level: 1 }, twin),
+        (ElementKind::Paragraph, BODY),
+    ]);
     let text = page_text_of(HEADER, &read, &doc);
     assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
     assert!(text.contains(twin), "the heading keeps its row: {text:?}");
@@ -163,7 +166,10 @@ fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its
     assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
     assert_eq!(text.to_lowercase().matches("footnote").count(), 1, "{text:?}");
     assert!(text.contains(heading), "{text:?}");
-    assert!(!text.contains(note), "the paragraph twin left for the native line: {text:?}");
+    assert!(
+        !text.contains(note),
+        "the paragraph twin left for the native line: {text:?}"
+    );
 }
 
 #[cfg(feature = "pdf")]
@@ -180,9 +186,16 @@ fn a_heading_twin_the_words_rule_finds_holds_the_band_line_too() {
             continue;
         }
         by_the_words += 1;
-        let doc = structured_read(&[(ElementKind::Heading { level: 1 }, twin), (ElementKind::Paragraph, BODY)]);
+        let doc = structured_read(&[
+            (ElementKind::Heading { level: 1 }, twin),
+            (ElementKind::Paragraph, BODY),
+        ]);
         let text = page_text_of(layer, &read, &doc);
-        assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{layer:?} {twin:?}: {text:?}");
+        assert_eq!(
+            text.to_lowercase().matches("quarterly").count(),
+            1,
+            "{layer:?} {twin:?}: {text:?}"
+        );
         assert!(text.contains(twin), "the heading keeps its row: {text:?}");
     }
     assert!(by_the_words > 0, "no pair is left to the words rule alone");
