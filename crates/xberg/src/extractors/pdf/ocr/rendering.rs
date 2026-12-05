@@ -545,7 +545,7 @@ pub(super) async fn recover_image_xobjects(
 
 /// The warnings of a retry for a caller that refuses a read judged noise. A refused read is not
 /// kept, so the per-image "text was retained" warnings do not describe it; a caller that keeps the
-/// read keeps them all. ~keep
+/// read keeps them all.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn warnings_after_gate(
     read_is_noise: bool,
@@ -556,6 +556,7 @@ pub(super) fn warnings_after_gate(
     }
     warnings
 }
+
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
 /// dropped: each is in its own image's pixels, not the page's.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
