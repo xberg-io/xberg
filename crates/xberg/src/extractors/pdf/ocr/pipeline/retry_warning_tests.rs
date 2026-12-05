@@ -261,8 +261,10 @@ async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
     );
 }
 
-/// On the direct single-backend route the page retry refuses the same read, so it must drop the
-/// "text was retained" warning too. The unclamped first read keeps both reads and the warning.
+/// On the direct single-backend route the page retry refuses the same read and the page stays a
+/// failure with no "text was retained" warning: the retry is told not to warn about a read it keeps
+/// (the page-level gate warns for adopted pages), so no such warning reaches the page. The
+/// unclamped first read keeps both reads and warns once.
 #[tokio::test]
 #[serial_test::serial]
 async fn a_page_the_direct_route_refuses_keeps_no_retained_warning() {
