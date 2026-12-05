@@ -115,12 +115,6 @@ async fn evaluate_auto_gate(
         native_script_pages: Vec::new(),
     };
     union_flagged_pages(route, &mut decision);
-    // A page whose native script OCR cannot read takes the rule for such pages, which keeps the native
-    // page when the OCR read drops the script, and not the band rule. ~keep
-    route
-        .outlined_ocr_pages
-        .band_kept
-        .retain(|page| !script.native_script_pages.contains(page));
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
