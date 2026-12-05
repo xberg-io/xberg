@@ -8703,12 +8703,6 @@ class ExtractionConfig {
   /// PDF-specific options (None = use defaults)
   final PdfConfig? pdfOptions;
 
-  /// Spreadsheet-specific options (None = use defaults).
-  ///
-  /// `final_view` renders what a reader sees in the saved workbook instead of
-  /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
-  final SpreadsheetConfig? spreadsheetOptions;
-
   /// Token reduction configuration (None = no token reduction)
   final TokenReductionOptions? tokenReduction;
 
@@ -9019,6 +9013,12 @@ class ExtractionConfig {
   /// runs at the Middle stage and populates `ExtractedImage::qr_codes`.
   final bool? qrCodes;
 
+  /// Spreadsheet-specific options (None = use defaults).
+  ///
+  /// `final_view` renders what a reader sees in the saved workbook instead of
+  /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
+  final SpreadsheetConfig? spreadsheetOptions;
+
   const ExtractionConfig({
     required this.mimeDetectionPolicy,
     required this.useCache,
@@ -9036,7 +9036,6 @@ class ExtractionConfig {
     this.contentFilter,
     this.images,
     this.pdfOptions,
-    this.spreadsheetOptions,
     this.tokenReduction,
     this.languageDetection,
     this.pages,
@@ -9078,6 +9077,7 @@ class ExtractionConfig {
     this.chunkClassification,
     this.captioning,
     this.qrCodes,
+    this.spreadsheetOptions,
   });
 
   @override
@@ -9098,7 +9098,6 @@ class ExtractionConfig {
       contentFilter.hashCode ^
       images.hashCode ^
       pdfOptions.hashCode ^
-      spreadsheetOptions.hashCode ^
       tokenReduction.hashCode ^
       languageDetection.hashCode ^
       pages.hashCode ^
@@ -9139,7 +9138,8 @@ class ExtractionConfig {
       pageClassification.hashCode ^
       chunkClassification.hashCode ^
       captioning.hashCode ^
-      qrCodes.hashCode;
+      qrCodes.hashCode ^
+      spreadsheetOptions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -9162,7 +9162,6 @@ class ExtractionConfig {
           contentFilter == other.contentFilter &&
           images == other.images &&
           pdfOptions == other.pdfOptions &&
-          spreadsheetOptions == other.spreadsheetOptions &&
           tokenReduction == other.tokenReduction &&
           languageDetection == other.languageDetection &&
           pages == other.pages &&
@@ -9203,7 +9202,8 @@ class ExtractionConfig {
           pageClassification == other.pageClassification &&
           chunkClassification == other.chunkClassification &&
           captioning == other.captioning &&
-          qrCodes == other.qrCodes;
+          qrCodes == other.qrCodes &&
+          spreadsheetOptions == other.spreadsheetOptions;
 }
 
 /// The complete diff between two `ExtractedDocument` values.
@@ -9517,9 +9517,6 @@ class FileExtractionConfig {
   /// Override PDF options for this file.
   final PdfConfig? pdfOptions;
 
-  /// Override spreadsheet options for this file.
-  final SpreadsheetConfig? spreadsheetOptions;
-
   /// Override token reduction for this file.
   final TokenReductionOptions? tokenReduction;
 
@@ -9603,6 +9600,9 @@ class FileExtractionConfig {
   /// Override QR-code detection for this file.
   final bool? qrCodes;
 
+  /// Override spreadsheet options for this file.
+  final SpreadsheetConfig? spreadsheetOptions;
+
   const FileExtractionConfig({
     this.mimeDetectionPolicy,
     this.enableQualityProcessing,
@@ -9615,7 +9615,6 @@ class FileExtractionConfig {
     this.contentFilter,
     this.images,
     this.pdfOptions,
-    this.spreadsheetOptions,
     this.tokenReduction,
     this.languageDetection,
     this.pages,
@@ -9641,6 +9640,7 @@ class FileExtractionConfig {
     this.chunkClassification,
     this.captioning,
     this.qrCodes,
+    this.spreadsheetOptions,
   });
 
   @override
@@ -9656,7 +9656,6 @@ class FileExtractionConfig {
       contentFilter.hashCode ^
       images.hashCode ^
       pdfOptions.hashCode ^
-      spreadsheetOptions.hashCode ^
       tokenReduction.hashCode ^
       languageDetection.hashCode ^
       pages.hashCode ^
@@ -9681,7 +9680,8 @@ class FileExtractionConfig {
       pageClassification.hashCode ^
       chunkClassification.hashCode ^
       captioning.hashCode ^
-      qrCodes.hashCode;
+      qrCodes.hashCode ^
+      spreadsheetOptions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -9699,7 +9699,6 @@ class FileExtractionConfig {
           contentFilter == other.contentFilter &&
           images == other.images &&
           pdfOptions == other.pdfOptions &&
-          spreadsheetOptions == other.spreadsheetOptions &&
           tokenReduction == other.tokenReduction &&
           languageDetection == other.languageDetection &&
           pages == other.pages &&
@@ -9724,7 +9723,8 @@ class FileExtractionConfig {
           pageClassification == other.pageClassification &&
           chunkClassification == other.chunkClassification &&
           captioning == other.captioning &&
-          qrCodes == other.qrCodes;
+          qrCodes == other.qrCodes &&
+          spreadsheetOptions == other.spreadsheetOptions;
 }
 
 /// Footnote in Djot.
@@ -12556,10 +12556,19 @@ class LlmConfig {
   final String model;
 
   /// API key for the provider. When `None`, liter-llm falls back to
-  /// the provider's standard environment variable (e.g., `OPENAI_API_KEY`).
+  /// the provider's standard environment variable (e.g., `OPENAI_API_KEY`) for the
+  /// provider's own endpoint.
+  ///
+  /// A gateway `base_url` (any host that is neither `openai.com` nor a subdomain of it) is
+  /// not OpenAI's endpoint, so an `openai/`-prefixed model sent there does not inherit
+  /// `OPENAI_API_KEY`: set `api_key` explicitly for gateway configurations.
   final String? apiKey;
 
   /// Custom base URL override for the provider endpoint.
+  ///
+  /// A gateway or proxy. With an `openai/` model and a host that is neither `openai.com`
+  /// nor a subdomain of it, the configured model id is sent verbatim and no
+  /// `OPENAI_API_KEY` fallback applies.
   final String? baseUrl;
 
   /// Request timeout in seconds. When `None`, liter-llm's built-in 60s default
@@ -12646,7 +12655,9 @@ class LlmConfig {
   /// Whether liter-llm should load provider credentials from environment variables.
   ///
   /// Mirrors liter-llm's `ClientConfigBuilder::load_env`. When `None`, liter-llm's
-  /// own default behavior applies.
+  /// own default behavior applies. This does not restore the `OPENAI_API_KEY` fallback
+  /// for an `openai/` model on a gateway `base_url`; that configuration needs an
+  /// explicit `api_key`.
   final bool? loadEnv;
 
   /// Extra HTTP headers sent with every request to the provider.
@@ -16326,16 +16337,29 @@ class PatternMatch {
   /// caller can free the original text if needed before replacement).
   final String text;
 
+  /// ISO 3166-1 alpha-2 country of a national identifier match (e.g. `"DE"`).
+  final String? country;
+
+  /// Identifier of a national identifier match (e.g. `"de.tax_id"`).
+  final String? identifier;
+
   const PatternMatch({
     required this.start,
     required this.end,
     required this.category,
     required this.text,
+    this.country,
+    this.identifier,
   });
 
   @override
   int get hashCode =>
-      start.hashCode ^ end.hashCode ^ category.hashCode ^ text.hashCode;
+      start.hashCode ^
+      end.hashCode ^
+      category.hashCode ^
+      text.hashCode ^
+      country.hashCode ^
+      identifier.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -16345,7 +16369,9 @@ class PatternMatch {
           start == other.start &&
           end == other.end &&
           category == other.category &&
-          text == other.text;
+          text == other.text &&
+          country == other.country &&
+          identifier == other.identifier;
 }
 
 /// A PDF annotation extracted from a document page.
@@ -16995,6 +17021,33 @@ sealed class PiiCategory with _$PiiCategory {
   /// from a category name alone.
   const factory PiiCategory.custom({required String field0}) =
       PiiCategory_Custom;
+
+  /// National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`.
+  /// No country has a detector for it yet, so selecting it matches nothing.
+  const factory PiiCategory.nationalId() = PiiCategory_NationalId;
+
+  /// Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in.
+  const factory PiiCategory.taxId() = PiiCategory_TaxId;
+
+  /// Social security or pension insurance number. Opt-in.
+  const factory PiiCategory.socialSecurityId() = PiiCategory_SocialSecurityId;
+
+  /// Health insurance number. Opt-in.
+  const factory PiiCategory.healthInsuranceId() = PiiCategory_HealthInsuranceId;
+
+  /// Identity card or other identity document number. Opt-in.
+  const factory PiiCategory.identityDocument() = PiiCategory_IdentityDocument;
+
+  /// Passport number. Opt-in.
+  const factory PiiCategory.passportNumber() = PiiCategory_PassportNumber;
+
+  /// Driving licence number. Opt-in. No country has a detector for it yet,
+  /// so selecting it matches nothing.
+  const factory PiiCategory.driverLicense() = PiiCategory_DriverLicense;
+
+  /// VAT identification number. Opt-in. No country has a detector for it yet,
+  /// so selecting it matches nothing.
+  const factory PiiCategory.vatId() = PiiCategory_VatId;
 }
 
 /// Image preprocessing metadata.
@@ -18066,7 +18119,9 @@ class RecognizedTable {
 
 /// Configuration for the redaction post-processor.
 class RedactionConfig {
-  /// Categories to redact. Empty means "every category supported by the engine."
+  /// Categories to redact. Empty selects the default pattern categories, plus
+  /// person, organization and location when `ner` is set. The national
+  /// identifier categories are never defaults: select them explicitly.
   final List<PiiCategory> categories;
 
   /// Strategy applied to every match.
@@ -18112,6 +18167,12 @@ class RedactionConfig {
   /// Unit used by configured findings that derive their text from offsets.
   final RedactionOffsetEncoding findingsOffsetEncoding;
 
+  /// ISO 3166-1 alpha-2 codes narrowing the national identifier categories
+  /// (`tax_id`, `passport_number`, ...) to these countries. Empty means every
+  /// country. Codes are case-insensitive; `UK` is read as `GB` and `EL` as `GR`.
+  /// A code with no detectors is a validation error.
+  final List<String> countries;
+
   const RedactionConfig({
     required this.categories,
     required this.strategy,
@@ -18123,6 +18184,7 @@ class RedactionConfig {
     this.minScore,
     this.findingsPath,
     required this.findingsOffsetEncoding,
+    required this.countries,
   });
 
   @override
@@ -18136,7 +18198,8 @@ class RedactionConfig {
       findings.hashCode ^
       minScore.hashCode ^
       findingsPath.hashCode ^
-      findingsOffsetEncoding.hashCode;
+      findingsOffsetEncoding.hashCode ^
+      countries.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -18152,7 +18215,8 @@ class RedactionConfig {
           findings == other.findings &&
           minScore == other.minScore &&
           findingsPath == other.findingsPath &&
-          findingsOffsetEncoding == other.findingsOffsetEncoding;
+          findingsOffsetEncoding == other.findingsOffsetEncoding &&
+          countries == other.countries;
 }
 
 /// One redaction event: which span was rewritten, why, and with what.
@@ -18173,12 +18237,21 @@ class RedactionFinding {
   /// replacement is the empty string.
   final String replacementToken;
 
+  /// ISO 3166-1 alpha-2 code of the country whose identifier fired, for the
+  /// national identifier categories (e.g. `"DE"`).
+  final String? country;
+
+  /// Identifier that fired, for the national identifier categories (e.g. `"de.tax_id"`).
+  final String? identifier;
+
   const RedactionFinding({
     required this.start,
     required this.end,
     required this.category,
     required this.strategy,
     required this.replacementToken,
+    this.country,
+    this.identifier,
   });
 
   @override
@@ -18187,7 +18260,9 @@ class RedactionFinding {
       end.hashCode ^
       category.hashCode ^
       strategy.hashCode ^
-      replacementToken.hashCode;
+      replacementToken.hashCode ^
+      country.hashCode ^
+      identifier.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -18198,7 +18273,9 @@ class RedactionFinding {
           end == other.end &&
           category == other.category &&
           strategy == other.strategy &&
-          replacementToken == other.replacementToken;
+          replacementToken == other.replacementToken &&
+          country == other.country &&
+          identifier == other.identifier;
 }
 
 /// Unit that an external finding's `start` / `end` offsets count in.
@@ -19230,17 +19307,33 @@ class SparseEmbeddingPreset {
 class SpreadsheetConfig {
   /// Render only what the saved workbook shows (default: `false`).
   ///
-  /// Hidden and very-hidden sheets, hidden or zero-width columns, and hidden,
-  /// collapsed or zero-height rows are omitted; cells covered by a merged range
-  /// are left blank; and each value is rendered with its saved number format.
-  /// Saved formula results are still used. The default keeps the raw extraction
-  /// behavior, including hidden content and unformatted numeric values.
+  /// Hidden and very-hidden sheets, hidden or zero-width columns, and hidden or
+  /// zero-height rows are omitted; cells covered by a merged range are left blank;
+  /// and each value is rendered with its saved number format. Saved formula results
+  /// are still used. The default keeps the raw extraction behavior, including hidden
+  /// content and unformatted numeric values.
   ///
-  /// `.xlsx` reads visibility and formats from the package. Legacy `.xls`
-  /// reads the BIFF records calamine does not expose: row and column visibility,
-  /// cell formats, and merged ranges. A workbook whose BIFF records cannot be
-  /// read falls back to calamine's values and reports the limitation through a
-  /// processing warning.
+  /// This applies to extracted content only. Workbook metadata keeps the raw
+  /// workbook's data: `formulas_<sheet>`, `hyperlinks_<sheet>` and `hidden_sheets`
+  /// still describe hidden sheets, rows and columns.
+  ///
+  /// `.xls` and `.xlsx` (including `.xlsm` and `.xltm`) read visibility and formats
+  /// from the workbook. Legacy `.xls` reads the BIFF records calamine does not expose:
+  /// row and column visibility, cell formats, and merged ranges. A workbook whose
+  /// visibility records cannot be read keeps the hidden content and reports the
+  /// limitation through an `excel_final_view` processing warning.
+  ///
+  /// Other spreadsheet containers apply final view only in part. `.xlam` hides hidden
+  /// sheets, blanks merged ranges and applies saved number formats, but keeps hidden
+  /// rows and columns. `.xlsb` hides hidden sheets and blanks merged ranges only;
+  /// `.ods` hides hidden sheets only. Hidden rows, hidden columns and number formats
+  /// are not applied there.
+  ///
+  /// Number formats are rendered best-effort. `.xls` reads BIFF8 `FORMAT` records
+  /// only; `CONTINUE` strings are not merged, so a format split across records falls
+  /// back to the raw value. Exotic formats (fractions, scientific notation, and
+  /// conditions or colours beyond simple sections) also fall back to the raw value
+  /// rather than printing a guess.
   final bool finalView;
 
   const SpreadsheetConfig({required this.finalView});

@@ -8,7 +8,9 @@ the same bytes:
 
 - ``tessdata_best.revision``: the pinned upstream commit;
 - ``tessdata_best.sha256``: one ``<sha256>  <file>`` line per language, plus the repository's
-  ``LICENSE`` at that commit.
+  ``LICENSE`` at that commit;
+- ``tessdata_best.all.sha256``: the same lines for every pinned language, from which
+  ``fetch_best.sh`` takes the extra languages of the ``XBERG_TESSDATA_LANGS`` build argument.
 
 Usage:
     python3 scripts/ci/tessdata/generate_best_manifest.py          # rewrite both files
@@ -27,6 +29,7 @@ ROOT = SCRIPT_DIR.parents[2]
 PINS_PATH = ROOT / "crates/xberg/src/ocr/tessdata_download/pins.rs"
 REVISION_PATH = SCRIPT_DIR / "tessdata_best.revision"
 MANIFEST_PATH = SCRIPT_DIR / "tessdata_best.sha256"
+ALL_MANIFEST_PATH = SCRIPT_DIR / "tessdata_best.all.sha256"
 
 # The thirteen languages the images install from Debian, plus the vertical Japanese and the Korean
 # models, and equ (equation detection). The best directory is read-only and searched for best
@@ -75,6 +78,12 @@ def parse_pins(text: str) -> tuple[str, dict[str, str]]:
     return revision.group(1), digests
 
 
+def render_all(pins_text: str) -> str:
+    """Return the sha256sum manifest of every language pins.rs pins, sorted by language."""
+    _, digests = parse_pins(pins_text)
+    return "".join(f"{digests[language]}  {language}.traineddata\n" for language in sorted(digests))
+
+
 def render(pins_text: str) -> tuple[str, str]:
     """Return the revision file and the sha256sum manifest for the image language set."""
     revision, digests = parse_pins(pins_text)
@@ -88,7 +97,7 @@ def render(pins_text: str) -> tuple[str, str]:
     return f"{revision}\n", "\n".join(lines) + "\n"
 
 
-def stale_files(pins_text: str, revision_text: str, manifest_text: str) -> list[str]:
+def stale_files(pins_text: str, revision_text: str, manifest_text: str, all_manifest_text: str) -> list[str]:
     """Name each checked-in file whose content differs from what pins.rs implies."""
     expected_revision, expected_manifest = render(pins_text)
     stale = []
@@ -96,6 +105,8 @@ def stale_files(pins_text: str, revision_text: str, manifest_text: str) -> list[
         stale.append(REVISION_PATH.name)
     if manifest_text != expected_manifest:
         stale.append(MANIFEST_PATH.name)
+    if all_manifest_text != render_all(pins_text):
+        stale.append(ALL_MANIFEST_PATH.name)
     return stale
 
 
@@ -110,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
             pins_text,
             REVISION_PATH.read_text(encoding="utf-8") if REVISION_PATH.exists() else "",
             MANIFEST_PATH.read_text(encoding="utf-8") if MANIFEST_PATH.exists() else "",
+            ALL_MANIFEST_PATH.read_text(encoding="utf-8") if ALL_MANIFEST_PATH.exists() else "",
         )
         for name in stale:
             print(f"error: scripts/ci/tessdata/{name} is stale; run {Path(__file__).name}", file=sys.stderr)
@@ -120,7 +132,11 @@ def main(argv: list[str] | None = None) -> int:
     revision_text, manifest_text = render(pins_text)
     REVISION_PATH.write_text(revision_text, encoding="utf-8")
     MANIFEST_PATH.write_text(manifest_text, encoding="utf-8")
-    print(f"wrote {REVISION_PATH.name} and {MANIFEST_PATH.name} ({len(IMAGE_LANGUAGES)} languages and LICENSE)")
+    ALL_MANIFEST_PATH.write_text(render_all(pins_text), encoding="utf-8")
+    print(
+        f"wrote {REVISION_PATH.name}, {MANIFEST_PATH.name} ({len(IMAGE_LANGUAGES)} languages and LICENSE) "
+        f"and {ALL_MANIFEST_PATH.name}"
+    )
     return 0
 
 

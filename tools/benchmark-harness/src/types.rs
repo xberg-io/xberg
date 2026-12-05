@@ -626,6 +626,18 @@ pub struct QualityMetrics {
     /// Ground-truth formulas `formula_edit_distance_hungarian` covers. `None` whenever it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_count: Option<usize>,
+
+    /// Character error rate against the ground truth text (0.0 best; above 1.0 when the output runs
+    /// long), after NFC and whitespace collapsing. REPORT-ONLY. `None` when the ground truth is empty
+    /// or either side exceeds the per-page cap (see `quality::char_error_rate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cer: Option<f64>,
+
+    /// Word error rate against the ground truth text: word-token edit distance over the reference
+    /// word count, after NFC and whitespace collapsing. REPORT-ONLY. `None` under the same conditions
+    /// as `cer`, with the cap counted in words (see `quality::word_error_rate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wer: Option<f64>,
 }
 
 /// Framework capability metadata
