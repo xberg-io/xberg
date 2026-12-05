@@ -81,7 +81,7 @@ async fn run_case(schema: Value, text: &str, strict: bool) -> xberg::ExtractionR
     let requests = server.received_requests().await.expect("recorded requests");
     assert_eq!(requests.len(), 1);
     let request: Value = serde_json::from_slice(&requests[0].body).expect("request JSON");
-    assert_eq!(request["model"], "gpt-4o-mini");
+    assert_eq!(request["model"], "openai/gpt-4o-mini");
     assert_eq!(request["response_format"]["json_schema"]["schema"], schema);
     assert_eq!(request["response_format"]["json_schema"]["strict"], strict);
     assert!(

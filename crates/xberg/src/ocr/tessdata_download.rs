@@ -913,6 +913,7 @@ fn download_unless_failed_recently(
     memo: &FailureMemo,
     lang: &str,
     model: TessdataModel,
+    output_dir: &Path,
     now: impl Fn() -> Instant,
     download: impl FnOnce() -> Result<bool, DownloadError>,
 ) -> Result<bool, OcrError> {
@@ -920,6 +921,7 @@ fn download_unless_failed_recently(
         return Err(download_failure(
             lang,
             model,
+            output_dir,
             &format!(
                 "{message} (not retried: a failed download is retried after {} s)",
                 memo.ttl.as_secs()
@@ -931,17 +933,19 @@ fn download_unless_failed_recently(
         if !matches!(error, DownloadError::Publish(_)) {
             memo.record(lang, model, now(), message.clone());
         }
-        download_failure(lang, model, &message)
+        download_failure(lang, model, output_dir, &message)
     })
 }
 
-fn download_failure(lang: &str, model: TessdataModel, cause: &str) -> OcrError {
+fn download_failure(lang: &str, model: TessdataModel, output_dir: &Path, cause: &str) -> OcrError {
     OcrError::TesseractInitializationFailed(format!(
-        "Failed to download pinned {} language pack '{lang}': {cause}. To provide it without a download, run \
-         `xberg cache warm --tessdata-model {model} --tessdata-languages {lang}` where the network is \
-         reachable (with an xberg CLI whose build has `cache warm`), or point TESSDATA_PREFIX or \
-         ocr.tessdata_path at a directory that holds {lang}.traineddata",
-        model.repository()
+        "Failed to download pinned {} language pack '{lang}': {cause}. Missing file: {}. To provide it \
+         without a download, run `xberg cache warm --tessdata-model {model} --tessdata-languages {lang}` \
+         where the network is reachable (with an xberg CLI whose build has `cache warm`) and copy the \
+         file to that path, or point TESSDATA_PREFIX or ocr.tessdata_path at a directory that holds \
+         {lang}.traineddata",
+        model.repository(),
+        output_dir.join(format!("{lang}.traineddata")).display()
     ))
 }
 
@@ -1008,7 +1012,7 @@ fn download_missing_language_pack(lang: &str, model: TessdataModel, output_dir: 
             source_language(lang)
         ),
     ];
-    download_unless_failed_recently(&DOWNLOAD_FAILURES, lang, model, Instant::now, || {
+    download_unless_failed_recently(&DOWNLOAD_FAILURES, lang, model, output_dir, Instant::now, || {
         download_with_retries(
             &download_agent(),
             [&urls[0], &urls[1]],
@@ -2107,6 +2111,47 @@ mod tests {
     }
 
     #[test]
+    fn the_offline_error_names_the_missing_file_and_the_prefetch_command() {
+        use super::{TessdataModel, download_failure};
+
+        let message = download_failure(
+            "deu_latf",
+            TessdataModel::Fast,
+            std::path::Path::new("/cache/tessdata/fast"),
+            "HTTP transfer failed: connection failed",
+        )
+        .to_string();
+        let expected_file = std::path::Path::new("/cache/tessdata/fast").join("deu_latf.traineddata");
+        assert!(
+            message.contains(&format!("Missing file: {}", expected_file.display())),
+            "{message}"
+        );
+        assert!(
+            message.contains("`xberg cache warm --tessdata-model fast --tessdata-languages deu_latf`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn german_and_fraktur_are_pinned_in_both_sets_and_frk_reads_the_deu_latf_file() {
+        use super::{TessdataModel, pinned_pack, pinned_source_url};
+
+        for model in [TessdataModel::Fast, TessdataModel::Best] {
+            for lang in ["deu", "deu_latf", "frk"] {
+                assert!(pinned_pack(lang, model).is_some(), "{lang} unpinned in {model}");
+            }
+            assert!(pinned_pack("klingon", model).is_none());
+            let (frk, deu_latf) = (
+                pinned_pack("frk", model).unwrap(),
+                pinned_pack("deu_latf", model).unwrap(),
+            );
+            assert_eq!((frk.1, frk.2), (deu_latf.1, deu_latf.2));
+            assert!(pinned_source_url("frk", model).ends_with("/deu_latf.traineddata"));
+            assert!(pinned_source_url("deu", model).ends_with("/deu.traineddata"));
+        }
+    }
+
+    #[test]
     fn a_failed_download_is_not_repeated_until_its_memo_expires() {
         use super::{DownloadError, FailureMemo, TessdataModel, download_unless_failed_recently};
 
@@ -2119,6 +2164,7 @@ mod tests {
                 &memo,
                 lang,
                 model,
+                std::path::Path::new("/cache/tessdata/best"),
                 || clock.get(),
                 || {
                     calls.set(calls.get() + 1);
@@ -2136,6 +2182,8 @@ mod tests {
                 "xberg cache warm --tessdata-model best --tessdata-languages eng",
                 "TESSDATA_PREFIX",
                 "ocr.tessdata_path",
+                "Missing file: ",
+                "eng.traineddata",
             ] {
                 assert!(message.contains(remedy), "{message}");
             }
@@ -2166,9 +2214,27 @@ mod tests {
             )))
         };
 
-        assert!(download_unless_failed_recently(&memo, "eng", TessdataModel::Best, || now, read_only).is_err());
         assert!(
-            download_unless_failed_recently(&memo, "eng", TessdataModel::Best, || now, || Ok(true)).unwrap(),
+            download_unless_failed_recently(
+                &memo,
+                "eng",
+                TessdataModel::Best,
+                std::path::Path::new("."),
+                || now,
+                read_only
+            )
+            .is_err()
+        );
+        assert!(
+            download_unless_failed_recently(
+                &memo,
+                "eng",
+                TessdataModel::Best,
+                std::path::Path::new("."),
+                || now,
+                || Ok(true)
+            )
+            .unwrap(),
             "another directory may be writable"
         );
     }

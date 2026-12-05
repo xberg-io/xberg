@@ -278,6 +278,12 @@ pub struct PerFixtureRow {
     /// without ground-truth formulas (v2.14.0+).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_edit_distance_hungarian: Option<f64>,
+    /// Character error rate against the ground truth; `None` when unscored (report-only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cer: Option<f64>,
+    /// Word error rate against the ground truth; `None` when unscored (report-only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wer: Option<f64>,
     /// Whether extraction was correct (optional)
     pub correct: Option<bool>,
     /// Whether extraction succeeded

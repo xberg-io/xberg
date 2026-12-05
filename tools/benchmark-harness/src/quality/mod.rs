@@ -68,6 +68,7 @@ pub mod html_tables;
 pub mod html_tree;
 pub mod ignorable;
 pub mod latex_text;
+pub mod pagexml;
 pub mod sidecars;
 #[path = "../structural_sidecar.rs"]
 pub mod structural_sidecar;
@@ -240,6 +241,9 @@ pub fn compute_quality(extracted: &str, ground_truth: &str) -> QualityMetrics {
     // `quality_score` — see the module-level "Reading order" doc and `reading_order_score`.
     let reading_order_score = reading_order_score_from_tokens(&extracted_tokens, &truth_tokens);
 
+    let reference = normalize_for_error_rate(ground_truth);
+    let hypothesis = normalize_for_error_rate(extracted);
+
     QualityMetrics {
         f1_score_text,
         f1_score_numeric,
@@ -255,6 +259,8 @@ pub fn compute_quality(extracted: &str, ground_truth: &str) -> QualityMetrics {
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: finite(char_error_rate(&reference, &hypothesis)),
+        wer: finite(word_error_rate(&reference, &hypothesis)),
     }
 }
 
@@ -587,18 +593,18 @@ pub fn compute_f1(extracted: &[String], truth: &[String]) -> f64 {
 /// run per document, so the CER helpers report NaN rather than stall the bench.
 const CER_MAX_CHARS: usize = 16_384;
 
-/// Levenshtein edit distance between two char slices. Two-row DP: O(n·m) time,
+/// Levenshtein edit distance between two slices of chars or words. Two-row DP: O(n·m) time,
 /// O(min(n, m)) space.
-fn edit_distance(a: &[char], b: &[char]) -> usize {
+fn edit_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     let (a, b) = if a.len() < b.len() { (b, a) } else { (a, b) };
     if b.is_empty() {
         return a.len();
     }
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut curr = vec![0usize; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
+    for (i, ca) in a.iter().enumerate() {
         curr[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
+        for (j, cb) in b.iter().enumerate() {
             let substitution = prev[j] + usize::from(ca != cb);
             curr[j + 1] = substitution.min(prev[j + 1] + 1).min(curr[j] + 1);
         }
@@ -609,7 +615,8 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
 
 /// Character error rate: edit distance normalized by the reference length. 0.0
 /// is identical; values above 1.0 are possible when the hypothesis runs long.
-/// Returns NaN for an empty reference or when either side exceeds
+/// Both arguments must already be in `normalize_for_error_rate` form; `word_error_rate` has the
+/// same contract. Returns NaN for an empty reference or when either side exceeds
 /// [`CER_MAX_CHARS`] (the metric is a report-only OCR diagnostic).
 pub fn char_error_rate(reference: &str, hypothesis: &str) -> f64 {
     let reference_chars: Vec<char> = reference.chars().collect();
@@ -618,6 +625,35 @@ pub fn char_error_rate(reference: &str, hypothesis: &str) -> f64 {
         return f64::NAN;
     }
     edit_distance(&reference_chars, &hypothesis_chars) as f64 / reference_chars.len() as f64
+}
+
+/// Above this word count, word-level edit distance is skipped for the same reason as
+/// [`CER_MAX_CHARS`]: both metrics are per-page diagnostics, not whole-document ones.
+const WER_MAX_WORDS: usize = 4_096;
+
+/// NFC-normalize `text` and collapse every whitespace run to one space, trimmed. Both error rates
+/// compare texts in this form so layout whitespace and canonically equivalent encodings never count.
+pub(crate) fn normalize_for_error_rate(text: &str) -> String {
+    let nfc: String = text.nfc().collect();
+    nfc.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn finite(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
+}
+
+/// Word error rate: word-token edit distance normalized by the reference word count. Both
+/// arguments must already be in `normalize_for_error_rate` form (words are whitespace-delimited;
+/// case and punctuation are significant), the same contract as [`char_error_rate`]. Returns NaN
+/// for an empty reference or when either side exceeds [`WER_MAX_WORDS`]; like [`char_error_rate`]
+/// it is a per-page, report-only diagnostic.
+pub fn word_error_rate(reference: &str, hypothesis: &str) -> f64 {
+    let reference_words: Vec<&str> = reference.split(' ').filter(|w| !w.is_empty()).collect();
+    let hypothesis_words: Vec<&str> = hypothesis.split(' ').filter(|w| !w.is_empty()).collect();
+    if reference_words.is_empty() || reference_words.len().max(hypothesis_words.len()) > WER_MAX_WORDS {
+        return f64::NAN;
+    }
+    edit_distance(&reference_words, &hypothesis_words) as f64 / reference_words.len() as f64
 }
 
 /// Order- and character-sensitive text similarity in `[0, 1]`: `1 − distance /

@@ -388,6 +388,8 @@ fn build_per_fixture_results(results: &[BenchmarkResult]) -> Vec<PerFixtureRow> 
             table_teds: scores.and_then(|q| q.table_teds),
             table_teds_structure: scores.and_then(|q| q.table_teds_structure),
             formula_edit_distance_hungarian: scores.and_then(|q| q.formula_edit_distance_hungarian),
+            cer: scores.and_then(|q| q.cer),
+            wer: scores.and_then(|q| q.wer),
             correct: scores.map(|q| q.correct),
             success: result.success,
             error_kind,

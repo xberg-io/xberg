@@ -60,8 +60,9 @@ final class XbergTests: XCTestCase {
       RustVec<RustBridge.RedactionPattern>(),
       RustVec<RustBridge.ExternalRedactionFinding>(),
       nil,
-      nil as String?,
-      offsetEncoding
+      nil as RustString?,
+      offsetEncoding,
+      RustVec<RustString>()
     )
 
     let rerankerModel = try rerankerModelTypeFromJson(#"{"type":"preset","name":"balanced"}"#)

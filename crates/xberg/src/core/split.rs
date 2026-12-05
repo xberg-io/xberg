@@ -943,6 +943,8 @@ mod enrichment_preservation_tests {
                     category: PiiCategory::Email,
                     strategy: RedactionStrategy::Mask,
                     replacement_token: "[REDACTED]".to_string(),
+                    country: None,
+                    identifier: None,
                 }],
                 total_redacted: 1,
             }),

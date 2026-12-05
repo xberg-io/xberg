@@ -1,4 +1,6 @@
-$$ K=6, M=10000 $$
+$$
+K=6, M=10000
+$$
 
 | classes | probabilities |
 | --- | --- |
@@ -32,7 +34,9 @@ This test is a specification of one of the tests coming from the DIEHARD [1] bat
 
 1− 2<sup>*i*</sup><sup>− *r*</sup>
 
-$$ i= 0 $$
+$$
+i= 0
+$$
 
 The probability values are fixed in the test suite code for $M = Q = 32$. The number *M* is then a parameter
 

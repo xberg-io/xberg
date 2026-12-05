@@ -35,6 +35,7 @@ def checked_in_stale_files(pins_text: str) -> list[str]:
         pins_text,
         manifest.REVISION_PATH.read_text(encoding="utf-8"),
         manifest.MANIFEST_PATH.read_text(encoding="utf-8"),
+        manifest.ALL_MANIFEST_PATH.read_text(encoding="utf-8"),
     )
 
 
@@ -61,7 +62,12 @@ class ManifestTest(unittest.TestCase):
         _, digests = manifest.parse_pins(self.pins)
         changed = self.pins.replace(digests["eng"], "0" * 64, 1)
         assert changed != self.pins
-        assert checked_in_stale_files(changed) == [manifest.MANIFEST_PATH.name]
+        assert checked_in_stale_files(changed) == [manifest.MANIFEST_PATH.name, manifest.ALL_MANIFEST_PATH.name]
+
+    def test_all_manifest_pins_german_and_fraktur(self) -> None:
+        names = {line.split("  ", 1)[1] for line in manifest.ALL_MANIFEST_PATH.read_text().splitlines()}
+        assert {"deu.traineddata", "deu_latf.traineddata", "frk.traineddata"} <= names
+        assert {f"{language}.traineddata" for language in manifest.IMAGE_LANGUAGES} <= names
 
     def test_a_new_revision_needs_a_pinned_license_digest(self) -> None:
         revision, _ = manifest.parse_pins(self.pins)

@@ -485,6 +485,101 @@ fn char_metrics_guard_empty_and_oversized_inputs() {
     );
 }
 
+#[test]
+fn char_error_rate_cap_is_exactly_16384_on_either_side() {
+    let at_cap = "a".repeat(16_384);
+    let over_cap = "a".repeat(16_385);
+    assert_eq!(CER_MAX_CHARS, 16_384);
+    assert_eq!(char_error_rate(&at_cap, &at_cap), 0.0);
+    assert!(char_error_rate(&at_cap, &over_cap).is_nan(), "hypothesis over cap");
+    assert!(char_error_rate(&over_cap, &at_cap).is_nan(), "reference over cap");
+
+    let reference = "a".repeat(100);
+    let q = compute_quality(&"b".repeat(16_385), &reference);
+    assert_eq!(q.cer, None);
+    assert_eq!(q.wer, Some(1.0));
+    assert!(compute_quality(&"b".repeat(16_384), &reference).cer.is_some());
+    assert_eq!(compute_quality(&reference, &"b".repeat(16_385)).cer, None);
+}
+
+#[test]
+fn compute_quality_normalises_the_reference_before_scoring() {
+    let q = compute_quality("a b", "  a \n  b  ");
+    assert_eq!(q.cer, Some(0.0));
+    assert_eq!(q.wer, Some(0.0));
+}
+
+#[test]
+fn word_error_rate_counts_word_edits_over_reference_words() {
+    assert_eq!(word_error_rate("the cat sat", "the cat sat"), 0.0);
+    assert_eq!(word_error_rate("the cat sat", "the dog sat"), 1.0 / 3.0);
+    assert_eq!(word_error_rate("the cat sat", "the sat"), 1.0 / 3.0);
+    assert_eq!(word_error_rate("a b", "a b c d"), 1.0);
+    assert_eq!(
+        word_error_rate("kitten", "sitting"),
+        1.0,
+        "a word with any char wrong is one word error"
+    );
+}
+
+#[test]
+fn error_rates_ignore_whitespace_layout_and_unicode_composition() {
+    let word_rate = |reference: &str, hypothesis: &str| {
+        word_error_rate(
+            &normalize_for_error_rate(reference),
+            &normalize_for_error_rate(hypothesis),
+        )
+    };
+    assert_eq!(word_rate("a  b\n c", "a b c"), 0.0);
+    assert_eq!(word_rate("caf\u{e9}", "cafe\u{301}"), 0.0);
+    assert_eq!(
+        char_error_rate(&normalize_for_error_rate("a  b"), &normalize_for_error_rate("a b")),
+        0.0
+    );
+}
+
+#[test]
+fn error_rates_take_normalised_input_without_normalising_again() {
+    assert_eq!(word_error_rate("a  b", "a b"), 0.0, "word split ignores empty tokens");
+    assert_eq!(char_error_rate("a  b", "a b"), 0.25);
+}
+
+#[test]
+fn word_error_rate_guards_empty_and_oversized_inputs() {
+    assert!(word_error_rate("", "anything").is_nan());
+    let long = "w ".repeat(WER_MAX_WORDS + 1);
+    assert!(word_error_rate(&long, &long).is_nan());
+}
+
+#[test]
+fn word_error_rate_accepts_exactly_the_word_cap() {
+    let at_cap = vec!["w"; WER_MAX_WORDS].join(" ");
+    let over_cap = vec!["w"; WER_MAX_WORDS + 1].join(" ");
+    assert_eq!(word_error_rate(&at_cap, &at_cap), 0.0);
+    assert!(word_error_rate(&over_cap, &over_cap).is_nan());
+    assert!(word_error_rate(&at_cap, &over_cap).is_nan());
+}
+
+#[test]
+fn compute_quality_drops_wer_alone_past_the_word_cap() {
+    let text = vec!["w"; WER_MAX_WORDS + 1].join(" ");
+    let metrics = compute_quality(&text, &text);
+    assert_eq!(metrics.cer, Some(0.0));
+    assert_eq!(metrics.wer, None);
+}
+
+#[test]
+fn compute_quality_reports_cer_and_wer_and_omits_them_without_reference() {
+    let metrics = compute_quality("the cat  sat", "the cut sat");
+    assert_eq!(metrics.cer, Some(1.0 / 11.0));
+    assert_eq!(metrics.wer, Some(1.0 / 3.0));
+    let empty_reference = compute_quality("text", "");
+    assert_eq!(empty_reference.cer, None);
+    assert_eq!(empty_reference.wer, None);
+    let json = serde_json::to_value(&empty_reference).unwrap();
+    assert!(json.get("cer").is_none() && json.get("wer").is_none());
+}
+
 // --- reading_order_score (report-only) ---
 
 #[test]

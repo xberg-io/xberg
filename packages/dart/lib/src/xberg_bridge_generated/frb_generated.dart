@@ -21583,58 +21583,58 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       contentFilter: dco_decode_opt_box_autoadd_content_filter_config(arr[13]),
       images: dco_decode_opt_box_autoadd_image_extraction_config(arr[14]),
       pdfOptions: dco_decode_opt_box_autoadd_pdf_config(arr[15]),
-      spreadsheetOptions: dco_decode_opt_box_autoadd_spreadsheet_config(
+      tokenReduction: dco_decode_opt_box_autoadd_token_reduction_options(
         arr[16],
       ),
-      tokenReduction: dco_decode_opt_box_autoadd_token_reduction_options(
+      languageDetection: dco_decode_opt_box_autoadd_language_detection_config(
         arr[17],
       ),
-      languageDetection: dco_decode_opt_box_autoadd_language_detection_config(
-        arr[18],
-      ),
-      pages: dco_decode_opt_box_autoadd_page_config(arr[19]),
-      keywords: dco_decode_opt_box_autoadd_keyword_config(arr[20]),
-      postprocessor: dco_decode_opt_box_autoadd_post_processor_config(arr[21]),
-      htmlOptions: dco_decode_opt_box_autoadd_conversion_options(arr[22]),
-      htmlOutput: dco_decode_opt_box_autoadd_html_output_config(arr[23]),
-      extractionTimeoutSecs: dco_decode_opt_box_autoadd_u_64(arr[24]),
-      maxConcurrentExtractions: dco_decode_opt_box_autoadd_i_64(arr[25]),
-      resultFormat: dco_decode_result_format(arr[26]),
-      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[27]),
-      maxEmbeddedFileBytes: dco_decode_opt_box_autoadd_u_64(arr[28]),
-      outputFormat: dco_decode_output_format(arr[29]),
-      escapeMarkdown: dco_decode_bool(arr[30]),
-      tableAnchors: dco_decode_bool(arr[31]),
-      jupyterCellRendering: dco_decode_jupyter_cell_rendering(arr[32]),
-      applyNotebookCellTags: dco_decode_bool(arr[33]),
-      layout: dco_decode_opt_box_autoadd_layout_detection_config(arr[34]),
-      transcription: dco_decode_opt_box_autoadd_transcription_config(arr[35]),
-      useLayoutForMarkdown: dco_decode_bool(arr[36]),
-      includeDocumentStructure: dco_decode_bool(arr[37]),
-      strictParse: dco_decode_bool(arr[38]),
-      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[39]),
-      cacheNamespace: dco_decode_opt_String(arr[40]),
-      cacheTtlSecs: dco_decode_opt_box_autoadd_u_64(arr[41]),
-      email: dco_decode_opt_box_autoadd_email_config(arr[42]),
-      csv: dco_decode_opt_box_autoadd_csv_config(arr[43]),
-      geojson: dco_decode_opt_box_autoadd_geo_json_extraction_config(arr[44]),
-      concurrency: dco_decode_opt_box_autoadd_concurrency_config(arr[45]),
-      url: dco_decode_url_extraction_config(arr[46]),
-      maxArchiveDepth: dco_decode_i_64(arr[47]),
-      treeSitter: dco_decode_opt_box_autoadd_tree_sitter_config(arr[48]),
+      pages: dco_decode_opt_box_autoadd_page_config(arr[18]),
+      keywords: dco_decode_opt_box_autoadd_keyword_config(arr[19]),
+      postprocessor: dco_decode_opt_box_autoadd_post_processor_config(arr[20]),
+      htmlOptions: dco_decode_opt_box_autoadd_conversion_options(arr[21]),
+      htmlOutput: dco_decode_opt_box_autoadd_html_output_config(arr[22]),
+      extractionTimeoutSecs: dco_decode_opt_box_autoadd_u_64(arr[23]),
+      maxConcurrentExtractions: dco_decode_opt_box_autoadd_i_64(arr[24]),
+      resultFormat: dco_decode_result_format(arr[25]),
+      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[26]),
+      maxEmbeddedFileBytes: dco_decode_opt_box_autoadd_u_64(arr[27]),
+      outputFormat: dco_decode_output_format(arr[28]),
+      escapeMarkdown: dco_decode_bool(arr[29]),
+      tableAnchors: dco_decode_bool(arr[30]),
+      jupyterCellRendering: dco_decode_jupyter_cell_rendering(arr[31]),
+      applyNotebookCellTags: dco_decode_bool(arr[32]),
+      layout: dco_decode_opt_box_autoadd_layout_detection_config(arr[33]),
+      transcription: dco_decode_opt_box_autoadd_transcription_config(arr[34]),
+      useLayoutForMarkdown: dco_decode_bool(arr[35]),
+      includeDocumentStructure: dco_decode_bool(arr[36]),
+      strictParse: dco_decode_bool(arr[37]),
+      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[38]),
+      cacheNamespace: dco_decode_opt_String(arr[39]),
+      cacheTtlSecs: dco_decode_opt_box_autoadd_u_64(arr[40]),
+      email: dco_decode_opt_box_autoadd_email_config(arr[41]),
+      csv: dco_decode_opt_box_autoadd_csv_config(arr[42]),
+      geojson: dco_decode_opt_box_autoadd_geo_json_extraction_config(arr[43]),
+      concurrency: dco_decode_opt_box_autoadd_concurrency_config(arr[44]),
+      url: dco_decode_url_extraction_config(arr[45]),
+      maxArchiveDepth: dco_decode_i_64(arr[46]),
+      treeSitter: dco_decode_opt_box_autoadd_tree_sitter_config(arr[47]),
       structuredExtraction:
-          dco_decode_opt_box_autoadd_structured_extraction_config(arr[49]),
-      ner: dco_decode_opt_box_autoadd_ner_config(arr[50]),
-      redaction: dco_decode_opt_box_autoadd_redaction_config(arr[51]),
-      summarization: dco_decode_opt_box_autoadd_summarization_config(arr[52]),
-      translation: dco_decode_opt_box_autoadd_translation_config(arr[53]),
+          dco_decode_opt_box_autoadd_structured_extraction_config(arr[48]),
+      ner: dco_decode_opt_box_autoadd_ner_config(arr[49]),
+      redaction: dco_decode_opt_box_autoadd_redaction_config(arr[50]),
+      summarization: dco_decode_opt_box_autoadd_summarization_config(arr[51]),
+      translation: dco_decode_opt_box_autoadd_translation_config(arr[52]),
       pageClassification: dco_decode_opt_box_autoadd_page_classification_config(
-        arr[54],
+        arr[53],
       ),
       chunkClassification:
-          dco_decode_opt_box_autoadd_chunk_classification_config(arr[55]),
-      captioning: dco_decode_opt_box_autoadd_captioning_config(arr[56]),
-      qrCodes: dco_decode_opt_box_autoadd_bool(arr[57]),
+          dco_decode_opt_box_autoadd_chunk_classification_config(arr[54]),
+      captioning: dco_decode_opt_box_autoadd_captioning_config(arr[55]),
+      qrCodes: dco_decode_opt_box_autoadd_bool(arr[56]),
+      spreadsheetOptions: dco_decode_opt_box_autoadd_spreadsheet_config(
+        arr[57],
+      ),
     );
   }
 
@@ -21746,42 +21746,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       contentFilter: dco_decode_opt_box_autoadd_content_filter_config(arr[8]),
       images: dco_decode_opt_box_autoadd_image_extraction_config(arr[9]),
       pdfOptions: dco_decode_opt_box_autoadd_pdf_config(arr[10]),
-      spreadsheetOptions: dco_decode_opt_box_autoadd_spreadsheet_config(
+      tokenReduction: dco_decode_opt_box_autoadd_token_reduction_options(
         arr[11],
       ),
-      tokenReduction: dco_decode_opt_box_autoadd_token_reduction_options(
+      languageDetection: dco_decode_opt_box_autoadd_language_detection_config(
         arr[12],
       ),
-      languageDetection: dco_decode_opt_box_autoadd_language_detection_config(
-        arr[13],
-      ),
-      pages: dco_decode_opt_box_autoadd_page_config(arr[14]),
-      keywords: dco_decode_opt_box_autoadd_keyword_config(arr[15]),
-      postprocessor: dco_decode_opt_box_autoadd_post_processor_config(arr[16]),
-      htmlOptions: dco_decode_opt_box_autoadd_conversion_options(arr[17]),
-      htmlOutput: dco_decode_opt_box_autoadd_html_output_config(arr[18]),
-      resultFormat: dco_decode_opt_box_autoadd_result_format(arr[19]),
-      outputFormat: dco_decode_opt_box_autoadd_output_format(arr[20]),
-      includeDocumentStructure: dco_decode_opt_box_autoadd_bool(arr[21]),
-      strictParse: dco_decode_opt_box_autoadd_bool(arr[22]),
-      layout: dco_decode_opt_box_autoadd_layout_detection_config(arr[23]),
-      transcription: dco_decode_opt_box_autoadd_transcription_config(arr[24]),
-      timeoutSecs: dco_decode_opt_box_autoadd_u_64(arr[25]),
-      treeSitter: dco_decode_opt_box_autoadd_tree_sitter_config(arr[26]),
+      pages: dco_decode_opt_box_autoadd_page_config(arr[13]),
+      keywords: dco_decode_opt_box_autoadd_keyword_config(arr[14]),
+      postprocessor: dco_decode_opt_box_autoadd_post_processor_config(arr[15]),
+      htmlOptions: dco_decode_opt_box_autoadd_conversion_options(arr[16]),
+      htmlOutput: dco_decode_opt_box_autoadd_html_output_config(arr[17]),
+      resultFormat: dco_decode_opt_box_autoadd_result_format(arr[18]),
+      outputFormat: dco_decode_opt_box_autoadd_output_format(arr[19]),
+      includeDocumentStructure: dco_decode_opt_box_autoadd_bool(arr[20]),
+      strictParse: dco_decode_opt_box_autoadd_bool(arr[21]),
+      layout: dco_decode_opt_box_autoadd_layout_detection_config(arr[22]),
+      transcription: dco_decode_opt_box_autoadd_transcription_config(arr[23]),
+      timeoutSecs: dco_decode_opt_box_autoadd_u_64(arr[24]),
+      treeSitter: dco_decode_opt_box_autoadd_tree_sitter_config(arr[25]),
       structuredExtraction:
-          dco_decode_opt_box_autoadd_structured_extraction_config(arr[27]),
-      url: dco_decode_opt_box_autoadd_url_extraction_config(arr[28]),
-      ner: dco_decode_opt_box_autoadd_ner_config(arr[29]),
-      redaction: dco_decode_opt_box_autoadd_redaction_config(arr[30]),
-      summarization: dco_decode_opt_box_autoadd_summarization_config(arr[31]),
-      translation: dco_decode_opt_box_autoadd_translation_config(arr[32]),
+          dco_decode_opt_box_autoadd_structured_extraction_config(arr[26]),
+      url: dco_decode_opt_box_autoadd_url_extraction_config(arr[27]),
+      ner: dco_decode_opt_box_autoadd_ner_config(arr[28]),
+      redaction: dco_decode_opt_box_autoadd_redaction_config(arr[29]),
+      summarization: dco_decode_opt_box_autoadd_summarization_config(arr[30]),
+      translation: dco_decode_opt_box_autoadd_translation_config(arr[31]),
       pageClassification: dco_decode_opt_box_autoadd_page_classification_config(
-        arr[33],
+        arr[32],
       ),
       chunkClassification:
-          dco_decode_opt_box_autoadd_chunk_classification_config(arr[34]),
-      captioning: dco_decode_opt_box_autoadd_captioning_config(arr[35]),
-      qrCodes: dco_decode_opt_box_autoadd_bool(arr[36]),
+          dco_decode_opt_box_autoadd_chunk_classification_config(arr[33]),
+      captioning: dco_decode_opt_box_autoadd_captioning_config(arr[34]),
+      qrCodes: dco_decode_opt_box_autoadd_bool(arr[35]),
+      spreadsheetOptions: dco_decode_opt_box_autoadd_spreadsheet_config(
+        arr[36],
+      ),
     );
   }
 
@@ -23878,8 +23878,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OcrConfig dco_decode_ocr_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 22)
-      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return OcrConfig(
       enabled: dco_decode_bool(arr[0]),
       backend: dco_decode_String(arr[1]),
@@ -23896,17 +23896,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pipeline: dco_decode_opt_box_autoadd_ocr_pipeline_config(arr[10]),
       autoRotate: dco_decode_opt_box_autoadd_bool(arr[11]),
       vlmFallback: dco_decode_vlm_fallback_policy(arr[12]),
-      vlmConfig: dco_decode_opt_box_autoadd_llm_config(arr[13]),
-      vlmPrompt: dco_decode_opt_String(arr[14]),
-      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[15]),
-      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[16]),
+      vlmEscalationMaxPages: dco_decode_opt_box_autoadd_i_64(arr[13]),
+      vlmConfig: dco_decode_opt_box_autoadd_llm_config(arr[14]),
+      vlmPrompt: dco_decode_opt_String(arr[15]),
+      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[16]),
+      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[17]),
       tessdataBytes: dco_decode_opt_Map_String_list_prim_u_8_strict_None(
-        arr[17],
+        arr[18],
       ),
-      tessdataPath: dco_decode_opt_String(arr[18]),
-      tessdataModel: dco_decode_opt_box_autoadd_tessdata_model(arr[19]),
-      numericRepair: dco_decode_bool(arr[20]),
-      imagePaddleFallback: dco_decode_bool(arr[21]),
+      tessdataPath: dco_decode_opt_String(arr[19]),
+      tessdataModel: dco_decode_opt_box_autoadd_tessdata_model(arr[20]),
+      numericRepair: dco_decode_bool(arr[21]),
+      imagePaddleFallback: dco_decode_bool(arr[22]),
     );
   }
 
@@ -25548,13 +25549,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PatternMatch dco_decode_pattern_match(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PatternMatch(
       start: dco_decode_i_64(arr[0]),
       end: dco_decode_i_64(arr[1]),
       category: dco_decode_pii_category(arr[2]),
       text: dco_decode_String(arr[3]),
+      country: dco_decode_opt_String(arr[4]),
+      identifier: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -25691,6 +25694,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return PiiCategory_Location();
       case 12:
         return PiiCategory_Custom(field0: dco_decode_String(raw[1]));
+      case 13:
+        return PiiCategory_NationalId();
+      case 14:
+        return PiiCategory_TaxId();
+      case 15:
+        return PiiCategory_SocialSecurityId();
+      case 16:
+        return PiiCategory_HealthInsuranceId();
+      case 17:
+        return PiiCategory_IdentityDocument();
+      case 18:
+        return PiiCategory_PassportNumber();
+      case 19:
+        return PiiCategory_DriverLicense();
+      case 20:
+        return PiiCategory_VatId();
       default:
         throw Exception("unreachable");
     }
@@ -26094,8 +26113,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RedactionConfig dco_decode_redaction_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return RedactionConfig(
       categories: dco_decode_list_pii_category(arr[0]),
       strategy: dco_decode_redaction_strategy(arr[1]),
@@ -26107,6 +26126,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minScore: dco_decode_opt_box_autoadd_f_64(arr[7]),
       findingsPath: dco_decode_opt_String(arr[8]),
       findingsOffsetEncoding: dco_decode_redaction_offset_encoding(arr[9]),
+      countries: dco_decode_list_String(arr[10]),
     );
   }
 
@@ -26114,14 +26134,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RedactionFinding dco_decode_redaction_finding(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return RedactionFinding(
       start: dco_decode_i_64(arr[0]),
       end: dco_decode_i_64(arr[1]),
       category: dco_decode_pii_category(arr[2]),
       strategy: dco_decode_redaction_strategy(arr[3]),
       replacementToken: dco_decode_String(arr[4]),
+      country: dco_decode_opt_String(arr[5]),
+      identifier: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -31405,9 +31427,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_pdfOptions = sse_decode_opt_box_autoadd_pdf_config(deserializer);
-    var var_spreadsheetOptions = sse_decode_opt_box_autoadd_spreadsheet_config(
-      deserializer,
-    );
     var var_tokenReduction = sse_decode_opt_box_autoadd_token_reduction_options(
       deserializer,
     );
@@ -31491,6 +31510,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_qrCodes = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_spreadsheetOptions = sse_decode_opt_box_autoadd_spreadsheet_config(
+      deserializer,
+    );
     return ExtractionConfig(
       mimeDetectionPolicy: var_mimeDetectionPolicy,
       useCache: var_useCache,
@@ -31508,7 +31530,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       contentFilter: var_contentFilter,
       images: var_images,
       pdfOptions: var_pdfOptions,
-      spreadsheetOptions: var_spreadsheetOptions,
       tokenReduction: var_tokenReduction,
       languageDetection: var_languageDetection,
       pages: var_pages,
@@ -31550,6 +31571,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       chunkClassification: var_chunkClassification,
       captioning: var_captioning,
       qrCodes: var_qrCodes,
+      spreadsheetOptions: var_spreadsheetOptions,
     );
   }
 
@@ -31682,9 +31704,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_pdfOptions = sse_decode_opt_box_autoadd_pdf_config(deserializer);
-    var var_spreadsheetOptions = sse_decode_opt_box_autoadd_spreadsheet_config(
-      deserializer,
-    );
     var var_tokenReduction = sse_decode_opt_box_autoadd_token_reduction_options(
       deserializer,
     );
@@ -31744,6 +31763,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_qrCodes = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_spreadsheetOptions = sse_decode_opt_box_autoadd_spreadsheet_config(
+      deserializer,
+    );
     return FileExtractionConfig(
       mimeDetectionPolicy: var_mimeDetectionPolicy,
       enableQualityProcessing: var_enableQualityProcessing,
@@ -31756,7 +31778,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       contentFilter: var_contentFilter,
       images: var_images,
       pdfOptions: var_pdfOptions,
-      spreadsheetOptions: var_spreadsheetOptions,
       tokenReduction: var_tokenReduction,
       languageDetection: var_languageDetection,
       pages: var_pages,
@@ -31782,6 +31803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       chunkClassification: var_chunkClassification,
       captioning: var_captioning,
       qrCodes: var_qrCodes,
+      spreadsheetOptions: var_spreadsheetOptions,
     );
   }
 
@@ -34851,6 +34873,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_autoRotate = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_vlmFallback = sse_decode_vlm_fallback_policy(deserializer);
+    var var_vlmEscalationMaxPages = sse_decode_opt_box_autoadd_i_64(
+      deserializer,
+    );
     var var_vlmConfig = sse_decode_opt_box_autoadd_llm_config(deserializer);
     var var_vlmPrompt = sse_decode_opt_String(deserializer);
     var var_acceleration = sse_decode_opt_box_autoadd_acceleration_config(
@@ -34882,6 +34907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pipeline: var_pipeline,
       autoRotate: var_autoRotate,
       vlmFallback: var_vlmFallback,
+      vlmEscalationMaxPages: var_vlmEscalationMaxPages,
       vlmConfig: var_vlmConfig,
       vlmPrompt: var_vlmPrompt,
       acceleration: var_acceleration,
@@ -37514,11 +37540,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_end = sse_decode_i_64(deserializer);
     var var_category = sse_decode_pii_category(deserializer);
     var var_text = sse_decode_String(deserializer);
+    var var_country = sse_decode_opt_String(deserializer);
+    var var_identifier = sse_decode_opt_String(deserializer);
     return PatternMatch(
       start: var_start,
       end: var_end,
       category: var_category,
       text: var_text,
+      country: var_country,
+      identifier: var_identifier,
     );
   }
 
@@ -37713,6 +37743,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 12:
         var var_field0 = sse_decode_String(deserializer);
         return PiiCategory_Custom(field0: var_field0);
+      case 13:
+        return PiiCategory_NationalId();
+      case 14:
+        return PiiCategory_TaxId();
+      case 15:
+        return PiiCategory_SocialSecurityId();
+      case 16:
+        return PiiCategory_HealthInsuranceId();
+      case 17:
+        return PiiCategory_IdentityDocument();
+      case 18:
+        return PiiCategory_PassportNumber();
+      case 19:
+        return PiiCategory_DriverLicense();
+      case 20:
+        return PiiCategory_VatId();
       default:
         throw UnimplementedError('');
     }
@@ -38173,6 +38219,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_findingsOffsetEncoding = sse_decode_redaction_offset_encoding(
       deserializer,
     );
+    var var_countries = sse_decode_list_String(deserializer);
     return RedactionConfig(
       categories: var_categories,
       strategy: var_strategy,
@@ -38184,6 +38231,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minScore: var_minScore,
       findingsPath: var_findingsPath,
       findingsOffsetEncoding: var_findingsOffsetEncoding,
+      countries: var_countries,
     );
   }
 
@@ -38195,12 +38243,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_category = sse_decode_pii_category(deserializer);
     var var_strategy = sse_decode_redaction_strategy(deserializer);
     var var_replacementToken = sse_decode_String(deserializer);
+    var var_country = sse_decode_opt_String(deserializer);
+    var var_identifier = sse_decode_opt_String(deserializer);
     return RedactionFinding(
       start: var_start,
       end: var_end,
       category: var_category,
       strategy: var_strategy,
       replacementToken: var_replacementToken,
+      country: var_country,
+      identifier: var_identifier,
     );
   }
 
@@ -43594,10 +43646,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_image_extraction_config(self.images, serializer);
     sse_encode_opt_box_autoadd_pdf_config(self.pdfOptions, serializer);
-    sse_encode_opt_box_autoadd_spreadsheet_config(
-      self.spreadsheetOptions,
-      serializer,
-    );
     sse_encode_opt_box_autoadd_token_reduction_options(
       self.tokenReduction,
       serializer,
@@ -43669,6 +43717,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_captioning_config(self.captioning, serializer);
     sse_encode_opt_box_autoadd_bool(self.qrCodes, serializer);
+    sse_encode_opt_box_autoadd_spreadsheet_config(
+      self.spreadsheetOptions,
+      serializer,
+    );
   }
 
   @protected
@@ -43775,10 +43827,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_image_extraction_config(self.images, serializer);
     sse_encode_opt_box_autoadd_pdf_config(self.pdfOptions, serializer);
-    sse_encode_opt_box_autoadd_spreadsheet_config(
-      self.spreadsheetOptions,
-      serializer,
-    );
     sse_encode_opt_box_autoadd_token_reduction_options(
       self.tokenReduction,
       serializer,
@@ -43828,6 +43876,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_captioning_config(self.captioning, serializer);
     sse_encode_opt_box_autoadd_bool(self.qrCodes, serializer);
+    sse_encode_opt_box_autoadd_spreadsheet_config(
+      self.spreadsheetOptions,
+      serializer,
+    );
   }
 
   @protected
@@ -46393,6 +46445,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_ocr_pipeline_config(self.pipeline, serializer);
     sse_encode_opt_box_autoadd_bool(self.autoRotate, serializer);
     sse_encode_vlm_fallback_policy(self.vlmFallback, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.vlmEscalationMaxPages, serializer);
     sse_encode_opt_box_autoadd_llm_config(self.vlmConfig, serializer);
     sse_encode_opt_String(self.vlmPrompt, serializer);
     sse_encode_opt_box_autoadd_acceleration_config(
@@ -48854,6 +48907,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.end, serializer);
     sse_encode_pii_category(self.category, serializer);
     sse_encode_String(self.text, serializer);
+    sse_encode_opt_String(self.country, serializer);
+    sse_encode_opt_String(self.identifier, serializer);
   }
 
   @protected
@@ -48973,6 +49028,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case PiiCategory_Custom(field0: final field0):
         sse_encode_i_32(12, serializer);
         sse_encode_String(field0, serializer);
+      case PiiCategory_NationalId():
+        sse_encode_i_32(13, serializer);
+      case PiiCategory_TaxId():
+        sse_encode_i_32(14, serializer);
+      case PiiCategory_SocialSecurityId():
+        sse_encode_i_32(15, serializer);
+      case PiiCategory_HealthInsuranceId():
+        sse_encode_i_32(16, serializer);
+      case PiiCategory_IdentityDocument():
+        sse_encode_i_32(17, serializer);
+      case PiiCategory_PassportNumber():
+        sse_encode_i_32(18, serializer);
+      case PiiCategory_DriverLicense():
+        sse_encode_i_32(19, serializer);
+      case PiiCategory_VatId():
+        sse_encode_i_32(20, serializer);
     }
   }
 
@@ -49329,6 +49400,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.findingsOffsetEncoding,
       serializer,
     );
+    sse_encode_list_String(self.countries, serializer);
   }
 
   @protected
@@ -49342,6 +49414,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_pii_category(self.category, serializer);
     sse_encode_redaction_strategy(self.strategy, serializer);
     sse_encode_String(self.replacementToken, serializer);
+    sse_encode_opt_String(self.country, serializer);
+    sse_encode_opt_String(self.identifier, serializer);
   }
 
   @protected

@@ -62,7 +62,7 @@ async fn assert_requests(server: &MockServer) {
     let requests = server.received_requests().await.expect("received requests");
     assert_eq!(requests.len(), 1);
     let body: Value = serde_json::from_slice(&requests[0].body).expect("request JSON");
-    assert_eq!(body["model"], "gpt-4o-mini");
+    assert_eq!(body["model"], "openai/gpt-4o-mini");
     let prompt = body["messages"][0]["content"].as_str().expect("prompt");
     assert!(prompt.contains(DOCUMENT));
     assert!(prompt.contains(PROMPT_SECRET));

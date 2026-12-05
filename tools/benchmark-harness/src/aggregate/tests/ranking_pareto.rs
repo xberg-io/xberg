@@ -35,6 +35,8 @@ fn markdown_pdf_result(
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     });
     result
 }
