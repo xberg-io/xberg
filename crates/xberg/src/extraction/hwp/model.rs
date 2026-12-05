@@ -135,7 +135,7 @@ const EQED_CTRL_ID: [u16; 2] = [0x6564, 0x6571];
 /// Plain text content decoded from a ParaText record (tag 0x43).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ParaText {
-    /// Decoded UTF-8 text with HWP control characters mapped to whitespace or removed.
+    /// Decoded UTF-8 text with HWP character controls rendered as text or omitted.
     /// May contain [`EQUATION_PLACEHOLDER`] markers awaiting substitution.
     pub content: String,
 }
@@ -144,9 +144,9 @@ impl ParaText {
     /// Decode a ParaText record from raw bytes.
     ///
     /// The data field of a TAG_PARA_TEXT record is a sequence of UTF-16LE code
-    /// units.  Control characters < 0x0020 are mapped to whitespace or skipped;
-    /// characters in the private-use range 0xF020–0xF07F (HWP internal controls)
-    /// are discarded. An inline equation anchor (extended control `0x000B` whose
+    /// units. The hyphen control produces a hyphen, spacing controls produce
+    /// whitespace, and reserved character controls are omitted. The private-use
+    /// range 0xF020–0xF07F is discarded. An inline equation anchor (extended control `0x000B` whose
     /// ctrl-id is `"eqed"`) is replaced with [`EQUATION_PLACEHOLDER`] instead of being
     /// skipped, so the caller can fill in the equation script once the matching
     /// `HWPTAG_EQEDIT` record is parsed.
@@ -248,23 +248,26 @@ mod char_control_tests {
 
     #[test]
     fn should_render_a_hyphen_control_and_drop_reserved_char_controls() {
-        let mut input = units("e");
-        input.push(0x0018);
-        input.extend(units("mail"));
-        input.push(0x0019);
-        input.extend(units(" ok"));
-        assert_eq!(para_text(&input), "e-mail ok");
+        for reserved in 25..=29 {
+            let mut input = units("e");
+            input.push(24);
+            input.extend(units("mail"));
+            input.push(reserved);
+            input.extend(units(" ok"));
+            assert_eq!(para_text(&input), "e-mail ok", "reserved control {reserved}");
+        }
     }
 
     #[test]
     fn should_still_skip_the_eight_units_of_an_extended_control() {
-        // 0x0015 (page control) with six units of data and the code again.
-        let mut input = units("A");
-        input.push(0x0015);
-        input.extend([0x6770, 0x6e20, 0, 0, 0, 0]);
-        input.push(0x0015);
-        input.extend(units("B"));
-        assert_eq!(para_text(&input), "AB");
+        for code in [12, 14, 21, 23] {
+            let mut input = units("A");
+            input.push(code);
+            input.extend([0x6770, 0x6e20, 0, 0, 0, 0]);
+            input.push(code);
+            input.extend(units("B"));
+            assert_eq!(para_text(&input), "AB", "eight-unit control {code}");
+        }
     }
 }
 
