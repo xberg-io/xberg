@@ -1809,15 +1809,28 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
     if has(archive, "Index/Document.iwa") {
         return Some(IWORK_PAGES_MIME_TYPE);
     }
-    // Last, so an office package that happens to carry a stray `.kml` keeps its own type;
-    // the root-level rule matches the KMZ extractor's choice of main document.
+    // Last, so an office package that happens to carry a stray `.kml` keeps its own type.
+    // A bare ZIP is only a KMZ when every root-level entry is a `.kml` document (the KMZ
+    // extractor's main document is a root `.kml`; overlays and icons live in directories).
+    // A root `.kml` beside other root files is an ordinary archive and keeps its listing;
+    // the `.kmz` extension still selects the KMZ type directly.
     #[cfg(all(feature = "xml", feature = "archives"))]
-    if archive.file_names().any(|name| {
-        name.is_ok_and(|name| {
-            !name.contains('/') && !name.contains('\\') && name.to_ascii_lowercase().ends_with(".kml")
-        })
-    }) {
-        return Some(KMZ_MIME_TYPE);
+    {
+        let mut root_kml = false;
+        let mut root_other = false;
+        for name in archive.file_names().filter_map(|name| name.ok()) {
+            if name.ends_with('/') || name.contains('/') || name.contains('\\') {
+                continue;
+            }
+            if name.to_ascii_lowercase().ends_with(".kml") {
+                root_kml = true;
+            } else {
+                root_other = true;
+            }
+        }
+        if root_kml && !root_other {
+            return Some(KMZ_MIME_TYPE);
+        }
     }
     // A shapefile bundle carries a root-level `.shp` and a same-named `.dbf`.
     #[cfg(feature = "office")]
@@ -2598,6 +2611,24 @@ mod tests {
     #[cfg(all(feature = "xml", feature = "archives"))]
     fn should_detect_kmz_whose_main_document_is_not_named_doc_kml() {
         let kmz = build_zip(&[("Tour.KML", b"<kml/>"), ("images/a.png", b"png")]);
+        assert_eq!(detect_mime_type_from_bytes(&kmz).unwrap(), KMZ_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_keep_a_zip_with_a_root_kml_and_other_root_files_as_a_zip() {
+        let archive = build_zip(&[
+            ("route.kml", b"<kml/>"),
+            ("notes.txt", b"Meeting notes"),
+            ("data.csv", b"id,item\n1,ladder\n"),
+        ]);
+        assert_eq!(detect_mime_type_from_bytes(&archive).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_detect_kmz_with_a_root_kml_and_nested_resources_only() {
+        let kmz = build_zip(&[("doc.kml", b"<kml/>"), ("files/icon.png", b"png")]);
         assert_eq!(detect_mime_type_from_bytes(&kmz).unwrap(), KMZ_MIME_TYPE);
     }
 
