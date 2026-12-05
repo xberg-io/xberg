@@ -206,8 +206,9 @@ impl Route {
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
             Route::OcrLayout => {
                 "\nA page whose tables changed can also mean the table layout model did not load: \
-it comes from the Hugging Face hub, so check network access and that HF_HUB_OFFLINE is not 1 when the \
-model is not in the cache."
+it is read from the cache. Locally, check network access and that HF_HUB_OFFLINE is not 1 when the \
+model is not in the cache. In CI, HF_HUB_OFFLINE is always 1: the setup-layout-models step stages the \
+models, and XBERG_STAGED_LAYOUT_DIR names the staged copy."
             }
         }
     }
@@ -387,6 +388,16 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
 #[test]
 fn regression_pages_match_their_markdown_snapshots() {
     check_route(Route::Native);
+}
+
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[test]
+fn ocr_route_note_names_the_ci_layout_model_staging() {
+    let note = Route::OcrLayout.environment_note();
+    for name in ["HF_HUB_OFFLINE", "XBERG_STAGED_LAYOUT_DIR", "setup-layout-models"] {
+        assert!(note.contains(name), "the OCR route note must name {name}: {note}");
+    }
+    assert_eq!(Route::Native.environment_note(), "", "the native route has no note");
 }
 
 /// The same pages with OCR and table layout on. A regression on the OCR route, the OCR retry or

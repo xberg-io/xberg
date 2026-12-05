@@ -34,9 +34,9 @@ Figure 9. Illustration of INVSHIFTROWS()
 |  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | y 7 | 8 | 9 a | b | c | d | e | f |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | OC | 52 | 09 | 6a | d5 | 30 | 36 | a5 | 38 | bf | 40 a3 | 9e | 81 | f3 | d7 | fb |
-| OANAORBWNRF | 7c | e3 | 39 | 82 | 9b | 2f | ff | 87 | 34 | 8Be 43 | 44 | c4 | de | e9 | ch |
+|  | 7c | e3 | 39 | 82 | 9b | 2f | ff | 87 | 34 | 8Be 43 | 44 | c4 | de | e9 | ch |
 |  | 54 | 7b | 94 | 32 | a6 | c2 | 23 | 3d | ee | 4c 95 | Ob | 42 | fa | c3 | 4e |
-|  | 08 | 2e | al | 66 | 28 | d9 | 24 | b2 | 76 | 5b a2 | 49 | 6d | 8b | di | 25 |
+| OANAORBWNRF | 08 | 2e | al | 66 | 28 | d9 | 24 | b2 | 76 | 5b a2 | 49 | 6d | 8b | di | 25 |
 |  | 72 | £8 | £6 | 64 | 86 | 68 | 98 | 16 | d4 | a4 5c | ce | 5d | 65 | b6 | 92 |
 |  | 6c | 70 | 48 | 50 | fd | ed | b9 | da | Se | 46 15 | 57 | a7 | 8d | 9d | 84 |
 |  | 90 | d8 | ab | 00 | 8c | be | d3 | Oa | f7 | e4 58 | 05 | b8 | b3 | 45 | 06 |
@@ -47,4 +47,4 @@ Figure 9. Illustration of INVSHIFTROWS()
 | TM |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 |  | 1f | dd | a8 | 33 | 88 | O7 | c7 | 31 | bi | 12 10 | 59 | 27 | 80 | ec | 5Bf |
 | *ORDOAN | 60 | 51 | 7f | a9 | 19 | bS5 | 4a | Od | 2d | e5 7a | 9F | 93 | c9 | Yc | ef |
-|  | aQ 17 | eO0 2b | 3b 04 | 4d 7e | ae ba | 2a 77 | £5 d6 | bO 26 | c8 e1 | eb bb 69 14 | 3c 63 | 83 55 | 53 21 | 99 Oc | 61 7d |
+|  | aQ 17 | eO0 2b | 3b 04 | 4d 7e | ae ba | 2a 77 | £5 d6 | bO 26 | c8 e1 | eb bb 69 14 | 3c 63 | 83 55 | 53 21 | 99 | 61 7d Oc |
