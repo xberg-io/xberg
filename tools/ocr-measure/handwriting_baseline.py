@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baseline handwriting recognition across xberg's OCR engines (xberg-io/xberg#3722, ADR 0027).
+"""Baseline handwriting recognition across xberg's OCR engines (xberg-io/xberg#3722, ADR 0028).
 
 Three subcommands, run in order:
 

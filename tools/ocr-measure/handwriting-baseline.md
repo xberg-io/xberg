@@ -1,6 +1,6 @@
 # Handwriting baseline
 
-The measurement ADR 0027 depends on (xberg-io/xberg#3722): handwriting recognition accuracy of
+The measurement ADR 0028 depends on (xberg-io/xberg#3722): handwriting recognition accuracy of
 every OCR engine xberg ships, on English and German pages, before any full-page handwriting
 path is built. `handwriting_baseline.py` runs it; `handwriting_datasets.json` lists the dataset
 candidates and their licences. Nothing here downloads or commits data.
@@ -14,7 +14,7 @@ candidates and their licences. Nothing here downloads or commits data.
 
 The difference between a line engine's oracle-line CER and the page CER of the same recognizer
 behind a real line detector is the cost of segmentation. No real detector feeds TrOCR yet, so
-that leg waits on the decision in ADR 0027; the oracle leg bounds it from below.
+that leg waits on the decision in ADR 0028; the oracle leg bounds it from below.
 
 Engines (`--engines`, default all local ones):
 
@@ -46,7 +46,7 @@ run refuses anything else.
 | xberg-authored | de, en | PAGE XML lines | to be decided | the only committable English and German forms and letters |
 
 IAM, CVL and ORAND-CAR are research-only or have no licence. Whether an internal evaluation by
-xberg counts as permitted research is an open question in ADR 0027; until it is answered, use
+xberg counts as permitted research is an open question in ADR 0028; until it is answered, use
 Pinkas, READ 2016 and fhswf, and keep any other dataset's files and outputs on the machine that
 downloaded them.
 
@@ -122,5 +122,5 @@ are frozen once the first baseline is recorded.
 
 The provisional thresholds in `tools/benchmark-harness/cohorts/handwriting-page-v1.md` apply:
 English line median CER at most 8%, page CER at most 15%, page WER at most 30%, output length at
-most 1.5x the ground truth. ADR 0027 states which result confirms or overturns its
+most 1.5x the ground truth. ADR 0028 states which result confirms or overturns its
 recommendation.
