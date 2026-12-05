@@ -44,6 +44,9 @@ test("JSON inputs validate the page limit before extraction", async () => {
   assert.match(result.results[0].content, /First page body/);
   assert.doesNotMatch(result.results[0].content, /Last page body/);
   for (const limit of [0, -1, 1.9, 2 ** 63]) {
-    await assert.rejects(xberg.extractBatchWithInputOptionsJson(withLimit(limit), config), /pdf_page_limit|Invalid batch inputs/);
+    await assert.rejects(
+      xberg.extractBatchWithInputOptionsJson(withLimit(limit), config),
+      /pdf_page_limit|Invalid batch inputs/,
+    );
   }
 });
