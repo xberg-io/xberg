@@ -3790,10 +3790,6 @@ impl PdfExtractor {
             routing.layout_gate_audit,
         );
 
-        doc.source_page_count = native_output
-            .original_page_count
-            .map(|total| total as u32)
-            .or(pdf_metadata.pdf_specific.page_count);
         native_finalize::apply_document_metadata(
             &mut doc,
             config,
@@ -3933,6 +3929,7 @@ impl PdfExtractor {
         }
 
         if let Some(total) = native_output.original_page_count {
+            doc.source_page_count = Some(total as u32);
             doc.processing_warnings.push(prefix_warning(
                 pdf_page_limit(config).expect("truncated input has a limit"),
                 total,

@@ -502,8 +502,8 @@ fn extract_blocking_serialized(
         serde_json::Value::String(PDF_BACKEND_NAME.to_string()),
     );
 
-    doc.source_page_count = Some(page_count);
     if count < page_count as usize {
+        doc.source_page_count = Some(page_count);
         doc.processing_warnings
             .push(super::prefix_warning(count, page_count as usize));
     }
