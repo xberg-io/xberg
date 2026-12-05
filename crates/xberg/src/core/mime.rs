@@ -1757,10 +1757,6 @@ fn detect_office_format_from_zip(content: &[u8], _package_inspection: PackageIns
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
 fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option<&'static str> {
     let has = |archive: &mut zip::ZipArchive<R>, name: &str| archive.index_for_name(name).is_some();
-    #[cfg(all(feature = "xml", feature = "archives"))]
-    if has(archive, "doc.kml") {
-        return Some(KMZ_MIME_TYPE);
-    }
     #[cfg(feature = "hwpx")]
     if has(archive, "Contents/content.hpf") {
         return Some(HWPX_MIME_TYPE);
@@ -1789,6 +1785,16 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
     }
     if has(archive, "Index/Document.iwa") {
         return Some(IWORK_PAGES_MIME_TYPE);
+    }
+    // Last, so an office package that happens to carry a stray `.kml` keeps its own type;
+    // the root-level rule matches the KMZ extractor's choice of main document.
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    if archive.file_names().any(|name| {
+        name.is_ok_and(|name| {
+            !name.contains('/') && !name.contains('\\') && name.to_ascii_lowercase().ends_with(".kml")
+        })
+    }) {
+        return Some(KMZ_MIME_TYPE);
     }
     None
 }
@@ -2543,6 +2549,20 @@ mod tests {
 
         let plain = build_zip(&[("notes/doc.kml", b"<kml/>")]);
         assert_eq!(detect_mime_type_from_bytes(&plain).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_detect_kmz_whose_main_document_is_not_named_doc_kml() {
+        let kmz = build_zip(&[("Tour.KML", b"<kml/>"), ("images/a.png", b"png")]);
+        assert_eq!(detect_mime_type_from_bytes(&kmz).unwrap(), KMZ_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_keep_the_office_type_of_a_package_with_a_stray_doc_kml() {
+        let docx = build_zip(&[("word/document.xml", b"<w:document/>"), ("doc.kml", b"<kml/>")]);
+        assert_eq!(detect_mime_type_from_bytes(&docx).unwrap(), DOCX_MIME_TYPE);
     }
 
     #[test]
