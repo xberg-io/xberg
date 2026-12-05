@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages]
+        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages, pdf-regression-pages-ocr]
         # ~keep The public test documents a suite reads. A suite that names some gets the test_documents
         # submodule, because the fetch action reads test_documents/corpus.lock.json from it.
         include:
@@ -206,6 +206,9 @@ jobs:
               vendored/docling/docx/table_with_equations.docx
               pptx/powerpoint_sample.pptx
           - suite: pdf-regression-pages
+            documents: |
+              pdf/regression_pages/**
+          - suite: pdf-regression-pages-ocr
             documents: |
               pdf/regression_pages/**
     steps:
@@ -250,13 +253,17 @@ jobs:
           verify-linux-archive: "true"
 
       - name: Setup ONNX Runtime for PDF table paint tests
-        if: matrix.suite == 'pdf-table-paint'
+        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-regression-pages-ocr'
         uses: ./.github/actions/setup-onnx-runtime
         with:
           verify-linux-archive: "true"
 
+      - name: Stage the layout models for the OCR regression pages
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        uses: ./.github/actions/setup-layout-models
+
       - name: Install OCR build dependencies and pinned English data
-        if: matrix.suite == 'pdf-ocr'
+        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-regression-pages-ocr'
         shell: bash
         run: |
           sudo apt-get update
