@@ -387,15 +387,7 @@ async fn read_whole_document(
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
     native_text: &str,
 ) -> ocr::OcrRunResult<WholePageOcrOutput> {
-    let (content, config, path, layout_pages, pdf_metadata, boundaries) = (
-        route.content,
-        route.config,
-        route.path,
-        route.layout_pages,
-        route.pdf_metadata,
-        route.boundaries,
-    );
-    let band_kept = &route.outlined_ocr_pages.band_kept;
+    let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     // `images.run_ocr_on_images` controls whether extracted images are
     // separately OCR'd (`core/pipeline/mod.rs`); it does not gate this
     // document-level page OCR fallback. Reading it here made any
@@ -408,6 +400,7 @@ async fn read_whole_document(
         .probe_reads
         .as_ref()
         .and_then(|reads| reads.release_after_final_read());
+    let hints = whole_read_hints(route, gate, native_text);
     let whole_read = run_ocr_with_layout_pages(
         content,
         config,
@@ -416,15 +409,7 @@ async fn read_whole_document(
             pages: layout_pages,
             #[cfg(all(feature = "pdf", feature = "layout-detection"))]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
-            hints: {
-                #[allow(unused_mut)]
-                let mut hints = whole_document_ocr_hints(pdf_metadata, native_text, boundaries, config, band_kept);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-                if let Some(reads) = &gate.probe_reads {
-                    hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
-                }
-                hints
-            },
+            hints,
         },
         #[cfg(feature = "layout-detection")]
         route.layout.images.take(),
@@ -437,6 +422,28 @@ async fn read_whole_document(
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     drop(release_reads);
     whole_read
+}
+
+/// The hints of the whole-document read. The margin-only pages that keep their native band lines come
+/// from the route itself, so no caller can hand the read another list.
+fn whole_read_hints(
+    route: &OcrRouteInputs<'_>,
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
+    native_text: &str,
+) -> Option<ocr::PageOcrHints> {
+    #[allow(unused_mut)]
+    let mut hints = whole_document_ocr_hints(
+        route.pdf_metadata,
+        native_text,
+        route.boundaries,
+        route.config,
+        &route.outlined_ocr_pages.band_kept,
+    );
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if let Some(reads) = &gate.probe_reads {
+        hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
+    }
+    hints
 }
 
 async fn retry_dropped_script_pages(

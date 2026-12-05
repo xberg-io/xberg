@@ -158,18 +158,18 @@ async fn targeted_text(band_kept: &[u32]) -> String {
 }
 
 /// A custom backend does not run the per-page pipeline, which is the only reader of the hints, so
-/// the whole-document read is checked at the hints it hands to that pipeline.
+/// the whole-document read is checked at the hints it builds from the route.
 #[test]
+#[serial_test::serial]
 fn the_whole_document_hints_list_the_band_pages_the_route_lists() {
-    let (config, metadata, boundaries) = (config(), metadata(), boundaries());
-    let listed = whole_document_ocr_hints(&metadata, BAND, Some(&boundaries), &config, &[1]).expect("hints");
+    let listed = on_route!(&[1u32], |route| whole_read_hints(&route, &gate(), BAND)).expect("hints");
     assert_eq!(listed.band_kept, vec![1]);
     let layer = listed.native_page_layers.as_ref().and_then(|layers| layers.get(&1));
     assert!(
         layer.is_some_and(|layer| layer.contains("Footnote words of the page")),
         "{layer:?}"
     );
-    let unlisted = whole_document_ocr_hints(&metadata, BAND, Some(&boundaries), &config, &[]);
+    let unlisted = on_route!(&[] as &[u32], |route| whole_read_hints(&route, &gate(), BAND));
     assert!(unlisted.is_none_or(|hints| hints.band_kept.is_empty()));
 }
 
