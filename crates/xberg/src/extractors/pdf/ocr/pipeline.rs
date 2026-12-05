@@ -7238,8 +7238,9 @@ pub(super) fn attach_ocr_pipeline_stage_warnings(
     text: &str,
     unavailable_backends: &[String],
     stage_failures: &[(String, crate::XbergError)],
+    escalation_skips: &[String],
 ) -> Option<crate::types::internal::InternalDocument> {
-    if unavailable_backends.is_empty() && stage_failures.is_empty() {
+    if unavailable_backends.is_empty() && stage_failures.is_empty() && escalation_skips.is_empty() {
         return doc;
     }
 
@@ -7259,6 +7260,12 @@ pub(super) fn attach_ocr_pipeline_stage_warnings(
             message: std::borrow::Cow::Owned(format!(
                 "OCR fallback backend '{backend}' failed and was skipped: {error}"
             )),
+        });
+    }
+    for skip in escalation_skips {
+        retained_doc.processing_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr_pipeline"),
+            message: std::borrow::Cow::Owned(skip.clone()),
         });
     }
 
@@ -8956,6 +8963,7 @@ async fn run_ocr_pipeline_stages(
     stages.sort_by_key(|b| std::cmp::Reverse(b.priority));
 
     let requested_backends: Vec<String> = stages.iter().map(|s| s.backend.clone()).collect();
+    let first_requested_backend = requested_backends.first().cloned();
     let (available_stages, unavailable_backends): (Vec<_>, Vec<_>) = {
         let registry = get_ocr_backend_registry();
         let registry = registry.read();
@@ -9026,10 +9034,17 @@ async fn run_ocr_pipeline_stages(
         .as_ref()
         .and_then(|hints| hints.vlm_escalation.clone());
 
+    let mut escalation_skips: Vec<String> = Vec::new();
+
     for (stage_position, stage) in available_stages.iter().enumerate() {
+        let first_requested = super::vlm_escalation::is_first_requested(
+            stage_position,
+            &stage.backend,
+            first_requested_backend.as_deref(),
+        );
         if !super::vlm_escalation::stage_admitted(
             vlm_escalation.as_deref(),
-            stage_position,
+            first_requested,
             &stage.backend,
             inputs.page_index_offset,
         ) {
@@ -9038,6 +9053,11 @@ async fn run_ocr_pipeline_stages(
                 page = inputs.page_index_offset + 1,
                 "Pipeline: VLM escalation skipped, per-document page limit reached"
             );
+            escalation_skips.push(format!(
+                "VLM escalation skipped for page {}: the per-document limit of {} pages was reached.",
+                inputs.page_index_offset + 1,
+                vlm_escalation.as_deref().map_or(0, |budget| budget.limit()),
+            ));
             continue;
         }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
@@ -9230,7 +9250,7 @@ async fn run_ocr_pipeline_stages(
                     // ~keep Attach prior-stage diagnostics before this accepted-stage early
                     // return; otherwise successful fallback silently erases why it ran.
                     let stage_doc =
-                        attach_ocr_pipeline_stage_warnings(stage_doc, &text, &unavailable_backends, &stage_failures);
+                        attach_ocr_pipeline_stage_warnings(stage_doc, &text, &unavailable_backends, &stage_failures, &escalation_skips);
                     return Ok((
                         text,
                         stage_tables,
@@ -9378,7 +9398,7 @@ async fn run_ocr_pipeline_stages(
                     selection
                 )),
             });
-            let doc = attach_ocr_pipeline_stage_warnings(Some(doc), &text, &unavailable_backends, &stage_failures);
+            let doc = attach_ocr_pipeline_stage_warnings(Some(doc), &text, &unavailable_backends, &stage_failures, &escalation_skips);
             Ok((
                 text,
                 tables,
@@ -9435,7 +9455,7 @@ async fn run_ocr_pipeline_stages(
                         .flatten()
                 });
                 let doc =
-                    attach_ocr_pipeline_stage_warnings(doc, &recovery.text, &unavailable_backends, &stage_failures);
+                    attach_ocr_pipeline_stage_warnings(doc, &recovery.text, &unavailable_backends, &stage_failures, &escalation_skips);
                 let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);
                 if let Some(doc) = doc.as_mut() {
                     merge_ocr_page_failures(&mut doc.ocr_page_failures, std::mem::take(&mut recovery.page_failures));

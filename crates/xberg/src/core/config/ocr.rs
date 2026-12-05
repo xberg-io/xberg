@@ -1106,7 +1106,8 @@ pub struct OcrConfig {
     /// Upper bound on the pages of one document that automatic VLM escalation may send to the
     /// VLM provider.
     ///
-    /// Applies to the VLM stage of a pipeline that has an earlier stage, so
+    /// Applies to the VLM stage of a pipeline whose requested order puts another stage first (an
+    /// unavailable earlier stage still makes the VLM stage an escalation), so
     /// [`VlmFallbackPolicy::OnLowQuality`] and an explicit `pipeline` whose `vlm` stage is not
     /// first. It is enforced on the per-page PDF OCR routes and on the standalone-image pipeline
     /// route. A [`VlmFallbackPolicy::Always`] run, a `vlm` backend selected directly, and a pipeline
@@ -1114,8 +1115,10 @@ pub struct OcrConfig {
     /// limited. A page takes a slot the first time it reaches the
     /// VLM stage and keeps it, so a page re-read counts once and provider retries never use a
     /// second slot; slots go to the pages that reach the stage first, which under parallel page
-    /// processing depends on scheduling. A page refused a slot keeps its ordinary extraction and
-    /// local OCR result. `Some(0)` disables escalation; `None` (the default) leaves it unlimited.
+    /// processing depends on scheduling. The budget is built per OCR pass over a document's pages,
+    /// so a second pass over the same document starts with the full limit. A page refused a slot
+    /// keeps its ordinary extraction and local OCR result and the result carries an `ocr_pipeline`
+    /// processing warning naming the page. `Some(0)` disables escalation; `None` (the default) leaves it unlimited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_escalation_max_pages: Option<usize>,
 

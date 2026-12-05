@@ -39,24 +39,36 @@ impl VlmEscalationBudget {
         true
     }
 
+    pub(super) fn limit(&self) -> usize {
+        self.limit
+    }
+
     #[cfg(test)]
     pub(crate) fn admitted_pages(&self) -> usize {
         self.admitted.lock().len()
     }
 }
 
-/// Whether the pipeline stage at `stage_position` may run for `page`.
+/// Whether the available stage at `stage_position` is the first stage the pipeline requested.
 ///
-/// Only a provider VLM stage that follows another stage is an escalation; the first stage, any
-/// other backend, and a run without a budget are never limited.
+/// Availability filtering drops unregistered backends, so a later stage can sit at position 0 of
+/// the available list; it is still an escalation, which the requested order decides.
+pub(super) fn is_first_requested(stage_position: usize, backend: &str, first_requested: Option<&str>) -> bool {
+    stage_position == 0 && first_requested == Some(backend)
+}
+
+/// Whether the pipeline stage may run for `page`.
+///
+/// Only a provider VLM stage that is not the first requested stage is an escalation; the first
+/// requested stage, any other backend, and a run without a budget are never limited.
 pub(super) fn stage_admitted(
     budget: Option<&VlmEscalationBudget>,
-    stage_position: usize,
+    first_requested: bool,
     backend: &str,
     page: usize,
 ) -> bool {
     match budget {
-        Some(budget) if stage_position > 0 && backend == VLM_BACKEND => budget.try_admit(page),
+        Some(budget) if !first_requested && backend == VLM_BACKEND => budget.try_admit(page),
         _ => true,
     }
 }

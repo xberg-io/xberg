@@ -1,4 +1,4 @@
-use super::vlm_escalation::{VlmEscalationBudget, stage_admitted};
+use super::vlm_escalation::{VlmEscalationBudget, is_first_requested, stage_admitted};
 use std::sync::Arc;
 
 #[test]
@@ -62,39 +62,50 @@ fn concurrent_pages_never_exceed_the_limit() {
 
 #[test]
 fn an_unset_budget_never_limits_a_stage() {
-    assert!(stage_admitted(None, 1, "vlm", 0));
-    assert!(stage_admitted(None, 1, "vlm", 99));
+    assert!(stage_admitted(None, false, "vlm", 0));
+    assert!(stage_admitted(None, false, "vlm", 99));
 }
 
 #[test]
 fn the_first_stage_is_never_an_escalation() {
     let budget = VlmEscalationBudget::new(0);
-    assert!(stage_admitted(Some(&budget), 0, "vlm", 0));
+    assert!(stage_admitted(Some(&budget), true, "vlm", 0));
     assert_eq!(budget.admitted_pages(), 0);
 }
 
 #[test]
 fn only_the_provider_vlm_backend_is_limited() {
     let budget = VlmEscalationBudget::new(0);
-    assert!(stage_admitted(Some(&budget), 1, "tesseract", 0));
-    assert!(stage_admitted(Some(&budget), 1, "paddleocr", 0));
-    assert!(stage_admitted(Some(&budget), 1, "candle-glm-ocr", 0));
-    assert!(!stage_admitted(Some(&budget), 1, "vlm", 0));
+    assert!(stage_admitted(Some(&budget), false, "tesseract", 0));
+    assert!(stage_admitted(Some(&budget), false, "paddleocr", 0));
+    assert!(stage_admitted(Some(&budget), false, "candle-glm-ocr", 0));
+    assert!(!stage_admitted(Some(&budget), false, "vlm", 0));
 }
 
 #[test]
 fn a_later_vlm_stage_takes_a_slot_and_repeats_are_free() {
     let budget = VlmEscalationBudget::new(1);
-    assert!(stage_admitted(Some(&budget), 1, "vlm", 3));
-    assert!(stage_admitted(Some(&budget), 1, "vlm", 3));
-    assert!(!stage_admitted(Some(&budget), 1, "vlm", 4));
+    assert!(stage_admitted(Some(&budget), false, "vlm", 3));
+    assert!(stage_admitted(Some(&budget), false, "vlm", 3));
+    assert!(!stage_admitted(Some(&budget), false, "vlm", 4));
 }
 
 #[test]
 fn a_refused_page_takes_no_slot() {
     let budget = VlmEscalationBudget::new(1);
-    assert!(stage_admitted(Some(&budget), 1, "vlm", 0));
-    assert!(!stage_admitted(Some(&budget), 1, "vlm", 1));
+    assert!(stage_admitted(Some(&budget), false, "vlm", 0));
+    assert!(!stage_admitted(Some(&budget), false, "vlm", 1));
     assert_eq!(budget.admitted_pages(), 1);
-    assert!(stage_admitted(Some(&budget), 1, "vlm", 0));
+    assert!(stage_admitted(Some(&budget), false, "vlm", 0));
+}
+
+#[test]
+fn a_vlm_stage_is_not_first_requested_when_an_earlier_requested_stage_is_unavailable() {
+    assert!(is_first_requested(0, "tesseract", Some("tesseract")));
+    assert!(!is_first_requested(0, "vlm", Some("tesseract")));
+    assert!(!is_first_requested(1, "vlm", Some("tesseract")));
+    assert!(is_first_requested(0, "vlm", Some("vlm")));
+    let budget = VlmEscalationBudget::new(0);
+    let first = is_first_requested(0, "vlm", Some("tesseract"));
+    assert!(!stage_admitted(Some(&budget), first, "vlm", 0));
 }
