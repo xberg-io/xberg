@@ -6417,7 +6417,7 @@ fn monospace_style_transition_remains_a_boundary() {
     assert_eq!(blocks_to_paragraphs(vec![plain, bold], &[], &[]).len(), 2);
 }
 
-fn line(segments: Vec<SegmentData>) -> PdfLine {
+pub(super) fn line(segments: Vec<SegmentData>) -> PdfLine {
     PdfLine {
         native_scripts: Vec::new(),
         segments,
@@ -6428,7 +6428,7 @@ fn line(segments: Vec<SegmentData>) -> PdfLine {
     }
 }
 
-fn para(lines: Vec<PdfLine>) -> PdfParagraph {
+pub(super) fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     let word_count = PdfParagraph::compute_word_count("", &lines);
     PdfParagraph {
         text: String::new(),
@@ -6449,7 +6449,7 @@ fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     }
 }
 
-fn outline_para(text: &str) -> PdfParagraph {
+pub(super) fn outline_para(text: &str) -> PdfParagraph {
     let mut paragraph = para(vec![line(vec![seg(text, 0.0, 100.0)])]);
     paragraph.text = text.to_string();
     paragraph.word_count = text.split_whitespace().count();
@@ -7255,7 +7255,7 @@ fn process_heuristic_segments(segments: Vec<SegmentData>) -> Vec<PdfParagraph> {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7288,7 +7288,7 @@ fn empty_or_ineligible_layout_hints_use_legacy_page_processing() {
                 use_layout_reading_order: false,
                 hint_validations: Vec::new(),
                 page_width_pts: None,
-                isolated_folio_page_height: None,
+                isolated_folio_frame: None,
                 needs_classify: false,
                 paragraph_gap_ys: paragraph_gap_ys.clone(),
                 include_headers: true,
@@ -7370,7 +7370,7 @@ fn page_width_reaches_layout_reading_order_graph() {
                 use_layout_reading_order: true,
                 hint_validations: Vec::new(),
                 page_width_pts,
-                isolated_folio_page_height: None,
+                isolated_folio_frame: None,
                 needs_classify: false,
                 paragraph_gap_ys: Vec::new(),
                 include_headers: true,
@@ -7449,7 +7449,7 @@ fn stacked_layout_groups_preserve_native_paragraph_assembly() {
             use_layout_reading_order: false,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7488,7 +7488,7 @@ fn bboxless_emitted_table_page_preserves_native_semantics_and_layout_class() {
             use_layout_reading_order: true,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys,
             include_headers: true,
@@ -7528,7 +7528,7 @@ fn emitted_table_page_annotates_caption_without_overriding_native_semantics() {
             use_layout_reading_order: true,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7647,7 +7647,7 @@ fn test_structure_tree_page_runs_text_repair_before_assembly() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7696,7 +7696,7 @@ fn assigned_sal_heading_survives_merge_when_layout_confirms_it() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -9558,7 +9558,7 @@ fn non_bold_numbered_line_above_body_size_stays_a_list_item() {
 
 /// Paragraph carrying real geometry, for the page-number validation tests.
 /// `y` is a PDF-space bottom coordinate on a 792pt page.
-fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
+pub(super) fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
     let segment = seg_at(text, x, y, 12.0, false);
     let mut paragraph = para(vec![line(vec![segment])]);
     paragraph.text = text.to_string();
@@ -9845,7 +9845,7 @@ fn should_classify_untagged_bold_body_size_paragraphs_on_tagged_pages() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: true,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -11036,7 +11036,7 @@ fn test_heuristic_path_merges_font_split_continuation() {
             hint_validations: vec![],
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: vec![],
             include_headers: true,
@@ -11093,7 +11093,7 @@ fn test_heuristic_path_does_not_merge_terminated_sentences() {
             hint_validations: vec![],
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: vec![],
             include_headers: true,
@@ -12236,18 +12236,18 @@ fn isolated_folio_header_preserves_heading_and_adjacent_prose() {
 
     let mut title_page = page.clone();
     title_page[0].heading_level = Some(1);
-    classify_isolated_folio_header(&mut title_page, 738.0);
+    classify_isolated_folio_header(&mut title_page, PageBandFrame::from_height(738.0));
     assert_eq!(title_page[0].layout_class, None);
     assert_eq!(title_page[0].heading_level, Some(1));
 
     let mut ordinary_page = page.clone();
     ordinary_page[0].lines[1].segments[0].is_italic = false;
-    classify_isolated_folio_header(&mut ordinary_page, 738.0);
+    classify_isolated_folio_header(&mut ordinary_page, PageBandFrame::from_height(738.0));
     assert_eq!(ordinary_page[0].layout_class, None);
 
     let mut numbered_entry = page.clone();
     numbered_entry[0].lines[1].segments[0].text = "The Nature of Dynamic Capabilities".into();
-    classify_isolated_folio_header(&mut numbered_entry, 738.0);
+    classify_isolated_folio_header(&mut numbered_entry, PageBandFrame::from_height(738.0));
     assert_eq!(numbered_entry[0].layout_class, None);
     assert_eq!(numbered_entry[0].heading_level, None);
     assert_eq!(numbered_entry[0].lines[0].segments[0].text, "1116");
@@ -12261,7 +12261,7 @@ fn isolated_folio_header_preserves_heading_and_adjacent_prose() {
     assert_eq!(without_page_geometry.len(), 2);
     assert_eq!(without_page_geometry[0].lines.len(), 3);
 
-    merge_native_continuations(&mut page, &[], Some(738.0));
+    merge_native_continuations(&mut page, &[], Some(PageBandFrame::from_height(738.0)));
     assert_eq!(page.len(), 3);
     assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader));
     assert_eq!(page[1].text, title_page[1].text);
@@ -12347,7 +12347,7 @@ fn isolated_folio_header_does_not_exempt_model_classified_first_paragraph() {
     super::super::layout_classify::annotate_layout_classes(&mut page, std::slice::from_ref(&hint), 0.5, 0.2);
     assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader));
 
-    let accepted = merge_native_continuations(&mut page, &[], Some(738.0));
+    let accepted = merge_native_continuations(&mut page, &[], Some(PageBandFrame::from_height(738.0)));
     assert_eq!(accepted, None);
     hint.class_name = LayoutHintClass::Text;
     annotate_native_layout_classes(&mut page, &[hint], accepted);
@@ -12903,7 +12903,7 @@ fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocu
 
 /// Page boxes whose CropBox starts at `bottom`, so the visible region is
 /// `(0, bottom, width, top)` while `top` stays the MediaBox height.
-fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
+pub(super) fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
     use lopdf::{Document, Object, dictionary};
 
     let mut document = Document::with_version("1.4");
@@ -12940,7 +12940,7 @@ fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_nat
     xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open synthetic page boxes")
 }
 
-fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
+pub(super) fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
     SegmentStructureConfig {
         k_clusters: 4,
         tables: &[],
@@ -12973,7 +12973,7 @@ fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStr
     }
 }
 
-fn issue_3650_document(
+pub(super) fn issue_3650_document(
     pdf: &xberg_native_pdf::PdfDocument,
     pages: Vec<Vec<SegmentData>>,
     include_headers: bool,
