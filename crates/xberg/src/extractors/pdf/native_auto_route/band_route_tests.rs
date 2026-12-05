@@ -151,7 +151,9 @@ const BAND: &str = "Quarterly Review 2025\nFootnote words of the page";
 async fn targeted_text(band_kept: &[u32]) -> String {
     on_route!(band_kept, |route| {
         let run = run_targeted_pages_ocr(&route, &gate(), BAND, &boundaries(), &[1]).await;
-        run.unwrap_or_else(|failed| panic!("the page reads: {failed:?}")).output.0
+        run.unwrap_or_else(|failed| panic!("the page reads: {failed:?}"))
+            .output
+            .0
     })
 }
 
@@ -163,7 +165,10 @@ fn the_whole_document_hints_list_the_band_pages_the_route_lists() {
     let listed = whole_document_ocr_hints(&metadata, BAND, Some(&boundaries), &config, &[1]).expect("hints");
     assert_eq!(listed.band_kept, vec![1]);
     let layer = listed.native_page_layers.as_ref().and_then(|layers| layers.get(&1));
-    assert!(layer.is_some_and(|layer| layer.contains("Footnote words of the page")), "{layer:?}");
+    assert!(
+        layer.is_some_and(|layer| layer.contains("Footnote words of the page")),
+        "{layer:?}"
+    );
     let unlisted = whole_document_ocr_hints(&metadata, BAND, Some(&boundaries), &config, &[]);
     assert!(unlisted.is_none_or(|hints| hints.band_kept.is_empty()));
 }

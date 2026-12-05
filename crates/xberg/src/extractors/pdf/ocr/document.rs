@@ -1779,11 +1779,7 @@ fn alphanumeric_words(row: &str) -> Vec<String> {
 /// the band prints once. When the equal OCR row sits in a block of its own (a heading, a table cell),
 /// the block stays and the native row is not restored: the block already holds every word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) fn band_lines_to_put_first(
-    layer: &str,
-    ocr_text: &str,
-    mut plain_rows: PlainOcrRows,
-) -> Option<LayerFirst> {
+pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
     let mut restore = layer_lines_absent_from_ocr(layer, ocr_text)?;
     let ocr_rows: Vec<(usize, String)> = ocr_text
         .lines()
@@ -1818,7 +1814,8 @@ pub(crate) fn band_lines_to_put_first(
         {
             continue;
         }
-        let taken = |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
+        let taken =
+            |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
         if let Some((at, key)) = ocr_rows
             .iter()
             .find(|(at, key)| !taken(*at) && alphanumeric_words(key) == words)
