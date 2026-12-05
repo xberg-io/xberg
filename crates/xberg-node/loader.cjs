@@ -6,7 +6,8 @@ const binding = require("./index.js");
 function extractBatchWithInputOptions(inputs, config) {
   if (!Array.isArray(inputs)) return binding.extractBatchWithInputOptions(inputs, config);
 
-  const checked = new Array(inputs.length);
+  const checked = [];
+  checked.length = inputs.length;
   for (let i = 0; i < checked.length; i++) {
     const options = inputs[i];
     if (options === null || (typeof options !== "object" && typeof options !== "function")) {
