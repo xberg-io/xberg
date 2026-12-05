@@ -6449,7 +6449,7 @@ fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     }
 }
 
-fn outline_para(text: &str) -> PdfParagraph {
+pub(super) fn outline_para(text: &str) -> PdfParagraph {
     let mut paragraph = para(vec![line(vec![seg(text, 0.0, 100.0)])]);
     paragraph.text = text.to_string();
     paragraph.word_count = text.split_whitespace().count();
