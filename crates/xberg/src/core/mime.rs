@@ -299,6 +299,8 @@ pub(crate) const XML_MIME_TYPE: &str = "application/xml";
 pub(crate) const KML_MIME_TYPE: &str = "application/vnd.google-earth.kml+xml";
 pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
 pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
+pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
+pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -734,6 +736,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["gpx"],
         mime_type: GPX_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["shp"],
+        mime_type: SHP_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["shz"],
+        mime_type: SHAPEFILE_ZIP_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1559,6 +1571,17 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(PST_MIME_TYPE.to_string());
     }
 
+    // File code 9994 (big-endian) plus version 1000 (little-endian) at byte 28 and a full
+    // 100-byte header. The `.shx` index shares this header but its first word is an offset, not record number 1,
+    // so the first record header is checked too.
+    if content.len() >= 100
+        && content[..4] == [0x00, 0x00, 0x27, 0x0A]
+        && content[28..32] == [0xE8, 0x03, 0x00, 0x00]
+        && (content.len() < 104 || content[100..104] == [0x00, 0x00, 0x00, 0x01])
+    {
+        return Ok(SHP_MIME_TYPE.to_string());
+    }
+
     // WordPerfect (Windows/DOS variants): magic bytes `\xffWPC`. The Mac
     // WordPerfect variant has no reliable magic bytes and is routed by the
     // `.wpd` extension via `EXT_TO_MIME` instead.
@@ -1795,6 +1818,26 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
         })
     }) {
         return Some(KMZ_MIME_TYPE);
+    }
+    // A shapefile bundle carries a root-level `.shp` and a same-named `.dbf`.
+    #[cfg(feature = "office")]
+    {
+        let root_stems = |extension: &str| -> Vec<String> {
+            archive
+                .file_names()
+                .filter_map(|name| name.ok())
+                .filter(|name| !name.contains('/') && !name.contains('\\'))
+                .filter_map(|name| {
+                    name.rsplit_once('.')
+                        .filter(|(_, found)| found.eq_ignore_ascii_case(extension))
+                        .map(|(stem, _)| stem.to_ascii_lowercase())
+                })
+                .collect()
+        };
+        let dbf_stems = root_stems("dbf");
+        if root_stems("shp").iter().any(|stem| dbf_stems.contains(stem)) {
+            return Some(SHAPEFILE_ZIP_MIME_TYPE);
+        }
     }
     None
 }
@@ -2573,6 +2616,105 @@ mod tests {
         assert_eq!(detect_mime_type_from_bytes(gpx10).unwrap(), GPX_MIME_TYPE);
         let decoy = br#"<?xml version="1.0"?><gpx xmlns="http://example.com/other"/>"#;
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
+    }
+
+    fn empty_dbf() -> Vec<u8> {
+        let mut dbf = vec![0u8; 33];
+        dbf[0] = 0x03;
+        dbf[8..10].copy_from_slice(&33u16.to_le_bytes());
+        dbf[10..12].copy_from_slice(&1u16.to_le_bytes());
+        dbf[32] = 0x0D;
+        dbf
+    }
+
+    fn minimal_shp_header() -> Vec<u8> {
+        let mut header = vec![0_u8; 100];
+        header[..4].copy_from_slice(&[0x00, 0x00, 0x27, 0x0A]);
+        header[24..28].copy_from_slice(&50_u32.to_be_bytes());
+        header[28..32].copy_from_slice(&1000_u32.to_le_bytes());
+        header[32..36].copy_from_slice(&1_i32.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn should_detect_shp_from_its_file_code_and_version() {
+        assert_eq!(
+            detect_mime_type_from_bytes(&minimal_shp_header()).unwrap(),
+            SHP_MIME_TYPE
+        );
+
+        let mut wrong_version = minimal_shp_header();
+        wrong_version[28] = 0;
+        assert_ne!(
+            detect_mime_type_from_bytes(&wrong_version).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
+
+        let truncated = &minimal_shp_header()[..60];
+        assert_ne!(
+            detect_mime_type_from_bytes(truncated).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
+    }
+
+    #[test]
+    fn should_not_type_a_shx_index_as_a_shp() {
+        let mut shx = minimal_shp_header();
+        shx.extend_from_slice(&50_u32.to_be_bytes());
+        shx.extend_from_slice(&10_u32.to_be_bytes());
+        assert_ne!(detect_mime_type_from_bytes(&shx).ok().as_deref(), Some(SHP_MIME_TYPE));
+    }
+
+    #[test]
+    #[cfg(feature = "office")]
+    fn should_detect_a_shapefile_bundle_from_a_root_shp_and_matching_dbf() {
+        let bundle = build_zip(&[("Roads.SHP", b"shp"), ("roads.dbf", b"dbf"), ("roads.shx", b"shx")]);
+        assert_eq!(detect_mime_type_from_bytes(&bundle).unwrap(), SHAPEFILE_ZIP_MIME_TYPE);
+
+        let no_dbf = build_zip(&[("roads.shp", b"shp")]);
+        assert_eq!(detect_mime_type_from_bytes(&no_dbf).unwrap(), ZIP_MIME_TYPE);
+        let other_stem = build_zip(&[("roads.shp", b"shp"), ("rivers.dbf", b"dbf")]);
+        assert_eq!(detect_mime_type_from_bytes(&other_stem).unwrap(), ZIP_MIME_TYPE);
+        let nested = build_zip(&[("data/roads.shp", b"shp"), ("data/roads.dbf", b"dbf")]);
+        assert_eq!(detect_mime_type_from_bytes(&nested).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    fn should_map_shp_and_shz_extensions() {
+        assert_eq!(EXT_TO_MIME.get("shp"), Some(&SHP_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("shz"), Some(&SHAPEFILE_ZIP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(SHP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(SHAPEFILE_ZIP_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_shp_and_zipped_shapefiles_through_the_shapefile_extractors() {
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+        let directory = tempdir().unwrap();
+
+        let shp_path = directory.path().join("points.shp");
+        std::fs::write(&shp_path, minimal_shp_header()).unwrap();
+        let result = crate::core::extractor::extract_file(&shp_path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(result.mime_type, SHP_MIME_TYPE);
+        assert!(result.content.contains("Point"), "{}", result.content);
+
+        let shz_path = directory.path().join("points.shz");
+        std::fs::write(
+            &shz_path,
+            build_zip(&[("points.shp", &minimal_shp_header()), ("points.dbf", &empty_dbf())]),
+        )
+        .unwrap();
+        let result = crate::core::extractor::extract_file(&shz_path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(result.mime_type, SHAPEFILE_ZIP_MIME_TYPE);
+        assert!(result.content.contains("Point"), "{}", result.content);
     }
 
     #[test]

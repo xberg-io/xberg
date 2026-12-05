@@ -310,13 +310,21 @@ alpine_repository_urls = (
 )
 epel = "https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm"
 source_label = "https://github.com/xberg-io/xberg"
-tessdata_best_url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${name}"
-tessdata_best_check = "sha256sum --strict -c /opt/tessdata-best/tessdata_best.sha256"
-tessdata_best_manifest = ("scripts/ci/tessdata/tessdata_best.revision", "scripts/ci/tessdata/tessdata_best.sha256")
+tessdata_best_url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${source_name}"
+tessdata_best_check = "sha256sum --strict -c manifest.sha256"
+tessdata_best_script = "scripts/ci/tessdata/fetch_best.sh"
+tessdata_best_invoke = 'RUN sh /opt/tessdata-best/fetch_best.sh /opt/tessdata-best "$XBERG_TESSDATA_LANGS"'
+tessdata_best_manifest = (
+    "scripts/ci/tessdata/tessdata_best.revision",
+    "scripts/ci/tessdata/tessdata_best.sha256",
+    "scripts/ci/tessdata/tessdata_best.all.sha256",
+    tessdata_best_script,
+)
+best_fetch = (root / tessdata_best_script).read_text()
 # Count duplicate literal URLs, including repositories in the standalone musl builder.
 external_urls = {
-    "core": (archive_urls["PDFIUM"], source_label, tessdata_best_url),
-    "full": (archive_urls["PDFIUM"], source_label, tessdata_best_url),
+    "core": (archive_urls["PDFIUM"], source_label),
+    "full": (archive_urls["PDFIUM"], source_label),
     "cli": (rustup_urls["musl"], archive_urls["PDFIUM"], source_label),
     "musl-build": (*alpine_repository_urls, rustup_urls["musl"], archive_urls["PDFIUM"]),
     "manylinux-node": (epel, rustup_urls["gnu"]),
@@ -340,7 +348,7 @@ def is_alpine_package_install(name, instruction, urls):
     return len(repository_steps) == 1 and apk_ort_install.fullmatch(repository_steps[0]) is not None
 
 
-def verify_variant(name, text, allowlist):
+def verify_variant(name, text, allowlist, fetch=best_fetch):
     source_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     commands = re.sub(r"\\\n[ \t]*", "", "\n".join(source_lines))
     instructions = [line.strip() for line in commands.splitlines() if line.strip()]
@@ -354,11 +362,18 @@ def verify_variant(name, text, allowlist):
     assert observed_urls == expected_urls, (
         name, "external URL inventory", dict(observed_urls - expected_urls), dict(expected_urls - observed_urls)
     )
-    if tessdata_best_url in expected_urls:
-        downloads = [line for line, urls in url_uses if tessdata_best_url in urls]
-        assert len(downloads) == 1 and downloads[0].find(tessdata_best_check) > downloads[0].find(tessdata_best_url), (
+    if name in ("core", "full"):
+        assert runs.count(tessdata_best_invoke) == 1, (name, "tessdata_best fetch invocation")
+        fetch_urls = literal_url.findall(fetch)
+        assert fetch_urls == [tessdata_best_url] and fetch.count(tessdata_best_url) == 1, (
+            name, "tessdata_best download URL"
+        )
+        assert fetch.find(tessdata_best_check) > fetch.find(tessdata_best_url) > 0, (
             name, "tessdata_best download/verify order"
         )
+        for source in tessdata_best_manifest:
+            assert (root / source).is_file(), source
+            assert allowlist.splitlines().count("!" + source) == 1, (name, source, "Docker allowlist")
         for source in tessdata_best_manifest:
             assert (root / source).is_file(), source
             assert allowlist.splitlines().count("!" + source) == 1, (name, source, "Docker allowlist")
@@ -521,7 +536,9 @@ if sys.argv[2] == "negative":
         (lambda: verify_variant("core", core.replace('tar -xzf "$PDFIUM_ARCHIVE"', 'tar -xzf unverified.tgz', 1), ignore), "archive extract count"),
         (lambda: verify_variant("core", core.replace("COPY " + verifier, "COPY scripts/other.sh", 1), ignore), "COPY source and destination"),
         (lambda: verify_variant("core", core, ignore.replace("!" + verifier, verifier)), "Docker allowlist"),
-        (lambda: verify_variant("core", swap(core, tessdata_best_check, "true"), ignore), "tessdata_best download/verify order"),
+        (lambda: verify_variant("core", core, ignore, swap(best_fetch, tessdata_best_check, "true")), "tessdata_best download/verify order"),
+        (lambda: verify_variant("core", core, ignore, swap(best_fetch, "tessdata_best/${revision}", "tessdata_best/main")), "tessdata_best download URL"),
+        (lambda: verify_variant("full", swap(variants["full"], tessdata_best_invoke, "RUN true"), ignore), "tessdata_best fetch invocation"),
         (lambda: verify_variant("full", variants["full"], swap(ignore, "!" + tessdata_best_manifest[1], tessdata_best_manifest[1])), "Docker allowlist"),
         (lambda: verify_variant("core", core + "\nRUN curl https://chromium-browser-snapshots.invalid\n", ignore), "snapshot endpoint"),
         (lambda: verify_variant("manylinux-node", variants["manylinux-node"] + "\nRUN curl https://sh.rustup.rs\n", ignore), "Rustup endpoint"),
@@ -540,8 +557,8 @@ if sys.argv[2] == "negative":
 else:
     assert sum(verify_variant(name, text, ignore) for name, text in variants.items()) == 8
     verify_rustup(variants)
-    assert sum(map(len, external_urls.values())) == 17
-    print("six Dockerfiles: 17 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
+    assert sum(map(len, external_urls.values())) == 15
+    print("six Dockerfiles: 15 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
 PYTHON
 }
 

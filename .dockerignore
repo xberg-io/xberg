@@ -41,6 +41,8 @@
 !scripts/ci/install-system-deps/verify-ocr-fixture.sh
 !scripts/ci/tessdata/tessdata_best.revision
 !scripts/ci/tessdata/tessdata_best.sha256
+!scripts/ci/tessdata/tessdata_best.all.sha256
+!scripts/ci/tessdata/fetch_best.sh
 
 # Re-exclude build artifacts inside allowed dirs
 **/target/
