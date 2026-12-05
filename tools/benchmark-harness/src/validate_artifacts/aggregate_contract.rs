@@ -440,19 +440,14 @@ fn validate_quality_projection(row: &PerFixtureRow, path: &Path) -> Result<()> {
             ),
         format!("{}: fixture-row quality projection mismatch", path.display()),
     )?;
-    let sidecar_projection = row
-        .quality
-        .as_ref()
-        .map_or((None, None, None, None, None, None), |quality| {
-            (
-                quality.f1_score_text_excluding_ignorable,
-                quality.table_teds,
-                quality.table_teds_structure,
-                quality.formula_edit_distance_hungarian,
-                quality.cer,
-                quality.wer,
-            )
-        });
+    let sidecar_projection = row.quality.as_ref().map_or((None, None, None, None), |quality| {
+        (
+            quality.f1_score_text_excluding_ignorable,
+            quality.table_teds,
+            quality.table_teds_structure,
+            quality.formula_edit_distance_hungarian,
+        )
+    });
     require(
         sidecar_projection
             == (
@@ -460,10 +455,16 @@ fn validate_quality_projection(row: &PerFixtureRow, path: &Path) -> Result<()> {
                 row.table_teds,
                 row.table_teds_structure,
                 row.formula_edit_distance_hungarian,
-                row.cer,
-                row.wer,
             ),
         format!("{}: fixture-row sidecar score projection mismatch", path.display()),
+    )?;
+    require(
+        row.quality
+            .as_ref()
+            .map(|quality| (quality.cer, quality.wer))
+            .unwrap_or_default()
+            == (row.cer, row.wer),
+        format!("{}: fixture-row cer/wer projection mismatch", path.display()),
     )
 }
 
