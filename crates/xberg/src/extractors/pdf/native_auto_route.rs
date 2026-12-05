@@ -115,6 +115,12 @@ async fn evaluate_auto_gate(
         native_script_pages: Vec::new(),
     };
     union_flagged_pages(route, &mut decision);
+    // A page whose native script OCR cannot read takes the rule for such pages, which keeps the native
+    // page when the OCR read drops the script, and not the band rule. ~keep
+    route
+        .outlined_ocr_pages
+        .band_kept
+        .retain(|page| !script.native_script_pages.contains(page));
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -244,7 +250,13 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
-    outlined.band_kept.clone_from(&margin_only);
+    // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
+    // checks of an ordinary failing page: the band rule would put its native lines back without them. ~keep
+    outlined.band_kept = margin_only
+        .iter()
+        .copied()
+        .filter(|page| !decision.failing_pages.contains(page))
+        .collect();
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
@@ -998,6 +1010,16 @@ mod outlined_pages_tests {
             vec![2],
             "page 3 already fails and loses the native-lines check"
         );
+    }
+
+    #[test]
+    fn a_margin_only_page_that_already_fails_takes_no_band_rule() {
+        let (mut outlined, mut decision) = (pages(&[], &[2, 3]), decision(vec![3], false));
+        apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert_eq!(outlined.band_kept, vec![2], "page 3 already fails and keeps its checks");
+        let mut failing = decision.failing_pages.clone();
+        failing.sort_unstable();
+        assert_eq!(failing, vec![2, 3]);
     }
 
     #[test]
