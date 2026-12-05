@@ -4094,57 +4094,96 @@ fn keep_adjacent_numbered_entries_as_list(paragraphs: &mut [PdfParagraph]) {
 /// of a row.
 const SECTION_LABEL_CELL_NEIGHBOURS: usize = 2;
 
+/// Points by which the left edges of two lines may differ when they start one column. A layout
+/// program sets the cells of a column at one position; the tolerance absorbs coordinate rounding.
+const SECTION_LABEL_COLUMN_TOLERANCE: f32 = 1.0;
+
+/// A line of a page as the section-label cell rule reads it.
+#[derive(Clone, Copy)]
+struct CellRuleLine {
+    baseline: f32,
+    left: f32,
+    paragraph: usize,
+    is_row: bool,
+    starts_paragraph: bool,
+}
+
 /// Take the heading level back from a section label that is one cell of a row.
 ///
 /// A table set without ruling lines arrives as one paragraph for each cell, and a cell in a
 /// heading's font (`§ 12` between `A` and `Filed`) is a value, not a section. A section label
 /// stands alone on its baseline, or beside at most its own title. It is a cell when other
-/// paragraphs have lines on its baseline and one of those lines stands as a row of its own.
-/// Beside columns of text it stays a heading: each line there continues into its column, so
-/// the line before or after it in its paragraph overlaps it across the page.
+/// paragraphs have lines on its baseline, one of those lines stands as a row of its own, and the
+/// row repeats in columns: the nearest paragraph above or below that starts in the label's
+/// column starts a row that holds a line starting where one of those lines starts. Only the first
+/// line of a paragraph opens a row, so a cell that wraps does not hide the row after it. Beside
+/// columns of text it stays a heading: each
+/// line there continues into its column, so the line before or after it in its paragraph
+/// overlaps it across the page. Between side notes it stays a heading too: no other row of the
+/// page lines up with it and with them.
 ///
-/// The baselines of the page are sorted once, so each label reads only the lines in its own
-/// baseline window, and the reading stops once the label is known to be a cell.
+/// The baselines of the page are sorted once and the left edges once, so each label reads only
+/// the lines of its own row and of the rows next to it in its column, and the reading stops once
+/// the label is known to be a cell.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
-    let labels: Vec<(usize, f32)> = paragraphs
+    let labels: Vec<(usize, f32, f32)> = paragraphs
         .iter()
         .enumerate()
         .filter(|(_, paragraph)| paragraph.heading_level.is_some())
         .filter_map(|(index, paragraph)| {
-            let baseline = paragraph.lines.first()?.baseline_y.filter(|y| y.is_finite())?;
-            is_letterless_section_label(paragraph_text_raw(paragraph).trim()).then_some((index, baseline))
+            let first = paragraph.lines.first()?;
+            let baseline = first.baseline_y.filter(|y| y.is_finite())?;
+            let left = Some(line_span_across(first).0).filter(|x| x.is_finite())?;
+            is_letterless_section_label(paragraph_text_raw(paragraph).trim()).then_some((index, baseline, left))
         })
         .collect();
     if labels.is_empty() {
         return;
     }
-    let mut lines_by_baseline: Vec<(f32, usize, bool)> = paragraphs
+    let mut lines: Vec<CellRuleLine> = paragraphs
         .iter()
         .enumerate()
         .flat_map(|(index, paragraph)| {
             paragraph.lines.iter().enumerate().filter_map(move |(position, line)| {
-                let baseline = line.baseline_y.filter(|y| y.is_finite())?;
-                Some((baseline, index, is_row_line(&paragraph.lines, position)))
+                Some(CellRuleLine {
+                    baseline: line.baseline_y.filter(|y| y.is_finite())?,
+                    left: Some(line_span_across(line).0).filter(|x| x.is_finite())?,
+                    paragraph: index,
+                    is_row: is_row_line(&paragraph.lines, position),
+                    starts_paragraph: position == 0,
+                })
             })
         })
         .collect();
-    lines_by_baseline.sort_by(|left, right| left.0.total_cmp(&right.0));
-    for (index, baseline) in labels {
-        let start = lines_by_baseline.partition_point(|&(y, _, _)| y < baseline - INLINE_STYLE_BASELINE_TOLERANCE);
-        let window = lines_by_baseline[start..]
-            .iter()
-            .take_while(|&&(y, _, _)| y <= baseline + INLINE_STYLE_BASELINE_TOLERANCE);
+    lines.sort_by(|left, right| left.baseline.total_cmp(&right.baseline));
+    let mut columns: Vec<(i64, f32, f32)> = lines
+        .iter()
+        .filter(|line| line.starts_paragraph)
+        .map(|line| (column_key(line.left), line.baseline, line.left))
+        .collect();
+    columns.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
+    for (index, baseline, left) in labels {
+        let rows = rows_beside_in_column(&columns, left, baseline);
+        if rows.iter().all(Option::is_none) {
+            continue;
+        }
         let mut neighbours: Vec<usize> = Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS);
         let mut beside_a_row_line = false;
-        for &(_, other, is_row) in window {
-            if other == index {
+        let mut in_a_column_of_rows = false;
+        for line in lines_on_baseline(&lines, baseline) {
+            if line.paragraph == index {
                 continue;
             }
-            beside_a_row_line |= is_row;
-            if !neighbours.contains(&other) {
-                neighbours.push(other);
+            beside_a_row_line |= line.is_row;
+            in_a_column_of_rows = in_a_column_of_rows
+                || rows
+                    .iter()
+                    .flatten()
+                    .any(|&row| lines_on_baseline(&lines, row).any(|other| starts_one_column(other.left, line.left)));
+            if !neighbours.contains(&line.paragraph) {
+                neighbours.push(line.paragraph);
             }
-            if beside_a_row_line && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
+            if beside_a_row_line && in_a_column_of_rows && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
                 paragraphs[index].heading_level = None;
                 break;
             }
@@ -4152,26 +4191,70 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
+/// The lines within the baseline tolerance of `baseline`, from lines sorted by baseline.
+fn lines_on_baseline(lines: &[CellRuleLine], baseline: f32) -> impl Iterator<Item = &CellRuleLine> {
+    let start = lines.partition_point(|line| line.baseline < baseline - INLINE_STYLE_BASELINE_TOLERANCE);
+    lines[start..]
+        .iter()
+        .take_while(move |line| line.baseline <= baseline + INLINE_STYLE_BASELINE_TOLERANCE)
+}
+
+fn starts_one_column(left: f32, other: f32) -> bool {
+    (left - other).abs() <= SECTION_LABEL_COLUMN_TOLERANCE
+}
+
+/// The bucket of a left edge in the column index; two edges that start one column lie in the
+/// same bucket or in buckets next to each other.
+fn column_key(left: f32) -> i64 {
+    (left / SECTION_LABEL_COLUMN_TOLERANCE).floor() as i64
+}
+
+/// The baselines of the nearest rows below and above `baseline` that a paragraph starting at
+/// `left` opens, from `(column_key, baseline, left)` entries of first lines sorted by key, then
+/// baseline.
+fn rows_beside_in_column(columns: &[(i64, f32, f32)], left: f32, baseline: f32) -> [Option<f32>; 2] {
+    let key = column_key(left);
+    let in_column = |&&(_, y, x): &&(i64, f32, f32)| {
+        starts_one_column(x, left) && (y - baseline).abs() > INLINE_STYLE_BASELINE_TOLERANCE
+    };
+    let mut rows: [Option<f32>; 2] = [None, None];
+    for bucket_key in key.saturating_sub(1)..=key.saturating_add(1) {
+        let start = columns.partition_point(|&(k, _, _)| k < bucket_key);
+        let end = start + columns[start..].partition_point(|&(k, _, _)| k == bucket_key);
+        let bucket = &columns[start..end];
+        let split = bucket.partition_point(|&(_, y, _)| y < baseline);
+        if let Some(&(_, y, _)) = bucket[..split].iter().rev().find(in_column) {
+            rows[0] = Some(rows[0].map_or(y, |row: f32| row.max(y)));
+        }
+        if let Some(&(_, y, _)) = bucket[split..].iter().find(in_column) {
+            rows[1] = Some(rows[1].map_or(y, |row: f32| row.min(y)));
+        }
+    }
+    rows
+}
+
+/// The span of a line across the page: the start of its first glyph and the end of its last.
+fn line_span_across(line: &super::types::PdfLine) -> (f32, f32) {
+    line.segments
+        .iter()
+        .map(SegmentData::upright_advance_extent)
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(start, end), (left, right)| {
+            (start.min(left), end.max(right))
+        })
+}
+
 /// Whether the line at `position` stands as a row of its own: neither line next to it in its
 /// paragraph overlaps it across the page. A line of a column of text has a neighbour above or
 /// below it that covers the same span; a paragraph that joins the end of one table row to the
 /// start of the next holds lines at different places across the page.
 fn is_row_line(lines: &[super::types::PdfLine], position: usize) -> bool {
-    let across = |line: &super::types::PdfLine| {
-        line.segments
-            .iter()
-            .map(SegmentData::upright_advance_extent)
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(start, end), (left, right)| {
-                (start.min(left), end.max(right))
-            })
-    };
-    let (start, end) = across(&lines[position]);
+    let (start, end) = line_span_across(&lines[position]);
     [position.checked_sub(1), position.checked_add(1)]
         .into_iter()
         .flatten()
         .filter_map(|other| lines.get(other))
         .all(|other| {
-            let (other_start, other_end) = across(other);
+            let (other_start, other_end) = line_span_across(other);
             other_end <= start || end <= other_start
         })
 }

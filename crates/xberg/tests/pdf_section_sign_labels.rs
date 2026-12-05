@@ -124,10 +124,12 @@ fn build_pdf(pages: &[Vec<u8>]) -> Vec<u8> {
 
 fn extract(label: &str, pages: &[Vec<u8>]) -> String {
     // Per-call directory: the tests run in parallel and a shared path lets one overwrite the
-    // fixture of another. ~keep
-    let dir = std::env::temp_dir().join(format!("section-sign-{}-{label}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    let path = dir.join("fixture.pdf");
+    // fixture of another. The directory goes when `dir` drops, also when an assertion fails. ~keep
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("section-sign-{label}-"))
+        .tempdir()
+        .expect("scratch dir");
+    let path = dir.path().join("fixture.pdf");
     std::fs::write(&path, build_pdf(pages)).expect("write fixture");
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
@@ -135,7 +137,6 @@ fn extract(label: &str, pages: &[Vec<u8>]) -> String {
         ..Default::default()
     };
     let result = extract_uri_document_blocking(&path, None, &config).expect("fixture must extract");
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         result.content.contains("Subpart A General Provisions"),
         "the body of the page is extracted: {}",
@@ -279,6 +280,33 @@ fn a_sign_followed_by_a_row_of_values_is_not_a_heading() {
         !has_heading(&content, "\u{a7} 12 14 16 18"),
         "a row of values is no section: {content}"
     );
+}
+
+#[test]
+fn a_section_label_between_side_notes_is_a_heading() {
+    let notes = [
+        text_at(150.0, 520.0, 14.0, "\u{a7} 12", true),
+        text_at(20.0, 520.0, 9.0, "Amended", false),
+        text_at(530.0, 520.0, 9.0, "Note 4", false),
+    ]
+    .concat();
+    let content = extract("side-notes", &[page(notes)]);
+    assert!(
+        has_heading(&content, "\u{a7} 12"),
+        "a heading between side notes: {content}"
+    );
+}
+
+#[test]
+fn a_contents_row_keeps_its_section_label_a_heading() {
+    let row = [
+        text_at(72.0, 520.0, 14.0, "\u{a7} 12", true),
+        text_at(150.0, 520.0, 11.0, "Filed", false),
+        text_at(520.0, 520.0, 11.0, "14", false),
+    ]
+    .concat();
+    let content = extract("contents-row", &[page(row)]);
+    assert!(has_heading(&content, "\u{a7} 12"), "a contents row: {content}");
 }
 
 #[test]

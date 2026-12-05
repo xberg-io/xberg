@@ -134,13 +134,16 @@ fn a_section_sign_cell_in_a_row_of_cells_is_not_a_heading() {
         cell("\u{a7} 12\u{2013}", 200.0, 498.0, true),
         cell("14", 200.0, 482.0, true),
         cell("Filed", 330.0, 498.0, false),
+        cell("B", 72.0, 460.0, false),
+        cell("\u{a7} 15", 200.0, 460.0, true),
+        cell("Open", 330.0, 460.0, false),
     ];
     stacked[2].width = 20.0;
     let gaps = compute_paragraph_gap_ys(&stacked);
     let stacked = blocks_to_paragraphs(stacked, &heading_map, &gaps);
     let two_lines = stacked
         .iter()
-        .find(|paragraph| paragraph_text_raw(paragraph).trim().starts_with('\u{a7}'))
+        .find(|paragraph| paragraph_text_raw(paragraph).trim().starts_with("\u{a7} 12"))
         .expect("label paragraph");
     assert_eq!(two_lines.lines.len(), 2, "the label runs over two lines");
     assert_eq!(
@@ -689,14 +692,35 @@ fn placed_paragraph(text: &str, lines: &[(f32, f32, f32)]) -> PdfParagraph {
     paragraph
 }
 
-/// The heading level the label keeps beside the given paragraphs.
-fn label_level_beside(neighbours: Vec<PdfParagraph>) -> Option<u8> {
-    let mut label = placed_paragraph("\u{a7} 12", &[(200.0, 30.0, 498.0)]);
+/// The heading level a label at x 200 on baseline 498 keeps among the given paragraphs.
+fn label_level_among(others: Vec<PdfParagraph>) -> Option<u8> {
+    label_level_at(200.0, others)
+}
+
+/// The heading level a label at `x` on baseline 498 keeps among the given paragraphs.
+fn label_level_at(x: f32, others: Vec<PdfParagraph>) -> Option<u8> {
+    let mut label = placed_paragraph("\u{a7} 12", &[(x, 30.0, 498.0)]);
     label.heading_level = Some(2);
     let mut paragraphs = vec![label];
-    paragraphs.extend(neighbours);
+    paragraphs.extend(others);
     demote_section_label_cells(&mut paragraphs);
     paragraphs[0].heading_level
+}
+
+/// One cell of a row on `baseline` for each `(x, text)`.
+fn placed_row(cells: &[(f32, &str)], baseline: f32) -> Vec<PdfParagraph> {
+    cells
+        .iter()
+        .map(|&(x, text)| placed_paragraph(text, &[(x, 30.0, baseline)]))
+        .collect()
+}
+
+/// The heading level the label keeps beside the given paragraphs, under a header row whose
+/// columns start at x 72, 200 and 330.
+fn label_level_beside(neighbours: Vec<PdfParagraph>) -> Option<u8> {
+    let mut others = placed_row(&[(72.0, "Item"), (200.0, "Section"), (330.0, "Note")], 520.0);
+    others.extend(neighbours);
+    label_level_among(others)
 }
 
 /// A line on the label's baseline is one within the baseline tolerance on either side, and one
@@ -762,6 +786,93 @@ fn a_row_line_has_no_overlapping_line_before_or_after_it() {
     assert!(
         !is_row_line(&lines(&[(150.0, 120.0), (150.0, 120.0), (150.0, 120.0)]), 1),
         "a middle line of a column"
+    );
+}
+
+/// A cell stands in a column of rows: the nearest row above or below in the label's column holds
+/// a line that starts where one of the label's neighbours starts. Without such a row the label
+/// stays a heading.
+#[test]
+fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
+    let with_rows = |rows: &[(&[(f32, &str)], f32)]| {
+        let mut others = placed_row(&[(72.0, "A"), (330.0, "Filed")], 498.0);
+        for &(cells, baseline) in rows {
+            others.extend(placed_row(cells, baseline));
+        }
+        label_level_among(others)
+    };
+    let tolerance = SECTION_LABEL_COLUMN_TOLERANCE;
+    assert_eq!(
+        with_rows(&[(&[(200.0, "Section"), (72.0, "Item")], 520.0)]),
+        None,
+        "a row above"
+    );
+    assert_eq!(
+        with_rows(&[(&[(200.0, "\u{a7} 13"), (330.0, "Open")], 476.0)]),
+        None,
+        "a row below"
+    );
+    assert_eq!(with_rows(&[]), Some(2), "no other row");
+    assert_eq!(
+        with_rows(&[(&[(200.0, "Section")], 520.0)]),
+        Some(2),
+        "a row with no line under a neighbour"
+    );
+    assert_eq!(
+        with_rows(&[(&[(72.0, "Item"), (330.0, "Note")], 520.0)]),
+        Some(2),
+        "a row with no line under the label"
+    );
+    assert_eq!(
+        with_rows(&[(&[(200.0 + tolerance, "Section"), (72.0 - tolerance, "Item")], 520.0)]),
+        None,
+        "edges within the tolerance start one column"
+    );
+    assert_eq!(
+        with_rows(&[(&[(200.0 + 2.0 * tolerance, "Section"), (72.0, "Item")], 520.0)]),
+        Some(2),
+        "control: a line past the tolerance from the label"
+    );
+    assert_eq!(
+        with_rows(&[(&[(200.0, "Section"), (72.0 + 2.0 * tolerance, "Item")], 520.0)]),
+        Some(2),
+        "control: a line past the tolerance from the neighbour"
+    );
+    assert_eq!(
+        with_rows(&[
+            (&[(200.0, "Title")], 520.0),
+            (&[(200.0, "Section"), (72.0, "Item")], 542.0)
+        ]),
+        Some(2),
+        "the nearest row in the label's column decides"
+    );
+}
+
+/// A heading can stand between two side notes on its baseline. No other row of the page lines up
+/// with the heading and the notes, so it stays a heading, also above a column of text that starts
+/// where the heading starts. When a row below repeats the notes' column, the label is a cell.
+#[test]
+fn a_section_sign_heading_between_side_notes_stays_a_heading() {
+    let with_text_below = |x: f32, below: Vec<PdfParagraph>| {
+        let mut others = placed_row(&[(20.0, "Amended"), (530.0, "Note 4")], 498.0);
+        others.push(placed_paragraph(
+            "The committee shall publish the tables each quarter and keep a copy",
+            &[(x, 300.0, 470.0), (x, 300.0, 456.0), (x, 300.0, 442.0)],
+        ));
+        others.extend(below);
+        label_level_at(x, others)
+    };
+    for x in [150.0, 72.0] {
+        assert_eq!(
+            with_text_below(x, Vec::new()),
+            Some(2),
+            "a heading at x {x} between side notes"
+        );
+    }
+    assert_eq!(
+        with_text_below(150.0, placed_row(&[(20.0, "Repealed")], 470.0)),
+        None,
+        "control: a row below that starts under a note and under the label makes the label a cell"
     );
 }
 
