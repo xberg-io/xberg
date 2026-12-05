@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-Xberg supports 107 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 112 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -59,6 +59,9 @@ Xberg supports 107 formats across 140 unique file extensions and accepts 53 comp
 | Format | Extensions | MIME Type           | Capabilities                                          |
 | ------ | ---------- | ------------------- | ----------------------------------------------------- |
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
+| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature sample |
+| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Geometry summary plus dBASE fields and sample rows |
+| ASCII DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |
 
@@ -107,6 +110,8 @@ Xberg supports 107 formats across 140 unique file extensions and accepts 53 comp
 | XHTML | `.xhtml`, `.xht` | `application/xhtml+xml` | XML-serialized HTML extraction and metadata |
 | XML              | `.xml`          | `application/xml`       | DOM parsing, namespace handling, text extraction, structure analysis               |
 | KML              | `.kml`          | `application/vnd.google-earth.kml+xml` | Geographic features through structural XML extraction                |
+| KMZ              | `.kmz`          | `application/vnd.google-earth.kmz`     | Zipped KML: the root `doc.kml` is extracted like a standalone KML    |
+| GPX              | `.gpx`          | `application/gpx+xml`                  | Waypoints, route and track summaries (GPX 1.0 and 1.1)               |
 
 ### Structured Data Formats
 

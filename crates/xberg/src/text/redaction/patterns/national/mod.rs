@@ -10,6 +10,11 @@
 
 mod context;
 pub(crate) mod de;
+pub(crate) mod es;
+pub(crate) mod fr;
+pub(crate) mod it;
+pub(crate) mod nl;
+pub(crate) mod pl;
 pub(crate) mod validate;
 
 use super::BorrowedMatch;
@@ -18,6 +23,7 @@ use context::KeywordContext;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::mem::size_of;
+use std::ops::Range;
 
 /// Bytes before and after a candidate searched for a keyword of a contextual detector.
 pub const KEYWORD_WINDOW: usize = 48;
@@ -43,6 +49,10 @@ pub struct Detector {
     pub candidate: &'static Lazy<Regex>,
     /// Validator run on each candidate span.
     pub validate: fn(&str) -> bool,
+    /// Byte range of the candidate that is reported, when the candidate holds
+    /// more than the identifier (a machine-readable zone line); the validator
+    /// still sees the whole candidate.
+    pub report: Option<Range<usize>>,
     /// Whether a keyword is required.
     pub tier: Tier,
     /// Keywords matched ASCII-case-insensitively as whole words; they also rank
@@ -51,7 +61,14 @@ pub struct Detector {
 }
 
 /// Every country's detector table, in registry order.
-static REGISTRY: &[&[Detector]] = &[&de::DETECTORS];
+static REGISTRY: &[&[Detector]] = &[
+    &de::DETECTORS,
+    &fr::DETECTORS,
+    &es::DETECTORS,
+    &it::DETECTORS,
+    &nl::DETECTORS,
+    &pl::DETECTORS,
+];
 
 /// Every detector with its registry position.
 pub(crate) fn registry() -> impl Iterator<Item = (usize, &'static Detector)> {
@@ -142,14 +159,19 @@ pub(super) fn visit_matches<'s, E>(
     let mut hits = Vec::new();
     for (index, detector) in detectors(category, countries) {
         for m in detector.candidate.find_iter(text) {
+            let validated = (detector.validate)(m.as_str());
+            let (start, end) = match &detector.report {
+                Some(range) => (m.start() + range.start, m.start() + range.end),
+                None => (m.start(), m.end()),
+            };
             let matched = BorrowedMatch {
-                start: m.start(),
-                end: m.end(),
-                text: m.as_str(),
+                start,
+                end,
+                text: &text[start..end],
                 detector: None,
             };
             candidate(matched)?;
-            if !(detector.validate)(matched.text) {
+            if !validated {
                 continue;
             }
             let keyword = context.has_keyword(index, detector.keywords, (matched.start, matched.end), scratch)?;
@@ -219,11 +241,11 @@ mod tests {
     #[test]
     fn detectors_are_filtered_by_country() {
         let german = vec!["DE".to_string()];
-        let french = vec!["FR".to_string()];
+        let british = vec!["GB".to_string()];
         assert!(detectors(&PiiCategory::TaxId, &german).count() > 0);
         assert!(detectors(&PiiCategory::TaxId, &[]).count() > 0);
-        assert_eq!(detectors(&PiiCategory::TaxId, &french).count(), 0);
-        assert_eq!(streams(&PiiCategory::TaxId, &french), 0);
+        assert_eq!(detectors(&PiiCategory::TaxId, &british).count(), 0);
+        assert_eq!(streams(&PiiCategory::TaxId, &british), 0);
         assert!(streams(&PiiCategory::TaxId, &german) > 0);
     }
 
@@ -327,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn supported_countries_lists_germany() {
-        assert_eq!(supported_countries(), vec!["DE"]);
+    fn supported_countries_lists_every_country_with_detectors() {
+        assert_eq!(supported_countries(), vec!["DE", "ES", "FR", "IT", "NL", "PL"]);
     }
 }

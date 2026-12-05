@@ -64,6 +64,8 @@ fn successful_result() -> BenchmarkResult {
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
             quality_score: 0.85,
             missing_tokens: vec![("invoice".to_string(), 2)],
             extra_tokens: vec![("garble".to_string(), 1)],

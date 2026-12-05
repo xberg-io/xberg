@@ -76,6 +76,8 @@ Core and Full each have a twin with Tesseract's `tessdata_best` models, which ar
 
 They ship the best models for the image languages plus `jpn_vert`, `kor`, `osd` and `equ` in `/usr/share/xberg/tessdata/best` and set `XBERG_OCR_TESSDATA_MODEL=best`, so OCR needs no download. Do not set `TESSDATA_PREFIX` on them: it is used as given for every model set and would replace the best models. Setting `XBERG_OCR_TESSDATA_MODEL=fast` on a best image goes back to the fast models.
 
+To add languages beyond the image set, build the Dockerfile yourself. The best targets take `--build-arg XBERG_TESSDATA_LANGS=deu_latf,frk` (pinned, SHA-256 verified); the default `fast` target takes `--build-arg XBERG_TESSDATA_FAST_LANGS=deu_frak,frk`, which installs the Debian package `tesseract-ocr-<code>` for each code (`_` becomes `-`) and fails the build for a code Debian does not package. Both default to no extra languages, and the published images are unchanged.
+
 :::note[CPU only]
 All published Docker images (Core, Full, and CLI) run ONNX Runtime on CPU. There is no published GPU/CUDA image. GPU acceleration is available, but requires building from source with the `cuda` feature against a CUDA-enabled ONNX Runtime — the prebuilt ORT binaries these images ship with do not include CUDA support. See [GPU Acceleration](/getting-started/installation/#gpu-acceleration).
 :::

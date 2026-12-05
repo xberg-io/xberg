@@ -17,6 +17,8 @@ struct RecoveryBackend {
     calls: Arc<AtomicUsize>,
     cancel_during_recovery: Option<(crate::cancellation::CancellationToken, bool)>,
     observed_content_cap: Option<Arc<AtomicUsize>>,
+    /// Reported as a 0-100 legibility confidence when set.
+    mean_text_conf: Option<f64>,
 }
 
 impl Plugin for RecoveryBackend {
@@ -45,6 +47,12 @@ impl OcrBackend for RecoveryBackend {
     fn page_orientation_handling(&self) -> PageOrientationHandling {
         PageOrientationHandling::RequiresUpright
     }
+    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
+        match self.mean_text_conf {
+            Some(_) => crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            None => crate::plugins::ConfidenceSemantics::Uncalibrated,
+        }
+    }
     async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert!(
@@ -63,10 +71,17 @@ impl OcrBackend for RecoveryBackend {
                 return Err(crate::XbergError::Cancelled);
             }
         }
-        Ok(ExtractedDocument {
+        let mut result = ExtractedDocument {
             content: RECOVERED.to_string(),
             ..Default::default()
-        })
+        };
+        if let Some(confidence) = self.mean_text_conf {
+            result
+                .metadata
+                .additional
+                .insert("mean_text_conf".into(), serde_json::json!(confidence));
+        }
+        Ok(result)
     }
 }
 
@@ -84,6 +99,7 @@ fn register_backend() -> (BackendGuard, Arc<AtomicUsize>) {
         calls: calls.clone(),
         cancel_during_recovery: None,
         observed_content_cap: None,
+        mean_text_conf: None,
     }))
     .unwrap();
     (BackendGuard, calls)
@@ -194,6 +210,16 @@ async fn run_case_with_image_capture(
     page_index_offset: usize,
     capture_images: bool,
 ) -> OcrRunResult<OcrPipelineOutput> {
+    run_case_with_thresholds(content, source, page_index_offset, capture_images, None).await
+}
+
+async fn run_case_with_thresholds(
+    content: Option<&[u8]>,
+    source: Option<&xberg_native_pdf::PdfDocument>,
+    page_index_offset: usize,
+    capture_images: bool,
+    quality_thresholds: Option<crate::core::config::OcrQualityThresholds>,
+) -> OcrRunResult<OcrPipelineOutput> {
     let pipeline: OcrPipelineConfig = serde_json::from_value(serde_json::json!({
         "stages": [{"backend": BACKEND, "priority": 1}],
     }))
@@ -211,6 +237,7 @@ async fn run_case_with_image_capture(
             backend: BACKEND.to_string(),
             security_limits: Some(limits),
             pipeline: Some(pipeline.clone()),
+            quality_thresholds,
             ..Default::default()
         }),
         ..Default::default()
@@ -380,6 +407,7 @@ async fn assert_cancellation_during_recovery(return_content: bool) {
         calls: calls.clone(),
         cancel_during_recovery: Some((token.clone(), return_content)),
         observed_content_cap: None,
+        mean_text_conf: None,
     }))
     .unwrap();
     let _guard = BackendGuard;
@@ -491,6 +519,7 @@ async fn assert_recovery_uses_the_lower_explicit_cap(extraction_cap: usize, ocr_
         calls: calls.clone(),
         cancel_during_recovery: None,
         observed_content_cap: Some(observed.clone()),
+        mean_text_conf: None,
     }))
     .unwrap();
     let _guard = BackendGuard;
@@ -784,6 +813,7 @@ fn two_jpeg_page_backend(
         calls: calls.clone(),
         cancel_during_recovery,
         observed_content_cap: None,
+        mean_text_conf: None,
     }))
     .unwrap();
     (BackendGuard, calls)
@@ -847,6 +877,69 @@ async fn page_with_two_stored_jpegs_is_not_recovered_as_a_complete_page() {
             .is_none()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+async fn run_low_confidence_detached_case(discard: bool) -> (OcrRunResult<OcrPipelineOutput>, usize) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+        calls: calls.clone(),
+        cancel_during_recovery: None,
+        observed_content_cap: None,
+        mean_text_conf: Some(40.0),
+    }))
+    .unwrap();
+    let _guard = BackendGuard;
+    let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
+    let thresholds = crate::core::config::OcrQualityThresholds {
+        discard_suspected_ocr_noise: discard,
+        ..Default::default()
+    };
+    let result = run_case_with_thresholds(None, Some(&doc), 0, false, Some(thresholds)).await;
+    (result, calls.load(Ordering::SeqCst))
+}
+
+/// After every stage fails, the pipeline's detached-page recovery keeps a low-confidence read
+/// with the retained-noise warning when the caller keeps suspected noise.
+#[tokio::test]
+#[serial_test::serial]
+async fn failed_pipeline_keeps_a_low_confidence_detached_read_with_a_warning() {
+    let (result, calls) = run_low_confidence_detached_case(false).await;
+    let output = result.unwrap_or_else(|failed| panic!("{:?}", failed.error));
+    assert_eq!(calls, 1);
+    assert_eq!(output.0, RECOVERED);
+    let document = output
+        .3
+        .expect("the recovery warnings are attached to the recovered text");
+    let noise_warnings = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| super::super::scoring::is_retained_noise_warning(warning))
+        .collect::<Vec<_>>();
+    assert_eq!(noise_warnings.len(), 1, "{:?}", document.processing_warnings);
+    assert!(
+        noise_warnings[0]
+            .message
+            .contains("mean confidence 40% of scale is below threshold"),
+        "{:?}",
+        noise_warnings[0]
+    );
+}
+
+/// After every stage fails, the pipeline's detached-page recovery refuses a low-confidence read
+/// when the caller discards suspected noise, so the page fails instead of returning it.
+#[tokio::test]
+#[serial_test::serial]
+async fn failed_pipeline_refuses_a_low_confidence_detached_read_when_noise_is_discarded() {
+    let (result, calls) = run_low_confidence_detached_case(true).await;
+    let Err(failed) = result else {
+        panic!("a discarded read left the page read");
+    };
+    assert_eq!(
+        calls, 1,
+        "the backend read the embedded image before the read was refused"
+    );
+    let error = failed.error.to_string();
+    assert!(error.contains("All OCR pipeline backends failed"), "{error}");
 }
 
 #[path = "stored_jpeg_recovery_tests.rs"]

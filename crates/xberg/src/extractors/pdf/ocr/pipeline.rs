@@ -1281,6 +1281,7 @@ struct MixedOcrContext<'a> {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     orientation_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
     pipeline_stage_config: ExtractionConfig,
+    vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
     backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     direct_prose_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
@@ -1640,6 +1641,11 @@ impl<'a> MixedOcrContext<'a> {
             }
         }
 
+        let vlm_escalation = routing
+            .ocr_config_resolved
+            .vlm_escalation_max_pages
+            .map(|limit| std::sync::Arc::new(super::vlm_escalation::VlmEscalationBudget::new(limit)));
+
         Ok(Some(Self {
             native_text,
             boundaries,
@@ -1669,6 +1675,7 @@ impl<'a> MixedOcrContext<'a> {
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             orientation_retry: routing.orientation_retry,
             pipeline_stage_config: routing.pipeline_stage_config,
+            vlm_escalation,
             backend: routing.backend,
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             direct_prose_retry: routing.direct_prose_retry,
@@ -1835,6 +1842,7 @@ impl<'a> MixedOcrContext<'a> {
                 .single_native_type0_page
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
+            vlm_escalation: self.vlm_escalation.clone(),
             ..Default::default()
         }
     }
@@ -3170,6 +3178,7 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
+                vlm_escalation: self.vlm_escalation.clone(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -6459,6 +6468,8 @@ pub(crate) struct PageOcrHints {
     pub(crate) single_native_type0_page: Option<std::sync::Arc<str>>,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) native_coverage_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    /// Pages left for automatic VLM escalation in this document; `None` is unlimited.
+    pub(crate) vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -7228,8 +7239,9 @@ pub(super) fn attach_ocr_pipeline_stage_warnings(
     text: &str,
     unavailable_backends: &[String],
     stage_failures: &[(String, crate::XbergError)],
+    escalation_skips: &[String],
 ) -> Option<crate::types::internal::InternalDocument> {
-    if unavailable_backends.is_empty() && stage_failures.is_empty() {
+    if unavailable_backends.is_empty() && stage_failures.is_empty() && escalation_skips.is_empty() {
         return doc;
     }
 
@@ -7249,6 +7261,12 @@ pub(super) fn attach_ocr_pipeline_stage_warnings(
             message: std::borrow::Cow::Owned(format!(
                 "OCR fallback backend '{backend}' failed and was skipped: {error}"
             )),
+        });
+    }
+    for skip in escalation_skips {
+        retained_doc.processing_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr_pipeline"),
+            message: std::borrow::Cow::Owned(skip.clone()),
         });
     }
 
@@ -8019,6 +8037,33 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     outcome.text = join_pipeline_xobject_text(&outcome.page_texts, config, &mut budget)?;
     Ok(Some(outcome))
 }
+/// Whether a page's retry read survives the caller's thresholds. No page-level assessment runs
+/// after this route, so a noisy read kept under `discard_suspected_ocr_noise = false` warns here.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn keep_page_retry_read(
+    recovery: &mut XObjectRecoveryOutcome,
+    page_idx: usize,
+    thresholds: &crate::core::config::OcrQualityThresholds,
+    semantics: crate::plugins::ConfidenceSemantics,
+) -> bool {
+    let mut assessment = Vec::new();
+    let acceptance = accept_or_reject_ocr_page(
+        page_idx,
+        recovery.text.clone(),
+        thresholds,
+        &mut assessment,
+        None,
+        semantics,
+        recovery.mean_confidence,
+    );
+    if acceptance.discarded {
+        return false;
+    }
+    for warning in assessment {
+        crate::core::diagnostics::push_warning_deduped(&mut recovery.warnings, warning);
+    }
+    true
+}
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 async fn recover_pipeline_page_from_image_xobjects(
     doc: &xberg_native_pdf::PdfDocument,
@@ -8058,9 +8103,17 @@ async fn recover_pipeline_page_from_image_xobjects(
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled);
     }
-    let Some(recovery) = recovery else {
+    let Some(mut recovery) = recovery else {
         return Ok(None);
     };
+    if !keep_page_retry_read(
+        &mut recovery,
+        page_idx,
+        &route_noise_thresholds(config),
+        backend.confidence_semantics(),
+    ) {
+        return Ok(None);
+    }
     let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
     append_pipeline_xobject_page(&mut outcome, recovery, page_idx, 0, true);
     if !outcome.has_content() {
@@ -8911,6 +8964,7 @@ async fn run_ocr_pipeline_stages(
     stages.sort_by_key(|b| std::cmp::Reverse(b.priority));
 
     let requested_backends: Vec<String> = stages.iter().map(|s| s.backend.clone()).collect();
+    let first_requested_backend = requested_backends.first().cloned();
     let (available_stages, unavailable_backends): (Vec<_>, Vec<_>) = {
         let registry = get_ocr_backend_registry();
         let registry = registry.read();
@@ -8976,7 +9030,37 @@ async fn run_ocr_pipeline_stages(
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     let sparse_trial = false;
 
-    for stage in &available_stages {
+    let vlm_escalation = inputs
+        .page_ocr_hints
+        .as_ref()
+        .and_then(|hints| hints.vlm_escalation.clone());
+
+    let mut escalation_skips: Vec<String> = Vec::new();
+
+    for (stage_position, stage) in available_stages.iter().enumerate() {
+        let first_requested = super::vlm_escalation::is_first_requested(
+            stage_position,
+            &stage.backend,
+            first_requested_backend.as_deref(),
+        );
+        if !super::vlm_escalation::stage_admitted(
+            vlm_escalation.as_deref(),
+            first_requested,
+            &stage.backend,
+            inputs.page_index_offset,
+        ) {
+            tracing::debug!(
+                backend = %stage.backend,
+                page = inputs.page_index_offset + 1,
+                "Pipeline: VLM escalation skipped, per-document page limit reached"
+            );
+            escalation_skips.push(format!(
+                "VLM escalation skipped for page {}: the per-document limit of {} pages was reached.",
+                inputs.page_index_offset + 1,
+                vlm_escalation.as_deref().map_or(0, |budget| budget.limit()),
+            ));
+            continue;
+        }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         if sparse_trial && (!automatic_paddle || stage.backend != "tesseract") {
             return Err(sparse_glyph_read::declined());
@@ -9166,8 +9250,13 @@ async fn run_ocr_pipeline_stages(
                     }
                     // ~keep Attach prior-stage diagnostics before this accepted-stage early
                     // return; otherwise successful fallback silently erases why it ran.
-                    let stage_doc =
-                        attach_ocr_pipeline_stage_warnings(stage_doc, &text, &unavailable_backends, &stage_failures);
+                    let stage_doc = attach_ocr_pipeline_stage_warnings(
+                        stage_doc,
+                        &text,
+                        &unavailable_backends,
+                        &stage_failures,
+                        &escalation_skips,
+                    );
                     return Ok((
                         text,
                         stage_tables,
@@ -9315,7 +9404,13 @@ async fn run_ocr_pipeline_stages(
                     selection
                 )),
             });
-            let doc = attach_ocr_pipeline_stage_warnings(Some(doc), &text, &unavailable_backends, &stage_failures);
+            let doc = attach_ocr_pipeline_stage_warnings(
+                Some(doc),
+                &text,
+                &unavailable_backends,
+                &stage_failures,
+                &escalation_skips,
+            );
             Ok((
                 text,
                 tables,
@@ -9371,8 +9466,13 @@ async fn run_ocr_pipeline_stages(
                         .then(|| plain_budget_recovery_list_document(&recovery, config))
                         .flatten()
                 });
-                let doc =
-                    attach_ocr_pipeline_stage_warnings(doc, &recovery.text, &unavailable_backends, &stage_failures);
+                let doc = attach_ocr_pipeline_stage_warnings(
+                    doc,
+                    &recovery.text,
+                    &unavailable_backends,
+                    &stage_failures,
+                    &escalation_skips,
+                );
                 let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);
                 if let Some(doc) = doc.as_mut() {
                     merge_ocr_page_failures(&mut doc.ocr_page_failures, std::mem::take(&mut recovery.page_failures));
