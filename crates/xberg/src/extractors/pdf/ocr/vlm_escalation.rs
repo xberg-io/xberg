@@ -19,7 +19,6 @@ pub(crate) struct VlmEscalationBudget {
 }
 
 impl VlmEscalationBudget {
-    #[cfg(any(test, feature = "pdf"))]
     pub(crate) fn new(limit: usize) -> Self {
         Self {
             limit,

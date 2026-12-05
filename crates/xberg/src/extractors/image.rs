@@ -4014,6 +4014,11 @@ impl ImageExtractor {
                 known_full_page_scan: true,
                 single_block_pages: None,
                 native_page_layers: None,
+                vlm_escalation: config
+                    .ocr
+                    .as_ref()
+                    .and_then(|ocr| ocr.vlm_escalation_max_pages)
+                    .map(|limit| std::sync::Arc::new(crate::extractors::pdf::ocr::VlmEscalationBudget::new(limit))),
                 ..Default::default()
             }),
         ))

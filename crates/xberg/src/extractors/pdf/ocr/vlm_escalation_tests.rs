@@ -89,3 +89,12 @@ fn a_later_vlm_stage_takes_a_slot_and_repeats_are_free() {
     assert!(stage_admitted(Some(&budget), 1, "vlm", 3));
     assert!(!stage_admitted(Some(&budget), 1, "vlm", 4));
 }
+
+#[test]
+fn a_refused_page_takes_no_slot() {
+    let budget = VlmEscalationBudget::new(1);
+    assert!(stage_admitted(Some(&budget), 1, "vlm", 0));
+    assert!(!stage_admitted(Some(&budget), 1, "vlm", 1));
+    assert_eq!(budget.admitted_pages(), 1);
+    assert!(stage_admitted(Some(&budget), 1, "vlm", 0));
+}

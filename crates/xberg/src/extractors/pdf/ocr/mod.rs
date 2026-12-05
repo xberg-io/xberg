@@ -206,6 +206,8 @@ pub(crate) use pipeline::{
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::estimate_png_encode_page_peak_bytes;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) use vlm_escalation::VlmEscalationBudget;
 
 #[cfg(all(test, feature = "ocr"))]
 mod cache_policy_tests;
