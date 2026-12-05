@@ -42,7 +42,8 @@ use crawlberg::{CrawlConfig, CrawlEngine, CrawlPageResult, DownloadedDocument, S
 #[cfg(feature = "url-ingestion")]
 use crate::core::config::UrlExtractionMode;
 use crate::core::config::{
-    ExtractInput, ExtractInputKind, ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
+    ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
+    ExtractionSummary,
 };
 #[cfg(feature = "url-ingestion")]
 use crate::types::ExtractedUri;
@@ -93,7 +94,7 @@ const BATCH_CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-batch-v2";
 /// inject nothing see byte-identical behavior.
 pub(crate) async fn extract(
     inner: &super::EngineInner,
-    input: ExtractInput,
+    input: ExtractInputWithOptions,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     crate::core::runtime::pin_boxed(|| cacheability::scope(extract_scoped(inner, input, config))).await
@@ -101,7 +102,7 @@ pub(crate) async fn extract(
 
 async fn extract_scoped(
     inner: &super::EngineInner,
-    input: ExtractInput,
+    input: ExtractInputWithOptions,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     inner.progress.emit(ProgressEvent {
@@ -112,7 +113,7 @@ async fn extract_scoped(
 
     if let Err(error) = config
         .validate()
-        .and_then(|()| validate_input_overrides(std::slice::from_ref(&input)))
+        .and_then(|()| validate_input_options(std::iter::once(&input)))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
     {
         inner.progress.emit(ProgressEvent {
@@ -247,9 +248,9 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
 
 /// The extraction path proper, unwrapped from cache/progress bookkeeping so
 /// [`extract`] can wrap it uniformly for both the cache-hit and cache-miss cases.
-async fn extract_uncached(input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(std::slice::from_ref(&input));
-    let seed_hosts = initial_seed_hosts(std::slice::from_ref(&input));
+async fn extract_uncached(input: ExtractInputWithOptions, config: &ExtractionConfig) -> Result<ExtractionResult> {
+    let mut seen = initial_seen_urls(std::iter::once(input.input()));
+    let seed_hosts = initial_seed_hosts(std::iter::once(input.input()));
     let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0)).await?;
 
     follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
@@ -1217,9 +1218,13 @@ fn append_extraction_output(output: &mut ExtractionResult, mut item_output: Extr
     );
 }
 
-async fn extract_one(input: ExtractInput, base_config: &ExtractionConfig, index: usize) -> Result<ExtractionResult> {
+async fn extract_one<I: BatchInputRef>(
+    input: I,
+    base_config: &ExtractionConfig,
+    index: usize,
+) -> Result<ExtractionResult> {
     let config = resolve_input_config(&input, base_config);
-    extract_one_resolved(input, &config, index).await
+    extract_one_resolved(input.into_input(), &config, index).await
 }
 
 fn validate_input_options<'a, I: BatchInputRef>(inputs: impl IntoIterator<Item = &'a I>) -> Result<()> {

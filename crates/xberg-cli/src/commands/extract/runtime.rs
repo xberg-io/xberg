@@ -2,8 +2,7 @@
 
 use std::num::NonZeroUsize;
 use xberg::{
-    ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult, extract,
-    extract_batch_with_input_options,
+    ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult, extract_batch_with_input_options,
 };
 
 /// Worker-thread stack size for every runtime this crate builds.
@@ -36,17 +35,19 @@ pub(super) fn block_on_extract(
     config: &ExtractionConfig,
     pdf_page_limit: Option<NonZeroUsize>,
 ) -> xberg::Result<ExtractionResult> {
+    let mut input = ExtractInputWithOptions::new(input);
     if let Some(limit) = pdf_page_limit {
-        let mut input = ExtractInputWithOptions::new(input);
         input.pdf_page_limit = Some(i64::try_from(limit.get()).map_err(|_| xberg::XbergError::Validation {
             message: "--pdf-page-limit exceeds the supported page range".into(),
             source: None,
         })?);
-        return block_on_extract_batch(vec![input], config).map_err(xberg::XbergError::into_cli_extraction_diagnostic);
     }
     // ~keep Boxed in a frame of its own so the extract future is not copied through this one.
-    block_on_shared(xberg::core::runtime::pin_boxed(|| extract(input, config)), config)?
-        .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
+    block_on_shared(
+        xberg::core::runtime::pin_boxed(|| xberg::core::extract::extract_with_input_options(input, config)),
+        config,
+    )?
+    .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
 }
 
 pub(super) fn block_on_extract_batch(

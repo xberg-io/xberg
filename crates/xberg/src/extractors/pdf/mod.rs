@@ -391,7 +391,7 @@ fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning
     };
     crate::types::ProcessingWarning {
         source: "pdf_page_limit".into(),
-        message: format!("Extracted pages 1 through {limit} of {total} PDF pages and {skipped}").into(),
+        message: format!("Limited extraction to pages 1 through {limit} of {total} PDF pages and {skipped}").into(),
     }
 }
 
