@@ -196,7 +196,7 @@ mod tests {
     async fn malformed_kml_inside_the_archive_is_an_error() {
         let archive = kmz(&[(
             "doc.kml",
-            b"<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Placemark></kml>",
+            b"<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Placemark><name>x</name></Placemark><",
         )]);
         let config = ExtractionConfig {
             strict_parse: true,

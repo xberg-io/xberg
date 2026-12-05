@@ -69,13 +69,6 @@ fn extend_bounds(bounds: &mut Option<Bounds>, longitude: f64, latitude: f64) {
     }
 }
 
-fn merge_bounds(into: &mut Option<Bounds>, other: Option<Bounds>) {
-    if let Some(other) = other {
-        extend_bounds(into, other[0], other[1]);
-        extend_bounds(into, other[2], other[3]);
-    }
-}
-
 fn haversine_meters(from: (f64, f64), to: (f64, f64)) -> f64 {
     let (lat1, lon1) = (from.0.to_radians(), from.1.to_radians());
     let (lat2, lon2) = (to.0.to_radians(), to.1.to_radians());
@@ -197,7 +190,7 @@ struct Totals {
     bounds: Option<Bounds>,
 }
 
-fn feed_points<'a, 'input>(nodes: impl Iterator<Item = Node<'a, 'input>>, stats: &mut PathStats, totals: &mut Totals) {
+fn feed_points<'a, 'input: 'a>(nodes: impl Iterator<Item = Node<'a, 'input>>, stats: &mut PathStats, totals: &mut Totals) {
     for node in nodes {
         match parse_point(node) {
             Some(point) => {
