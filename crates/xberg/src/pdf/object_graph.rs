@@ -6,6 +6,7 @@
 //! (dereference limit, page-tree walk, catalog lookup) so both sources yield the same result.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Object, ObjectId};
 
@@ -171,45 +172,60 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
     }
 }
 
-/// Check a bookmark destination by following its parent chain to the catalog's page root.
-/// Verify each back-reference so an orphan page keeps the unresolved-destination fallback.
-pub(crate) fn is_page_in_tree<G: ObjectGraph>(graph: &G, id: ObjectId) -> bool {
-    let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
-        return false;
-    };
-    let Some(mut node) = get_dictionary(graph, id) else {
-        return false;
-    };
-    if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
-        return false;
+/// Index each visited parent once, even when many bookmarks resolve through the same subtree.
+#[derive(Default)]
+pub(crate) struct PageTreeMembership {
+    parents: HashMap<ObjectId, Option<PageTreeParent>>,
+}
+
+struct PageTreeParent {
+    parent: Option<ObjectId>,
+    kids: HashSet<ObjectId>,
+}
+
+impl PageTreeMembership {
+    pub(crate) fn contains<G: ObjectGraph>(&mut self, graph: &G, id: ObjectId) -> bool {
+        let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
+            return false;
+        };
+        let Some(node) = get_dictionary(graph, id) else {
+            return false;
+        };
+        if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
+            return false;
+        }
+        let mut parent = node.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
+        let mut child = id;
+        for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
+            let Some(id) = parent else { return false };
+            let entry = self.parents.entry(id).or_insert_with(|| {
+                let node = get_dictionary(graph, id)?;
+                if id != root && node.get_type().ok() != Some(b"Pages") {
+                    return None;
+                }
+                let (_, kids) = dereference(graph, node.get(b"Kids").ok()?)?;
+                Some(PageTreeParent {
+                    parent: node.get(b"Parent").ok().and_then(|p| p.as_reference().ok()),
+                    kids: kids
+                        .as_array()
+                        .ok()?
+                        .iter()
+                        .filter_map(|kid| kid.as_reference().ok())
+                        .collect(),
+                })
+            });
+            let Some(entry) = entry else { return false };
+            if !entry.kids.contains(&child) {
+                return false;
+            }
+            if id == root {
+                return true;
+            }
+            parent = entry.parent;
+            child = id;
+        }
+        false
     }
-    let mut child = id;
-    for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
-        let Some(parent) = node.get(b"Parent").ok().and_then(|parent| parent.as_reference().ok()) else {
-            return false;
-        };
-        let Some(parent_node) = get_dictionary(graph, parent) else {
-            return false;
-        };
-        let Some((_, kids)) = parent_node.get(b"Kids").ok().and_then(|kids| dereference(graph, kids)) else {
-            return false;
-        };
-        if !kids
-            .as_array()
-            .is_ok_and(|kids| kids.iter().any(|kid| kid.as_reference().ok() == Some(child)))
-        {
-            return false;
-        }
-        if parent == root {
-            return true;
-        }
-        if parent_node.get_type().ok() != Some(b"Pages") {
-            return false;
-        }
-        child = parent;
-        node = parent_node;
-    }
-    false
 }
 
 /// lopdf's `Document::page_iter`: page object ids in page order.

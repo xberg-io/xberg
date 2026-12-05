@@ -97,6 +97,7 @@ struct OutlineWalker<'a, G> {
     named_destinations: NamedDestinations,
     page_numbers: PageNumbers,
     page_limit: Option<usize>,
+    membership: std::cell::RefCell<object_graph::PageTreeMembership>,
     visited: HashSet<ObjectId>,
     visited_count: usize,
     entries: Vec<PdfOutlineEntry>,
@@ -114,6 +115,7 @@ impl<'a, G: ObjectGraph> OutlineWalker<'a, G> {
             named_destinations,
             page_numbers,
             page_limit,
+            membership: Default::default(),
             visited: HashSet::new(),
             visited_count: 0,
             entries: Vec::new(),
@@ -237,7 +239,7 @@ impl<'a, G: ObjectGraph> OutlineWalker<'a, G> {
         if let Some(&page) = self.page_numbers.get(&id) {
             return ResolvedPageDestination::Page(page);
         }
-        if self.page_limit.is_some() && object_graph::is_page_in_tree(self.document, id) {
+        if self.page_limit.is_some() && self.membership.borrow_mut().contains(self.document, id) {
             return ResolvedPageDestination::OutsideLimit;
         }
         ResolvedPageDestination::Unresolved
@@ -515,6 +517,7 @@ mod tests {
         struct CountingGraph {
             document: Document,
             page_reads: std::cell::Cell<usize>,
+            parent_reads: std::cell::Cell<usize>,
         }
 
         impl ObjectGraph for CountingGraph {
@@ -525,6 +528,9 @@ mod tests {
                 let object = self.document.stored_object(id)?;
                 if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Page") {
                     self.page_reads.set(self.page_reads.get() + 1);
+                }
+                if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Pages") {
+                    self.parent_reads.set(self.parent_reads.get() + 1);
                 }
                 Some(object)
             }
@@ -541,15 +547,23 @@ mod tests {
             "Title" => Object::string_literal("Last page"),
             "Dest" => page_destination(pages[299]),
         });
-        attach_outlines(&mut document, last);
+        let penultimate = document.add_object(dictionary! {
+            "Title" => Object::string_literal("Penultimate page"),
+            "Dest" => page_destination(pages[298]),
+            "Next" => last,
+        });
+        attach_outlines(&mut document, penultimate);
         let graph = CountingGraph {
             document,
             page_reads: 0.into(),
+            parent_reads: 0.into(),
         };
         let entries = extract_outline_entries(&graph, Some(1));
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].uri.is_none());
-        assert_eq!(graph.page_reads.get(), 2);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.uri.is_none()));
+        assert_eq!(graph.page_reads.get(), 3);
+        // One read for the visible prefix and one for both destination lookups.
+        assert_eq!(graph.parent_reads.get(), 2);
     }
 
     #[test]
