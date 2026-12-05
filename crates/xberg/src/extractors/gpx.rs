@@ -6,16 +6,16 @@
 //! rather than emitting every point, so output stays proportional to the number of
 //! features and not to the number of recorded positions.
 
-use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::GPX_MIME_TYPE;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
-use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
+use crate::types::ProcessingWarning;
+use crate::Result;
 use async_trait::async_trait;
 use roxmltree::Node;
 use std::borrow::Cow;
@@ -265,19 +265,17 @@ fn push_waypoints(
     totals: &mut Totals,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<()> {
-    let mut rows = vec![
-        [
-            "Name",
-            "Latitude",
-            "Longitude",
-            "Elevation (m)",
-            "Time",
-            "Description",
-            "Symbol",
-        ]
-        .map(String::from)
-        .to_vec(),
-    ];
+    let mut rows = vec![[
+        "Name",
+        "Latitude",
+        "Longitude",
+        "Elevation (m)",
+        "Time",
+        "Description",
+        "Symbol",
+    ]
+    .map(String::from)
+    .to_vec()];
     for node in named_children(root, "wpt") {
         let Some(point) = parse_point(node) else {
             totals.invalid_points += 1;
@@ -600,11 +598,193 @@ mod tests {
         let summary = &doc.metadata.additional["gpx_summary"];
         assert_eq!(summary["waypoint_count"], 1);
         assert_eq!(summary["invalid_point_count"], 3);
+        assert!(doc
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points")));
+    }
+
+    fn paragraph_texts(doc: &InternalDocument) -> Vec<&str> {
+        doc.elements.iter().map(|element| element.text.as_str()).collect()
+    }
+
+    fn warning_messages(doc: &InternalDocument) -> Vec<String> {
+        doc.processing_warnings
+            .iter()
+            .filter(|warning| warning.source == GPX_WARNING_SOURCE)
+            .map(|warning| warning.message.to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn route_summary_line_has_exact_endpoints_length_elevation_and_time() {
+        let gpx = r#"<gpx version="1.1" creator="t"><rte><name>Transfer</name>
+            <rtept lat="52.0" lon="13.0"><ele>100</ele><time>2026-01-02T03:00:00Z</time></rtept>
+            <rtept lat="52.5" lon="13.5"><ele>250.55</ele><time>2026-01-02T04:30:00Z</time></rtept>
+        </rte></gpx>"#;
+        let doc = extract(gpx.as_bytes()).await.unwrap();
         assert!(
-            doc.processing_warnings
-                .iter()
-                .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points"))
+            paragraph_texts(&doc).contains(
+                &"2 points; from 52.000000, 13.000000 to 52.500000, 13.500000; length 65.19 km; \
+                  elevation 100.0 to 250.5 m; time 2026-01-02T03:00:00Z to 2026-01-02T04:30:00Z"
+            ),
+            "{:?}",
+            paragraph_texts(&doc)
         );
+    }
+
+    #[tokio::test]
+    async fn track_summary_line_has_exact_segments_endpoints_length_elevation_and_time() {
+        let doc = extract(SAMPLE.as_bytes()).await.unwrap();
+        assert!(
+            paragraph_texts(&doc).contains(
+                &"2 segments; 3 points; from 52.000000, 13.000000 to 53.000000, 14.000000; length 0.11 km; \
+                  elevation 30.0 to 35.0 m; time 2026-01-02T03:00:00Z to 2026-01-02T03:01:00Z"
+            ),
+            "{:?}",
+            paragraph_texts(&doc)
+        );
+        assert!(
+            paragraph_texts(&doc)
+                .contains(&"2 points; from 52.000000, 13.000000 to 52.500000, 13.500000; length 65.19 km"),
+            "{:?}",
+            paragraph_texts(&doc)
+        );
+    }
+
+    #[tokio::test]
+    async fn single_point_path_has_no_length() {
+        let gpx = r#"<gpx version="1.1" creator="t"><rte><rtept lat="1" lon="2"/></rte></gpx>"#;
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        assert!(paragraph_texts(&doc).contains(&"1 points; from 1.000000, 2.000000 to 1.000000, 2.000000"));
+        assert!(paragraph_texts(&doc).contains(&"Route 1"));
+    }
+
+    #[tokio::test]
+    async fn route_listing_is_capped_but_counted() {
+        let mut gpx = String::from(r#"<gpx version="1.1" creator="t">"#);
+        for _ in 0..(MAX_LISTED_PATHS + 3) {
+            gpx.push_str(r#"<rte><rtept lat="1" lon="2"/></rte>"#);
+        }
+        gpx.push_str("</gpx>");
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        let texts = paragraph_texts(&doc);
+        assert_eq!(
+            texts.iter().filter(|text| text.starts_with("Route ")).count(),
+            MAX_LISTED_PATHS
+        );
+        assert!(texts.contains(&"Route 1000"));
+        assert!(!texts.contains(&"Route 1001"));
+        assert!(texts.contains(&"Routes (1003)"));
+        assert_eq!(
+            doc.metadata.additional["gpx_summary"]["route_count"],
+            MAX_LISTED_PATHS + 3
+        );
+        assert_eq!(
+            warning_messages(&doc),
+            ["Only the first 1000 of 1003 routes are listed"]
+        );
+    }
+
+    #[tokio::test]
+    async fn track_listing_is_capped_but_counted() {
+        let mut gpx = String::from(r#"<gpx version="1.1" creator="t">"#);
+        for _ in 0..(MAX_LISTED_PATHS + 2) {
+            gpx.push_str(r#"<trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk>"#);
+        }
+        gpx.push_str("</gpx>");
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        let texts = paragraph_texts(&doc);
+        assert_eq!(
+            texts.iter().filter(|text| text.starts_with("Track ")).count(),
+            MAX_LISTED_PATHS
+        );
+        assert!(texts.contains(&"Track 1000"));
+        assert!(!texts.contains(&"Track 1001"));
+        assert!(texts.contains(&"Tracks (1002)"));
+        let summary = &doc.metadata.additional["gpx_summary"];
+        assert_eq!(summary["track_count"], MAX_LISTED_PATHS + 2);
+        assert_eq!(summary["track_segment_count"], MAX_LISTED_PATHS + 2);
+        assert_eq!(
+            warning_messages(&doc),
+            ["Only the first 1000 of 1002 tracks are listed"]
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_route_and_track_points_are_skipped_and_counted() {
+        let gpx = r#"<gpx version="1.1" creator="t">
+            <rte><name>R</name>
+                <rtept lat="52" lon="13"/><rtept lat="91" lon="13"/><rtept lat="52"/>
+            </rte>
+            <trk><name>T</name><trkseg>
+                <trkpt lat="10" lon="20"/><trkpt lat="abc" lon="20"/><trkpt lat="11" lon="20"/>
+            </trkseg></trk></gpx>"#;
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        let summary = &doc.metadata.additional["gpx_summary"];
+        assert_eq!(summary["invalid_point_count"], 3);
+        assert_eq!(summary["position_count"], 3);
+        assert_eq!(summary["bounds"], serde_json::json!([13.0, 10.0, 20.0, 52.0]));
+        let texts = paragraph_texts(&doc);
+        assert!(texts.contains(&"1 points; from 52.000000, 13.000000 to 52.000000, 13.000000"));
+        assert!(texts
+            .contains(&"1 segments; 2 points; from 10.000000, 20.000000 to 11.000000, 20.000000; length 111.20 km"));
+        assert_eq!(
+            warning_messages(&doc),
+            ["3 points with a missing, non-numeric or out-of-range `lat`/`lon` were skipped"]
+        );
+    }
+
+    #[tokio::test]
+    async fn non_finite_coordinates_are_rejected() {
+        let gpx = r#"<gpx version="1.1" creator="t">
+            <wpt lat="NaN" lon="0"/><wpt lat="0" lon="NaN"/><wpt lat="inf" lon="0"/>
+            <wpt lat="0" lon="-inf"/><wpt lat="infinity" lon="0"/><wpt lat="1" lon="2"/></gpx>"#;
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        let summary = &doc.metadata.additional["gpx_summary"];
+        assert_eq!(summary["waypoint_count"], 1);
+        assert_eq!(summary["invalid_point_count"], 5);
+        assert_eq!(summary["bounds"], serde_json::json!([2.0, 1.0, 2.0, 1.0]));
+    }
+
+    #[tokio::test]
+    async fn coordinate_range_boundaries_are_inclusive() {
+        let gpx = r#"<gpx version="1.1" creator="t">
+            <wpt lat="90" lon="180"/><wpt lat="-90" lon="-180"/>
+            <wpt lat="90.0001" lon="0"/><wpt lat="-90.0001" lon="0"/>
+            <wpt lat="0" lon="180.0001"/><wpt lat="0" lon="-180.0001"/></gpx>"#;
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        let summary = &doc.metadata.additional["gpx_summary"];
+        assert_eq!(summary["waypoint_count"], 2);
+        assert_eq!(summary["invalid_point_count"], 4);
+        assert_eq!(summary["bounds"], serde_json::json!([-180.0, -90.0, 180.0, 90.0]));
+        let rows = &doc.tables[0].cells;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1][1..3], ["90.000000", "180.000000"]);
+        assert_eq!(rows[2][1..3], ["-90.000000", "-180.000000"]);
+    }
+
+    #[tokio::test]
+    async fn invalid_utf8_is_decoded_lossily_with_a_warning() {
+        let mut gpx = br#"<gpx version="1.1" creator="t"><wpt lat="1" lon="2"><name>Caf"#.to_vec();
+        gpx.push(0xE9);
+        gpx.extend_from_slice(b"</name></wpt></gpx>");
+        let doc = extract(&gpx).await.unwrap();
+        assert_eq!(doc.tables[0].cells[1][0], "Caf\u{FFFD}");
+        assert_eq!(
+            warning_messages(&doc),
+            [
+                "The GPX source is not valid UTF-8; the undecodable bytes were replaced with the Unicode \
+              replacement character, so those characters are missing from the extracted text. \
+              Re-encode the input as UTF-8 to recover them"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn valid_utf8_produces_no_warnings() {
+        let doc = extract(SAMPLE.as_bytes()).await.unwrap();
+        assert!(doc.processing_warnings.is_empty(), "{:?}", doc.processing_warnings);
     }
 
     #[tokio::test]
@@ -619,10 +799,13 @@ mod tests {
             doc.metadata.additional["gpx_summary"]["waypoint_count"],
             MAX_LISTED_WAYPOINTS + 5
         );
-        assert!(
-            doc.processing_warnings
-                .iter()
-                .any(|warning| warning.message.contains("Only the first"))
+        let rows = &doc.tables[0].cells;
+        assert_eq!(rows.len(), MAX_LISTED_WAYPOINTS + 1);
+        assert_eq!(rows[0][0], "Name");
+        assert_eq!(rows[MAX_LISTED_WAYPOINTS][0], "p999");
+        assert_eq!(
+            warning_messages(&doc),
+            ["Only the first 1000 of 1005 waypoints are listed"]
         );
     }
 
