@@ -16,8 +16,6 @@ mod layout_hints;
 mod layout_runner;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod loses_whole_read_tests;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
-mod whole_document_hints_tests;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod mixed_tables;
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -30,6 +28,8 @@ mod native_routing;
 mod picture_layer;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod unreadable_script;
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod whole_document_hints_tests;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) use layout_runner::inherit_test_selected_page_detections;
 pub(crate) mod ocr;
