@@ -737,7 +737,7 @@ mod tests {
     }
 
     /// The prose fixture with its picture repeated `columns` times across and `rows` times down.
-    fn enlarged_prose(columns: usize, rows: usize) -> PdfDocument {
+    fn enlarged_prose(columns: usize, rows: usize) -> (PdfDocument, usize) {
         let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
         let image = pdf.get_object_mut((6, 0)).unwrap().as_stream_mut().unwrap();
         let (width, height) = (1224, 1584);
@@ -759,17 +759,17 @@ mod tests {
         image.compress().unwrap();
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
-        PdfDocument::from_bytes(bytes).unwrap()
+        (PdfDocument::from_bytes(bytes).unwrap(), width * columns * height * rows)
     }
 
     #[test]
     fn picture_proof_refuses_a_picture_above_the_scanned_picture_cap() {
-        let within = enlarged_prose(2, 1);
-        assert!(1224 * 2 * 1584 <= MAX_SCANNED_PICTURE_PIXELS);
+        let (within, within_pixels) = enlarged_prose(2, 1);
+        assert!(within_pixels <= MAX_SCANNED_PICTURE_PIXELS);
         assert!(proof(MAX_DOCUMENT_PIXELS, usize::MAX).has_prose_picture(&within, 0));
-        let above = enlarged_prose(2, 2);
-        assert!(1224 * 2 * 1584 * 2 > MAX_SCANNED_PICTURE_PIXELS);
-        assert!(1224 * 2 * 1584 * 2 <= MAX_DOCUMENT_PIXELS);
+        let (above, above_pixels) = enlarged_prose(2, 2);
+        assert!(above_pixels > MAX_SCANNED_PICTURE_PIXELS);
+        assert!(above_pixels <= MAX_DOCUMENT_PIXELS);
         assert!(!proof(MAX_DOCUMENT_PIXELS, usize::MAX).has_prose_picture(&above, 0));
     }
 
