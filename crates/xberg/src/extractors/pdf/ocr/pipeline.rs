@@ -9249,8 +9249,13 @@ async fn run_ocr_pipeline_stages(
                     }
                     // ~keep Attach prior-stage diagnostics before this accepted-stage early
                     // return; otherwise successful fallback silently erases why it ran.
-                    let stage_doc =
-                        attach_ocr_pipeline_stage_warnings(stage_doc, &text, &unavailable_backends, &stage_failures, &escalation_skips);
+                    let stage_doc = attach_ocr_pipeline_stage_warnings(
+                        stage_doc,
+                        &text,
+                        &unavailable_backends,
+                        &stage_failures,
+                        &escalation_skips,
+                    );
                     return Ok((
                         text,
                         stage_tables,
@@ -9398,7 +9403,13 @@ async fn run_ocr_pipeline_stages(
                     selection
                 )),
             });
-            let doc = attach_ocr_pipeline_stage_warnings(Some(doc), &text, &unavailable_backends, &stage_failures, &escalation_skips);
+            let doc = attach_ocr_pipeline_stage_warnings(
+                Some(doc),
+                &text,
+                &unavailable_backends,
+                &stage_failures,
+                &escalation_skips,
+            );
             Ok((
                 text,
                 tables,
@@ -9454,8 +9465,13 @@ async fn run_ocr_pipeline_stages(
                         .then(|| plain_budget_recovery_list_document(&recovery, config))
                         .flatten()
                 });
-                let doc =
-                    attach_ocr_pipeline_stage_warnings(doc, &recovery.text, &unavailable_backends, &stage_failures, &escalation_skips);
+                let doc = attach_ocr_pipeline_stage_warnings(
+                    doc,
+                    &recovery.text,
+                    &unavailable_backends,
+                    &stage_failures,
+                    &escalation_skips,
+                );
                 let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);
                 if let Some(doc) = doc.as_mut() {
                     merge_ocr_page_failures(&mut doc.ocr_page_failures, std::mem::take(&mut recovery.page_failures));
