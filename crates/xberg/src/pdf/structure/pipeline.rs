@@ -9557,6 +9557,10 @@ fn finite_paragraph_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32
 }
 
 const RUNNING_MARGIN_MIN_PAGES: usize = 3;
+/// A margin line is running furniture only when it also sits in the margin of at least one
+/// page in this many of the pages that hold text, dense or sparse. A line on a quarter of the
+/// pages is a section label.
+const RUNNING_MARGIN_SHARE_DIVISOR: usize = 2;
 /// Fraction of the page height that counts as a running-furniture margin band.
 ///
 /// Shared with `mark_cross_page_repeating_text`'s margin: the two passes must not
@@ -9752,8 +9756,7 @@ fn initialed_running_author(text: &str) -> bool {
         })
 }
 
-/// Margin-line keys on a page with substantive body text, or `None` when the page
-/// carries too little body text to qualify.
+/// Margin-line keys of a page, and whether the page carries substantive body text.
 ///
 /// A body paragraph that starts just under the running header belongs to one merged
 /// block reaching the bottom of the page, so its box is not *entirely* inside the
@@ -9764,7 +9767,7 @@ fn running_page_keys(
     page: &[PdfParagraph],
     frame: PageBandFrame,
     hints: Option<&[LayoutHint]>,
-) -> Option<ahash::AHashSet<(String, bool)>> {
+) -> (ahash::AHashSet<(String, bool)>, bool) {
     let body_chars: usize = page
         .iter()
         .filter(|paragraph| {
@@ -9772,14 +9775,11 @@ fn running_page_keys(
         })
         .map(paragraph_alphanum_len)
         .sum();
-    if body_chars < RUNNING_MARGIN_BODY_CHARS {
-        return None;
-    }
-    Some(
-        page.iter()
-            .filter_map(|paragraph| running_margin_key(paragraph, frame, hints))
-            .collect(),
-    )
+    let keys = page
+        .iter()
+        .filter_map(|paragraph| running_margin_key(paragraph, frame, hints))
+        .collect();
+    (keys, body_chars >= RUNNING_MARGIN_BODY_CHARS)
 }
 
 /// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
@@ -9856,8 +9856,11 @@ fn classify_running_margin_regions(
     if pages.len() < RUNNING_MARGIN_MIN_PAGES {
         return;
     }
+    // Pages with body text that carry the key, and every page with text that carries it.
     let mut occurrences = ahash::AHashMap::<(String, bool), usize>::new();
+    let mut text_page_occurrences = ahash::AHashMap::<(String, bool), usize>::new();
     let mut body_pages = 0usize;
+    let mut text_pages = 0usize;
     for (page_index, page) in pages.iter().enumerate() {
         let frame = frames
             .get(page_index)
@@ -9867,12 +9870,18 @@ fn classify_running_margin_regions(
         // A cover or title page has no body text and so no keys of its own; it must not
         // veto the repetition evidence the body pages establish (GH#3650). Its own
         // margin line is still marked below when its key qualifies.
-        let Some(keys) = running_page_keys(page, frame, hints) else {
-            continue;
-        };
-        body_pages += 1;
-        for key in keys {
-            *occurrences.entry(key).or_default() += 1;
+        let (keys, has_body_text) = running_page_keys(page, frame, hints);
+        if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
+            text_pages += 1;
+            for key in &keys {
+                *text_page_occurrences.entry(key.clone()).or_default() += 1;
+            }
+        }
+        if has_body_text {
+            body_pages += 1;
+            for key in keys {
+                *occurrences.entry(key).or_default() += 1;
+            }
         }
     }
     if body_pages < RUNNING_MARGIN_MIN_PAGES {
@@ -9885,7 +9894,7 @@ fn classify_running_margin_regions(
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS))
     };
     let repeated_labels = repeated_head_section_labels(pages, &frame_of);
-    // ~keep Require the same short margin text on every page with substantive body text before assigning furniture semantics.
+    // ~keep Require the same short margin text on every page with body text, and on a share of all pages with text, whether those pages are dense or sparse.
     for (page_index, page) in pages.iter_mut().enumerate() {
         let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
@@ -9896,7 +9905,10 @@ fn classify_running_margin_regions(
             .enumerate()
             .filter_map(|(index, paragraph)| {
                 let key = running_margin_key(paragraph, frame, hints)?;
-                let on_every_page = occurrences.get(&key).copied() == Some(body_pages);
+                let body_pages_with_key = occurrences.get(&key).copied().unwrap_or(0);
+                let text_pages_with_key = text_page_occurrences.get(&key).copied().unwrap_or(0);
+                let on_every_page = body_pages_with_key == body_pages
+                    && text_pages_with_key * RUNNING_MARGIN_SHARE_DIVISOR >= text_pages;
                 let is_title = on_every_page
                     && is_section_title_of_page(paragraph, view, frame, &repeated_labels, &mut body_labels);
                 (on_every_page && !is_title).then_some((index, key.1))
@@ -11046,6 +11058,8 @@ mod list_marker_tests;
 
 #[cfg(test)]
 mod accent_line_tests;
+#[cfg(test)]
+mod running_margin_tests;
 
 #[cfg(test)]
 mod section_sign_label_tests;
