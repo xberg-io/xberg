@@ -1,0 +1,81 @@
+//! A document whose every page is a scan with native text in its margins only goes to OCR in one
+//! whole-document read, and keeps the words of its native header and footer once on each page.
+#![cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    feature = "bundle-tessdata-eng"
+))]
+
+use sha2::{Digest, Sha256};
+use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
+
+const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
+const FOOTER: [&str; 5] = ["kestrelquorum", "amberlynx", "harborfinch", "copperwren", "tidewater"];
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn count(words: &[String], word: &str) -> usize {
+    words.iter().filter(|candidate| *candidate == word).count()
+}
+
+async fn read(pdf: &[u8]) -> xberg::ExtractedDocument {
+    let tessdata = tempfile::tempdir().unwrap();
+    let model = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
+    assert_eq!(
+        hex::encode(Sha256::digest(model)),
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+    );
+    std::fs::write(tessdata.path().join("eng.traineddata"), model).unwrap();
+    let output = xberg::extract(
+        ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
+        &ExtractionConfig {
+            ocr_strategy: OcrStrategy::Auto,
+            use_cache: false,
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ocr: Some(OcrConfig {
+                backend: "tesseract".into(),
+                language: vec!["eng".into()],
+                tessdata_path: Some(tessdata.path().to_owned()),
+                // No Tesseract settings: the check that a page is one picture of prose runs only for
+                // the stock Tesseract read. ~keep
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("extract the synthetic scans");
+    assert!(output.errors.is_empty(), "{:?}", output.errors);
+    let [document] = <[_; 1]>::try_from(output.results).unwrap();
+    document
+}
+
+#[tokio::test]
+async fn a_document_of_margin_only_scans_prints_each_band_word_once() {
+    let document = read(SCAN_ONLY).await;
+    let pages = document.pages.as_deref().expect("page output requested");
+    assert_eq!(pages.len(), 3);
+    for page in pages {
+        let found = words(&page.content);
+        assert!(
+            count(&found, "committee") >= 1,
+            "the scan body is read: {:?}",
+            page.content
+        );
+        for word in ["running", "header", "sample"] {
+            assert_eq!(count(&found, word), 1, "header word {word} once: {:?}", page.content);
+        }
+        for word in FOOTER {
+            assert_eq!(count(&found, word), 1, "footer word {word} once: {:?}", page.content);
+        }
+    }
+}
