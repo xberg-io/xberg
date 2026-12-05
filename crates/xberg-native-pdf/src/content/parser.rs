@@ -1580,19 +1580,7 @@ fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanRes
 /// executed and its text is lost (xberg-io/xberg#3384). Returns `pos` when no
 /// name precedes the operator.
 fn do_operand_start(data: &[u8], pos: usize) -> usize {
-    let mut end = pos;
-    while end > 0 && data[end - 1].is_ascii_whitespace() {
-        end -= 1;
-    }
-    let mut start = end;
-    while start > 0 && !is_boundary(data[start - 1]) {
-        start -= 1;
-    }
-    if start > 0 && data[start - 1] == b'/' {
-        start - 1
-    } else {
-        pos
-    }
+    name_start(data, whitespace_start(data, pos, 0), 0).unwrap_or(pos)
 }
 
 fn find_region_start(data: &[u8], pos: usize) -> (usize, bool) {
@@ -1685,7 +1673,8 @@ fn is_bounded_top_level_cm(region: &[u8], tok_start: usize, i: usize) -> bool {
 }
 
 /// Scan backward from `pos` to find any immediately preceding BDC/BMC operator.
-/// Returns the position of the BDC/BMC if found within 256 bytes, otherwise `pos`.
+/// Returns the start of its first operand when the operator and its operands lie
+/// within 256 bytes, otherwise `pos`.
 fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
     let scan_start = pos.saturating_sub(256);
     let mut i = pos;
@@ -1696,18 +1685,76 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
             let before_ok = op_start == 0 || !data[op_start - 1].is_ascii_alphanumeric();
             let after_ok = i + 1 >= data.len() || !data[i + 1].is_ascii_alphanumeric();
             if before_ok && after_ok {
-                // For BDC, scan further back to include the tag and properties dict
-                // e.g., "/Span << /MCID 0 >> BDC"
-                // Find the start of the line/command ~keep
-                let mut line_start = op_start;
-                while line_start > scan_start && data[line_start - 1] != b'\n' && data[line_start - 1] != b'\r' {
-                    line_start -= 1;
-                }
-                return line_start;
+                // The region must begin at the first operand of the operator, so
+                // an earlier operator such as a wrapped `cm` is never cut
+                // mid-operand-list. A BDC takes a tag name and a properties name
+                // or dictionary, a BMC takes a tag name. ~keep
+                let operands = if data[i - 1] == b'D' { 2 } else { 1 };
+                return marked_content_operands_start(data, op_start, scan_start, operands).unwrap_or(pos);
             }
         }
     }
     pos
+}
+
+/// Start of the `operands` operands that end just before `op_start`, found by
+/// walking back over whitespace, names and balanced `<< >>` dictionaries, with
+/// `floor` as the lowest offset the walk may reach. Only the operand walked
+/// first may be a dictionary: it is the properties of a BDC, and the tag before
+/// it is a name. `None` when an operand is not of its kind or lies below `floor`.
+fn marked_content_operands_start(data: &[u8], op_start: usize, floor: usize, operands: usize) -> Option<usize> {
+    let mut start = op_start;
+    for operand in 0..operands {
+        let end = whitespace_start(data, start, floor);
+        let is_properties = operand + 1 < operands;
+        start = if is_properties && data[floor..end].ends_with(b">>") {
+            dictionary_start(data, end, floor)?
+        } else {
+            name_start(data, end, floor)?
+        };
+    }
+    Some(start)
+}
+
+/// Start of the whitespace run that ends at `end`, no lower than `floor`.
+fn whitespace_start(data: &[u8], end: usize, floor: usize) -> usize {
+    let mut start = end;
+    while start > floor && data[start - 1].is_ascii_whitespace() {
+        start -= 1;
+    }
+    start
+}
+
+/// Offset of the `/` that opens the name ending at `end`.
+fn name_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+    let mut start = end;
+    while start > floor && !is_boundary(data[start - 1]) {
+        start -= 1;
+    }
+    (start > floor && data[start - 1] == b'/').then(|| start - 1)
+}
+
+/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`.
+fn dictionary_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = end;
+    while i >= floor + 2 {
+        match &data[i - 2..i] {
+            b">>" => {
+                depth += 1;
+                i -= 2;
+            }
+            b"<<" => {
+                depth -= 1;
+                i -= 2;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i -= 1,
+        }
+    }
+    None
 }
 
 /// Offset just past the `EI` closing the inline-image payload that starts at
@@ -6533,6 +6580,126 @@ mod tests {
         );
     }
 
+    /// Every matrix a `cm` in `ops` carries, in order.
+    fn cm_matrices(ops: &[Operator]) -> Vec<[f32; 6]> {
+        ops.iter()
+            .filter_map(|op| match op {
+                Operator::Cm { a, b, c, d, e, f } => Some([*a, *b, *c, *d, *e, *f]),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs `tail` behind padding and asserts that every matrix that reaches the
+    /// handler is the translation the wrapped `cm` in `tail` sets, and that the
+    /// text and its tag survive.
+    fn assert_wrapped_cm_survives(tail: &[u8]) {
+        let cs = padded_prescan_stream(b"", tail);
+        let ops = prescan_ops(&cs);
+        let matrices = cm_matrices(&ops);
+        assert!(!matrices.is_empty(), "no cm reached the handler: {ops:?}");
+        for m in &matrices {
+            assert_eq!(
+                *m,
+                [1.0, 0.0, 0.0, 1.0, 4.0, 4.29],
+                "a cm was built from cut operands: {ops:?}"
+            );
+        }
+        assert!(
+            ops.iter().any(|op| matches!(op, Operator::Tj { .. })),
+            "the text was lost: {ops:?}"
+        );
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Operator::BeginMarkedContentDict { tag, .. } if tag == "P")),
+            "the tag was lost: {ops:?}"
+        );
+    }
+
+    #[test]
+    fn test_prescan_keeps_a_cm_wrapped_before_a_bdc_line() {
+        assert_wrapped_cm_survives(b"1 0 0 1\n4 4.29 cm /P << /MCID 1 >> BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+    }
+
+    #[test]
+    fn test_prescan_keeps_a_cm_before_a_bdc_whose_dictionary_wraps() {
+        assert_wrapped_cm_survives(b"1 0 0 1 4 4.29 cm /P << /MCID 1\n>> BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+        assert_wrapped_cm_survives(b"1 0 0 1 4 4.29 cm /P <<\n/MCID 1 >>\nBDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+    }
+
+    #[test]
+    fn test_prescan_keeps_a_cm_before_a_bdc_whose_tag_wraps() {
+        assert_wrapped_cm_survives(b"1 0 0 1 4 4.29 cm\n/P\n<< /MCID 1 >> BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+    }
+
+    #[test]
+    fn test_prescan_keeps_a_cm_before_a_bdc_with_nested_dictionary() {
+        assert_wrapped_cm_survives(
+            b"1 0 0 1\n4 4.29 cm /P << /A << /B 1 >>\n/MCID 1 >> BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n",
+        );
+    }
+
+    #[test]
+    fn test_prescan_keeps_a_cm_before_a_bdc_with_a_property_name() {
+        assert_wrapped_cm_survives(b"1 0 0 1\n4 4.29 cm /P /MC0 BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+    }
+
+    #[test]
+    fn test_marked_content_start_is_the_first_operand() {
+        let cases: [&[u8]; 5] = [
+            b"4 4.29 cm /P\n<< /MCID 1\n>>\nBDC BT",
+            b"4 4.29 cm /P /MC0 BDC BT",
+            b"4 4.29 cm /Span BMC BT",
+            b"4 4.29 cm\n/P\n<< /A << /B 1 >> >> BDC BT",
+            b"4 4.29 cm /P <</A <</B 1>>>> BDC BT",
+        ];
+        for data in cases {
+            let cm = data.windows(2).position(|w| w == b"cm").unwrap();
+            let first = cm + 2;
+            let expected = first + data[first..].iter().position(|&b| b == b'/').unwrap();
+            let bt = data.len() - 2;
+            assert_eq!(
+                find_preceding_marked_content(data, bt),
+                expected,
+                "{:?}",
+                String::from_utf8_lossy(data)
+            );
+        }
+    }
+
+    #[test]
+    fn test_marked_content_start_keeps_the_position_for_an_operand_it_cannot_walk() {
+        let data = b"4 4.29 cm 7 BDC BT";
+        assert_eq!(find_preceding_marked_content(data, data.len() - 2), data.len() - 2);
+        let unclosed = b"/P << /MCID 1 BDC BT";
+        assert_eq!(
+            find_preceding_marked_content(unclosed, unclosed.len() - 2),
+            unclosed.len() - 2
+        );
+        for tag_not_a_name in [
+            &b"4 4.29 cm << /A 1 >> BMC BT"[..],
+            b"4 4.29 cm << /A 1 >> << /B 2 >> BDC BT",
+        ] {
+            let bt = tag_not_a_name.len() - 2;
+            assert_eq!(find_preceding_marked_content(tag_not_a_name, bt), bt);
+        }
+    }
+
+    #[test]
+    fn test_marked_content_start_keeps_the_position_for_an_operand_below_the_scan_window() {
+        for (pad, inside) in [(100, true), (300, false)] {
+            let data = format!("4 4.29 cm /P << /MCID 1 /Pad ({}) >> BDC BT", "x".repeat(pad));
+            let data = data.as_bytes();
+            let bt = data.len() - 2;
+            let expected = if inside {
+                data.iter().position(|&b| b == b'/').unwrap()
+            } else {
+                bt
+            };
+            assert_eq!(find_preceding_marked_content(data, bt), expected, "pad {pad}");
+        }
+    }
+
     #[test]
     fn test_prescan_recovers_a_form_name_glued_to_q() {
         let cs = padded_prescan_stream(b"BT (a) Tj ET\n", b"q/Fm0 Do Q\n");
@@ -6542,6 +6709,13 @@ mod tests {
                 .any(|op| matches!(op, Operator::Do { name } if name == "Fm0")),
             "the Do lost its name: {ops:?}"
         );
+    }
+
+    #[test]
+    fn test_do_operand_start_reaches_a_name_at_the_stream_start() {
+        assert_eq!(do_operand_start(b"/Fm0 Do", 5), 0);
+        assert_eq!(do_operand_start(b"q /Fm0\nDo", 7), 2);
+        assert_eq!(do_operand_start(b"7 Do", 2), 2);
     }
 
     #[test]
