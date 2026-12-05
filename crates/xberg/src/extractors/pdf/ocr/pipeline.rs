@@ -1044,6 +1044,16 @@ pub(crate) async fn extract_mixed_ocr_native_with_single_block_pages(
     .await
 }
 
+/// The pages whose native layer a selected-page read keeps in part: whole pages, pages in a script OCR
+/// cannot produce, and the band lines of margin-only pages.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NativeKeptPages<'a> {
+    pub(crate) preserve_native: &'a [u32],
+    pub(crate) native_script: &'a [u32],
+    pub(crate) band_kept: &'a [u32],
+}
+
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
     native_text: &str,
@@ -1061,8 +1071,11 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
         content,
         config,
         layout_pages,
-        preserved,
-        &[],
+        NativeKeptPages {
+            preserve_native: preserved.0,
+            native_script: preserved.1,
+            band_kept: &[],
+        },
     )
     .await
 }
@@ -1076,10 +1089,14 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
     content: &[u8],
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    (preserve_native, native_script): (&[u32], &[u32]),
-    band_kept: &[u32],
+    kept: NativeKeptPages<'_>,
 ) -> crate::Result<MixedOcrRun> {
     let (ocr_page_numbers, single_block_page_numbers) = selected_pages;
+    let NativeKeptPages {
+        preserve_native,
+        native_script,
+        band_kept,
+    } = kept;
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1120,13 +1137,16 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     content: &[u8],
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    (preserve_native, native_script, probe_reads, band_kept): (
-        &[u32],
-        &[u32],
+    (kept, probe_reads): (
+        NativeKeptPages<'_>,
         Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
-        &[u32],
     ),
 ) -> crate::Result<MixedOcrRun> {
+    let NativeKeptPages {
+        preserve_native,
+        native_script,
+        band_kept,
+    } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(

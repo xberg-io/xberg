@@ -180,8 +180,8 @@ pub(crate) use pipeline::extract_full_document_ocr_pipeline_per_page;
 pub(crate) use pipeline::extract_mixed_ocr_native_with_single_block_pages;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(crate) use pipeline::{
-    extract_mixed_ocr_native_with_band_pages, extract_mixed_ocr_native_with_layout_pages, failed_run_page_failures,
-    route_level_ocr_page_failures,
+    NativeKeptPages, extract_mixed_ocr_native_with_band_pages, extract_mixed_ocr_native_with_layout_pages,
+    failed_run_page_failures, route_level_ocr_page_failures,
 };
 // ~keep Must match the definition's own gate in `pipeline.rs`; `#[cfg(test)]` alone left
 // this import unresolved on every leg without an OCR feature (GH#1951). The definition is

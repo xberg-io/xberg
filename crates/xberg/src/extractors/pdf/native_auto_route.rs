@@ -559,8 +559,11 @@ async fn targeted_script_retry(
                 content,
                 config,
                 layout_pages,
-                (outlined_ocr_pages, &gate.native_script_pages),
-                band_kept,
+                ocr::NativeKeptPages {
+                    preserve_native: outlined_ocr_pages,
+                    native_script: &gate.native_script_pages,
+                    band_kept,
+                },
             )
             .await,
         ),
@@ -775,10 +778,12 @@ async fn run_targeted_pages_ocr(
         config,
         layout_pages,
         (
-            outlined_ocr_pages,
-            &gate.native_script_pages,
+            ocr::NativeKeptPages {
+                preserve_native: outlined_ocr_pages,
+                native_script: &gate.native_script_pages,
+                band_kept,
+            },
             gate.probe_reads.clone(),
-            band_kept,
         ),
     )
     .await;
@@ -790,8 +795,11 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages),
-        band_kept,
+        ocr::NativeKeptPages {
+            preserve_native: outlined_ocr_pages,
+            native_script: &gate.native_script_pages,
+            band_kept,
+        },
     )
     .await;
     selected_run
