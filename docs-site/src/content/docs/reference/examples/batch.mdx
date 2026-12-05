@@ -70,6 +70,16 @@ batch = await extract_batch_with_input_options([preview, full], config)
 The WebAssembly binding takes a JavaScript `bigint` for this field. Set `options.pdfPageLimit = 2n` on a
 `WasmExtractInputWithOptions` instance to request the first two pages.
 
+In Java, pass the input options to `Xberg.extractBatchWithInputOptionsJson`.
+The existing `ExtractInputWithOptions` record retains its two components for
+callers that use record patterns.
+
+```java
+var result = Xberg.extractBatchWithInputOptionsJson("""
+    [{"input":{"kind":"uri","uri":"file:///data/report.pdf"},"pdf_page_limit":2}]
+    """, config);
+```
+
 In Go, use `ExtractBatchWithPageLimits` for a batch with page limits. Each
 `ExtractInputWithPageLimit` embeds the existing `ExtractInputWithOptions` and
 accepts an optional `PdfPageLimit` pointer. Omit the pointer to read the full PDF.

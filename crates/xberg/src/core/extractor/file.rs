@@ -593,12 +593,12 @@ pub(crate) async fn extract_with_candidates(
                         ),
                     );
                 }
-                let builtin_html = candidate.is_builtin() && candidate.plugin().name() == "html-extractor";
+                let builtin_extractor = candidate.is_builtin().then(|| candidate.plugin().name());
                 let result = crate::core::runtime::pin_boxed(|| {
                     crate::core::pipeline::run_pipeline_from_extractor(
                         doc,
                         config,
-                        builtin_html,
+                        builtin_extractor,
                         #[cfg(all(
                             feature = "pdf",
                             feature = "ocr",
@@ -1080,12 +1080,12 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     ensure_builtin_extraction_method(&mut doc, is_builtin);
 
-    let builtin_html = is_builtin && extractor.name() == "html-extractor";
+    let builtin_extractor = is_builtin.then(|| extractor.name());
     let result = crate::core::runtime::pin_boxed(|| {
         crate::core::pipeline::run_pipeline_from_extractor(
             doc,
             config,
-            builtin_html,
+            builtin_extractor,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",

@@ -445,3 +445,17 @@ async fn json_inputs_limit_only_pdfs() {
             .all(|w| w.source != "pdf_page_limit")
     );
 }
+
+#[tokio::test]
+async fn pipeline_preserves_application_page_count_metadata() {
+    let mut doc = xberg::types::internal::InternalDocument::new("text");
+    doc.mime_type = "text/plain".into();
+    let key = "xberg:internal:pdf-source-page-count";
+    doc.metadata.additional.insert(key.into(), 7.into());
+
+    let result = xberg::core::pipeline::run_pipeline(doc, &ExtractionConfig::default())
+        .await
+        .unwrap();
+    assert_eq!(result.counts.pages, 0);
+    assert_eq!(result.metadata.additional.get(key), Some(&serde_json::json!(7)));
+}

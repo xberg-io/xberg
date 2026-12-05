@@ -58,7 +58,7 @@ user_owned = [
   "e2e/zig/build.zig",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
-  # Keep the published two-argument record constructor alongside the canonical constructor.
+  # Preserve two-component Java record patterns. Per-input PDF limits use the JSON entry point.
   "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
   # Keep legacy JVM constructor and copy descriptors, including their default-argument bridges.
