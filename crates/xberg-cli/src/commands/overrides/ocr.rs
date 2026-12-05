@@ -265,6 +265,7 @@ impl ExtractionOverrides {
                 tessdata_model: None,
                 numeric_repair: false,
                 image_paddle_fallback: true,
+                vlm_escalation_max_pages: None,
                 backend_options,
             });
 
