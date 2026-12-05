@@ -136,10 +136,13 @@ def assert_publish_docker_verifies_best_before_push(text: str) -> None:
     tests = named_step(steps, "Run best Docker tests")
     assert "--variant ${{ matrix.variant }}-best" in str(tests.get("run"))
     default_build = named_step(steps, "Build test image")["with"]
+    default_args = reusable_cache_args(default_build["build-args"])
+    assert "XBERG_TESSDATA_FAST_LANGS=" in default_build["build-args"]
     for name in ("Build best test image", "Build and push best by digest"):
         build = named_step(steps, name)["with"]
         assert build.get("target") == "best", name
-        assert build["build-args"] == default_build["build-args"], f"{name} must reuse the default build's cache"
+        assert reusable_cache_args(build["build-args"]) == default_args, f"{name} must reuse the default build's cache"
+        assert "XBERG_TESSDATA_LANGS=" in build["build-args"], name
         assert build["cache-from"] == default_build["cache-from"], name
 
 
@@ -193,6 +196,20 @@ def remove_step(text: str, name: str) -> str:
     return re.sub(pattern, "", text, count=1)
 
 
+TESSDATA_LANG_ARG = re.compile(r"^XBERG_TESSDATA_(?:FAST_)?LANGS=", re.MULTILINE)
+
+
+def reusable_cache_args(build_args: str) -> list[str]:
+    """Build args that decide which layers a later build can reuse.
+
+    The tessdata language list is deliberately different between the default target (fast models)
+    and the best target (best models), so it cannot be part of the cache-identity comparison.
+    """
+    return [
+        line.strip() for line in build_args.splitlines() if line.strip() and not TESSDATA_LANG_ARG.match(line.strip())
+    ]
+
+
 def assert_rejected(check: Callable[[str], None], workflow: str, reason: str) -> None:
     """Fail unless the contract rejects this workflow text."""
     try:
@@ -240,6 +257,21 @@ def test_publish_contract_rejects_a_best_image_without_the_verifier() -> None:
     broken = remove_step(PUBLISH_DOCKER.read_text(), "Verify best image notices")
 
     assert_rejected(assert_publish_docker_verifies_best_before_push, broken, "no best image notice verifier")
+
+
+def test_publish_contract_rejects_a_best_build_with_a_different_cache_arg() -> None:
+    broken = PUBLISH_DOCKER.read_text().replace(
+        "CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}\n"
+        "            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}\n"
+        "          load: true",
+        "CARGO_PROFILE_RELEASE_LTO=fat\n"
+        "            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}\n"
+        "          load: true",
+        1,
+    )
+    assert broken != PUBLISH_DOCKER.read_text(), "negative control did not mutate the best build"
+
+    assert_rejected(assert_publish_docker_verifies_best_before_push, broken, "a best build with different cache args")
 
 
 def test_merge_contract_rejects_a_pattern_that_also_matches_best_digests() -> None:

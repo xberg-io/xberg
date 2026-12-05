@@ -730,6 +730,7 @@ dependencies = [
  "pulldown-cmark 0.13.6",
  "rayon",
  "regex",
+ "roxmltree 0.21.2",
  "serde",
  "serde_ignored",
  "serde_json",

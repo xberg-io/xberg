@@ -41,7 +41,9 @@ is the entropy of
 
 Φ<sup>( *m*</sup> <sup>)</sup> = ∑<sup>π</sup><sub>*l*</sub>logπ<sub>*l*</sub> ,
 
-$$ l =1 $$
+$$
+l =1
+$$
 
 where π<sub>*l*</sub> is the relative frequency of pattern $l = (i_{1}$, …,*i*<sub>*m*</sub>) in the string.
 

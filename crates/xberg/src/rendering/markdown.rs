@@ -146,8 +146,8 @@ pub(crate) fn render_markdown_observed(
     options.render.width = 0;
     // ~keep comrak 1.0's writer escapes every `$` in Text when a math extension is on, and a line-leading `:` when
     // description lists are. `escape_dollars` already writes the dollars a math reader could pair as raw `\$`, and
-    // these options change nothing else in the writer, so formatting without them keeps prose `$` and `:` as earlier
-    // releases wrote them.
+    // since `keep_code_literal` leaves no math node for the writer, these options change nothing else in what it
+    // writes, so formatting without them keeps prose `$` and `:` as earlier releases wrote them.
     options.extension.math_dollars = false;
     options.extension.math_code = false;
     options.extension.description_lists = false;
@@ -162,7 +162,9 @@ pub(crate) fn render_markdown_observed(
     (output, owned)
 }
 
+/// The passes below rewrite the output as text, so block math and code are masked while they run.
 fn finish_markdown(output: String, doc: &InternalDocument) -> String {
+    let (output, spans) = literal_span::mask(output);
     let output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
     let mut output = unescape_markdown_output(output, doc.escape_markdown);
     if let Cow::Owned(s) = collapse_excess_newlines(&output) {
@@ -171,6 +173,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     if let Cow::Owned(s) = table_item_marker::join_table_to_item_marker(&output) {
         output = s;
     }
+    output = literal_span::restore(output, &spans);
     output = append_annotations_section(output, doc.annotations.as_deref());
     output.truncate(output.trim_end().len());
     if !output.is_empty() {
@@ -179,6 +182,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     output
 }
 
+pub(super) mod literal_span;
 mod table_item_marker;
 mod tag_ownership;
 
