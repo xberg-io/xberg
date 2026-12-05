@@ -585,8 +585,8 @@ mod tests {
     fn scan_text_in_rejects_unsupported_and_malformed_country_codes() {
         for (countries, message) in [
             (
-                &["FR"][..],
-                "RedactionConfig.countries[0]: `FR` has no national identifier detectors; supported: DE",
+                &["US"][..],
+                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: DE, ES, FR, NL, PL",
             ),
             (
                 &["DE", "uk"][..],

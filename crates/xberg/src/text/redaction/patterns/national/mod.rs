@@ -10,6 +10,10 @@
 
 mod context;
 pub(crate) mod de;
+pub(crate) mod es;
+pub(crate) mod fr;
+pub(crate) mod nl;
+pub(crate) mod pl;
 pub(crate) mod validate;
 
 use super::BorrowedMatch;
@@ -51,7 +55,13 @@ pub struct Detector {
 }
 
 /// Every country's detector table, in registry order.
-static REGISTRY: &[&[Detector]] = &[&de::DETECTORS];
+static REGISTRY: &[&[Detector]] = &[
+    &de::DETECTORS,
+    &fr::DETECTORS,
+    &es::DETECTORS,
+    &nl::DETECTORS,
+    &pl::DETECTORS,
+];
 
 /// Every detector with its registry position.
 pub(crate) fn registry() -> impl Iterator<Item = (usize, &'static Detector)> {
@@ -219,11 +229,11 @@ mod tests {
     #[test]
     fn detectors_are_filtered_by_country() {
         let german = vec!["DE".to_string()];
-        let french = vec!["FR".to_string()];
+        let british = vec!["GB".to_string()];
         assert!(detectors(&PiiCategory::TaxId, &german).count() > 0);
         assert!(detectors(&PiiCategory::TaxId, &[]).count() > 0);
-        assert_eq!(detectors(&PiiCategory::TaxId, &french).count(), 0);
-        assert_eq!(streams(&PiiCategory::TaxId, &french), 0);
+        assert_eq!(detectors(&PiiCategory::TaxId, &british).count(), 0);
+        assert_eq!(streams(&PiiCategory::TaxId, &british), 0);
         assert!(streams(&PiiCategory::TaxId, &german) > 0);
     }
 
@@ -327,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn supported_countries_lists_germany() {
-        assert_eq!(supported_countries(), vec!["DE"]);
+    fn supported_countries_lists_every_country_with_detectors() {
+        assert_eq!(supported_countries(), vec!["DE", "ES", "FR", "NL", "PL"]);
     }
 }
