@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-Xberg supports 107 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 109 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -107,6 +107,8 @@ Xberg supports 107 formats across 140 unique file extensions and accepts 53 comp
 | XHTML | `.xhtml`, `.xht` | `application/xhtml+xml` | XML-serialized HTML extraction and metadata |
 | XML              | `.xml`          | `application/xml`       | DOM parsing, namespace handling, text extraction, structure analysis               |
 | KML              | `.kml`          | `application/vnd.google-earth.kml+xml` | Geographic features through structural XML extraction                |
+| KMZ              | `.kmz`          | `application/vnd.google-earth.kmz`     | Zipped KML: the root `doc.kml` is extracted like a standalone KML    |
+| GPX              | `.gpx`          | `application/gpx+xml`                  | Waypoints, route and track summaries (GPX 1.0 and 1.1)               |
 
 ### Structured Data Formats
 
