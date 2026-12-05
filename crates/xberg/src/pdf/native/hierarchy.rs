@@ -94,7 +94,9 @@ impl ArtifactRetention {
         match artifact {
             ArtifactType::Pagination(PaginationSubtype::Header) => self.headers,
             ArtifactType::Pagination(PaginationSubtype::Footer) => self.footers,
-            // ~keep A page number or a tag with no subtype names no region; either running region may hold it.
+            // ~keep A page number may sit in either running region, so either setting keeps it. A tag with no subtype
+            // reaches this arm only from the bottom band: `resolve_untyped_pagination` turns a top-band one into a
+            // header, which follows the header setting alone, and clears the tag outside both bands.
             ArtifactType::Pagination(PaginationSubtype::PageNumber | PaginationSubtype::Other) => {
                 self.headers || self.footers
             }
