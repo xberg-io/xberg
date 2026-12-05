@@ -801,7 +801,24 @@ fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
         }
         label_level_among(others)
     };
-    let tolerance = SECTION_LABEL_COLUMN_TOLERANCE;
+    // Left edges within one point start one column; the cases below pin that width. ~keep
+    let tolerance = 1.0;
+    let columns_of_text = vec![
+        placed_paragraph(
+            "Left column",
+            &[(72.0, 100.0, 512.0), (72.0, 100.0, 498.0), (72.0, 100.0, 484.0), (72.0, 100.0, 470.0)],
+        ),
+        placed_paragraph(
+            "Right column",
+            &[(330.0, 100.0, 512.0), (330.0, 100.0, 498.0), (330.0, 100.0, 484.0), (330.0, 100.0, 470.0)],
+        ),
+        placed_paragraph("Text under the heading", &[(200.0, 100.0, 470.0)]),
+    ];
+    assert_eq!(
+        label_level_among(columns_of_text),
+        Some(2),
+        "lines of text columns that line up with the row below are not cells"
+    );
     assert_eq!(
         with_rows(&[(&[(200.0, "Section"), (72.0, "Item")], 520.0)]),
         None,
@@ -854,6 +871,11 @@ fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
         with_rows(&[(&[(200.0 + 2.0 * tolerance, "Section"), (72.0, "Item")], 520.0)]),
         Some(2),
         "control: a line past the tolerance from the label"
+    );
+    assert_eq!(
+        with_rows(&[(&[(200.0 + 1.5 * tolerance, "Section"), (72.0, "Item")], 520.0)]),
+        Some(2),
+        "control: a line in the next bucket of the column index but past the tolerance"
     );
     assert_eq!(
         with_rows(&[(&[(200.0, "Section"), (72.0 + 2.0 * tolerance, "Item")], 520.0)]),
