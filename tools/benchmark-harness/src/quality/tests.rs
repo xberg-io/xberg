@@ -500,8 +500,14 @@ fn word_error_rate_counts_word_edits_over_reference_words() {
 
 #[test]
 fn error_rates_ignore_whitespace_layout_and_unicode_composition() {
-    assert_eq!(word_error_rate("a  b\n c", "a b c"), 0.0);
-    assert_eq!(word_error_rate("caf\u{e9}", "cafe\u{301}"), 0.0);
+    let word_rate = |reference: &str, hypothesis: &str| {
+        word_error_rate(
+            &normalize_for_error_rate(reference),
+            &normalize_for_error_rate(hypothesis),
+        )
+    };
+    assert_eq!(word_rate("a  b\n c", "a b c"), 0.0);
+    assert_eq!(word_rate("caf\u{e9}", "cafe\u{301}"), 0.0);
     assert_eq!(
         char_error_rate(&normalize_for_error_rate("a  b"), &normalize_for_error_rate("a b")),
         0.0
@@ -509,10 +515,33 @@ fn error_rates_ignore_whitespace_layout_and_unicode_composition() {
 }
 
 #[test]
+fn error_rates_take_normalised_input_without_normalising_again() {
+    assert_eq!(word_error_rate("a  b", "a b"), 0.0, "word split ignores empty tokens");
+    assert_eq!(char_error_rate("a  b", "a b"), 0.25);
+}
+
+#[test]
 fn word_error_rate_guards_empty_and_oversized_inputs() {
-    assert!(word_error_rate("   ", "anything").is_nan());
+    assert!(word_error_rate("", "anything").is_nan());
     let long = "w ".repeat(WER_MAX_WORDS + 1);
     assert!(word_error_rate(&long, &long).is_nan());
+}
+
+#[test]
+fn word_error_rate_accepts_exactly_the_word_cap() {
+    let at_cap = vec!["w"; WER_MAX_WORDS].join(" ");
+    let over_cap = vec!["w"; WER_MAX_WORDS + 1].join(" ");
+    assert_eq!(word_error_rate(&at_cap, &at_cap), 0.0);
+    assert!(word_error_rate(&over_cap, &over_cap).is_nan());
+    assert!(word_error_rate(&at_cap, &over_cap).is_nan());
+}
+
+#[test]
+fn compute_quality_drops_wer_alone_past_the_word_cap() {
+    let text = vec!["w"; WER_MAX_WORDS + 1].join(" ");
+    let metrics = compute_quality(&text, &text);
+    assert_eq!(metrics.cer, Some(0.0));
+    assert_eq!(metrics.wer, None);
 }
 
 #[test]

@@ -615,7 +615,8 @@ fn edit_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 
 /// Character error rate: edit distance normalized by the reference length. 0.0
 /// is identical; values above 1.0 are possible when the hypothesis runs long.
-/// Returns NaN for an empty reference or when either side exceeds
+/// Both arguments must already be in `normalize_for_error_rate` form; `word_error_rate` has the
+/// same contract. Returns NaN for an empty reference or when either side exceeds
 /// [`CER_MAX_CHARS`] (the metric is a report-only OCR diagnostic).
 pub fn char_error_rate(reference: &str, hypothesis: &str) -> f64 {
     let reference_chars: Vec<char> = reference.chars().collect();
@@ -641,13 +642,12 @@ fn finite(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Word error rate: word-token edit distance normalized by the reference word count, after
-/// NFC normalization and whitespace collapsing (words are whitespace-delimited; case and
-/// punctuation are significant). Returns NaN for an empty reference or when either side exceeds
-/// [`WER_MAX_WORDS`]; like [`char_error_rate`] it is a per-page, report-only diagnostic.
+/// Word error rate: word-token edit distance normalized by the reference word count. Both
+/// arguments must already be in `normalize_for_error_rate` form (words are whitespace-delimited;
+/// case and punctuation are significant), the same contract as [`char_error_rate`]. Returns NaN
+/// for an empty reference or when either side exceeds [`WER_MAX_WORDS`]; like [`char_error_rate`]
+/// it is a per-page, report-only diagnostic.
 pub fn word_error_rate(reference: &str, hypothesis: &str) -> f64 {
-    let reference = normalize_for_error_rate(reference);
-    let hypothesis = normalize_for_error_rate(hypothesis);
     let reference_words: Vec<&str> = reference.split(' ').filter(|w| !w.is_empty()).collect();
     let hypothesis_words: Vec<&str> = hypothesis.split(' ').filter(|w| !w.is_empty()).collect();
     if reference_words.is_empty() || reference_words.len().max(hypothesis_words.len()) > WER_MAX_WORDS {

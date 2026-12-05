@@ -7,14 +7,19 @@
 //! must not change after the first baseline is taken.
 //!
 //! 1. A line is a `TextLine` element, in document order, wherever it sits in the region tree.
-//! 2. Its gold text is the `Unicode` child of its own first direct `TextEquiv` child. `Word`-level
-//!    `TextEquiv` elements are never used, even when the line has none.
+//!    Gold lines follow document order, not the page's `ReadingOrder` element.
+//! 2. Its gold text is the `Unicode` child of its own direct `TextEquiv` child with the lowest
+//!    `index` attribute (absent or unparsable counts as 0; the first of equal indexes wins).
+//!    `Word`-level `TextEquiv` elements are never used, even when the line has none.
 //! 3. The text is NFC-normalized, every whitespace run (any `char::is_whitespace`) becomes one
 //!    space, and leading and trailing whitespace is removed. Case, punctuation and bidi control
 //!    characters are kept as written.
-//! 4. A line whose normalized text is empty, or that has no direct `TextEquiv`, is skipped.
-//! 5. The polygon is the line's own `Coords@points` (`x,y` pairs separated by whitespace). A line
-//!    without a valid `Coords` is an error, not a skip, because it cannot be cropped later.
+//! 4. A line whose normalized text is empty, or that has no direct `TextEquiv`, is skipped before
+//!    its `Coords` are looked at.
+//! 5. The polygon is the line's own `Coords@points`: `x,y` pairs separated by whitespace, with
+//!    integer or decimal coordinates (decimals are truncated toward zero) and a trailing `,` or `;`
+//!    after a pair tolerated. A remaining line (rule 4) without a valid `Coords` is an error, not
+//!    a skip, because it cannot be cropped later.
 //! 6. Element names are matched by local name, so the PAGE namespace version does not matter.
 //!
 //! # Scoring
@@ -25,9 +30,13 @@
 //! micro CER (summed distance over summed gold characters). Unlike
 //! [`char_error_rate`](super::char_error_rate) there is no length cap: lines are short.
 
+use roxmltree::{Document, Node, ParsingOptions};
 use thiserror::Error;
 
 use super::edit_distance;
+
+/// Upper bound on XML nodes parsed from one document.
+const MAX_XML_NODES: u32 = 1_000_000;
 
 /// Failure to read PAGE XML or to pair hypotheses with its lines.
 #[derive(Debug, Error)]
@@ -98,12 +107,17 @@ pub fn normalize_line_text(text: &str) -> String {
 
 /// Extract the gold lines of a PAGE XML document by the module's rules.
 pub fn parse_page_xml_lines(xml: &str) -> Result<Vec<PageXmlLine>, PageXmlError> {
-    let doc = roxmltree::Document::parse(xml)?;
+    let options = ParsingOptions {
+        nodes_limit: MAX_XML_NODES,
+        ..ParsingOptions::default()
+    };
+    let doc = Document::parse_with_options(xml, options)?;
     let mut lines = Vec::new();
     for line in doc.descendants().filter(|n| n.has_tag_name("TextLine")) {
         let Some(unicode) = line
             .children()
-            .find(|n| n.has_tag_name("TextEquiv"))
+            .filter(|n| n.has_tag_name("TextEquiv"))
+            .min_by_key(text_equiv_index)
             .and_then(|equiv| equiv.children().find(|n| n.has_tag_name("Unicode")))
         else {
             continue;
@@ -127,15 +141,26 @@ pub fn parse_page_xml_lines(xml: &str) -> Result<Vec<PageXmlLine>, PageXmlError>
     Ok(lines)
 }
 
+fn text_equiv_index(equiv: &Node) -> u32 {
+    equiv.attribute("index").and_then(|i| i.parse().ok()).unwrap_or(0)
+}
+
 fn parse_points(points: &str) -> Option<Vec<(i32, i32)>> {
     let polygon = points
         .split_whitespace()
+        .map(|pair| pair.trim_end_matches([',', ';']))
+        .filter(|pair| !pair.is_empty())
         .map(|pair| {
             let (x, y) = pair.split_once(',')?;
-            Some((x.parse().ok()?, y.parse().ok()?))
+            Some((parse_coordinate(x)?, parse_coordinate(y)?))
         })
         .collect::<Option<Vec<_>>>()?;
     (!polygon.is_empty()).then_some(polygon)
+}
+
+fn parse_coordinate(value: &str) -> Option<i32> {
+    let parsed: f64 = value.parse().ok()?;
+    parsed.is_finite().then_some(parsed as i32)
 }
 
 /// Score `hypotheses` (one per gold line, in order) against `gold`.
@@ -288,5 +313,94 @@ mod tests {
             Err(PageXmlError::LineCountMismatch { gold: 1, hypotheses: 0 })
         ));
         assert!(matches!(score_lines(&[], &[]), Err(PageXmlError::NoLines)));
+    }
+
+    fn single_line_doc(root_attrs: &str, body: &str) -> String {
+        format!(
+            r#"<PcGts{root_attrs}><Page><TextRegion><TextLine id="a"><Coords points="1,2 3,4"/>{body}</TextLine></TextRegion></Page></PcGts>"#
+        )
+    }
+
+    #[test]
+    fn namespace_version_does_not_change_the_extracted_lines() {
+        let body = "<TextEquiv><Unicode>x y</Unicode></TextEquiv>";
+        let expected = vec![PageXmlLine {
+            id: "a".into(),
+            polygon: vec![(1, 2), (3, 4)],
+            text: "x y".into(),
+        }];
+        for attrs in [
+            r#" xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2013-07-15""#,
+            r#" xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15""#,
+            "",
+        ] {
+            assert_eq!(
+                parse_page_xml_lines(&single_line_doc(attrs, body)).unwrap(),
+                expected,
+                "{attrs}"
+            );
+        }
+    }
+
+    #[test]
+    fn walks_lines_in_nested_regions_in_document_order() {
+        let xml = r#"<PcGts><Page>
+            <TextRegion id="outer">
+              <TextLine id="first"><Coords points="0,0"/><TextEquiv><Unicode>one</Unicode></TextEquiv></TextLine>
+              <TextRegion id="inner">
+                <TextLine id="second"><Coords points="0,1"/><TextEquiv><Unicode>two</Unicode></TextEquiv></TextLine>
+              </TextRegion>
+              <TextLine id="third"><Coords points="0,2"/><TextEquiv><Unicode>three</Unicode></TextEquiv></TextLine>
+            </TextRegion></Page></PcGts>"#;
+        let ids: Vec<String> = parse_page_xml_lines(xml).unwrap().into_iter().map(|l| l.id).collect();
+        assert_eq!(ids, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn float_coordinates_are_truncated_and_trailing_separators_tolerated() {
+        let xml = r#"<PcGts><Page><TextRegion><TextLine id="f"><Coords points="10.9,20.2 30,40.5, "/>
+            <TextEquiv><Unicode>a</Unicode></TextEquiv></TextLine></TextRegion></Page></PcGts>"#;
+        let lines = parse_page_xml_lines(xml).unwrap();
+        assert_eq!(lines[0].polygon, vec![(10, 20), (30, 40)]);
+    }
+
+    #[test]
+    fn non_finite_coordinates_are_invalid() {
+        let xml = r#"<PcGts><Page><TextRegion><TextLine id="n"><Coords points="NaN,1"/>
+            <TextEquiv><Unicode>a</Unicode></TextEquiv></TextLine></TextRegion></Page></PcGts>"#;
+        assert!(matches!(
+            parse_page_xml_lines(xml),
+            Err(PageXmlError::InvalidCoords { .. })
+        ));
+    }
+
+    #[test]
+    fn lowest_index_text_equiv_is_the_gold_text() {
+        let body = r#"<TextEquiv index="2"><Unicode>third</Unicode></TextEquiv>
+            <TextEquiv index="1"><Unicode>second</Unicode></TextEquiv>
+            <TextEquiv><Unicode>default zero</Unicode></TextEquiv>"#;
+        let lines = parse_page_xml_lines(&single_line_doc("", body)).unwrap();
+        assert_eq!(lines[0].text, "default zero");
+        let body = r#"<TextEquiv index="5"><Unicode>five</Unicode></TextEquiv>
+            <TextEquiv index="3"><Unicode>three</Unicode></TextEquiv>"#;
+        let lines = parse_page_xml_lines(&single_line_doc("", body)).unwrap();
+        assert_eq!(lines[0].text, "three");
+    }
+
+    #[test]
+    fn hypothesis_normalising_to_nothing_scores_a_full_error() {
+        let report = score_lines(&[line("abc")], &[" \t\n"]).unwrap();
+        assert_eq!(report.lines[0].edit_distance, 3);
+        assert_eq!(report.lines[0].cer, 1.0);
+        assert_eq!(report.median_cer, 1.0);
+        assert_eq!(report.micro_cer, 1.0);
+    }
+
+    #[test]
+    fn document_with_only_blank_lines_has_nothing_to_score() {
+        let body = "<TextEquiv><Unicode>  </Unicode></TextEquiv>";
+        let gold = parse_page_xml_lines(&single_line_doc("", body)).unwrap();
+        assert!(gold.is_empty());
+        assert!(matches!(score_lines(&gold, &[]), Err(PageXmlError::NoLines)));
     }
 }
