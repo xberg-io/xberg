@@ -285,8 +285,10 @@ async fn run_layout_for_pdf_pages_async(
         layout_config,
         thread_budget,
         gated_handling,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
         None,
         None,
     )
@@ -299,8 +301,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
-    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
@@ -314,8 +315,8 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     {
         let owned_content = content;
         let owned_config = layout_config.clone();
-        let owned_limits = security_limits.clone();
-        let owned_images_config = images_config.cloned();
+        let owned_limits = budget.security_limits.clone();
+        let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
@@ -330,8 +331,10 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         attempt_config,
                         thread_budget,
                         gated_handling,
-                        &owned_limits,
-                        owned_images_config.as_ref(),
+                        RenderBudget {
+                            security_limits: &owned_limits,
+                            images_config: owned_images_config.as_ref(),
+                        },
                         owned_pages.as_ref(),
                         page_limit,
                     )
@@ -494,8 +497,7 @@ fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: us
 /// `security_limits` pushed these two signatures past clippy's argument limit, and because
 /// passing one without the other is never correct -- a caller that clamps dimensions must also
 /// honour the configured DPI, or the clamp is computed against a resolution nothing renders at.
-/// Only these two functions take it; the others that carry the same pair are still under the
-/// limit and were left alone. ~keep
+/// The layout runner passes the pair through to the renderer. ~keep
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[derive(Clone, Copy)]
 struct RenderBudget<'a> {
@@ -1154,8 +1156,10 @@ fn run_layout_for_pdf_pages_with_security_limits(
         layout_config,
         thread_budget,
         gated_handling,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
         None,
         None,
     )
@@ -1167,8 +1171,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
-    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
@@ -1227,10 +1230,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         &page_rotations,
         gate_decisions.as_deref(),
         gated_handling,
-        RenderBudget {
-            security_limits,
-            images_config,
-        },
+        budget,
     );
     crate::layout::return_engine(engine);
     let ChunkedLayout {
@@ -1330,8 +1330,10 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         layout_config.as_ref(),
         thread_budget,
         GatedPageHandling::SkipRender,
-        security_limits,
-        config.images.as_ref(),
+        RenderBudget {
+            security_limits,
+            images_config: config.images.as_ref(),
+        },
         pages,
         super::pdf_page_limit(config),
     )
@@ -1471,8 +1473,10 @@ pub(super) async fn run_layout_for_ocr_with_pages(
         layout_config,
         thread_budget,
         GatedPageHandling::RenderWithoutInference,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
         pages,
         page_limit,
     )

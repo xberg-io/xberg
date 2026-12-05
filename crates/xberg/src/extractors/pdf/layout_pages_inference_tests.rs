@@ -7,7 +7,9 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
-use super::{GatedPageHandling, LayoutRunOutput, run_layout_for_pdf_pages_with_security_limits_and_pages};
+use super::{
+    GatedPageHandling, LayoutRunOutput, RenderBudget, run_layout_for_pdf_pages_with_security_limits_and_pages,
+};
 use crate::core::config::{
     AccelerationConfig, ExecutionProviderType, ExtractionConfig, LayoutDetectionConfig, TableModel,
 };
@@ -90,8 +92,10 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>, page_limit: Option<usize>) 
             &cpu_layout(),
             1,
             GatedPageHandling::SkipRender,
-            &SecurityLimits::default(),
-            None,
+            RenderBudget {
+                security_limits: &SecurityLimits::default(),
+                images_config: None,
+            },
             Some(&LayoutPageSelection::new(pages)),
             page_limit,
         )
