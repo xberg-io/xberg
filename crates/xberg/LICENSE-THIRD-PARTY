@@ -174,7 +174,7 @@ SOFTWARE.
 
 
 ==============================================================================
-fastembed-rs 5.12.1 (Apache-2.0) - crates/xberg/src/embeddings/engine.rs
+fastembed-rs 5.12.1 (Apache-2.0) - crates/xberg/src/embeddings/engine.rs; fastembed-rs 7.7.1 code ported into crates/xberg/src/reranking/engine.rs and crates/xberg/src/onnx/mod.rs
 Source: fastembed-5.12.1.crate LICENSE (https://github.com/Anush008/fastembed-rs). Upstream's current LICENSE (1cde83b4426c1afe9ae4af22a02833e7ec723184) fills the appendix line as 'Copyright 2026 Anush008'; this 5.12.1 file leaves it as the unfilled template.
 ==============================================================================
 
