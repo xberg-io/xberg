@@ -162,7 +162,10 @@ pub(crate) fn push_warning_deduped(accumulated: &mut Vec<ProcessingWarning>, war
 /// A backend that warns about its configuration (e.g. paddle-ocr's unsupported
 /// language warning, or a per-page model degradation) emits the same warning on
 /// every page; one copy per document is enough.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
+    all(feature = "formula-recognition", feature = "layout-detection")
+))]
 pub(crate) fn dedup_extend_warnings(accumulated: &mut Vec<ProcessingWarning>, new: Vec<ProcessingWarning>) {
     for warning in new {
         push_warning_deduped(accumulated, warning);

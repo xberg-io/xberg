@@ -718,7 +718,10 @@ impl ExtractionConfig {
     /// Resolve layout configuration with global acceleration as its fallback.
     ///
     /// An explicit layout-specific acceleration setting always takes precedence.
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
     pub(crate) fn resolved_layout_config(
         &self,
     ) -> Option<std::borrow::Cow<'_, super::super::layout::LayoutDetectionConfig>> {
@@ -1880,7 +1883,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
     #[test]
     fn resolved_layout_config_uses_global_acceleration_as_fallback() {
         let config = ExtractionConfig {
@@ -1908,7 +1914,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
     #[test]
     fn resolved_layout_config_prefers_explicit_nested_auto_acceleration() {
         let config = ExtractionConfig {

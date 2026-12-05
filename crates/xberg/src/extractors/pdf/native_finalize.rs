@@ -447,7 +447,7 @@ pub(super) async fn recognize_native_formulas(
     markdown_layout_inputs: Option<(&[image::RgbImage], &[crate::layout::DetectionResult])>,
     mixed_formula_layout_inputs: &mut Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
 ) {
-    if let Some(layout) = config.layout.as_ref() {
+    if let Some(layout) = config.resolved_layout_config() {
         let mut side_channel = std::mem::take(&mut doc.formulas);
         let mixed_inputs = mixed_formula_layout_inputs.take();
         let inputs = select_formula_page_inputs(
@@ -456,7 +456,9 @@ pub(super) async fn recognize_native_formulas(
                 .as_ref()
                 .map(|(images, detections)| (images.as_slice(), detections.as_slice())),
         );
-        recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, layout, content).await;
+        let warnings =
+            recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &layout, content).await;
+        crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
         doc.formulas = side_channel;
     }
 }

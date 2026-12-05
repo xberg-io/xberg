@@ -1815,10 +1815,18 @@ async fn run_ocr_with_layout_pages(
             let (mut document, mut formulas) = (document, formulas);
             #[cfg(feature = "formula-recognition")]
             if let (Some((images, detections)), Some(layout)) =
-                (prepared_layout_inputs.as_ref(), config.layout.as_ref())
+                (prepared_layout_inputs.as_ref(), config.resolved_layout_config())
             {
-                recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, layout, content)
-                    .await;
+                let warnings = recognize_pdf_formula_regions(
+                    document.as_mut(),
+                    &mut formulas,
+                    images,
+                    detections,
+                    &layout,
+                    content,
+                )
+                .await;
+                crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
             }
             return Ok((
                 text,
@@ -1878,16 +1886,19 @@ async fn run_ocr_with_layout_pages(
         #[cfg(feature = "formula-recognition")]
         let (mut pipeline_doc, mut pipeline_formulas) = (pipeline_doc, pipeline_formulas);
         #[cfg(feature = "formula-recognition")]
-        if let (Some((images, detections)), Some(layout)) = (prepared_layout_inputs.as_ref(), config.layout.as_ref()) {
-            recognize_pdf_formula_regions(
+        if let (Some((images, detections)), Some(layout)) =
+            (prepared_layout_inputs.as_ref(), config.resolved_layout_config())
+        {
+            let warnings = recognize_pdf_formula_regions(
                 pipeline_doc.as_mut(),
                 &mut pipeline_formulas,
                 images,
                 detections,
-                layout,
+                &layout,
                 content,
             )
             .await;
+            crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
         }
         return Ok((
             text,
@@ -1972,8 +1983,12 @@ async fn run_ocr_with_layout_pages(
     #[cfg(feature = "formula-recognition")]
     let (mut ocr_doc, mut formulas) = (ocr_doc, formulas);
     #[cfg(feature = "formula-recognition")]
-    if let (Some((images, detections)), Some(layout)) = (prepared_layout_inputs.as_ref(), config.layout.as_ref()) {
-        recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, layout, content).await;
+    if let (Some((images, detections)), Some(layout)) =
+        (prepared_layout_inputs.as_ref(), config.resolved_layout_config())
+    {
+        let warnings =
+            recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &layout, content).await;
+        crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
     }
     Ok((
         text,
@@ -2292,7 +2307,7 @@ async fn recognize_pdf_formula_regions(
     detections: &[crate::layout::DetectionResult],
     layout: &crate::core::config::LayoutDetectionConfig,
     content: &[u8],
-) {
+) -> Vec<crate::types::ProcessingWarning> {
     let pages = images
         .iter()
         .zip(detections)
@@ -2307,9 +2322,10 @@ async fn recognize_pdf_formula_regions(
         page_count: images.len(),
         pages,
     };
-    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, layout, content).await;
+    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, layout, content).await
 }
 
+/// Returns one warning for each distinct recognition failure; the caller moves them onto its sink.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 async fn recognize_pdf_formula_page_inputs(
     mut ocr_doc: Option<&mut crate::types::internal::InternalDocument>,
@@ -2317,9 +2333,10 @@ async fn recognize_pdf_formula_page_inputs(
     inputs: &FormulaPageInputs<'_>,
     layout: &crate::core::config::LayoutDetectionConfig,
     content: &[u8],
-) {
+) -> Vec<crate::types::ProcessingWarning> {
+    let mut warnings = Vec::new();
     if layout.formula_model.is_none() {
-        return;
+        return warnings;
     }
     let page_count = inputs.page_count;
     let mut element_slots: Vec<Vec<(Option<crate::types::BoundingBox>, &mut String)>> =
@@ -2474,11 +2491,19 @@ async fn recognize_pdf_formula_page_inputs(
                         }
                     }
                     Ok(None) => {}
-                    Err(_) => {
+                    Err(error) => {
                         tracing::warn!(
-                            error = "formula_recognition",
+                            error = %error,
                             page = page_number,
                             "pdf formula recognition failed; keeping OCR text"
+                        );
+                        crate::core::diagnostics::push_warning_deduped(
+                            &mut warnings,
+                            crate::ort_discovery::provider_failure_warning(
+                                "formula_recognition",
+                                format!("formula recognition failed ({error}); kept the OCR text"),
+                                layout.acceleration.as_ref(),
+                            ),
                         );
                     }
                 }
@@ -2498,6 +2523,7 @@ async fn recognize_pdf_formula_page_inputs(
     if let Some(doc) = ocr_doc {
         insert_missing_formula_elements(doc, missing_elements);
     }
+    warnings
 }
 
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2722,7 +2748,8 @@ pub(crate) async fn recognize_formula_regions_for_test(
     detections: &[crate::layout::DetectionResult],
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {
-    recognize_pdf_formula_regions(Some(doc), formulas, images, detections, layout, &[]).await;
+    let warnings = recognize_pdf_formula_regions(Some(doc), formulas, images, detections, layout, &[]).await;
+    crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 }
 
 /// Whether the caller actually asked for the recovered diagram, i.e. the
