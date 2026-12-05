@@ -15,9 +15,19 @@ const BELOW: &str = "Beekeepers count their hives again when the meadows bloom";
 const MIDDLE: &str = "Lantern society yearbook";
 const LARGE: usize = 300 * 1024;
 
+/// The height of the tagged line in the page body, where an untyped pagination tag is ordinary text.
+const BODY_Y: i32 = 400;
+/// The height of the tagged line in the bottom band of the page, where an untyped pagination tag is a footer.
+const FOOTER_Y: i32 = 28;
+
+/// The tag dictionary of the tagged line, wrapped over two lines.
+const TAG: &str = "/Type /Pagination\n";
+/// The same tag with a literal string property that holds a closing dictionary delimiter `>>`.
+const TAG_WITH_DELIMITERS: &str = "/Type /Pagination /Alt (page 1 >> 9)\n";
+
 /// A one-page PDF with `ABOVE` near the top, `BELOW` near the bottom and the pagination artifact
-/// `MIDDLE` between them, behind `pad_bytes` of path padding.
-fn page(pad_bytes: usize) -> Vec<u8> {
+/// `MIDDLE` at height `middle_y` with the tag dictionary entries `tag`, behind `pad_bytes` of path padding.
+fn page(pad_bytes: usize, middle_y: i32, tag: &str) -> Vec<u8> {
     let mut content = String::new();
     while content.len() < pad_bytes {
         content.push_str("0 0 m 1 1 l S\n");
@@ -26,8 +36,8 @@ fn page(pad_bytes: usize) -> Vec<u8> {
         "/P << /MCID 0 >> BDC\nBT /F1 11 Tf 1 0 0 1 72 700 Tm ({ABOVE}) Tj ET\nEMC\n"
     ));
     content.push_str(&format!(
-        "1 0 0 1\n4 4.29 cm /Artifact << /Type /Pagination\n>> BDC\n\
-         BT /F1 11 Tf 1 0 0 1 72 400 Tm ({MIDDLE}) Tj ET\nEMC\n"
+        "1 0 0 1\n4 4.29 cm /Artifact << {tag}>> BDC\n\
+         BT /F1 11 Tf 1 0 0 1 72 {middle_y} Tm ({MIDDLE}) Tj ET\nEMC\n"
     ));
     content.push_str(&format!(
         "/P << /MCID 2 >> BDC\nBT /F1 11 Tf 1 0 0 1 72 100 Tm ({BELOW}) Tj ET\nEMC\n"
@@ -74,13 +84,23 @@ fn extract(pdf: &[u8]) -> String {
         .content
 }
 
+/// Check that the small and the large stream of the page give exactly `expected`.
+fn assert_both_streams(middle_y: i32, tag: &str, expected: &str) {
+    for (pad_bytes, stream) in [(0, "small"), (LARGE, "large")] {
+        assert_eq!(
+            extract(&page(pad_bytes, middle_y, tag)).trim(),
+            expected,
+            "the {stream} stream, tagged line at height {middle_y}, tag {tag:?}"
+        );
+    }
+}
+
 #[test]
 fn large_stream_reads_a_tagged_line_behind_a_wrapped_cm_like_a_small_one() {
-    let small = extract(&page(0));
-    assert!(small.contains(ABOVE) && small.contains(BELOW), "{small}");
-    assert_eq!(
-        extract(&page(LARGE)),
-        small,
-        "the large stream reads the tagged line differently"
-    );
+    assert_both_streams(BODY_Y, TAG, &format!("{ABOVE}\n\n{MIDDLE}\n\n{BELOW}"));
+}
+
+#[test]
+fn large_stream_keeps_the_tag_of_a_footer_line_whose_tag_holds_a_closing_delimiter_in_a_string() {
+    assert_both_streams(FOOTER_Y, TAG_WITH_DELIMITERS, &format!("{ABOVE}\n\n{BELOW}"));
 }

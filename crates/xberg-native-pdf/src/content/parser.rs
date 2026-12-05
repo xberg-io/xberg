@@ -1734,24 +1734,43 @@ fn name_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
     (start > floor && data[start - 1] == b'/').then(|| start - 1)
 }
 
-/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`.
+/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`: the lowest `<<` at or
+/// above `floor` from which one dictionary, read forward, closes exactly at `end`. The forward read skips
+/// literal strings, hex strings and comments, so a delimiter inside a property value such as
+/// `/ActualText (a >> b)` is not counted.
 fn dictionary_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+    (floor..end.saturating_sub(1))
+        .filter(|&start| data[start..].starts_with(b"<<"))
+        .find(|&start| dictionary_end(&data[..end], start) == Some(end))
+}
+
+/// Offset just past the `>>` that closes the dictionary opened by the `<<` at `start`. `None` when the
+/// dictionary is not closed within `data`, or when a `)` closes no string.
+fn dictionary_end(data: &[u8], start: usize) -> Option<usize> {
     let mut depth = 0usize;
-    let mut i = end;
-    while i >= floor + 2 {
-        match &data[i - 2..i] {
-            b">>" => {
+    let mut i = start;
+    while i < data.len() {
+        match data[i] {
+            b'<' if data.get(i + 1) == Some(&b'<') => {
                 depth += 1;
-                i -= 2;
+                i += 2;
             }
-            b"<<" => {
-                depth -= 1;
-                i -= 2;
+            b'>' if data.get(i + 1) == Some(&b'>') => {
+                depth = depth.checked_sub(1)?;
+                i += 2;
                 if depth == 0 {
                     return Some(i);
                 }
             }
-            _ => i -= 1,
+            b'<' => i = skip_hex_string_raw(data, i)?,
+            b'(' => i = skip_literal_string_raw(data, i)?,
+            b')' => return None,
+            b'%' => {
+                while i < data.len() && !matches!(data[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
         }
     }
     None
@@ -6646,12 +6665,20 @@ mod tests {
 
     #[test]
     fn test_marked_content_start_is_the_first_operand() {
-        let cases: [&[u8]; 5] = [
+        let cases: [&[u8]; 13] = [
             b"4 4.29 cm /P\n<< /MCID 1\n>>\nBDC BT",
             b"4 4.29 cm /P /MC0 BDC BT",
             b"4 4.29 cm /Span BMC BT",
             b"4 4.29 cm\n/P\n<< /A << /B 1 >> >> BDC BT",
             b"4 4.29 cm /P <</A <</B 1>>>> BDC BT",
+            b"4 4.29 cm /Span << /ActualText (a >> b) >> BDC BT",
+            b"4 4.29 cm /Span << /ActualText (a << b) >> BDC BT",
+            b"4 4.29 cm /Span << /ActualText (a \\) >> (b) c) /MCID 1 >> BDC BT",
+            b"4 4.29 cm /Span << /ActualText (x (>>) y) >> BDC BT",
+            b"4 4.29 cm /Span << /ActualText <FEFF0041>>> BDC BT",
+            b"4 4.29 cm /Span << /MCID 1 % note >>\n>> BDC BT",
+            b"/P << /MCID 0 >> BDC EMC 4 4.29 cm /Span << /MCID 1 >> BDC BT",
+            b"(a << b) Tj 4 4.29 cm /Span << /MCID 1 >> BDC BT",
         ];
         for data in cases {
             let cm = data.windows(2).position(|w| w == b"cm").unwrap();
