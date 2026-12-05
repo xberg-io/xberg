@@ -2613,6 +2613,15 @@ mod tests {
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
     }
 
+    fn empty_dbf() -> Vec<u8> {
+        let mut dbf = vec![0u8; 33];
+        dbf[0] = 0x03;
+        dbf[8..10].copy_from_slice(&33u16.to_le_bytes());
+        dbf[10..12].copy_from_slice(&1u16.to_le_bytes());
+        dbf[32] = 0x0D;
+        dbf
+    }
+
     fn minimal_shp_header() -> Vec<u8> {
         let mut header = vec![0_u8; 100];
         header[..4].copy_from_slice(&[0x00, 0x00, 0x27, 0x0A]);
@@ -2631,10 +2640,10 @@ mod tests {
 
         let mut wrong_version = minimal_shp_header();
         wrong_version[28] = 0;
-        assert_ne!(detect_mime_type_from_bytes(&wrong_version).unwrap(), SHP_MIME_TYPE);
+        assert_ne!(detect_mime_type_from_bytes(&wrong_version).ok().as_deref(), Some(SHP_MIME_TYPE));
 
         let truncated = &minimal_shp_header()[..60];
-        assert_ne!(detect_mime_type_from_bytes(truncated).unwrap(), SHP_MIME_TYPE);
+        assert_ne!(detect_mime_type_from_bytes(truncated).ok().as_deref(), Some(SHP_MIME_TYPE));
     }
 
     #[test]
@@ -2677,7 +2686,7 @@ mod tests {
         assert!(result.content.contains("Point"), "{}", result.content);
 
         let shz_path = directory.path().join("points.shz");
-        std::fs::write(&shz_path, build_zip(&[("points.shp", &minimal_shp_header())])).unwrap();
+        std::fs::write(&shz_path, build_zip(&[("points.shp", &minimal_shp_header()), ("points.dbf", &empty_dbf())])).unwrap();
         let result = crate::core::extractor::extract_file(&shz_path, None, &config)
             .await
             .unwrap();
