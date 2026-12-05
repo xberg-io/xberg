@@ -10821,3 +10821,267 @@ mod inline_vlm_tables {
         assert!(ocr_result.ocr_internal_document.is_none());
     }
 }
+
+/// The whole-document routes and the native route enter at the stage that reads the config, so a
+/// site that reads the raw layout setting, or drops the failures of the formula pass, fails here.
+#[cfg(all(feature = "ocr", feature = "formula-recognition", feature = "layout-detection"))]
+mod formula_provider_and_warnings {
+    use super::*;
+    use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType as Provider};
+    use crate::core::config::layout::{FormulaModel, LayoutDetectionConfig};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    const BACKEND: &str = "pdf-formula-provider-test-backend";
+    const MARK: u8 = 31;
+    const LATEX: &str = "x^{2}";
+
+    static CALLS: Mutex<Vec<Provider>> = Mutex::new(Vec::new());
+
+    /// Answers only the crops of this module's pages (marked by their first pixel): CPU reads, any
+    /// other provider fails, so the provider each read asked for decides the outcome.
+    fn stub(
+        crop: &image::RgbImage,
+        accel: Option<&AccelerationConfig>,
+    ) -> Option<std::result::Result<Option<String>, String>> {
+        if crop.get_pixel(0, 0).0[0] != MARK {
+            return None;
+        }
+        let provider = accel.map_or(Provider::Auto, |a| a.provider.clone());
+        CALLS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(provider.clone());
+        if provider == Provider::Cpu {
+            return Some(Ok(Some(LATEX.to_string())));
+        }
+        Some(Err(format!(
+            "stub {} load failed",
+            crate::ort_discovery::provider_name(&provider)
+        )))
+    }
+
+    fn begin() {
+        CALLS.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        *crate::formula_recognition::STUB_ACCELERATED_RECOGNIZER
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(stub);
+    }
+
+    fn calls() -> Vec<Provider> {
+        CALLS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    struct Backend;
+
+    impl Plugin for Backend {
+        fn name(&self) -> &str {
+            BACKEND
+        }
+        fn version(&self) -> String {
+            "0.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for Backend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(
+            &self,
+            _: &[u8],
+            _: &crate::core::config::OcrConfig,
+        ) -> crate::Result<crate::types::ExtractedDocument> {
+            Ok(crate::types::ExtractedDocument {
+                content: "ocr text".to_string(),
+                mime_type: std::borrow::Cow::Borrowed("text/plain"),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn fixture() -> Vec<u8> {
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr/scanned_math.pdf"))
+            .expect("scanned_math.pdf")
+    }
+
+    /// One page with two formula regions.
+    fn inputs() -> (Vec<image::RgbImage>, Vec<crate::layout::DetectionResult>) {
+        let region = |top: f32| {
+            crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::Formula,
+                0.98,
+                crate::layout::BBox::new(100.0, top, 600.0, top + 100.0),
+            )
+        };
+        let detection = crate::layout::DetectionResult {
+            page_width: 1000,
+            page_height: 1300,
+            detections: vec![region(100.0), region(300.0)],
+        };
+        (
+            vec![image::RgbImage::from_pixel(1000, 1300, image::Rgb([MARK, 255, 255]))],
+            vec![detection],
+        )
+    }
+
+    fn config(layout: Option<Provider>, global: Option<Provider>) -> ExtractionConfig {
+        let accel = |provider| AccelerationConfig {
+            provider,
+            ..Default::default()
+        };
+        ExtractionConfig {
+            force_ocr: true,
+            ocr: Some(crate::core::config::OcrConfig::default()),
+            layout: Some(LayoutDetectionConfig {
+                formula_model: Some(FormulaModel::LatexOcr),
+                acceleration: layout.map(accel),
+                ..Default::default()
+            }),
+            acceleration: global.map(accel),
+            ..Default::default()
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Route {
+        DefaultPipeline,
+        ExplicitPipeline,
+        SingleBackend,
+        Native,
+    }
+
+    /// The warnings the route returns, from its document and from its own warning list.
+    async fn run(route: Route, mut config: ExtractionConfig) -> Vec<crate::types::ProcessingWarning> {
+        begin();
+        let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
+        crate::plugins::ensure_ocr_backends_initialized();
+        let (images, detections) = inputs();
+        if matches!(route, Route::Native) {
+            let mut doc = crate::types::internal::InternalDocument::new("pdf");
+            let mut none = None;
+            native_finalize::recognize_native_formulas(
+                &mut doc,
+                &config,
+                &fixture(),
+                Some((images.as_slice(), detections.as_slice())),
+                &mut none,
+            )
+            .await;
+            return doc.processing_warnings;
+        }
+        let ocr = config.ocr.as_mut().expect("the route needs OCR");
+        match route {
+            Route::ExplicitPipeline => {
+                ocr.pipeline = Some(crate::core::config::OcrPipelineConfig {
+                    stages: vec![crate::core::config::OcrPipelineStage {
+                        backend: "tesseract".to_string(),
+                        priority: 100,
+                        language: None,
+                        tesseract_config: None,
+                        paddle_ocr_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    }],
+                    quality_thresholds: Default::default(),
+                });
+            }
+            Route::SingleBackend => ocr.backend = BACKEND.to_string(),
+            Route::DefaultPipeline | Route::Native => {}
+        }
+        let out = run_ocr_with_layout(&fixture(), &config, None, None, Some(images), Some(detections), None)
+            .await
+            .expect("the whole-document route reads the page");
+        let mut warnings = out.3.map(|doc| doc.processing_warnings).unwrap_or_default();
+        warnings.extend(out.12);
+        warnings
+    }
+
+    fn formula_warnings(warnings: &[crate::types::ProcessingWarning]) -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|warning| warning.source == "formula_recognition")
+            .map(|warning| warning.message.to_string())
+            .collect()
+    }
+
+    /// One failing provider on two regions gives one warning that names it. A second region adds none.
+    async fn assert_failure_is_reported(route: Route) {
+        let warnings = run(route, config(None, Some(Provider::CoreMl))).await;
+
+        assert_eq!(calls(), [Provider::CoreMl, Provider::CoreMl]);
+        let messages = formula_warnings(&warnings);
+        assert_eq!(messages.len(), 1, "{warnings:?}");
+        assert!(messages[0].contains("stub coreml load failed") && messages[0].contains("no CPU retry"));
+    }
+
+    /// The global provider decides the read, and a read that works adds no warning.
+    async fn assert_global_provider_is_read(route: Route) {
+        let warnings = run(route, config(None, Some(Provider::Cpu))).await;
+
+        assert_eq!(calls(), [Provider::Cpu, Provider::Cpu]);
+        assert!(formula_warnings(&warnings).is_empty(), "{warnings:?}");
+    }
+
+    /// The layout setting wins over the global one, and the global one is not read for it.
+    async fn assert_layout_provider_wins(route: Route) {
+        let warnings = run(route, config(Some(Provider::CoreMl), Some(Provider::Cpu))).await;
+
+        assert_eq!(calls(), [Provider::CoreMl, Provider::CoreMl]);
+        assert_eq!(formula_warnings(&warnings).len(), 1, "{warnings:?}");
+    }
+
+    #[cfg(paddle_ocr)]
+    #[tokio::test]
+    #[serial]
+    async fn default_pipeline_route_reports_a_failure_and_reads_the_global_provider() {
+        assert_failure_is_reported(Route::DefaultPipeline).await;
+        assert_global_provider_is_read(Route::DefaultPipeline).await;
+        assert_layout_provider_wins(Route::DefaultPipeline).await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn explicit_pipeline_route_reports_a_failure_and_reads_the_global_provider() {
+        assert_failure_is_reported(Route::ExplicitPipeline).await;
+        assert_global_provider_is_read(Route::ExplicitPipeline).await;
+        assert_layout_provider_wins(Route::ExplicitPipeline).await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn single_backend_route_reports_a_failure_and_reads_the_global_provider() {
+        assert_failure_is_reported(Route::SingleBackend).await;
+        assert_global_provider_is_read(Route::SingleBackend).await;
+        assert_layout_provider_wins(Route::SingleBackend).await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn native_route_reports_a_failure_and_reads_the_global_provider() {
+        assert_failure_is_reported(Route::Native).await;
+        assert_global_provider_is_read(Route::Native).await;
+        assert_layout_provider_wins(Route::Native).await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn an_automatic_provider_failure_names_no_provider() {
+        let warnings = run(Route::Native, config(None, None)).await;
+
+        let messages = formula_warnings(&warnings);
+        assert_eq!(messages.len(), 1, "{warnings:?}");
+        assert!(messages[0].contains("stub auto load failed") && !messages[0].contains("execution provider"));
+    }
+}

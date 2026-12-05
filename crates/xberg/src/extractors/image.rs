@@ -246,7 +246,7 @@ fn carry_formula_warnings(from: &InternalDocument, to: &mut InternalDocument) {
     for warning in from
         .processing_warnings
         .iter()
-        .filter(|warning| matches!(warning.source.as_ref(), "formula_recognition" | "formula-recognition"))
+        .filter(|warning| warning.source.as_ref() == "formula_recognition")
     {
         crate::core::diagnostics::push_warning_deduped(&mut to.processing_warnings, warning.clone());
     }
@@ -256,6 +256,7 @@ fn carry_formula_warnings(from: &InternalDocument, to: &mut InternalDocument) {
 fn cached_whole_image_after_layout_error(
     whole_image_result: &Result<InternalDocument>,
     error: crate::XbergError,
+    layout_acceleration: Option<&crate::core::config::AccelerationConfig>,
 ) -> Result<InternalDocument> {
     let whole_image_doc = match whole_image_result {
         Ok(doc) => doc,
@@ -270,12 +271,13 @@ fn cached_whole_image_after_layout_error(
         "Layout-region OCR failed after whole-image OCR succeeded; retaining whole-image output"
     );
     let mut retained = whole_image_doc.clone();
-    retained.processing_warnings.push(crate::types::ProcessingWarning {
-        source: std::borrow::Cow::Borrowed("layout-ocr"),
-        message: std::borrow::Cow::Borrowed(
-            "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output",
-        ),
-    });
+    retained
+        .processing_warnings
+        .push(crate::ort_discovery::provider_failure_warning(
+            "layout-ocr",
+            "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output".to_string(),
+            layout_acceleration,
+        ));
     Ok(retained)
 }
 
@@ -1048,20 +1050,6 @@ fn sort_layout_detections(detections: &mut [crate::layout::LayoutDetection], ima
 #[cfg(all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm")))]
 use crate::formula_recognition::recognize_crop_recovering_blocking as recognize_formula_crop_blocking;
 
-/// The processing warning for a formula crop whose recognition failed, naming an explicit provider.
-#[cfg(all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm")))]
-fn formula_failure_warning(
-    source: &'static str,
-    detail: String,
-    accel: Option<&crate::core::config::AccelerationConfig>,
-) -> crate::types::ProcessingWarning {
-    let message = match crate::ort_discovery::explicit_provider_note(accel) {
-        Some(note) => format!("{detail}; {note}"),
-        None => detail,
-    };
-    crate::core::diagnostics::warning(source, message)
-}
-
 /// Recognize the formula regions of an assembled cached-layout document,
 /// replacing the plain OCR text in both the side channel and the matching
 /// element. Failures keep the OCR text.
@@ -1112,11 +1100,12 @@ async fn recognize_assembled_formula_regions(
             Ok((None, recovery)) => doc.processing_warnings.extend(recovery),
             Err(error) => {
                 tracing::warn!(error = %error, "cached-path formula recognition failed; keeping OCR text");
-                doc.processing_warnings.push(formula_failure_warning(
-                    "formula_recognition",
-                    format!("formula recognition failed ({error}); kept the OCR text"),
-                    layout.acceleration.as_ref(),
-                ));
+                doc.processing_warnings
+                    .push(crate::ort_discovery::provider_failure_warning(
+                        "formula_recognition",
+                        format!("formula recognition failed ({error}); kept the OCR text"),
+                        layout.acceleration.as_ref(),
+                    ));
             }
         }
     }
@@ -1219,8 +1208,8 @@ async fn extract_layout_regions(
                 Ok((None, recovery)) => processing_warnings.extend(recovery),
                 Err(error) => {
                     tracing::warn!(error = %error, "formula recognition failed; using OCR text for the region");
-                    processing_warnings.push(formula_failure_warning(
-                        "formula-recognition",
+                    processing_warnings.push(crate::ort_discovery::provider_failure_warning(
+                        "formula_recognition",
                         format!("formula region fell back to OCR text: {error}"),
                         layout.acceleration.as_ref(),
                     ));
@@ -1306,10 +1295,11 @@ async fn prepare_layout_ocr(
         .await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
+    let layout_acceleration = layout_config.acceleration.clone();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
         Ok(result) => result,
         Err(error) => {
-            return cached_whole_image_after_layout_error(&whole_image_result, error)
+            return cached_whole_image_after_layout_error(&whole_image_result, error, layout_acceleration.as_ref())
                 .map(LayoutOcrPreparation::Complete);
         }
     };
@@ -4137,17 +4127,19 @@ impl ImageExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let layout_config = config.layout.as_ref().ok_or_else(|| crate::XbergError::Parsing {
-            message: "Layout config required for layout-enhanced OCR".to_string(),
-            source: None,
-        })?;
+        let layout_config = config
+            .resolved_layout_config()
+            .ok_or_else(|| crate::XbergError::Parsing {
+                message: "Layout config required for layout-enhanced OCR".to_string(),
+                source: None,
+            })?;
 
         config.ocr.as_ref().ok_or_else(|| crate::XbergError::Parsing {
             message: "OCR config required for layout-enhanced OCR".to_string(),
             source: None,
         })?;
 
-        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.clone()).await?;
+        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
         self.complete_layout_ocr(content, mime_type, config, preparation).await
     }
 
@@ -4251,8 +4243,8 @@ async fn finish_cached_layout_ocr(
     #[cfg(feature = "formula-recognition")]
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
-    if let Some(layout) = config.layout.as_ref() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, layout).await;
+    if let Some(layout) = config.resolved_layout_config() {
+        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout).await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -4294,20 +4286,21 @@ async fn complete_region_layout_ocr(
         .and_then(|ocr_config| configured_region_ocr(config, ocr_config));
     let (backend, region_ocr_config) = match configured {
         Ok(configured) => configured,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error, None),
     };
+    let layout_config = config.resolved_layout_config();
     let region_doc = match extract_layout_regions(
         backend,
         rgb,
         detections,
         &region_ocr_config,
-        config.layout.as_ref(),
+        layout_config.as_deref(),
         config.cancel_token.as_ref(),
     )
     .await
     {
         Ok(doc) => doc,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error, None),
     };
     Ok(select_image_ocr_result(region_doc, whole_image_result))
 }
@@ -8382,6 +8375,7 @@ mod tests {
         cursor.into_inner()
     }
 
+    #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
             disable_ocr: true,
@@ -8667,6 +8661,7 @@ mod tests {
         let retained = cached_whole_image_after_layout_error(
             &Ok(whole),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         )
         .expect("cached whole-image OCR must remain usable");
 
@@ -8688,6 +8683,7 @@ mod tests {
         let result = cached_whole_image_after_layout_error(
             &Err(crate::XbergError::Other("whole backend failed".to_string())),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         );
 
         let message = result
@@ -8787,7 +8783,7 @@ mod tests {
                 "automatic formula recognition failed (stub); recovered on CPU",
             ),
             (
-                "formula-recognition",
+                "formula_recognition",
                 "formula recognition failed (stub); kept the OCR text",
             ),
             ("layout", "a layout warning"),
@@ -8810,7 +8806,7 @@ mod tests {
         let sources: Vec<&str> = selected.processing_warnings.iter().map(|w| w.source.as_ref()).collect();
         assert_eq!(
             sources,
-            ["formula_recognition", "formula-recognition"],
+            ["formula_recognition", "formula_recognition"],
             "the formula warnings of the losing layout read reach the result, and its other warnings do not: {:?}",
             selected.processing_warnings
         );
@@ -9658,7 +9654,7 @@ mod tests {
             accel: Option<&AccelerationConfig>,
         ) -> Option<std::result::Result<Option<String>, String>> {
             let kind = crop.get_pixel(0, 0).0[0];
-            if !(11..=20).contains(&kind) {
+            if !(11..=40).contains(&kind) {
                 return None;
             }
             let provider = accel.map_or(ExecutionProviderType::Auto, |a| a.provider.clone());
@@ -9796,10 +9792,9 @@ mod tests {
             let doc = region_document(13, ExecutionProviderType::CoreMl).await;
 
             assert_eq!(doc.formulas[0].latex, "ocr text");
-            let warnings = warnings_from(&doc, "formula-recognition");
+            let warnings = warnings_from(&doc, "formula_recognition");
             assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
             assert!(warnings[0].contains("coreml") && warnings[0].contains("no CPU retry"));
-            assert!(warnings_from(&doc, "formula_recognition").is_empty());
             assert_eq!(calls_of(13), [ExecutionProviderType::CoreMl]);
         }
 
@@ -9809,7 +9804,7 @@ mod tests {
             let doc = region_document(12, ExecutionProviderType::Auto).await;
 
             assert_eq!(doc.formulas[0].latex, "ocr text");
-            let warnings = warnings_from(&doc, "formula-recognition");
+            let warnings = warnings_from(&doc, "formula_recognition");
             assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
             assert!(warnings[0].contains("stub auto load failed") && warnings[0].contains("CPU retry failed"));
             assert_eq!(calls_of(12), [ExecutionProviderType::Auto, ExecutionProviderType::Cpu]);
@@ -9837,6 +9832,177 @@ mod tests {
             assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
             assert!(warnings[0].contains("coreml") && warnings[0].contains("no CPU retry"));
             assert_eq!(calls_of(14), [ExecutionProviderType::CoreMl]);
+        }
+
+        /// The routes below enter at the stage that reads the config, not at the formula call, so a
+        /// route that reads the raw layout setting instead of the resolved one fails them.
+        #[cfg(feature = "ocr")]
+        mod resolved_acceleration {
+            use super::*;
+
+            const BACKEND: &str = "ocr-text-formula-provider-test";
+
+            fn config(layout: Option<ExecutionProviderType>, global: ExecutionProviderType) -> ExtractionConfig {
+                ExtractionConfig {
+                    ocr: Some(OcrConfig {
+                        backend: BACKEND.to_string(),
+                        ..Default::default()
+                    }),
+                    layout: Some(LayoutDetectionConfig {
+                        formula_model: Some(FormulaModel::LatexOcr),
+                        acceleration: layout.map(|provider| AccelerationConfig {
+                            provider,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    acceleration: Some(AccelerationConfig {
+                        provider: global,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }
+            }
+
+            fn tiny_png() -> Vec<u8> {
+                let mut out = std::io::Cursor::new(Vec::new());
+                image::RgbImage::from_pixel(200, 100, image::Rgb([255, 255, 255]))
+                    .write_to(&mut out, image::ImageFormat::Png)
+                    .unwrap();
+                out.into_inner()
+            }
+
+            fn page_of(kind: u8) -> image::RgbImage {
+                image::RgbImage::from_pixel(200, 100, image::Rgb([kind, 255, 255]))
+            }
+
+            fn region() -> LayoutDetection {
+                LayoutDetection::new(LayoutClass::Formula, 0.98, BBox::new(0.0, 0.0, 100.0, 50.0))
+            }
+
+            async fn cached_route(kind: u8, config: &ExtractionConfig) -> InternalDocument {
+                install_stub();
+                let whole =
+                    whole_image_doc_with_elements("x", vec![positioned_word_box("x", 10, 10, 40, 20)], 200, 100);
+                finish_cached_layout_ocr(&whole, &page_of(kind), &[region()], &[], config)
+                    .await
+                    .expect("the cached assembly keeps this page")
+            }
+
+            async fn region_route(kind: u8, config: &ExtractionConfig) -> InternalDocument {
+                install_stub();
+                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
+                let whole = Err(crate::XbergError::Other("no whole-image read".to_string()));
+                complete_region_layout_ocr(whole, &page_of(kind), &[region()], config)
+                    .await
+                    .expect("the region route keeps going when a formula fails")
+            }
+
+            fn assert_names_coreml(doc: &InternalDocument) {
+                let warnings = warnings_from(doc, "formula_recognition");
+                assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
+                assert!(warnings[0].contains("coreml") && warnings[0].contains("no CPU retry"));
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn cached_route_reads_the_global_provider() {
+                let doc = cached_route(21, &config(None, ExecutionProviderType::Cpu)).await;
+
+                assert_eq!(calls_of(21), [ExecutionProviderType::Cpu]);
+                assert!(warnings_from(&doc, "formula_recognition").is_empty());
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn region_route_reads_the_global_provider() {
+                let doc = region_route(23, &config(None, ExecutionProviderType::Cpu)).await;
+
+                assert_eq!(calls_of(23), [ExecutionProviderType::Cpu]);
+                assert_eq!(doc.formulas[0].latex, STUB_LATEX);
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn cached_route_prefers_the_layout_provider_over_the_global_one() {
+                let doc = cached_route(
+                    25,
+                    &config(Some(ExecutionProviderType::CoreMl), ExecutionProviderType::Cpu),
+                )
+                .await;
+
+                assert_eq!(calls_of(25), [ExecutionProviderType::CoreMl]);
+                assert_names_coreml(&doc);
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn region_route_prefers_the_layout_provider_over_the_global_one() {
+                let doc = region_route(
+                    27,
+                    &config(Some(ExecutionProviderType::CoreMl), ExecutionProviderType::Cpu),
+                )
+                .await;
+
+                assert_eq!(calls_of(27), [ExecutionProviderType::CoreMl]);
+                assert_names_coreml(&doc);
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn cached_route_names_a_failing_global_provider() {
+                let doc = cached_route(29, &config(None, ExecutionProviderType::CoreMl)).await;
+
+                assert_eq!(calls_of(29), [ExecutionProviderType::CoreMl]);
+                assert_names_coreml(&doc);
+            }
+
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn region_route_names_a_failing_global_provider() {
+                let doc = region_route(31, &config(None, ExecutionProviderType::CoreMl)).await;
+
+                assert_eq!(calls_of(31), [ExecutionProviderType::CoreMl]);
+                assert_names_coreml(&doc);
+            }
+
+            /// A real layout engine: an explicit CUDA provider cannot be built on a host without CUDA.
+            /// Set `XBERG_SKIP_LIVE_HF=1` to skip the test where the layout model cannot be fetched.
+            #[tokio::test]
+            #[serial_test::serial]
+            async fn layout_failure_warning_names_the_global_provider() {
+                if std::env::var_os("XBERG_SKIP_LIVE_HF").is_some() {
+                    return;
+                }
+                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
+                let doc = ImageExtractor::new()
+                    .extract_with_layout_ocr(&tiny_png(), "image/png", &config(None, ExecutionProviderType::Cuda))
+                    .await
+                    .expect("the whole-image read is retained when the layout stage fails");
+
+                let warnings = warnings_from(&doc, "layout-ocr");
+                assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
+                assert!(warnings[0].contains("cuda") && warnings[0].contains("no CPU retry"));
+            }
+
+            #[test]
+            fn layout_failure_warning_adds_the_provider_sentence_only_for_an_explicit_provider() {
+                let cuda = AccelerationConfig {
+                    provider: ExecutionProviderType::Cuda,
+                    ..Default::default()
+                };
+                let whole = Ok(image_ocr_document("whole"));
+                let error = || crate::XbergError::Other("layout failed".to_string());
+
+                let named = cached_whole_image_after_layout_error(&whole, error(), Some(&cuda)).unwrap();
+                let plain = cached_whole_image_after_layout_error(&whole, error(), None).unwrap();
+
+                assert!(named.processing_warnings[0].message.ends_with("no CPU retry"));
+                assert_eq!(
+                    plain.processing_warnings[0].message,
+                    "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output"
+                );
+            }
         }
     }
 
