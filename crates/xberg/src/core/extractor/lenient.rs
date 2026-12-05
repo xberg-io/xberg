@@ -8,7 +8,7 @@
 use crate::Result;
 use crate::XbergError;
 use crate::core::config::ExtractionConfig;
-use crate::core::mime::{KML_MIME_TYPE, ODG_FLAT_MIME_TYPE};
+use crate::core::mime::{GPX_MIME_TYPE, KML_MIME_TYPE, ODG_FLAT_MIME_TYPE};
 use crate::extractors::security::{SecurityError, SecurityLimits};
 use crate::plugins::InternalDocumentExtractor;
 use crate::types::ExtractedDocument;
@@ -37,6 +37,7 @@ const XML_MIMES: &[&str] = &[
     "application/xml",
     "text/xml",
     KML_MIME_TYPE,
+    GPX_MIME_TYPE,
     "image/svg+xml",
     "application/x-endnote+xml",
     ODG_FLAT_MIME_TYPE,

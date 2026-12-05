@@ -170,6 +170,11 @@ fn xml_vocabulary(trimmed: &str) -> Option<&'static str> {
     if root_has_name_in_namespace(root, "kml", "http://www.opengis.net/kml/2.2") {
         return Some(KML_MIME_TYPE);
     }
+    if root_has_name_in_namespace(root, "gpx", "http://www.topografix.com/GPX/1/1")
+        || root_has_name_in_namespace(root, "gpx", "http://www.topografix.com/GPX/1/0")
+    {
+        return Some(GPX_MIME_TYPE);
+    }
     if root_has_name_in_namespace(root, "document", ODF_OFFICE_NAMESPACE)
         && root_attribute_value(root, "office:mimetype") == Some(ODG_MIME_TYPE)
     {
@@ -292,6 +297,8 @@ pub(crate) const SQLITE_MIME_TYPE: &str = "application/vnd.sqlite3";
 pub(crate) const GEOPACKAGE_MIME_TYPE: &str = "application/geopackage+sqlite3";
 pub(crate) const XML_MIME_TYPE: &str = "application/xml";
 pub(crate) const KML_MIME_TYPE: &str = "application/vnd.google-earth.kml+xml";
+pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
+pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -717,6 +724,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["kml"],
         mime_type: KML_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["kmz"],
+        mime_type: KMZ_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["gpx"],
+        mime_type: GPX_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1740,6 +1757,10 @@ fn detect_office_format_from_zip(content: &[u8], _package_inspection: PackageIns
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
 fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option<&'static str> {
     let has = |archive: &mut zip::ZipArchive<R>, name: &str| archive.index_for_name(name).is_some();
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    if has(archive, "doc.kml") {
+        return Some(KMZ_MIME_TYPE);
+    }
     #[cfg(feature = "hwpx")]
     if has(archive, "Contents/content.hpf") {
         return Some(HWPX_MIME_TYPE);
@@ -2463,6 +2484,83 @@ mod tests {
             "NXML semantic text.",
         )
         .await;
+    }
+
+    #[cfg(all(feature = "xml", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_gpx_through_the_gpx_extractor() {
+        let content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="52.52" lon="13.405"><name>Berlin</name></wpt>
+</gpx>"#;
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("route.gpx");
+        std::fs::write(&path, content).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, GPX_MIME_TYPE);
+        assert!(result.content.contains("Berlin"), "{}", result.content);
+        assert!(result.content.contains("52.520000"), "{}", result.content);
+    }
+
+    #[cfg(all(
+        feature = "xml",
+        feature = "archives",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn should_route_kmz_through_the_kmz_extractor() {
+        let kml = r#"<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>Berlin</name></Placemark></kml>"#;
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("places.kmz");
+        std::fs::write(&path, build_zip(&[("doc.kml", kml.as_bytes())])).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, KMZ_MIME_TYPE);
+        assert!(result.content.contains("Berlin"), "{}", result.content);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_detect_kmz_from_its_doc_kml_entry_only() {
+        let kmz = build_zip(&[("doc.kml", b"<kml/>")]);
+        assert_eq!(detect_mime_type_from_bytes(&kmz).unwrap(), KMZ_MIME_TYPE);
+
+        let plain = build_zip(&[("notes/doc.kml", b"<kml/>")]);
+        assert_eq!(detect_mime_type_from_bytes(&plain).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    fn should_detect_gpx_from_the_root_namespace() {
+        let gpx11 = br#"<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="2"/></gpx>"#;
+        assert_eq!(detect_mime_type_from_bytes(gpx11).unwrap(), GPX_MIME_TYPE);
+        let gpx10 = br#"<?xml version="1.0"?><gpx version="1.0" xmlns="http://www.topografix.com/GPX/1/0"/>"#;
+        assert_eq!(detect_mime_type_from_bytes(gpx10).unwrap(), GPX_MIME_TYPE);
+        let decoy = br#"<?xml version="1.0"?><gpx xmlns="http://example.com/other"/>"#;
+        assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
+    }
+
+    #[test]
+    fn should_map_gpx_and_kmz_extensions() {
+        assert_eq!(EXT_TO_MIME.get("gpx"), Some(&GPX_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("kmz"), Some(&KMZ_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(GPX_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(KMZ_MIME_TYPE));
     }
 
     #[cfg(all(feature = "xml", feature = "tokio-runtime", not(target_arch = "wasm32")))]
