@@ -100,6 +100,31 @@ fn page_limit_applies_when_extract_pages_is_disabled() {
 }
 
 #[test]
+fn parent_limit_does_not_truncate_an_attached_pdf() {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut parent = Document::load_mem(PDF).unwrap();
+    let stream = parent.add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, PDF.to_vec()));
+    let filespec = parent.add_object(dictionary! { "EF" => dictionary! { "F" => stream } });
+    parent.catalog_mut().unwrap().set("Names", dictionary! {
+        "EmbeddedFiles" => dictionary! {
+            "Names" => vec![Object::string_literal("child.pdf"), filespec.into()],
+        },
+    });
+    let mut bytes = Vec::new();
+    parent.save_to(&mut bytes).unwrap();
+    let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+    request.pdf_page_limit = Some(1);
+    let parent = run(request, &config("native")).unwrap();
+    assert!(!parent.content.contains("Last page body"));
+    let children = parent.children.unwrap();
+    assert_eq!(children.len(), 1);
+    let child = &children[0].result;
+    assert!(child.content.contains("Last page body"));
+    assert!(!child.processing_warnings.iter().any(|w| w.source == "pdf_page_limit"));
+}
+
+#[test]
 fn native_page_limit_only_returns_fields_on_visible_pages() {
     use lopdf::{Document, Object, dictionary};
 
