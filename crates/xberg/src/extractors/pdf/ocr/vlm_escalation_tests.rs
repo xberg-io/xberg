@@ -216,3 +216,44 @@ fn a_document_budget_is_installed_from_the_limit_and_replaces_an_inherited_one()
         "a document without a limit drops an inherited budget"
     );
 }
+
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+#[test]
+fn explicit_region_allowance_uses_priority_order_and_first_stage_on_ties() {
+    use super::vlm_escalation::region_budget;
+    use crate::core::config::{ExtractionConfig, OcrConfig, VlmFallbackPolicy};
+    use serde_json::json;
+
+    for (first, second, expected_budget) in [
+        (("tesseract", 20), ("vlm", 100), false),
+        (("vlm", 20), ("tesseract", 100), true),
+        (("vlm", 100), ("tesseract", 100), false),
+        (("tesseract", 100), ("vlm", 100), true),
+    ] {
+        let ocr = OcrConfig {
+            backend: "tesseract".into(),
+            vlm_escalation_max_pages: Some(0),
+            vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 1.0 },
+            pipeline: Some(
+                serde_json::from_value(json!({
+                    "stages": [
+                        {"backend": first.0, "priority": first.1},
+                        {"backend": second.0, "priority": second.1}
+                    ]
+                }))
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr),
+            ..Default::default()
+        };
+        let config = with_document_vlm_escalation_budget(&config);
+        assert_eq!(
+            region_budget(&config).is_some(),
+            expected_budget,
+            "{first:?} then {second:?}"
+        );
+    }
+}

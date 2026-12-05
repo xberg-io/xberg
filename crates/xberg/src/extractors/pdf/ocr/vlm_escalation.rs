@@ -82,19 +82,26 @@ pub(super) fn admit_stage(
     }
 }
 
-/// The budget that limits the layout-region VLM reads of `config`'s document, if any.
-///
-/// Region reads run whenever `vlm_fallback` is not `Disabled`. Under `OnLowQuality` with a
-/// classical backend they are operator escalation and share the document's budget; under `Always`,
-/// or with the `vlm` backend selected directly, the caller chose the VLM and they are not limited.
+/// Apply the same primary-stage decision to regions as to the document OCR pipeline.
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(crate) fn region_budget(config: &ExtractionConfig) -> Option<&VlmEscalationBudget> {
+    let budget = config.vlm_escalation_budget.as_deref()?;
     let ocr = config.ocr.as_ref()?;
-    let escalates = matches!(
-        ocr.vlm_fallback,
-        crate::core::config::VlmFallbackPolicy::OnLowQuality { .. }
-    ) && ocr.backend != VLM_BACKEND;
-    config.vlm_escalation_budget.as_deref().filter(|_| escalates)
+    let escalates = if let Some(pipeline) = ocr.pipeline.as_ref() {
+        // ~keep The pipeline sorts by descending priority and keeps declaration order on ties.
+        pipeline
+            .stages
+            .iter()
+            .rev()
+            .max_by_key(|stage| stage.priority)
+            .is_none_or(|first| !is_provider_vlm(&first.backend))
+    } else {
+        matches!(
+            ocr.vlm_fallback,
+            crate::core::config::VlmFallbackPolicy::OnLowQuality { .. }
+        ) && !is_provider_vlm(&ocr.backend)
+    };
+    escalates.then_some(budget)
 }
 
 /// The processing warning for the layout-region VLM reads refused on zero-based `pages`.

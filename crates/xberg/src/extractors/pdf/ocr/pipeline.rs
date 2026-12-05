@@ -433,6 +433,8 @@ fn push_mixed_ocr_page_failure_warning(
 pub(crate) struct FailedOcrRun {
     pub(crate) error: crate::XbergError,
     pub(crate) page_failures: Vec<crate::types::OcrPageFailure>,
+    /// Refusal from the document VLM allowance when the pipeline yielded no usable stage.
+    pub(crate) vlm_escalation_refusal: Option<Box<str>>,
     /// Count from the single-page native-ink rejection, when that caused the run to fail.
     pub(crate) unrecovered_glyphs_on_page_one: usize,
 }
@@ -446,6 +448,7 @@ impl From<crate::XbergError> for FailedOcrRun {
         Self {
             error,
             page_failures: Vec::new(),
+            vlm_escalation_refusal: None,
             unrecovered_glyphs_on_page_one: 0,
         }
     }
@@ -6569,6 +6572,7 @@ fn lost_glyph_ocr_rejection(lost: usize) -> FailedOcrRun {
             source: None,
         },
         page_failures: Vec::new(),
+        vlm_escalation_refusal: None,
         unrecovered_glyphs_on_page_one: lost,
     }
 }
@@ -9518,6 +9522,7 @@ async fn run_ocr_pipeline_stages(
                     stage_failures.into_iter().next().map(|(_, error)| error),
                 ),
                 page_failures: Vec::new(),
+                vlm_escalation_refusal: escalation_skips.into_iter().next().map(String::into_boxed_str),
                 unrecovered_glyphs_on_page_one,
             })
         }

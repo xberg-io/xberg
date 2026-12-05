@@ -53,7 +53,9 @@ fn build_distinguishable_pdf() -> Vec<u8> {
     bytes
 }
 
-struct LocalOcr;
+struct LocalOcr {
+    fail: bool,
+}
 
 impl Plugin for LocalOcr {
     fn name(&self) -> &str {
@@ -84,6 +86,12 @@ impl OcrBackend for LocalOcr {
     }
 
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        if self.fail {
+            return Err(xberg::XbergError::Ocr {
+                message: "deterministic local OCR failure".into(),
+                source: None,
+            });
+        }
         let mut document = ExtractedDocument::default();
         document.content = LOCAL_TEXT.into();
         Ok(document)
@@ -94,7 +102,11 @@ struct LocalBackendGuard;
 
 impl LocalBackendGuard {
     fn register() -> Self {
-        register_ocr_backend(Arc::new(LocalOcr)).expect("register deterministic local OCR fixture");
+        Self::register_backend(false)
+    }
+
+    fn register_backend(fail: bool) -> Self {
+        register_ocr_backend(Arc::new(LocalOcr { fail })).expect("register deterministic local OCR fixture");
         Self
     }
 }
@@ -242,6 +254,51 @@ async fn managed_whole_document_ocr_never_sends_pages_outside_the_allowance() {
         assert!(result.content.contains(LOCAL_TEXT), "whole OCR lost its local result");
         assert_unselected_pages_retained(&result, &sent);
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn forced_ocr_keeps_native_text_when_escalation_is_refused_and_local_ocr_fails() {
+    let _local = LocalBackendGuard::register_backend(true);
+    let server = start_provider().await;
+    let result = extract(&ExtractionConfig {
+        force_ocr: true,
+        ..config(&server, 0)
+    })
+    .await;
+    let sent = provider_pages(&server).await;
+    assert!(sent.is_empty());
+    assert!(!result.content.contains(LOCAL_TEXT));
+    assert_unselected_pages_retained(&result, &sent);
+    assert_eq!(result.ocr_page_failures, None, "native text covers every page");
+    assert!(result.processing_warnings.iter().any(|warning| {
+        warning.source == "ocr_pipeline" && warning.message.starts_with("VLM escalation skipped for pages 1-3:")
+    }));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn forced_ocr_without_a_refused_escalation_preserves_the_original_failure() {
+    let _local = LocalBackendGuard::register_backend(true);
+    let server = start_provider().await;
+    let mut extraction = config(&server, 0);
+    extraction.force_ocr = true;
+    let ocr = extraction.ocr.as_mut().expect("fixture OCR config");
+    ocr.vlm_fallback = VlmFallbackPolicy::Disabled;
+    ocr.pipeline = Some(serde_json::from_value(json!({"stages": [{"backend": LOCAL_BACKEND}]})).unwrap());
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        helpers::extract_bytes_document(&build_distinguishable_pdf(), "application/pdf", &extraction),
+    )
+    .await
+    .expect("PDF extraction deadline");
+    assert!(
+        result
+            .expect_err("unrelated forced OCR failures must still surface")
+            .to_string()
+            .contains("All OCR pipeline backends failed")
+    );
+    assert!(provider_pages(&server).await.is_empty());
 }
 
 #[tokio::test]

@@ -297,9 +297,8 @@ fn enforce_page_limit_with(
 ///
 /// `run_ocr_pipeline_for_page` already builds a typed error for exactly this case, and its comment
 /// states the intent — "Degrading a per-page failure to a warning must not turn a wholesale OCR
-/// failure into a silently empty document". That guarantee was defeated one frame up, in the
-/// automatic-fallback arms of `extract_core_native`. The `force_ocr` path never had the bug: it
-/// propagates the identical error with `?`.
+/// failure into a silently empty document". Apply the same rule when the operator's VLM allowance
+/// prevents a forced OCR run from recovering with a later stage.
 ///
 /// Whitespace-only counts as nothing: a document yielding `"\n\n  "` is as total a loss as `""`.
 /// So does text of only lost-glyph markers: it is the same predicate that sends the page to OCR. ~keep

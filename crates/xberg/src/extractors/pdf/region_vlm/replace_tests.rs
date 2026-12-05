@@ -1239,8 +1239,15 @@ async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_nativ
     ];
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
+            backend: "vlm".into(),
             vlm_escalation_max_pages: Some(1),
-            vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 1.0 },
+            vlm_fallback: VlmFallbackPolicy::Always,
+            pipeline: Some(
+                serde_json::from_value(serde_json::json!({
+                    "stages": [{"backend": "vlm", "priority": 50}, {"backend": "tesseract", "priority": 100}]
+                }))
+                .unwrap(),
+            ),
             vlm_config: Some(table_region_llm_config(server.uri())),
             ..Default::default()
         }),
