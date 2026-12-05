@@ -36,6 +36,7 @@ pub(super) fn visit_matches<'s, E>(
             start: m.start(),
             end: m.end(),
             text: &text[m.start()..m.end()],
+            detector: None,
         };
         candidate(matched)?;
         let raw = &upper[m.start()..m.end()];

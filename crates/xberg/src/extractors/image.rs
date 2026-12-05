@@ -8345,6 +8345,7 @@ mod tests {
         cursor.into_inner()
     }
 
+    #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
             disable_ocr: true,
