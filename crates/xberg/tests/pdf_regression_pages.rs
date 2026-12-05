@@ -13,13 +13,16 @@
 //! compares each with `tests/fixtures/pdf/regression_pages_ocr/<stem>.md`. It exists because the
 //! first test runs with OCR and layout off, so a regression on the OCR or table route cannot
 //! change its output. It builds only with `ocr`, `layout-detection` and `bundle-tessdata-eng`; a
-//! build without them does not compile it, so it never passes falsely.
+//! build without them does not compile it, so it never passes falsely. Two route witnesses read
+//! one known scan and one known table page and check which engine produced the result: the OCR
+//! backend of each OCR element, and the tables that only the layout model finds.
 //! Regenerate the snapshots only for an intentional change, then review the diff:
 //! `XBERG_PDF_PAGES_GOLDEN_WRITE=1 cargo test -p xberg --features pdf --test pdf_regression_pages`.
 //! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,bundle-tessdata-eng`
 //! and `-- ocr_layout`; that write touches only `regression_pages_ocr/`.
-//! Write mode covers exactly the listed pages and refuses a missing or unlisted PDF. To add a page,
-//! put its PDF in `test_documents/pdf/regression_pages/` and publish it to the corpus, add its name
+//! Write mode covers exactly the listed pages and refuses a missing or unlisted PDF. The OCR write
+//! also refuses a PDF whose hash differs from the list, because it does not update the list.
+//! To add a page, put its PDF in `test_documents/pdf/regression_pages/` and publish it to the corpus, add its name
 //! to the list (any 64-hex hash) and run write mode; to remove one, delete its name and the file
 //! and run write mode.
 //!
@@ -191,6 +194,11 @@ impl Route {
         fixtures_dir().join(folder)
     }
 
+    /// Whether write mode rewrites the shared page list. Only the native route does.
+    fn writes_list(self) -> bool {
+        matches!(self, Route::Native)
+    }
+
     fn test_command(self) -> &'static str {
         match self {
             Route::Native => TEST_COMMAND,
@@ -351,9 +359,11 @@ fn report(header: &str, failures: &[String], hint: &str) -> String {
 }
 
 /// Refreshes the snapshots of exactly the listed pages, and for the native route their hashes.
-/// Every page is extracted before anything is written, and the list is written last.
+/// Every page is extracted before anything is written, and the list is written last. A route that
+/// leaves the list alone refuses a page whose hash differs from it: its golden would otherwise
+/// keep the old hash.
 fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &PageList, route: Route) {
-    let pages = check_inputs(pages_dir, list, false).unwrap_or_else(|problems| {
+    let pages = check_inputs(pages_dir, list, !route.writes_list()).unwrap_or_else(|problems| {
         let header = "Write mode needs exactly the listed PDFs:";
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
@@ -380,7 +390,7 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
         let path = snapshots.join(stale);
         std::fs::remove_file(&path).unwrap_or_else(|e| panic!("remove {path:?}: {e}"));
     }
-    if matches!(route, Route::Native) {
+    if route.writes_list() {
         std::fs::write(list_path, format_list(&hashed)).unwrap_or_else(|e| panic!("write {list_path:?}: {e}"));
     }
 }
@@ -737,6 +747,29 @@ mod input_checks {
         );
     }
 
+    /// The OCR write leaves the list alone. A same-name page with other bytes must stop it before
+    /// any golden is written, or the golden would keep the old hash.
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    #[test]
+    fn ocr_write_mode_refuses_a_same_name_page_with_different_bytes() {
+        let dir = corpus(&[("a.pdf", "a"), ("b.pdf", "changed")]);
+        let (list_path, snapshots) = (dir.path().join("list.sha256"), dir.path().join("snapshots"));
+        let expected = list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]);
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            write_goldens(dir.path(), &list_path, &snapshots, &expected, Route::OcrLayout);
+        }))
+        .expect_err("a changed page must stop the OCR write");
+        let message = refused.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(
+            message.starts_with("Write mode needs exactly the listed PDFs:")
+                && message.contains("b.pdf: sha256 ")
+                && message.contains(&format!("listed {HASH_B}")),
+            "{message}"
+        );
+        assert!(!snapshots.exists(), "the refused write created {snapshots:?}");
+        assert!(!list_path.exists(), "the OCR write must not touch the list");
+    }
+
     #[test]
     fn a_missing_directory_fails() {
         let dir = corpus(&[]);
@@ -808,5 +841,141 @@ mod input_checks {
             dir.path(),
         );
         assert_eq!(failures, vec!["b.pdf: no output"]);
+    }
+}
+
+/// Route witnesses. The snapshots compare Markdown only, so they cannot show which engine read a
+/// page. Each witness reads one page and checks the public result fields that name the engine: the
+/// OCR backend of every OCR element for a known scan, and the tables that only the layout model
+/// produces for a known table page. Each has a control that must fail on a read without the engine.
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+mod route_witnesses {
+    use super::*;
+    use xberg::ExtractedDocument;
+    use xberg::types::{ExtractionMethod, OcrElementConfig, ProcessingWarning};
+
+    /// A page of scanned print: only OCR yields most of its text.
+    const SCAN: &str = "usgs-ofr20221090-p7.pdf";
+    /// A page whose third table exists only when the staged layout model loads and finds it.
+    const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
+    const TABLE_PAGE_TABLES: usize = 3;
+
+    /// The page's path once its hash matches the committed list, or `None` for a local opt-out.
+    fn listed_page(name: &str) -> Option<PathBuf> {
+        if switch(SKIP_VAR) {
+            assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+            eprintln!("Skipping route witness: {SKIP_VAR}=1 (local opt-out)");
+            return None;
+        }
+        let digest = include_str!("fixtures/pdf/regression_pages.sha256")
+            .lines()
+            .find_map(|line| line.split_once("  ").filter(|(_, listed)| *listed == name))
+            .unwrap_or_else(|| panic!("{name} is not in regression_pages.sha256"))
+            .0;
+        let page = get_test_documents_dir().join("pdf/regression_pages").join(name);
+        assert_eq!(sha256_hex(&page), digest, "{name} differs from the list. {FETCH_HINT}");
+        Some(page)
+    }
+
+    fn read(page: &Path, route: Route) -> ExtractedDocument {
+        let mut config = route.config();
+        if let Some(ocr) = config.ocr.as_mut() {
+            ocr.element_config = Some(OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            });
+        }
+        extract_uri_document_blocking(page, Some("application/pdf"), &config)
+            .unwrap_or_else(|e| panic!("extract {page:?}: {e}"))
+    }
+
+    /// What is wrong with a read that should come from Tesseract, as one message per problem.
+    fn scan_problems(document: &ExtractedDocument) -> Vec<String> {
+        let mut problems = Vec::new();
+        if document.extraction_method != Some(ExtractionMethod::Ocr) {
+            problems.push(format!(
+                "extraction method is {:?}, expected Ocr",
+                document.extraction_method
+            ));
+        }
+        let backends: BTreeSet<&str> = document
+            .ocr_elements
+            .iter()
+            .flatten()
+            .filter_map(|element| element.backend_metadata.get("backend").and_then(|name| name.as_str()))
+            .collect();
+        if backends.is_empty() || !backends.iter().all(|name| name.starts_with("tesseract")) {
+            problems.push(format!(
+                "OCR elements name the backends {backends:?}, expected only Tesseract"
+            ));
+        }
+        problems
+    }
+
+    /// What is wrong with a read that should carry the layout model's tables.
+    fn table_problems(document: &ExtractedDocument) -> Vec<String> {
+        let mut problems: Vec<String> = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "layout")
+            .map(|warning| format!("the layout stage reported: {}", warning.message))
+            .collect();
+        if document.tables.len() != TABLE_PAGE_TABLES {
+            let rows: Vec<usize> = document.tables.iter().map(|table| table.cells.len()).collect();
+            problems.push(format!(
+                "found {} tables with {rows:?} rows, expected {TABLE_PAGE_TABLES}",
+                document.tables.len()
+            ));
+        }
+        problems
+    }
+
+    #[test]
+    fn ocr_route_reads_a_known_scan_with_tesseract() {
+        let Some(page) = listed_page(SCAN) else { return };
+        let problems = scan_problems(&read(&page, Route::OcrLayout));
+        assert!(problems.is_empty(), "{SCAN}: {problems:?}");
+    }
+
+    #[test]
+    fn staged_layout_model_serves_a_known_table_page() {
+        let Some(page) = listed_page(TABLE_PAGE) else { return };
+        let problems = table_problems(&read(&page, Route::OcrLayout));
+        assert!(
+            problems.is_empty(),
+            "{TABLE_PAGE}: {problems:?}{}",
+            Route::OcrLayout.environment_note()
+        );
+    }
+
+    /// The native read of the same pages has no OCR and no layout model, so both witnesses must fail.
+    #[test]
+    fn witnesses_reject_the_native_read_of_their_pages() {
+        let (Some(scan), Some(table)) = (listed_page(SCAN), listed_page(TABLE_PAGE)) else {
+            return;
+        };
+        let problems = scan_problems(&read(&scan, Route::Native));
+        assert!(
+            problems.iter().any(|problem| problem.contains("Native")),
+            "{problems:?}"
+        );
+        let problems = table_problems(&read(&table, Route::Native));
+        assert!(problems.iter().any(|problem| problem.contains("found")), "{problems:?}");
+    }
+
+    /// A failed layout stage leaves the tables of the page to other readers and adds a warning.
+    #[test]
+    fn table_witness_names_a_failed_layout_stage() {
+        let Some(page) = listed_page(TABLE_PAGE) else { return };
+        let mut document = read(&page, Route::OcrLayout);
+        document.processing_warnings.push(ProcessingWarning {
+            source: "layout".into(),
+            message: "layout detection failed: model missing".into(),
+        });
+        let problems = table_problems(&document);
+        assert!(
+            problems.iter().any(|problem| problem.contains("model missing")),
+            "{problems:?}"
+        );
     }
 }
