@@ -11443,7 +11443,7 @@ int32_t xberg_extract_input_with_options_has_use_layout_for_markdown(XBERGAlefHa
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-uintptr_t xberg_extract_input_with_options_pdf_page_limit(XBERGAlefHandle handle);
+int64_t xberg_extract_input_with_options_pdf_page_limit(XBERGAlefHandle handle);
 
 /**
  * Report whether the `pdf_page_limit` field on a `ExtractInputWithOptions` is `Some`.

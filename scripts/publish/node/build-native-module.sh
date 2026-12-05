@@ -13,7 +13,7 @@ echo "Use cross: $use_cross"
 echo "Use napi-cross: $use_napi_cross"
 echo "Use zigbuild: $use_zigbuild"
 
-args=(--platform --release --target "$target" --output-dir ./artifacts)
+args=(--no-js --platform --release --target "$target" --output-dir ./artifacts)
 if [ "$use_napi_cross" = "true" ]; then
   args+=(--use-napi-cross)
 fi
