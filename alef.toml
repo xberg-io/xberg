@@ -46,8 +46,6 @@ additional_licenses = [
 
 [workspace.ownership]
 user_owned = [
-  # Rebuilt from Alef output by scripts/docs/generate_wasm_reference.py.
-  "docs-site/src/content/docs/reference/api-wasm.md",
   "e2e/csharp/Xberg.E2eTests.csproj",
   "e2e/dart/pubspec.yaml",
   "e2e/go/go.mod",

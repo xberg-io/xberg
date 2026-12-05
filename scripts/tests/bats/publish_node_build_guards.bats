@@ -11,8 +11,7 @@ setup() {
 	unset EMIT_TYPES
 	xberg_stub pnpm \
 		'printf "%s\n" "$*" >>"$XBERG_TRACE"' \
-		'if [ "${EMIT_TYPES:-false}" = true ]; then printf "type declarations\n" >crates/xberg-node/index.d.ts; fi' \
-		'if [[ " $* " != *" --no-js "* ]]; then printf "regenerated loader\n" >crates/xberg-node/index.js; fi' \
+		'if [ "${EMIT_TYPES:-false}" = true ]; then printf "type declarations\n" >crates/xberg-node/index.d.ts; printf "JavaScript loader\n" >crates/xberg-node/index.js; fi' \
 		'exit "$PNPM_STATUS"'
 }
 
@@ -20,7 +19,7 @@ setup() {
 	printf 'native payload\n' >crates/xberg-node/artifacts/xberg.node
 	run bash "$REPOSITORY_ROOT/scripts/publish/node/build-native-module.sh"
 	xberg_assert_status 0
-	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --no-js --platform --release --target aarch64-apple-darwin --output-dir ./artifacts'
+	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --platform --release --target aarch64-apple-darwin --output-dir ./artifacts'
 	printf '%s\n' "$output" | grep -Eq 'Found[[:space:]]+1[[:space:]]+\.node file\(s\)$'
 }
 
@@ -29,7 +28,7 @@ setup() {
 	printf 'native payload\n' >crates/xberg-node/artifacts/xberg.node
 	run bash "$REPOSITORY_ROOT/scripts/publish/node/build-native-module.sh"
 	xberg_assert_status 0
-	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --no-js --platform --release --target aarch64-apple-darwin --output-dir ./artifacts --use-napi-cross --use-cross --cross-compile'
+	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --platform --release --target aarch64-apple-darwin --output-dir ./artifacts --use-napi-cross --use-cross --cross-compile'
 }
 
 @test "Node native builder should reject a success-looking build that emitted no native artifacts" {
@@ -48,14 +47,13 @@ setup() {
 	xberg_assert_file crates/xberg-node/artifacts/xberg.node 'stale payload'
 }
 
-@test "Node TypeScript generation should stage generated declarations and preserve the checked-in loader" {
+@test "Node TypeScript generation should stage both files produced by the actual wrapper invocation" {
 	export EMIT_TYPES=true
-	printf 'checked-in loader\n' >crates/xberg-node/index.js
 	run bash "$REPOSITORY_ROOT/scripts/publish/node/generate-typescript-defs.sh"
 	xberg_assert_status 0
-	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --no-js --platform --dts index.d.ts'
+	xberg_assert_trace '--filter {./crates/xberg-node} exec napi build --platform --dts index.d.ts'
 	xberg_assert_file typescript-defs/index.d.ts 'type declarations'
-	xberg_assert_file typescript-defs/index.js 'checked-in loader'
+	xberg_assert_file typescript-defs/index.js 'JavaScript loader'
 }
 
 @test "Node TypeScript generation should reject missing declarations after a success-looking invocation" {

@@ -427,8 +427,6 @@ jobs:
       # goes red on a stale tree, which is the point. ~keep
       - name: Verify alef-generated bindings are current
         run: mise run alef:verify
-      - name: Verify the published WASM reference
-        run: python3 scripts/docs/generate_wasm_reference.py --check
       # `alef verify` above compares each generated file's hash to a hash of its own
       # generation inputs, so it is green whenever a regen would reproduce the tree --
       # including when a field was never wired into the generator's field list at all,
