@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 111 file formats across 140 unique file extensions and accepts 53 compatibility MIME aliases.
+Xberg supports 112 file formats across 140 unique file extensions and accepts 53 compatibility MIME aliases.
 
 ## Overview
 
@@ -38,6 +38,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | dBASE                    | `.dbf`                                                                      | `application/vnd.dbf`                                                       | Native Rust (dbase)     | No                        | Table data extraction, field type support                   |
 | ESRI Shapefile           | `.shp`                                                                      | `application/vnd.shp`                                                       | Native Rust             | No                        | Geometry type, feature count, bounding box, feature sample  |
 | Zipped Shapefile         | `.shz`                                                                      | `application/vnd.shp+zip`                                                   | Native Rust (zip)       | No                        | Geometry summary plus `.dbf` fields and sample rows         |
+| ASCII DXF                | `.dxf`                                                                      | `image/vnd.dxf`                                                             | Native Rust             | No                        | Text, MTEXT, attributes, layers, block references, header metadata |
 | Hangul Word Processor    | `.hwp`, `.hwpx`                                                             | `application/x-hwp`                                                         | Native Rust (hwpers)    | No                        | Korean document format, text extraction                     |
 | Apple Pages              | `.pages`                                                                    | `application/x-iwork-pages-sffpages`                                        | Native Rust             | No                        | Modern iWork format support                                 |
 | Apple Numbers            | `.numbers`                                                                  | `application/x-iwork-numbers-sffnumbers`                                    | Native Rust             | No                        | Spreadsheet extraction                                      |
@@ -608,7 +609,7 @@ for result in output.results:
 
 - Video containers outside MP4/WebM transcription support (AVI, MOV, MKV, etc.)
 - Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, and WebM audio (FLAC, OGG, etc.)
-- CAD formats (DWG, DXF, etc.)
+- CAD formats other than ASCII DXF (DWG, binary DXF, STEP, IFC, IGES)
 - Database files (MDB, ACCDB, etc.)
 - Compressed Office formats without proper headers
 

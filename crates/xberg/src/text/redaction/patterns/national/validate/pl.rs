@@ -27,6 +27,21 @@ pub(crate) fn pesel(raw: &str) -> bool {
     (1..=days_in_month(century + year, month)).contains(&day)
 }
 
+/// NIP (numer identyfikacji podatkowej), ten digits, per the Ministerstwo Finansów description of the
+/// TIN structure: the first nine digits weighted 6, 5, 7, 2, 3, 4, 5, 6, 7 are summed, and the
+/// remainder modulo 11 is the check digit. A remainder of 10 makes the number invalid. The hyphens
+/// or spaces of the printed groups are ignored.
+pub(crate) fn nip(raw: &str) -> bool {
+    const WEIGHTS: [u32; 9] = [6, 5, 7, 2, 3, 4, 5, 6, 7];
+    let compact: Vec<u8> = raw.bytes().filter(|b| *b != b'-' && *b != b' ').collect();
+    if compact.len() != 10 || !compact.iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let digits: Vec<u32> = compact.iter().map(|b| u32::from(b - b'0')).collect();
+    let remainder = digits.iter().zip(WEIGHTS).map(|(d, w)| d * w).sum::<u32>() % 11;
+    remainder != 10 && remainder == digits[9]
+}
+
 fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
@@ -62,5 +77,30 @@ mod tests {
         assert!(!pesel("02233201234"));
         assert!(!pesel("02043101232"));
         assert!(!pesel("02400101233"));
+    }
+
+    #[test]
+    fn nip_matches_the_ministry_sample_and_its_printed_groups() {
+        assert!(nip("2234567895"));
+        assert!(nip("1234563218"));
+        assert!(nip("123-456-32-18"));
+        assert!(nip("123-45-63-218"));
+        assert!(nip("526 104 99 82"));
+    }
+
+    #[test]
+    fn nip_rejects_a_wrong_check_digit_and_a_wrong_length() {
+        assert!(!nip("2234567896"));
+        assert!(!nip("1234563219"));
+        assert!(!nip("123456321"));
+        assert!(!nip("12345632180"));
+    }
+
+    #[test]
+    fn nip_rejects_every_check_digit_when_the_remainder_is_ten() {
+        // 1*6 + 2*5 + 3*7 + 4*2 + 5*3 + 6*4 + 3*5 + 0*6 + 3*7 = 120, and 120 % 11 = 10. ~keep
+        for check in 0..=9 {
+            assert!(!nip(&format!("123456303{check}")), "{check}");
+        }
     }
 }
