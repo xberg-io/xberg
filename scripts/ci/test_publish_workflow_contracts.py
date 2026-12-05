@@ -1145,9 +1145,9 @@ def test_node_musl_smoke_uses_workflow_launcher_with_release_checkout() -> None:
     )
 
 
-def test_node_musl_launcher_mounts_both_release_wrappers() -> None:
+def test_node_musl_launcher_loads_packed_release_entry_points() -> None:
     launcher = Path(__file__).with_name("smoke-test-musl-node-binding.sh")
-    mount = '  -v "$BINDING_CJS:/smoke/binding.cjs:ro" \\' + "\n"
+    mount = '  -v "$PACKAGE_DIR:/package:ro" \\' + "\n"
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         release = root / "release"
@@ -1175,9 +1175,13 @@ def test_node_musl_launcher_mounts_both_release_wrappers() -> None:
         assert result.returncode == 0, result.stderr
 
         def assert_mounts(output: str) -> None:
-            assert f"{expected}/index.js:/smoke/index.js:ro" in output.splitlines()
-            assert f"{expected}/binding.cjs:/smoke/binding.cjs:ro" in output.splitlines(), "missing binding.cjs mount"
-            assert "node /smoke/smoke_test_node_binding.js /smoke/index.js" in output
+            assert f"{expected}:/package:ro" in output.splitlines(), "missing release package mount"
+            assert "npm pack /package --ignore-scripts" in output
+            assert "npm pack /native --ignore-scripts" in output
+            assert '"./$archive" "./$platform_archive"' in output
+            assert r"import { extract } from \"@xberg-io/xberg\"" in output
+            assert r"require.resolve(\"@xberg-io/xberg\")" in output
+            assert 'node /smoke/smoke_test_node_binding.js "$entry"' in output
 
         assert_mounts(result.stdout)
 
@@ -1187,7 +1191,7 @@ def test_node_musl_launcher_mounts_both_release_wrappers() -> None:
         broken.write_text(source.replace(mount, "", 1))
         result = run(["bash", str(broken), str(staged), str(release)], root, env)
         assert result.returncode == 0, result.stderr
-        with rejected_contract("missing binding.cjs mount"):
+        with rejected_contract("missing release package mount"):
             assert_mounts(result.stdout)
 
 
