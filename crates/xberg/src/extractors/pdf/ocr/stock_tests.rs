@@ -324,7 +324,7 @@ async fn direct_mixed_route_reuses_the_contradicted_pages_probe_read() {
             &pdf,
             config,
             None,
-            (&[], &[], Some(Arc::clone(&reuse))),
+            (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
         )
         .await
     };
@@ -395,7 +395,7 @@ async fn final_mixed_route_frees_a_retained_read_it_did_not_take() {
         &pdf,
         &config,
         None,
-        (&[], &[], Some(Arc::clone(&reuse))),
+        (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
     )
     .await
     .expect("the targeted route runs");

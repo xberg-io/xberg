@@ -10,9 +10,11 @@ use xberg_native_pdf::layout::TextSpan;
 const MAX_NATIVE_NONSPACE: usize = 200;
 const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
-// The operator ceiling is the parser's own, which clamps this value. ~keep
+// At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
+// budget keeps that much with room.
+// The operator limit equals the cap of the parser, which clamps any larger value. ~keep
 const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_PAGE_OPERATORS: usize = usize::MAX;
+const MAX_PAGE_OPERATORS: usize = 1_000_000;
 const MIN_CONTOURS_PER_ROW: usize = 16;
 const MIN_PROSE_ROWS: usize = 3;
 const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
@@ -58,8 +60,12 @@ pub(super) fn candidates(
         .filter_map(|(page, nonspace)| {
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
-            let outlined = outline_rows(doc, index, allowance).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-            (outlined || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
+            let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
+            // A page of one picture of prose whose text layer holds only margin text has no native text to
+            // lose. The raster proof refuses the running header as text it has not audited, so for such a
+            // page only the picture itself is judged. ~keep
+            let scan = margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
+            (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
                 .then_some((page, margin_only))
         })
     {
@@ -122,15 +128,21 @@ fn hides_text(doc: &PdfDocument, index: usize, spans: &[TextSpan]) -> bool {
             .is_ok_and(|(_, painting)| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
 }
 
-fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
+/// The rows of outlined text on the page. A page with margin text only has its path read follow a form
+/// that paints, because a running header drawn as a rule, a logo or a fill adds no glyph-sized fill and so
+/// no row; every other page keeps the read that stops at such a form. ~keep
+fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_only: bool) -> Option<usize> {
     if doc.get_page_rotation(index).ok()? != 0 {
         return None;
     }
     let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
     let page_bounds = Rect::new(left, bottom, right - left, top - bottom);
-    let paths = doc
-        .extract_bounded_page_local_paths(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
-        .ok()?;
+    let paths = if margin_only {
+        doc.extract_bounded_page_local_paths_through_forms(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
+    } else {
+        doc.extract_bounded_page_local_paths(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
+    }
+    .ok()?;
     let contours = filled_contours(&paths);
     let min_contours = (MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS).max(native_nonspace * MIN_CONTOURS_PER_NATIVE_CHARACTER);
     if contours.len() < min_contours {
@@ -241,16 +253,28 @@ mod tests {
     }
 
     fn page_with_media_box(media_box: &str, content: &str) -> PdfDocument {
-        let objects = [
+        page_with_xobjects(media_box, content, &[])
+    }
+
+    /// A page whose resources name each XObject of `xobjects`, as objects 6 and up.
+    fn page_with_xobjects(media_box: &str, content: &str, xobjects: &[(&str, String)]) -> PdfDocument {
+        let names: Vec<_> = xobjects
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| format!("/{name} {} 0 R", 6 + index))
+            .collect();
+        let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Contents 4 0 R \
-                 /Resources << /Font << /F1 5 0 R >> >> >>"
+                 /Resources << /Font << /F1 5 0 R >> /XObject << {} >> >> >>",
+                names.join(" ")
             ),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
+        objects.extend(xobjects.iter().map(|(_, body)| body.clone()));
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -365,7 +389,11 @@ mod tests {
 
     /// Three rows of 16 curved, glyph-sized outlines under a margin header, then `filler`.
     fn outlined_rows_page(filler: &str) -> PdfDocument {
-        let mut content = text_at(750, "Running header");
+        page_with_content(&(text_at(750, "Running header") + &outlined_rows_ops() + filler))
+    }
+
+    fn outlined_rows_ops() -> String {
+        let mut content = String::new();
         for row in 0..3 {
             for column in 0..16 {
                 let (x, y) = (72 + column * 30, 400 - row * 30);
@@ -379,28 +407,171 @@ mod tests {
                 );
             }
         }
-        page_with_content(&(content + filler))
+        content
     }
 
     #[test]
     fn rows_of_glyph_outlines_are_read() {
-        assert_eq!(outline_rows(&outlined_rows_page(""), 0, 0), Some(3));
+        assert_eq!(outline_rows(&outlined_rows_page(""), 0, 0, false), Some(3));
     }
 
     #[test]
     fn rows_are_read_in_a_stream_of_more_than_160000_operators() {
         let filler = "q Q ".repeat(100_000);
-        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0), Some(3));
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0, false), Some(3));
     }
 
     #[test]
     fn rows_are_read_in_a_stream_of_more_than_6_mib() {
         let filler = " ".repeat(7 * 1024 * 1024);
-        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0), Some(3));
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0, false), Some(3));
     }
 
     #[test]
     fn a_page_without_text_has_no_body_count() {
         assert_eq!(body_nonspace(&page_with_content("0 0 m 10 10 l S"), 0), None);
+    }
+
+    fn form(content: &str) -> String {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    }
+
+    const LOGO: &str = "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+                        /BitsPerComponent 8 /Length 4 >>\nstream\nabcd\nendstream";
+
+    /// Outlined rows under a running header that a form paints: a rule, a fill or a logo behind its text.
+    fn outlined_rows_under_header_form(header: &str) -> PdfDocument {
+        outlined_rows_with_body_under_header_form(header, "")
+    }
+
+    fn outlined_rows_with_body_under_header_form(header: &str, body: &str) -> PdfDocument {
+        let content = format!("q 1 0 0 1 72 786 cm /Fm0 Do Q\n{body}{}", outlined_rows_ops());
+        page_with_xobjects(
+            "0 0 612 792",
+            &content,
+            &[("Fm0", form(header)), ("Lg", LOGO.to_string())],
+        )
+    }
+
+    const HEADER_FORMS: [(&str, &str); 4] = [
+        ("text", "BT /F1 8 Tf 0 -6 Td (Running header) Tj ET"),
+        (
+            "rule",
+            "0.5 w 0 -10 m 468 -10 l S BT /F1 8 Tf 0 -6 Td (Running header) Tj ET",
+        ),
+        (
+            "fill",
+            "0.88 g 0 -12 468 16 re f 0 g BT /F1 8 Tf 0 -6 Td (Running header) Tj ET",
+        ),
+        (
+            "logo",
+            "q 40 0 0 14 430 -12 cm /Lg Do Q BT /F1 8 Tf 0 -6 Td (Running header) Tj ET",
+        ),
+    ];
+
+    #[test]
+    fn a_margin_only_page_reads_its_rows_through_a_header_form_that_paints() {
+        for (kind, header) in HEADER_FORMS {
+            let page = outlined_rows_under_header_form(header);
+            assert_eq!(outline_rows(&page, 0, 0, true), Some(3), "a {kind} header form");
+        }
+    }
+
+    #[test]
+    fn a_page_with_body_text_stops_its_path_read_at_a_header_form_that_paints() {
+        for (kind, header) in HEADER_FORMS.iter().skip(1) {
+            let page = outlined_rows_under_header_form(header);
+            assert_eq!(outline_rows(&page, 0, 0, false), None, "a {kind} header form");
+        }
+        let text_form = outlined_rows_under_header_form(HEADER_FORMS[0].1);
+        assert_eq!(outline_rows(&text_form, 0, 0, false), Some(3));
+    }
+
+    const SCAN: &[u8] = include_bytes!("../../../tests/fixtures/ocr/raster_prose_stubs_2313.pdf");
+    const SCAN_TEXT: &str =
+        "Minutes of the municipal library planning committee and public consultation working group Page 7";
+
+    /// The one-picture page of prose, with its header and page number positioned by `Td`, which the stub audit
+    /// of the raster proof refuses, and `extra` drawn after them.
+    fn scanned_page(extra: &str) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let content = content
+            .replace("1 0 0 1 72 740 Tm", "72 740 Td")
+            .replace("1 0 0 1 280 40 Tm", "280 40 Td");
+        pdf.get_object_mut(stream)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap()
+            .set_plain_content(format!("{content}\n{extra}").into_bytes());
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        let boundaries = [PageBoundary {
+            byte_start: 0,
+            byte_end: text.len(),
+            page_number: 1,
+        }];
+        candidates(doc, &config, text, &boundaries)
+    }
+
+    #[test]
+    fn a_picture_of_prose_with_margin_text_only_is_a_margin_only_candidate() {
+        let pages = pages_of(&scanned_page(""), SCAN_TEXT);
+        assert_eq!(pages.margin_only, vec![1]);
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_margin_only_page_with_a_painting_header_form_is_a_candidate_through_the_route() {
+        for (kind, header) in HEADER_FORMS {
+            let pages = pages_of(&outlined_rows_under_header_form(header), "Running header");
+            assert_eq!(pages.margin_only, vec![1], "a {kind} header form");
+            assert!(pages.sparse_body.is_empty(), "a {kind} header form");
+        }
+    }
+
+    #[test]
+    fn a_page_with_body_text_and_a_painting_header_form_is_no_candidate_through_the_route() {
+        let body = "BT /F1 12 Tf 72 600 Td (Body line) Tj ET\n";
+        for (kind, header) in HEADER_FORMS.iter().skip(1) {
+            let page = outlined_rows_with_body_under_header_form(header, body);
+            let pages = pages_of(&page, "Body line Running header");
+            assert!(
+                pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
+                "a {kind} header form"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_of_prose_with_body_text_is_not_a_candidate() {
+        let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
+        let pages = pages_of(&scanned_page(body), "Body line of the page");
+        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_picture_of_prose_with_hidden_margin_text_is_not_a_candidate() {
+        for hide in ["1 g ", "3 Tr "] {
+            let hidden = format!("BT /F1 12 Tf {hide}72 780 Td (Hidden heading) Tj ET\n");
+            let pages = pages_of(&scanned_page(&hidden), "Hidden heading");
+            assert!(
+                pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
+                "text drawn with `{hide}`"
+            );
+        }
     }
 }

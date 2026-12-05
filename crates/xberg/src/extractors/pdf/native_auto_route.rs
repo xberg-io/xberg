@@ -244,6 +244,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    outlined.band_kept.clone_from(&margin_only);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
@@ -386,14 +387,7 @@ async fn read_whole_document(
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
     native_text: &str,
 ) -> ocr::OcrRunResult<WholePageOcrOutput> {
-    let (content, config, path, layout_pages, pdf_metadata, boundaries) = (
-        route.content,
-        route.config,
-        route.path,
-        route.layout_pages,
-        route.pdf_metadata,
-        route.boundaries,
-    );
+    let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     // `images.run_ocr_on_images` controls whether extracted images are
     // separately OCR'd (`core/pipeline/mod.rs`); it does not gate this
     // document-level page OCR fallback. Reading it here made any
@@ -406,6 +400,7 @@ async fn read_whole_document(
         .probe_reads
         .as_ref()
         .and_then(|reads| reads.release_after_final_read());
+    let hints = whole_read_hints(route, gate, native_text);
     let whole_read = run_ocr_with_layout_pages(
         content,
         config,
@@ -414,15 +409,7 @@ async fn read_whole_document(
             pages: layout_pages,
             #[cfg(all(feature = "pdf", feature = "layout-detection"))]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
-            hints: {
-                #[allow(unused_mut)]
-                let mut hints = whole_document_ocr_hints(pdf_metadata, native_text, boundaries, config);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-                if let Some(reads) = &gate.probe_reads {
-                    hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
-                }
-                hints
-            },
+            hints,
         },
         #[cfg(feature = "layout-detection")]
         route.layout.images.take(),
@@ -435,6 +422,28 @@ async fn read_whole_document(
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     drop(release_reads);
     whole_read
+}
+
+/// The hints of the whole-document read. The margin-only pages that keep their native band lines come
+/// from the route itself, so no caller can hand the read another list.
+fn whole_read_hints(
+    route: &OcrRouteInputs<'_>,
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
+    native_text: &str,
+) -> Option<ocr::PageOcrHints> {
+    #[allow(unused_mut)]
+    let mut hints = whole_document_ocr_hints(
+        route.pdf_metadata,
+        native_text,
+        route.boundaries,
+        route.config,
+        &route.outlined_ocr_pages.band_kept,
+    );
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if let Some(reads) = &gate.probe_reads {
+        hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
+    }
+    hints
 }
 
 async fn retry_dropped_script_pages(
@@ -539,10 +548,11 @@ async fn targeted_script_retry(
         route.boundaries,
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
-            ocr::extract_mixed_ocr_native_with_layout_pages(
+            ocr::extract_mixed_ocr_native_with_band_pages(
                 native_text,
                 bounds,
                 (
@@ -556,7 +566,11 @@ async fn targeted_script_retry(
                 content,
                 config,
                 layout_pages,
-                (outlined_ocr_pages, &gate.native_script_pages),
+                ocr::NativeKeptPages {
+                    preserve_native: outlined_ocr_pages,
+                    native_script: &gate.native_script_pages,
+                    band_kept,
+                },
             )
             .await,
         ),
@@ -756,6 +770,7 @@ async fn run_targeted_pages_ocr(
     let (content, config, layout_pages, pdf_metadata) =
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -769,18 +784,29 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages, gate.probe_reads.clone()),
+        (
+            ocr::NativeKeptPages {
+                preserve_native: outlined_ocr_pages,
+                native_script: &gate.native_script_pages,
+                band_kept,
+            },
+            gate.probe_reads.clone(),
+        ),
     )
     .await;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-    let selected_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+    let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         native_text,
         bounds,
         (pages, fabricated_text_pages),
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages),
+        ocr::NativeKeptPages {
+            preserve_native: outlined_ocr_pages,
+            native_script: &gate.native_script_pages,
+            band_kept,
+        },
     )
     .await;
     selected_run
@@ -949,6 +975,7 @@ mod outlined_pages_tests {
         OutlinedPages {
             sparse_body: sparse_body.to_vec(),
             margin_only: margin_only.to_vec(),
+            band_kept: Vec::new(),
         }
     }
 
@@ -958,6 +985,7 @@ mod outlined_pages_tests {
         apply_outlined_pages(&mut outlined, &mut decision, true);
         assert_eq!(decision.failing_pages, vec![2]);
         assert!(outlined.margin_only.is_empty());
+        assert_eq!(outlined.band_kept, vec![2]);
         assert!(outlined.sparse_body.is_empty());
     }
 
@@ -976,7 +1004,18 @@ mod outlined_pages_tests {
     fn a_whole_document_failure_clears_the_sparse_body_pages() {
         let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
         apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert_eq!(outlined.band_kept, vec![3]);
         assert!(outlined.sparse_body.is_empty());
         assert!(decision.failing_pages.is_empty());
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "native_auto_route/band_route_tests.rs"]
+mod band_route_tests;

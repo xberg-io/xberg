@@ -100,6 +100,7 @@ async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<M
             single_block: &[],
             preserve_native: &[],
             native_script: &[],
+            band_kept: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -128,7 +129,14 @@ async fn a_low_confidence_retry_read_keeps_the_only_page_on_both_routes() {
             Some(PROSE),
             "pipeline={with_pipeline}"
         );
-        assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
+        assert_eq!(
+            failures
+                .iter()
+                .map(|failure| (failure.page, failure.recovered))
+                .collect::<Vec<_>>(),
+            vec![(1, true)],
+            "pipeline={with_pipeline}"
+        );
     }
 }
 
@@ -148,4 +156,156 @@ async fn a_caller_who_discards_noise_loses_the_low_confidence_retry_read_on_both
             failed.error
         );
     }
+}
+
+fn page_retry_config(discard: bool) -> ExtractionConfig {
+    ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND.to_owned(),
+            quality_thresholds: Some(OcrQualityThresholds {
+                discard_suspected_ocr_noise: discard,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        security_limits: Some(SecurityLimits {
+            max_content_size: REFUSING_BUDGET,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    }
+}
+
+/// The detached-page recovery of an all-stages-failed pipeline judges its read by the caller's
+/// thresholds: kept with the low-confidence warning by default, refused when noise is discarded.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_detached_page_recovery_follows_the_callers_policy_for_a_low_confidence_read() {
+    register_ocr_backend(Arc::new(LowConfidenceBackend)).unwrap();
+    let _guard = BackendGuard;
+    let doc = xberg_native_pdf::PdfDocument::from_bytes(REFUSED_SCAN.to_vec()).unwrap();
+
+    let kept =
+        recover_pipeline_page_from_image_xobjects(&doc, 0, &page_retry_config(false), &OcrConfig::default(), BACKEND)
+            .await
+            .unwrap()
+            .expect("the default policy keeps the read");
+    assert_eq!(kept.page_texts, vec![PROSE.to_owned()]);
+    assert!(kept.page_failures.is_empty(), "{:?}", kept.page_failures);
+    let noise_warnings = kept
+        .warnings
+        .iter()
+        .filter(|warning| {
+            warning
+                .message
+                .contains("mean confidence 40% of scale is below threshold")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(noise_warnings.len(), 1, "{:?}", kept.warnings);
+    assert!(
+        super::super::scoring::is_retained_noise_warning(noise_warnings[0]),
+        "{:?}",
+        noise_warnings[0]
+    );
+
+    let refused =
+        recover_pipeline_page_from_image_xobjects(&doc, 0, &page_retry_config(true), &OcrConfig::default(), BACKEND)
+            .await
+            .unwrap();
+    assert!(refused.is_none(), "a discarded read left recovered content");
+}
+
+const CLAMPED_BACKEND: &str = "clamped-fragmented-retry-backend";
+const FRAGMENTED_WORDS: usize = 20;
+
+/// Reads nothing from a page raster and fragmented words from an embedded image whose
+/// preparation record says its render was dimension-clamped.
+struct ClampedFragmentedBackend;
+
+impl Plugin for ClampedFragmentedBackend {
+    fn name(&self) -> &str {
+        CLAMPED_BACKEND
+    }
+    fn version(&self) -> String {
+        "1".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for ClampedFragmentedBackend {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, bytes: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        let mut result = crate::ExtractedDocument::default();
+        if bytes.starts_with(&[0xff, 0xd8]) {
+            result.content = fragmented_read();
+            result.metadata.image_preprocessing = Some(crate::types::ImagePreprocessingMetadata {
+                original_dimensions: (10200, 7200).into(),
+                original_dpi: (300.0, 300.0).into(),
+                target_dpi: 300,
+                scale_factor: 0.34,
+                auto_adjusted: true,
+                final_dpi: 72,
+                new_dimensions: None,
+                resample_method: "test".to_owned(),
+                dimension_clamped: true,
+                calculated_dpi: None,
+                skipped_resize: false,
+                resize_error: None,
+            });
+        }
+        Ok(result)
+    }
+}
+
+fn fragmented_read() -> String {
+    "ab ".repeat(FRAGMENTED_WORDS).trim().to_owned()
+}
+
+struct ClampedBackendGuard;
+impl Drop for ClampedBackendGuard {
+    fn drop(&mut self) {
+        let _ = unregister_ocr_backend(CLAMPED_BACKEND);
+    }
+}
+
+/// Unlike the stage-level retry, which refuses a noisy read from a dimension-clamped render so the
+/// source strips can read the page, this route runs after every stage failed and has nothing left
+/// to try. It follows `discard_suspected_ocr_noise` alone: a caller who keeps suspected noise keeps
+/// the clamped read, with the retained-noise warning.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_detached_page_recovery_keeps_a_clamped_noise_read_when_noise_is_kept() {
+    register_ocr_backend(Arc::new(ClampedFragmentedBackend)).unwrap();
+    let _guard = ClampedBackendGuard;
+    let doc = xberg_native_pdf::PdfDocument::from_bytes(REFUSED_SCAN.to_vec()).unwrap();
+    let mut config = page_retry_config(false);
+    config.ocr.as_mut().unwrap().backend = CLAMPED_BACKEND.to_owned();
+
+    let kept = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), CLAMPED_BACKEND)
+        .await
+        .unwrap()
+        .expect("a caller who keeps suspected noise keeps the clamped read");
+    assert_eq!(kept.page_texts, vec![fragmented_read()]);
+    assert_eq!(
+        kept.preprocessing.get(&1).map(|metadata| metadata.dimension_clamped),
+        Some(true)
+    );
+    let retained = kept
+        .warnings
+        .iter()
+        .filter(|warning| super::super::scoring::is_retained_noise_warning(warning))
+        .collect::<Vec<_>>();
+    assert_eq!(retained.len(), 1, "{:?}", kept.warnings);
 }
