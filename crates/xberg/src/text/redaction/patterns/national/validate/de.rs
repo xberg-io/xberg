@@ -118,7 +118,7 @@ pub(crate) fn icao_document_number(raw: &str) -> bool {
 /// not hide the number.
 pub(crate) fn passport_mrz_line(raw: &str) -> bool {
     const LEN: usize = 28;
-    raw.len() == LEN && icao_document_number(&raw[..10])
+    raw.len() == LEN && raw.is_ascii() && icao_document_number(&raw[..10])
 }
 
 /// Personalausweis and Reisepass serial as printed on the document, without the check digit:
