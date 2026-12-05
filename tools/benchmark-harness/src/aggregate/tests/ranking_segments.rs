@@ -537,6 +537,8 @@ fn per_fixture_row_carries_every_measured_field_losslessly() {
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     });
     result.pdf_metadata = Some(PdfMetadata {
         has_text_layer: true,
