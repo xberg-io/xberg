@@ -789,18 +789,22 @@ fn a_row_line_has_no_overlapping_line_before_or_after_it() {
     );
 }
 
+/// The heading level the label keeps between the cells `A` at x 72 and `Filed` at x 330 on its
+/// baseline, with one placed row for each `(cells, baseline)`.
+fn label_level_with_rows(rows: &[(&[(f32, &str)], f32)]) -> Option<u8> {
+    let mut others = placed_row(&[(72.0, "A"), (330.0, "Filed")], 498.0);
+    for &(cells, baseline) in rows {
+        others.extend(placed_row(cells, baseline));
+    }
+    label_level_among(others)
+}
+
 /// A cell stands in a column of rows: the nearest row above or below in the label's column holds
 /// a line that starts where one of the label's neighbours starts. Without such a row the label
 /// stays a heading.
 #[test]
 fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
-    let with_rows = |rows: &[(&[(f32, &str)], f32)]| {
-        let mut others = placed_row(&[(72.0, "A"), (330.0, "Filed")], 498.0);
-        for &(cells, baseline) in rows {
-            others.extend(placed_row(cells, baseline));
-        }
-        label_level_among(others)
-    };
+    let with_rows = label_level_with_rows;
     // Left edges within one point start one column; the cases below pin that width. ~keep
     let tolerance = 1.0;
     let columns_of_text = vec![
@@ -892,14 +896,31 @@ fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
         Some(2),
         "control: a line past the tolerance from the neighbour"
     );
-    assert_eq!(
-        with_rows(&[
-            (&[(200.0, "Title")], 520.0),
-            (&[(200.0, "Section"), (72.0, "Item")], 542.0)
-        ]),
-        Some(2),
-        "the nearest row in the label's column decides"
-    );
+}
+
+/// Only the nearest row on each side of the label in its column confirms a cell. A row farther
+/// away that lines up with the neighbours does not, whether it sits in the same bucket of the
+/// column index as the nearer row or in the bucket next to it.
+#[test]
+fn a_section_sign_cell_is_confirmed_by_the_nearest_row_above_or_below_only() {
+    let with_rows = label_level_with_rows;
+    let aligned: &[(f32, &str)] = &[(200.0, "Section"), (72.0, "Item")];
+    for (far, side) in [(542.0, "above"), (454.0, "below")] {
+        assert_eq!(
+            with_rows(&[(aligned, far)]),
+            None,
+            "control: the far row {side} alone makes the label a cell"
+        );
+    }
+    for (near, far, side) in [(520.0, 542.0, "above"), (476.0, 454.0, "below")] {
+        for (x, bucket) in [(200.0, "the same bucket"), (199.5, "the next bucket")] {
+            assert_eq!(
+                with_rows(&[(&[(x, "Title")], near), (aligned, far)]),
+                Some(2),
+                "a near row {side} in {bucket} that does not line up decides"
+            );
+        }
+    }
 }
 
 /// Scaling fixture: many labels share one baseline with many lines of text columns and no line
