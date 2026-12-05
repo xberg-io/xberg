@@ -372,10 +372,18 @@ fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
 }
 
 #[cfg(feature = "pdf")]
-fn limit_native_pages(doc: &mut xberg_native_pdf::PdfDocument, limit: Option<usize>) -> Result<Option<usize>> {
+#[derive(Clone, Copy)]
+struct TruncatedPages {
+    limit: usize,
+    total: usize,
+}
+
+#[cfg(feature = "pdf")]
+fn limit_native_pages(doc: &mut xberg_native_pdf::PdfDocument, limit: Option<usize>) -> Result<Option<TruncatedPages>> {
     match limit {
         Some(limit) => doc
             .limit_pages(limit)
+            .map(|total| total.map(|total| TruncatedPages { limit, total }))
             .map_err(|e| crate::XbergError::parsing(format!("Failed to get PDF page count: {e}"))),
         None => Ok(None),
     }
@@ -398,7 +406,7 @@ fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning
 #[cfg(feature = "pdf")]
 struct NativeBlockingOutput {
     source: bytes::Bytes,
-    original_page_count: Option<usize>,
+    truncated_pages: Option<TruncatedPages>,
     #[cfg(feature = "tokio-runtime")]
     may_have_embedded_files: bool,
     extraction: extraction::PdfExtractionPhaseResult,
@@ -629,7 +637,7 @@ fn extract_native_blocking(
         .unwrap_or(&[]);
     let mut native_document = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?;
     let page_limit = pdf_page_limit(&config);
-    let original_page_count = limit_native_pages(&mut native_document.doc, page_limit)?;
+    let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
     source_mapping_tests::record_opened(&native_document.doc.source_bytes);
@@ -637,7 +645,7 @@ fn extract_native_blocking(
         outline_entries,
         bookmark_uris,
         revisions: pdf_revisions,
-    } = extract_outline_and_revision_data(&native_document.doc, original_page_count.and(page_limit));
+    } = extract_outline_and_revision_data(&native_document.doc, truncated_pages.map(|pages| pages.limit));
     #[cfg(feature = "tokio-runtime")]
     let may_have_embedded_files = may_have_embedded_files(&native_document.doc);
     ensure_pdf_not_cancelled(&config)?;
@@ -658,7 +666,7 @@ fn extract_native_blocking(
         &mut native_document,
         &config,
         &outline_entries,
-        original_page_count.is_some(),
+        truncated_pages.is_some(),
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -682,7 +690,7 @@ fn extract_native_blocking(
 
     Ok(NativeBlockingOutput {
         source: std::mem::take(&mut native_document.doc.source_bytes),
-        original_page_count,
+        truncated_pages,
         #[cfg(feature = "tokio-runtime")]
         may_have_embedded_files,
         extraction,
@@ -3540,7 +3548,7 @@ impl PdfExtractor {
             &mut native_routing::OcrRouteInputs {
                 content,
                 config,
-                path: path.filter(|_| native_output.original_page_count.is_none()),
+                path: path.filter(|_| native_output.truncated_pages.is_none()),
                 layout_pages,
                 pdf_metadata: &pdf_metadata,
                 boundaries: boundaries.as_deref(),
@@ -3928,12 +3936,9 @@ impl PdfExtractor {
             );
         }
 
-        if let Some(total) = native_output.original_page_count {
+        if let Some(TruncatedPages { limit, total }) = native_output.truncated_pages {
             doc.source_page_count = Some(total as u32);
-            doc.processing_warnings.push(prefix_warning(
-                pdf_page_limit(config).expect("truncated input has a limit"),
-                total,
-            ));
+            doc.processing_warnings.push(prefix_warning(limit, total));
             if let Some(pages) = doc.metadata.pages.as_mut() {
                 pages.total_count = total as u32;
             }
