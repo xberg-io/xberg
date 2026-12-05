@@ -1281,6 +1281,7 @@ struct MixedOcrContext<'a> {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     orientation_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
     pipeline_stage_config: ExtractionConfig,
+    vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
     backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     direct_prose_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
@@ -1640,6 +1641,11 @@ impl<'a> MixedOcrContext<'a> {
             }
         }
 
+        let vlm_escalation = routing
+            .ocr_config_resolved
+            .vlm_escalation_max_pages
+            .map(|limit| std::sync::Arc::new(super::vlm_escalation::VlmEscalationBudget::new(limit)));
+
         Ok(Some(Self {
             native_text,
             boundaries,
@@ -1669,6 +1675,7 @@ impl<'a> MixedOcrContext<'a> {
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             orientation_retry: routing.orientation_retry,
             pipeline_stage_config: routing.pipeline_stage_config,
+            vlm_escalation,
             backend: routing.backend,
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             direct_prose_retry: routing.direct_prose_retry,
@@ -1835,6 +1842,7 @@ impl<'a> MixedOcrContext<'a> {
                 .single_native_type0_page
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
+            vlm_escalation: self.vlm_escalation.clone(),
             ..Default::default()
         }
     }
@@ -3169,6 +3177,7 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
+                vlm_escalation: self.vlm_escalation.clone(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -6458,6 +6467,8 @@ pub(crate) struct PageOcrHints {
     pub(crate) single_native_type0_page: Option<std::sync::Arc<str>>,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) native_coverage_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    /// Pages left for automatic VLM escalation in this document; `None` is unlimited.
+    pub(crate) vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -9010,7 +9021,25 @@ async fn run_ocr_pipeline_stages(
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     let sparse_trial = false;
 
-    for stage in &available_stages {
+    let vlm_escalation = inputs
+        .page_ocr_hints
+        .as_ref()
+        .and_then(|hints| hints.vlm_escalation.clone());
+
+    for (stage_position, stage) in available_stages.iter().enumerate() {
+        if !super::vlm_escalation::stage_admitted(
+            vlm_escalation.as_deref(),
+            stage_position,
+            &stage.backend,
+            inputs.page_index_offset,
+        ) {
+            tracing::debug!(
+                backend = %stage.backend,
+                page = inputs.page_index_offset + 1,
+                "Pipeline: VLM escalation skipped, per-document page limit reached"
+            );
+            continue;
+        }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         if sparse_trial && (!automatic_paddle || stage.backend != "tesseract") {
             return Err(sparse_glyph_read::declined());
