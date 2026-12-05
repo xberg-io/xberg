@@ -11912,7 +11912,7 @@ extension PiiCategoryPatterns on PiiCategory {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PiiCategory_Email value)?  email,TResult Function( PiiCategory_Phone value)?  phone,TResult Function( PiiCategory_Ssn value)?  ssn,TResult Function( PiiCategory_CreditCard value)?  creditCard,TResult Function( PiiCategory_PostalCode value)?  postalCode,TResult Function( PiiCategory_IpAddress value)?  ipAddress,TResult Function( PiiCategory_Iban value)?  iban,TResult Function( PiiCategory_SwiftBic value)?  swiftBic,TResult Function( PiiCategory_DateOfBirth value)?  dateOfBirth,TResult Function( PiiCategory_Person value)?  person,TResult Function( PiiCategory_Organization value)?  organization,TResult Function( PiiCategory_Location value)?  location,TResult Function( PiiCategory_Custom value)?  custom,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PiiCategory_Email value)?  email,TResult Function( PiiCategory_Phone value)?  phone,TResult Function( PiiCategory_Ssn value)?  ssn,TResult Function( PiiCategory_CreditCard value)?  creditCard,TResult Function( PiiCategory_PostalCode value)?  postalCode,TResult Function( PiiCategory_IpAddress value)?  ipAddress,TResult Function( PiiCategory_Iban value)?  iban,TResult Function( PiiCategory_SwiftBic value)?  swiftBic,TResult Function( PiiCategory_DateOfBirth value)?  dateOfBirth,TResult Function( PiiCategory_Person value)?  person,TResult Function( PiiCategory_Organization value)?  organization,TResult Function( PiiCategory_Location value)?  location,TResult Function( PiiCategory_Custom value)?  custom,TResult Function( PiiCategory_NationalId value)?  nationalId,TResult Function( PiiCategory_TaxId value)?  taxId,TResult Function( PiiCategory_SocialSecurityId value)?  socialSecurityId,TResult Function( PiiCategory_HealthInsuranceId value)?  healthInsuranceId,TResult Function( PiiCategory_IdentityDocument value)?  identityDocument,TResult Function( PiiCategory_PassportNumber value)?  passportNumber,TResult Function( PiiCategory_DriverLicense value)?  driverLicense,TResult Function( PiiCategory_VatId value)?  vatId,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PiiCategory_Email() when email != null:
@@ -11928,7 +11928,15 @@ return dateOfBirth(_that);case PiiCategory_Person() when person != null:
 return person(_that);case PiiCategory_Organization() when organization != null:
 return organization(_that);case PiiCategory_Location() when location != null:
 return location(_that);case PiiCategory_Custom() when custom != null:
-return custom(_that);case _:
+return custom(_that);case PiiCategory_NationalId() when nationalId != null:
+return nationalId(_that);case PiiCategory_TaxId() when taxId != null:
+return taxId(_that);case PiiCategory_SocialSecurityId() when socialSecurityId != null:
+return socialSecurityId(_that);case PiiCategory_HealthInsuranceId() when healthInsuranceId != null:
+return healthInsuranceId(_that);case PiiCategory_IdentityDocument() when identityDocument != null:
+return identityDocument(_that);case PiiCategory_PassportNumber() when passportNumber != null:
+return passportNumber(_that);case PiiCategory_DriverLicense() when driverLicense != null:
+return driverLicense(_that);case PiiCategory_VatId() when vatId != null:
+return vatId(_that);case _:
   return orElse();
 
 }
@@ -11946,7 +11954,7 @@ return custom(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PiiCategory_Email value)  email,required TResult Function( PiiCategory_Phone value)  phone,required TResult Function( PiiCategory_Ssn value)  ssn,required TResult Function( PiiCategory_CreditCard value)  creditCard,required TResult Function( PiiCategory_PostalCode value)  postalCode,required TResult Function( PiiCategory_IpAddress value)  ipAddress,required TResult Function( PiiCategory_Iban value)  iban,required TResult Function( PiiCategory_SwiftBic value)  swiftBic,required TResult Function( PiiCategory_DateOfBirth value)  dateOfBirth,required TResult Function( PiiCategory_Person value)  person,required TResult Function( PiiCategory_Organization value)  organization,required TResult Function( PiiCategory_Location value)  location,required TResult Function( PiiCategory_Custom value)  custom,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PiiCategory_Email value)  email,required TResult Function( PiiCategory_Phone value)  phone,required TResult Function( PiiCategory_Ssn value)  ssn,required TResult Function( PiiCategory_CreditCard value)  creditCard,required TResult Function( PiiCategory_PostalCode value)  postalCode,required TResult Function( PiiCategory_IpAddress value)  ipAddress,required TResult Function( PiiCategory_Iban value)  iban,required TResult Function( PiiCategory_SwiftBic value)  swiftBic,required TResult Function( PiiCategory_DateOfBirth value)  dateOfBirth,required TResult Function( PiiCategory_Person value)  person,required TResult Function( PiiCategory_Organization value)  organization,required TResult Function( PiiCategory_Location value)  location,required TResult Function( PiiCategory_Custom value)  custom,required TResult Function( PiiCategory_NationalId value)  nationalId,required TResult Function( PiiCategory_TaxId value)  taxId,required TResult Function( PiiCategory_SocialSecurityId value)  socialSecurityId,required TResult Function( PiiCategory_HealthInsuranceId value)  healthInsuranceId,required TResult Function( PiiCategory_IdentityDocument value)  identityDocument,required TResult Function( PiiCategory_PassportNumber value)  passportNumber,required TResult Function( PiiCategory_DriverLicense value)  driverLicense,required TResult Function( PiiCategory_VatId value)  vatId,}){
 final _that = this;
 switch (_that) {
 case PiiCategory_Email():
@@ -11962,7 +11970,15 @@ return dateOfBirth(_that);case PiiCategory_Person():
 return person(_that);case PiiCategory_Organization():
 return organization(_that);case PiiCategory_Location():
 return location(_that);case PiiCategory_Custom():
-return custom(_that);}
+return custom(_that);case PiiCategory_NationalId():
+return nationalId(_that);case PiiCategory_TaxId():
+return taxId(_that);case PiiCategory_SocialSecurityId():
+return socialSecurityId(_that);case PiiCategory_HealthInsuranceId():
+return healthInsuranceId(_that);case PiiCategory_IdentityDocument():
+return identityDocument(_that);case PiiCategory_PassportNumber():
+return passportNumber(_that);case PiiCategory_DriverLicense():
+return driverLicense(_that);case PiiCategory_VatId():
+return vatId(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -11976,7 +11992,7 @@ return custom(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PiiCategory_Email value)?  email,TResult? Function( PiiCategory_Phone value)?  phone,TResult? Function( PiiCategory_Ssn value)?  ssn,TResult? Function( PiiCategory_CreditCard value)?  creditCard,TResult? Function( PiiCategory_PostalCode value)?  postalCode,TResult? Function( PiiCategory_IpAddress value)?  ipAddress,TResult? Function( PiiCategory_Iban value)?  iban,TResult? Function( PiiCategory_SwiftBic value)?  swiftBic,TResult? Function( PiiCategory_DateOfBirth value)?  dateOfBirth,TResult? Function( PiiCategory_Person value)?  person,TResult? Function( PiiCategory_Organization value)?  organization,TResult? Function( PiiCategory_Location value)?  location,TResult? Function( PiiCategory_Custom value)?  custom,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PiiCategory_Email value)?  email,TResult? Function( PiiCategory_Phone value)?  phone,TResult? Function( PiiCategory_Ssn value)?  ssn,TResult? Function( PiiCategory_CreditCard value)?  creditCard,TResult? Function( PiiCategory_PostalCode value)?  postalCode,TResult? Function( PiiCategory_IpAddress value)?  ipAddress,TResult? Function( PiiCategory_Iban value)?  iban,TResult? Function( PiiCategory_SwiftBic value)?  swiftBic,TResult? Function( PiiCategory_DateOfBirth value)?  dateOfBirth,TResult? Function( PiiCategory_Person value)?  person,TResult? Function( PiiCategory_Organization value)?  organization,TResult? Function( PiiCategory_Location value)?  location,TResult? Function( PiiCategory_Custom value)?  custom,TResult? Function( PiiCategory_NationalId value)?  nationalId,TResult? Function( PiiCategory_TaxId value)?  taxId,TResult? Function( PiiCategory_SocialSecurityId value)?  socialSecurityId,TResult? Function( PiiCategory_HealthInsuranceId value)?  healthInsuranceId,TResult? Function( PiiCategory_IdentityDocument value)?  identityDocument,TResult? Function( PiiCategory_PassportNumber value)?  passportNumber,TResult? Function( PiiCategory_DriverLicense value)?  driverLicense,TResult? Function( PiiCategory_VatId value)?  vatId,}){
 final _that = this;
 switch (_that) {
 case PiiCategory_Email() when email != null:
@@ -11992,7 +12008,15 @@ return dateOfBirth(_that);case PiiCategory_Person() when person != null:
 return person(_that);case PiiCategory_Organization() when organization != null:
 return organization(_that);case PiiCategory_Location() when location != null:
 return location(_that);case PiiCategory_Custom() when custom != null:
-return custom(_that);case _:
+return custom(_that);case PiiCategory_NationalId() when nationalId != null:
+return nationalId(_that);case PiiCategory_TaxId() when taxId != null:
+return taxId(_that);case PiiCategory_SocialSecurityId() when socialSecurityId != null:
+return socialSecurityId(_that);case PiiCategory_HealthInsuranceId() when healthInsuranceId != null:
+return healthInsuranceId(_that);case PiiCategory_IdentityDocument() when identityDocument != null:
+return identityDocument(_that);case PiiCategory_PassportNumber() when passportNumber != null:
+return passportNumber(_that);case PiiCategory_DriverLicense() when driverLicense != null:
+return driverLicense(_that);case PiiCategory_VatId() when vatId != null:
+return vatId(_that);case _:
   return null;
 
 }
@@ -12009,7 +12033,7 @@ return custom(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  email,TResult Function()?  phone,TResult Function()?  ssn,TResult Function()?  creditCard,TResult Function()?  postalCode,TResult Function()?  ipAddress,TResult Function()?  iban,TResult Function()?  swiftBic,TResult Function()?  dateOfBirth,TResult Function()?  person,TResult Function()?  organization,TResult Function()?  location,TResult Function( String field0)?  custom,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  email,TResult Function()?  phone,TResult Function()?  ssn,TResult Function()?  creditCard,TResult Function()?  postalCode,TResult Function()?  ipAddress,TResult Function()?  iban,TResult Function()?  swiftBic,TResult Function()?  dateOfBirth,TResult Function()?  person,TResult Function()?  organization,TResult Function()?  location,TResult Function( String field0)?  custom,TResult Function()?  nationalId,TResult Function()?  taxId,TResult Function()?  socialSecurityId,TResult Function()?  healthInsuranceId,TResult Function()?  identityDocument,TResult Function()?  passportNumber,TResult Function()?  driverLicense,TResult Function()?  vatId,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PiiCategory_Email() when email != null:
 return email();case PiiCategory_Phone() when phone != null:
@@ -12024,7 +12048,15 @@ return dateOfBirth();case PiiCategory_Person() when person != null:
 return person();case PiiCategory_Organization() when organization != null:
 return organization();case PiiCategory_Location() when location != null:
 return location();case PiiCategory_Custom() when custom != null:
-return custom(_that.field0);case _:
+return custom(_that.field0);case PiiCategory_NationalId() when nationalId != null:
+return nationalId();case PiiCategory_TaxId() when taxId != null:
+return taxId();case PiiCategory_SocialSecurityId() when socialSecurityId != null:
+return socialSecurityId();case PiiCategory_HealthInsuranceId() when healthInsuranceId != null:
+return healthInsuranceId();case PiiCategory_IdentityDocument() when identityDocument != null:
+return identityDocument();case PiiCategory_PassportNumber() when passportNumber != null:
+return passportNumber();case PiiCategory_DriverLicense() when driverLicense != null:
+return driverLicense();case PiiCategory_VatId() when vatId != null:
+return vatId();case _:
   return orElse();
 
 }
@@ -12042,7 +12074,7 @@ return custom(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  email,required TResult Function()  phone,required TResult Function()  ssn,required TResult Function()  creditCard,required TResult Function()  postalCode,required TResult Function()  ipAddress,required TResult Function()  iban,required TResult Function()  swiftBic,required TResult Function()  dateOfBirth,required TResult Function()  person,required TResult Function()  organization,required TResult Function()  location,required TResult Function( String field0)  custom,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  email,required TResult Function()  phone,required TResult Function()  ssn,required TResult Function()  creditCard,required TResult Function()  postalCode,required TResult Function()  ipAddress,required TResult Function()  iban,required TResult Function()  swiftBic,required TResult Function()  dateOfBirth,required TResult Function()  person,required TResult Function()  organization,required TResult Function()  location,required TResult Function( String field0)  custom,required TResult Function()  nationalId,required TResult Function()  taxId,required TResult Function()  socialSecurityId,required TResult Function()  healthInsuranceId,required TResult Function()  identityDocument,required TResult Function()  passportNumber,required TResult Function()  driverLicense,required TResult Function()  vatId,}) {final _that = this;
 switch (_that) {
 case PiiCategory_Email():
 return email();case PiiCategory_Phone():
@@ -12057,7 +12089,15 @@ return dateOfBirth();case PiiCategory_Person():
 return person();case PiiCategory_Organization():
 return organization();case PiiCategory_Location():
 return location();case PiiCategory_Custom():
-return custom(_that.field0);}
+return custom(_that.field0);case PiiCategory_NationalId():
+return nationalId();case PiiCategory_TaxId():
+return taxId();case PiiCategory_SocialSecurityId():
+return socialSecurityId();case PiiCategory_HealthInsuranceId():
+return healthInsuranceId();case PiiCategory_IdentityDocument():
+return identityDocument();case PiiCategory_PassportNumber():
+return passportNumber();case PiiCategory_DriverLicense():
+return driverLicense();case PiiCategory_VatId():
+return vatId();}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -12071,7 +12111,7 @@ return custom(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  email,TResult? Function()?  phone,TResult? Function()?  ssn,TResult? Function()?  creditCard,TResult? Function()?  postalCode,TResult? Function()?  ipAddress,TResult? Function()?  iban,TResult? Function()?  swiftBic,TResult? Function()?  dateOfBirth,TResult? Function()?  person,TResult? Function()?  organization,TResult? Function()?  location,TResult? Function( String field0)?  custom,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  email,TResult? Function()?  phone,TResult? Function()?  ssn,TResult? Function()?  creditCard,TResult? Function()?  postalCode,TResult? Function()?  ipAddress,TResult? Function()?  iban,TResult? Function()?  swiftBic,TResult? Function()?  dateOfBirth,TResult? Function()?  person,TResult? Function()?  organization,TResult? Function()?  location,TResult? Function( String field0)?  custom,TResult? Function()?  nationalId,TResult? Function()?  taxId,TResult? Function()?  socialSecurityId,TResult? Function()?  healthInsuranceId,TResult? Function()?  identityDocument,TResult? Function()?  passportNumber,TResult? Function()?  driverLicense,TResult? Function()?  vatId,}) {final _that = this;
 switch (_that) {
 case PiiCategory_Email() when email != null:
 return email();case PiiCategory_Phone() when phone != null:
@@ -12086,7 +12126,15 @@ return dateOfBirth();case PiiCategory_Person() when person != null:
 return person();case PiiCategory_Organization() when organization != null:
 return organization();case PiiCategory_Location() when location != null:
 return location();case PiiCategory_Custom() when custom != null:
-return custom(_that.field0);case _:
+return custom(_that.field0);case PiiCategory_NationalId() when nationalId != null:
+return nationalId();case PiiCategory_TaxId() when taxId != null:
+return taxId();case PiiCategory_SocialSecurityId() when socialSecurityId != null:
+return socialSecurityId();case PiiCategory_HealthInsuranceId() when healthInsuranceId != null:
+return healthInsuranceId();case PiiCategory_IdentityDocument() when identityDocument != null:
+return identityDocument();case PiiCategory_PassportNumber() when passportNumber != null:
+return passportNumber();case PiiCategory_DriverLicense() when driverLicense != null:
+return driverLicense();case PiiCategory_VatId() when vatId != null:
+return vatId();case _:
   return null;
 
 }
@@ -12545,6 +12593,262 @@ as String,
 
 
 }
+
+/// @nodoc
+
+
+class PiiCategory_NationalId extends PiiCategory {
+  const PiiCategory_NationalId(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_NationalId);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.nationalId()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_TaxId extends PiiCategory {
+  const PiiCategory_TaxId(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_TaxId);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.taxId()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_SocialSecurityId extends PiiCategory {
+  const PiiCategory_SocialSecurityId(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_SocialSecurityId);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.socialSecurityId()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_HealthInsuranceId extends PiiCategory {
+  const PiiCategory_HealthInsuranceId(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_HealthInsuranceId);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.healthInsuranceId()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_IdentityDocument extends PiiCategory {
+  const PiiCategory_IdentityDocument(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_IdentityDocument);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.identityDocument()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_PassportNumber extends PiiCategory {
+  const PiiCategory_PassportNumber(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_PassportNumber);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.passportNumber()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_DriverLicense extends PiiCategory {
+  const PiiCategory_DriverLicense(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_DriverLicense);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.driverLicense()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PiiCategory_VatId extends PiiCategory {
+  const PiiCategory_VatId(): super._();
+
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PiiCategory_VatId);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'PiiCategory.vatId()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 mixin _$RerankerModelType {

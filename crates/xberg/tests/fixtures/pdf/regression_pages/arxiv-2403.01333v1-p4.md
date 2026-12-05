@@ -1,14 +1,22 @@
 the matrix inequality in (6) can be written as 
 
-$$ YB_{d}YB_{u} $$
+$$
+YB_{d}YB_{u}
+$$
 
-$$ C_{z}\^{T} $$
+$$
+C_{z}^{T}
+$$
 
-$$ P+P\^{T} $$
+$$
+P+P^{T}
+$$
 
 **0 0 0 0**
 
-$$ 0\\leq0, $$
+$$
+0\leq0,
+$$
 
  ∗
 
@@ -16,7 +24,9 @@ $$-\gamma\frac{W_{d}^{-2}}{0}$$
 
 
 
-$$ \\mathrm{diag}(\\kappa_{a}) $$
+$$
+\mathrm{diag}(\kappa_{a})
+$$
 
 **0**
 
@@ -26,9 +36,13 @@ $$-\gamma I$$
 
 which is convex in $Y,V,\omega_{c}$ , and $\kappa_{a}$ , where
 
-$$ YB_{u} $$
+$$
+YB_{u}
+$$
 
-$$ P:=\\frac{YA}{V} $$
+$$
+P:=\frac{YA}{V}
+$$
 
 $$-\mathrm{diag}(\omega_{c}).$$
 
@@ -40,7 +54,9 @@ The condition for bounding the $\mathcal{H}&#95;{2}$ norm
 
 from
 
-$$ \\rightarrow $$
+$$
+\rightarrow
+$$
 
 **z**
 
@@ -48,41 +64,61 @@ is given by
 
 $XM_{11}+$ $w_{a}$¯
 
-$$ W_{d}\^{2} $$
+$$
+W_{d}^{2}
+$$
 
 0
 
-$$ M_{11}\^{T}X+XM_{i\^{12}} $$
+$$
+M_{11}^{T}X+XM_{i^{12}}
+$$
 
-$$ M_{12}\^{T}X $$
+$$
+M_{12}^{T}X
+$$
 
-$$ \\leq $$
+$$
+\leq
+$$
 
 0, and 0
 
-$$ W_{a}\^{2} $$
+$$
+W_{a}^{2}
+$$
 
 h
 
-$$ \\mathrm{tr}M_{21}X\^{-1}M_{21}\^{T} $$
+$$
+\mathrm{tr}M_{21}X^{-1}M_{21}^{T}
+$$
 
 ≤ γ [15], which for the problem considered are the following LMIs   The DC gain matrix of the actuator is minimized, by
 
-$$ YB_{d}YB_{u} $$
+$$
+YB_{d}YB_{u}
+$$
 
 h i
 
-$$ P+P\^{T} $$
+$$
+P+P^{T}
+$$
 
 **0 0**
 
 minimizing a upper bound of $\mathrm{tr}V^{T}V$ , i.e., minimize $\gamma_{x_{F}}$
 
-$$ \\leq0, $$
+$$
+\leq0,
+$$
 
 
 
-$$ W_{d}\^{-2} $$
+$$
+W_{d}^{-2}
+$$
 
 **0**
 
@@ -90,21 +126,31 @@ such that $V^{T}V\leq Q$ and $\mathrm{tr}&#91;Q&#93;\leq\gamma_{x_{F}}$ and **Q*
 
 **0**
 
-$$ \\mathrm{diag}(\\kappa_{a}) $$
+$$
+\mathrm{diag}(\kappa_{a})
+$$
 
 constraint on **V** can be expressed as the following LMI using Schur complement,
 
-$$ Q_{1}C_{z}0 $$
+$$
+Q_{1}C_{z}0
+$$
 
  ∗ 
 
 **Y**
 
-$$ 0 ≥ 0, tr [Q_{1}] ≤ γ. $$
+$$
+0 ≥ 0, tr [Q_{1}] ≤ γ.
+$$
 
-$$ QV\^{T} $$
+$$
+QV^{T}
+$$
 
-$$ \\geq0. $$
+$$
+\geq0.
+$$
 
 ∗ ∗
 
@@ -118,7 +164,9 @@ to ≥ 0 and $\mathrm{tr}&#91;Q_{2}&#93;\leq\gamma_{xF}$ . Maximum actrol magnit
 
 **κ** ,**ω** ,γ
 
-$$ {}_{F},V,Y\\geq0 $$
+$$
+{}_{F},V,Y\geq0
+$$
 
 $,Q≥0 a c x$
 
@@ -148,25 +196,37 @@ $\frac{d}{w_{a}}\rightarrow z{}&#95;{2}\leq\gamma$ **for a**
 
 **feedback controller is able to achieve the user specifiedcontrol magnitude and rate, is given by the following convex optimization problem,**
 
-$$ {}_{\\kappa_{a},\\omega_{c},\\gamma_{x}}\\min_{Y,Q_{1},Q_{2}}\\lambda_{a}k\\kappa_{a}k_{2}+\\lambda_{\\omega_{c}}k\\omega_{c}k_{p}+\\lambda_{x_{F}}\\gamma_{x_{F}}, $$
+$$
+{}_{\kappa_{a},\omega_{c},\gamma_{x}}\min_{Y,Q_{1},Q_{2}}\lambda_{a}k\kappa_{a}k_{2}+\lambda_{\omega_{c}}k\omega_{c}k_{p}+\lambda_{x_{F}}\gamma_{x_{F}},
+$$
 
-$$ {}_{F},V, $$
+$$
+{}_{F},V,
+$$
 
 **subject to**
 
  
 
-$$ YB_{d}YB_{u} $$
+$$
+YB_{d}YB_{u}
+$$
 
-$$ P+P\^{T} $$
+$$
+P+P^{T}
+$$
 
 **0 0**
 
-$$ \\leq0 $$
+$$
+\leq0
+$$
 
 
 
-$$ W_{d}\^{-2} $$
+$$
+W_{d}^{-2}
+$$
 
 **0**
 
@@ -174,9 +234,13 @@ $$ W_{d}\^{-2} $$
 
 **0**
 
-$$ \\mathrm{diag}(\\kappa_{a}) $$
+$$
+\mathrm{diag}(\kappa_{a})
+$$
 
-$$ Q_{1}C_{z}0 $$
+$$
+Q_{1}C_{z}0
+$$
 
 T
 
@@ -186,7 +250,9 @@ T
 
 **Y**
 
-$$ 0 ≥ 0, ≥ 0, $$
+$$
+0 ≥ 0, ≥ 0,
+$$
 
 **V I**
 
@@ -194,15 +260,23 @@ $$ 0 ≥ 0, ≥ 0, $$
 
 **I**
 
-$$ \\mathrm{tr}[Q_{1}]\\leq\\gamma,\\mathrm{tr}[Q_{2}]\\leq\\gamma_{x_{F}},\\kappa\\in\\mathbb{R}_{+}\^{nu},\\omega_{c}\\in\\mathbb{R}_{+}\^{nu},\\gamma_{x_{F}}\\in\\mathbb{R}_{+}, $$
+$$
+\mathrm{tr}[Q_{1}]\leq\gamma,\mathrm{tr}[Q_{2}]\leq\gamma_{x_{F}},\kappa\in\mathbb{R}_{+}^{nu},\omega_{c}\in\mathbb{R}_{+}^{nu},\gamma_{x_{F}}\in\mathbb{R}_{+},
+$$
 
-$$ V\\in\\mathbb{R}\^{nu\\times nx},Y\\in\\mathbb{S}_{+}\^{nx},Q_{1}\\in\\mathbb{S}_{+}\^{nz},Q_{2}\\in\\mathbb{S}_{+}\^{nx}, $$
+$$
+V\in\mathbb{R}^{nu\times nx},Y\in\mathbb{S}_{+}^{nx},Q_{1}\in\mathbb{S}_{+}^{nz},Q_{2}\in\mathbb{S}_{+}^{nx},
+$$
 
 **with**
 
-$$ YB_{u} $$
+$$
+YB_{u}
+$$
 
-$$ P:=\\frac{YA}{V} $$
+$$
+P:=\frac{YA}{V}
+$$
 
 $$-\mathrm{diag}(\omega_{c}),$$
 

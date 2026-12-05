@@ -537,6 +537,8 @@ fn per_fixture_row_carries_every_measured_field_losslessly() {
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: Some(0.25),
+        wer: Some(0.5),
     });
     result.pdf_metadata = Some(PdfMetadata {
         has_text_layer: true,
@@ -602,6 +604,8 @@ fn per_fixture_row_carries_every_measured_field_losslessly() {
     let quality = row.quality.as_ref().expect("quality present");
     assert_eq!(quality.missing_tokens, vec![("foo".to_string(), 2)]);
     assert_eq!(quality.extra_tokens, vec![("bar".to_string(), 1)]);
+    assert_eq!(row.cer, Some(0.25));
+    assert_eq!(row.wer, Some(0.5));
     let pdf_metadata = row.pdf_metadata.as_ref().expect("pdf_metadata present");
     assert_eq!(pdf_metadata.text_quality_score, Some(0.6));
     assert_eq!(pdf_metadata.page_count, Some(3));

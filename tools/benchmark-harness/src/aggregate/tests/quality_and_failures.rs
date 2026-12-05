@@ -37,6 +37,8 @@ fn test_quality_ranking_never_pools_plaintext_into_markdown() {
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     });
 
     // A plaintext-only competitor (e.g. Apache Tika): higher raw quality_score because it
@@ -59,6 +61,8 @@ fn test_quality_ranking_never_pools_plaintext_into_markdown() {
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     });
 
     let results = vec![markdown_result, plaintext_result];
@@ -175,6 +179,8 @@ fn result_with_quality(framework: &str, file_ext: &str, quality_score: f64, succ
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         });
     } else {
         result.error_message = Some("extraction failed".to_string());
@@ -294,6 +300,8 @@ fn reclassified_zero_overlap_result_is_excluded_from_quality_and_counted_as_fail
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     });
 
     // under zero_overlap (not empty_content — the two are now distinguishable).

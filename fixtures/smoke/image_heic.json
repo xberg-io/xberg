@@ -1,0 +1,54 @@
+{
+	"id": "smoke_image_heic",
+	"category": "smoke",
+	"description": "Smoke test: HEIC image decoded to PNG (without OCR)",
+	"docs": {
+		"topic": "smoke",
+		"title": "Smoke test: HEIC image decoded to PNG (without OCR)",
+		"description": "Smoke test: HEIC image decoded to PNG (without OCR)",
+		"side_effects": "server",
+		"shows": ["results[0].mime_type"]
+	},
+	"tags": ["smoke", "image", "heic"],
+	"input": {
+		"mock_responses": [
+			{
+				"path": "/images/test.heic",
+				"status_code": 200,
+				"headers": {
+					"content-type": "application/octet-stream"
+				},
+				"body_file": "../test_documents/images/test.heic"
+			}
+		],
+		"extract_input": {
+			"kind": "uri",
+			"uri": "$mock_url/images/test.heic"
+		}
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"field": "results[0].mime_type",
+			"value": "image/png"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].images[0].data_base64",
+			"value": "iVBORw0KGgoAAAANSUhEUgAABnQAAAb/"
+		},
+		{
+			"type": "min_length",
+			"field": "results[0].images[0].data_base64",
+			"value": 1000000
+		}
+	],
+	"call": "extract",
+	"config": {
+		"disable_ocr": true,
+		"images": {
+			"extract_images": true,
+			"include_data_base64": true
+		}
+	}
+}

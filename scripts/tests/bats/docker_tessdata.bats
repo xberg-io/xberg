@@ -62,11 +62,12 @@ assert_tessdata_contract() {
 # COPY --chmod also applies its mode to the directories COPY creates, including the parents of a
 # file destination, so 0444 there leaves the best models unreadable for the nonroot user.
 assert_best_copy_contract() {
-	local dockerfile="$1"
+	local dockerfile="$1" fetch_script="${2:-$REPOSITORY_ROOT/scripts/ci/tessdata/fetch_best.sh}"
 	grep -Fxq 'COPY --link --from=tessdata-best /tessdata-best/models/ /usr/share/xberg/tessdata/best/' "$dockerfile" || return 1
 	grep -Fxq 'COPY --link --from=tessdata-best /tessdata-best/license/ /usr/local/share/licenses/tessdata_best/' "$dockerfile" || return 1
-	grep -Fq 'chmod 0755 models license' "$dockerfile" || return 1
-	grep -Fq 'chmod 0444 models/* license/LICENSE' "$dockerfile" || return 1
+	grep -Fxq 'RUN sh /opt/tessdata-best/fetch_best.sh /opt/tessdata-best "$XBERG_TESSDATA_LANGS"' "$dockerfile" || return 1
+	grep -Fxq 'chmod 0755 models license' "$fetch_script" || return 1
+	grep -Fxq 'chmod 0444 models/* license/LICENSE' "$fetch_script" || return 1
 	if grep -Eq '^COPY .*--chmod=' "$dockerfile"; then
 		printf '%s\n' 'COPY --chmod also sets the mode of the directories it creates' >&2
 		return 1
@@ -97,7 +98,19 @@ assert_best_copy_contract() {
 }
 
 @test "best copy contract should reject files left with their download modes" {
-	sed '/chmod 0444 models\/\* license\/LICENSE/d' "$REPOSITORY_ROOT/docker/Dockerfile.core" >"$XBERG_WORK/Dockerfile"
+	sed '/chmod 0444 models\/\* license\/LICENSE/d' "$REPOSITORY_ROOT/scripts/ci/tessdata/fetch_best.sh" >"$XBERG_WORK/fetch_best.sh"
+	run assert_best_copy_contract "$REPOSITORY_ROOT/docker/Dockerfile.core" "$XBERG_WORK/fetch_best.sh"
+	xberg_assert_status 1
+}
+
+@test "best copy contract should reject directories left untraversable" {
+	sed '/chmod 0755 models license/d' "$REPOSITORY_ROOT/scripts/ci/tessdata/fetch_best.sh" >"$XBERG_WORK/fetch_best.sh"
+	run assert_best_copy_contract "$REPOSITORY_ROOT/docker/Dockerfile.core" "$XBERG_WORK/fetch_best.sh"
+	xberg_assert_status 1
+}
+
+@test "best copy contract should reject a Dockerfile that no longer runs the fetch script" {
+	sed '/^RUN sh \/opt\/tessdata-best\/fetch_best.sh/d' "$REPOSITORY_ROOT/docker/Dockerfile.core" >"$XBERG_WORK/Dockerfile"
 	run assert_best_copy_contract "$XBERG_WORK/Dockerfile"
 	xberg_assert_status 1
 }

@@ -147,13 +147,19 @@ QMC, $L=8$
 
 FIG. 8: Comparison of Meron Cluster QMC values with the ED values for χ<sub>EEcorr</sub> (top), χ<sub>CDW</sub> (middle), and the ¯ bare ψψ (bottom). tions:
 
-$$ \\chi_{CDW}=\\frac{1}{L_{{}\^{t}x,y,t}}\^{X}(-1)\^{x+y}n_{x}-\\frac{1}{2} $$
+$$
+\chi_{CDW}=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x+y}n_{x}-\frac{1}{2}
+$$
 
-$$ n_{y}-\\frac{1}{2} $$
+$$
+n_{y}-\frac{1}{2}
+$$
 
 ¯$\psi\psi=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x}n_{x}$ (27) TABLE III: Results for the observables χ $,\chi_{CDW}$<sub>EEcorr</sub> χ =
 
-$$ \\frac{1}{L_{{}\^{t}x,y,t}}\^{X}s_{x,x+1}\^{3}\\cdot s_{y,y+1}\^{3}. $$
+$$
+\frac{1}{L_{{}^{t}x,y,t}}^{X}s_{x,x+1}^{3}\cdot s_{y,y+1}^{3}.
+$$
 
 EEcorr ¯ and ψψ defined in (27) for the U(1) model in (1 + 1)-d calculated with Meron Clusters (MC) and exact diagonalization (ED).
 
