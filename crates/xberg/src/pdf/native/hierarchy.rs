@@ -94,13 +94,14 @@ impl ArtifactRetention {
         match artifact {
             ArtifactType::Pagination(PaginationSubtype::Header) => self.headers,
             ArtifactType::Pagination(PaginationSubtype::Footer) => self.footers,
-            // ~keep Page numbers sit in either running region; the spec does not say which.
-            ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
+            // ~keep A page number may sit in either running region, so either setting keeps it. A tag with no subtype
+            // reaches this arm only from the bottom band: `resolve_untyped_pagination` turns a top-band one into a
+            // header, which follows the header setting alone, and clears the tag outside both bands.
+            ArtifactType::Pagination(PaginationSubtype::PageNumber | PaginationSubtype::Other) => {
+                self.headers || self.footers
+            }
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
-            ArtifactType::Pagination(PaginationSubtype::Other)
-            | ArtifactType::Layout
-            | ArtifactType::Page
-            | ArtifactType::Background => false,
+            ArtifactType::Layout | ArtifactType::Page | ArtifactType::Background => false,
         }
     }
 }
@@ -1156,6 +1157,7 @@ fn extract_final_spans_from_page_with_primes(
             return Ok(Vec::new());
         }
     };
+    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     if let Some(witnesses) = prime_witnesses {
         let captured = script_evidence::capture_literal_primes(&page_text_data.spans);
         if !captured.is_empty() && matches!(doc.doc.get_page_rotation(page_index), Ok(0)) {
@@ -1183,6 +1185,62 @@ fn extract_final_spans_from_page_with_primes(
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
         .unwrap_or(page_text_data.spans);
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
+}
+
+/// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
+/// running-margin band the page's other margin passes read, it stays pagination: a tag in the top band
+/// follows the header setting, a tag in the bottom band follows the page-number rule. Outside the band it
+/// is a column header or a caption, and its text is ordinary body text. The band is the one the structure
+/// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
+/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees.
+fn resolve_untyped_pagination(
+    doc: &NativeDocument,
+    page_index: usize,
+    page_text_data: &mut xberg_native_pdf::layout::PageText,
+) {
+    use crate::pdf::structure::pipeline::{PageBandFrame, margin_band_of_extent};
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
+    if !page_text_data
+        .spans
+        .iter()
+        .any(|span| span.artifact_type.as_ref() == Some(&untyped))
+    {
+        return;
+    }
+    let rotation = doc.doc.get_page_rotation(page_index).unwrap_or(0);
+    let (left, bottom, right, top) = doc.doc.get_page_visible_box(page_index).unwrap_or((
+        0.0,
+        0.0,
+        page_text_data.page_width,
+        page_text_data.page_height,
+    ));
+    // Each case maps the run's physical box to the rows `(low, high)` of the display, high being the display top.
+    type DisplayRows = fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32);
+    let (frame, display_rows): (PageBandFrame, DisplayRows) = match rotation {
+        90 => (PageBandFrame::new(-left, -right), |r| (-(r.x + r.width), -r.x)),
+        180 => (PageBandFrame::new(-bottom, -top), |r| (-(r.y + r.height), -r.y)),
+        270 => (PageBandFrame::new(right, left), |r| (r.x, r.x + r.width)),
+        _ => (PageBandFrame::new(top, bottom), |r| (r.y, r.y + r.height)),
+    };
+    if !(frame.height().is_finite() && frame.height() > 0.0) {
+        return;
+    }
+    for span in &mut page_text_data.spans {
+        if span.artifact_type.as_ref() != Some(&untyped) {
+            continue;
+        }
+        let (low, high) = display_rows(&span.page_bbox());
+        if !(low.is_finite() && high.is_finite()) {
+            continue;
+        }
+        match margin_band_of_extent(low, high, frame) {
+            Some(true) => span.artifact_type = Some(ArtifactType::Pagination(PaginationSubtype::Header)),
+            Some(false) => {}
+            None => span.artifact_type = None,
+        }
+    }
 }
 
 fn project_final_spans(
@@ -1826,13 +1884,9 @@ mod tests {
         let header = ArtifactType::Pagination(PaginationSubtype::Header);
         let footer = ArtifactType::Pagination(PaginationSubtype::Footer);
         let page_number = ArtifactType::Pagination(PaginationSubtype::PageNumber);
+        let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
         let watermark = ArtifactType::Pagination(PaginationSubtype::Watermark);
-        let always_dropped = [
-            ArtifactType::Pagination(PaginationSubtype::Other),
-            ArtifactType::Layout,
-            ArtifactType::Page,
-            ArtifactType::Background,
-        ];
+        let always_dropped = [ArtifactType::Layout, ArtifactType::Page, ArtifactType::Background];
 
         let none = ArtifactRetention::default();
         let all = ArtifactRetention {
@@ -1840,7 +1894,7 @@ mod tests {
             footers: true,
             watermarks: true,
         };
-        for artifact in [&header, &footer, &page_number, &watermark] {
+        for artifact in [&header, &footer, &page_number, &untyped, &watermark] {
             assert!(!none.keeps(artifact), "{artifact:?} must be dropped by default");
             assert!(all.keeps(artifact), "{artifact:?} must be kept when opted in");
         }
@@ -1854,6 +1908,7 @@ mod tests {
         };
         assert!(headers_only.keeps(&header));
         assert!(headers_only.keeps(&page_number));
+        assert!(headers_only.keeps(&untyped));
         assert!(!headers_only.keeps(&footer));
         assert!(!headers_only.keeps(&watermark));
 
@@ -1863,6 +1918,7 @@ mod tests {
         };
         assert!(footers_only.keeps(&footer));
         assert!(footers_only.keeps(&page_number));
+        assert!(footers_only.keeps(&untyped));
         assert!(!footers_only.keeps(&header));
     }
 
