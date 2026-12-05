@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust):** the `full-no-heic` feature is removed. Use `full`, or the new `full-no-candle` (`full` without the Candle OCR backends) where `full-no-heic` was used to leave Candle out.
 - **release:** the `xberg-cli-x86_64-pc-windows-msvc-no-gpl-lgpl.zip` archive is no longer published: the regular Windows archive carries no LGPL or GPL codec either.
 - **Breaking (release):** Intel macOS (`x86_64-apple-darwin`) is no longer supported. No Python wheel, CLI archive, CLI proxy wheel or Go FFI library is built for it, and the Rust `macos-intel-target` and `xberg-cli` `macos-intel` features are removed, because ONNX Runtime 1.24 and later ship no x86_64 macOS build. Apple Silicon (`aarch64-apple-darwin`) is unchanged.
+- **ocr:** the processing warning for a formula region that fails to read on an image with layout detection has the source `formula_recognition`, as on every other route. It was `formula-recognition`. A caller that filters warnings by source must use the new spelling. (#3730)
 
 ### Fixed
 
@@ -105,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **doc:** a table nested inside another table's cell keeps its text only in the nested table, with its rows and columns intact, instead of also flattening that text into the outer cell. (#3673)
 - **pdf:** with a region VLM configured (`ocr.vlm_config` with `ocr.vlm_fallback` enabled), an en dash (U+2013) that opens a number is compared as a minus, as `-` and U+2212 are, so an answer that drops the sign no longer replaces the native table or paragraph, and one that writes the value with `-` now does.
 - **ocr:** when the automatic execution provider fails during LaTeX recognition of an image, for example Core ML on macOS, the recognition runs again on CPU and the result carries a processing warning. Before, the LaTeX was dropped and only a log line recorded it. An explicit provider is not retried: for the PDF layout stage and for the formula stage of an image, its failure becomes a processing warning that names the provider. Layout detection on PDF shares the same CPU retry. A failed model download is still tried once per 60 seconds, not once per region and retry. (#3690)
+- **ocr:** formula recognition and image layout detection take their acceleration from the global `acceleration` setting when `layout.acceleration` is not set, as PDF layout detection does. Before, they ran with `auto` and the global provider did not reach them. A formula that fails to read on a PDF page, on a whole-document OCR route or the native route, now adds a `formula_recognition` processing warning that names an explicitly requested provider. Before, only a log line recorded it. The `layout-ocr` warning for a failed image layout stage names an explicitly requested provider too. (#3725, #3726, #3730)
 
 ## [1.5.5] - 2026-11-30
 
