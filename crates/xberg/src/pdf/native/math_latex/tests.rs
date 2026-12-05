@@ -2242,3 +2242,69 @@ fn prose_within_one_em_of_both_rows_is_their_axis_and_prose_beyond_it_is_not() {
     assert!(binding_reaches_across("of", "Times-Roman", 7.5), "0.75 em");
     assert!(!binding_reaches_across("of", "Times-Roman", 15.0), "1.5 em");
 }
+
+/// The groups `connected_components` links among the pieces of `spans`, as sorted span indices.
+fn linked_spans(spans: &[TextSpan]) -> Vec<Vec<usize>> {
+    let pieces: Vec<super::Piece> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| super::Piece::new(index, source, source.bbox.y))
+        .collect();
+    let (prose, candidates): (Vec<&super::Piece>, Vec<&super::Piece>) =
+        pieces.iter().partition(|piece| piece.class == super::Class::Prose);
+    let mut groups: Vec<Vec<usize>> = super::connected_components(&candidates, &prose)
+        .into_iter()
+        .map(|group| {
+            let mut spans: Vec<usize> = group.iter().map(|piece| piece.span).collect();
+            spans.sort_unstable();
+            spans
+        })
+        .collect();
+    groups.sort();
+    groups
+}
+
+#[test]
+fn an_operator_beyond_the_axis_reach_does_not_link_the_rows_stacked_beside_it() {
+    let near = linked_spans(&fraction_with_trailing_axis("+", "CMR12", 12.0));
+    assert!(
+        near.contains(&vec![0, 1, 2]),
+        "1 em away, the operator is the axis: {near:?}"
+    );
+
+    let far = linked_spans(&fraction_with_trailing_axis("+", "CMR12", 30.0));
+    assert!(
+        far.iter().all(|group| !(group.contains(&0) && group.contains(&1))),
+        "2.5 em away, the rows are not a fraction: {far:?}"
+    );
+}
+
+#[test]
+fn a_glyph_that_is_neither_operator_nor_prose_is_no_axis_between_two_rows() {
+    for (axis, font) in [("x", "CMMI10"), ("3", "CMR10")] {
+        assert!(
+            !binding_reaches_across(axis, font, 5.0),
+            "{axis} in {font}, half an em away"
+        );
+    }
+}
+
+#[test]
+fn the_exponent_of_a_lower_row_does_not_link_to_the_row_above_it() {
+    let spans = [
+        span("y", "CMMI12", 11.96, 100.0, 6.0, 400.0),
+        span("x", "CMMI12", 11.96, 100.0, 6.6, 382.0),
+        span("2", "CMR8", 7.97, 107.0, 4.0, 386.5),
+    ];
+    assert_eq!(linked_spans(&spans), [vec![0], vec![1, 2]]);
+}
+
+#[test]
+fn the_subscript_of_an_upper_row_does_not_link_to_the_row_below_it() {
+    let spans = [
+        span("y", "CMMI12", 11.96, 100.0, 6.0, 400.0),
+        span("1", "CMR8", 7.97, 107.0, 4.0, 396.5),
+        span("x", "CMMI12", 11.96, 100.0, 6.6, 382.0),
+    ];
+    assert_eq!(linked_spans(&spans), [vec![0, 1], vec![2]]);
+}
