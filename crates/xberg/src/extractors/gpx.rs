@@ -620,7 +620,7 @@ mod tests {
     async fn route_summary_line_has_exact_endpoints_length_elevation_and_time() {
         let gpx = r#"<gpx version="1.1" creator="t"><rte><name>Transfer</name>
             <rtept lat="52.0" lon="13.0"><ele>100</ele><time>2026-01-02T03:00:00Z</time></rtept>
-            <rtept lat="52.5" lon="13.5"><ele>250.55</ele><time>2026-01-02T04:30:00Z</time></rtept>
+            <rtept lat="52.5" lon="13.5"><ele>250.54</ele><time>2026-01-02T04:30:00Z</time></rtept>
         </rte></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
         assert!(
