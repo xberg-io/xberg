@@ -10,9 +10,11 @@ use xberg_native_pdf::layout::TextSpan;
 const MAX_NATIVE_NONSPACE: usize = 200;
 const MAX_CANDIDATE_PAGES: usize = 32;
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
-// The operator ceiling is the parser's own, which clamps this value. ~keep
+// At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
+// budget keeps that much with room.
+// The operator limit equals the cap of the parser, which clamps any larger value. ~keep
 const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_PAGE_OPERATORS: usize = usize::MAX;
+const MAX_PAGE_OPERATORS: usize = 1_000_000;
 const MIN_CONTOURS_PER_ROW: usize = 16;
 const MIN_PROSE_ROWS: usize = 3;
 const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
