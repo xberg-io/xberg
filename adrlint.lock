@@ -100,3 +100,8 @@ blake3 = "ee313d82068c57cc68da217ebf36132811ae16cdbf3f630e40215049d76fd70b"
 number = 25
 status = "accepted"
 blake3 = "1596721d03243caf6aaf23c92c99f546d460965fd324c279f15dc549f7e0d392"
+
+[adrs."adrs/0026-detect-national-identifiers-with-generic-pii-categories-and-clean-room.md"]
+number = 26
+status = "accepted"
+blake3 = "2e14e062ee4fd5e91047cd824558e6aacca9887c21c4bcdcc3b4a223a69c2a8b"
