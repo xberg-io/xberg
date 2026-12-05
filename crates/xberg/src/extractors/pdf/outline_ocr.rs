@@ -389,7 +389,11 @@ mod tests {
 
     /// Three rows of 16 curved, glyph-sized outlines under a margin header, then `filler`.
     fn outlined_rows_page(filler: &str) -> PdfDocument {
-        page_with_content(&(text_at(750, "Running header") + &outlined_rows_ops() + filler))
+        outlined_rows_under("Running header", filler)
+    }
+
+    fn outlined_rows_under(header: &str, filler: &str) -> PdfDocument {
+        page_with_content(&(text_at(750, header) + &outlined_rows_ops() + filler))
     }
 
     fn outlined_rows_ops() -> String {
@@ -413,6 +417,23 @@ mod tests {
     #[test]
     fn rows_of_glyph_outlines_are_read() {
         assert_eq!(outline_rows(&outlined_rows_page(""), 0, 0, false), Some(3));
+    }
+
+    #[test]
+    fn a_margin_only_page_with_sparse_ink_is_still_detected() {
+        // Three rows are 48 outlines, the least that counts as prose. The long header would need 2 outlines
+        // per header character if the page kept its native allowance, so only the margin-only verdict
+        // lets these three rows through. ~keep
+        let header = "Annual Report of the Planning Committee, Summary Tables of the Quarter";
+        let native = header.chars().filter(|c| !c.is_whitespace()).count();
+        assert!(native * MIN_CONTOURS_PER_NATIVE_CHARACTER > MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS);
+        let page = outlined_rows_under(header, "");
+
+        let (allowance, margin_only) = native_allowance(body_nonspace(&page, 0), native);
+        assert!(margin_only);
+        assert_eq!(allowance, 0);
+        assert_eq!(outline_rows(&page, 0, allowance, margin_only), Some(MIN_PROSE_ROWS));
+        assert_eq!(outline_rows(&page, 0, native, false), None);
     }
 
     #[test]
