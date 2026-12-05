@@ -32,6 +32,7 @@ pub(super) fn visit_matches<'s, E>(
             start: full.start(),
             end: full.end(),
             text: full.as_str(),
+            detector: None,
         };
         candidate(matched)?;
         let Some(area) = cap.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) else {

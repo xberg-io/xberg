@@ -457,6 +457,15 @@ fn validate_quality_projection(row: &PerFixtureRow, path: &Path) -> Result<()> {
                 row.formula_edit_distance_hungarian,
             ),
         format!("{}: fixture-row sidecar score projection mismatch", path.display()),
+    )?;
+    validate_error_rate_projection(row, path)
+}
+
+fn validate_error_rate_projection(row: &PerFixtureRow, path: &Path) -> Result<()> {
+    let projected = row.quality.as_ref().map(|quality| (quality.cer, quality.wer));
+    require(
+        projected.unwrap_or_default() == (row.cer, row.wer),
+        format!("{}: fixture-row cer/wer projection mismatch", path.display()),
     )
 }
 

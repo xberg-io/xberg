@@ -83,6 +83,8 @@ fn test_schema_version_2_12_0() {
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         }),
     )];
 
@@ -114,6 +116,8 @@ fn test_per_fixture_results_populated() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -137,6 +141,8 @@ fn test_per_fixture_results_populated() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
     ];
@@ -183,6 +189,8 @@ fn test_plaintext_has_no_layout_percentiles() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -206,6 +214,8 @@ fn test_plaintext_has_no_layout_percentiles() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
     ];
@@ -256,6 +266,8 @@ fn test_output_format_in_aggregation_key() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -279,6 +291,8 @@ fn test_output_format_in_aggregation_key() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
     ];
@@ -316,6 +330,8 @@ fn test_plaintext_frameworks_excluded_from_sf1_ranking() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -339,6 +355,8 @@ fn test_plaintext_frameworks_excluded_from_sf1_ranking() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
     ];
@@ -381,6 +399,8 @@ fn test_quality_percentiles_all_three() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -404,6 +424,8 @@ fn test_quality_percentiles_all_three() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
         make_benchmark_result(
@@ -427,6 +449,8 @@ fn test_quality_percentiles_all_three() {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
         ),
     ];
@@ -482,6 +506,8 @@ fn xberg_pdf_baseline_and_layout_keep_exact_tf1_sf1_by_format_and_in_rankings() 
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         }),
     );
     let layout = make_benchmark_result(
@@ -505,6 +531,8 @@ fn xberg_pdf_baseline_and_layout_keep_exact_tf1_sf1_by_format_and_in_rankings() 
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         }),
     );
 
@@ -649,6 +677,8 @@ fn test_pages_per_sec_and_cpu_seconds_populate_in_public_schema() {
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         }),
     );
     result.pdf_metadata = Some(PdfMetadata {
@@ -742,6 +772,8 @@ fn test_pareto_frontier_reaches_public_schema() {
             table_count: None,
             formula_edit_distance_hungarian: None,
             formula_count: None,
+            cer: None,
+            wer: None,
         }),
     );
     result.pdf_metadata = Some(PdfMetadata {
@@ -778,6 +810,8 @@ fn quality(tf1: f64, sf1: Option<f64>, reading_order: Option<f64>) -> QualityMet
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     }
 }
 

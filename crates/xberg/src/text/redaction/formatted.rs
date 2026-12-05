@@ -117,7 +117,7 @@ impl HtmlBudget {
         Ok(())
     }
 
-    fn reserve(&self, bytes: usize) -> crate::Result<()> {
+    pub(super) fn reserve(&self, bytes: usize) -> crate::Result<()> {
         self.bytes
             .set(self.bytes.get().checked_sub(bytes).ok_or_else(html_budget_error)?);
         Ok(())
@@ -140,12 +140,7 @@ impl HtmlBudget {
             .ok_or_else(html_budget_error)?;
         self.reserve(bytes)?;
         matches.try_reserve(1).map_err(|_| html_budget_error())?;
-        matches.push(PatternMatch {
-            start: item.start,
-            end: item.end,
-            category: category.clone(),
-            text: item.text.to_owned(),
-        });
+        matches.push(PatternMatch::from_borrowed(item, category));
         Ok(())
     }
 }
