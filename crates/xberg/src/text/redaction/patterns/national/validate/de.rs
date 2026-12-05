@@ -144,6 +144,13 @@ mod tests {
     }
 
     #[test]
+    fn tax_id_rejects_a_leading_zero_despite_valid_checksum() {
+        // Valid check digit and exactly one repeated digit; only the leading zero disqualifies it. ~keep
+        assert!(!tax_id("02476291358"));
+        assert!(tax_id("65929970489"));
+    }
+
+    #[test]
     fn passport_mrz_line_checks_length_and_the_document_number_check_digit() {
         assert!(passport_mrz_line("CZ6311T472D<<6408125F2702283"));
         assert!(!passport_mrz_line("CZ6311T473D<<6408125F2702283"));

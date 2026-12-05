@@ -1,6 +1,6 @@
 {
   "name": "xberg",
-  "description": "Local document extraction: text, tables, metadata, images from 111 formats with optional OCR.",
+  "description": "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.",
   "owner": {
     "name": "Kreuzberg, Inc.",
     "email": "contact@xberg.io",
@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "xberg",
-      "description": "Local document extraction: text, tables, metadata, images from 111 formats with optional OCR.",
+      "description": "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.",
       "version": "1.6.0",
       "source": "./",
       "category": "document-intelligence",

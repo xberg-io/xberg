@@ -254,3 +254,22 @@ RUN bash /opt/xberg-ocr/verify-ocr-fixture.sh /usr/local/bin/tesseract /usr/shar
 
 # The default target: the image without tessdata_best. ~keep
 FROM runtime AS fast
+
+# Extra Debian tessdata packages beyond the default set, comma or space separated Tesseract language
+# codes (for example `deu_frak,frk`); `_` becomes `-` in the package name (tesseract-ocr-deu-frak).
+# An unknown code has no package and fails the build. Empty adds nothing. ~keep
+ARG XBERG_TESSDATA_FAST_LANGS=""
+USER root
+RUN set -eu; \
+    packages=""; \
+    for lang in $(printf '%s' "$XBERG_TESSDATA_FAST_LANGS" | tr ',' ' '); do \
+        case "$lang" in *[!A-Za-z0-9_]*|"") echo "invalid tessdata language: $lang" >&2; exit 1;; esac; \
+        packages="$packages tesseract-ocr-$(printf '%s' "$lang" | tr '_' '-')"; \
+    done; \
+    if [ -n "$packages" ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends $packages && \
+        apt-get clean && \
+        rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
+    fi
+USER xberg

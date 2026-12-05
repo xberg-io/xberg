@@ -18691,6 +18691,26 @@ int32_t xberg_ocr_config_has_auto_rotate(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_ocr_config_vlm_fallback(XBERGAlefHandle handle);
 
 /**
+ * Get the `vlm_escalation_max_pages` field from a `OcrConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uintptr_t xberg_ocr_config_vlm_escalation_max_pages(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `vlm_escalation_max_pages` field on a `OcrConfig` is `Some`.
+ *
+ * `xberg_ocr_config_vlm_escalation_max_pages` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_ocr_config_has_vlm_escalation_max_pages(XBERGAlefHandle handle);
+
+/**
  * Get the `vlm_config` field from a `OcrConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_llm_config_free`.
@@ -23668,15 +23688,6 @@ char *xberg_redaction_config_categories(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_redaction_config_strategy(XBERGAlefHandle handle);
 
 /**
- * Get the `countries` field from a `RedactionConfig`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_redaction_config_countries(XBERGAlefHandle handle);
-
-/**
  * Get the `ner` field from a `RedactionConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_ner_config_free`.
@@ -23756,6 +23767,15 @@ char *xberg_redaction_config_findings_path(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_redaction_config_findings_offset_encoding(XBERGAlefHandle handle);
+
+/**
+ * Get the `countries` field from a `RedactionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_redaction_config_countries(XBERGAlefHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must

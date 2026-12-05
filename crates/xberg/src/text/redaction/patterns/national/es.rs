@@ -7,8 +7,9 @@
 //!   digits and a control letter. The prefix makes the shape distinctive enough
 //!   to fire alone.
 //!
-//! The company tax numbers (CIF) are not detected. A single space or hyphen is
-//! accepted before the control letter and after the NIE prefix.
+//! The NIF of legal persons and entities (CIF) is not detected: the issuing
+//! authority does not publish its control-character rule. A single space or
+//! hyphen is accepted before the control letter and after the NIE prefix.
 //!
 //! Test numbers are the Ministerio del Interior examples or carry control
 //! letters computed by our own validators; none belongs to a real person.
