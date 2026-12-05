@@ -26,6 +26,7 @@ use super::common::{
     is_body_element, is_container_end, join_tex_lines, parse_metadata_entries, safe_image_url, safe_link_url,
     sorted_inline_annotations, valid_math_annotation,
 };
+use super::markdown::literal_span;
 
 pub(super) fn admonition_alert_type(kind: &str) -> Option<comrak::nodes::AlertType> {
     match kind.to_lowercase().as_str() {
@@ -115,6 +116,8 @@ fn normalize_text(text: &str) -> String {
 /// code holding `$`, is written as code instead. The HTML writer escapes all of these itself.
 pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
     for node in root.descendants().collect::<Vec<_>>() {
+        // Before anything is marked: math is marked as it is written, below.
+        clear_span_markers(node);
         let math = match &mut node.data.borrow_mut().value {
             NodeValue::CodeBlock(block) => {
                 block.literal = unix_lines(&block.literal);
@@ -186,6 +189,58 @@ pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Ar
     }
     for node in root.descendants().collect::<Vec<_>>() {
         merge_following_code(node);
+    }
+    // After the merge: a marker between two code spans would keep them apart.
+    for node in root.descendants().collect::<Vec<_>>() {
+        mark_code(node, arena);
+    }
+}
+
+/// Replace the literal span markers in every string `node` carries with U+FFFD.
+fn clear_span_markers(node: &AstNode<'_>) {
+    fn clear(text: &mut String) {
+        if let Some(cleared) = literal_span::without_markers(text) {
+            *text = cleared;
+        }
+    }
+    match &mut node.data.borrow_mut().value {
+        NodeValue::Text(text) => {
+            if let Some(cleared) = literal_span::without_markers(text) {
+                *text = Cow::Owned(cleared);
+            }
+        }
+        NodeValue::Code(code) => clear(&mut code.literal),
+        NodeValue::CodeBlock(block) => {
+            clear(&mut block.literal);
+            clear(&mut block.info);
+        }
+        NodeValue::Math(math) => clear(&mut math.literal),
+        NodeValue::Raw(text) | NodeValue::HtmlInline(text) => clear(text),
+        NodeValue::HtmlBlock(block) => clear(&mut block.literal),
+        NodeValue::Link(link) | NodeValue::Image(link) => {
+            clear(&mut link.url);
+            clear(&mut link.title);
+        }
+        NodeValue::FootnoteReference(reference) => clear(&mut reference.name),
+        NodeValue::FootnoteDefinition(definition) => clear(&mut definition.name),
+        NodeValue::Alert(alert) => alert.title.iter_mut().for_each(clear),
+        // A string-carrying variant the bridge starts constructing must be added to this match.
+        _ => {}
+    }
+}
+
+/// Mark code as a literal span, so `finish_markdown` keeps it as comrak writes it. A code span is
+/// marked from outside: a marker inside it would change the backtick fence comrak chooses for it.
+fn mark_code<'a>(node: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+    let mut data = node.data.borrow_mut();
+    match &mut data.value {
+        NodeValue::CodeBlock(block) => block.literal = literal_span::mark(&block.literal),
+        NodeValue::Code(_) => {
+            drop(data);
+            node.insert_before(mk(arena, NodeValue::Raw(literal_span::OPEN.into())));
+            node.insert_after(mk(arena, NodeValue::Raw(literal_span::CLOSE.into())));
+        }
+        _ => {}
     }
 }
 
@@ -347,7 +402,11 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
     } else {
         let tex = std::mem::take(&mut math.literal);
         match dollar_math_display(&tex, block_ok) {
-            Some(DisplayTex::Block(literal)) => math.literal = literal,
+            // comrak 1.3 stops writing a math node verbatim when the math extensions are off: it joins its lines
+            // and escapes it as text, so the block is written as raw text like every other math form here. ~keep
+            Some(DisplayTex::Block(literal)) => {
+                data.value = NodeValue::Raw(literal_span::mark(&format!("$${literal}$$")));
+            }
             Some(DisplayTex::Line(tex)) => {
                 drop(data);
                 write_escaped_math(node, "$$", &tex);
@@ -397,9 +456,10 @@ fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
 /// not, and stays. A dollar is written `\$`, after the doubled backslash of a `\$` in the TeX, so
 /// that no bare dollar closes the math. Emphasis, link, strikethrough, tag and entity openers are
 /// escaped. A pipe in a
-/// table cell is escaped by comrak's table writer. comrak's own text escaping is not used: `finish_markdown`
-/// strips `\*`, `\_`, `\[` and `\]` from the whole output and corrupts `\\` before them, so those
-/// are written as numeric character references, which a reader decodes after the inline rules.
+/// table cell is escaped by comrak's table writer. `*`, `[`, `]`, `_` and a backslash before one of
+/// `_[]()*=-#` are written as numeric character references, which a reader decodes after the inline rules:
+/// this text is not a literal span, so these references are what keep `finish_markdown`'s unescape pass
+/// from changing it.
 fn escape_tex_for_markdown(tex: &str) -> String {
     let chars: Vec<char> = tex.chars().collect();
     let mut out = String::with_capacity(tex.len() + 8);
@@ -408,7 +468,6 @@ fn escape_tex_for_markdown(tex: &str) -> String {
         let next = chars.get(index + 1).copied();
         match ch {
             '\\' if next.is_some_and(|next| next.is_ascii_punctuation()) => {
-                // finish_markdown would turn `\\_` into `\_`, so a doubled backslash is not safe there.
                 let stripped = next.is_some_and(|next| "_[]()*=-#".contains(next));
                 out.push_str(if stripped { "&#92;" } else { "\\\\" });
             }
@@ -2087,7 +2146,11 @@ mod tests {
         let arena = comrak::Arena::new();
         let root = build_comrak_ast(doc, &arena);
         let mut output = String::new();
-        format_commonmark(root, &Options::default(), &mut output).unwrap();
+        // comrak 1.3 writes a footnote reference as escaped text when the footnotes extension is off; production
+        // turns it on in `comrak_options`.
+        let mut options = Options::default();
+        options.extension.footnotes = true;
+        format_commonmark(root, &options, &mut output).unwrap();
         output
     }
 
@@ -4021,6 +4084,214 @@ mod tests {
             markdown,
             "$$a - b > c$$\n\n```math\na % note\n- b\n```\n\n$$\na % note\nb\n$$\n"
         );
+    }
+
+    /// `finish_markdown` drops the backslash of `\_` and its like across the whole output, so a `$$`
+    /// block must come through it with its TeX unchanged.
+    #[test]
+    fn should_keep_backslash_escapes_in_block_tex_in_both_escape_modes() {
+        let tex = "\\text{a\\_b} \\[ x \\] \\* \\=\n\\( y \\) \\- \\#";
+        for escape_markdown in [true, false] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_formula(tex, None, None);
+            let mut doc = builder.build();
+            doc.escape_markdown = escape_markdown;
+            let markdown = crate::rendering::render_markdown(&doc);
+            assert_eq!(
+                markdown,
+                format!("$$\n{tex}\n$$\n"),
+                "escape_markdown={escape_markdown}"
+            );
+            assert_eq!(
+                block_tex(&markdown),
+                Some(tex.to_string()),
+                "escape_markdown={escape_markdown}"
+            );
+        }
+    }
+
+    /// A TeX line that the unescape pass would turn into a setext underline, list item or heading.
+    #[test]
+    fn should_not_let_the_unescape_pass_turn_a_block_tex_line_into_a_block_marker() {
+        for (escape_markdown, tex) in [
+            (true, "a\n\\=\\=\\="),
+            (true, "a\n\\* b"),
+            (true, "a\n\\#. b"),
+            (true, "a\n\\#\\. b"),
+            (false, "a\n\\- b\n\\# c"),
+            (true, "a % note\n\\#. b"),
+            (false, "a % note\n\\#. b"),
+        ] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_formula(tex, None, None);
+            let markdown = render_escaped(builder, escape_markdown);
+            assert_eq!(markdown, format!("$$\n{tex}\n$$\n"), "{tex:?}");
+            assert_eq!(block_tex(&markdown), Some(tex.to_string()), "{tex:?}");
+        }
+    }
+
+    /// The TeX a reader recovers from a `$$` block: its one math literal, less the delimiter lines' newlines.
+    fn block_tex(markdown: &str) -> Option<String> {
+        let literal = only_math_literal(markdown);
+        literal.strip_prefix('\n')?.strip_suffix('\n').map(str::to_string)
+    }
+
+    fn render_escaped(builder: InternalDocumentBuilder, escape_markdown: bool) -> String {
+        let mut doc = builder.build();
+        doc.escape_markdown = escape_markdown;
+        crate::rendering::render_markdown(&doc)
+    }
+
+    /// TeX with a backtick, or a `%` comment in a list item, is written in a `math` fence, which the
+    /// unescape pass must leave alone too, also where a list item's prefix indents the fence's lines.
+    #[test]
+    fn should_keep_backslash_escapes_and_line_starts_in_a_math_fence() {
+        let tex = "a`b \\_c\n\\#. d \\[e\\]";
+        for escape_markdown in [true, false] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_formula(tex, None, None);
+            builder.push_list(false);
+            builder.push_list_item("item", false, vec![], None, None);
+            builder.push_formula(tex, None, None);
+            builder.push_formula("a % note\n\\#. b", None, None);
+            builder.end_list();
+            let markdown = render_escaped(builder, escape_markdown);
+            assert!(
+                markdown.starts_with("```math\na`b \\_c\n\\#. d \\[e\\]\n```\n"),
+                "escape_markdown={escape_markdown}: {markdown}"
+            );
+            assert!(
+                markdown.contains("\n  ```math\n  a`b \\_c\n  \\#. d \\[e\\]\n  ```"),
+                "escape_markdown={escape_markdown}: {markdown}"
+            );
+            assert!(
+                markdown.contains("\n  ```math\n  a % note\n  \\#. b\n  ```"),
+                "escape_markdown={escape_markdown}: {markdown}"
+            );
+        }
+    }
+
+    /// `finish_markdown` also drops whole `<!-- ... -->` lines, which a code block must keep.
+    #[test]
+    fn should_keep_backslash_escapes_and_comment_lines_in_code_spans_and_code_blocks() {
+        let text = "see a\\_b\\*c\\-d here";
+        for escape_markdown in [true, false] {
+            let mut builder = InternalDocumentBuilder::new("test");
+            builder.push_paragraph(text, vec![code_annotation(text, "a\\_b\\*c\\-d")], None, None);
+            // The literal ends in a newline, as a parsed code block's does.
+            builder.push_code("x = a\\_b\n<!-- y -->\n\\* y\n\\#. z\n", None, None, None);
+            let markdown = render_escaped(builder, escape_markdown);
+            assert_eq!(
+                markdown, "see `a\\_b\\*c\\-d` here\n\n```\nx = a\\_b\n<!-- y -->\n\\* y\n\\#. z\n```\n",
+                "escape_markdown={escape_markdown}"
+            );
+        }
+    }
+
+    /// The markers sit around a code span at a line start, and comrak still leaves the `-` and the
+    /// digit's `.` after it unescaped, as it does with no marker there.
+    #[test]
+    fn should_mark_a_code_span_at_a_line_start_without_changing_the_text_after_it() {
+        let text = "a-b +c 1. d";
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_paragraph(text, vec![code_annotation(text, "a")], None, None);
+        builder.push_list(false);
+        builder.push_list_item(text, false, vec![code_annotation(text, "a")], None, None);
+        builder.end_list();
+        let doc = builder.build();
+        let arena = comrak::Arena::new();
+        let root = build_comrak_ast(&doc, &arena);
+        keep_code_literal(root, &arena);
+        let mut raw = String::new();
+        format_commonmark(root, &Options::default(), &mut raw).unwrap();
+        assert_eq!(
+            raw,
+            "\u{FDD0}`a`\u{FDD1}-b +c 1. d\n\n- \u{FDD0}`a`\u{FDD1}-b +c 1. d\n"
+        );
+    }
+
+    /// Document text holding the characters that mark a literal span has them written as U+FFFD, so the
+    /// spans around them keep their ends.
+    #[test]
+    fn should_write_span_markers_in_document_text_as_the_replacement_character() {
+        const R: char = char::REPLACEMENT_CHARACTER;
+        let text = "p\u{FDD1} c\u{FDD0}\\_d link\u{FDD1} end";
+        let link = TextAnnotation {
+            start: text.find("link").unwrap() as u32,
+            end: text.find(" end").unwrap() as u32,
+            kind: AnnotationKind::Link {
+                url: "https://e.x/\u{FDD0}".to_string(),
+                title: Some("t\u{FDD1}".to_string()),
+            },
+        };
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_heading(1, "H\u{FDD0}x\u{FDD1}", None, None);
+        builder.push_paragraph(text, vec![code_annotation(text, "c\u{FDD0}\\_d"), link], None, None);
+        builder.push_raw_block("html", "<div>r\u{FDD0}</div>", None);
+        let image = crate::types::ExtractedImage {
+            source_path: Some("pic\u{FDD0}.png".to_string()),
+            description: Some("alt\u{FDD1}".to_string()),
+            ..Default::default()
+        };
+        builder.push_image(None, image, None, None);
+        builder.push_code("a\u{FDD1}\\_b\n<!-- c -->\n", Some("py\u{FDD0}"), None, None);
+        builder.push_formula("a\u{FDD1}\\_b\nc \\[d\\]", None, None);
+        builder.push_admonition("note", Some("T\u{FDD1}"), None);
+        builder.push_citation("cite\u{FDD0}", "k\u{FDD1}", None);
+        let markdown = render_escaped(builder, true);
+        assert!(!markdown.contains(['\u{FDD0}', '\u{FDD1}']), "{markdown}");
+        for expected in [
+            format!("# H{R}x{R}\n"),
+            format!("p{R} `c{R}\\_d` [link{R}](https://e.x/{R} \"t{R}\") end"),
+            format!("<div>r{R}</div>"),
+            format!("![alt{R}](pic{R}.png)"),
+            format!("```py{R}\na{R}\\_b\n<!-- c -->\n```"),
+            format!("$$\na{R}\\_b\nc \\[d\\]\n$$"),
+            format!("T{R}"),
+            format!("[^k{R}]:\n    cite{R}"),
+        ] {
+            assert!(markdown.contains(&expected), "{expected:?} in {markdown}");
+        }
+    }
+
+    /// comrak skips a `\r` only before `\n`, so a closer between them would add a line.
+    #[test]
+    fn should_add_no_line_to_a_crlf_code_block() {
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_code("crlf\r\nline\r\n", None, None, None);
+        builder.push_quote_start();
+        builder.push_code("crlf\r\nline\r\n", None, None, None);
+        builder.push_quote_end();
+        builder.push_list(false);
+        builder.push_list_item("item", false, vec![], None, None);
+        builder.push_code("crlf\r\nline\r\n", None, None, None);
+        builder.end_list();
+        builder.push_formula("a`b\r\nc\r\n", None, None);
+        let markdown = render_escaped(builder, true);
+        for expected in [
+            "```\ncrlf\nline\n```\n",
+            "> ```\n> crlf\n> line\n> ```\n",
+            "  ```\n  crlf\n  line\n  ```\n",
+            "```math\na`b\nc\n```\n",
+        ] {
+            assert!(markdown.contains(expected), "{expected:?} in {markdown:?}");
+        }
+    }
+
+    #[test]
+    fn should_keep_the_blank_line_runs_of_a_code_block() {
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_code("a\n\n\n\nb\n", None, None, None);
+        assert_eq!(render_escaped(builder, true), "```\na\n\n\n\nb\n```\n");
+    }
+
+    /// comrak pads a code span that starts or ends with a backtick, which a marker inside the span would hide.
+    #[test]
+    fn should_pad_a_marked_code_span_that_starts_with_a_backtick() {
+        let text = "x `a y";
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_paragraph(text, vec![code_annotation(text, "`a")], None, None);
+        assert_eq!(render_escaped(builder, true), "x `` `a `` y\n");
     }
 
     #[test]

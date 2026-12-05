@@ -363,6 +363,8 @@ fn build_results(
                     table_count: None,
                     formula_edit_distance_hungarian: None,
                     formula_count: None,
+                    cer: None,
+                    wer: None,
                 }),
                 iterations: (0..ITERATIONS)
                     .map(|index| IterationResult {

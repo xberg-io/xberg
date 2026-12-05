@@ -258,4 +258,3 @@ fn a_longer_prefix_can_fit_after_an_oversized_first_char() {
 
     assert_eq!(splitter.chunks("abcdef").next(), Some("ab"));
 }
-

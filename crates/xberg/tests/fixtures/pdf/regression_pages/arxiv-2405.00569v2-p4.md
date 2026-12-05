@@ -2,13 +2,19 @@
 
 We have extended the expression (2.3) to achieve up to tenth-order accuracy, denoted as the third derivative cell-node compact scheme (TDCNCS). The general form is given by (2.4)
 
-$$ \\beta f_{j-2}'''+\\alpha f_{j-1}'''+f_{j}'''+\\alpha f_{j+1}'''+\\beta f_{j+2}'''=a\\frac{f_{j+2}-2f_{j+1}+2f_{j-1}-f_{j-2}}{2h\^{3}}+b\\frac{f_{j+3}-3f_{j+1}+3f_{j-1}-f_{j-3}}{8h\^{3}} $$
+$$
+\beta f_{j-2}'''+\alpha f_{j-1}'''+f_{j}'''+\alpha f_{j+1}'''+\beta f_{j+2}'''=a\frac{f_{j+2}-2f_{j+1}+2f_{j-1}-f_{j-2}}{2h^{3}}+b\frac{f_{j+3}-3f_{j+1}+3f_{j-1}-f_{j-3}}{8h^{3}}
+$$
 
-$$ f_{j+4}-4f_{j+1}+4f_{j-1}-f_{j-4}. $$
+$$
+f_{j+4}-4f_{j+1}+4f_{j-1}-f_{j-4}.
+$$
 
 $$+c$$
 
-$$ 20h\^{3} $$
+$$
+20h^{3}
+$$
 
 The third derivative cell-centered compact scheme (TDCCCS) is given by (2.5) f
 
@@ -22,7 +28,9 @@ $$+c$$
 
 .
 
-$$ 14h\^{3} $$
+$$
+14h^{3}
+$$
 
 | Scheme | Table 1. The coefficients of TDCNCS schemes. a | b | c | α | β | Order |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -2,7 +2,9 @@
 
 made up of a number of thin parallel rigid rods of length l, such as P Q, the ends of the rods being fastened to two circular rods of radius a. Now let us take a third circular rod of the same radius and place it round the surface of the cylinder at a distance h from one of the first two rods (see Fig. 18a, where P q = h). Unfasten the end Q of the rod P Q and turn P Q about P until Q can be fastened to the third circular rod in the position $Q'.$ The angle $qOQ'=\alpha$ in the figure is evidently given by
 
-$$ l\^{2}-h\^{2}=qQ\^{'2}=2a\\sin\\frac{1}{2}\\alpha\^{2}. $$
+$$
+l^{2}-h^{2}=qQ^{'2}=2a\sin\frac{1}{2}\alpha^{2}.
+$$
 
 Let all the other rods of which the cylinder was composed be treated in the same way. We obtain a ruled surface whose form is indicated in Fig. 18b. It is entirely built up of straight lines; but the surface is curved everywhere, and is in general shape not unlike certain forms of table-napkin rings (Fig. 18c).
 
