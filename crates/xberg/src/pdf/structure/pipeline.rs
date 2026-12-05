@@ -4116,15 +4116,18 @@ struct CellRuleLine {
 /// paragraphs have lines on its baseline, one of those lines stands as a row of its own, and the
 /// row repeats in columns: the nearest paragraph above or below that starts in the label's
 /// column starts a row that holds a line starting where one of those lines starts. Only the first
-/// line of a paragraph opens a row, so a cell that wraps does not hide the row after it. Beside
-/// columns of text it stays a heading: each
-/// line there continues into its column, so the line before or after it in its paragraph
-/// overlaps it across the page. Between side notes it stays a heading too: no other row of the
-/// page lines up with it and with them.
+/// line of a paragraph opens a row, so a cell that wraps does not hide the row after it.
 ///
-/// The baselines of the page are sorted once and the left edges once, so each label reads only
-/// the lines of its own row and of the rows next to it in its column, and the reading stops once
-/// the label is known to be a cell.
+/// Beside columns of text the label stays a heading: each line there continues into its column,
+/// so the line before or after it in its paragraph overlaps it across the page. Between side
+/// notes it stays a heading too: no other row of the page lines up with it and with them.
+///
+/// The baselines of the page are sorted once, with a running count of row lines, and the left
+/// edges of first lines once. A label whose baseline holds no row line of another paragraph costs
+/// two binary searches, however many column lines share that baseline. Any other label reads the
+/// lines of its own row once, matching each against the sorted left edges of the rows next to it
+/// in its column, and the reading stops once the label is known to be a cell. The list of
+/// neighbours holds at most the count the rule needs.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
     let labels: Vec<(usize, f32, f32)> = paragraphs
         .iter()
@@ -4156,6 +4159,12 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
         })
         .collect();
     lines.sort_by(|left, right| left.baseline.total_cmp(&right.baseline));
+    let row_lines_before: Vec<usize> = std::iter::once(0)
+        .chain(lines.iter().scan(0, |count, line| {
+            *count += usize::from(line.is_row);
+            Some(*count)
+        }))
+        .collect();
     let mut columns: Vec<(i64, f32, f32)> = lines
         .iter()
         .filter(|line| line.starts_paragraph)
@@ -4163,24 +4172,42 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
         .collect();
     columns.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
     for (index, baseline, left) in labels {
+        let window = baseline_window(&lines, baseline);
+        let label_lines = &paragraphs[index].lines;
+        let own_row_lines = (0..label_lines.len())
+            .filter(|&position| {
+                label_lines[position]
+                    .baseline_y
+                    .is_some_and(|y| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE)
+                    && is_row_line(label_lines, position)
+            })
+            .count();
+        if row_lines_before[window.end] - row_lines_before[window.start] <= own_row_lines {
+            continue;
+        }
         let rows = rows_beside_in_column(&columns, left, baseline);
         if rows.iter().all(Option::is_none) {
             continue;
         }
+        let mut row_lefts: Vec<f32> = rows
+            .iter()
+            .flatten()
+            .flat_map(|&row| lines[baseline_window(&lines, row)].iter().map(|line| line.left))
+            .collect();
+        row_lefts.sort_by(f32::total_cmp);
         let mut neighbours: Vec<usize> = Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS);
         let mut beside_a_row_line = false;
         let mut in_a_column_of_rows = false;
-        for line in lines_on_baseline(&lines, baseline) {
+        for line in &lines[window] {
             if line.paragraph == index {
                 continue;
             }
             beside_a_row_line |= line.is_row;
-            in_a_column_of_rows = in_a_column_of_rows
-                || rows
-                    .iter()
-                    .flatten()
-                    .any(|&row| lines_on_baseline(&lines, row).any(|other| starts_one_column(other.left, line.left)));
-            if !neighbours.contains(&line.paragraph) {
+            if !in_a_column_of_rows {
+                let start = row_lefts.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
+                in_a_column_of_rows = row_lefts.get(start).is_some_and(|&x| starts_one_column(x, line.left));
+            }
+            if neighbours.len() < SECTION_LABEL_CELL_NEIGHBOURS && !neighbours.contains(&line.paragraph) {
                 neighbours.push(line.paragraph);
             }
             if beside_a_row_line && in_a_column_of_rows && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
@@ -4191,12 +4218,12 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
-/// The lines within the baseline tolerance of `baseline`, from lines sorted by baseline.
-fn lines_on_baseline(lines: &[CellRuleLine], baseline: f32) -> impl Iterator<Item = &CellRuleLine> {
+/// The range of the lines within the baseline tolerance of `baseline`, from lines sorted by
+/// baseline.
+fn baseline_window(lines: &[CellRuleLine], baseline: f32) -> std::ops::Range<usize> {
     let start = lines.partition_point(|line| line.baseline < baseline - INLINE_STYLE_BASELINE_TOLERANCE);
-    lines[start..]
-        .iter()
-        .take_while(move |line| line.baseline <= baseline + INLINE_STYLE_BASELINE_TOLERANCE)
+    let end = lines.partition_point(|line| line.baseline <= baseline + INLINE_STYLE_BASELINE_TOLERANCE);
+    start..end.max(start)
 }
 
 fn starts_one_column(left: f32, other: f32) -> bool {

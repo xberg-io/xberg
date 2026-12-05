@@ -813,6 +813,28 @@ fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
         "a row below"
     );
     assert_eq!(with_rows(&[]), Some(2), "no other row");
+    let contents_rows = |rows: &[(&[(f32, &str)], f32)]| {
+        let mut others = placed_row(&[(330.0, "Filed"), (520.0, "14")], 498.0);
+        for &(cells, baseline) in rows {
+            others.extend(placed_row(cells, baseline));
+        }
+        label_level_among(others)
+    };
+    assert_eq!(
+        contents_rows(&[]),
+        Some(2),
+        "a contents row whose title and page number stand as one line each"
+    );
+    assert_eq!(
+        contents_rows(&[(&[(72.0, "Contents")], 540.0)]),
+        Some(2),
+        "a contents row under a title that starts in no column of the row"
+    );
+    assert_eq!(
+        contents_rows(&[(&[(200.0, "\u{a7} 13"), (330.0, "Closed"), (520.0, "18")], 476.0)]),
+        None,
+        "control: a second row of the same columns makes the rows a table"
+    );
     assert_eq!(
         with_rows(&[(&[(200.0, "Section")], 520.0)]),
         Some(2),
@@ -845,6 +867,38 @@ fn a_section_sign_cell_needs_a_row_that_lines_up_with_it_and_its_neighbours() {
         ]),
         Some(2),
         "the nearest row in the label's column decides"
+    );
+}
+
+/// Scaling fixture: many labels share one baseline with many lines of text columns and no line
+/// that stands as a row. The running count of row lines tells each label from a cell with two
+/// binary searches. With a scan of the baseline for each label and a list of every neighbour,
+/// this page costs labels times lines times neighbours: 400 × 4,400 × 4,400 steps.
+#[test]
+fn many_section_labels_on_a_baseline_of_text_columns_stay_headings() {
+    const COLUMNS: usize = 4000;
+    const LABELS: usize = 400;
+    let column_lines = |x: f32| [(x, 30.0, 498.0), (x, 30.0, 484.0)];
+    let mut paragraphs: Vec<PdfParagraph> = (0..LABELS)
+        .map(|label| {
+            let x = -40.0 * (label as f32 + 1.0);
+            let mut paragraph = placed_paragraph("\u{a7} 12", &column_lines(x));
+            paragraph.heading_level = Some(2);
+            paragraph
+        })
+        .collect();
+    paragraphs.extend((0..LABELS).map(|label| {
+        let x = -40.0 * (label as f32 + 1.0);
+        placed_paragraph("The text below the label", &[(x, 30.0, 440.0)])
+    }));
+    paragraphs
+        .extend((0..COLUMNS).map(|column| placed_paragraph("text of a column", &column_lines(40.0 * column as f32))));
+    demote_section_label_cells(&mut paragraphs);
+    assert!(
+        paragraphs[..LABELS]
+            .iter()
+            .all(|paragraph| paragraph.heading_level == Some(2)),
+        "no label beside text columns is a cell"
     );
 }
 
