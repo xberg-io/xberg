@@ -187,6 +187,12 @@ pub mod xml;
 #[cfg(feature = "xml")]
 pub mod docbook;
 
+#[cfg(feature = "xml")]
+pub mod gpx;
+
+#[cfg(all(feature = "xml", feature = "archives"))]
+pub mod kmz;
+
 #[cfg(feature = "tree-sitter")]
 pub use code::CodeExtractor;
 
@@ -301,6 +307,12 @@ pub use xml::XmlExtractor;
 #[cfg(feature = "xml")]
 pub use docbook::DocbookExtractor;
 
+#[cfg(feature = "xml")]
+pub use gpx::GpxExtractor;
+
+#[cfg(all(feature = "xml", feature = "archives"))]
+pub use kmz::KmzExtractor;
+
 #[cfg(feature = "transcription")]
 pub use transcription::TranscriptionExtractor;
 
@@ -369,7 +381,11 @@ pub(crate) fn register_default_extractors() -> Result<()> {
         registry.register_internal(Arc::new(XmlExtractor::new()))?;
         registry.register_internal(Arc::new(JatsExtractor::new()))?;
         registry.register_internal(Arc::new(DocbookExtractor::new()))?;
+        registry.register_internal(Arc::new(GpxExtractor::new()))?;
     }
+
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    registry.register_internal(Arc::new(KmzExtractor::new()))?;
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     registry.register_internal_with_layout_pages(Arc::new(PdfExtractor::new()))?;
@@ -498,7 +514,11 @@ mod tests {
             assert_present("xml-extractor");
             assert_present("jats-extractor");
             assert_present("docbook-extractor");
+            assert_present("gpx-extractor");
         }
+
+        #[cfg(all(feature = "xml", feature = "archives"))]
+        assert_present("kmz-extractor");
 
         #[cfg(feature = "pdf")]
         assert_present("pdf-extractor");

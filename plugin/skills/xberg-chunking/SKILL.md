@@ -6,7 +6,7 @@ name: xberg-chunking
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:aaaffebaf030b1c214ffc0a869f0a63366360a5a568638f6996b98e75901d121
-Source-Hash: blake3:3162ed5c7a9310ebea4a7503f138524c3746ef42b3c24344246d35449f3028f9
+Source-Hash: blake3:096035105b7634fc58f1064fd90ae7d662b56fef915f40b36a75b2a300f7a462
 Schema-Version: v1
 -->
 

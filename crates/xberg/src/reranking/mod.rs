@@ -472,25 +472,39 @@ fn get_or_init_engine(
             Some(RERANKER_SHA256_MANIFEST),
             rerank_err,
         )?;
-        let tokenizer = crate::onnx::load_tokenizer(&files, max_length, rerank_err)?;
-        let session = crate::onnx::build_session(&files.model, accel.as_ref(), rerank_err)?;
-
-        let (true_token_id, false_token_id) = match head {
-            crate::core::config::reranker::RerankerHead::Qwen3Generative => {
-                let (true_id, false_id) = resolve_qwen3_token_ids(&tokenizer)?;
-                (Some(true_id), Some(false_id))
-            }
-            crate::core::config::reranker::RerankerHead::CrossEncoder => (None, None),
-        };
-
-        Ok(RerankerEngine::new(
-            tokenizer,
-            session,
-            head,
-            true_token_id,
-            false_token_id,
-        ))
+        build_engine(&files, max_length, accel.as_ref(), head)
     })
+}
+
+/// Load the tokenizer and ORT session from a model's downloaded files and build its engine.
+#[cfg(feature = "reranker")]
+fn build_engine(
+    files: &crate::onnx::DownloadedModel,
+    max_length: usize,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    head: crate::core::config::reranker::RerankerHead,
+) -> crate::Result<RerankerEngine> {
+    let tokenizer = crate::onnx::load_tokenizer(files, max_length, rerank_err)?;
+    if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
+        crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
+    }
+    let session = crate::onnx::build_session(&files.model, accel, rerank_err)?;
+
+    let (true_token_id, false_token_id) = match head {
+        crate::core::config::reranker::RerankerHead::Qwen3Generative => {
+            let (true_id, false_id) = resolve_qwen3_token_ids(&tokenizer)?;
+            (Some(true_id), Some(false_id))
+        }
+        crate::core::config::reranker::RerankerHead::CrossEncoder => (None, None),
+    };
+
+    Ok(RerankerEngine::new(
+        tokenizer,
+        session,
+        head,
+        true_token_id,
+        false_token_id,
+    ))
 }
 
 /// Resolve the repository and model file that identify `model` in the engine cache.
@@ -676,10 +690,10 @@ fn build_results_for_head(
 /// [`slice::select_nth_unstable_by`] (`O(n)`) to isolate the top-k elements and
 /// sorts only that k-slice (`O(k log k)`), instead of fully sorting all `n`
 /// results (`O(n log n)`) before truncating. The returned order is identical
-/// to a full sort followed by `truncate(k)` — same descending-by-score
-/// ordering, same tie-breaking applied consistently by both the partition and
-/// the final sort. A NaN score ranks after every finite score, so it can never
-/// take a top-k slot from a finite result.
+/// to a full sort followed by `truncate(k)`: equal scores are ordered by input
+/// index, so the unstable partition cannot reorder or swap out tied results.
+/// A NaN score ranks after every finite score, so it can never take a top-k
+/// slot from a finite result.
 #[cfg(any(feature = "reranker", test))]
 fn build_results_from_scores(
     documents: &[String],
@@ -698,7 +712,9 @@ fn build_results_from_scores(
         })
         .collect();
 
-    let cmp_desc = |a: &RerankedDocument, b: &RerankedDocument| crate::utils::cmp_desc_nan_last(a.score, b.score);
+    let cmp_desc = |a: &RerankedDocument, b: &RerankedDocument| {
+        crate::utils::cmp_desc_nan_last(a.score, b.score).then(a.index.cmp(&b.index))
+    };
 
     match top_k {
         Some(k) if k < results.len() => {
@@ -1181,6 +1197,20 @@ mod tests {
     }
 
     #[test]
+    fn tied_scores_keep_input_order_with_and_without_top_k() {
+        let documents: Vec<String> = (0..41).map(|i| format!("doc{i}")).collect();
+        let logits: Vec<f32> = (0..41).map(|i| if i % 3 == 0 { 1.0 } else { 0.0 }).collect();
+
+        let top = build_results(&documents, logits.clone(), Some(6));
+        let order: Vec<usize> = top.iter().map(|r| r.index).collect();
+        assert_eq!(order, [0, 3, 6, 9, 12, 15]);
+
+        let all = build_results(&documents, logits, None);
+        let order: Vec<usize> = all.iter().map(|r| r.index).take(15).collect();
+        assert_eq!(order, [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 1]);
+    }
+
+    #[test]
     fn top_k_zero_returns_empty() {
         let documents = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let logits = vec![1.0_f32, 2.0_f32, 0.5_f32];
@@ -1364,6 +1394,33 @@ mod tests {
             vec!["qwen3-reranker-0.6b/model.onnx.data".to_string()]
         );
         assert_eq!(qwen3.head, crate::core::config::reranker::RerankerHead::Qwen3Generative);
+    }
+
+    #[cfg(feature = "reranker")]
+    #[test]
+    fn build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens() {
+        use crate::core::config::reranker::RerankerHead;
+        use crate::onnx::test_models::{constant_outputs_model, cpu, model_files};
+
+        let test = "build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens";
+        if crate::ort_discovery::test_ort_environment(test).is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let files = model_files(dir.path(), &constant_outputs_model(&[("logits", &[1], &[0.0])]));
+        let accel = cpu();
+
+        // The test tokenizer adds two special tokens to a text and three to a pair: max_length 2
+        // passes the single-text check and must fail the pair check.
+        let message = match build_engine(&files, 2, Some(&accel), RerankerHead::CrossEncoder) {
+            Ok(_) => panic!("max_length 2 cannot hold [CLS], [SEP] and [SEP]"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            message.contains("at least 3") && message.contains("text pair"),
+            "got {message}"
+        );
+        assert!(build_engine(&files, 3, Some(&accel), RerankerHead::CrossEncoder).is_ok());
     }
 
     #[cfg(feature = "reranker")]

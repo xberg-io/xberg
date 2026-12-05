@@ -1,10 +1,14 @@
 Where $H_{s}(f,t)$ denotes the CSI measurements transmitted by static paths such as ceiling/wall reflections, termed as static CSI component. $H_{m}(f,t)$ and $H_{n}(f,t)$ represent the CSI measurements transmitted via body reflection paths and limb reflection paths, respectively. H(f, t) can also be expressed as:
 
-$$ H(f,t)=\\parallel H(f,t)\\parallel\\cdot e\^{i\\theta} $$
+$$
+H(f,t)=\parallel H(f,t)\parallel\cdot e^{i\theta}
+$$
 
 (2) Where ∥H(f, t)∥ and $e^{i\theta}$ symbolize the amplitude and phase of the transmitted signal, respectively. Thus, the received CSI can be rewritten as:
 
-$$ \\parallel H(f,t)\\parallel\\cdot e\^{j\\theta}=\\parallel H_{s}(f,t)\\parallel\\cdot e\^{j\\theta s}+\\parallel H_{m}(f,t)\\parallel\\cdot e\^{j\\theta m} $$
+$$
+\parallel H(f,t)\parallel\cdot e^{j\theta}=\parallel H_{s}(f,t)\parallel\cdot e^{j\theta s}+\parallel H_{m}(f,t)\parallel\cdot e^{j\theta m}
+$$
 
 (3)
 
@@ -12,7 +16,9 @@ $$+\parallel H_{n}(f,t)\parallel\cdot e^{j\theta n}$$
 
 However, the phase information in CSI is often affected by factors like carrier frequency offset and sampling frequency offset, leading to significant errors in CSI phase information. Also, the amplitude information in CSI changes with device restarts. Hence, the actual measured CSI is:
 
-$$ \\parallel H_{R}(f,t)\\parallel\\cdot e\^{j\\theta_{R}}=\\alpha(\\parallel H_{s}(f,t)\\parallel\\cdot e\^{j\\theta s} $$
+$$
+\parallel H_{R}(f,t)\parallel\cdot e^{j\theta_{R}}=\alpha(\parallel H_{s}(f,t)\parallel\cdot e^{j\theta s}
+$$
 
 (4)
 

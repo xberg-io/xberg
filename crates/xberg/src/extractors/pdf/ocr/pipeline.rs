@@ -8096,6 +8096,33 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     outcome.text = join_pipeline_xobject_text(&outcome.page_texts, config, &mut budget)?;
     Ok(Some(outcome))
 }
+/// Whether a page's retry read survives the caller's thresholds. No page-level assessment runs
+/// after this route, so a noisy read kept under `discard_suspected_ocr_noise = false` warns here.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn keep_page_retry_read(
+    recovery: &mut XObjectRecoveryOutcome,
+    page_idx: usize,
+    thresholds: &crate::core::config::OcrQualityThresholds,
+    semantics: crate::plugins::ConfidenceSemantics,
+) -> bool {
+    let mut assessment = Vec::new();
+    let acceptance = accept_or_reject_ocr_page(
+        page_idx,
+        recovery.text.clone(),
+        thresholds,
+        &mut assessment,
+        None,
+        semantics,
+        recovery.mean_confidence,
+    );
+    if acceptance.discarded {
+        return false;
+    }
+    for warning in assessment {
+        crate::core::diagnostics::push_warning_deduped(&mut recovery.warnings, warning);
+    }
+    true
+}
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 async fn recover_pipeline_page_from_image_xobjects(
     doc: &xberg_native_pdf::PdfDocument,
@@ -8135,9 +8162,17 @@ async fn recover_pipeline_page_from_image_xobjects(
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled);
     }
-    let Some(recovery) = recovery else {
+    let Some(mut recovery) = recovery else {
         return Ok(None);
     };
+    if !keep_page_retry_read(
+        &mut recovery,
+        page_idx,
+        &route_noise_thresholds(config),
+        backend.confidence_semantics(),
+    ) {
+        return Ok(None);
+    }
     let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
     append_pipeline_xobject_page(&mut outcome, recovery, page_idx, 0, true);
     if !outcome.has_content() {

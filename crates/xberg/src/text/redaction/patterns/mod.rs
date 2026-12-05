@@ -18,6 +18,7 @@ pub mod credit_card;
 pub mod email;
 pub mod iban;
 pub mod ip_address;
+pub(crate) mod national;
 pub mod phone;
 pub mod postal_code;
 pub mod ssn;
@@ -31,6 +32,8 @@ pub(super) struct BorrowedMatch<'s> {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) text: &'s str,
+    /// National identifier detector that validated the span, if any.
+    pub(super) detector: Option<&'static national::Detector>,
 }
 
 /// One detected PII span in the input text.
@@ -45,6 +48,25 @@ pub struct PatternMatch {
     /// Matched substring (owned copy — pattern engine returns owned data so the
     /// caller can free the original text if needed before replacement).
     pub text: String,
+    /// ISO 3166-1 alpha-2 country of a national identifier match (e.g. `"DE"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Identifier of a national identifier match (e.g. `"de.tax_id"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identifier: Option<String>,
+}
+
+impl PatternMatch {
+    pub(super) fn from_borrowed(matched: BorrowedMatch<'_>, category: &PiiCategory) -> Self {
+        Self {
+            start: matched.start,
+            end: matched.end,
+            category: category.clone(),
+            text: matched.text.to_string(),
+            country: matched.detector.map(|detector| detector.country.to_string()),
+            identifier: matched.detector.map(|detector| detector.id.to_string()),
+        }
+    }
 }
 
 /// Scan `text` for every PII category in `categories` and return all matches
@@ -54,6 +76,26 @@ pub struct PatternMatch {
 /// Person / Organization / Location are *not* covered by the pattern engine —
 /// they must be supplied by a NER backend through the redaction engine.
 pub fn scan_text(text: &str, categories: &[PiiCategory]) -> Vec<PatternMatch> {
+    scan_text_normalized(text, categories, &[])
+}
+
+/// [`scan_text`] with the national identifier categories narrowed to
+/// `countries`, ISO 3166-1 alpha-2 codes read as `RedactionConfig::countries`
+/// is: case-insensitive, `UK` as `GB` and `EL` as `GR`; empty means every
+/// country.
+///
+/// # Errors
+///
+/// A malformed code, or one with no detectors, is the validation error
+/// `RedactionConfig::validate` reports for it.
+pub fn scan_text_in(text: &str, categories: &[PiiCategory], countries: &[String]) -> crate::Result<Vec<PatternMatch>> {
+    let countries = crate::core::config::redaction::normalize_countries(countries)?;
+    Ok(scan_text_normalized(text, categories, &countries))
+}
+
+/// [`scan_text_in`] for `countries` already normalised by
+/// `RedactionConfig::normalized_countries`.
+pub(super) fn scan_text_normalized(text: &str, categories: &[PiiCategory], countries: &[String]) -> Vec<PatternMatch> {
     let active: Vec<PiiCategory> = if categories.is_empty() {
         default_pattern_categories()
     } else {
@@ -62,34 +104,55 @@ pub fn scan_text(text: &str, categories: &[PiiCategory]) -> Vec<PatternMatch> {
 
     let mut all = Vec::new();
     for category in &active {
-        all.extend(collect_matches(text, category));
+        all.extend(collect_matches_in(text, category, countries));
     }
     all.sort_by_key(|m| m.start);
     all
 }
 
 fn collect_matches(text: &str, category: &PiiCategory) -> Vec<PatternMatch> {
+    collect_matches_in(text, category, &[])
+}
+
+fn collect_matches_in(text: &str, category: &PiiCategory, countries: &[String]) -> Vec<PatternMatch> {
     let mut matches = Vec::new();
-    let result = visit_category(text, category, &mut |_| Ok::<_, Infallible>(()), &mut |matched| {
-        matches.push(PatternMatch {
-            start: matched.start,
-            end: matched.end,
-            category: category.clone(),
-            text: matched.text.to_string(),
-        });
-        Ok(())
-    });
+    let result = visit_category_in(
+        text,
+        category,
+        countries,
+        &mut |_| Ok::<_, Infallible>(()),
+        &mut |matched| {
+            matches.push(PatternMatch::from_borrowed(matched, category));
+            Ok(())
+        },
+        &mut |_| Ok(()),
+    );
     match result {
         Ok(()) => matches,
         Err(never) => match never {},
     }
 }
 
+#[cfg(test)]
 pub(super) fn visit_category<'s, E>(
     text: &'s str,
     category: &PiiCategory,
     candidate: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
     eligible: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
+) -> Result<(), E> {
+    visit_category_in(text, category, &[], candidate, eligible, &mut |_| Ok(()))
+}
+
+/// Visit the candidates and eligible matches of `category`. `scratch` is passed
+/// the bytes of each allocation a national identifier scan buffers before it
+/// reports its matches; the other categories buffer nothing.
+pub(super) fn visit_category_in<'s, E>(
+    text: &'s str,
+    category: &PiiCategory,
+    countries: &[String],
+    candidate: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
+    eligible: &mut impl FnMut(BorrowedMatch<'s>) -> Result<(), E>,
+    scratch: &mut impl FnMut(usize) -> Result<(), E>,
 ) -> Result<(), E> {
     match category {
         PiiCategory::CreditCard => credit_card::visit_matches(text, candidate, eligible),
@@ -100,6 +163,14 @@ pub(super) fn visit_category<'s, E>(
         PiiCategory::Iban => iban::visit_matches(text, candidate, eligible),
         PiiCategory::SwiftBic => swift_bic::visit_matches(text, candidate, eligible),
         PiiCategory::PostalCode => postal_code::visit_matches(text, candidate, eligible),
+        PiiCategory::NationalId
+        | PiiCategory::TaxId
+        | PiiCategory::SocialSecurityId
+        | PiiCategory::HealthInsuranceId
+        | PiiCategory::IdentityDocument
+        | PiiCategory::PassportNumber
+        | PiiCategory::DriverLicense
+        | PiiCategory::VatId => national::visit_matches(text, category, countries, candidate, eligible, scratch),
         PiiCategory::Person
         | PiiCategory::Organization
         | PiiCategory::Location
@@ -109,8 +180,8 @@ pub(super) fn visit_category<'s, E>(
 }
 
 /// Default set of pattern-detectable categories — used when callers leave the
-/// configured category set empty.
-fn default_pattern_categories() -> Vec<PiiCategory> {
+/// configured category set empty. The national identifier categories are opt-in.
+pub(super) fn default_pattern_categories() -> Vec<PiiCategory> {
     vec![
         PiiCategory::Email,
         PiiCategory::Phone,

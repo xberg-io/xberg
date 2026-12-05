@@ -399,7 +399,10 @@ fn try_code_chunks(
 }
 
 /// Whether the extraction time limit was reached: model stages poll this between batches.
-#[cfg(any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction"))]
+#[cfg(all(
+    feature = "chunking",
+    any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction")
+))]
 fn time_limit_reached(config: &ExtractionConfig) -> bool {
     config
         .cancel_token

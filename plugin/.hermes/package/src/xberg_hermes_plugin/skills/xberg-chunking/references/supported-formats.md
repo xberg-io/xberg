@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:e3c1dcb34a4784efc4f7fd868468061c3bd49d41e7e39792086633dcfe029d63
-Source-Hash: blake3:3162ed5c7a9310ebea4a7503f138524c3746ef42b3c24344246d35449f3028f9
+Content-Hash: blake3:85f774425ac4f2846224c3621650b201db636e0963fa3c23e85a0f18f74d4b03
+Source-Hash: blake3:096035105b7634fc58f1064fd90ae7d662b56fef915f40b36a75b2a300f7a462
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-Xberg supports 107 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 109 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -114,6 +114,8 @@ Xberg supports 107 formats across 140 unique file extensions and accepts 53 comp
 | XHTML | `.xhtml`, `.xht` | `application/xhtml+xml` | XML-serialized HTML extraction and metadata |
 | XML              | `.xml`          | `application/xml`       | DOM parsing, namespace handling, text extraction, structure analysis               |
 | KML              | `.kml`          | `application/vnd.google-earth.kml+xml` | Geographic features through structural XML extraction                |
+| KMZ              | `.kmz`          | `application/vnd.google-earth.kmz`     | Zipped KML: the root `doc.kml` is extracted like a standalone KML    |
+| GPX              | `.gpx`          | `application/gpx+xml`                  | Waypoints, route and track summaries (GPX 1.0 and 1.1)               |
 
 ### Structured Data Formats
 

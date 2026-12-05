@@ -25,6 +25,8 @@ fn quality(tf1: f64, sf1: Option<f64>, score: f64, reading_order: Option<f64>) -
         table_count: None,
         formula_edit_distance_hungarian: None,
         formula_count: None,
+        cer: None,
+        wer: None,
     }
 }
 

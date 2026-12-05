@@ -20,6 +20,7 @@
 #define XBERG_FEATURE_ENRICHMENT 1
 #define XBERG_FEATURE_EXCEL 1
 #define XBERG_FEATURE_FORMULA_RECOGNITION 1
+#define XBERG_FEATURE_HEIC 1
 #define XBERG_FEATURE_HEURISTICS 1
 #define XBERG_FEATURE_HTML 1
 #define XBERG_FEATURE_HWP 1
@@ -2150,6 +2151,9 @@ typedef struct XBERGPdfFormField XBERGPdfFormField;
 typedef struct XBERGPdfMetadata XBERGPdfMetadata;
 /**
  * PII categories the pattern engine recognises.
+ *
+ * Variants are append-only: generated FFI bindings number them by position, so a
+ * new variant goes after the last one, never between existing ones.
  */
 typedef struct XBERGPiiCategory XBERGPiiCategory;
 /**
@@ -12375,15 +12379,6 @@ XBERGAlefHandle xberg_extraction_config_images(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extraction_config_pdf_options(XBERGAlefHandle handle);
 
 /**
- * Get the `spreadsheet_options` field from a `ExtractionConfig`.
- * A non-null returned handle is owned by the caller.
- * It must be freed with `xberg_spreadsheet_config_free`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-XBERGAlefHandle xberg_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
-
-/**
  * Get the `token_reduction` field from a `ExtractionConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_token_reduction_options_free`.
@@ -12792,6 +12787,15 @@ int32_t xberg_extraction_config_qr_codes(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_extraction_config_has_qr_codes(XBERGAlefHandle handle);
+
+/**
+ * Get the `spreadsheet_options` field from a `ExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_spreadsheet_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
 
 /**
  * Default `Self.max_archive_depth`: 3 levels of nested archives.
@@ -13507,15 +13511,6 @@ XBERGAlefHandle xberg_file_extraction_config_images(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_file_extraction_config_pdf_options(XBERGAlefHandle handle);
 
 /**
- * Get the `spreadsheet_options` field from a `FileExtractionConfig`.
- * A non-null returned handle is owned by the caller.
- * It must be freed with `xberg_spreadsheet_config_free`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-XBERGAlefHandle xberg_file_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
-
-/**
  * Get the `token_reduction` field from a `FileExtractionConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_token_reduction_options_free`.
@@ -13783,6 +13778,15 @@ int32_t xberg_file_extraction_config_qr_codes(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_file_extraction_config_has_qr_codes(XBERGAlefHandle handle);
+
+/**
+ * Get the `spreadsheet_options` field from a `FileExtractionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_spreadsheet_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_file_extraction_config_spreadsheet_options(XBERGAlefHandle handle);
 
 /**
  * Create a `Footnote` from a JSON string. Returns null on failure.
@@ -21254,6 +21258,24 @@ XBERGAlefHandle xberg_pattern_match_category(XBERGAlefHandle handle);
 char *xberg_pattern_match_text(XBERGAlefHandle handle);
 
 /**
+ * Get the `country` field from a `PatternMatch`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_pattern_match_country(XBERGAlefHandle handle);
+
+/**
+ * Get the `identifier` field from a `PatternMatch`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_pattern_match_identifier(XBERGAlefHandle handle);
+
+/**
  * Create a `PdfAnnotation` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -23646,6 +23668,15 @@ char *xberg_redaction_config_categories(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_redaction_config_strategy(XBERGAlefHandle handle);
 
 /**
+ * Get the `countries` field from a `RedactionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_redaction_config_countries(XBERGAlefHandle handle);
+
+/**
  * Get the `ner` field from a `RedactionConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_ner_config_free`.
@@ -23808,6 +23839,24 @@ XBERGAlefHandle xberg_redaction_finding_strategy(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_redaction_finding_replacement_token(XBERGAlefHandle handle);
+
+/**
+ * Get the `country` field from a `RedactionFinding`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_redaction_finding_country(XBERGAlefHandle handle);
+
+/**
+ * Get the `identifier` field from a `RedactionFinding`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_redaction_finding_identifier(XBERGAlefHandle handle);
 
 /**
  * Create a `RedactionPattern` from a JSON string. Returns null on failure.

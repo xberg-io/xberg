@@ -13,6 +13,14 @@
 //! ONNX-Runtime-missing failures are reported as [`crate::XbergError::MissingDependency`]
 //! regardless of the caller.
 //!
+//! The tokenizer configuration (`configure_tokenizer`, `add_declared_special_tokens`,
+//! `check_special_token_room` and `check_pair_truncation`) is derived from fastembed-rs
+//! `load_tokenizer`, `check_special_tokens` and `check_pair_truncation` (v7.7.1; Apache-2.0,
+//! Copyright 2026 Anush008 and contributors), and modified by Xberg: it reads already-downloaded
+//! files, takes a caller-supplied error constructor, defaults a missing `model_max_length` and
+//! `pad_token`, and registers special tokens through a function a test can replace. The Apache-2.0
+//! text ships in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
+//!
 
 #[cfg(onnx_retrieval)]
 use crate::core::config::DownloadProgress;
@@ -318,6 +326,10 @@ fn model_file_manifest(
 #[path = "manifest_preflight_tests.rs"]
 mod manifest_preflight_tests;
 
+#[cfg(all(test, onnx_retrieval))]
+#[path = "test_models.rs"]
+pub(crate) mod test_models;
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(onnx_retrieval)]
 fn download_model_files_inner(
@@ -478,18 +490,12 @@ fn configure_tokenizer(
     max_length: usize,
     err: ErrCtor,
 ) -> crate::Result<tokenizers::Tokenizer> {
-    use tokenizers::{AddedToken, PaddingParams, PaddingStrategy, PostProcessor, TruncationParams};
+    use tokenizers::{PaddingParams, PaddingStrategy, TruncationParams};
 
     let model_max_length = tokenizer_config["model_max_length"].as_f64().unwrap_or(512.0) as usize;
     let max_length = max_length.min(model_max_length);
 
-    let special_token_count = tokenizer.get_post_processor().map_or(0, |p| p.added_tokens(false));
-    if max_length < special_token_count {
-        return Err(err(format!(
-            "max_sequence_length is {max_length} and must be at least {special_token_count}, \
-             the number of special tokens the tokenizer adds to a text"
-        )));
-    }
+    check_special_token_room(&tokenizer, max_length, false, err)?;
 
     let pad_token_value = &tokenizer_config["pad_token"];
     let pad_token = pad_token_value
@@ -516,6 +522,25 @@ fn configure_tokenizer(
         }))
         .map_err(|e| err(format!("Failed to configure tokenizer: {e}")))?;
 
+    add_declared_special_tokens(&mut tokenizer, special_tokens, err, |tokenizer, token| {
+        tokenizer.add_special_tokens([token])
+    })?;
+
+    Ok(tokenizer)
+}
+
+/// Registers the special tokens `special_tokens_map.json` declares, in its string or object form,
+/// through `add`. A token the tokenizer already flags as special is skipped; a token `add` refuses
+/// fails the load.
+#[cfg(onnx_retrieval)]
+fn add_declared_special_tokens(
+    tokenizer: &mut tokenizers::Tokenizer,
+    special_tokens: Option<&serde_json::Value>,
+    err: ErrCtor,
+    mut add: impl FnMut(&mut tokenizers::Tokenizer, tokenizers::AddedToken) -> tokenizers::Result<usize>,
+) -> crate::Result<()> {
+    use tokenizers::AddedToken;
+
     if let Some(serde_json::Value::Object(map)) = special_tokens {
         for value in map.values() {
             if let Some(content) = value.as_str() {
@@ -523,11 +548,15 @@ fn configure_tokenizer(
                 if tokenizer.get_added_vocabulary().is_special_token(content) {
                     continue;
                 }
-                let _ = tokenizer.add_special_tokens([AddedToken {
-                    content: content.to_string(),
-                    special: true,
-                    ..Default::default()
-                }]);
+                add(
+                    tokenizer,
+                    AddedToken {
+                        content: content.to_string(),
+                        special: true,
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| err(format!("Failed to add special token {content:?}: {e}")))?;
             } else if value.is_object()
                 && let (Some(content), Some(single_word), Some(lstrip), Some(rstrip), Some(normalized)) = (
                     value["content"].as_str(),
@@ -540,24 +569,60 @@ fn configure_tokenizer(
                 if tokenizer.get_added_vocabulary().is_special_token(content) {
                     continue;
                 }
-                let _ = tokenizer.add_special_tokens([AddedToken {
-                    content: content.to_string(),
-                    special: true,
-                    single_word,
-                    lstrip,
-                    rstrip,
-                    normalized,
-                }]);
+                add(
+                    tokenizer,
+                    AddedToken {
+                        content: content.to_string(),
+                        special: true,
+                        single_word,
+                        lstrip,
+                        rstrip,
+                        normalized,
+                    },
+                )
+                .map_err(|e| err(format!("Failed to add special token {content:?}: {e}")))?;
             }
         }
     }
+    Ok(())
+}
 
-    Ok(tokenizer)
+/// Fails when `max_length` is below the number of special tokens the post-processor adds to one
+/// text, or to one text pair when `pair` is set: `tokenizers` subtracts that count from the
+/// truncation length unchecked.
+#[cfg(onnx_retrieval)]
+fn check_special_token_room(
+    tokenizer: &tokenizers::Tokenizer,
+    max_length: usize,
+    pair: bool,
+    err: ErrCtor,
+) -> crate::Result<()> {
+    use tokenizers::PostProcessor;
+
+    let special_token_count = tokenizer.get_post_processor().map_or(0, |p| p.added_tokens(pair));
+    if max_length < special_token_count {
+        let input = if pair { "text pair" } else { "text" };
+        return Err(err(format!(
+            "max_sequence_length is {max_length} and must be at least {special_token_count}, \
+             the number of special tokens the tokenizer adds to a {input}"
+        )));
+    }
+    Ok(())
+}
+
+/// The text-pair counterpart of the check in [`configure_tokenizer`], for cross-encoders, which
+/// encode `(query, document)` pairs and so add more special tokens than a single text.
+#[cfg(all(onnx_retrieval, any(test, feature = "reranker")))]
+pub(crate) fn check_pair_truncation(tokenizer: &tokenizers::Tokenizer, err: ErrCtor) -> crate::Result<()> {
+    match tokenizer.get_truncation() {
+        Some(truncation) => check_special_token_room(tokenizer, truncation.max_length, true, err),
+        None => Ok(()),
+    }
 }
 
 /// Pick the model output to read: the only output if there is one, else the first name in
 /// `precedence` that the model exposes, else the first output.
-#[cfg(any(test, feature = "embeddings", feature = "sparse-embeddings"))]
+#[cfg(any(test, feature = "embeddings", feature = "reranker", feature = "sparse-embeddings"))]
 pub(crate) fn select_output_name<'a>(names: &[&'a str], precedence: &[&str]) -> Option<&'a str> {
     if let [only] = names {
         return Some(only);
@@ -761,6 +826,37 @@ mod tests {
             assert!(message.contains("at least 2"), "got {message}");
         }
 
+        /// [`bert_like`] with a pair template: two special tokens for a text, three for a pair.
+        fn bert_pair_like() -> Tokenizer {
+            let mut tokenizer = bert_like();
+            tokenizer.with_post_processor(Some(
+                TemplateProcessing::builder()
+                    .try_single("[CLS] $A [SEP]")
+                    .unwrap()
+                    .try_pair("[CLS] $A [SEP] $B:1 [SEP]:1")
+                    .unwrap()
+                    .special_tokens(vec![("[CLS]", 1), ("[SEP]", 2)])
+                    .build()
+                    .unwrap(),
+            ));
+            tokenizer
+        }
+
+        #[test]
+        fn pair_truncation_rejects_max_length_below_the_pair_special_token_count() {
+            let tokenizer = configure_tokenizer(bert_pair_like(), &json!({}), &json!({}), None, 2, embed_err).unwrap();
+            let message = check_pair_truncation(&tokenizer, embed_err)
+                .expect_err("max_length 2 cannot hold [CLS], [SEP] and [SEP]")
+                .to_string();
+            assert!(message.contains("at least 3"), "got {message}");
+            assert!(message.contains("text pair"), "got {message}");
+
+            let tokenizer = configure_tokenizer(bert_pair_like(), &json!({}), &json!({}), None, 3, embed_err).unwrap();
+            check_pair_truncation(&tokenizer, embed_err).unwrap();
+            let encoding = tokenizer.encode(("hello world", "hello"), true).unwrap();
+            assert_eq!(encoding.get_ids(), [1, 2, 2]);
+        }
+
         #[test]
         fn accepts_max_length_equal_to_the_special_token_count() {
             let tokenizer = configure_tokenizer(bert_like(), &json!({}), &json!({}), None, 2, embed_err).unwrap();
@@ -810,6 +906,36 @@ mod tests {
                 added.values().any(|t| t.content == "[CLS]" && t.lstrip),
                 "lstrip flag was overwritten"
             );
+        }
+
+        /// Stands in for a tokenizer that cannot register a token: no built-in `tokenizers` 0.23
+        /// component fails here, so the refusal is injected.
+        fn refuse(_: &mut Tokenizer, _: tokenizers::AddedToken) -> tokenizers::Result<usize> {
+            Err("refused".into())
+        }
+
+        #[test]
+        fn a_string_form_special_token_that_cannot_be_registered_fails_the_load() {
+            let map = json!({"mask_token": "[MASK]"});
+            let message = add_declared_special_tokens(&mut bert_like(), Some(&map), embed_err, refuse)
+                .expect_err("a refused string-form token must fail the load")
+                .to_string();
+            assert!(message.contains("\"[MASK]\": refused"), "got {message}");
+        }
+
+        #[test]
+        fn an_object_form_special_token_that_cannot_be_registered_fails_the_load() {
+            let map = json!({"mask_token": {
+                "content": "[MASK]",
+                "single_word": false,
+                "lstrip": true,
+                "rstrip": false,
+                "normalized": false
+            }});
+            let message = add_declared_special_tokens(&mut bert_like(), Some(&map), embed_err, refuse)
+                .expect_err("a refused object-form token must fail the load")
+                .to_string();
+            assert!(message.contains("\"[MASK]\": refused"), "got {message}");
         }
     }
 

@@ -7,8 +7,9 @@
 //! Derived from fastembed-rs (Apache-2.0, Copyright 2026 Anush008 and contributors), and
 //! modified by Xberg: `embed()` takes `&self` instead of `&mut self` for concurrent
 //! inference without mutex contention, and the engine is adapted to Xberg's ONNX Runtime
-//! integration, error handling, embedding configuration and model management. The
-//! Apache-2.0 text ships in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
+//! integration, error handling, embedding configuration and model management. It carries the
+//! applicable fastembed-rs fixes up to v7.7.1, which ATTRIBUTIONS.md lists. The Apache-2.0 text
+//! ships in `LICENSE-THIRD-PARTY`.
 
 use ndarray::{Array2, ArrayView, Dim, Dimension, IxDynImpl, s};
 use ort::session::Session;
@@ -151,14 +152,23 @@ impl EmbeddingEngine {
             }
         };
 
-        let embeddings: Vec<Vec<f32>> = pooled
-            .rows()
-            .into_iter()
-            .map(|row| row.as_slice().unwrap_or(&[]).to_vec())
-            .collect();
-
-        Ok(embeddings)
+        pooled_rows(&pooled, batch_size)
     }
+}
+
+/// One vector per text from the pooled `[batch, hidden]` output.
+///
+/// # Errors
+///
+/// [`EmbedError::Shape`] when the model returned a different number of rows than texts.
+fn pooled_rows(pooled: &Array2<f32>, texts: usize) -> Result<Vec<Vec<f32>>, EmbedError> {
+    if pooled.nrows() != texts {
+        return Err(EmbedError::Shape(format!(
+            "Expected one embedding per text, got pooled output of shape {:?} for {texts} texts",
+            pooled.shape()
+        )));
+    }
+    Ok(pooled.rows().into_iter().map(|row| row.to_vec()).collect())
 }
 
 /// Output names a dense embedding model may expose its pooled or token embeddings under, best first.
@@ -183,14 +193,14 @@ fn effective_batch_size(dynamic_quantized: bool, requested: usize) -> usize {
 fn cls_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>) -> Result<Array2<f32>, EmbedError> {
     match tensor.dim().ndim() {
         2 => Ok(tensor.slice(s![.., ..]).to_owned()),
-        3 if tensor.dim()[1] == 0 => Err(EmbedError::Shape(format!(
+        3 if tensor.shape()[1] == 0 => Err(EmbedError::Shape(format!(
             "Cannot CLS-pool a tensor with zero tokens, got {:?}",
-            tensor.dim()
+            tensor.shape()
         ))),
         3 => Ok(tensor.slice(s![.., 0, ..]).to_owned()),
         _ => Err(EmbedError::Shape(format!(
             "Expected 2D or 3D tensor, got {:?}",
-            tensor.dim()
+            tensor.shape()
         ))),
     }
 }
@@ -203,7 +213,7 @@ fn mean_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>, attention_mask: Array2<i64
     if tensor.dim().ndim() != 3 {
         return Err(EmbedError::Shape(format!(
             "Expected 2D or 3D tensor, got {:?}",
-            tensor.dim()
+            tensor.shape()
         )));
     }
 
@@ -216,7 +226,7 @@ fn mean_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>, attention_mask: Array2<i64
             EmbedError::Shape(format!(
                 "Cannot broadcast attention mask {:?} to {:?}",
                 mask_dim,
-                token_embeddings.dim()
+                token_embeddings.shape()
             ))
         })?
         .mapv(|x| x as f32);
@@ -243,7 +253,7 @@ fn last_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>, attention_mask: Array2<i64
     if tensor.dim().ndim() != 3 {
         return Err(EmbedError::Shape(format!(
             "Expected 2D or 3D tensor, got {:?}",
-            tensor.dim()
+            tensor.shape()
         )));
     }
 
@@ -252,7 +262,14 @@ fn last_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>, attention_mask: Array2<i64
     if seq_len == 0 {
         return Err(EmbedError::Shape(format!(
             "Cannot last-token-pool a tensor with zero tokens, got {:?}",
-            tensor3.dim()
+            tensor3.shape()
+        )));
+    }
+    if attention_mask.dim() != (batch, seq_len) {
+        return Err(EmbedError::Shape(format!(
+            "Attention mask {:?} does not match the output {:?}",
+            attention_mask.shape(),
+            tensor3.shape()
         )));
     }
     let mut pooled = Array2::<f32>::zeros((batch, hidden));
@@ -348,6 +365,54 @@ mod tests {
         let tensor = ndarray::ArrayD::<f32>::zeros(ndarray::IxDyn(&[1, 0, 4]));
         let mask = Array2::<i64>::zeros((1, 0));
         let err = last_pool(&tensor.view(), mask).expect_err("zero-token tensor must error, not panic");
+        assert!(matches!(err, EmbedError::Shape(_)));
+    }
+
+    #[test]
+    fn last_pool_rejects_a_mask_that_does_not_match_the_output() {
+        let tensor = ndarray::ArrayD::<f32>::zeros(ndarray::IxDyn(&[2, 3, 2]));
+        for mask in [Array2::<i64>::ones((1, 3)), Array2::<i64>::ones((2, 2))] {
+            let err = last_pool(&tensor.view(), mask).expect_err("a short mask must error, not panic");
+            assert!(matches!(err, EmbedError::Shape(_)));
+        }
+    }
+
+    #[test]
+    fn pooling_shape_errors_name_the_shape() {
+        let tensor = ndarray::ArrayD::<f32>::zeros(ndarray::IxDyn(&[2]));
+        let mask = Array2::<i64>::zeros((2, 1));
+        for err in [
+            cls_pool(&tensor.view()).unwrap_err(),
+            mean_pool(&tensor.view(), mask.clone()).unwrap_err(),
+            last_pool(&tensor.view(), mask).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("got [2]"), "error message was: {err}");
+        }
+    }
+
+    #[test]
+    fn embed_rejects_a_pooled_output_without_one_row_per_text() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("sentence_embedding", &[3, 2], &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0])]);
+        let Some(session) = session("embed_rejects_a_pooled_output_without_one_row_per_text", &model) else {
+            return;
+        };
+        let engine = EmbeddingEngine::new(word_tokenizer(), session, Pooling::Cls, false);
+
+        let rows = engine.embed(&["hello", "world", "hello"], 8).unwrap();
+        assert_eq!(rows, [vec![1.0, 0.0], vec![0.0, 1.0], vec![1.0, 1.0]]);
+        let err = engine
+            .embed(&["hello", "world"], 8)
+            .expect_err("three pooled rows for two texts must error");
+        assert!(matches!(err, EmbedError::Shape(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn pooled_rows_requires_one_row_per_text() {
+        let pooled = Array2::from_shape_vec((2, 2), vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert_eq!(pooled_rows(&pooled, 2).unwrap(), vec![vec![1.0, 2.0], vec![3.0, 4.0]]);
+        let err = pooled_rows(&pooled, 3).expect_err("two rows for three texts must error");
         assert!(matches!(err, EmbedError::Shape(_)));
     }
 
