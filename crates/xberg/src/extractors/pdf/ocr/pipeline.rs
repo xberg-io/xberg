@@ -4457,7 +4457,8 @@ impl MixedOcrContext<'_> {
             }) = recovery
             {
                 retry_causes = failure_causes;
-                self.accumulated_warnings.extend(warnings);
+                self.accumulated_warnings
+                    .extend(super::rendering::warnings_after_gate(read_is_noise, warnings));
                 let recovered_tables = !tables.is_empty();
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 if recovered_tables {
