@@ -63,7 +63,10 @@ pub(crate) fn inline_math_annotations(text: &str) -> Vec<(u32, u32)> {
 
 /// Emit one run when it reads as an equation, then clear it.
 fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
-    let leading = run.iter().take_while(|token| token.role == Role::Operator).count();
+    let leading = run
+        .iter()
+        .take_while(|token| token.role == Role::Operator && !text[token.start..token.end].starts_with(['(', '[', '{']))
+        .count();
     run.drain(..leading);
     trim_to_balanced(text, run);
     let qualifies = !run_has_stray_number(text, run)
@@ -81,10 +84,23 @@ fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     run.clear();
 }
 
-/// Cut `run` to its longest prefix that ends on an operand and leaves no bracket open, and return
-/// the number of characters read. A span that ends inside a bracket splits the group from its
-/// closer: the closer stays in the prose after the span, so a trailing `(t` of `... > 0 (t is a
-/// real variable)` stays prose. One pass over the run keeps the cost linear in the text. ~keep
+/// The opening bracket that a closing bracket `ch` ends.
+fn opener_of(ch: char) -> Option<char> {
+    match ch {
+        ')' => Some('('),
+        ']' => Some('['),
+        '}' => Some('{'),
+        _ => None,
+    }
+}
+
+/// Cut `run` to its longest prefix that leaves no bracket open and ends on an operand or on the
+/// closer of a bracket, and return the number of characters read. The stack of open brackets
+/// decides where the span ends. A closer that the bracket on top of the stack does not match, or
+/// that has no opener, ends the scan: nothing after it joins the span. A span that ends inside a
+/// bracket splits the group from its closer: the closer stays in the prose after the span, so a
+/// trailing `(t` of `... > 0 (t is a real variable)` stays prose. A trailing operator stays
+/// outside the span. One pass over the run keeps the cost linear in the text. ~keep
 fn trim_to_balanced(text: &str, run: &mut Vec<Token>) -> usize {
     let Some(first) = run.first() else {
         return 0;
@@ -93,26 +109,22 @@ fn trim_to_balanced(text: &str, run: &mut Vec<Token>) -> usize {
     let mut cursor = first.start;
     let mut keep = 0usize;
     let mut read = 0usize;
-    for (index, token) in run.iter().enumerate() {
+    'tokens: for (index, token) in run.iter().enumerate() {
+        let mut ends_on_closer = false;
         for ch in text[cursor..token.end].chars() {
             read += 1;
-            match ch {
-                '(' | '[' | '{' => open.push(ch),
-                ')' | ']' | '}' => {
-                    let opener = match ch {
-                        ')' => '(',
-                        ']' => '[',
-                        _ => '{',
-                    };
-                    if open.last() == Some(&opener) {
-                        open.pop();
-                    }
+            ends_on_closer = false;
+            if matches!(ch, '(' | '[' | '{') {
+                open.push(ch);
+            } else if let Some(opener) = opener_of(ch) {
+                if open.pop() != Some(opener) {
+                    break 'tokens;
                 }
-                _ => {}
+                ends_on_closer = true;
             }
         }
         cursor = token.end;
-        if open.is_empty() && token.role != Role::Operator {
+        if open.is_empty() && (token.role != Role::Operator || ends_on_closer) {
             keep = index + 1;
         }
     }
@@ -839,6 +851,37 @@ mod tests {
     #[test]
     fn should_not_close_a_bracket_with_a_closer_of_another_kind() {
         assert_eq!(spans("then x = 0 (t] is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_of_another_kind_even_when_a_matching_closer_follows_it() {
+        assert!(spans("then x = (0]) is true.").is_empty());
+        assert_eq!(spans("then x = 0 (a] b) is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_that_the_open_bracket_on_top_does_not_match() {
+        assert_eq!(spans("then x = 0 ((a] is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 [(a] ) is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_with_no_opener() {
+        assert_eq!(spans("then x = 0 ) is true."), ["x = 0"]);
+        assert!(spans("then x = 0) is true.").is_empty());
+    }
+
+    #[test]
+    fn should_keep_a_spaced_bracket_pair_that_ends_the_run() {
+        assert_eq!(spans("then x = ( 0 ) is true."), ["x = ( 0 )"]);
+        assert_eq!(spans("then x = [ 0 ] is true."), ["x = [ 0 ]"]);
+        assert_eq!(spans("then ( x = 0 ) is true."), ["( x = 0 )"]);
+    }
+
+    #[test]
+    fn should_keep_a_trailing_arithmetic_operator_outside_a_spaced_bracket_pair() {
+        assert_eq!(spans("then x = ( 0 ) + is true."), ["x = ( 0 )"]);
+        assert!(spans("then x = ( 0 + is true.").is_empty());
     }
 
     #[test]

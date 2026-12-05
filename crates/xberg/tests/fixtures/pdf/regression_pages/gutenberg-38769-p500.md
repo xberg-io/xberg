@@ -33,7 +33,7 @@ $$ f(m,x)f(m',x)=f(m+m',x) $$
 
 1 2
 
-and observe that 3/( 3 + π) \< 3 \< .6929 \< log 2.] 4 5
+and observe that $3/( 3 + π) < 3 < .6929 < log$ 2.] 4 5
 
 3. Show that log${}&#95;{10}n$ cannot be a rational number if n is any positive integer not a power of 10. [If n is not divisible by 10, and log${}&#95;{10}n=p/q$, we
    
