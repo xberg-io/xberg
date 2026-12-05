@@ -7,8 +7,7 @@
 //! Not detected: the eight-digit form of older numbers, the number as it is
 //! sometimes printed with dots, and the btw-id of the tax authority.
 //!
-//! Test numbers are examples published by the Belastingdienst and Logius or
-//! fail the 11-proef on purpose; none belongs to a real person.
+//! Test numbers pass the 11-proef or fail it on purpose; none belongs to a real person.
 
 use super::validate::nl as validate;
 use super::{Detector, Tier};

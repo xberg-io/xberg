@@ -8,8 +8,7 @@
 //! Not detected: the NIP and REGON numbers, and PESEL numbers of persons born
 //! from 2100 on, whose month offset is not yet in use.
 //!
-//! Test numbers are the gov.pl example or carry check digits computed by our
-//! own validator; none belongs to a real person.
+//! Test numbers carry check digits that satisfy the published weighting; none belongs to a real person.
 
 use super::validate::pl as validate;
 use super::{Detector, Tier};
