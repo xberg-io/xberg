@@ -363,7 +363,7 @@ fn form_boxes_seven_and_eight() -> Vec<HocrWord> {
 const FORM_PAGE_HEIGHT: f32 = 792.0;
 
 #[test]
-fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
+fn a_form_box_pair_is_admitted_only_with_its_vertical_ruling() {
     let boxes = form_boxes_seven_and_eight();
     // The page strokes the divider between the two boxes and the one above them as one path.
     let divider = PathContent::from_operations(vec![
@@ -375,9 +375,13 @@ fn a_form_box_pair_split_by_a_vertical_ruling_passes_the_gate() {
     .with_stroke_width(2.04);
     let rulings = column_rulings(std::slice::from_ref(&divider), FORM_PAGE_HEIGHT);
 
-    assert!(!has_multi_cell_rows(&token_rows(&boxes)));
-    assert!(!admits_generic_reconstruction(&boxes, 0, false, &[]));
+    let rows = token_rows(&boxes);
+    assert!(!has_multi_cell_rows(&rows));
+    assert!(!has_ruled_column_gap(&rows, &[]));
+    assert!(has_ruled_column_gap(&rows, &rulings_spanning(&boxes, &rulings)));
     assert!(admits_generic_reconstruction(&boxes, 0, false, &rulings));
+    // Without the ruling no clause admits the pair, so the ruling is what admits it.
+    assert!(!admits_generic_reconstruction(&boxes, 0, false, &[]));
 }
 
 #[test]
@@ -490,4 +494,450 @@ fn item_number_rows_without_operators_are_not_stacked_fractions() {
     }
     assert!(!is_stacked_fraction_region(&answers));
     assert!(!is_stacked_fraction_region(&sparse_table(true)));
+}
+
+/// Rows of single-word cells placed on `columns`, one row every 20 units from `top`.
+fn word_grid(rows: &[&[&str]], columns: &[u32], top: u32) -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for (row, cells) in rows.iter().enumerate() {
+        for (cell, text) in cells.iter().enumerate() {
+            words.push(word(text, columns[cell], top + 20 * row as u32));
+        }
+    }
+    words
+}
+
+fn unruled_table_count(region: Vec<HocrWord>) -> usize {
+    reconstruct_page(std::slice::from_ref(&region), &[0]).len()
+}
+
+#[test]
+fn an_unruled_header_over_one_text_row_stays_a_table() {
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 1);
+}
+
+#[test]
+fn an_unruled_header_over_one_numeric_row_stays_a_table() {
+    let region = word_grid(
+        &[&["Item", "Q1", "Q2", "Q3"], &["Total", "12", "34.5", "6"]],
+        &[40, 160, 260, 360],
+        100,
+    );
+
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 1);
+}
+
+#[test]
+fn two_unruled_rows_whose_cells_do_not_line_up_are_not_a_table() {
+    // The data cell of the second column sits right of the header cell, with no overlap.
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100)
+        .into_iter()
+        .map(|word| {
+            if word.text == "Animal" {
+                HocrWord { left: 300, ..word }
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>();
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+    assert_eq!(unruled_table_count(region), 0);
+}
+
+#[test]
+fn two_unruled_rows_with_different_cell_counts_are_not_a_table() {
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal", "Pet"]], &[40, 200, 360], 100);
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn two_unruled_rows_under_a_numeric_first_row_are_not_a_table() {
+    let region = word_grid(&[&["12", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn an_indented_two_line_paragraph_is_not_a_table() {
+    // A wide gap inside each line splits it into two cells, so the pair reaches the clause that
+    // compares the columns; the second line's cut sits far right of the first line's.
+    let mut words = Vec::new();
+    cell_row(
+        &mut words,
+        &[("The committee met on the fourth day", 60), ("of the", 330)],
+        100,
+    );
+    cell_row(
+        &mut words,
+        &[("month and reviewed the budget for", 40), ("coming", 400)],
+        114,
+    );
+
+    assert_eq!(token_rows(&words).len(), 2, "both lines split into two cells");
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+    assert_eq!(unruled_table_count(words), 0);
+}
+
+/// Two rows of three cells, the last cell of each row `last`.
+fn leader_rows(last: &str) -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for top in [100, 114] {
+        cell_row(&mut words, &[("1,564", 40), ("1,352", 140), (last, 240)], top);
+    }
+    words
+}
+
+#[test]
+fn a_run_of_three_dots_fills_a_numeric_cell_and_a_run_of_two_does_not() {
+    let leader = leader_rows("...");
+    let short = leader_rows("..");
+
+    assert!(has_numeric_data_rows(&token_rows(&leader)));
+    assert!(!has_numeric_data_rows(&token_rows(&short)));
+    assert!(is_leader_placeholder("\u{2026}\u{2026}\u{2026}"));
+    assert!(!is_leader_placeholder("\u{2026}\u{2026}"));
+    assert!(
+        !is_numeric_cell_word("..."),
+        "only the placeholder rule admits a run of dots"
+    );
+}
+
+/// The page's exercises with only the first item's axis row.
+fn one_axis_row_region() -> Vec<HocrWord> {
+    stacked_fraction_exercises()
+        .into_iter()
+        .filter(|word| word.top < 150)
+        .collect()
+}
+
+#[test]
+fn one_axis_row_is_not_a_column_of_stacked_fractions() {
+    let region = one_axis_row_region();
+
+    assert!(!is_stacked_fraction_region(&region));
+    assert!(admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+#[test]
+fn axis_rows_without_an_item_number_are_not_stacked_fractions() {
+    let mut words = Vec::new();
+    for top in [120u32, 180] {
+        for (left, text) in [(60, "2a"), (120, "3b"), (180, "5c")] {
+            words.push(word(text, left, top - 12));
+        }
+        for (left, text) in [(100, "\u{d7}"), (160, "\u{d7}")] {
+            words.push(word(text, left, top));
+        }
+        for (left, text) in [(60, "bc"), (120, "ac"), (180, "ab")] {
+            words.push(word(text, left, top + 12));
+        }
+    }
+
+    assert!(!is_stacked_fraction_region(&words));
+}
+
+#[test]
+fn two_axis_rows_among_a_dozen_rows_are_not_stacked_fractions() {
+    let mut table = Vec::new();
+    for row in 0..12u32 {
+        let top = 100 + row * 20;
+        let label = format!("{}.", row + 1);
+        if row == 3 || row == 8 {
+            cell_row(&mut table, &[(label.as_str(), 20), ("-", 60)], top);
+        } else {
+            cell_row(&mut table, &[(label.as_str(), 20), ("alpha", 100), ("beta", 200)], top);
+        }
+    }
+
+    assert!(!is_stacked_fraction_region(&table));
+}
+
+#[test]
+fn the_page_loop_leaves_stacked_fractions_to_the_math_pass() {
+    let region = stacked_fraction_exercises();
+    take_region_path_log();
+
+    let tables = reconstruct_page(std::slice::from_ref(&region), &[0]);
+
+    let log = take_region_path_log();
+    assert!(
+        !log.iter().any(|(path, _)| *path == "generic"),
+        "the gate must refuse stacked fractions, got {log:?}"
+    );
+    assert!(
+        tables.is_empty(),
+        "stacked fractions yield no table, got {}",
+        tables.len()
+    );
+}
+
+#[test]
+fn the_definition_grid_refuses_stacked_fractions() {
+    let region = stacked_fraction_exercises();
+    let frame = definition_grid::GridFrame {
+        page_height: 792.0,
+        page_number: 1,
+        allow_single_column: false,
+        paths: &[],
+    };
+
+    assert!(definition_grid::segment_region(&region, frame).is_none());
+}
+
+#[test]
+fn a_page_that_allows_single_column_tables_keeps_the_old_path() {
+    let paragraph = indented_paragraph();
+    assert!(!admits_generic_reconstruction(&paragraph, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&paragraph, 0, true, &[]));
+
+    take_region_path_log();
+    reconstruct_page_region_tables(
+        std::slice::from_ref(&paragraph),
+        792.0,
+        1,
+        true,
+        &[0],
+        &source_columns::PageRules::new(&[], true),
+    );
+    let log = take_region_path_log();
+    assert!(log.contains(&("generic", 100)), "got {log:?}");
+}
+
+#[test]
+fn a_ruling_right_of_the_last_cell_or_short_of_the_region_does_not_admit_it() {
+    let labels = chart_label_rows();
+
+    // Right of the last cell's left edge: the left cell lies before it, the right cell does not
+    // lie after it.
+    assert!(!admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling {
+            x: 250.0,
+            top: 50.0,
+            bottom: 300.0
+        }]
+    ));
+    // A rule that ends above the last row.
+    assert!(!admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling {
+            x: 120.0,
+            top: 50.0,
+            bottom: 110.0
+        }]
+    ));
+    assert!(admits_generic_reconstruction(
+        &labels,
+        0,
+        false,
+        &[ColumnRuling {
+            x: 120.0,
+            top: 50.0,
+            bottom: 300.0
+        }]
+    ));
+}
+
+#[test]
+fn a_data_row_left_of_its_header_cells_is_not_a_table() {
+    // Each data cell ends before the header cell it would sit under begins.
+    let region = word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[100, 300], 100)
+        .into_iter()
+        .map(|word| match word.text.as_str() {
+            "Cat" => HocrWord { left: 40, ..word },
+            "Animal" => HocrWord { left: 200, ..word },
+            _ => word,
+        })
+        .collect::<Vec<_>>();
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+/// A label column over two value columns, with two rows that hold only an item number and a lone
+/// operator: stacked fractions by the axis rule, a definition grid by its shape.
+fn stacked_fractions_in_a_label_grid() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for row in 0..6u32 {
+        let label = format!("Label{row}");
+        cell_row(
+            &mut words,
+            &[(label.as_str(), 20), ("alpha", 120), ("beta", 220)],
+            100 + row * 14,
+        );
+    }
+    for (item, top) in [("1.", 190u32), ("2.", 204)] {
+        cell_row(&mut words, &[(item, 20), ("\u{d7}", 120)], top);
+    }
+    words
+}
+
+#[test]
+fn the_definition_grid_refuses_a_label_grid_of_stacked_fractions() {
+    let region = stacked_fractions_in_a_label_grid();
+    let frame = definition_grid::GridFrame {
+        page_height: 792.0,
+        page_number: 1,
+        allow_single_column: false,
+        paths: &[],
+    };
+
+    assert!(is_stacked_fraction_region(&region));
+    assert!(definition_grid::segment_region(&region, frame).is_none());
+}
+
+#[test]
+fn two_unruled_rows_under_a_header_with_an_operator_are_not_a_table() {
+    for header in ["a = b", "a \u{d7} b", "a + b", "a \u{2212} b"] {
+        let region = word_grid(&[&[header, "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+        assert!(!admits_generic_reconstruction(&region, 0, false, &[]), "{header}");
+    }
+}
+
+/// A listing: a label line, two instruction lines of three cells and a one-cell `ret`.
+fn code_listing() -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    cell_row(&mut words, &[("_ZN1cC2Ev:", 58)], 100);
+    cell_row(&mut words, &[("mov", 58), ("DWORD PTR", 85), ("[rdi], 667", 139)], 114);
+    cell_row(
+        &mut words,
+        &[("mov", 58), ("DWORD PTR", 85), ("[rdi+4], 999", 139)],
+        128,
+    );
+    cell_row(&mut words, &[("ret", 58)], 142);
+    words
+}
+
+#[test]
+fn two_aligned_instruction_lines_among_single_cell_lines_are_not_a_table() {
+    let listing = code_listing();
+
+    assert_eq!(
+        token_rows(&listing).len(),
+        2,
+        "the two instruction lines split into cells"
+    );
+    assert!(!admits_generic_reconstruction(&listing, 0, false, &[]));
+    assert_eq!(unruled_table_count(listing), 0);
+}
+
+/// Known tradeoff: two aligned lines that are alone in their region have the shape of a header
+/// row over one data row, which is the shortest table (#3682), so they are admitted. Nothing in
+/// the words tells the pair of instruction lines from a two-row table; the other lines of the
+/// listing are what keep it text (`two_aligned_instruction_lines_among_single_cell_lines_are_not_a_table`).
+#[test]
+fn two_aligned_lines_alone_in_their_region_are_admitted_as_a_header_and_a_row() {
+    let pair = code_listing()
+        .into_iter()
+        .filter(|word| (110..140).contains(&word.top))
+        .collect::<Vec<_>>();
+
+    assert!(admits_generic_reconstruction(&pair, 0, false, &[]));
+}
+
+#[test]
+fn a_prose_line_above_two_aligned_lines_is_not_a_table() {
+    let mut words = Vec::new();
+    cell_row(
+        &mut words,
+        &[("Observe that this matrix can be obtained from", 40)],
+        100,
+    );
+    cell_row(&mut words, &[("Term", 40), ("Meaning", 200)], 114);
+    cell_row(&mut words, &[("Cat", 40), ("Animal", 200)], 128);
+
+    assert!(!admits_generic_reconstruction(&words, 0, false, &[]));
+}
+
+#[test]
+fn an_operator_glyph_in_one_header_cell_refuses_the_pair() {
+    for glyph in [
+        "=", "\u{d7}", "\u{f7}", "+", "\u{2212}", "\u{b1}", "<", ">", "\u{2206}", "\u{2264}", "\u{2211}",
+    ] {
+        let header = format!("k{glyph}xk");
+        let region = word_grid(&[&[header.as_str(), "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+
+        assert!(
+            !admits_generic_reconstruction(&region, 0, false, &[]),
+            "a header cell with {glyph:?} is a formula line, not a column name"
+        );
+    }
+    let plain = word_grid(&[&["kxk", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100);
+    assert!(admits_generic_reconstruction(&plain, 0, false, &[]));
+}
+
+#[test]
+fn a_header_with_more_cells_than_its_row_is_not_a_table() {
+    let region = word_grid(
+        &[&["Term", "Meaning", "Kind"], &["Cat", "Animal"]],
+        &[40, 200, 360],
+        100,
+    );
+
+    assert!(!admits_generic_reconstruction(&region, 0, false, &[]));
+}
+
+/// The two rows of "Term Meaning" over "Cat Animal", with the data cell of the second column moved
+/// to `left`.
+fn pair_with_second_data_cell_at(left: u32) -> Vec<HocrWord> {
+    word_grid(&[&["Term", "Meaning"], &["Cat", "Animal"]], &[40, 200], 100)
+        .into_iter()
+        .map(|word| {
+            if word.text == "Animal" {
+                HocrWord { left, ..word }
+            } else {
+                word
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn data_cells_that_only_touch_the_header_cell_do_not_overlap_it() {
+    // "Meaning" spans 200..235 and "Animal" is 30 wide.
+    let touching_right = pair_with_second_data_cell_at(235);
+    let touching_left = pair_with_second_data_cell_at(170);
+    let overlapping_right = pair_with_second_data_cell_at(234);
+    let overlapping_left = pair_with_second_data_cell_at(171);
+
+    assert!(!admits_generic_reconstruction(&touching_right, 0, false, &[]));
+    assert!(!admits_generic_reconstruction(&touching_left, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&overlapping_right, 0, false, &[]));
+    assert!(admits_generic_reconstruction(&overlapping_left, 0, false, &[]));
+}
+
+#[test]
+fn an_operator_in_one_word_of_a_multi_word_header_cell_refuses_the_pair() {
+    let region_with = |header: &str| {
+        let mut words = Vec::new();
+        cell_row(&mut words, &[(header, 40), ("Meaning", 200)], 100);
+        cell_row(&mut words, &[("Cat", 40), ("Animal", 200)], 120);
+        words
+    };
+    let formula = region_with("k = xk");
+    let rows = token_rows(&formula);
+
+    assert_eq!(
+        rows[0][0].1.len(),
+        3,
+        "the three words of the header cell merge into one cell"
+    );
+    assert!(
+        !admits_generic_reconstruction(&formula, 0, false, &[]),
+        "one operator word makes the header cell a formula line"
+    );
+    assert!(
+        admits_generic_reconstruction(&region_with("k a xk"), 0, false, &[]),
+        "the same three words with no operator are a column name"
+    );
 }

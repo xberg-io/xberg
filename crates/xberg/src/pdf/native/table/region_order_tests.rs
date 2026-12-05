@@ -183,3 +183,61 @@ fn stacked_regions_lie_below_each_other() {
     assert!(region_rows_below(&block(0, 0), &block(0, 200)));
     assert!(!region_rows_below(&block(0, 200), &block(0, 0)));
 }
+
+/// A region of `rows` rows whose cells sit on four numeric tracks.
+fn numeric_rows(top: u32, rows: u32) -> Vec<HocrWord> {
+    let mut words = Vec::new();
+    for row in 0..rows {
+        for track in 0..4u32 {
+            words.push(word("12.5", 40 + track * 80, top + row * 12, 20));
+        }
+    }
+    words
+}
+
+fn band_rule(y_image: f32) -> PathContent {
+    PathContent {
+        bbox: xberg_native_pdf::geometry::Rect::new(30.0, 1000.0 - y_image, 310.0, 0.5),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn ruled_bands_that_share_their_rows_are_not_rejoined() {
+    // The lower band's rows interleave with the upper band's: a split pair, not consecutive bands.
+    let upper = numeric_rows(100, 3);
+    let interleaved = numeric_rows(106, 2);
+    let rules = [band_rule(120.0)];
+
+    assert!(!region_rows_below(&upper, &interleaved));
+    assert!(!ruled_bands_continue(&upper, &interleaved, &rules, 1000.0));
+
+    // The same bands one gap apart, with a rule through each, are one table.
+    let below = numeric_rows(140, 2);
+    let rules = [band_rule(120.0), band_rule(146.0)];
+    assert!(region_rows_below(&upper, &below));
+    assert!(ruled_bands_continue(&upper, &below, &rules, 1000.0));
+}
+
+#[test]
+fn the_region_cap_keeps_overlapping_stacked_regions_in_one_band() {
+    // Same columns, so the regions are not side by side; their rows overlap, which alone joins them.
+    let mut regions = vec![block(0, 0), block(0, 20)];
+    regions.extend((0..MAX_REGIONS_PER_PAGE as u32).map(|index| block(0, 200 + index * 100)));
+
+    assert!(truncate_regions_to_bands(&mut regions, MAX_REGIONS_PER_PAGE));
+
+    assert_eq!(regions.len(), MAX_REGIONS_PER_PAGE + 1);
+}
+
+#[test]
+fn the_region_cap_keeps_halves_that_sit_side_by_side_without_sharing_rows() {
+    // The right half starts below the left half's last row, so only the side-by-side clause joins them.
+    let mut regions = vec![block(0, 2000), block(55, 2100)];
+    regions.extend((0..MAX_REGIONS_PER_PAGE as u32).map(|index| block(0, 4000 + index * 100)));
+
+    assert!(truncate_regions_to_bands(&mut regions, MAX_REGIONS_PER_PAGE));
+
+    assert_eq!(regions.len(), MAX_REGIONS_PER_PAGE + 1);
+    assert_eq!(left(&regions[1]), 55);
+}

@@ -886,6 +886,13 @@ mod tests {
         assert_eq!(spans("so x=-1 holds"), ["x=-1"]);
     }
 
+    #[test]
+    fn a_slash_before_an_equals_sign_is_a_compound_assignment() {
+        assert_eq!(spans("a /= b"), Vec::<&str>::new());
+        assert_eq!(spans("n *= 2"), Vec::<&str>::new());
+        assert_eq!(spans("so a = b / c holds"), ["a = b / c"]);
+    }
+
     /// Only `=` glues to an arithmetic operator: an arrow or a comparison after `-` is a relation
     /// of its own, and plain prose such as `x->0` and `f: A->B` is a formula.
     #[test]
