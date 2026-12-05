@@ -58,6 +58,8 @@ enum FormRead {
 
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
 const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
+// Each followed form gets the operator limit in full, so this count bounds the operators of a read. ~keep
+const MAX_FOLLOWED_FORMS: usize = 64;
 
 /// The bytes left to the forms of one bounded read, which every form it reads spends from, the
 /// operator limit that each form stream gets in full, and the forms a following read has entered.
@@ -96,11 +98,11 @@ impl PdfDocument {
     }
 
     /// The bounded read of [`Self::extract_bounded_page_local_paths`], except that it follows a Form
-    /// XObject that paints a rule, a fill or an image, and the forms that form paints, charging their
-    /// streams to the byte limit of the page, which they share. Each stream gets the operator limit in
-    /// full, so the operators of a read are bounded by the form count times that limit. The caller owns
-    /// the claim that the paths of such a form are not evidence, as for a running header on a page that
-    /// holds no body text. ~keep
+    /// XObject that paints a rule, a fill or an image, and the forms that form paints, up to 64 forms.
+    /// As in that read, the page stream must fit `byte_limit`, the form streams share one `byte_limit`
+    /// between them, and each stream gets the full `operator_limit`. The caller owns the claim that the
+    /// paths of such a form are not evidence, as for a running header on a page that holds no body
+    /// text. ~keep
     #[doc(hidden)]
     pub fn extract_bounded_page_local_paths_through_forms(
         &self,
@@ -184,8 +186,13 @@ impl PdfDocument {
             return false;
         };
         let follow = forms.read == FormRead::FollowPainting;
+        // A form already entered passes here: the read that entered it reaches its verdict, and a false
+        // verdict there ends the whole read, so this pass never hides a refused form. ~keep
         if follow && !forms.seen.insert(reference) {
             return true;
+        }
+        if follow && forms.seen.len() > MAX_FOLLOWED_FORMS {
+            return false;
         }
         let Ok(form) = self.load_object(reference) else {
             return false;

@@ -907,6 +907,35 @@ fn bounded_paths_through_forms_charge_form_operators_to_the_operator_limit() {
 }
 
 #[test]
+fn bounded_paths_through_forms_accept_a_form_that_exactly_fills_the_byte_limit() {
+    let body = format!("{}0 0 1 1 re f", " ".repeat(2000));
+    let doc = page_with_forms("/X1 Do", &[("X1", form_with(&body))]);
+    let read = |limit| {
+        doc.extract_bounded_page_local_paths_through_forms(0, limit, 10_000)
+            .unwrap()
+            .len()
+    };
+    // The page stream fits the limit on its own; the form stream has the whole limit to itself. ~keep
+    assert_eq!(read(body.len()), 2);
+    assert_eq!(read(body.len() - 1), 0);
+}
+
+#[test]
+fn bounded_paths_through_forms_follow_at_most_64_forms() {
+    let read = |count: usize| {
+        let names: Vec<String> = (0..count).map(|index| format!("F{index}")).collect();
+        let forms: Vec<(&str, String)> = names
+            .iter()
+            .map(|name| (name.as_str(), form_with("0 0 1 1 re f")))
+            .collect();
+        let paint: String = names.iter().map(|name| format!("/{name} Do ")).collect();
+        paths_through_forms(&page_with_forms(&paint, &forms))
+    };
+    assert_eq!(read(64), 65, "the page curve and one rectangle per form");
+    assert_eq!(read(65), 0);
+}
+
+#[test]
 fn bounded_paths_through_forms_read_a_form_painted_twice_only_once() {
     let padded = form_with(&format!("{}0 0 1 1 re f", " ".repeat(700)));
     let doc = page_with_forms("/X1 Do /X1 Do", &[("X1", padded)]);

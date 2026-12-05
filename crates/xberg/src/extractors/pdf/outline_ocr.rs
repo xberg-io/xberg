@@ -616,6 +616,33 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_under_margin_text_is_not_a_candidate() {
+        // Thin rules, wide bars and glyph-sized markers on a slope: vector ink that is not text. ~keep
+        let mut chart = String::new();
+        for rule in 0..20 {
+            let y = 200 + rule * 20;
+            chart += &format!("72 {y} m 540 {y} l S\n");
+        }
+        for bar in 0..12 {
+            chart += &format!("{} 200 30 {} re f\n", 80 + bar * 38, 40 + bar * 15);
+        }
+        for marker in 0..20 {
+            let (x, y) = (80 + marker * 22, 150 + marker * 25);
+            chart += &format!(
+                "{x} {y} m {} {} {} {} {x} {} c h f\n",
+                x + 8,
+                y + 2,
+                x + 8,
+                y + 8,
+                y + 10
+            );
+        }
+        let content = text_at(780, "Quarterly report") + &chart + &text_at(20, "Page 1");
+        let pages = pages_of(&page_with_content(&content), "Quarterly report Page 1");
+        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    #[test]
     fn a_picture_of_prose_with_body_text_is_not_a_candidate() {
         let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
         let pages = pages_of(&scanned_page(body), "Body line of the page");
