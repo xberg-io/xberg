@@ -33,6 +33,7 @@ const SHP_FILE_CODE: u32 = 9994;
 const SHP_VERSION: u32 = 1000;
 const SHP_RECORD_HEADER_LEN: usize = 8;
 const SHP_NO_DATA_THRESHOLD: f64 = -1e38;
+const MULTIPATCH_TYPE: i32 = 31;
 const DBF_HEADER_LEN: usize = 32;
 const DBF_FIELD_DESCRIPTOR_LEN: usize = 32;
 const DBF_FIELD_TERMINATOR: u8 = 0x0D;
@@ -249,7 +250,7 @@ fn read_record(record: &[u8], file_shape_type: i32) -> Option<SampleFeature> {
     if shape_type != file_shape_type {
         return None;
     }
-    let (type_name, layout, _, _) = shape_type_info(shape_type)?;
+    let (type_name, layout, has_z, _) = shape_type_info(shape_type)?;
     match layout {
         Layout::Null => None,
         Layout::Point => {
@@ -280,10 +281,23 @@ fn read_record(record: &[u8], file_shape_type: i32) -> Option<SampleFeature> {
             if points < 0 || parts_count < 0 {
                 return None;
             }
-            let table_bytes = (points as u64)
-                .checked_mul(16)?
-                .checked_add((parts_count as u64).checked_mul(4)?)?;
-            if table_bytes > record.len() as u64 {
+            // Fixed prefix, part indexes, optional MultiPatch part types, XY points and the mandatory
+            // Z block; the trailing M block may be omitted.
+            let part_types = if shape_type == MULTIPATCH_TYPE {
+                parts_count as u64
+            } else {
+                0
+            };
+            let z_block = if has_z {
+                (points as u64).checked_mul(8)?.checked_add(16)?
+            } else {
+                0
+            };
+            let required = (points_at as u64 + 4)
+                .checked_add((parts_count as u64 + part_types).checked_mul(4)?)?
+                .checked_add((points as u64).checked_mul(16)?)?
+                .checked_add(z_block)?;
+            if required > record.len() as u64 {
                 return None;
             }
             Some(SampleFeature {
@@ -372,7 +386,7 @@ fn shp_metadata(summary: &ShpSummary) -> serde_json::Value {
             "x": [summary.bounds[0], summary.bounds[2]],
             "y": [summary.bounds[1], summary.bounds[3]],
             "z": summary.has_z.then(|| [summary.bounds[4], summary.bounds[5]]),
-            "m": (summary.has_m && summary.bounds[6] > SHP_NO_DATA_THRESHOLD)
+            "m": (summary.has_m && summary.bounds[6] > SHP_NO_DATA_THRESHOLD && summary.bounds[7] > SHP_NO_DATA_THRESHOLD)
                 .then(|| [summary.bounds[6], summary.bounds[7]]),
         },
     })

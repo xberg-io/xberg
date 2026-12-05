@@ -1572,8 +1572,13 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     // File code 9994 (big-endian) plus version 1000 (little-endian) at byte 28 and a full
-    // 100-byte header. The `.shx` index shares this header and is not a supported type.
-    if content.len() >= 100 && content[..4] == [0x00, 0x00, 0x27, 0x0A] && content[28..32] == [0xE8, 0x03, 0x00, 0x00] {
+    // 100-byte header. The `.shx` index shares this header but its first word is an offset, not record number 1,
+    // so the first record header is checked too.
+    if content.len() >= 100
+        && content[..4] == [0x00, 0x00, 0x27, 0x0A]
+        && content[28..32] == [0xE8, 0x03, 0x00, 0x00]
+        && (content.len() < 104 || content[100..104] == [0x00, 0x00, 0x00, 0x01])
+    {
         return Ok(SHP_MIME_TYPE.to_string());
     }
 
@@ -2640,10 +2645,24 @@ mod tests {
 
         let mut wrong_version = minimal_shp_header();
         wrong_version[28] = 0;
-        assert_ne!(detect_mime_type_from_bytes(&wrong_version).ok().as_deref(), Some(SHP_MIME_TYPE));
+        assert_ne!(
+            detect_mime_type_from_bytes(&wrong_version).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
 
         let truncated = &minimal_shp_header()[..60];
-        assert_ne!(detect_mime_type_from_bytes(truncated).ok().as_deref(), Some(SHP_MIME_TYPE));
+        assert_ne!(
+            detect_mime_type_from_bytes(truncated).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
+    }
+
+    #[test]
+    fn should_not_type_a_shx_index_as_a_shp() {
+        let mut shx = minimal_shp_header();
+        shx.extend_from_slice(&50_u32.to_be_bytes());
+        shx.extend_from_slice(&10_u32.to_be_bytes());
+        assert_ne!(detect_mime_type_from_bytes(&shx).ok().as_deref(), Some(SHP_MIME_TYPE));
     }
 
     #[test]
@@ -2686,7 +2705,11 @@ mod tests {
         assert!(result.content.contains("Point"), "{}", result.content);
 
         let shz_path = directory.path().join("points.shz");
-        std::fs::write(&shz_path, build_zip(&[("points.shp", &minimal_shp_header()), ("points.dbf", &empty_dbf())])).unwrap();
+        std::fs::write(
+            &shz_path,
+            build_zip(&[("points.shp", &minimal_shp_header()), ("points.dbf", &empty_dbf())]),
+        )
+        .unwrap();
         let result = crate::core::extractor::extract_file(&shz_path, None, &config)
             .await
             .unwrap();
