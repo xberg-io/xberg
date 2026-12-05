@@ -390,4 +390,21 @@ mod tests {
         );
         assert_eq!(manager.ensure_languages(&[]).unwrap(), 0);
     }
+
+    #[test]
+    fn ensure_languages_refuses_an_unpinned_language_among_german_and_fraktur() {
+        let temp_dir = TempDir::new().unwrap();
+        let manager = TessdataManager::for_model(Some(temp_dir.path().to_path_buf()), TessdataModel::Best);
+
+        let error = manager
+            .ensure_languages(&["deu", "deu_latf", "deu_gothic"])
+            .expect_err("an unpinned language must be refused before any download");
+        let message = error.to_string();
+        assert!(
+            message.contains("No pinned tessdata_best language pack for: deu_gothic"),
+            "{message}"
+        );
+        assert!(!message.contains("deu_latf"), "{message}");
+        assert_eq!(temp_dir.path().read_dir().unwrap().count(), 0);
+    }
 }
