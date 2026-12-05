@@ -4090,56 +4090,90 @@ fn keep_adjacent_numbered_entries_as_list(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
-/// Fewest other paragraphs with a short line on the baseline of a section label that make it one
-/// cell of a row.
+/// Fewest other paragraphs with a line on the baseline of a section label that make it one cell
+/// of a row.
 const SECTION_LABEL_CELL_NEIGHBOURS: usize = 2;
-
-/// Most words in a line that is a cell of a row. A line of running text holds more.
-const SECTION_LABEL_CELL_MAX_WORDS: usize = 3;
 
 /// Take the heading level back from a section label that is one cell of a row.
 ///
 /// A table set without ruling lines arrives as one paragraph for each cell, and a cell in a
 /// heading's font (`§ 12` between `A` and `Filed`) is a value, not a section. A section label
-/// stands alone on its baseline, or beside at most its own title. Only a short line is a cell:
-/// the lines of the columns of text beside a heading hold many words, and a heading stays a
-/// heading beside them.
+/// stands alone on its baseline, or beside at most its own title. It is a cell when other
+/// paragraphs have lines on its baseline and one of those lines stands as a row of its own.
+/// Beside columns of text it stays a heading: each line there continues into its column, so
+/// the line before or after it in its paragraph overlaps it across the page.
+///
+/// The baselines of the page are sorted once, so each label reads only the lines in its own
+/// baseline window, and the reading stops once the label is known to be a cell.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
-    let cell_baselines: Vec<Vec<f32>> = paragraphs
+    let labels: Vec<(usize, f32)> = paragraphs
         .iter()
-        .map(|paragraph| {
-            paragraph
-                .lines
-                .iter()
-                .filter(|line| {
-                    let words: usize = line.segments.iter().map(|s| s.text.split_whitespace().count()).sum();
-                    words <= SECTION_LABEL_CELL_MAX_WORDS
-                })
-                .filter_map(|line| line.baseline_y)
-                .collect()
+        .enumerate()
+        .filter(|(_, paragraph)| paragraph.heading_level.is_some())
+        .filter_map(|(index, paragraph)| {
+            let baseline = paragraph.lines.first()?.baseline_y.filter(|y| y.is_finite())?;
+            is_letterless_section_label(paragraph_text_raw(paragraph).trim()).then_some((index, baseline))
         })
         .collect();
-    for (index, paragraph) in paragraphs.iter_mut().enumerate() {
-        let Some(baseline) = paragraph.lines.first().and_then(|line| line.baseline_y) else {
-            continue;
-        };
-        if !is_letterless_section_label(paragraph_text_raw(paragraph).trim()) {
-            continue;
-        }
-        let neighbours = cell_baselines
-            .iter()
-            .enumerate()
-            .filter(|&(other, lines)| {
-                other != index
-                    && lines
-                        .iter()
-                        .any(|&y| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE)
+    if labels.is_empty() {
+        return;
+    }
+    let mut lines_by_baseline: Vec<(f32, usize, bool)> = paragraphs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, paragraph)| {
+            paragraph.lines.iter().enumerate().filter_map(move |(position, line)| {
+                let baseline = line.baseline_y.filter(|y| y.is_finite())?;
+                Some((baseline, index, is_row_line(&paragraph.lines, position)))
             })
-            .count();
-        if neighbours >= SECTION_LABEL_CELL_NEIGHBOURS {
-            paragraph.heading_level = None;
+        })
+        .collect();
+    lines_by_baseline.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for (index, baseline) in labels {
+        let start = lines_by_baseline.partition_point(|&(y, _, _)| y < baseline - INLINE_STYLE_BASELINE_TOLERANCE);
+        let window = lines_by_baseline[start..]
+            .iter()
+            .take_while(|&&(y, _, _)| y <= baseline + INLINE_STYLE_BASELINE_TOLERANCE);
+        let mut neighbours: Vec<usize> = Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS);
+        let mut beside_a_row_line = false;
+        for &(_, other, is_row) in window {
+            if other == index {
+                continue;
+            }
+            beside_a_row_line |= is_row;
+            if !neighbours.contains(&other) {
+                neighbours.push(other);
+            }
+            if beside_a_row_line && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
+                paragraphs[index].heading_level = None;
+                break;
+            }
         }
     }
+}
+
+/// Whether the line at `position` stands as a row of its own: neither line next to it in its
+/// paragraph overlaps it across the page. A line of a column of text has a neighbour above or
+/// below it that covers the same span; a paragraph that joins the end of one table row to the
+/// start of the next holds lines at different places across the page.
+fn is_row_line(lines: &[super::types::PdfLine], position: usize) -> bool {
+    let across = |line: &super::types::PdfLine| {
+        line.segments
+            .iter()
+            .map(SegmentData::upright_advance_extent)
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(start, end), (left, right)| {
+                (start.min(left), end.max(right))
+            })
+    };
+    let (start, end) = across(&lines[position]);
+    [position.checked_sub(1), position.checked_add(1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|other| lines.get(other))
+        .all(|other| {
+            let (other_start, other_end) = across(other);
+            other_end <= start || end <= other_start
+        })
 }
 
 /// A classified paragraph whose lines are still to be built from the segments of its run.
@@ -9521,25 +9555,36 @@ fn repeated_head_section_labels(
     repeated
 }
 
+/// The letterless section labels in the body of a page, between its margin bands.
+fn body_section_labels(page: &[PdfParagraph], frame: PageBandFrame) -> ahash::AHashSet<String> {
+    page.iter()
+        .filter(|paragraph| {
+            finite_paragraph_bbox(paragraph).is_some() && running_margin_band(paragraph, frame).is_none()
+        })
+        .filter(|paragraph| is_letterless_section_label(paragraph_text_raw(paragraph).trim()))
+        .map(paragraph_text_whitespace_collapsed)
+        .collect()
+}
+
 /// Whether a top-margin section label is a section title: no other page repeats it in its head,
 /// and the page does not repeat it in its body. Dropping it as a running head would lose its
-/// words; a label that the body repeats loses none.
+/// words; a label that the body repeats loses none. `body_labels` holds the page's
+/// [`body_section_labels`], built on the first call for the page.
 fn is_section_title_of_page(
     paragraph: &PdfParagraph,
     page: &[PdfParagraph],
     frame: PageBandFrame,
     repeated_labels: &ahash::AHashSet<String>,
+    body_labels: &mut Option<ahash::AHashSet<String>>,
 ) -> bool {
     if !is_head_section_label(paragraph, frame) {
         return false;
     }
     let label = paragraph_text_whitespace_collapsed(paragraph);
     !repeated_labels.contains(&label)
-        && !page.iter().any(|other| {
-            finite_paragraph_bbox(other).is_some()
-                && running_margin_band(other, frame).is_none()
-                && paragraph_text_whitespace_collapsed(other) == label
-        })
+        && !body_labels
+            .get_or_insert_with(|| body_section_labels(page, frame))
+            .contains(&label)
 }
 
 fn classify_running_margin_regions(
@@ -9585,25 +9630,29 @@ fn classify_running_margin_regions(
     for (page_index, page) in pages.iter_mut().enumerate() {
         let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
-        let section_titles: Vec<bool> = page
+        let view: &[PdfParagraph] = page;
+        let mut body_labels = None;
+        let running_lines: Vec<(usize, bool)> = view
             .iter()
-            .map(|paragraph| is_section_title_of_page(paragraph, page, frame, &repeated_labels))
+            .enumerate()
+            .filter_map(|(index, paragraph)| {
+                let key = running_margin_key(paragraph, frame, hints)?;
+                let on_every_page = occurrences.get(&key).copied() == Some(body_pages);
+                let is_title = on_every_page
+                    && is_section_title_of_page(paragraph, view, frame, &repeated_labels, &mut body_labels);
+                (on_every_page && !is_title).then_some((index, key.1))
+            })
             .collect();
-        for (paragraph, is_title) in page.iter_mut().zip(section_titles) {
-            let Some(key) = running_margin_key(paragraph, frame, hints) else {
-                continue;
-            };
-            if occurrences.get(&key).copied() != Some(body_pages) || is_title {
-                continue;
-            }
+        for (index, header) in running_lines {
+            let paragraph = &mut page[index];
             // ~keep A letterless section label that repeats on every page is a running line, not a heading.
             paragraph.heading_level = None;
-            paragraph.layout_class = Some(if key.1 {
+            paragraph.layout_class = Some(if header {
                 LayoutHintClass::PageHeader
             } else {
                 LayoutHintClass::PageFooter
             });
-            paragraph.is_page_furniture = if key.1 { !include_headers } else { !include_footers };
+            paragraph.is_page_furniture = if header { !include_headers } else { !include_footers };
         }
     }
 }

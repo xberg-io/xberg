@@ -3,6 +3,7 @@
 
 use super::tests::{outline_para, seg_at};
 use super::*;
+use crate::pdf::structure::types::PdfLine;
 
 /// One input for each clause of the label rule: removing a clause turns one of these lines red. A
 /// label is one section number, or numbers that a dash, an em dash, a comma or a slash join.
@@ -395,8 +396,8 @@ fn a_section_label_in_the_head_is_dropped_when_the_page_body_repeats_it() {
     assert_eq!(pages[2][0].layout_class, None);
 }
 
-/// The lines of a column of text hold many words. A heading that shares a baseline with a line of
-/// each of two such columns is a heading, not one cell of a row.
+/// Each line of a column of text continues into the lines above and below it. A heading that
+/// shares a baseline with a line of each of two such columns is a heading, not one cell of a row.
 #[test]
 fn a_section_sign_heading_beside_columns_of_text_stays_a_heading() {
     let heading_map = vec![(14.0, Some(2)), (11.0, None)];
@@ -428,6 +429,340 @@ fn a_section_sign_heading_beside_columns_of_text_stays_a_heading() {
         .find(|paragraph| paragraph_text_raw(paragraph).trim() == "\u{a7} 12")
         .expect("label paragraph");
     assert_eq!(heading.heading_level, Some(2), "a heading beside two columns of text");
+}
+
+/// A line of body text in an 11 pt font, as wide as its letters.
+fn text_at(text: &str, x: f32, y: f32) -> SegmentData {
+    let mut segment = seg_at(text, x, y, 11.0, false);
+    segment.width = 5.5 * text.chars().count() as f32;
+    segment
+}
+
+/// A section label in the 14 pt bold font of a heading.
+fn label_at(text: &str, x: f32, y: f32) -> SegmentData {
+    let mut segment = seg_at(text, x, y, 14.0, false);
+    segment.width = 7.0 * text.chars().count() as f32;
+    segment.is_bold = true;
+    segment
+}
+
+/// The bold header row of a table: one cell for each `(x, text)`.
+fn header_row(cells: &[(f32, &str)], y: f32) -> Vec<SegmentData> {
+    cells
+        .iter()
+        .map(|&(x, text)| {
+            let mut segment = text_at(text, x, y);
+            segment.is_bold = true;
+            segment
+        })
+        .collect()
+}
+
+/// A justified column of lines 14 pt apart whose first line stands on `top`, indented by `indent`.
+fn column(lines: &[&str], x: f32, top: f32, indent: f32) -> Vec<SegmentData> {
+    let width = lines
+        .iter()
+        .map(|text| 5.5 * text.chars().count() as f32)
+        .fold(0.0, f32::max);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(row, text)| {
+            let indent = if row == 0 { indent } else { 0.0 };
+            let mut segment = text_at(text, x + indent, top - 14.0 * row as f32);
+            segment.width = width - indent;
+            segment
+        })
+        .collect()
+}
+
+fn section_sign_paragraphs(segments: Vec<SegmentData>) -> Vec<PdfParagraph> {
+    let heading_map = vec![(14.0, Some(2)), (11.0, None)];
+    let gaps = compute_paragraph_gap_ys(&segments);
+    blocks_to_paragraphs(segments, &heading_map, &gaps)
+}
+
+fn paragraph_with_text<'a>(paragraphs: &'a [PdfParagraph], text: &str) -> &'a PdfParagraph {
+    paragraphs
+        .iter()
+        .find(|paragraph| paragraph_text_whitespace_collapsed(paragraph) == text)
+        .unwrap_or_else(|| {
+            let texts: Vec<String> = paragraphs.iter().map(paragraph_text_whitespace_collapsed).collect();
+            panic!("no paragraph reads {text:?}: {texts:?}")
+        })
+}
+
+/// Two columns of text, set at x 250 and x 430 so that one gutter parts them.
+const LEFT_COLUMN: [&str; 4] = [
+    "The committee shall publish",
+    "the tables each quarter",
+    "and keep a copy of it",
+    "for the period set out",
+];
+const RIGHT_COLUMN: [&str; 4] = [
+    "Members may inspect every",
+    "report held by the office",
+    "during the working hours",
+    "of the day on request",
+];
+
+/// The cells of a table hold whole phrases as often as single words. A label between two cells of
+/// five words or more is one cell of its row all the same: no cell continues into a column.
+#[test]
+fn a_section_sign_cell_beside_cells_of_many_words_is_not_a_heading() {
+    let mut segments = header_row(&[(72.0, "Item"), (250.0, "Section"), (400.0, "Date")], 520.0);
+    for (y, item, label, note) in [
+        (
+            506.0,
+            "Notice of intent to file",
+            "\u{a7} 12",
+            "Filed on the fourth of May",
+        ),
+        (
+            492.0,
+            "Notice of final closing day",
+            "\u{a7} 13",
+            "Closed on the ninth of June",
+        ),
+    ] {
+        segments.extend([
+            text_at(item, 72.0, y),
+            label_at(label, 250.0, y),
+            text_at(note, 330.0, y),
+        ]);
+    }
+    let paragraphs = section_sign_paragraphs(segments);
+    for label in ["\u{a7} 12", "\u{a7} 13"] {
+        assert_eq!(
+            paragraph_with_text(&paragraphs, label).heading_level,
+            None,
+            "{label:?} is a cell of its row"
+        );
+    }
+}
+
+/// A table without ruling lines can arrive with the last cell of one row and the first cell of the
+/// next row in one paragraph. Its two lines stand at different places across the page, so each is
+/// a row line, and the label of the middle row, whose two neighbours are such paragraphs, is a cell.
+#[test]
+fn a_section_sign_cell_between_rows_joined_across_the_page_is_not_a_heading() {
+    let mut segments = header_row(&[(72.0, "Item"), (200.0, "Reference"), (330.0, "Note")], 520.0);
+    for (row, (item, label, note)) in [
+        ("A", "\u{a7} 12", "Filed"),
+        ("B", "\u{a7} 13", "Open"),
+        ("C", "\u{a7} 14", "Closed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 498.0 - 22.0 * row as f32;
+        segments.extend([
+            text_at(item, 72.0, y),
+            label_at(label, 200.0, y),
+            text_at(note, 330.0, y),
+        ]);
+    }
+    let paragraphs = section_sign_paragraphs(segments);
+    for joined in ["Filed B", "Open C"] {
+        assert_eq!(
+            paragraph_with_text(&paragraphs, joined).lines.len(),
+            2,
+            "{joined:?} joins two rows in one paragraph"
+        );
+    }
+    for label in ["\u{a7} 12", "\u{a7} 13", "\u{a7} 14"] {
+        assert_eq!(
+            paragraph_with_text(&paragraphs, label).heading_level,
+            None,
+            "{label:?} is a cell of its row"
+        );
+    }
+}
+
+/// A note cell that wraps over two lines is a column of its own, but the item cell on the other
+/// side of the label stands as a row line, and one row line beside the label makes it a cell.
+#[test]
+fn a_section_sign_cell_beside_a_wrapped_cell_is_not_a_heading() {
+    let mut segments = header_row(&[(72.0, "Item"), (200.0, "Section"), (330.0, "Note")], 520.0);
+    for (y, item, label, note) in [
+        (
+            498.0,
+            "A",
+            "\u{a7} 12",
+            ["Filed on the fourth of May", "after the second hearing"],
+        ),
+        (
+            462.0,
+            "B",
+            "\u{a7} 13",
+            ["Closed on the ninth of June", "after the final hearing"],
+        ),
+    ] {
+        segments.extend([text_at(item, 72.0, y), label_at(label, 200.0, y)]);
+        segments.extend(column(&note, 330.0, y, 0.0));
+    }
+    let paragraphs = section_sign_paragraphs(segments);
+    assert_eq!(
+        paragraph_with_text(&paragraphs, "Filed on the fourth of May after the second hearing")
+            .lines
+            .len(),
+        2,
+        "the note wraps over two lines"
+    );
+    for label in ["\u{a7} 12", "\u{a7} 13"] {
+        assert_eq!(
+            paragraph_with_text(&paragraphs, label).heading_level,
+            None,
+            "{label:?} is a cell of its row"
+        );
+    }
+}
+
+/// The first line of a paragraph is often indented. It still overlaps the line under it across the
+/// page, so it continues into its column and the heading beside it stays a heading.
+#[test]
+fn a_section_sign_heading_beside_columns_with_an_indented_first_line_stays_a_heading() {
+    let mut segments = vec![label_at("\u{a7} 12", 72.0, 498.0)];
+    segments.extend(column(&LEFT_COLUMN, 250.0, 498.0, 12.0));
+    segments.extend(column(&RIGHT_COLUMN, 430.0, 498.0, 12.0));
+    let paragraphs = section_sign_paragraphs(segments);
+    assert_eq!(
+        paragraph_with_text(&paragraphs, &LEFT_COLUMN.join(" ")).lines.len(),
+        4,
+        "the left column is one paragraph"
+    );
+    assert_eq!(
+        paragraph_with_text(&paragraphs, &RIGHT_COLUMN.join(" ")).lines.len(),
+        4,
+        "the right column is one paragraph"
+    );
+    assert_eq!(
+        paragraph_with_text(&paragraphs, "\u{a7} 12").heading_level,
+        Some(2),
+        "a heading beside two indented columns"
+    );
+}
+
+/// A heading can stand on the baseline of the last line of two columns that start above it. That
+/// line has no line after it, and the line before it continues the column.
+#[test]
+fn a_section_sign_heading_on_the_last_line_of_two_columns_stays_a_heading() {
+    let mut segments = column(&LEFT_COLUMN, 250.0, 540.0, 0.0);
+    segments.extend(column(&RIGHT_COLUMN, 430.0, 540.0, 0.0));
+    segments.push(label_at("\u{a7} 12", 72.0, 498.0));
+    let paragraphs = section_sign_paragraphs(segments);
+    assert_eq!(
+        paragraph_with_text(&paragraphs, &LEFT_COLUMN.join(" ")).lines.len(),
+        4,
+        "the left column is one paragraph"
+    );
+    assert_eq!(
+        paragraph_with_text(&paragraphs, &RIGHT_COLUMN.join(" ")).lines.len(),
+        4,
+        "the right column is one paragraph"
+    );
+    assert_eq!(
+        paragraph_with_text(&paragraphs, "\u{a7} 12").heading_level,
+        Some(2),
+        "a heading on the last line of two columns"
+    );
+}
+
+/// A paragraph whose lines stand at `(x, width, baseline)`, each line one segment of `text`.
+fn placed_paragraph(text: &str, lines: &[(f32, f32, f32)]) -> PdfParagraph {
+    let mut paragraph = outline_para(text);
+    paragraph.lines = lines
+        .iter()
+        .map(|&(x, width, baseline)| {
+            let mut segment = seg_at(text, x, baseline, 11.0, false);
+            segment.width = width;
+            PdfLine {
+                segments: vec![segment],
+                native_scripts: Vec::new(),
+                baseline_y: Some(baseline),
+                dominant_font_size: 11.0,
+                is_bold: false,
+                is_monospace: false,
+            }
+        })
+        .collect();
+    paragraph
+}
+
+/// The heading level the label keeps beside the given paragraphs.
+fn label_level_beside(neighbours: Vec<PdfParagraph>) -> Option<u8> {
+    let mut label = placed_paragraph("\u{a7} 12", &[(200.0, 30.0, 498.0)]);
+    label.heading_level = Some(2);
+    let mut paragraphs = vec![label];
+    paragraphs.extend(neighbours);
+    demote_section_label_cells(&mut paragraphs);
+    paragraphs[0].heading_level
+}
+
+/// A line on the label's baseline is one within the baseline tolerance on either side, and one
+/// paragraph counts once however many of its lines stand there.
+#[test]
+fn a_section_sign_cell_counts_each_paragraph_on_its_baseline_once() {
+    let tolerance = INLINE_STYLE_BASELINE_TOLERANCE;
+    assert_eq!(
+        label_level_beside(vec![
+            placed_paragraph("A", &[(72.0, 10.0, 498.0 - tolerance)]),
+            placed_paragraph("Filed", &[(330.0, 30.0, 498.0 + tolerance)]),
+        ]),
+        None,
+        "a cell on each edge of the tolerance"
+    );
+    assert_eq!(
+        label_level_beside(vec![
+            placed_paragraph("A", &[(72.0, 10.0, 498.0 - 2.0 * tolerance)]),
+            placed_paragraph("Filed", &[(330.0, 30.0, 498.0 + tolerance)]),
+        ]),
+        Some(2),
+        "control: a line past the tolerance is on another baseline"
+    );
+    assert_eq!(
+        label_level_beside(vec![placed_paragraph(
+            "A Filed",
+            &[(72.0, 10.0, 498.0), (330.0, 30.0, 498.0)]
+        )]),
+        Some(2),
+        "one paragraph with two lines on the baseline is one neighbour"
+    );
+}
+
+/// A row line has no line next to it in its paragraph that overlaps it across the page. Lines that
+/// only touch do not overlap.
+#[test]
+fn a_row_line_has_no_overlapping_line_before_or_after_it() {
+    let lines = |spans: &[(f32, f32)]| {
+        let rows: Vec<(f32, f32, f32)> = spans
+            .iter()
+            .enumerate()
+            .map(|(row, &(x, width))| (x, width, 498.0 - 14.0 * row as f32))
+            .collect();
+        placed_paragraph("cell", &rows).lines
+    };
+    assert!(is_row_line(&lines(&[(72.0, 40.0)]), 0), "a line alone");
+    assert!(
+        is_row_line(&lines(&[(330.0, 40.0), (72.0, 40.0)]), 1),
+        "the next row's first cell after the last cell of a row"
+    );
+    assert!(
+        is_row_line(&lines(&[(72.0, 40.0), (112.0, 40.0)]), 0),
+        "a line that ends where the next one starts"
+    );
+    assert!(
+        !is_row_line(&lines(&[(162.0, 100.0), (150.0, 120.0)]), 0),
+        "the indented first line of a column"
+    );
+    assert!(
+        !is_row_line(&lines(&[(150.0, 120.0), (150.0, 100.0)]), 1),
+        "the last line of a column"
+    );
+    assert!(
+        !is_row_line(&lines(&[(150.0, 120.0), (150.0, 120.0), (150.0, 120.0)]), 1),
+        "a middle line of a column"
+    );
 }
 
 /// A label that heads one page and that the body of the page repeats is dropped from the head only
