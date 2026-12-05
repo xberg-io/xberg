@@ -36,7 +36,6 @@ EXPECTED_TEXT="XBERG MUSL SMOKE 490"
 
 NODE_FILE="$(find "$STAGED_DIR" -maxdepth 1 -name '*.node' | head -n1)"
 [ -n "$NODE_FILE" ] || die "no .node file found under $STAGED_DIR"
-NODE_FILE_NAME="$(basename "$NODE_FILE")"
 
 # alpine:3.24.3 matches docker/Dockerfile.musl-node's build image, so this is
 # the same musl libc family the binding was cross-compiled for.
@@ -45,7 +44,6 @@ docker run --rm \
   -v "$FIXTURE:/fixture.pdf:ro" \
   -v "$PACKAGE_DIR:/package:ro" \
   -v "$SMOKE_SCRIPT:/smoke/smoke_test_node_binding.js:ro" \
-  -e NAPI_RS_NATIVE_LIBRARY_PATH="/native/${NODE_FILE_NAME}" \
   -e EXPECTED_TEXT="$EXPECTED_TEXT" \
   alpine:3.24.3 sh -euc '
     apk add --no-cache nodejs npm >/dev/null
@@ -58,8 +56,8 @@ docker run --rm \
       --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main >/dev/null
     cd /smoke
     archive="$(npm pack /package --ignore-scripts --silent)"
-    mkdir -p node_modules/@xberg-io/xberg
-    tar -xzf "$archive" -C node_modules/@xberg-io/xberg --strip-components=1
+    platform_archive="$(npm pack /native --ignore-scripts --silent)"
+    npm install --offline --ignore-scripts --no-audit --no-fund --no-save "./$archive" "./$platform_archive"
     node --input-type=module -e "import { extract } from \"@xberg-io/xberg\"; if (typeof extract !== \"function\") process.exit(1)"
     entry="$(node -p "require.resolve(\"@xberg-io/xberg\")")"
     node /smoke/smoke_test_node_binding.js "$entry" /fixture.pdf "${EXPECTED_TEXT}"

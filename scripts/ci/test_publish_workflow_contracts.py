@@ -1177,6 +1177,8 @@ def test_node_musl_launcher_loads_packed_release_entry_points() -> None:
         def assert_mounts(output: str) -> None:
             assert f"{expected}:/package:ro" in output.splitlines(), "missing release package mount"
             assert "npm pack /package --ignore-scripts" in output
+            assert "npm pack /native --ignore-scripts" in output
+            assert '"./$archive" "./$platform_archive"' in output
             assert r"import { extract } from \"@xberg-io/xberg\"" in output
             assert r"require.resolve(\"@xberg-io/xberg\")" in output
             assert 'node /smoke/smoke_test_node_binding.js "$entry"' in output

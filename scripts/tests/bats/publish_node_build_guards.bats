@@ -65,6 +65,13 @@ setup() {
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" = 1 ]
 }
 
+@test "Node TypeScript generation should reject a missing checked-in loader" {
+	export EMIT_TYPES=true
+	run bash "$REPOSITORY_ROOT/scripts/publish/node/generate-typescript-defs.sh"
+	[ "$status" -ne 0 ]
+	xberg_assert_output_contains 'crates/xberg-node/index.js'
+}
+
 @test "Node TypeScript generation should preserve a failed build before staging any files" {
 	export PNPM_STATUS=9
 	run bash "$REPOSITORY_ROOT/scripts/publish/node/generate-typescript-defs.sh"
