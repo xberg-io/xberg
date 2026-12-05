@@ -4,27 +4,41 @@ QUADRATIC EQUATIONS.
 
 Extract the root,
 
-$$ x-\\frac{17}{6}=\\pm\\frac{19}{6}. $$
+$$
+x-\frac{17}{6}=\pm\frac{19}{6}.
+$$
 
 Reduce,
 
-$$ x-\\frac{17}{6}=\\pm\\frac{19}{6}. $$
+$$
+x-\frac{17}{6}=\pm\frac{19}{6}.
+$$
 
-$$ ∴x=\\frac{17}{6}+\\frac{19}{6}=\\frac{36}{6}=6, $$
+$$
+∴x=\frac{17}{6}+\frac{19}{6}=\frac{36}{6}=6,
+$$
 
 or
 
-$$ x=\\frac{17}{6}-\\frac{19}{6}=-\\frac{2}{6}=-\\frac{1}{3}. $$
+$$
+x=\frac{17}{6}-\frac{19}{6}=-\frac{2}{6}=-\frac{1}{3}.
+$$
 
 The roots are 6 and $-\frac{1}{3}.$ Verify by putting these numbers for x in the original equation.
 
-$$ x=6. $$
+$$
+x=6.
+$$
 
-$$ x=-\\frac{1}{3} $$
+$$
+x=-\frac{1}{3}
+$$
 
 1 4
 
-$$ \\frac{6+1}{6-1}=\\frac{24-3}{6+9}. $$
+$$
+\frac{6+1}{6-1}=\frac{24-3}{6+9}.
+$$
 
 − + 1 − − 3 7 5 = 21 15 − 3 1 − 1 = − 3 1 + 9 . 7 7 3 3 5 = 5
 
