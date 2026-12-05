@@ -4090,27 +4090,43 @@ fn keep_adjacent_numbered_entries_as_list(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
-/// Fewest other paragraphs with a line on the baseline of a section label that make it one cell of a row.
+/// Fewest other paragraphs with a short line on the baseline of a section label that make it one
+/// cell of a row.
 const SECTION_LABEL_CELL_NEIGHBOURS: usize = 2;
+
+/// Most words in a line that is a cell of a row. A line of running text holds more.
+const SECTION_LABEL_CELL_MAX_WORDS: usize = 3;
 
 /// Take the heading level back from a section label that is one cell of a row.
 ///
 /// A table set without ruling lines arrives as one paragraph for each cell, and a cell in a
 /// heading's font (`§ 12` between `A` and `Filed`) is a value, not a section. A section label
-/// stands alone on its baseline, or beside at most its own title.
+/// stands alone on its baseline, or beside at most its own title. Only a short line is a cell:
+/// the lines of the columns of text beside a heading hold many words, and a heading stays a
+/// heading beside them.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
-    let baselines: Vec<Vec<f32>> = paragraphs
+    let cell_baselines: Vec<Vec<f32>> = paragraphs
         .iter()
-        .map(|paragraph| paragraph.lines.iter().filter_map(|line| line.baseline_y).collect())
+        .map(|paragraph| {
+            paragraph
+                .lines
+                .iter()
+                .filter(|line| {
+                    let words: usize = line.segments.iter().map(|s| s.text.split_whitespace().count()).sum();
+                    words <= SECTION_LABEL_CELL_MAX_WORDS
+                })
+                .filter_map(|line| line.baseline_y)
+                .collect()
+        })
         .collect();
     for (index, paragraph) in paragraphs.iter_mut().enumerate() {
-        let Some(&baseline) = baselines[index].first() else {
+        let Some(baseline) = paragraph.lines.first().and_then(|line| line.baseline_y) else {
             continue;
         };
         if !is_letterless_section_label(paragraph_text_raw(paragraph).trim()) {
             continue;
         }
-        let neighbours = baselines
+        let neighbours = cell_baselines
             .iter()
             .enumerate()
             .filter(|&(other, lines)| {

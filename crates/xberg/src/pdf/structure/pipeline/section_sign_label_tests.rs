@@ -4,9 +4,10 @@
 use super::tests::{outline_para, seg_at};
 use super::*;
 
-/// One input for each clause of the label rule: removing a clause turns one of these lines red.
+/// One input for each clause of the label rule: removing a clause turns one of these lines red. A
+/// label is one section number, or numbers that a dash, an em dash, a comma or a slash join.
 #[test]
-fn a_section_sign_label_is_one_number_or_one_pair_of_numbers() {
+fn a_section_sign_label_is_numbers_joined_by_a_dash_a_comma_or_a_slash() {
     for label in [
         "\u{a7} 12",
         "\u{b6} 12",
@@ -392,4 +393,100 @@ fn a_section_label_in_the_head_is_dropped_when_the_page_body_repeats_it() {
         "page 2: no body label repeats this head"
     );
     assert_eq!(pages[2][0].layout_class, None);
+}
+
+/// The lines of a column of text hold many words. A heading that shares a baseline with a line of
+/// each of two such columns is a heading, not one cell of a row.
+#[test]
+fn a_section_sign_heading_beside_columns_of_text_stays_a_heading() {
+    let heading_map = vec![(14.0, Some(2)), (11.0, None)];
+    let text = |text: &str, x: f32, y: f32| {
+        let mut segment = seg_at(text, x, y, 11.0, false);
+        segment.width = 150.0;
+        segment
+    };
+    let mut label = seg_at("\u{a7} 12", 72.0, 498.0, 14.0, false);
+    label.width = 50.0;
+    label.is_bold = true;
+    let segments = vec![
+        label,
+        text("The committee shall publish the summary", 250.0, 498.0),
+        text("tables each quarter and keep a copy.", 250.0, 484.0),
+        text("Members may inspect every report held", 430.0, 498.0),
+        text("by the office during working hours.", 430.0, 484.0),
+    ];
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let paragraphs = blocks_to_paragraphs(segments, &heading_map, &gaps);
+    let columns: Vec<usize> = paragraphs
+        .iter()
+        .filter(|paragraph| !paragraph_text_raw(paragraph).contains('\u{a7}'))
+        .map(|paragraph| paragraph.lines.len())
+        .collect();
+    assert_eq!(columns, [2, 2], "each column is one paragraph of two lines");
+    let heading = paragraphs
+        .iter()
+        .find(|paragraph| paragraph_text_raw(paragraph).trim() == "\u{a7} 12")
+        .expect("label paragraph");
+    assert_eq!(heading.heading_level, Some(2), "a heading beside two columns of text");
+}
+
+/// A label that heads one page and that the body of the page repeats is dropped from the head only
+/// as a running head: the shape must head every page with body text. When the other pages show no
+/// head, the label is the title of its section and keeps its place.
+#[test]
+fn a_head_label_that_its_page_repeats_stays_when_the_other_pages_have_no_head() {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..4).map(|page| running_page("\u{a7} 2.1", page == 0, page)).collect();
+    let mut body_label = outline_para("\u{a7} 2.1");
+    body_label.heading_level = Some(2);
+    body_label.block_bbox = Some((50.0, 300.0, 200.0, 320.0));
+    pages[0].push(body_label);
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 4], false, false, None);
+    assert_eq!(pages[0][0].heading_level, Some(2), "the head stays a heading");
+    assert!(!pages[0][0].is_page_furniture);
+    assert_eq!(pages[0][0].layout_class, None);
+    assert_eq!(pages[0][2].heading_level, Some(2), "the body label stays");
+}
+
+fn page_with_foot_label(label: &str, with_label: bool, page: usize) -> Vec<PdfParagraph> {
+    let mut paragraphs = running_page("", false, page);
+    if with_label {
+        let mut foot = outline_para(label);
+        foot.heading_level = Some(2);
+        foot.block_bbox = Some((50.0, 20.0, 400.0, 40.0));
+        paragraphs.push(foot);
+    }
+    paragraphs
+}
+
+/// A label in the bottom margin is a page number when one stands in the bottom margin of every page
+/// with body text, whatever its digits. A page that lacks one keeps the labels of the other pages.
+#[test]
+fn a_section_label_in_the_bottom_margin_is_a_page_number_only_when_every_page_has_one() {
+    let mut numbered: Vec<Vec<PdfParagraph>> = (0..4)
+        .map(|page| page_with_foot_label(&format!("\u{a7} {}", page + 3), true, page))
+        .collect();
+    classify_running_margin_regions(
+        &mut numbered,
+        &[PageBandFrame::from_height(792.0); 4],
+        false,
+        false,
+        None,
+    );
+    for (index, page) in numbered.iter().enumerate() {
+        assert_eq!(page[1].layout_class, Some(LayoutHintClass::PageFooter), "page {index}");
+        assert_eq!(page[1].heading_level, None, "page {index}");
+        assert!(page[1].is_page_furniture, "page {index}");
+    }
+    let mut gap: Vec<Vec<PdfParagraph>> = (0..4)
+        .map(|page| page_with_foot_label(&format!("\u{a7} {}", page + 3), page != 2, page))
+        .collect();
+    classify_running_margin_regions(&mut gap, &[PageBandFrame::from_height(792.0); 4], false, false, None);
+    for page in [0, 1, 3] {
+        assert_eq!(
+            gap[page][1].heading_level,
+            Some(2),
+            "page {page}: a label that skips a page stays"
+        );
+        assert!(!gap[page][1].is_page_furniture, "page {page}");
+    }
 }
