@@ -396,6 +396,13 @@ mod tests {
     }
 
     #[test]
+    fn tax_id_with_a_leading_zero_does_not_match_despite_valid_checksum() {
+        // ELSTER example number with a valid MOD 11,10 digit and exactly one repeated digit. ~keep
+        assert_eq!(texts("Steuer-ID 02476291358", PiiCategory::TaxId), none());
+        assert_eq!(texts("02 476 291 358", PiiCategory::TaxId), none());
+    }
+
+    #[test]
     fn tax_id_with_one_digit_four_times_does_not_match_despite_valid_checksum() {
         assert_eq!(texts("Steuer-ID 12131415674", PiiCategory::TaxId), none());
         assert_eq!(texts("12 131 415 674", PiiCategory::TaxId), none());
@@ -747,7 +754,7 @@ mod tests {
         for (countries, message) in [
             (
                 &["US"][..],
-                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: DE, ES, FR, NL, PL",
+                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: DE, ES, FR, IT, NL, PL",
             ),
             (
                 &["DE", "uk"][..],
