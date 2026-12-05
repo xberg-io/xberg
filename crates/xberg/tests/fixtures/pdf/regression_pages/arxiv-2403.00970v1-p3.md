@@ -2,11 +2,11 @@ a continuously differentiable function *N* (*ζ* ) : [0 *,* ∞) → This approa
 
 \+ −
 
-truncated forms, *N* (*ζ* ) = max{0 *,N* (*ζ* )} and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
+truncated forms, $N (ζ ) = max\\{0 ,N (ζ )\\}$ and *N* (*ζ* ) = parameters. The time-varying gain *κ*<sub>∆</sub>(*t* ) is adaptively max{0 *,* −*N* (*ζ* )}, respectively. The function satisfies the updated by condition that
 
 \+ −
 
-$N (ζ ) = N (ζ ) − N$ (*ζ* )*,* with the properties that for any *ζ* , **ï** Z Z
+$N (ζ ) = N (ζ ) − N (ζ )$*,* with the properties that for any *ζ* , **ï** Z Z
 
 **ò**
 
@@ -58,7 +58,7 @@ In this work, we choose $N (ζ ) = ζ^{2}$ cos(*ζ* ) with the ∞*.* (6) proper
 
 *T*
 
-managing the uncertainty in control direction, offering ˙ $ζ (t ) = Ψ$ (*t* ) (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* ))Ψ (*t* )*.* (12) a robust approach to control system design. The above control framework, enhanced by adaptive *Lemma 2:* [16], [17] Let *V* (*t* ) and *ζ* (*t* ) be smooth laws based on the low complexity Nussbaum function functions defined over the interval [0 *,t*<sub>*f*</sub>) with $V (t ) > 0$ PID control, provides us with an effective approach for all *t* ∈ [0 *,t*<sub>*f*</sub>). Given *N* (*ζ* (*t* )) as a Nussbaum-type to robotic manipulator control, as formalized in the function, if for any *t* ∈ [0 *,t*<sub>*f*</sub>), the following condition forthcoming theorem. is met: Z *Theorem 1:* Consider the robot manipulator system *t* ˙ described by (1) with the Properties 1-3, satisfying to
+managing the uncertainty in control direction, offering ˙ $ζ (t ) = Ψ (t )$ (*k*<sub>∆</sub>+ *κ*<sub>∆</sub>(*t* ))Ψ (*t* )*.* (12) a robust approach to control system design. The above control framework, enhanced by adaptive *Lemma 2:* [16], [17] Let *V* (*t* ) and *ζ* (*t* ) be smooth laws based on the low complexity Nussbaum function functions defined over the interval [0 *,t*<sub>*f*</sub>) with $V (t ) > 0$ PID control, provides us with an effective approach for all *t* ∈ [0 *,t*<sub>*f*</sub>). Given *N* (*ζ* (*t* )) as a Nussbaum-type to robotic manipulator control, as formalized in the function, if for any *t* ∈ [0 *,t*<sub>*f*</sub>), the following condition forthcoming theorem. is met: Z *Theorem 1:* Consider the robot manipulator system *t* ˙ described by (1) with the Properties 1-3, satisfying to
 
 $V (t ) < c_{0}+ e^{−c_{1}t}$
 
@@ -130,7 +130,7 @@ $Z α > 0$ is a design parameter. Accordingly, taking into
 
 *t d*
 
-*u* (*t* ) =(*k* + *κ* (*t* )) *K*<sub>*N*</sub>(*ζ* ) 2*γe*(*t* ) + *γ*<sup>2</sup> *e*(*ρ*) *dρ* + *e*(*t* ) account equation (14) and applying the aforementioned ∆ ∆ *dt*
+$u (t ) =(k + κ (t ))$ *K*<sub>*N*</sub>(*ζ* ) 2*γe*(*t* ) + *γ*<sup>2</sup> *e*(*ρ*) *dρ* + *e*(*t* ) account equation (14) and applying the aforementioned ∆ ∆ *dt*
 
 0
 
