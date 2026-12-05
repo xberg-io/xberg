@@ -996,7 +996,17 @@ fn parse_batch_extract_input(
                 .ok_or_else(|| rmcp::ErrorData::invalid_params("use_layout_for_markdown must be a boolean", None))
         })
         .transpose()?;
+    let pdf_page_limit = value
+        .get("pdf_page_limit")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_i64()
+                .ok_or_else(|| rmcp::ErrorData::invalid_params("pdf_page_limit must be an integer", None))
+        })
+        .transpose()?;
     let mut options = crate::ExtractInputWithOptions::new(parse_extract_input(value, operator)?);
+    options.pdf_page_limit = pdf_page_limit;
     options.use_layout_for_markdown = use_layout_for_markdown;
     Ok(options)
 }
@@ -2229,6 +2239,18 @@ mod tests {
             let output = serde_json::from_value(result.structured_content.unwrap()).unwrap();
             BatchLayoutProbe::assert_output(&output, base_layout);
         }
+    }
+
+    #[test]
+    fn batch_input_preserves_the_pdf_page_limit() {
+        let config = ExtractionConfig::default();
+        let input = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 2});
+        assert_eq!(
+            parse_batch_extract_input(input, &config).unwrap().pdf_page_limit,
+            Some(2)
+        );
+        let invalid = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 1.5});
+        assert!(parse_batch_extract_input(invalid, &config).is_err());
     }
 
     #[tokio::test]

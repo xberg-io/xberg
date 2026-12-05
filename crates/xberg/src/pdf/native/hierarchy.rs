@@ -1630,8 +1630,8 @@ pub(crate) fn extract_figure_alt_text_by_page(
         return by_page;
     };
 
-    let page_id_map = build_page_id_map(doc, catalog_dict, page_count);
-    if page_id_map.is_empty() {
+    let visible = build_page_id_map(doc, catalog_dict, page_count);
+    if visible.is_empty() {
         return by_page;
     }
 
@@ -1644,7 +1644,11 @@ pub(crate) fn extract_figure_alt_text_by_page(
     };
 
     if let Some(k_obj) = struct_root_dict.get("K") {
-        walk_struct_kids(doc, k_obj, &page_id_map, None, &mut by_page, 0);
+        let mut pages = FigurePages {
+            visible,
+            membership: Default::default(),
+        };
+        walk_struct_kids(doc, k_obj, &mut pages, None, &mut by_page, 0);
     }
 
     by_page
@@ -1731,6 +1735,11 @@ fn walk_pages_tree(
     }
 }
 
+struct FigurePages {
+    visible: HashMap<u32, u32>,
+    membership: crate::pdf::object_graph::PageTreeMembership,
+}
+
 /// Walk a `/K` value of a structure element (or `StructTreeRoot`): a single
 /// structure-element dict/reference, or an array mixing structure elements,
 /// MCID integers, and marked-content-reference dicts. Only structure-element
@@ -1738,7 +1747,7 @@ fn walk_pages_tree(
 fn walk_struct_kids(
     doc: &NativeDocument,
     k_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &mut FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1749,11 +1758,11 @@ fn walk_struct_kids(
     match resolve_pdf_object(doc, k_obj) {
         xberg_native_pdf::object::Object::Array(items) => {
             for item in &items {
-                walk_struct_elem(doc, item, page_id_map, inherited_page, by_page, depth + 1);
+                walk_struct_elem(doc, item, pages, inherited_page, by_page, depth + 1);
             }
         }
         resolved @ xberg_native_pdf::object::Object::Dictionary(_) => {
-            walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth + 1);
+            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth + 1);
         }
         _ => {}
     }
@@ -1762,13 +1771,13 @@ fn walk_struct_kids(
 fn walk_struct_elem(
     doc: &NativeDocument,
     elem_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &mut FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
 ) {
     let resolved = resolve_pdf_object(doc, elem_obj);
-    walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth);
+    walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth);
 }
 
 /// Core of the structure-element walk: records `/Alt` for `Figure` elements,
@@ -1777,7 +1786,7 @@ fn walk_struct_elem(
 fn walk_struct_elem_resolved(
     doc: &NativeDocument,
     resolved: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &mut FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1794,9 +1803,17 @@ fn walk_struct_elem_resolved(
         return;
     };
 
-    let effective_page = match dict.get("Pg") {
-        Some(pg) => pg.as_reference().and_then(|page| page_id_map.get(&page.id).copied()),
-        None => inherited_page,
+    let effective_page = match dict.get("Pg").and_then(|pg| pg.as_reference()) {
+        Some(page) if pages.visible.contains_key(&page.id) => pages.visible.get(&page.id).copied(),
+        Some(page)
+            if pages.membership.contains(
+                &crate::pdf::object_graph::NativeObjectGraph::new(&doc.doc),
+                (page.id, page.generation),
+            ) =>
+        {
+            None
+        }
+        _ => inherited_page,
     };
 
     if struct_type == "Figure"
@@ -1810,7 +1827,7 @@ fn walk_struct_elem_resolved(
     }
 
     if let Some(k_obj) = dict.get("K") {
-        walk_struct_kids(doc, k_obj, page_id_map, effective_page, by_page, depth + 1);
+        walk_struct_kids(doc, k_obj, pages, effective_page, by_page, depth + 1);
     }
 }
 

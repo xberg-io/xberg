@@ -194,21 +194,30 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
     );
     pdf.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => section });
     pdf.catalog_mut().unwrap().set("StructTreeRoot", root);
-    let mut bytes = Vec::new();
-    pdf.save_to(&mut bytes).unwrap();
+    for page_entry in [None, Some(Object::Null), Some(Object::Reference(pdf.new_object_id()))] {
+        if let Some(entry) = page_entry {
+            pdf.get_object_mut(visible)
+                .unwrap()
+                .as_dict_mut()
+                .unwrap()
+                .set("Pg", entry);
+        }
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
 
-    let mut config = config("native");
-    config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
-    for limit in [None, Some(1)] {
-        let mut request =
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
-        request.pdf_page_limit = limit;
-        let images = run(request, &config).unwrap().images.unwrap();
-        assert_eq!(images[0].description.as_deref(), Some("first page figure"));
-        if limit.is_none() {
-            assert_eq!(images[1].description.as_deref(), Some("last page figure"));
-        } else {
-            assert_eq!(images.len(), 1);
+        let mut config = config("native");
+        config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
+        for limit in [None, Some(1)] {
+            let mut request =
+                ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+            request.pdf_page_limit = limit;
+            let images = run(request, &config).unwrap().images.unwrap();
+            assert_eq!(images[0].description.as_deref(), Some("first page figure"));
+            if limit.is_none() {
+                assert_eq!(images[1].description.as_deref(), Some("last page figure"));
+            } else {
+                assert_eq!(images.len(), 1);
+            }
         }
     }
 }

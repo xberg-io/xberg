@@ -49,6 +49,9 @@ let result = try await extractBatchWithInputOptionsJson(inputs, "{}")
 
 Set `pdf_page_limit` on an input to extract its first N physical pages. Blank
 pages count toward the limit. The same input options work with bytes and URIs.
+In REST `/extract` requests and MCP `extract_batch` calls, set `pdf_page_limit`
+on the input object. For `xberg batch`, set it in that input's entry in the
+`--file-configs` JSON map.
 
 ```python
 from xberg import (

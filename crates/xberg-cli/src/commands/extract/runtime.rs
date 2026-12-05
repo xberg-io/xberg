@@ -44,7 +44,7 @@ pub(super) fn block_on_extract(
     }
     // ~keep Boxed in a frame of its own so the extract future is not copied through this one.
     block_on_shared(
-        xberg::core::runtime::pin_boxed(|| xberg::core::extract::extract_with_input_options(input, config)),
+        xberg::core::runtime::pin_boxed(|| xberg::extract_with_input_options(input, config)),
         config,
     )?
     .map_err(xberg::XbergError::into_cli_extraction_diagnostic)

@@ -58,12 +58,14 @@ enum ApiExtractInput {
         file_name: Option<String>,
         config: Option<serde_json::Value>,
         use_layout_for_markdown: Option<bool>,
+        pdf_page_limit: Option<i64>,
     },
     Uri {
         uri: String,
         mime_type: Option<String>,
         config: Option<serde_json::Value>,
         use_layout_for_markdown: Option<bool>,
+        pdf_page_limit: Option<i64>,
     },
 }
 
@@ -85,12 +87,13 @@ struct ResolvedApiExtractInput {
 impl ResolvedApiExtractInput {
     fn into_core_input(self) -> ExtractInputWithOptions {
         let Self { input, config } = self;
-        let (input, use_layout_for_markdown) = match input {
+        let (input, use_layout_for_markdown, pdf_page_limit) = match input {
             ApiExtractInput::Bytes {
                 data,
                 mime_type,
                 file_name,
                 use_layout_for_markdown,
+                pdf_page_limit,
                 ..
             } => (
                 ExtractInput {
@@ -98,11 +101,13 @@ impl ResolvedApiExtractInput {
                     ..ExtractInput::from_bytes(data.to_vec(), mime_type, file_name)
                 },
                 use_layout_for_markdown,
+                pdf_page_limit,
             ),
             ApiExtractInput::Uri {
                 uri,
                 mime_type,
                 use_layout_for_markdown,
+                pdf_page_limit,
                 ..
             } => (
                 ExtractInput {
@@ -113,10 +118,12 @@ impl ResolvedApiExtractInput {
                     ..Default::default()
                 },
                 use_layout_for_markdown,
+                pdf_page_limit,
             ),
         };
         let mut options = ExtractInputWithOptions::new(input);
         options.use_layout_for_markdown = use_layout_for_markdown;
+        options.pdf_page_limit = pdf_page_limit;
         options
     }
 }
@@ -288,6 +295,8 @@ struct JsonExtractInputObject {
     config: Option<serde_json::Value>,
     #[serde(default)]
     use_layout_for_markdown: Option<bool>,
+    #[serde(default)]
+    pdf_page_limit: Option<i64>,
 }
 
 impl<S> FromRequest<S> for UnifiedExtractRequest
@@ -417,6 +426,7 @@ where
                     // overrides are expressed through the JSON `inputs` field.
                     config: None,
                     use_layout_for_markdown: None,
+                    pdf_page_limit: None,
                 });
             }
             "urls" => {
@@ -514,6 +524,7 @@ fn parse_urls_field(raw: &str) -> Result<Vec<ApiExtractInput>, ApiError> {
             mime_type: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }]),
         serde_json::Value::Array(values) => values
             .into_iter()
@@ -523,6 +534,7 @@ fn parse_urls_field(raw: &str) -> Result<Vec<ApiExtractInput>, ApiError> {
                     mime_type: None,
                     config: None,
                     use_layout_for_markdown: None,
+                    pdf_page_limit: None,
                 }),
                 _ => Err(ApiError::validation(crate::error::XbergError::validation(
                     "urls field must be a JSON string or array of strings",
@@ -562,6 +574,7 @@ fn json_input_to_api_input(input: JsonExtractInput) -> Result<ApiExtractInput, A
             mime_type: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }),
         JsonExtractInput::Object(object) => object_to_api_input(*object),
     }
@@ -589,6 +602,7 @@ fn object_to_api_input(object: JsonExtractInputObject) -> Result<ApiExtractInput
             file_name: object.filename,
             config: object.config,
             use_layout_for_markdown: object.use_layout_for_markdown,
+            pdf_page_limit: object.pdf_page_limit,
         });
     }
 
@@ -602,6 +616,7 @@ fn object_to_api_input(object: JsonExtractInputObject) -> Result<ApiExtractInput
             file_name: object.filename,
             config: object.config,
             use_layout_for_markdown: object.use_layout_for_markdown,
+            pdf_page_limit: object.pdf_page_limit,
         });
     }
 
@@ -611,6 +626,7 @@ fn object_to_api_input(object: JsonExtractInputObject) -> Result<ApiExtractInput
             mime_type: object.mime_type,
             config: object.config,
             use_layout_for_markdown: object.use_layout_for_markdown,
+            pdf_page_limit: object.pdf_page_limit,
         });
     }
 
@@ -1907,7 +1923,7 @@ mod tests {
     async fn should_thread_per_input_config_override_into_core_input() {
         let body = serde_json::json!({
             "inputs": [
-                {"uri": "https://example.com/scanned.pdf", "config": {"force_ocr": true}},
+                {"uri": "https://example.com/scanned.pdf", "config": {"force_ocr": true}, "pdf_page_limit": 2},
                 {"uri": "https://example.com/plain.pdf"}
             ]
         });
@@ -1930,6 +1946,8 @@ mod tests {
                 .map(ResolvedApiExtractInput::into_core_input)
                 .collect();
 
+        assert_eq!(core_inputs[0].pdf_page_limit, Some(2));
+        assert_eq!(core_inputs[1].pdf_page_limit, None);
         assert_eq!(core_inputs.len(), 2, "both inputs must survive parsing");
         assert_eq!(
             core_inputs[0].input.config.as_ref().and_then(|config| config.force_ocr),
@@ -2328,6 +2346,7 @@ mod tests {
             mime_type: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }];
         let mut config = crate::ExtractionConfig::default();
         config.url.allow_local_file_inputs = true;
@@ -2346,6 +2365,7 @@ mod tests {
             mime_type: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }];
         let mut config = crate::ExtractionConfig::default();
 
@@ -2801,6 +2821,7 @@ mod tests {
                 file_name: Some("example.txt".into()),
                 config: None,
                 use_layout_for_markdown: None,
+                pdf_page_limit: None,
             }],
             config: None,
             output_format: None,
