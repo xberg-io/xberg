@@ -1135,8 +1135,9 @@ const TABLE_SPILL_MIN_PARAGRAPH_OVERLAP: f64 = 0.2;
 /// Layout table crops can leave out-of-bounds table continuations as ordinary
 /// paragraphs. The page-level dominance guards are only activation gates: a
 /// paragraph is removed only when enough of its own geometry overlaps an emitted
-/// table rectangle and its content looks like a row continuation or marker,
-/// preserving surrounding headings and short explanatory prose.
+/// table rectangle, its content looks like a row continuation or marker, and the
+/// page's tables already hold every one of its words, so the cleanup removes
+/// repeated text and never the only copy of a word.
 fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emitted_tables: &[crate::types::Table]) {
     for (page_index, paragraphs) in pages.iter_mut().enumerate() {
         let page_number = page_index.saturating_add(1) as u32;
@@ -1179,8 +1180,13 @@ fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emit
         if table_bboxes.is_empty() {
             continue;
         }
+        let table_words = page_tables
+            .iter()
+            .flat_map(|table| table.cells.iter().flatten())
+            .flat_map(|cell| cell.split_whitespace())
+            .collect::<ahash::AHashSet<&str>>();
         let before = paragraphs.len();
-        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &table_bboxes));
+        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &table_bboxes, &table_words));
         tracing::debug!(
             page = page_number,
             body_rows,
@@ -1195,7 +1201,11 @@ fn visible_char_count(text: &str) -> usize {
     text.chars().filter(|character| !character.is_whitespace()).count()
 }
 
-fn is_table_crop_spill(paragraph: &PdfParagraph, table_bboxes: &[&crate::types::BoundingBox]) -> bool {
+fn is_table_crop_spill(
+    paragraph: &PdfParagraph,
+    table_bboxes: &[&crate::types::BoundingBox],
+    table_words: &ahash::AHashSet<&str>,
+) -> bool {
     if is_preserved_table_page_annotation(paragraph) {
         return false;
     }
@@ -1211,7 +1221,8 @@ fn is_table_crop_spill(paragraph: &PdfParagraph, table_bboxes: &[&crate::types::
     let text = paragraph_text_raw(paragraph);
     let alphabetic_chars = text.chars().filter(|character| character.is_alphabetic()).count();
     let numeric_chars = text.chars().filter(|character| character.is_numeric()).count();
-    paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars
+    (paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars)
+        && text.split_whitespace().all(|word| table_words.contains(word))
 }
 
 fn table_paragraph_overlap_fraction(
