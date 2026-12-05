@@ -909,3 +909,29 @@ fn data_cells_that_only_touch_the_header_cell_do_not_overlap_it() {
     assert!(admits_generic_reconstruction(&overlapping_right, 0, false, &[]));
     assert!(admits_generic_reconstruction(&overlapping_left, 0, false, &[]));
 }
+
+#[test]
+fn an_operator_in_one_word_of_a_multi_word_header_cell_refuses_the_pair() {
+    let region_with = |header: &str| {
+        let mut words = Vec::new();
+        cell_row(&mut words, &[(header, 40), ("Meaning", 200)], 100);
+        cell_row(&mut words, &[("Cat", 40), ("Animal", 200)], 120);
+        words
+    };
+    let formula = region_with("k = xk");
+    let rows = token_rows(&formula);
+
+    assert_eq!(
+        rows[0][0].1.len(),
+        3,
+        "the three words of the header cell merge into one cell"
+    );
+    assert!(
+        !admits_generic_reconstruction(&formula, 0, false, &[]),
+        "one operator word makes the header cell a formula line"
+    );
+    assert!(
+        admits_generic_reconstruction(&region_with("k a xk"), 0, false, &[]),
+        "the same three words with no operator are a column name"
+    );
+}

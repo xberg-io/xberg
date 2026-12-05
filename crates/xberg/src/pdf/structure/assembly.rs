@@ -3870,6 +3870,32 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_remainder_joins_its_item_on_a_page_with_a_table() {
+        for with_table in [false, true] {
+            let item = list_item_at("- the result is expressed in", 700.0);
+            let rest = make_paragraph_in_box("units of the second kind", 685.0, 40.0, 560.0);
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document = assemble_internal_document(
+                vec![vec![item, rest]],
+                tables.as_slice(),
+                None,
+                &[],
+                &Default::default(),
+            );
+            let item = document
+                .elements
+                .iter()
+                .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+                .expect("the item is emitted");
+            assert_eq!(
+                item.text, "the result is expressed in units of the second kind",
+                "page with a table: {with_table}"
+            );
+        }
+    }
+
+    #[test]
     fn a_continuation_must_sit_in_the_text_column_of_the_line_above_it() {
         let anchor = item_anchor("- alpha beta gamma delta", 40.0);
         let tail_in_column = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
