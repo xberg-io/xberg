@@ -171,6 +171,47 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
     }
 }
 
+/// Check a bookmark destination by following its parent chain to the catalog's page root.
+/// Verify each back-reference so an orphan page keeps the unresolved-destination fallback.
+pub(crate) fn is_page_in_tree<G: ObjectGraph>(graph: &G, id: ObjectId) -> bool {
+    let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
+        return false;
+    };
+    let Some(mut node) = get_dictionary(graph, id) else {
+        return false;
+    };
+    if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
+        return false;
+    }
+    let mut child = id;
+    for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
+        let Some(parent) = node.get(b"Parent").ok().and_then(|parent| parent.as_reference().ok()) else {
+            return false;
+        };
+        let Some(parent_node) = get_dictionary(graph, parent) else {
+            return false;
+        };
+        let Some((_, kids)) = parent_node.get(b"Kids").ok().and_then(|kids| dereference(graph, kids)) else {
+            return false;
+        };
+        if !kids
+            .as_array()
+            .is_ok_and(|kids| kids.iter().any(|kid| kid.as_reference().ok() == Some(child)))
+        {
+            return false;
+        }
+        if parent == root {
+            return true;
+        }
+        if parent_node.get_type().ok() != Some(b"Pages") {
+            return false;
+        }
+        child = parent;
+        node = parent_node;
+    }
+    false
+}
+
 /// lopdf's `Document::page_iter`: page object ids in page order.
 ///
 /// A kid that does not load as a dictionary with a type is kept as a stand-in page, as lopdf

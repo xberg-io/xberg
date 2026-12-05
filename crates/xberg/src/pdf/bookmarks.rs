@@ -6,7 +6,6 @@
 //! [`ObjectGraph`], so extraction reads the document the native engine already opened.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::pdf::object_graph::{self, ObjectGraph};
@@ -98,7 +97,6 @@ struct OutlineWalker<'a, G> {
     named_destinations: NamedDestinations,
     page_numbers: PageNumbers,
     page_limit: Option<usize>,
-    omitted_pages: OnceCell<HashSet<ObjectId>>,
     visited: HashSet<ObjectId>,
     visited_count: usize,
     entries: Vec<PdfOutlineEntry>,
@@ -116,7 +114,6 @@ impl<'a, G: ObjectGraph> OutlineWalker<'a, G> {
             named_destinations,
             page_numbers,
             page_limit,
-            omitted_pages: OnceCell::new(),
             visited: HashSet::new(),
             visited_count: 0,
             entries: Vec::new(),
@@ -240,18 +237,7 @@ impl<'a, G: ObjectGraph> OutlineWalker<'a, G> {
         if let Some(&page) = self.page_numbers.get(&id) {
             return ResolvedPageDestination::Page(page);
         }
-        // Only walk beyond the prefix when a bookmark points outside its page map.
-        if let Some(limit) = self.page_limit
-            && self
-                .omitted_pages
-                .get_or_init(|| {
-                    object_graph::page_ids(self.document, None)
-                        .into_iter()
-                        .skip(limit)
-                        .collect()
-                })
-                .contains(&id)
-        {
+        if self.page_limit.is_some() && object_graph::is_page_in_tree(self.document, id) {
             return ResolvedPageDestination::OutsideLimit;
         }
         ResolvedPageDestination::Unresolved
@@ -522,6 +508,48 @@ mod tests {
         assert_eq!(limited[3], full[3]);
         assert_eq!(limited[3].uri.as_ref().unwrap().url, "#page=1");
         assert_eq!(limited[3].page_number, None);
+    }
+
+    #[test]
+    fn limited_outline_does_not_read_intervening_pages() {
+        struct CountingGraph {
+            document: Document,
+            page_reads: std::cell::Cell<usize>,
+        }
+
+        impl ObjectGraph for CountingGraph {
+            fn trailer_entry(&self, key: &[u8]) -> Option<Object> {
+                self.document.trailer_entry(key)
+            }
+            fn stored_object(&self, id: ObjectId) -> Option<Object> {
+                let object = self.document.stored_object(id)?;
+                if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Page") {
+                    self.page_reads.set(self.page_reads.get() + 1);
+                }
+                Some(object)
+            }
+            fn object_count(&self) -> usize {
+                self.document.object_count()
+            }
+            fn xref_start(&self) -> usize {
+                self.document.xref_start
+            }
+        }
+
+        let (mut document, pages) = document_with_pages(300);
+        let last = document.add_object(dictionary! {
+            "Title" => Object::string_literal("Last page"),
+            "Dest" => page_destination(pages[299]),
+        });
+        attach_outlines(&mut document, last);
+        let graph = CountingGraph {
+            document,
+            page_reads: 0.into(),
+        };
+        let entries = extract_outline_entries(&graph, Some(1));
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].uri.is_none());
+        assert_eq!(graph.page_reads.get(), 2);
     }
 
     #[test]

@@ -106,11 +106,14 @@ fn parent_limit_does_not_truncate_an_attached_pdf() {
     let mut parent = Document::load_mem(PDF).unwrap();
     let stream = parent.add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, PDF.to_vec()));
     let filespec = parent.add_object(dictionary! { "EF" => dictionary! { "F" => stream } });
-    parent.catalog_mut().unwrap().set("Names", dictionary! {
-        "EmbeddedFiles" => dictionary! {
-            "Names" => vec![Object::string_literal("child.pdf"), filespec.into()],
+    parent.catalog_mut().unwrap().set(
+        "Names",
+        dictionary! {
+            "EmbeddedFiles" => dictionary! {
+                "Names" => vec![Object::string_literal("child.pdf"), filespec.into()],
+            },
         },
-    });
+    );
     let mut bytes = Vec::new();
     parent.save_to(&mut bytes).unwrap();
     let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
