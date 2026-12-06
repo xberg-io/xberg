@@ -7699,8 +7699,9 @@ fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCo
 /// `emperature`, the `Te` pair pulled `e` back under the `T`. The grid holds `Body Temperature`;
 /// the long piece matches its row, but the short one ends in `T`, which is no cell word, so it
 /// survived as a prose copy after the table. A pair is carried together when the two runs touch
-/// on one baseline, the seam falls between letters or digits, and a covering table carries the
-/// joined word. ~keep
+/// on one baseline, the seam falls between letters (touching digit runs are a split number, not a
+/// kerning pair), the right run is the rest of one word (a run that goes on to further words is
+/// matched, or kept, as the row text it is), and a covering table carries the joined word. ~keep
 fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const MAX_KERN_OVERLAP_EM: f32 = 0.3;
     const MAX_TOUCH_GAP_EM: f32 = 0.1;
@@ -7709,7 +7710,9 @@ fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Ve
         let [left, right] = [&segments[start], &segments[start + 1]];
         let font_size = left.font_size.max(right.font_size).max(1.0);
         let gap = right.x - (left.x + left.width);
-        let splits_a_word = left.text.ends_with(char::is_alphanumeric) && right.text.starts_with(char::is_alphanumeric);
+        let splits_a_word = left.text.ends_with(char::is_alphabetic)
+            && right.text.starts_with(char::is_alphabetic)
+            && !right.text.trim().contains(char::is_whitespace);
         if !splits_a_word
             || !left.is_unrotated()
             || !right.is_unrotated()
