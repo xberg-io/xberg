@@ -1028,6 +1028,15 @@ mod tests {
     }
 }
 
+#[cfg(all(
+    test,
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm")
+))]
+#[path = "../../tests/support/formula_crop.rs"]
+mod formula_crop;
+
 #[cfg(test)]
 mod cooldown_tests {
     use super::{
@@ -1052,12 +1061,12 @@ mod cooldown_tests {
     }
 
     /// Start a test with no recorded failure and the given model stub; the guard resets both.
-    struct Fixture {
+    pub(super) struct Fixture {
         _guard: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Fixture {
-        fn new(stub: fn() -> Result<FormulaModelPaths, String>) -> Self {
+        pub(super) fn new(stub: fn() -> Result<FormulaModelPaths, String>) -> Self {
             let guard = RECORD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             INIT_FAILURES
                 .lock()

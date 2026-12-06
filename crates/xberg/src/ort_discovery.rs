@@ -430,16 +430,42 @@ pub(crate) fn apply_execution_providers(
     builder: ort::session::builder::SessionBuilder,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
+    apply_resolved_execution_provider(
+        builder,
+        resolve_execution_provider(accel),
+        accel.map_or(0, |config| config.device_id),
+    )
+}
+
+#[cfg(ort_session_providers)]
+fn apply_resolved_execution_provider(
+    builder: ort::session::builder::SessionBuilder,
+    provider: crate::core::config::acceleration::ExecutionProviderType,
+    device_id: u32,
+) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
     use crate::core::config::acceleration::ExecutionProviderType;
 
-    let provider = resolve_execution_provider(accel);
-    #[cfg(any(feature = "cuda", feature = "tensorrt"))]
-    let device_id = accel.map(|a| a.device_id).unwrap_or(0);
+    #[cfg(not(any(feature = "cuda", feature = "tensorrt")))]
+    let _ = device_id;
 
     let builder = match provider {
         ExecutionProviderType::Cpu => {
             tracing::debug!("ORT session: CPU execution provider (explicit)");
+            let cpu = ort_environment()
+                .map_err(|error| ort::Error::new(error.to_string()))?
+                .devices()
+                .find(|device| device.ep().is_ok_and(|name| name == "CPUExecutionProvider"))
+                .ok_or_else(|| ort::Error::new("ONNX Runtime did not expose its built-in CPU execution provider"))?;
+            // ~keep ORT's automatic device selection can otherwise register Core ML on macOS.
+            let builder = builder
+                .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+                .map_err(|error| ort::Error::new(error.message()))?;
+            let builder = builder
+                .with_no_environment_execution_providers()
+                .map_err(|error| ort::Error::new(error.message()))?;
             builder
+                .with_devices([cpu], None)
+                .map_err(|error| ort::Error::new(error.message()))?
         }
         #[cfg(target_os = "macos")]
         ExecutionProviderType::CoreMl => register_coreml_strict(builder)?,
@@ -988,7 +1014,8 @@ mod resolution_tests;
     any(
         feature = "paddle-ocr-ort",
         feature = "ner-onnx",
-        all(feature = "sceptre-ocr-ort", feature = "auto-rotate")
+        all(feature = "sceptre-ocr-ort", feature = "auto-rotate"),
+        all(ort_session_providers, feature = "formula-recognition")
     )
 ))]
 mod shared_environment_tests {
@@ -1027,6 +1054,41 @@ mod shared_environment_tests {
         let first = super::ort_environment().expect("environment");
         let second = super::ort_environment().expect("second call must not rebuild");
         assert!(std::ptr::eq(first, second));
+    }
+
+    #[cfg(all(ort_session_providers, feature = "formula-recognition"))]
+    #[test]
+    fn explicit_cpu_executes_only_on_the_builtin_provider() {
+        use crate::core::config::acceleration::ExecutionProviderType;
+        use ort::session::{Session, builder::GraphOptimizationLevel};
+        use ort::value::Tensor;
+
+        let environment = super::ort_environment().expect("ONNX Runtime environment");
+        let profile = tempfile::tempdir().expect("temporary ONNX Runtime profile directory");
+        let builder = Session::builder(environment).expect("session builder");
+        let mut session = super::apply_resolved_execution_provider(builder, ExecutionProviderType::Cpu, 0)
+            .expect("explicit CPU session options")
+            .with_optimization_level(GraphOptimizationLevel::Disable)
+            .expect("keep the identity operator in the profile")
+            .with_profiling(profile.path().join("identity"))
+            .expect("enable profiling")
+            .commit_from_memory(&identity_model())
+            .expect("identity session");
+
+        let input = Tensor::from_array(([1usize], vec![42.0f32])).expect("identity input");
+        let outputs = session.run(ort::inputs!["x" => input]).expect("identity inference");
+        let (_, output) = outputs["y"].try_extract_tensor::<f32>().expect("identity output");
+        assert_eq!(output, &[42.0]);
+        drop(outputs);
+
+        let file = session.end_profiling().expect("finished ONNX Runtime profile");
+        let events: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(file).expect("read profile")).expect("parse profile");
+        let providers: Vec<_> = events
+            .iter()
+            .filter_map(|event| event["args"]["provider"].as_str())
+            .collect();
+        assert_eq!(providers, ["CPUExecutionProvider"]);
     }
 
     #[cfg(feature = "paddle-ocr-ort")]

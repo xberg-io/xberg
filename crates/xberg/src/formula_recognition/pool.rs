@@ -166,6 +166,80 @@ mod tests {
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    mod cpu_retry {
+        use super::super::RECOGNIZERS;
+        use crate::core::config::acceleration::ExecutionProviderType;
+        use crate::formula_recognition::{
+            FormulaModelPaths, cooldown_tests::Fixture, ensure_models, formula_crop::render_test_formula,
+            recognize_crop_pooled, recognize_with_cpu_retry,
+        };
+        use std::sync::PoisonError;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static MODEL_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+        fn load_real_models() -> Result<FormulaModelPaths, String> {
+            MODEL_LOADS.fetch_add(1, Ordering::SeqCst);
+            ensure_models()
+        }
+
+        struct FreshPool;
+
+        impl FreshPool {
+            fn new() -> Self {
+                Self::clear_idle();
+                Self
+            }
+
+            fn clear_idle() {
+                RECOGNIZERS.lock().unwrap_or_else(PoisonError::into_inner).idle.clear();
+            }
+        }
+
+        impl Drop for FreshPool {
+            fn drop(&mut self) {
+                Self::clear_idle();
+            }
+        }
+
+        #[test]
+        #[ignore = "requires ONNX Runtime and the RapidLaTeXOCR model weights"]
+        #[serial_test::serial]
+        fn repeated_crops_recover_through_the_same_cpu_recognizer() {
+            let _fixture = Fixture::new(load_real_models);
+            let _pool = FreshPool::new();
+            MODEL_LOADS.store(0, Ordering::SeqCst);
+
+            let formula = render_test_formula();
+            let blank = image::RgbImage::from_pixel(96, 48, image::Rgb([255; 3]));
+            let recover = |crop: &image::RgbImage| {
+                let (latex, warning) = recognize_with_cpu_retry(None, |attempt| {
+                    if attempt.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu) {
+                        recognize_crop_pooled(crop, attempt)
+                    } else {
+                        Err("simulated automatic provider failure".to_owned())
+                    }
+                })
+                .expect("the real CPU model must recover the crop");
+                let warning = warning.expect("the first failure must be retained");
+                assert_eq!(warning.source, "formula_recognition");
+                assert!(warning.message.contains("simulated automatic provider failure"));
+                latex
+            };
+
+            let latex = recover(&formula).expect("a formula-shaped crop yields LaTeX");
+            assert!(!latex.is_empty());
+            assert_eq!(recover(&blank), None);
+            assert_eq!(recover(&formula).as_deref(), Some(latex.as_str()));
+            assert_eq!(
+                MODEL_LOADS.load(Ordering::SeqCst),
+                1,
+                "all three crops used one model load"
+            );
+        }
+    }
+
     fn pool<T>(capacity: usize) -> Arc<(Mutex<ResourcePool<T>>, Condvar)> {
         Arc::new((Mutex::new(ResourcePool::new(capacity)), Condvar::new()))
     }
