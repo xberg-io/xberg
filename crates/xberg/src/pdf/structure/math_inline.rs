@@ -942,6 +942,12 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_a_spaced_brace_pair_whole() {
+        assert_eq!(spans("then { x = 0 } is true."), ["{ x = 0 }"]);
+        assert_eq!(spans("then x = {0 } is true."), ["x = {0 }"]);
+    }
+
+    #[test]
     fn should_keep_a_trailing_arithmetic_operator_outside_a_spaced_bracket_pair() {
         assert_eq!(spans("then x = ( 0 ) + is true."), ["x = ( 0 )"]);
         assert!(spans("then x = ( 0 + is true.").is_empty());
@@ -1071,6 +1077,7 @@ mod tests {
         assert!(spans("then x = (0] is true.").is_empty());
         assert!(spans("then x = [0) is true.").is_empty());
         assert!(spans("then x \u{2208} {0, 1) is true.").is_empty());
+        assert!(spans("then x \u{2208} {0, 1] is true.").is_empty());
         assert!(spans("then x = [0, 1, (2)) is true.").is_empty());
     }
 
