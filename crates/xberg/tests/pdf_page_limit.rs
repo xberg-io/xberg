@@ -123,6 +123,14 @@ async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
     let full = extract_with_input_options(input(None), &cfg).await.unwrap();
     assert!(full.results[0].content.contains("Last page body"));
 
+    let batch = xberg::extract_batch_with_input_options(vec![input(Some(1)), input(None)], &cfg)
+        .await
+        .unwrap();
+    assert!(batch.errors.is_empty());
+    assert!(batch.results[0].content.contains("First page body"));
+    assert!(!batch.results[0].content.contains("Last page body"));
+    assert!(batch.results[1].content.contains("Last page body"));
+
     token.cancel();
     assert!(matches!(
         extract_with_input_options(input(Some(1)), &cfg).await,
@@ -166,6 +174,12 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
     let pages = pdf.get_pages();
     let first = pages[&1];
     let last = pages[&3];
+    // The page remains in /Kids but cannot be located by following /Parent.
+    pdf.get_object_mut(last)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .remove(b"Parent");
     let image = pdf.add_object(Stream::new(
         dictionary! {
             "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
@@ -200,6 +214,7 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
     pdf.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => section });
     pdf.catalog_mut().unwrap().set("StructTreeRoot", root);
     for page_entry in [None, Some(Object::Null), Some(Object::Reference(pdf.new_object_id()))] {
+        let has_explicit_page = page_entry.is_some();
         if let Some(entry) = page_entry {
             pdf.get_object_mut(visible)
                 .unwrap()
@@ -217,13 +232,92 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
                 ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
             request.pdf_page_limit = limit;
             let images = run(request, &config).unwrap().images.unwrap();
-            assert_eq!(images[0].description.as_deref(), Some("first page figure"));
+            let expected = if has_explicit_page && limit.is_some() {
+                None
+            } else {
+                Some("first page figure")
+            };
+            assert_eq!(images[0].description.as_deref(), expected);
             if limit.is_none() {
                 assert_eq!(images[1].description.as_deref(), Some("last page figure"));
             } else {
                 assert_eq!(images.len(), 1);
             }
         }
+    }
+}
+
+#[test]
+fn shared_radio_value_requires_a_retained_selected_widget() {
+    use lopdf::{Document, Object, dictionary};
+
+    let mut pdf = Document::load_mem(PDF).unwrap();
+    let pages = pdf.get_pages();
+    let parent = pdf.new_object_id();
+    let first_widget = pdf.add_object(dictionary! {
+        "Subtype" => "Widget", "P" => pages[&1], "Parent" => parent,
+        "Rect" => vec![10.into(), 10.into(), 20.into(), 20.into()],
+    });
+    let last_widget = pdf.add_object(dictionary! {
+        "Subtype" => "Widget", "P" => pages[&3], "Parent" => parent,
+        "Rect" => vec![10.into(), 10.into(), 20.into(), 20.into()],
+    });
+    for (page, widget) in [(pages[&1], first_widget), (pages[&3], last_widget)] {
+        pdf.get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![Object::Reference(widget)]);
+    }
+    pdf.set_object(
+        parent,
+        dictionary! {
+            "FT" => "Btn", "T" => Object::string_literal("answer"), "Ff" => 1 << 15,
+            "Kids" => vec![Object::Reference(first_widget), Object::Reference(last_widget)],
+        },
+    );
+    pdf.catalog_mut()
+        .unwrap()
+        .set("AcroForm", dictionary! { "Fields" => vec![Object::Reference(parent)] });
+
+    let mut cfg = config("native");
+    cfg.output_format = xberg::core::config::OutputFormat::Markdown;
+    for (first_state, last_state, selected, expected) in [
+        ("Off", "LateSelection", "LateSelection", None),
+        ("EarlySelection", "Off", "EarlySelection", Some("EarlySelection")),
+    ] {
+        for (object, key, state) in [
+            (first_widget, "AS", first_state),
+            (last_widget, "AS", last_state),
+            (parent, "V", selected),
+        ] {
+            pdf.get_object_mut(object)
+                .unwrap()
+                .as_dict_mut()
+                .unwrap()
+                .set(key, Object::Name(state.as_bytes().to_vec()));
+        }
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        let request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+        let full = run(request.clone(), &cfg).unwrap();
+        assert!(
+            full.form_fields
+                .iter()
+                .any(|field| field.value.as_deref() == Some(selected))
+        );
+
+        let mut limited_request = request;
+        limited_request.pdf_page_limit = Some(1);
+        let limited = run(limited_request, &cfg).unwrap();
+        assert!(limited.form_fields.iter().any(|field| field.name == "answer"));
+        assert!(
+            limited
+                .form_fields
+                .iter()
+                .all(|field| field.value.as_deref() == expected)
+        );
+        assert_eq!(limited.content.contains(selected), expected.is_some());
     }
 }
 
@@ -235,8 +329,9 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     let page_tree = pdf.new_object_id();
     let first_page = pdf.new_object_id();
     let second_page = pdf.new_object_id();
+    let widget_subtype = pdf.add_object(Object::Name(b"Widget".to_vec()));
     let first_field = pdf.add_object(dictionary! {
-        "Subtype" => "Widget", "FT" => "Ch", "P" => first_page,
+        "Subtype" => widget_subtype, "FT" => "Ch", "P" => first_page,
         "T" => Object::string_literal("visible"), "Ff" => 1 << 21,
         "V" => vec![Object::string_literal("first choice"), Object::string_literal("second choice")],
         "Rect" => vec![10.into(), 10.into(), 150.into(), 30.into()],

@@ -375,6 +375,109 @@ extra_paths = [
   "Cargo.toml",
 ]
 
+# Alef 0.132.8 emits these two page-limit boundary checks incorrectly. Apply
+# the narrow corrections after binding generation until its templates handle them. ~keep
+[[workspace.sync.text_replacements]]
+path = "crates/xberg-ffi/src/lib.rs"
+search = '''(fn xberg_extract_input_with_options_has_pdf_page_limit\(handle: AlefHandle\) -> i32 \{\n    catch_ffi_panic\(-1, \|\| \{\n        if handle == 0 \{\n)(?:            set_handle_error\(&HandleError::InvalidZero\);\n)?(            return -1;)'''
+replace = '''${1}            set_handle_error(&HandleError::InvalidZero);
+${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "packages/ruby/ext/xberg_rb/src/lib.rs"
+search = '''(pdf_page_limit: match kwargs\.get\(ruby\.to_symbol\("pdf_page_limit"\)\)\.filter\(\|v\| !v\.is_nil\(\)\) \{\n)(?:                Some\(v\) if magnus::Integer::from_value\(v\)\.is_none\(\) => \{[\s\S]*?\n                \}\n)?(                Some\(v\) => Some\(i64::try_convert)'''
+replace = '''${1}                Some(v) if magnus::Integer::from_value(v).is_none() => {
+                    return Err(magnus::Error::new(
+                        ruby.exception_type_error(),
+                        "invalid value for `pdf_page_limit`: expected an Integer",
+                    ));
+                }
+${2}'''
+
+# Correct the page-limit entries whose public types differ from Alef's inferred types. ~keep
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-c.md"
+search = '''(?m)^\| `pdf_page_limit` \| .*\n(?:\nSet `pdf_page_limit` in the options JSON.*\n)?'''
+replace = '''| `pdf_page_limit` | `int64_t` getter | Absent | Read this optional value with `xberg_extract_input_with_options_pdf_page_limit`. |
+
+Set `pdf_page_limit` in the options JSON passed to `xberg_extract_input_with_options_from_json` or `xberg_extract_batch_with_input_options_json`. Call `xberg_extract_input_with_options_has_pdf_page_limit` before reading it. The presence check returns `1` for present, `0` for absent, and `-1` for an invalid handle. Use `xberg_last_error_code` for details.
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?\*\*Signature:\*\*\n\n)```dart\n.*?\n```\n\n\*\*Example:\*\*\n\n```dart\n.*?\n```'''
+replace = '''${1}```dart
+static Future<ExtractionResult> extractWithInputOptions(
+  ExtractInputWithOptions input, {
+  ExtractionConfig? config,
+})
+```
+
+**Example:**
+
+```dart
+final input = ExtractInput(kind: ExtractInputKind.uri, uri: 'report.pdf');
+final result = await XbergBridge.extractWithInputOptions(
+  ExtractInputWithOptions(input: input, pdfPageLimit: 2),
+);
+```'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?^\| `config` \| `ExtractionConfig\??` \| )(?:Yes|No)'''
+replace = '''${1}No'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-go.md"
+search = '''(?ms)(?:^#### ExtractInputWithOptions\n.*?^---\n\n)?^#### ExtractedDocument$'''
+replace = '''#### ExtractInputWithOptions
+
+Input type accepted by `ExtractBatchWithInputOptions`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `Input` | `*ExtractInput` | The bytes or URI input, including per-input overrides. |
+| `UseLayoutForMarkdown` | `*bool` | Optional override for PDF layout extraction. |
+
+For a page limit, use `ExtractBatchWithPageLimits` with `ExtractInputWithPageLimit`, which embeds the two-field type and adds `PdfPageLimit *int64`.
+
+---
+
+#### ExtractedDocument'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-java.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `@Nullable Long` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-kotlin-android.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `Long\?` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-rust.md"
+search = '''(?m)^(?:let mut input = ExtractInputWithOptions::new\(ExtractInput::from_uri\("document\.pdf"\)\);\ninput\.pdf_page_limit = Some\(2\);\n)?let result = extract_with_input_options\((?:ExtractInputWithOptions::default\(\)|input), &ExtractionConfig::default\(\)\)\.await\?;$'''
+replace = '''let mut input = ExtractInputWithOptions::new(ExtractInput::from_uri("document.pdf"));
+input.pdf_page_limit = Some(2);
+let result = extract_with_input_options(input, &ExtractionConfig::default()).await?;'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-typescript.md"
+search = '''(?m)^(\| `pdfPageLimit` \| )`number(?: \\\| null)?` \| (?:`null`|Omitted)( \| .*)$'''
+replace = '''${1}`number` | Omitted${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-wasm.md"
+search = '''(?m)^Uses the same fields and semantics as (?:`ExtractInputWithOptions`|\[`ExtractInputWithOptions`\]\([^()\n]+#extractinputwithoptions\))\. This is$'''
+replace = '''Uses the same fields and semantics as [`ExtractInputWithOptions`](/reference/types/#extractinputwithoptions). This is'''
+
 [workspace.poly]
 exclude = [
   # ai-rulez verifies generated bytes; formatting these manifests would invalidate provenance. ~keep
@@ -2509,8 +2612,8 @@ exclude_functions = [
 ]
 
 [crates.dart]
-# The single-input entry point changes FRB's function-name hash so an old
-# two-field input codec cannot initialize against the page-limit bridge. ~keep
+# Export the single-input entry point to change FRB's function-name hash.
+# That hash separates the old two-field codec from the page-limit bridge. ~keep
 pubspec_name = "xberg"
 lib_name = "xberg"
 style = "frb"

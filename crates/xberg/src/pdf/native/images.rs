@@ -659,7 +659,8 @@ pub(crate) fn extract_images_with_data(
     // Tagged-PDF `/Alt` text for `Figure` structure elements, keyed by 0-based page
     // index (issue #62). Empty for the (common) untagged-PDF case. It needs `&mut`, so
     // it runs before the page pass reborrows the document as a shared reference. ~keep
-    let alt_text_by_page = super::hierarchy::extract_figure_alt_text_by_page(doc, page_count);
+    let page_limited = cancel_token.is_some_and(|token| token.pdf_page_limit.is_some());
+    let alt_text_by_page = super::hierarchy::extract_figure_alt_text_by_page(doc, page_count, page_limited);
     let doc: &NativeDocument = doc;
 
     let per_page = extract_all_page_images(

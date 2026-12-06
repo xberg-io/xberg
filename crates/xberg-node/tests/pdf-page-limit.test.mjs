@@ -45,6 +45,24 @@ test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid 
   }
 });
 
+test("typed options can retain inherited input and layout getters", async () => {
+  const bytes = await readFile(fixture);
+  const options = Object.create({
+    get input() {
+      return { kind: xberg.ExtractInputKind.Bytes, bytes, mimeType: "application/pdf" };
+    },
+    get useLayoutForMarkdown() {
+      return false;
+    },
+  });
+  options.pdfPageLimit = 2;
+
+  const result = await extractBatchWithInputOptions([options], { disableOcr: true, useCache: false });
+  assert.deepEqual(result.errors ?? [], []);
+  assert.match(result.results[0].content, /First page body/);
+  assert.doesNotMatch(result.results[0].content, /Last page body/);
+});
+
 test("legacy argument conversion errors are synchronous", () => {
   for (const extract of [xberg.extractBatchWithInputOptions, extractBatchWithInputOptions]) {
     assert.throws(() => extract([{ input: { kind: "invalid" } }], {}), { code: "InvalidArg" });

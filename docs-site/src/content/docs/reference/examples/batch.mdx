@@ -74,6 +74,7 @@ In Java and Kotlin (Android), pass the input options to `Xberg.extractBatchWithI
 Both bindings retain the two-field `ExtractInputWithOptions` API.
 
 ```java
+var config = ExtractionConfig.builder().build();
 var result = Xberg.extractBatchWithInputOptionsJson("""
     [{"input":{"kind":"uri","uri":"file:///data/report.pdf"},"pdf_page_limit":2}]
     """, config);
@@ -89,4 +90,5 @@ original page count. `counts.pages` reports that original count even when PDF me
 extraction is disabled. Omitting the limit reads the full document. Specify a
 positive page count. The security limit `max_pages` applies to the full PDF.
 When a PDF is truncated, `form_fields` includes AcroForm fields associated with
-widgets on the retained pages. XFA fields have no page attribution and are omitted.
+widgets on the retained pages. A shared button field includes a selection only if a retained widget is selected.
+XFA fields have no page attribution and are omitted.

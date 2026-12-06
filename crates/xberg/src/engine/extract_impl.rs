@@ -236,7 +236,7 @@ pub(crate) async fn extract_with_layout_pages(
 fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &ExtractionConfig) -> Result<ExtractionConfig> {
     config.validate()?;
     validate_input_overrides(std::slice::from_ref(input))?;
-    let mut resolved = resolve_input_config(input, config);
+    let mut resolved = resolve_input_config(input, config)?;
     // ~keep Explicit page selection opts into layout even when the ordinary native route leaves it disabled.
     resolved.use_layout_for_markdown = true;
     resolved.layout.get_or_insert_with(Default::default);
@@ -268,7 +268,10 @@ fn input_cache_dependency<I: BatchInputRef>(input: &I, config: &ExtractionConfig
         }
         _ => None,
     };
-    CacheDependency::for_config(&effective_input_config(input, config), mime.as_deref())
+    let Ok(config) = effective_input_config(input, config) else {
+        return CacheDependency::default();
+    };
+    CacheDependency::for_config(&config, mime.as_deref())
 }
 
 /// Derive a content-hash cache key for `input`, or `None` when the input is not
@@ -288,7 +291,7 @@ fn content_cache_key<I: BatchInputRef>(item: &I, base_config: &ExtractionConfig)
         return None;
     }
     let bytes = input.bytes.as_deref()?;
-    let resolved_config = effective_input_config(item, base_config);
+    let resolved_config = effective_input_config(item, base_config).ok()?;
     // A findings file is mutable external input whose contents are absent from the cache key. ~keep
     if resolved_config
         .redaction
@@ -503,7 +506,7 @@ async fn extract_batch_sequential<I: BatchInputRef>(
 
     for (index, input) in inputs.into_iter().enumerate() {
         let source = input_source(input.input());
-        let resolved_config = resolve_input_config(&input, config);
+        let resolved_config = resolve_input_config(&input, config)?;
         let item = Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
 
         #[cfg(feature = "otel")]
@@ -564,7 +567,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
         #[cfg(feature = "url-ingestion")]
         {
             if let Some(uri) = shared_group_uri(input.input()) {
-                let resolved_config = resolve_input_config(&input, &base_config);
+                let resolved_config = resolve_input_config(&input, &base_config)?;
                 if resolved_config.url.mode == base_config.url.mode
                     && super::crawl_handle::crawl_fingerprint(&resolved_config.url.crawl) == base_crawl_fingerprint
                 {
@@ -594,7 +597,16 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
         let base_config = Arc::clone(&task_config);
         let progress = Arc::clone(&progress);
         async move {
-            let resolved_config = resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget);
+            let resolved_config = match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
+                Ok(config) => config,
+                Err(error) => {
+                    return BatchItemResult {
+                        index,
+                        source,
+                        result: Err(error),
+                    };
+                }
+            };
             let timeout_secs = resolved_config.extraction_timeout_secs;
             let cancel_token = resolved_config.cancel_token.clone();
             let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
@@ -694,7 +706,9 @@ async fn prioritize_pending_batch_items<I: BatchInputRef>(
                 costs[position] = input.bytes.as_ref().map(|bytes| bytes.len() as u64);
             }
             ExtractInputKind::Uri => {
-                let effective_config = effective_input_config(item, base_config);
+                let Ok(effective_config) = effective_input_config(item, base_config) else {
+                    continue;
+                };
                 let cancelled = effective_config
                     .cancel_token
                     .as_ref()
@@ -801,7 +815,9 @@ fn classify_layout_batch<'a, I: BatchInputRef + 'a>(
         let mut input_count = 0;
         for input in inputs {
             input_count += 1;
-            let effective = effective_input_config(input, config);
+            let Ok(effective) = effective_input_config(input, config) else {
+                continue;
+            };
             let pdf_evidence = pdf_batch_evidence(input.input());
             let markdown_pdf = effective.layout.is_some()
                 && effective.use_layout_for_markdown
@@ -1223,25 +1239,28 @@ async fn extract_one<I: BatchInputRef>(
     base_config: &ExtractionConfig,
     index: usize,
 ) -> Result<ExtractionResult> {
-    let config = resolve_input_config(&input, base_config);
+    let config = resolve_input_config(&input, base_config)?;
     extract_one_resolved(input.into_input(), &config, index).await
 }
 
 fn validate_input_options<'a, I: BatchInputRef>(inputs: impl IntoIterator<Item = &'a I>) -> Result<()> {
     for input in inputs {
-        if let Some(limit) = input.pdf_page_limit() {
-            if limit <= 0 {
-                return Err(XbergError::validation("pdf_page_limit must be greater than zero"));
-            }
-            if usize::try_from(limit).is_err() {
-                return Err(XbergError::validation(
-                    "pdf_page_limit exceeds the supported page range",
-                ));
-            }
-        }
+        validated_pdf_page_limit(input.pdf_page_limit())?;
         validate_input_overrides(std::iter::once(input.input()))?;
     }
     Ok(())
+}
+
+fn validated_pdf_page_limit(limit: Option<i64>) -> Result<Option<usize>> {
+    let Some(limit) = limit else {
+        return Ok(None);
+    };
+    if limit <= 0 {
+        return Err(XbergError::validation("pdf_page_limit must be greater than zero"));
+    }
+    usize::try_from(limit)
+        .map(Some)
+        .map_err(|_| XbergError::validation("pdf_page_limit exceeds the supported page range"))
 }
 
 /// Validate the page settings and layout model of each input that overrides them.
@@ -1260,26 +1279,26 @@ fn validate_input_overrides<'a>(inputs: impl IntoIterator<Item = &'a ExtractInpu
     Ok(())
 }
 
-fn resolve_input_config<I: BatchInputRef>(input: &I, base_config: &ExtractionConfig) -> ExtractionConfig {
-    let mut resolved = effective_input_config(input, base_config).into_owned();
+fn resolve_input_config<I: BatchInputRef>(input: &I, base_config: &ExtractionConfig) -> Result<ExtractionConfig> {
+    let mut resolved = effective_input_config(input, base_config)?.into_owned();
     // Install a token here, before this item's own timeout wrapper (`run_batch_item`,
     // `finalize_shared_item`) races against `extract_file`/`extract_bytes`'s inner
     // timeout — the outer wrapper starts first and has the same duration, so it always
     // wins that race, and its `token.cancel()` needs the SAME token this config's
     // extractor checkpoints observe. See `ExtractionConfig::ensure_cancel_token`.
     resolved.ensure_cancel_token();
-    resolved
+    Ok(resolved)
 }
 
 fn effective_input_config<'a, I: BatchInputRef>(
     input: &'a I,
     base_config: &'a ExtractionConfig,
-) -> Cow<'a, ExtractionConfig> {
+) -> Result<Cow<'a, ExtractionConfig>> {
     let mut resolved = match input.input().config.as_ref() {
         Some(overrides) => Cow::Owned(base_config.with_file_overrides(overrides)),
         None => Cow::Borrowed(base_config),
     };
-    if let Some(limit) = input.pdf_page_limit().and_then(|limit| usize::try_from(limit).ok()) {
+    if let Some(limit) = validated_pdf_page_limit(input.pdf_page_limit())? {
         resolved
             .to_mut()
             .cancel_token
@@ -1289,18 +1308,21 @@ fn effective_input_config<'a, I: BatchInputRef>(
     if let Some(use_layout_for_markdown) = input.use_layout_for_markdown() {
         resolved.to_mut().use_layout_for_markdown = use_layout_for_markdown;
     }
-    resolved
+    Ok(resolved)
 }
 
 /// Resolve config for batch items, taking Arc<ExtractionConfig> to avoid unnecessary clones.
 /// When there are no per-item overrides, this returns Arc::clone (cheap reference increment)
 /// rather than cloning the inner ExtractionConfig.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn resolve_input_config_arc<I: BatchInputRef>(input: &I, base_config: &Arc<ExtractionConfig>) -> Arc<ExtractionConfig> {
-    match effective_input_config(input, base_config) {
+fn resolve_input_config_arc<I: BatchInputRef>(
+    input: &I,
+    base_config: &Arc<ExtractionConfig>,
+) -> Result<Arc<ExtractionConfig>> {
+    Ok(match effective_input_config(input, base_config)? {
         Cow::Owned(resolved) => Arc::new(resolved),
         Cow::Borrowed(_) => Arc::clone(base_config),
-    }
+    })
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1308,8 +1330,8 @@ fn resolve_batch_input_config<I: BatchInputRef>(
     input: &I,
     base_config: &Arc<ExtractionConfig>,
     thread_budget: usize,
-) -> Arc<ExtractionConfig> {
-    let resolved = resolve_input_config_arc(input, base_config);
+) -> Result<Arc<ExtractionConfig>> {
+    let resolved = resolve_input_config_arc(input, base_config)?;
     let needs_thread_budget =
         crate::core::config::concurrency::resolve_thread_budget(resolved.concurrency.as_ref()) != thread_budget;
     // See `ExtractionConfig::ensure_cancel_token` and `resolve_input_config`: this
@@ -1317,7 +1339,7 @@ fn resolve_batch_input_config<I: BatchInputRef>(
     // checkpoints observe, installed before that wrapper races `extract_one_resolved`.
     let needs_cancel_token = resolved.extraction_timeout_secs.is_some() && resolved.cancel_token.is_none();
     if !needs_thread_budget && !needs_cancel_token {
-        return resolved;
+        return Ok(resolved);
     }
 
     let mut resolved = Arc::unwrap_or_clone(resolved);
@@ -1332,7 +1354,7 @@ fn resolve_batch_input_config<I: BatchInputRef>(
         });
     }
     resolved.ensure_cancel_token();
-    Arc::new(resolved)
+    Ok(Arc::new(resolved))
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

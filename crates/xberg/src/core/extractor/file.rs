@@ -1158,6 +1158,22 @@ mod cache_key_tests {
     }
 
     #[test]
+    fn pdf_page_prefixes_have_distinct_file_and_bytes_cache_config_keys() {
+        let key = |limit| {
+            let mut token = crate::cancellation::CancellationToken::new();
+            token.pdf_page_limit = limit;
+            let config = ExtractionConfig {
+                cancel_token: Some(token),
+                ..Default::default()
+            };
+            hash_extraction_config(&config, "application/pdf")
+        };
+        assert_ne!(key(None), key(Some(1)));
+        assert_ne!(key(Some(1)), key(Some(2)));
+        assert_ne!(key(None), key(Some(2)));
+    }
+
+    #[test]
     fn source_name_changes_the_cache_key() {
         let a = ExtractionConfig {
             source_name: Some("snippet.py".to_string()),

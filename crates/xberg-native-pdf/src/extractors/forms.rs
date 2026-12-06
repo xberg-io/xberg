@@ -6,7 +6,7 @@
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 const MAX_FIELD_DEPTH: usize = 64;
 const MAX_FIELD_COUNT: usize = 100_000;
@@ -24,7 +24,7 @@ thread_local! {
 struct FieldWalk<'a> {
     visited: HashSet<ObjectRef>,
     visited_fields: usize,
-    visible_fields: Option<&'a HashSet<ObjectRef>>,
+    visible_fields: Option<&'a HashMap<ObjectRef, HashSet<String>>>,
     /// Keep choice values as export values (what FDF/XFDF `/V` must carry) instead of display text.
     export_values: bool,
 }
@@ -324,7 +324,7 @@ impl FormExtractor {
         {
             return Ok(Vec::new());
         }
-        let mut visible_fields = HashSet::new();
+        let mut visible_fields = HashMap::<ObjectRef, HashSet<String>>::new();
         for index in 0..doc.page_count()? {
             let Ok(page) = doc.get_page_shared(index) else {
                 continue;
@@ -343,15 +343,33 @@ impl FormExtractor {
                     continue;
                 };
                 let Some(dict) = widget.as_dict() else { continue };
-                if dict.get("Subtype").and_then(Object::as_name) != Some("Widget") {
+                if !dict
+                    .get("Subtype")
+                    .and_then(|subtype| Self::resolve_object(doc, subtype).ok())
+                    .is_some_and(|subtype| subtype.as_name() == Some("Widget"))
+                {
                     continue;
                 }
-                visible_fields.insert(reference);
+                // /AS identifies the selected appearance on this widget. Reading only
+                // retained annotations keeps a shared field's selection page-scoped.
+                let state = dict
+                    .get("AS")
+                    .and_then(|state| Self::resolve_object(doc, state).ok())
+                    .and_then(|state| state.as_name().filter(|name| *name != "Off").map(str::to_owned));
+                let states = visible_fields.entry(reference).or_default();
+                states.extend(state.iter().cloned());
                 let mut parent = dict.get("Parent").and_then(Object::as_reference);
                 for _ in 0..MAX_PARENT_DEPTH {
                     let Some(reference) = parent else { break };
-                    if !visible_fields.insert(reference) {
-                        break;
+                    match visible_fields.entry(reference) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(state.iter().cloned().collect());
+                        }
+                        Entry::Occupied(mut entry) => {
+                            if state.as_ref().is_none_or(|name| !entry.get_mut().insert(name.clone())) {
+                                break;
+                            }
+                        }
                     }
                     let Ok(field) = doc.load_object_shared(reference) else {
                         break;
@@ -369,7 +387,7 @@ impl FormExtractor {
     fn extract_fields_impl(
         doc: &PdfDocument,
         export_values: bool,
-        visible_fields: Option<&HashSet<ObjectRef>>,
+        visible_fields: Option<&HashMap<ObjectRef, HashSet<String>>>,
     ) -> Result<Vec<FormField>> {
         let catalog = doc.catalog()?;
         let catalog_dict = catalog
@@ -439,7 +457,7 @@ impl FormExtractor {
     ) -> Result<()> {
         let object_ref = field_ref.as_reference();
         if let Some(visible_fields) = walk.visible_fields
-            && object_ref.is_none_or(|reference| !visible_fields.contains(&reference))
+            && object_ref.is_none_or(|reference| !visible_fields.contains_key(&reference))
         {
             return Ok(());
         }
@@ -481,7 +499,19 @@ impl FormExtractor {
             return Ok(());
         }
 
-        let attrs = Self::extract_field_attributes(doc, field_dict, &field_type, !walk.export_values);
+        let mut attrs = Self::extract_field_attributes(doc, field_dict, &field_type, !walk.export_values);
+        // A merged widget/field with its own value is already scoped by its
+        // annotation. For shared buttons, require a retained widget to select /V.
+        if field_type == FieldType::Button
+            && (has_kids || !field_dict.contains_key("V"))
+            && let Some(states) = walk.visible_fields.and_then(|fields| fields.get(&object_ref?))
+            && let Some(value) = Self::inherited_attr(doc, field_dict, "V")
+            && let Some(name) = value.as_name()
+            && name != "Off"
+            && !states.contains(name)
+        {
+            attrs.value = FieldValue::None;
+        }
 
         let form_field = FormField {
             name: partial_name,
