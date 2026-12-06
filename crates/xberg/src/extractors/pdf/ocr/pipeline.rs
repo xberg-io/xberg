@@ -433,6 +433,8 @@ fn push_mixed_ocr_page_failure_warning(
 pub(crate) struct FailedOcrRun {
     pub(crate) error: crate::XbergError,
     pub(crate) page_failures: Vec<crate::types::OcrPageFailure>,
+    /// Refusal from the document VLM allowance when the pipeline yielded no usable stage.
+    pub(crate) vlm_escalation_refusal: Option<Box<str>>,
     /// Count from the single-page native-ink rejection, when that caused the run to fail.
     pub(crate) unrecovered_glyphs_on_page_one: usize,
 }
@@ -446,6 +448,7 @@ impl From<crate::XbergError> for FailedOcrRun {
         Self {
             error,
             page_failures: Vec::new(),
+            vlm_escalation_refusal: None,
             unrecovered_glyphs_on_page_one: 0,
         }
     }
@@ -1281,7 +1284,6 @@ struct MixedOcrContext<'a> {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     orientation_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
     pipeline_stage_config: ExtractionConfig,
-    vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
     backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     direct_prose_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
@@ -1641,11 +1643,6 @@ impl<'a> MixedOcrContext<'a> {
             }
         }
 
-        let vlm_escalation = routing
-            .ocr_config_resolved
-            .vlm_escalation_max_pages
-            .map(|limit| std::sync::Arc::new(super::vlm_escalation::VlmEscalationBudget::new(limit)));
-
         Ok(Some(Self {
             native_text,
             boundaries,
@@ -1675,7 +1672,6 @@ impl<'a> MixedOcrContext<'a> {
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             orientation_retry: routing.orientation_retry,
             pipeline_stage_config: routing.pipeline_stage_config,
-            vlm_escalation,
             backend: routing.backend,
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             direct_prose_retry: routing.direct_prose_retry,
@@ -1842,7 +1838,6 @@ impl<'a> MixedOcrContext<'a> {
                 .single_native_type0_page
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
-            vlm_escalation: self.vlm_escalation.clone(),
             ..Default::default()
         }
     }
@@ -3177,7 +3172,6 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
-                vlm_escalation: self.vlm_escalation.clone(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -6467,8 +6461,6 @@ pub(crate) struct PageOcrHints {
     pub(crate) single_native_type0_page: Option<std::sync::Arc<str>>,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) native_coverage_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
-    /// Pages left for automatic VLM escalation in this document; `None` is unlimited.
-    pub(crate) vlm_escalation: Option<std::sync::Arc<super::vlm_escalation::VlmEscalationBudget>>,
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -6580,6 +6572,7 @@ fn lost_glyph_ocr_rejection(lost: usize) -> FailedOcrRun {
             source: None,
         },
         page_failures: Vec::new(),
+        vlm_escalation_refusal: None,
         unrecovered_glyphs_on_page_one: lost,
     }
 }
@@ -8677,6 +8670,32 @@ struct PipelineStageInputs<'a> {
     detached_page: Option<DetachedOcrPage<'a>>,
 }
 
+/// The zero-based document pages one pipeline stage reads in a run: the detached page of a page
+/// route, else every passed image and every page of the PDF in `content`. `None` when they cannot
+/// be counted.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<usize>> {
+    let start = inputs.page_index_offset;
+    if inputs.detached_page.is_some() {
+        return Some(start..start + 1);
+    }
+    let images = inputs.images.map_or(0, <[image::DynamicImage]>::len);
+    let document_pages = match inputs.content {
+        Some(content) => pdf_page_count(content)?,
+        None => 0,
+    };
+    let pages = images.max(document_pages);
+    (pages > 0).then(|| start..start + pages)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn pdf_page_count(content: &[u8]) -> Option<usize> {
+    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
+        .ok()?
+        .page_count()
+        .ok()
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn can_skip_blank_automatic_paddle_raster(images: Option<&[image::DynamicImage]>) -> bool {
     #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
@@ -9029,11 +9048,6 @@ async fn run_ocr_pipeline_stages(
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     let sparse_trial = false;
 
-    let vlm_escalation = inputs
-        .page_ocr_hints
-        .as_ref()
-        .and_then(|hints| hints.vlm_escalation.clone());
-
     let mut escalation_skips: Vec<String> = Vec::new();
 
     for (stage_position, stage) in available_stages.iter().enumerate() {
@@ -9042,22 +9056,18 @@ async fn run_ocr_pipeline_stages(
             &stage.backend,
             first_requested_backend.as_deref(),
         );
-        if !super::vlm_escalation::stage_admitted(
-            vlm_escalation.as_deref(),
+        if let Err(skip) = super::vlm_escalation::admit_stage(
+            config.vlm_escalation_budget.as_deref(),
             first_requested,
             &stage.backend,
-            inputs.page_index_offset,
+            || stage_run_pages(&inputs),
         ) {
             tracing::debug!(
                 backend = %stage.backend,
                 page = inputs.page_index_offset + 1,
                 "Pipeline: VLM escalation skipped, per-document page limit reached"
             );
-            escalation_skips.push(format!(
-                "VLM escalation skipped for page {}: the per-document limit of {} pages was reached.",
-                inputs.page_index_offset + 1,
-                vlm_escalation.as_deref().map_or(0, |budget| budget.limit()),
-            ));
+            escalation_skips.push(skip);
             continue;
         }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
@@ -9494,14 +9504,15 @@ async fn run_ocr_pipeline_stages(
                 ));
             }
 
-            let detail = if stage_failures.is_empty() {
+            let causes = stage_failures
+                .iter()
+                .map(|(backend, error)| format!("{backend}: {error}"))
+                .chain(escalation_skips.first().cloned())
+                .collect::<Vec<_>>()
+                .join("; ");
+            let detail = if causes.is_empty() {
                 String::new()
             } else {
-                let causes = stage_failures
-                    .iter()
-                    .map(|(backend, error)| format!("{backend}: {error}"))
-                    .collect::<Vec<_>>()
-                    .join("; ");
                 format!(" ({causes})")
             };
             const HEADLINE: &str = "All OCR pipeline backends failed";
@@ -9512,6 +9523,7 @@ async fn run_ocr_pipeline_stages(
                     stage_failures.into_iter().next().map(|(_, error)| error),
                 ),
                 page_failures: Vec::new(),
+                vlm_escalation_refusal: escalation_skips.into_iter().next().map(String::into_boxed_str),
                 unrecovered_glyphs_on_page_one,
             })
         }
