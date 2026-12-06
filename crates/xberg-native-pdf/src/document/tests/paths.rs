@@ -801,20 +801,29 @@ fn bounded_filled_paths_stop_at_a_page_clip_an_inline_image_or_the_byte_limit() 
 }
 
 #[test]
-fn bounded_read_passes_where_the_bounded_read_gives_paths() {
+fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
     let cases = [
-        ("", FORM_X1.to_string()),
-        ("/X1 Do", FORM_X1.to_string()),
-        ("/X1 Do", TEXT_FORM_X1.to_string()),
-        ("/X1 Do", form_with("0 0 1 1 re W n")),
-        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string()),
+        ("", FORM_X1.to_string(), true),
+        ("/X1 Do", FORM_X1.to_string(), false),
+        ("/X1 Do", TEXT_FORM_X1.to_string(), true),
+        ("/X1 Do", form_with("0 0 1 1 re W n"), true),
+        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string(), false),
     ];
-    for (paint, form) in cases {
+    for (paint, form, passes) in cases {
         let doc = page_with_xobject(paint, &form);
         assert_eq!(
             doc.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
-            page_local_path_count(&doc) > 0,
+            passes,
             "`{paint}`"
         );
     }
+    let doc = page_with_xobject("", FORM_X1);
+    assert!(
+        !doc.bounded_page_local_read_passes(0, 10, 10_000).unwrap(),
+        "over the byte limit"
+    );
+    assert!(
+        !doc.bounded_page_local_read_passes(0, 1 << 20, 5).unwrap(),
+        "over the operator limit"
+    );
 }
