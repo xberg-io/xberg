@@ -176,6 +176,7 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
 #[derive(Default)]
 pub(crate) struct PageTreeMembership {
     parents: HashMap<ObjectId, Option<PageTreeParent>>,
+    pages_from_kids: Option<HashSet<ObjectId>>,
 }
 
 struct PageTreeParent {
@@ -194,10 +195,14 @@ impl PageTreeMembership {
         if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
             return false;
         }
+        if let Some(pages) = &self.pages_from_kids {
+            return pages.contains(&id);
+        }
         let mut parent = node.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
         let mut child = id;
         for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
-            let Some(id) = parent else { return false };
+            // A flat tree can still establish membership via the root's /Kids.
+            let id = parent.unwrap_or(root);
             let entry = self.parents.entry(id).or_insert_with(|| {
                 let node = get_dictionary(graph, id)?;
                 if id != root && node.get_type().ok() != Some(b"Pages") {
@@ -214,9 +219,9 @@ impl PageTreeMembership {
                         .collect(),
                 })
             });
-            let Some(entry) = entry else { return false };
+            let Some(entry) = entry else { break };
             if !entry.kids.contains(&child) {
-                return false;
+                break;
             }
             if id == root {
                 return true;
@@ -224,7 +229,12 @@ impl PageTreeMembership {
             parent = entry.parent;
             child = id;
         }
-        false
+        // For a broken parent chain, use the same bounded /Kids walk that numbers
+        // pages without a limit. Cache the result across unresolved destinations.
+        let pages = self
+            .pages_from_kids
+            .get_or_insert_with(|| page_ids(graph, None).into_iter().collect());
+        pages.contains(&id)
     }
 }
 

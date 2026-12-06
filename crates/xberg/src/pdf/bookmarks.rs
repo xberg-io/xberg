@@ -513,6 +513,48 @@ mod tests {
     }
 
     #[test]
+    fn page_limit_omits_bookmark_to_page_without_parent() {
+        let (mut document, pages) = document_with_pages(2);
+        document.get_dictionary_mut(pages[1]).unwrap().remove(b"Parent");
+        let detached_page = document.add_object(dictionary! { "Type" => "Page" });
+        let unresolved = document.add_object(dictionary! {
+            "Title" => Object::string_literal("Detached page"),
+            "Dest" => page_destination(detached_page),
+        });
+        let bookmark = document.add_object(dictionary! {
+            "Title" => Object::string_literal("Second page"),
+            "Dest" => page_destination(pages[1]),
+            "Next" => unresolved,
+        });
+        attach_outlines(&mut document, bookmark);
+
+        let full = extract_outline_entries(&document, None);
+        assert_eq!(full[0].uri.as_ref().unwrap().url, "#page=2");
+        let limited = extract_outline_entries(&document, Some(1));
+        assert!(limited[0].uri.is_none());
+        assert_eq!(limited[1], full[1]);
+        assert_eq!(limited[1].uri.as_ref().unwrap().url, "#page=1");
+
+        // The missing backlink can also be below an intermediate /Pages node.
+        let root = document
+            .catalog()
+            .unwrap()
+            .get(b"Pages")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let subtree = document.add_object(dictionary! {
+            "Type" => "Pages", "Count" => 1, "Parent" => root, "Kids" => vec![Object::Reference(pages[1])],
+        });
+        document
+            .get_dictionary_mut(root)
+            .unwrap()
+            .set("Kids", vec![Object::Reference(pages[0]), Object::Reference(subtree)]);
+        assert_eq!(extract_outline_entries(&document, None), full);
+        assert_eq!(extract_outline_entries(&document, Some(1)), limited);
+    }
+
+    #[test]
     fn limited_outline_does_not_read_intervening_pages() {
         struct CountingGraph {
             document: Document,
