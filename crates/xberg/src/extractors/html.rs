@@ -18,7 +18,7 @@ use crate::types::uri::{ExtractedUri, classify_uri};
 use crate::types::{HtmlMetadata, Metadata, TableGrid};
 use async_trait::async_trait;
 use bytes::Bytes;
-use encoding::declared_html_encoding;
+use encoding::{declared_html_encoding, xml_declared_encoding};
 use html_to_markdown_rs::InlineImageFormat;
 use std::borrow::Cow;
 #[cfg(feature = "tokio-runtime")]
@@ -1362,7 +1362,17 @@ impl SyncExtractor for HtmlExtractor {
                 None => {
                     let outcome = crate::utils::decode_if_mostly_utf8(content)
                         .unwrap_or_else(|| crate::utils::decode_with_provenance(content, None));
-                    (outcome.text, outcome.replaced_characters)
+                    // Where that loses characters, an XML declaration naming an encoding that reads the page
+                    // without loss is used instead. A page the decoder reads cleanly is never changed by it. ~keep
+                    let declared = outcome
+                        .replaced_characters
+                        .then(|| xml_declared_encoding(content))
+                        .flatten()
+                        .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
+                    match declared {
+                        Some(text) => (text.into_owned(), false),
+                        None => (outcome.text, outcome.replaced_characters),
+                    }
                 }
             },
         };
