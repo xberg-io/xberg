@@ -485,6 +485,8 @@ fn shared_button_value_respects_retained_widget_appearance_states() {
         (RADIO, None, false, "Off", "0", Some("0")),
         (RADIO, None, false, "1", "1", None),
         (RADIO, None, true, "Off", "1", None),
+        (CHECKBOX, None, false, "Yes", "Yes", None),
+        (CHECKBOX, None, false, "Off", "Yes", Some("true")),
         (CHECKBOX, None, true, "Off", "0", Some("0")),
         (CHECKBOX, None, true, "1", "1", None),
     ] {
@@ -520,7 +522,11 @@ fn shared_button_value_respects_retained_widget_appearance_states() {
         pdf.save_to(&mut bytes).unwrap();
         let request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
         let full = run(request.clone(), &cfg).unwrap();
-        let full_value = if selected == "Off" { "false" } else { selected };
+        let full_value = match selected {
+            "Off" => "false",
+            "Yes" => "true",
+            other => other,
+        };
         assert!(
             full.form_fields
                 .iter()
