@@ -996,6 +996,7 @@ pub(crate) fn extract_all_from_native_document(
         let max_images = config.images.as_ref().and_then(|i| i.max_images_per_page);
         let (extracted, image_warnings) = crate::pdf::native::images::extract_images_with_data(
             doc,
+            truncated,
             max_images,
             config.cancel_token.as_ref(),
             &ocr_skip_candidate_pages,

@@ -189,8 +189,9 @@ fn test_max_images_per_page_zero_returns_immediately() {
     let bytes = std::fs::read(&pdf_path).expect("failed to read test PDF");
     let mut doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open PDF");
 
-    let (result, _warnings) = extract_images_with_data(&mut doc, Some(0), None, &std::collections::HashMap::new())
-        .expect("cap=0 must not error");
+    let (result, _warnings) =
+        extract_images_with_data(&mut doc, false, Some(0), None, &std::collections::HashMap::new())
+            .expect("cap=0 must not error");
 
     assert!(
         result.is_empty(),
@@ -226,7 +227,7 @@ fn test_cancellation_fires_between_pages() {
 
     let mut doc_full = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open PDF");
     let (full_result, _warnings) =
-        extract_images_with_data(&mut doc_full, None, None, &std::collections::HashMap::new())
+        extract_images_with_data(&mut doc_full, false, None, None, &std::collections::HashMap::new())
             .expect("uncancelled extraction must not error");
     let full_count = full_result.len();
     let page_count = doc_full
@@ -252,9 +253,14 @@ fn test_cancellation_fires_between_pages() {
         token_clone.cancel();
     });
 
-    let (result, _warnings) =
-        extract_images_with_data(&mut doc_cancel, None, Some(&token), &std::collections::HashMap::new())
-            .expect("cancellation must not error");
+    let (result, _warnings) = extract_images_with_data(
+        &mut doc_cancel,
+        false,
+        None,
+        Some(&token),
+        &std::collections::HashMap::new(),
+    )
+    .expect("cancellation must not error");
 
     handle.join().expect("background thread must not panic");
 
@@ -290,8 +296,9 @@ fn test_cancellation_stops_extraction_early() {
     let token = CancellationToken::new();
     token.cancel();
 
-    let (result, _warnings) = extract_images_with_data(&mut doc, None, Some(&token), &std::collections::HashMap::new())
-        .expect("extract must not error");
+    let (result, _warnings) =
+        extract_images_with_data(&mut doc, false, None, Some(&token), &std::collections::HashMap::new())
+            .expect("extract must not error");
 
     assert!(
         result.is_empty(),
@@ -316,7 +323,7 @@ fn test_extract_images_with_data_default_path_populates_bounding_box() {
     let bytes = std::fs::read(&pdf_path).expect("failed to read test PDF");
     let mut doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open PDF");
 
-    let (result, _warnings) = extract_images_with_data(&mut doc, None, None, &std::collections::HashMap::new())
+    let (result, _warnings) = extract_images_with_data(&mut doc, false, None, None, &std::collections::HashMap::new())
         .expect("extraction must not error");
 
     assert!(!result.is_empty(), "fixture must contain at least one image");
@@ -340,8 +347,9 @@ fn test_extract_images_with_data_capped_path_preserves_bounding_box() {
     let bytes = std::fs::read(&pdf_path).expect("failed to read test PDF");
     let mut doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open PDF");
 
-    let (result, _warnings) = extract_images_with_data(&mut doc, Some(50), None, &std::collections::HashMap::new())
-        .expect("extraction must not error");
+    let (result, _warnings) =
+        extract_images_with_data(&mut doc, false, Some(50), None, &std::collections::HashMap::new())
+            .expect("extraction must not error");
 
     assert!(!result.is_empty(), "fixture must contain at least one image");
     assert!(
@@ -499,7 +507,7 @@ fn test_extract_images_with_data_reads_tagged_pdf_alt_text() {
     let bytes = std::fs::read(&pdf_path).expect("failed to read test PDF");
     let mut doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open PDF");
 
-    let (result, _warnings) = extract_images_with_data(&mut doc, None, None, &std::collections::HashMap::new())
+    let (result, _warnings) = extract_images_with_data(&mut doc, false, None, None, &std::collections::HashMap::new())
         .expect("extraction must not error");
 
     let page_one_images: Vec<_> = result.iter().filter(|img| img.page_number == Some(1)).collect();

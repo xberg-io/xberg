@@ -227,18 +227,19 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
 
         let mut config = config("native");
         config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
-        for limit in [None, Some(1)] {
+        for limit in [None, Some(1), Some(3), Some(4)] {
+            let truncated = limit == Some(1);
             let mut request =
                 ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
             request.pdf_page_limit = limit;
             let images = run(request, &config).unwrap().images.unwrap();
-            let expected = if has_explicit_page && limit.is_some() {
+            let expected = if has_explicit_page && truncated {
                 None
             } else {
                 Some("first page figure")
             };
             assert_eq!(images[0].description.as_deref(), expected);
-            if limit.is_none() {
+            if !truncated {
                 assert_eq!(images[1].description.as_deref(), Some("last page figure"));
             } else {
                 assert_eq!(images.len(), 1);
