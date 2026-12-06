@@ -145,7 +145,7 @@ fn chain_replacements<'a>(mut text: Cow<'a, str>, replacements: &[(&Regex, &str)
 
 fn calculate_cache_key(data: &[u8]) -> String {
     use ahash::{AHasher, RandomState};
-    use std::hash::{BuildHasher, Hash, Hasher};
+    use std::hash::{Hash, Hasher};
 
     // Hash every byte: two documents that share their first kilobyte and their length
     // can still be in different encodings (a long ASCII header over Korean or Japanese
@@ -154,9 +154,8 @@ fn calculate_cache_key(data: &[u8]) -> String {
     // collision alone cannot hand one document another's encoding. ~keep
     let mut primary = AHasher::default();
     data.hash(&mut primary);
-    let mut check = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F).build_hasher();
-    data.hash(&mut check);
-    format!("{}:{:x}:{:x}", data.len(), primary.finish(), check.finish())
+    let check = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F).hash_one(data);
+    format!("{}:{:x}:{:x}", data.len(), primary.finish(), check)
 }
 
 /// Decode raw bytes into UTF-8, using heuristics and fallback encodings when necessary.
