@@ -171,9 +171,15 @@ fn the_box_and_not_the_topmost_text_sets_the_page_height() {
 /// Four pages whose MediaBox reaches below zero and whose CropBox lies wholly below it, so the
 /// visible box is `(0, -900, 612, -100)`.
 fn crop_box_below_zero_document() -> xberg_native_pdf::PdfDocument {
+    page_box_document(4, (-1000, 0), Some((-900, -100)))
+}
+
+/// `pages` blank pages, 612 wide, with a MediaBox from `media.0` to `media.1` and, when given, a
+/// CropBox from `crop.0` to `crop.1`.
+fn page_box_document(pages: usize, media: (i64, i64), crop: Option<(i64, i64)>) -> xberg_native_pdf::PdfDocument {
     use lopdf::{Document, Object, dictionary};
 
-    let rectangle = |bottom: i64, top: i64| -> Vec<Object> {
+    let rectangle = |(bottom, top): (i64, i64)| -> Vec<Object> {
         vec![
             Object::Integer(0),
             Object::Integer(bottom),
@@ -183,26 +189,28 @@ fn crop_box_below_zero_document() -> xberg_native_pdf::PdfDocument {
     };
     let mut document = Document::with_version("1.4");
     let page_tree = document.new_object_id();
-    let kids: Vec<Object> = (0..4)
+    let kids: Vec<Object> = (0..pages)
         .map(|_| {
-            let page = document.add_object(dictionary! {
+            let mut page = dictionary! {
                 "Type" => "Page",
                 "Parent" => page_tree,
-                "MediaBox" => rectangle(-1000, 0),
-                "CropBox" => rectangle(-900, -100),
-            });
-            Object::Reference(page)
+                "MediaBox" => rectangle(media),
+            };
+            if let Some(crop) = crop {
+                page.set("CropBox", rectangle(crop));
+            }
+            Object::Reference(document.add_object(page))
         })
         .collect();
     document.objects.insert(
         page_tree,
-        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 4_i64 }),
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => pages as i64 }),
     );
     let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => page_tree });
     document.trailer.set("Root", catalog);
     let mut bytes = Vec::new();
-    document.save_to(&mut bytes).expect("write a page box below zero");
-    xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open a page box below zero")
+    document.save_to(&mut bytes).expect("write synthetic page boxes");
+    xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open synthetic page boxes")
 }
 
 /// A box wholly below zero keeps its own top edge. The top of the text on a page is not
@@ -313,6 +321,41 @@ fn the_isolated_folio_header_reads_the_page_frame_and_not_its_height() {
     assert!(
         classify_isolated_folio_header(&mut zero_origin, PageBandFrame::from_height(738.0)).is_some(),
         "the same row is the header band of a box that starts at zero (control)"
+    );
+}
+
+/// A box that runs from 100 to 892 is 792 points tall. The OCR strip reads the heights it is given
+/// as zero-origin page heights, so the box height is the number a cropped page hands it, not the top
+/// of its box: a header whose bottom is at 717 is in the top band of a 792pt page and in no band of
+/// an 892pt page.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn the_ocr_strip_reads_the_height_of_a_box_with_a_positive_bottom() {
+    let pdf = page_box_document(5, (0, 892), Some((100, 892)));
+    let frames = document_page_band_frames(Some(&pdf), &vec![Vec::new(); 5]);
+    let heights: Vec<f32> = frames.iter().map(|frame| frame.height()).collect();
+    assert_eq!(heights, vec![792.0; 5], "the height of the box, not its top");
+    let survivors = |heights: &[f32]| -> Vec<usize> {
+        let mut pages = ocr_header_pages(717.0, 5);
+        strip_repeating_text_from_pages(&mut pages, heights, false, false);
+        pages
+            .iter()
+            .map(|page| {
+                page.iter()
+                    .filter(|paragraph| paragraph_text_whitespace_collapsed(paragraph) == "Annual Review")
+                    .count()
+            })
+            .collect()
+    };
+    assert_eq!(
+        survivors(&heights),
+        vec![0; 5],
+        "the header is in the band of the cropped page"
+    );
+    assert_eq!(
+        survivors(&[892.0; 5]),
+        vec![1; 5],
+        "the box top as a height has no band at that row (control)"
     );
 }
 
@@ -515,6 +558,57 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
             "include_headers {include_headers}: {markdown}"
         );
         assert_eq!(markdown.matches(body).count(), 1, "{markdown}");
+    }
+}
+
+/// The media box is 595 points tall and the layout agrees. A document whose page box has no height
+/// gives the frame no box to read, so the layout height stands in: the header at y 540 is in the
+/// top band of a 595pt page, and in no band of the 792pt floor.
+#[cfg(feature = "layout-detection")]
+static FOLIO_LAYOUT_SHORT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
+    page_width_pts: 612.0,
+    page_height_pts: 595.0,
+}];
+
+/// The isolated-folio frame falls back to the layout height, not the Letter floor, when the
+/// document backs the page and its visible box has no height. A usable box of the same height
+/// gives the same result (control).
+#[cfg(feature = "layout-detection")]
+#[test]
+fn the_isolated_folio_frame_uses_the_layout_height_when_the_page_box_is_unusable() {
+    let title = "A. B. Author and C. D. Writer";
+    let body = "ation. The previous section continues here and develops the same argument with more examples and observations.";
+    for (label, pdf) in [
+        ("no box height", page_box_document(1, (0, 0), None)),
+        ("usable box (control)", page_box_document(1, (0, 595), None)),
+    ] {
+        for include_headers in [false, true] {
+            let mut folio = seg_at("1116", 60.0, 540.0, 11.0, false);
+            folio.width = 23.0;
+            let mut author = seg_at(title, 106.0, 540.0, 11.0, false);
+            author.width = 164.0;
+            author.is_italic = true;
+            let mut config = issue_3650_config(include_headers, false);
+            config.strip_repeating_text = false;
+            config.k_clusters = 1;
+            config.layout_results = Some(&FOLIO_LAYOUT_SHORT);
+            let document = build_document_structure_with_native(
+                vec![vec![folio, author, seg_at(body, 60.0, 505.0, 10.0, false)]],
+                None,
+                Some(&pdf),
+                NativeTableInputs::default(),
+                config,
+                TABLE_MODEL_LOADERS,
+            )
+            .expect("structure extraction succeeds");
+            let markdown = crate::rendering::render_markdown(&document);
+            assert_eq!(
+                markdown.matches(title).count(),
+                usize::from(include_headers),
+                "{label}, include_headers {include_headers}: {markdown}"
+            );
+            assert_eq!(markdown.matches(body).count(), 1, "{label}: {markdown}");
+        }
     }
 }
 

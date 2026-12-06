@@ -5233,13 +5233,17 @@ impl PageBandFrame {
 /// non-finite box) that inferred top with the US-Letter floor is the only estimate
 /// available, and the page starts at zero.
 fn page_band_frame(visible_box: Option<(f32, f32, f32, f32)>, content_top: f32) -> PageBandFrame {
+    usable_box_frame(visible_box).map_or_else(
+        || PageBandFrame::from_height(content_top.max(FALLBACK_PAGE_HEIGHT_PTS)),
+        |frame| PageBandFrame::new(frame.top.max(content_top), frame.bottom),
+    )
+}
+
+/// The frame of a visible box, or `None` when there is no box or its height is not a positive number.
+fn usable_box_frame(visible_box: Option<(f32, f32, f32, f32)>) -> Option<PageBandFrame> {
     visible_box
         .map(|(_, bottom, _, top)| PageBandFrame::new(top, bottom))
         .filter(|frame| frame.height().is_finite() && frame.height() > 0.0)
-        .map_or_else(
-            || PageBandFrame::from_height(content_top.max(FALLBACK_PAGE_HEIGHT_PTS)),
-            |frame| PageBandFrame::new(frame.top.max(content_top), frame.bottom),
-        )
 }
 
 /// The highest top edge of the finite text on a page, or negative infinity when it has none.
@@ -5857,10 +5861,13 @@ fn build_document_structure_with_native(
                     .filter(|_| page_count == 1 && !used_structure_tree)
                     .and_then(|results| results.first())
                     .and_then(|layout| {
-                        // The page box when the document has one, so that the top and the bottom of the frame
-                        // come from the same box. The layout height is the media height and only stands in
-                        // when no document backs the page.
-                        if native_document.is_some() {
+                        // The page box when it is usable, so that the top and the bottom of the frame come
+                        // from the same box. The layout height is the media height and stands in when the
+                        // document has no usable box for the page.
+                        let box_is_usable = native_document
+                            .and_then(|document| usable_box_frame(document.get_page_visible_box(i).ok()))
+                            .is_some();
+                        if box_is_usable {
                             page_band_frames.get(i).copied()
                         } else {
                             Some(PageBandFrame::from_height(layout.page_height_pts))
