@@ -1,4 +1,4 @@
-\-% ,&#95; **-.**
+\-% ,_ **-.**
 
 *..*
 
@@ -12,7 +12,7 @@ TABLES, AND
 
 *T2 a22* [25"M,2--(5"--1)1 [(&#95;--1) *M,'+2]*
 
-1 $ &#95; 1
+1 $ _ 1
 
 **2**
 
@@ -20,9 +20,9 @@ TABLES, AND
 
 (95)
 
-36M, &#95;
+36M, _
 
-1 *u2+* &#95; *p_=l* **2** ,
+1 *u2+* _ *p_=l* **2** ,
 
 **7**
 
@@ -34,7 +34,7 @@ TABLES, AND
 
 *M,2+* **5**
 
-(96) *at* =&#95; *u2_+&#95;&#95;* 1 *a22 M22"* 25" *M_* 1U12nt_ &#95;&#95;1 1 2 1 ***2*** -- (5" -- 1 )---&#95;7 *M,* 2- 1
+(96) *at* =_ *u2_+__* 1 *a22 M22"* 25" *M_* 1U12nt_ &#95;&#95;1 1 2 1 ***2*** -- (5" -- 1 )---&#95;7 *M,* 2- 1
 
 together with the requirement that the entropy does not *p_* 25" decrease:
 
@@ -48,11 +48,11 @@ It follows immediately from the energy relation (86) that total enthalpy, total 
 
 *M12--(7-* l)
 
-&#95;-&#95; [(5"&#95;1) 7_
+&#95;-_ [(5"&#95;1) 7_
 
 *M_2+21 -l'-'*
 
-&#95;&#95; 5 &#95;"
+__ 5 &#95;"
 
 (97)
 
@@ -66,17 +66,17 @@ It follows immediately from the energy relation (86) that total enthalpy, total 
 
 relations" (33) for adiabatic flow) also the critical speed of
 
-p2 [-45"M,2--2(v--I)']'-&#95;=[5(7M'2--1)] &#95;
+p2 [-45"M,2--2(v--I)']'-&#95;=[5(7M'2--1)] _
 
-&#95;=L (&#95;i-)&#95; &#95; *a* 36M,2
+&#95;=L (&#95;i-)_ _ *a* 36M,2
 
 sound and limiting speed:
 
 [adiab] (881)
 
-*htl:ht P_&#95;&#95;&#95;2=* ***P*** &#95;&#95;&#95;.&#95;&#95;&#95;2=
+*htl:ht P____2=* ***P*** &#95;&#95;&#95;.&#95;&#95;&#95;2=
 
-***e-&#95;***
+***e-_***
 
 *Pq Pq* .
 
@@ -84,7 +84,7 @@ sound and limiting speed:
 
 **7**
 
-*T,,= T,* 2.1 [- (5"+ 1) *M,* * -- [&#95; &#95;+\! *.T* -1 =L(&#95; i-)&#95;,-&#95; 2]'-' L2,&#95;M,'-(5"- l)j [adiab, perf] (88b)
+*T,,= T,* 2.1 [- (5"+ 1) *M,* * -- [_ &#95;+\! *.T* -1 =L(_ i-)&#95;,-_ 2]'-' L2,&#95;M,'-(5"- l)j [adiab, perf] (88b)
 
 $$
 ah=at2
@@ -132,10 +132,10 @@ wave and subsonic behind (the reverse possibility is ruled out by the requiremen
 
 *P'2* &#95;-s---- ('&#95;-- 1) &#95;: -- (5"-- 1) In (&#95;-&#95;h)
 
-| p_&#95;2 (v-t-l) p2--(&#95;-- | 1) p, [adiab, perf] (90) |  |  |  |
+| p__2 (v-t-l) p2--(&#95;-- | 1) p, [adiab, perf] (90) |  |  |  |
 | --- | --- | --- | --- | --- |
 | p, (5"+1) p,-(v-1) | p2 | lnF25"M?&#95;(5"&#95;1)l | 5"in [- (5"+I)M_ | 1 |
-|  |  | = L &#95; | J- L(5"- \|)M"+ | 2J |
+|  |  | = L _ | J- L(5"- \|)M"+ | 2J |
 
 ***P2***
 
@@ -147,7 +147,7 @@ wave and subsonic behind (the reverse possibility is ruled out by the requiremen
 
 # \- *)-&#95;,*<sup>7,</sup>*n* LM_)
 
-&#95;&#95;<sub>*p2--P,*</sub> 5"*p2+pt* [adiab, perf] (92) *p2--P,* 4(M, 2-1) 5(Mt2--1) (102)
+__<sub>*p2--P,*</sub> 5"*p2+pt* [adiab, perf] (92) *p2--P,* 4(M, 2-1) 5(Mt2--1) (102)
 
 ***p2--Pl P2qt-Pt***
 
@@ -171,7 +171,7 @@ For weak expressed in terms of either upstream Mach number *M_* or the following
 
 *M,.--*
 
-| P_&#95;t'&#95;--} = 27M_2-- | (7-- 1)&#95; | 7 M_ 2- I (93) | • As | As | 25"1)2(]&#95;2 | .,s | 25" t_2_l)*.{&#95;... |
+| P__t'&#95;--} = 27M_2-- | (7-- 1)_ | 7 M_ 2- I (93) | • As | As | 25"1)2(]&#95;2 | .,s | 25" t_2_l)*.{&#95;... |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 |  |  |  | &#95;-5"-1 | 1 c, | 3(5"+ | '&#95;-(5"+1) | 2 &#95;''1' |
 | p, | 5"+1 | 6 |  |  |  |  |  |
@@ -184,7 +184,7 @@ For weak expressed in terms of either upstream Mach number *M_* or the following
 
 - a. **2_**
 
-(&#95;-t-1) *M_* **2** &#95; 6M_ **2** (94)
+(&#95;-t-1) *M_* **2** _ 6M_ **2** (94)
 
 =2_
 
