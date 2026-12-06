@@ -463,7 +463,9 @@ pub(super) fn withhold_unreusable_layout(
     let markdown_page_rotations = layout
         .images
         .as_ref()
-        .map(|images| crate::pdf::render::get_page_rotations_from_bytes(content, images.len()))
+        .map(|images| {
+            crate::pdf::render::get_page_rotations_from_bytes(content, images.len(), super::pdf_page_limit(config))
+        })
         .unwrap_or_default();
     if !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations) {
         let native_inputs = (layout.images.take(), layout.detections.take());
