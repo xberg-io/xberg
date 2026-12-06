@@ -41,7 +41,7 @@ use super::text_repair::{
     normalize_text_encoding, normalize_unicode_text, normalize_unicode_text_mapped, repair_contextual_ligatures,
     repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -9555,10 +9555,13 @@ fn finite_paragraph_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32
 }
 
 const RUNNING_MARGIN_MIN_PAGES: usize = 3;
-/// A margin line is running furniture only when it also sits in the margin of at least one
-/// page in this many of the pages that hold text, dense or sparse. A line on a quarter of the
-/// pages is a section label.
-const RUNNING_MARGIN_SHARE_DIVISOR: usize = 2;
+/// A margin line is running furniture only when it also sits in the margin of at least this
+/// share (numerator over denominator) of the pages that hold text, dense or sparse. A page
+/// carries the line when it is a one-line paragraph there, or the first or last line of a longer
+/// paragraph, because a short page can join the line to the text below it. A line on a quarter of
+/// the pages is a section label.
+const RUNNING_MARGIN_SHARE_NUMERATOR: usize = 1;
+const RUNNING_MARGIN_SHARE_DENOMINATOR: usize = 2;
 /// Fraction of the page height that counts as a running-furniture margin band.
 ///
 /// Shared with `mark_cross_page_repeating_text`'s margin: the two passes must not
@@ -9780,6 +9783,58 @@ fn running_page_keys(
     (keys, body_chars >= RUNNING_MARGIN_BODY_CHARS)
 }
 
+/// Whether a paragraph reaches into a margin band, so that one of its lines can sit there.
+fn reaches_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
+    finite_paragraph_bbox(paragraph).is_some_and(|(_, bottom, _, top)| {
+        let margin = frame.height() * RUNNING_MARGIN_FRACTION;
+        top >= frame.top - margin || bottom <= frame.bottom + margin
+    })
+}
+
+/// `line` as a paragraph of its own, so the margin key reads that line and nothing else.
+fn edge_line_paragraph(paragraph: &PdfParagraph, line: &PdfLine) -> PdfParagraph {
+    PdfParagraph {
+        text: String::new(),
+        lines: vec![line.clone()],
+        dominant_font_size: paragraph.dominant_font_size,
+        heading_level: paragraph.heading_level,
+        is_bold: paragraph.is_bold,
+        is_list_item: paragraph.is_list_item,
+        is_code_block: paragraph.is_code_block,
+        is_formula: paragraph.is_formula,
+        is_page_furniture: paragraph.is_page_furniture,
+        layout_class: paragraph.layout_class,
+        layout_region_path: None,
+        ocr_source_spans: Vec::new(),
+        caption_for: paragraph.caption_for,
+        block_bbox: None,
+        word_count: PdfParagraph::compute_word_count("", std::slice::from_ref(line)),
+    }
+}
+
+/// The margin lines a page carries: its one-line margin paragraphs (`line_keys`) and the first or
+/// last line of every longer paragraph that is a margin line. The paragraph grouper joins a top
+/// line to the first form line below it on a short page, and that page still carries the line.
+fn running_page_carrier_keys(
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    hints: Option<&[LayoutHint]>,
+    line_keys: &ahash::AHashSet<(String, bool)>,
+) -> ahash::AHashSet<(String, bool)> {
+    let mut carriers = line_keys.clone();
+    for paragraph in page
+        .iter()
+        .filter(|paragraph| paragraph.lines.len() > 1 && reaches_margin_band(paragraph, frame))
+    {
+        for line in [paragraph.lines.first(), paragraph.lines.last()].into_iter().flatten() {
+            if let Some(key) = running_margin_key(&edge_line_paragraph(paragraph, line), frame, hints) {
+                carriers.insert(key);
+            }
+        }
+    }
+    carriers
+}
+
 /// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
 fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
     paragraph.heading_level.is_some()
@@ -9865,14 +9920,14 @@ fn classify_running_margin_regions(
             .copied()
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS));
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
-        // Keys count toward the body-page total on pages with body text, and toward the share of
-        // text pages on every page with text. A sparse page that holds text without the line
-        // lowers that share and can stop the classification.
+        // One-line keys count toward the body-page total on pages with body text. Carrier keys
+        // count toward the share of text pages on every page with text. A sparse page that holds
+        // text without the line lowers that share and can stop the classification.
         let (keys, has_body_text) = running_page_keys(page, frame, hints);
         if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
             text_pages += 1;
-            for key in &keys {
-                *text_page_occurrences.entry(key.clone()).or_default() += 1;
+            for key in running_page_carrier_keys(page, frame, hints, &keys) {
+                *text_page_occurrences.entry(key).or_default() += 1;
             }
         }
         if has_body_text {
@@ -9892,7 +9947,8 @@ fn classify_running_margin_regions(
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS))
     };
     let repeated_labels = repeated_head_section_labels(pages, &frame_of);
-    // ~keep Require the same short margin text on every page with substantive body text, and on a share of all pages with text, whether those pages are dense or sparse.
+    // ~keep Require the same short margin text on every page with substantive body text,
+    // ~keep and on a share of all pages with text, whether those pages are dense or sparse.
     for (page_index, page) in pages.iter_mut().enumerate() {
         let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
@@ -9904,8 +9960,8 @@ fn classify_running_margin_regions(
             .filter_map(|(index, paragraph)| {
                 let key = running_margin_key(paragraph, frame, hints)?;
                 let on_every_page = occurrences.get(&key).copied() == Some(body_pages)
-                    && text_page_occurrences.get(&key).copied().unwrap_or(0) * RUNNING_MARGIN_SHARE_DIVISOR
-                        >= text_pages;
+                    && text_page_occurrences.get(&key).copied().unwrap_or(0) * RUNNING_MARGIN_SHARE_DENOMINATOR
+                        >= text_pages * RUNNING_MARGIN_SHARE_NUMERATOR;
                 let is_title = on_every_page
                     && is_section_title_of_page(paragraph, view, frame, &repeated_labels, &mut body_labels);
                 (on_every_page && !is_title).then_some((index, key.1))
