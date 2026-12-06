@@ -155,7 +155,7 @@ fn push_hwp_paragraph(builder: &mut InternalDocumentBuilder, para: &Paragraph, c
 /// Push every parsed HWP image into `builder` as an `ExtractedImage`.
 fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
     for (idx, image) in images.iter().enumerate() {
-        let format = image_format(image);
+        let format = crate::extraction::image_format::detect_image_format(&image.data);
 
         let extracted = ExtractedImage {
             data: Bytes::from(image.data.clone()),
@@ -179,24 +179,6 @@ fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
             data_base64: None,
         };
         builder.push_image(None, extracted, None, None);
-    }
-}
-
-/// The short format name other extractors use for `ExtractedImage::format` (`png`, `jpeg`), read from the image's
-/// signature, else from the extension of its BinData stream (`BIN0001.wmf`), else `bin`.
-fn image_format(image: &HwpImage) -> Cow<'static, str> {
-    let extension = match infer::get(&image.data) {
-        Some(info) => info.extension().to_string(),
-        None => match image.name.rsplit_once('.') {
-            Some((_, ext)) if !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()) => {
-                ext.to_ascii_lowercase()
-            }
-            _ => return Cow::Borrowed("bin"),
-        },
-    };
-    match extension.as_str() {
-        "jpg" => Cow::Borrowed("jpeg"),
-        _ => Cow::Owned(extension),
     }
 }
 
@@ -547,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn should_name_image_formats_like_other_extractors() {
+    fn should_name_image_formats_with_the_shared_helper() {
         let image = |name: &str, data: &[u8]| HwpImage {
             name: name.to_string(),
             data: data.to_vec(),
@@ -557,13 +539,14 @@ mod tests {
             image("BinData/BIN0002.jpg", b"\xff\xd8\xff\xe0\0\x10JFIF\0"),
             image("BinData/BIN0003.bmp", b"BM\x96j\0\0\0\0\0\0\x36\0\0\0"),
             image("BinData/BIN0004.WMF", b"\xd7\xcd\xc6\x9a\0\0"),
-            image("BinData/BIN0005", b"\0\x01\x02"),
+            image("BinData/BIN0005.tif", b"II\x2A\0\x08\0"),
+            image("BinData/BIN0006.exe", b"MZ\x90\0"),
         ];
         let mut builder = InternalDocumentBuilder::new("hwp");
         push_hwp_images(&mut builder, &images);
         let doc = builder.build();
         let formats: Vec<&str> = doc.images.iter().map(|image| image.format.as_ref()).collect();
-        assert_eq!(formats, ["png", "jpeg", "bmp", "wmf", "bin"]);
+        assert_eq!(formats, ["png", "jpeg", "bmp", "wmf", "tiff", "unknown"]);
     }
 
     #[test]
