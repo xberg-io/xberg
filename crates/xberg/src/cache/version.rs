@@ -117,7 +117,8 @@
 /// Invalidate cached results produced before automatic formula recognition could recover on CPU (#3690). ~keep
 /// Invalidate cached extraction results whose retained-text warnings did not follow the read the page kept (#3667). ~keep
 /// Invalidate cached extraction results whose table-only pages carried no warning that their refused text was discarded (#3794). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 31;
+/// Invalidate cached PDFs whose kerning-split cell words dropped table-adjacent prose and whose single ruled bands lost their table to open-column fragments. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 32;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
