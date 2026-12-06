@@ -1791,6 +1791,83 @@ mod tests {
     }
 
     #[test]
+    fn should_lay_out_a_nested_table_by_its_merged_cells_like_a_top_level_table() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // The nested table has a vertical merge, so its second row starts in column 1.
+        let mut inner = Table::new();
+        let mut first = TableRow::new();
+        let mut group = TableCell::text("디지털");
+        group.rowspan = 2;
+        first.cells.push(group);
+        first.cells.push(TableCell::text("AI 바우처"));
+        let mut second = TableRow::new();
+        second.cells.push(TableCell::text("클라우드 전환"));
+        inner.rows.push(first);
+        inner.rows.push(second);
+
+        let mut outer = Table::new();
+        let mut row = TableRow::new();
+        let mut holder = TableCell::text("내역");
+        holder.nested_tables.push(inner);
+        row.cells.push(holder);
+        outer.rows.push(row);
+
+        section.content.push(Block::Table(outer));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let to_strings = |row: &[&str]| row.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(internal.tables.len(), 2);
+        assert_eq!(
+            internal.tables[1].cells,
+            vec![to_strings(&["디지털", "AI 바우처"]), to_strings(&["", "클라우드 전환"])]
+        );
+    }
+
+    #[test]
+    fn should_apply_the_grid_limit_to_a_nested_table() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        let mut inner = Table::new();
+        let mut inner_row = TableRow::new();
+        for index in 0..30_000 {
+            let mut cell = TableCell::text(format!("c{index}"));
+            cell.colspan = 1_000;
+            inner_row.cells.push(cell);
+        }
+        inner.rows.push(inner_row);
+
+        let mut outer = Table::new();
+        let mut row = TableRow::new();
+        let mut holder = TableCell::text("holder");
+        holder.nested_tables.push(inner);
+        row.cells.push(holder);
+        outer.rows.push(row);
+
+        section.content.push(Block::Table(outer));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        assert_eq!(internal.tables.len(), 2);
+        assert_eq!(
+            internal.tables[1].cells[0].len(),
+            30_000,
+            "the cells are kept in row order"
+        );
+        assert!(
+            internal
+                .processing_warnings
+                .iter()
+                .any(|w| w.message.contains("grid limit"))
+        );
+    }
+
+    #[test]
     fn test_table_cell_footnote_is_extracted_not_dropped() {
         let mut doc = Document::new();
         let mut section = Section::new(0);
