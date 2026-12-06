@@ -753,3 +753,68 @@ fn sibling_forms_with_colliding_names_visit_only_their_own_resources() {
         .unwrap_err();
     assert!(error.to_string().contains("exceeded the page work budget"), "{error}");
 }
+
+fn filled_bboxes(paths: &[crate::elements::PathContent]) -> Vec<(f32, f32)> {
+    paths
+        .iter()
+        .filter(|p| p.has_fill())
+        .map(|p| (p.bbox.x, p.bbox.y))
+        .collect()
+}
+
+#[test]
+fn bounded_filled_paths_are_the_filled_paths_of_the_full_read() {
+    let repeat = form_with("0 0 1 1 re f");
+    for (paint, form) in [
+        ("0 0 1 1 re f 0 0 m 1 1 l S 2 2 1 1 re B", FORM_X1.to_string()),
+        ("/X1 Do 0 0 m 1 1 l S /X1 Do", repeat.clone()),
+        ("/X1 Do /X1 Do", repeat.clone()),
+        ("/X1 Do", form_with("0 0 m 1 1 l S 0 0 1 1 re W n 0 0 1 1 re f")),
+    ] {
+        let doc = page_with_xobject(paint, &form);
+        let filled = doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap();
+        assert!(filled.iter().all(|p| p.has_fill()), "`{paint}` keeps fills only");
+        assert_eq!(
+            filled_bboxes(&filled),
+            filled_bboxes(&doc.extract_paths(0).unwrap()),
+            "`{paint}` keeps the fills of the full read"
+        );
+    }
+}
+
+#[test]
+fn bounded_filled_paths_stop_at_a_page_clip_an_inline_image_or_the_byte_limit() {
+    let doc = page_with_xobject("0 0 1 1 re f", IMAGE_X1);
+    assert_eq!(doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_filled_paths(0, 10).unwrap().len(), 0);
+    for paint in [
+        "0 0 1 1 re f 0 0 2 2 re W n",
+        "0 0 1 1 re f q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q",
+    ] {
+        let doc = page_with_xobject(paint, IMAGE_X1);
+        assert_eq!(
+            doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(),
+            0,
+            "`{paint}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_read_passes_where_the_bounded_read_gives_paths() {
+    let cases = [
+        ("", FORM_X1.to_string()),
+        ("/X1 Do", FORM_X1.to_string()),
+        ("/X1 Do", TEXT_FORM_X1.to_string()),
+        ("/X1 Do", form_with("0 0 1 1 re W n")),
+        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string()),
+    ];
+    for (paint, form) in cases {
+        let doc = page_with_xobject(paint, &form);
+        assert_eq!(
+            doc.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+            page_local_path_count(&doc) > 0,
+            "`{paint}`"
+        );
+    }
+}
