@@ -704,10 +704,33 @@ fn cell_plain_text(
     lines.join("\n")
 }
 
-/// Most grid positions a table is laid out on (rows times columns), the same budget the
-/// HWP extractor applies to a table record. A small package can declare a few cells with
-/// very wide spans, so the grid is checked before it is allocated.
+/// Most grid positions a table is laid out on (rows times columns). The value matches the
+/// cell budget the HWP parser applies to a table record, but the two are separate constants
+/// and act differently: an HWP table over its budget is dropped, while an HWPX table over
+/// this one keeps its text, in row order. A small package can declare a few cells with very
+/// wide spans, so the grid is bounded before `unhwp` lays it out.
 const MAX_TABLE_GRID_CELLS: usize = 100_000;
+
+/// An upper bound on the number of columns `unhwp` lays a table out on, computed from the
+/// declared spans without laying it out. Every position in a row is covered either by a cell
+/// of that row or by a cell from a row above that spans down into it, so the widest row's
+/// column spans plus the column spans of all vertically merged cells bound the width.
+fn grid_width_bound(table: &unhwp::model::Table) -> usize {
+    let mut widest_row = 0usize;
+    let mut spanning_down = 0usize;
+    for row in &table.rows {
+        let mut row_width = 0usize;
+        for cell in &row.cells {
+            let span = usize::try_from(cell.colspan.max(1)).unwrap_or(usize::MAX);
+            row_width = row_width.saturating_add(span);
+            if cell.rowspan > 1 {
+                spanning_down = spanning_down.saturating_add(span);
+            }
+        }
+        widest_row = widest_row.max(row_width);
+    }
+    widest_row.saturating_add(spanning_down)
+}
 
 /// Lays a table's cells out on its grid, one `String` per column in every row.
 ///
@@ -715,24 +738,27 @@ const MAX_TABLE_GRID_CELLS: usize = 100_000;
 /// covers no cell of their own. A cell's index in its row is therefore not its column once
 /// a vertical span from a row above sits to its left, so each cell goes to the column
 /// `Table::cell_columns` reports. Positions a merge covers stay empty, as the HWP
-/// extractor leaves them. A table whose grid would exceed [`MAX_TABLE_GRID_CELLS`] keeps
-/// its cells in row order, without their positions, and a warning says so.
+/// extractor leaves them. A table whose grid could exceed [`MAX_TABLE_GRID_CELLS`], judged
+/// by [`grid_width_bound`] before `unhwp` lays it out, keeps its cells in row order, without
+/// their positions, and a warning says so.
 fn table_cell_grid(
     builder: &mut InternalDocumentBuilder,
     table: &unhwp::model::Table,
     footnote_counter: &mut u32,
 ) -> Vec<Vec<String>> {
-    let width = table.column_count();
+    // `column_count` lays the whole table out, which costs memory in proportion to its
+    // width, so the bound is checked first and the layout only runs within the budget.
+    let width_bound = grid_width_bound(table);
     let within_budget = table
         .rows
         .len()
-        .checked_mul(width)
+        .checked_mul(width_bound)
         .is_some_and(|cells| cells <= MAX_TABLE_GRID_CELLS);
     if !within_budget {
         builder.add_warning(crate::core::diagnostics::warning(
             HWPX_WARNING_SOURCE,
             format!(
-                "A table of {} rows and {width} columns exceeds the {MAX_TABLE_GRID_CELLS}-cell grid limit; \
+                "A table of {} rows and up to {width_bound} columns exceeds the {MAX_TABLE_GRID_CELLS}-cell grid limit; \
                  its cells were kept in row order without their merged-cell positions",
                 table.rows.len()
             ),
@@ -748,6 +774,7 @@ fn table_cell_grid(
             })
             .collect();
     }
+    let width = table.column_count();
     let columns = table.cell_columns();
     let mut grid = vec![vec![String::new(); width]; table.rows.len()];
     for ((row, row_columns), grid_row) in table.rows.iter().zip(&columns).zip(grid.iter_mut()) {
@@ -1558,6 +1585,97 @@ mod tests {
                 .iter()
                 .any(|w| w.message.contains("grid limit")),
             "a warning must explain why the merged-cell positions were not kept"
+        );
+    }
+
+    #[test]
+    fn should_lay_out_a_grid_of_exactly_the_cell_limit() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // 100 rows of one cell spanning 1,000 columns: 100,000 grid positions, the limit.
+        let mut table = Table::new();
+        for index in 0..100 {
+            let mut row = TableRow::new();
+            let mut cell = TableCell::text(format!("row {index}"));
+            cell.colspan = 1_000;
+            row.cells.push(cell);
+            table.rows.push(row);
+        }
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let cells = &internal.tables[0].cells;
+        assert_eq!(cells.len(), 100);
+        assert_eq!(cells[0].len(), 1_000, "each row is laid out on the 1,000-column grid");
+        assert_eq!(cells[99][0], "row 99");
+        assert!(
+            !internal
+                .processing_warnings
+                .iter()
+                .any(|w| w.message.contains("grid limit")),
+            "a grid at the limit is within it"
+        );
+    }
+
+    #[test]
+    fn should_not_lay_out_a_wide_row_that_exceeds_the_cell_limit() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        // One row of 30,000 cells spanning 1,000 columns each: a 30,000,000-column grid
+        // that is refused from the declared spans, before it is laid out.
+        let mut table = Table::new();
+        let mut row = TableRow::new();
+        for index in 0..30_000 {
+            let mut cell = TableCell::text(format!("c{index}"));
+            cell.colspan = 1_000;
+            row.cells.push(cell);
+        }
+        table.rows.push(row);
+
+        section.content.push(Block::Table(table));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let cells = &internal.tables[0].cells;
+        assert_eq!(cells.len(), 1);
+        assert_eq!(cells[0].len(), 30_000, "the cells are kept in row order");
+        assert_eq!(cells[0][29_999], "c29999");
+        assert!(
+            internal
+                .processing_warnings
+                .iter()
+                .any(|w| w.message.contains("grid limit"))
+        );
+    }
+
+    #[test]
+    fn should_bound_the_grid_width_by_row_spans_and_vertical_merges() {
+        // Row 0: a cell spanning two rows and three columns, then one cell.
+        // Row 1: two cells. Laid out, the table is 4 columns wide.
+        let mut table = Table::new();
+        let mut first = TableRow::new();
+        let mut merged = TableCell::text("merged");
+        merged.rowspan = 2;
+        merged.colspan = 3;
+        first.cells.push(merged);
+        first.cells.push(TableCell::text("a"));
+        let mut second = TableRow::new();
+        second.cells.push(TableCell::text("b"));
+        table.rows.push(first);
+        table.rows.push(second);
+
+        assert_eq!(table.column_count(), 4);
+        assert!(grid_width_bound(&table) >= table.column_count());
+        assert_eq!(
+            grid_width_bound(&table),
+            7,
+            "widest row (3 + 1) plus the vertical merge (3)"
         );
     }
 
