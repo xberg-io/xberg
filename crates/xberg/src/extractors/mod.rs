@@ -126,6 +126,12 @@ pub mod doc;
 pub mod dbf;
 
 #[cfg(feature = "office")]
+pub mod shapefile;
+
+#[cfg(feature = "office")]
+pub mod dxf;
+
+#[cfg(feature = "office")]
 pub mod docx;
 
 #[cfg(feature = "office")]
@@ -245,6 +251,12 @@ pub use citation::CitationExtractor;
 
 #[cfg(feature = "office")]
 pub use dbf::DbfExtractor;
+
+#[cfg(feature = "office")]
+pub use shapefile::{ShapefileBundleExtractor, ShpExtractor};
+
+#[cfg(feature = "office")]
+pub use dxf::DxfExtractor;
 
 #[cfg(feature = "office")]
 pub use doc::DocExtractor;
@@ -466,6 +478,9 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal(Arc::new(OdtExtractor::new()))?;
     registry.register_internal(Arc::new(OdpExtractor::new()))?;
     registry.register_internal(Arc::new(DbfExtractor::new()))?;
+    registry.register_internal(Arc::new(ShpExtractor::new()))?;
+    registry.register_internal(Arc::new(ShapefileBundleExtractor::new()))?;
+    registry.register_internal(Arc::new(DxfExtractor::new()))?;
     Ok(())
 }
 
@@ -562,6 +577,9 @@ mod tests {
             assert_present("opml-extractor");
             assert_present("typst-extractor");
             assert_present("dbf-extractor");
+            assert_present("shp-extractor");
+            assert_present("shapefile-bundle-extractor");
+            assert_present("dxf-extractor");
             assert_present("doc-extractor");
             assert_present("docx-extractor");
             assert_present("ppt-extractor");

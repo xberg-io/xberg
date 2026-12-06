@@ -32,9 +32,12 @@ pub struct HwpDocument {
 pub struct Section {
     /// All paragraphs in this section, in document order.
     pub paragraphs: Vec<Paragraph>,
-    /// All tables found in this section (#105, #236). Not interleaved with
-    /// `paragraphs` in reading order — the same simplification already used for
-    /// `HwpDocument::images`.
+    /// All tables found in this section (#105, #236), in reading order. Each records
+    /// where it sits among `paragraphs` in [`HwpTable::paragraphs_before`].
+    ///
+    /// Invariant: `paragraphs_before` never decreases along this list, since the parser
+    /// pushes each table as its record is reached in the stream; tables with the same
+    /// value were anchored in the same paragraph and keep their source order.
     #[serde(default)]
     pub tables: Vec<HwpTable>,
 }
@@ -42,12 +45,39 @@ pub struct Section {
 /// A table extracted from a `HWPTAG_TABLE` record and its nested `HWPTAG_LIST_HEADER`
 /// cells.
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HwpTable {
     /// Cell text, as a row-major grid (`rows[r][c]`). Cells covered by a merged
     /// (rowspan/colspan > 1) neighbor are empty strings rather than omitted, so every
     /// row has `column_count` entries.
     pub rows: Vec<Vec<String>>,
+    /// How many of the section's `paragraphs` come before this table in reading order.
+    /// A table sits in the paragraph whose control anchors it, so it follows
+    /// `paragraphs[paragraphs_before - 1]`; `0` puts it at the start of the section.
+    ///
+    /// A model serialized before this field existed has none. It deserializes to
+    /// `usize::MAX`, which places the table after all of the section's paragraphs, where
+    /// tables were placed before positions were recorded. `HwpTable::default()` uses the
+    /// same value.
+    #[serde(default = "HwpTable::after_all_paragraphs")]
+    pub paragraphs_before: usize,
+}
+
+impl Default for HwpTable {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            paragraphs_before: Self::after_all_paragraphs(),
+        }
+    }
+}
+
+impl HwpTable {
+    /// The position given to a table whose position was not recorded: after every
+    /// paragraph of its section.
+    fn after_all_paragraphs() -> usize {
+        usize::MAX
+    }
 }
 
 /// Document metadata decoded from the OLE `SummaryInformation`-compatible property-set
@@ -135,7 +165,7 @@ const EQED_CTRL_ID: [u16; 2] = [0x6564, 0x6571];
 /// Plain text content decoded from a ParaText record (tag 0x43).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ParaText {
-    /// Decoded UTF-8 text with HWP control characters mapped to whitespace or removed.
+    /// Decoded UTF-8 text with HWP character controls rendered as text or omitted.
     /// May contain [`EQUATION_PLACEHOLDER`] markers awaiting substitution.
     pub content: String,
 }
@@ -144,9 +174,9 @@ impl ParaText {
     /// Decode a ParaText record from raw bytes.
     ///
     /// The data field of a TAG_PARA_TEXT record is a sequence of UTF-16LE code
-    /// units.  Control characters < 0x0020 are mapped to whitespace or skipped;
-    /// characters in the private-use range 0xF020–0xF07F (HWP internal controls)
-    /// are discarded. An inline equation anchor (extended control `0x000B` whose
+    /// units. The hyphen control produces a hyphen, spacing controls produce
+    /// whitespace, and reserved character controls are omitted. The private-use
+    /// range 0xF020–0xF07F is discarded. An inline equation anchor (extended control `0x000B` whose
     /// ctrl-id is `"eqed"`) is replaced with [`EQUATION_PLACEHOLDER`] instead of being
     /// skipped, so the caller can fill in the equation script once the matching
     /// `HWPTAG_EQEDIT` record is parsed.
@@ -179,9 +209,16 @@ impl ParaText {
                     }
                     i += 7;
                 }
-                0x000C | 0x000E..=0x001F => {
+                // Extended and inline controls take eight code units: the code, six
+                // units of control data and the code again.
+                0x000C | 0x000E..=0x0017 => {
                     i += 7;
                 }
+                // Char controls (24-31) take one unit, like 10 and 13: a hyphen, five
+                // reserved codes, a non-breaking space and a fixed-width space.
+                0x0018 => content.push('-'),
+                0x001E | 0x001F => content.push(' '),
+                0x0019..=0x001D => {}
                 0xF020..=0xF07F => {}
                 _ => {
                     if let Some(c) = char::from_u32(ch as u32) {
@@ -207,6 +244,60 @@ pub(crate) fn fill_next_equation_placeholder(content: &mut String, replacement: 
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod char_control_tests {
+    use super::*;
+
+    fn para_text(units: &[u16]) -> String {
+        let data: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let record = Record {
+            tag_id: 67,
+            level: 1,
+            data,
+        };
+        ParaText::from_record(&record).expect("decodes").content
+    }
+
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    #[test]
+    fn should_keep_the_text_after_a_one_unit_char_control() {
+        // "2026. 4." fixed-width space "19.(일)" non-breaking space "12:00"
+        let mut input = units("2026. 4.");
+        input.push(0x001F);
+        input.extend(units("19.(일)"));
+        input.push(0x001E);
+        input.extend(units("12:00"));
+        assert_eq!(para_text(&input), "2026. 4. 19.(일) 12:00");
+    }
+
+    #[test]
+    fn should_render_a_hyphen_control_and_drop_reserved_char_controls() {
+        for reserved in 25..=29 {
+            let mut input = units("e");
+            input.push(24);
+            input.extend(units("mail"));
+            input.push(reserved);
+            input.extend(units(" ok"));
+            assert_eq!(para_text(&input), "e-mail ok", "reserved control {reserved}");
+        }
+    }
+
+    #[test]
+    fn should_still_skip_the_eight_units_of_an_extended_control() {
+        for code in [12, 14, 21, 23] {
+            let mut input = units("A");
+            input.push(code);
+            input.extend([0x6770, 0x6e20, 0, 0, 0, 0]);
+            input.push(code);
+            input.extend(units("B"));
+            assert_eq!(para_text(&input), "AB", "eight-unit control {code}");
+        }
     }
 }
 

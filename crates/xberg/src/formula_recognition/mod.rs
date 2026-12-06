@@ -236,10 +236,18 @@ pub fn ensure_models() -> Result<FormulaModelPaths, String> {
     ensure_models_in(None)
 }
 
-/// Failure cooldown shared with the pool: after one initialization failure,
-/// later calls fail fast for this long instead of re-paying the download
-/// deadline per region.
-static LAST_INIT_FAILURE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// What a failed model download, session build, or automatic provider run stops.
+/// A download is shared, but session failures apply only to their pool keys.
+#[derive(Debug, Clone, PartialEq)]
+enum FailureScope {
+    Models,
+    Acceleration(Option<AccelerationConfig>),
+    AutoInference(Option<AccelerationConfig>),
+}
+
+/// One cooldown entry per failure scope. In particular, keep the automatic provider failure
+/// after CPU recovery so the next crop can reuse the CPU sessions in the one-slot pool.
+static INIT_FAILURES: std::sync::Mutex<Vec<(std::time::Instant, FailureScope)>> = std::sync::Mutex::new(Vec::new());
 
 use pool::acquire_recognizer;
 
@@ -251,6 +259,34 @@ pub(crate) static STUB_RECOGNIZER: std::sync::Mutex<Option<StubRecognizer>> = st
 #[cfg(test)]
 pub(crate) type StubRecognizer = fn(&RgbImage) -> Option<String>;
 
+/// Answers the crops it recognizes, with the acceleration the call asked for, so a test can fail
+/// one provider and not another. It returns `None` for a crop it does not own, which then falls
+/// through to [`STUB_RECOGNIZER`] and the real model.
+#[cfg(test)]
+pub(crate) static STUB_ACCELERATED_RECOGNIZER: std::sync::Mutex<Option<StubAcceleratedRecognizer>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) type StubAcceleratedRecognizer =
+    fn(&RgbImage, Option<&AccelerationConfig>) -> Option<Result<Option<String>, String>>;
+
+/// Answers the model download step of the pool in place of [`ensure_models`], so a test can fail
+/// the download, or hand the pool paths that do not load, without the network or the weights.
+#[cfg(test)]
+pub(crate) type StubModels = fn() -> Result<FormulaModelPaths, String>;
+
+#[cfg(test)]
+pub(crate) static STUB_MODELS: std::sync::Mutex<Option<StubModels>> = std::sync::Mutex::new(None);
+
+/// The model files for a load: [`ensure_models`], or the test stub.
+fn models_for_load() -> Result<FormulaModelPaths, String> {
+    #[cfg(test)]
+    if let Some(stub) = *STUB_MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        return stub();
+    }
+    ensure_models()
+}
+
 /// Recognize one region crop with the pooled recognizer, initializing (model
 /// download included) or rebuilding it as needed. Errors are strings so
 /// callers can degrade to plain OCR text with a warning.
@@ -260,28 +296,124 @@ pub(crate) type StubRecognizer = fn(&RgbImage) -> Option<String>;
 /// wrap this in `spawn_blocking`.
 pub(crate) fn recognize_crop(crop: &RgbImage, accel: Option<&AccelerationConfig>) -> Result<Option<String>, String> {
     #[cfg(test)]
+    if let Some(stub) = *STUB_ACCELERATED_RECOGNIZER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        && let Some(answer) = stub(crop, accel)
+    {
+        return answer;
+    }
+    #[cfg(test)]
     if let Some(stub) = *STUB_RECOGNIZER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
     {
         return Ok(stub(crop));
     }
-    {
-        let last = LAST_INIT_FAILURE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(at) = *last
-            && at.elapsed() < INIT_RETRY_COOLDOWN
-        {
-            return Err("formula recognizer initialization failed recently; retry later".to_string());
-        }
+    recognize_crop_pooled(crop, accel)
+}
+
+/// [`recognize_crop`] without the test stubs: the cooldown check, then the pooled recognizer.
+fn recognize_crop_pooled(crop: &RgbImage, accel: Option<&AccelerationConfig>) -> Result<Option<String>, String> {
+    recognize_crop_pooled_with(crop, accel, FormulaRecognizer::recognize)
+}
+
+fn recognize_crop_pooled_with(
+    crop: &RgbImage,
+    accel: Option<&AccelerationConfig>,
+    recognize: impl FnOnce(&mut FormulaRecognizer, &RgbImage) -> Result<Option<String>, LayoutError>,
+) -> Result<Option<String>, String> {
+    if let Some(reason) = cooldown_reason(accel) {
+        return Err(reason.to_owned());
     }
 
     let mut lease = acquire_recognizer(accel)?;
-    lease
-        .recognizer()
-        .recognize(crop)
-        .map_err(|e| format!("formula recognition failed: {e}"))
+    recognize(lease.recognizer(), crop)
+        .inspect_err(|error| {
+            if provider_inference_failure(error) && uses_automatic_provider(accel) {
+                record_init_failure(FailureScope::AutoInference(accel.cloned()));
+            }
+        })
+        .map_err(|error| format!("formula recognition failed: {error}"))
+}
+
+fn uses_automatic_provider(accel: Option<&AccelerationConfig>) -> bool {
+    use crate::core::config::acceleration::ExecutionProviderType::Auto;
+
+    accel.is_none_or(|config| config.provider == Auto) && crate::ort_discovery::execution_provider_override().is_none()
+}
+
+fn provider_inference_failure(error: &LayoutError) -> bool {
+    let LayoutError::Ort(error) = error else {
+        return false;
+    };
+    provider_inference_status(error.code(), error.message())
+}
+
+fn provider_inference_status(code: ort::ErrorCode, message: &str) -> bool {
+    match code {
+        ort::ErrorCode::ExecutionProviderFailure | ort::ErrorCode::DeviceReset => true,
+        // ~keep ORT reports Core ML's prediction error as generic failure inside a generated provider node.
+        ort::ErrorCode::GenericFailure => message
+            .strip_prefix("Non-zero status code returned while running ")
+            .and_then(|status| status.split_once(" node. "))
+            .is_some_and(|(node, detail)| {
+                (node.starts_with("CoreML_") || node.contains("_CoreML_"))
+                    && detail.contains(" Status Message: Error executing model: ")
+            }),
+        _ => false,
+    }
+}
+
+/// An unexpired failure that stops a load with exactly this acceleration.
+fn cooldown_reason(accel: Option<&AccelerationConfig>) -> Option<&'static str> {
+    const INITIALIZATION: &str = "formula recognizer initialization failed recently; retry later";
+    INIT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(at, _)| at.elapsed() < INIT_RETRY_COOLDOWN)
+        .find_map(|(_, scope)| match scope {
+            FailureScope::Models => Some(INITIALIZATION),
+            FailureScope::Acceleration(failed) if failed.as_ref() == accel => Some(INITIALIZATION),
+            FailureScope::AutoInference(failed) if failed.as_ref() == accel && uses_automatic_provider(accel) => {
+                Some("automatic formula provider failed recently; retry later")
+            }
+            _ => None,
+        })
+}
+
+/// A working load with `accel` proves the models are present and ends the cooldown of `accel` and
+/// of the download. It leaves the cooldown of another acceleration: a CPU load that works keeps the
+/// Core ML cooldown in place, so the next crop does not pay the failed Core ML load again. Two
+/// callers can pass the cooldown check before either loads, so the load that works can come after
+/// the load that failed, and its entry must not keep refusing the recognizer it just built.
+fn record_init_success(accel: Option<&AccelerationConfig>) {
+    INIT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(_, scope)| match scope {
+            FailureScope::Models => false,
+            FailureScope::Acceleration(failed) => failed.as_ref() != accel,
+            FailureScope::AutoInference(_) => true,
+        });
+}
+
+/// Record the outcome of a session build with `accel`.
+fn record_session_outcome(accel: Option<&AccelerationConfig>, loaded: bool) {
+    if loaded {
+        record_init_success(accel);
+    } else {
+        record_init_failure(FailureScope::Acceleration(accel.cloned()));
+    }
+}
+
+/// Record a failure of `scope`. It replaces the entry of the same scope, leaves the other live
+/// entries and drops the expired ones. A load that works records nothing: an entry ends by expiry.
+fn record_init_failure(scope: FailureScope) {
+    let mut failures = INIT_FAILURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    failures.retain(|(at, recorded)| at.elapsed() < INIT_RETRY_COOLDOWN && *recorded != scope);
+    failures.push((std::time::Instant::now(), scope));
 }
 
 /// Recognize a crop off the async executor. Wait for the shared formula worker
@@ -300,6 +432,56 @@ pub(crate) async fn recognize_crop_blocking(
     crop: RgbImage,
     accel: Option<AccelerationConfig>,
 ) -> Result<Option<String>, String> {
+    in_formula_slot(move || recognize_crop(&crop, accel.as_ref())).await?
+}
+
+/// [`recognize_crop_blocking`] that recovers a failure under the automatic provider on CPU.
+///
+/// The whole recognition (model load and decode) runs again on CPU, because the Core ML
+/// failure is at load for one model of the set and at the first decode for another. The result
+/// carries a processing warning when the CPU run recovered. An explicit provider never retries.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+pub(crate) async fn recognize_crop_recovering_blocking(
+    crop: RgbImage,
+    accel: Option<AccelerationConfig>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
+    in_formula_slot(move || recognize_crop_with_cpu_retry(&crop, accel.as_ref())).await?
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+fn recognize_crop_with_cpu_retry(
+    crop: &RgbImage,
+    accel: Option<&AccelerationConfig>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
+    recognize_with_cpu_retry(accel, |attempt| recognize_crop(crop, attempt))
+}
+
+/// Run `recognize` with `accel` and, under the automatic provider only, once more on CPU. The
+/// `XBERG_ORT_EP` override is read here, so every caller honours it.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+fn recognize_with_cpu_retry(
+    accel: Option<&AccelerationConfig>,
+    recognize: impl FnMut(Option<&AccelerationConfig>) -> Result<Option<String>, String>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
+    use crate::ort_discovery::{CpuRetryFailure, cpu_recovery_warning, execution_provider_override};
+
+    crate::ort_discovery::run_with_auto_cpu_retry(accel, execution_provider_override().is_some(), |_| true, recognize)
+        .map(|(latex, recovered)| {
+            let warning =
+                recovered.map(|error| cpu_recovery_warning("formula_recognition", "formula recognition", &error));
+            (latex, warning)
+        })
+        .map_err(|failure| match failure {
+            CpuRetryFailure::Initial(error) => error,
+            CpuRetryFailure::Retried { initial, cpu } => {
+                format!("{initial}; CPU retry failed: {cpu}")
+            }
+        })
+}
+
+/// Run `work` on the shared formula worker, off the async executor.
+#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
+async fn in_formula_slot<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         use std::sync::{Arc, LazyLock};
@@ -307,11 +489,11 @@ pub(crate) async fn recognize_crop_blocking(
         // One permit matches the single recognizer slot in RECOGNIZERS. ~keep
         static SLOT: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
 
-        run_with_formula_slot(Arc::clone(&SLOT), move || recognize_crop(&crop, accel.as_ref())).await?
+        run_with_formula_slot(Arc::clone(&SLOT), work).await
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
-        recognize_crop(&crop, accel.as_ref())
+        Ok(work())
     }
 }
 
@@ -884,5 +1066,251 @@ mod tests {
         // After polarity correction the majority background is light.
         let light = canvas.pixels.pixels().filter(|p| p.0[0] > 128).count();
         assert!(light * 2 > canvas.pixels.len());
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm")
+))]
+#[path = "../../tests/support/formula_crop.rs"]
+mod formula_crop;
+
+#[cfg(test)]
+mod cooldown_tests {
+    use super::{
+        AccelerationConfig, FailureScope, FormulaModelPaths, INIT_FAILURES, STUB_MODELS, cooldown_reason,
+        recognize_crop_pooled, record_init_failure, record_session_outcome,
+    };
+    use crate::core::config::acceleration::ExecutionProviderType;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The tests share the failure record and the model stub, so each holds this lock.
+    static RECORD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn accel(provider: ExecutionProviderType) -> Option<AccelerationConfig> {
+        Some(AccelerationConfig {
+            provider,
+            ..Default::default()
+        })
+    }
+
+    fn crop() -> image::RgbImage {
+        image::RgbImage::new(8, 8)
+    }
+
+    /// Start a test with no recorded failure and the given model stub; the guard resets both.
+    pub(super) struct Fixture {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Fixture {
+        pub(super) fn new(stub: fn() -> Result<FormulaModelPaths, String>) -> Self {
+            let guard = RECORD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            INIT_FAILURES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+            *STUB_MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stub);
+            Self { _guard: guard }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            INIT_FAILURES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+            *STUB_MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+    }
+
+    fn init_cooling_down(accel: Option<&AccelerationConfig>) -> bool {
+        cooldown_reason(accel).is_some()
+    }
+
+    #[test]
+    fn automatic_inference_cooldown_requires_a_provider_failure() {
+        use ort::ErrorCode;
+
+        let coreml = "Non-zero status code returned while running graph_CoreML_0 node. \
+                      Name:'CoreML_0' Status Message: Error executing model: provider stopped";
+        let generic = "Non-zero status code returned while running Conv node. \
+                       Name:'Conv' Status Message: incompatible shape";
+        for (code, message, expected) in [
+            (ErrorCode::ExecutionProviderFailure, "provider failed", true),
+            (ErrorCode::DeviceReset, "reset", true),
+            (ErrorCode::GenericFailure, coreml, true),
+            (ErrorCode::GenericFailure, generic, false),
+            (ErrorCode::InvalidArgument, coreml, false),
+            (ErrorCode::ModelLoadCanceled, coreml, false),
+        ] {
+            assert_eq!(
+                super::provider_inference_status(code, message),
+                expected,
+                "{code:?}: {message}"
+            );
+        }
+        assert!(!super::provider_inference_failure(&super::LayoutError::InvalidOutput(
+            "bad tensor".into()
+        )));
+    }
+
+    static DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+
+    fn download_fails() -> Result<FormulaModelPaths, String> {
+        DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        Err("model download timed out".to_string())
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[test]
+    fn a_failed_download_is_tried_once_per_window_even_with_the_cpu_retry() {
+        let _fixture = Fixture::new(download_fails);
+        DOWNLOADS.store(0, Ordering::SeqCst);
+
+        // Three regions, each with the automatic provider and its CPU retry.
+        for region in 1..=3 {
+            let outcome = super::recognize_with_cpu_retry(None, |attempt| recognize_crop_pooled(&crop(), attempt));
+            assert!(outcome.is_err(), "region {region} cannot recognize without the models");
+        }
+        assert_eq!(
+            DOWNLOADS.load(Ordering::SeqCst),
+            1,
+            "one download attempt in the window, as without the CPU retry"
+        );
+
+        // The window ends: the next call tries the download again.
+        for (at, _) in INIT_FAILURES.lock().unwrap().iter_mut() {
+            *at = std::time::Instant::now() - super::INIT_RETRY_COOLDOWN - std::time::Duration::from_secs(1);
+        }
+        assert!(recognize_crop_pooled(&crop(), None).is_err());
+        assert_eq!(DOWNLOADS.load(Ordering::SeqCst), 2, "the cooldown ends");
+    }
+
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+
+    fn models_that_do_not_load() -> Result<FormulaModelPaths, String> {
+        LOADS.fetch_add(1, Ordering::SeqCst);
+        let missing = std::path::PathBuf::from("/nonexistent-formula-models");
+        Ok(FormulaModelPaths {
+            resizer: missing.join("image_resizer.onnx"),
+            encoder: missing.join("encoder.onnx"),
+            decoder: missing.join("decoder.onnx"),
+            tokenizer: missing.join("tokenizer.json"),
+        })
+    }
+
+    #[test]
+    fn a_failed_session_build_stops_only_the_acceleration_it_failed_with() {
+        let _fixture = Fixture::new(models_that_do_not_load);
+        LOADS.store(0, Ordering::SeqCst);
+        let coreml = accel(ExecutionProviderType::CoreMl);
+        let cpu = accel(ExecutionProviderType::Cpu);
+
+        let first = recognize_crop_pooled(&crop(), coreml.as_ref()).expect_err("the load fails");
+        assert!(first.contains("formula model load failed"), "{first}");
+        assert_eq!(LOADS.load(Ordering::SeqCst), 1);
+
+        let again = recognize_crop_pooled(&crop(), coreml.as_ref()).expect_err("Core ML waits");
+        assert!(again.contains("failed recently"), "{again}");
+        assert_eq!(
+            LOADS.load(Ordering::SeqCst),
+            1,
+            "Core ML does not load again inside the window"
+        );
+
+        let retry = recognize_crop_pooled(&crop(), cpu.as_ref()).expect_err("the stub models do not load");
+        assert!(retry.contains("formula model load failed"), "{retry}");
+        assert_eq!(
+            LOADS.load(Ordering::SeqCst),
+            2,
+            "a CPU retry is not refused by the Core ML failure"
+        );
+
+        assert!(
+            init_cooling_down(coreml.as_ref()),
+            "the CPU attempt leaves the Core ML record in place"
+        );
+        assert!(init_cooling_down(cpu.as_ref()));
+        assert!(!init_cooling_down(None), "automatic is a different acceleration");
+    }
+
+    #[test]
+    fn a_failure_entry_replaces_only_its_own_scope() {
+        let _fixture = Fixture::new(download_fails);
+        let coreml = accel(ExecutionProviderType::CoreMl);
+        let cpu = accel(ExecutionProviderType::Cpu);
+
+        record_init_failure(FailureScope::Acceleration(coreml.clone()));
+        record_init_failure(FailureScope::Acceleration(cpu.clone()));
+        assert!(
+            init_cooling_down(coreml.as_ref()),
+            "a CPU failure does not replace the Core ML entry"
+        );
+        assert!(init_cooling_down(cpu.as_ref()));
+
+        record_init_failure(FailureScope::Models);
+        assert!(init_cooling_down(None), "a failed download stops every acceleration");
+        assert_eq!(INIT_FAILURES.lock().unwrap().len(), 3, "three scopes, one entry each");
+        record_init_failure(FailureScope::Models);
+        assert_eq!(
+            INIT_FAILURES.lock().unwrap().len(),
+            3,
+            "the same scope replaces its entry"
+        );
+    }
+
+    #[test]
+    fn a_session_that_loads_ends_only_its_own_cooldown() {
+        let _fixture = Fixture::new(download_fails);
+        let coreml = accel(ExecutionProviderType::CoreMl);
+        let cpu = accel(ExecutionProviderType::Cpu);
+        record_session_outcome(coreml.as_ref(), false);
+        record_session_outcome(cpu.as_ref(), false);
+
+        record_session_outcome(cpu.as_ref(), true);
+        assert!(
+            !init_cooling_down(cpu.as_ref()),
+            "a load that works after a load that failed ends the cooldown"
+        );
+        assert!(
+            init_cooling_down(coreml.as_ref()),
+            "a CPU success does not clear a Core ML failure"
+        );
+
+        record_session_outcome(None, false);
+        assert!(init_cooling_down(None), "a session that fails is recorded");
+        record_init_failure(FailureScope::Models);
+        record_session_outcome(coreml.as_ref(), true);
+        assert!(
+            !init_cooling_down(coreml.as_ref()),
+            "a working load proves the models are there"
+        );
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[test]
+    #[serial_test::serial]
+    fn the_environment_override_stops_the_cpu_retry_at_the_formula_entry() {
+        let _fixture = Fixture::new(download_fails);
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::set_var("XBERG_ORT_EP", "auto");
+        }
+        let mut attempts = 0;
+        let outcome = super::recognize_with_cpu_retry(None, |_| {
+            attempts += 1;
+            Err("session failed".to_string())
+        });
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::remove_var("XBERG_ORT_EP");
+        }
+        assert_eq!(outcome.expect_err("both fail"), "session failed");
+        assert_eq!(attempts, 1, "an override is an explicit provider: no CPU retry");
     }
 }

@@ -13,6 +13,10 @@ static CONTROL_CHARS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F-\x9F]")
         .expect("Control chars regex pattern is valid and should compile")
 });
+static NEVER_CONTENT_CONTROLS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\x00-\x08\x0B\x0E-\x1F\x7F-\x9F]")
+        .expect("Never-content control chars regex pattern is valid and should compile")
+});
 static REPLACEMENT_CHARS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\u{FFFD}+").expect("Replacement chars regex pattern is valid and should compile"));
 static ISOLATED_COMBINING: LazyLock<Regex> = LazyLock::new(|| {
@@ -140,14 +144,18 @@ fn chain_replacements<'a>(mut text: Cow<'a, str>, replacements: &[(&Regex, &str)
 }
 
 fn calculate_cache_key(data: &[u8]) -> String {
-    use ahash::AHasher;
+    use ahash::{AHasher, RandomState};
     use std::hash::{Hash, Hasher};
 
-    let mut hasher = AHasher::default();
-    let sample = if data.len() > 1024 { &data[..1024] } else { data };
-    sample.hash(&mut hasher);
-    data.len().hash(&mut hasher);
-    format!("{:x}", hasher.finish())
+    // Hash every byte: two documents that share their first kilobyte and their length
+    // can still be in different encodings (a long ASCII header over Korean or Japanese
+    // rows), and a sampled key handed the second one the first one's encoding. The
+    // length and a second, independently seeded hash sit beside the first so a 64-bit
+    // collision alone cannot hand one document another's encoding. ~keep
+    let mut primary = AHasher::default();
+    data.hash(&mut primary);
+    let check = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F).hash_one(data);
+    format!("{}:{:x}:{:x}", data.len(), primary.finish(), check)
 }
 
 /// Decode raw bytes into UTF-8, using heuristics and fallback encodings when necessary.
@@ -158,9 +166,10 @@ fn calculate_cache_key(data: &[u8]) -> String {
 ///
 /// Thin wrapper over [`super::decode_with_provenance`] for the many existing callers
 /// that only want the text. Callers that need to know whether the decode was lossy
-/// should call [`super::decode_with_provenance`] directly (#395): the U+FFFD marker
-/// this function's mojibake cleanup used to leave behind is stripped before it gets
-/// here, so checking the returned `String` for it can never detect a lossy decode.
+/// should call [`super::decode_with_provenance`] directly (#395): a non-UTF-8 decode
+/// has its U+FFFD markers stripped by the mojibake cleanup before it gets here, so
+/// checking the returned `String` for one cannot detect a lossy decode (valid UTF-8
+/// is returned as written, so a U+FFFD in it is real content).
 pub(crate) fn safe_decode(byte_data: &[u8], encoding: Option<&str>) -> String {
     let outcome = super::decode_with_provenance(byte_data, encoding);
     // Surface the provenance this wrapper otherwise discards so it is not silently
@@ -188,9 +197,27 @@ pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&st
         };
     }
 
-    if let Some(enc_name) = encoding
-        && let Some(enc) = Encoding::for_label(enc_name.as_bytes())
+    let requested = encoding.and_then(|enc_name| Encoding::for_label(enc_name.as_bytes()));
+
+    // Valid UTF-8 needs no detection and no mojibake cleanup: the cleanup deletes form
+    // feeds, U+FFFD and every combining mark in U+0300-U+036F, which in valid text are
+    // content (page breaks, decomposed accents, Vietnamese tone marks). Return it as
+    // written, without a byte-order mark, as `encoding_rs` would. Controls that are never
+    // content (NUL, C0 other than tab, newline, carriage return and form feed, DEL, C1)
+    // are still stripped. ~keep
+    if requested.is_none_or(|enc| enc == encoding_rs::UTF_8)
+        && let Ok(text) = std::str::from_utf8(byte_data)
     {
+        return DecodeOutcome {
+            text: NEVER_CONTENT_CONTROLS
+                .replace_all(text.strip_prefix('\u{FEFF}').unwrap_or(text), "")
+                .into_owned(),
+            fell_back: false,
+            replaced_characters: false,
+        };
+    }
+
+    if let Some(enc) = requested {
         return decode_with(enc, byte_data);
     }
 
@@ -459,6 +486,60 @@ mod tests {
             outcome.replaced_characters,
             "undecodable bytes must be reported as a replacement"
         );
+    }
+
+    /// Two documents with the same first kilobyte and the same length, one in CP949 and
+    /// one in Shift_JIS, are each decoded in their own encoding.
+    #[test]
+    fn should_not_reuse_the_encoding_of_a_document_that_only_shares_a_prefix() {
+        let header = format!("{}\n", "id,name,note,".repeat(80));
+        let korean = "\u{AC00}\u{B098}\u{B2E4} \u{D55C}\u{AD6D}\u{C5B4} \u{BB38}\u{C11C}\u{C785}\u{B2C8}\u{B2E4}. \u{AC80}\u{C9C4} \u{C548}\u{B0B4}\u{BB38}\u{C744} \u{BCF4}\u{B0C8}\u{B2E4}.\n".repeat(6);
+        let japanese = "\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{6587}\u{66F8}\u{3067}\u{3059}\u{3002}\u{691C}\u{8A3A}\u{306E}\u{6848}\u{5185}\u{3092}\u{9001}\u{308A}\u{307E}\u{3057}\u{305F}\u{3002}\n".repeat(6);
+        let mut korean_bytes = header.clone().into_bytes();
+        korean_bytes.extend_from_slice(&encoding_rs::EUC_KR.encode(&korean).0);
+        let mut japanese_bytes = header.clone().into_bytes();
+        japanese_bytes.extend_from_slice(&encoding_rs::SHIFT_JIS.encode(&japanese).0);
+        let longest = korean_bytes.len().max(japanese_bytes.len());
+        korean_bytes.resize(longest, b' ');
+        japanese_bytes.resize(longest, b' ');
+        assert_eq!(korean_bytes.len(), japanese_bytes.len());
+        assert!(header.len() > 1024);
+
+        let korean_text = safe_decode(&korean_bytes, None);
+        let japanese_text = safe_decode(&japanese_bytes, None);
+
+        assert!(korean_text.starts_with(&format!("{header}{korean}")), "{korean_text}");
+        assert!(
+            japanese_text.starts_with(&format!("{header}{japanese}")),
+            "{japanese_text}"
+        );
+    }
+
+    /// Valid UTF-8 is content as written: decomposed accents, form feeds and a literal
+    /// U+FFFD survive, with or without an explicit UTF-8 label.
+    #[test]
+    fn should_keep_valid_utf8_text_as_written() {
+        let text = "Cafe\u{301} cre\u{300}me. Tie\u{302}\u{301}ng Vie\u{323}\u{302}t\npage one\u{c}page two \u{FFFD}";
+        for encoding in [None, Some("utf-8")] {
+            let outcome = safe_decode_with_provenance(text.as_bytes(), encoding);
+            assert_eq!(outcome.text, text, "{encoding:?}");
+            assert!(!outcome.fell_back && !outcome.replaced_characters, "{encoding:?}");
+        }
+        let with_bom = format!("\u{FEFF}{text}");
+        assert_eq!(safe_decode(with_bom.as_bytes(), None), text);
+    }
+
+    /// Valid UTF-8 keeps its content characters but loses NUL, ESC, DEL and C1 controls.
+    #[test]
+    fn should_strip_never_content_controls_from_valid_utf8() {
+        let input = "a\u{0}b\u{1B}c\u{7F}d\u{85}e\tf\ng\rh\u{c}i";
+        for encoding in [None, Some("utf-8")] {
+            assert_eq!(
+                safe_decode_with_provenance(input.as_bytes(), encoding).text,
+                "abcde\tf\ng\rh\u{c}i",
+                "{encoding:?}"
+            );
+        }
     }
 
     #[test]

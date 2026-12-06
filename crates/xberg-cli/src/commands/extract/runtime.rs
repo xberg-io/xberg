@@ -1,8 +1,8 @@
 //! Driving extraction work from the synchronous extract and batch commands.
 
+use std::num::NonZeroUsize;
 use xberg::{
-    ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult, extract,
-    extract_batch_with_input_options,
+    ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult, extract_batch_with_input_options,
 };
 
 /// Worker-thread stack size for every runtime this crate builds.
@@ -30,10 +30,24 @@ fn block_on_shared<F: std::future::Future>(future: F, config: &ExtractionConfig)
     xberg::core::runtime::block_on_shared_runtime(future, config.concurrency.as_ref())
 }
 
-pub(super) fn block_on_extract(input: ExtractInput, config: &ExtractionConfig) -> xberg::Result<ExtractionResult> {
+pub(super) fn block_on_extract(
+    input: ExtractInput,
+    config: &ExtractionConfig,
+    pdf_page_limit: Option<NonZeroUsize>,
+) -> xberg::Result<ExtractionResult> {
+    let mut input = ExtractInputWithOptions::new(input);
+    if let Some(limit) = pdf_page_limit {
+        input.pdf_page_limit = Some(i64::try_from(limit.get()).map_err(|_| xberg::XbergError::Validation {
+            message: "--pdf-page-limit exceeds the supported page range".into(),
+            source: None,
+        })?);
+    }
     // ~keep Boxed in a frame of its own so the extract future is not copied through this one.
-    block_on_shared(xberg::core::runtime::pin_boxed(|| extract(input, config)), config)?
-        .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
+    block_on_shared(
+        xberg::core::runtime::pin_boxed(|| xberg::extract_with_input_options(input, config)),
+        config,
+    )?
+    .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
 }
 
 pub(super) fn block_on_extract_batch(
@@ -51,7 +65,7 @@ mod tests {
     fn repeated_single_extractions_reuse_the_shared_runtime() {
         for _ in 0..2 {
             let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-            let output = block_on_extract(input, &ExtractionConfig::default()).unwrap();
+            let output = block_on_extract(input, &ExtractionConfig::default(), None).unwrap();
             assert_eq!(output.results.len(), 1);
             assert!(output.results[0].content.contains("hello"));
         }

@@ -784,6 +784,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtractInput dco_decode_box_autoadd_extract_input(dynamic raw);
 
   @protected
+  ExtractInputWithOptions dco_decode_box_autoadd_extract_input_with_options(
+    dynamic raw,
+  );
+
+  @protected
   ExtractedDocument dco_decode_box_autoadd_extracted_document(dynamic raw);
 
   @protected
@@ -3777,6 +3782,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtractInput sse_decode_box_autoadd_extract_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExtractInputWithOptions sse_decode_box_autoadd_extract_input_with_options(
     SseDeserializer deserializer,
   );
 
@@ -7669,6 +7679,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_extract_input(
     ExtractInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_extract_input_with_options(
+    ExtractInputWithOptions self,
     SseSerializer serializer,
   );
 

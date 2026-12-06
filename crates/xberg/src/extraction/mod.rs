@@ -62,6 +62,10 @@ pub(crate) mod heif;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) mod exif;
 
+/// GeoTIFF georeferencing, read for the image extractor without decoding pixels.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) mod geotiff;
+
 /// Capacity estimation utilities for string pre-allocation.
 ///
 /// This module provides functions to estimate the capacity needed for string buffers

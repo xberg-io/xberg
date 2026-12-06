@@ -211,7 +211,7 @@ fn test_extract_images_with_data_decodes_full_page_image_without_candidate_pages
     let pdf = build_full_page_image_with_text_pdf();
     let mut doc = crate::pdf::native::NativeDocument::open_bytes(&pdf).expect("fixture must open");
 
-    let (result, warnings) = extract_images_with_data(&mut doc, None, None, &std::collections::HashMap::new())
+    let (result, warnings) = extract_images_with_data(&mut doc, false, None, None, &std::collections::HashMap::new())
         .expect("extraction must not error");
 
     assert_eq!(result.len(), 1, "fixture must yield exactly one image");
@@ -234,7 +234,7 @@ fn test_extract_images_with_data_skips_decode_for_ocr_only_full_page_image() {
     let candidates = ocr_skip_candidate_pages(Some(&full_page_candidate_structure()));
 
     let (result, warnings) =
-        extract_images_with_data(&mut doc, None, None, &candidates).expect("extraction must not error");
+        extract_images_with_data(&mut doc, false, None, None, &candidates).expect("extraction must not error");
 
     assert_eq!(
         result.len(),

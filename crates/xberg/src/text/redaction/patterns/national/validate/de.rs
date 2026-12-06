@@ -111,6 +111,16 @@ pub(crate) fn icao_document_number(raw: &str) -> bool {
         .is_some_and(|c| icao9303(field) == Some(c))
 }
 
+/// Passport machine-readable zone, second line, first 28 characters, per ICAO Doc 9303 Part 4
+/// (TD3) and Part 6 (TD2): document number (9), its check digit, nationality `D<<`, birth date
+/// and check digit, sex, expiry date and check digit. Only the document number is verified here,
+/// by its 7-3-1 check digit; the date fields are matched by shape so that OCR noise in them does
+/// not hide the number.
+pub(crate) fn passport_mrz_line(raw: &str) -> bool {
+    const LEN: usize = 28;
+    raw.len() == LEN && raw.is_ascii() && icao_document_number(&raw[..10])
+}
+
 /// Personalausweis and Reisepass serial as printed on the document, without the check digit:
 /// nine characters from the 27-symbol alphabet `0-9 C F G H J K L M N P R T V W X Y Z` of the BMI
 /// serial number sheet, the first a letter.
@@ -131,6 +141,21 @@ mod tests {
         assert!(!pension_insurance("21150685K428"));
         assert!(pension_insurance("65010190M122"));
         assert!(!pension_insurance("65010190M125"));
+    }
+
+    #[test]
+    fn tax_id_rejects_a_leading_zero_despite_valid_checksum() {
+        // Valid check digit and exactly one repeated digit; only the leading zero disqualifies it. ~keep
+        assert!(!tax_id("02476291358"));
+        assert!(tax_id("65929970489"));
+    }
+
+    #[test]
+    fn passport_mrz_line_checks_length_and_the_document_number_check_digit() {
+        assert!(passport_mrz_line("CZ6311T472D<<6408125F2702283"));
+        assert!(!passport_mrz_line("CZ6311T473D<<6408125F2702283"));
+        assert!(!passport_mrz_line("CZ6311T472D<<6408125F270228"));
+        assert!(!passport_mrz_line("CZ6311T472D<<6408125F27022830"));
     }
 
     #[test]

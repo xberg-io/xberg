@@ -1,4 +1,3 @@
-
 version = "5.0"
 default_layers = ["plugins"]
 name = 'Xberg'
@@ -86,7 +85,6 @@ args = ['-y', '@playwright/mcp@0.0.83']
 
 [defaults]
 effort = 'medium'
-
 
 [mcp]
 self_server_command = ["ai-rulez", "mcp"]

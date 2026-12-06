@@ -4061,6 +4061,22 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_footer_inside_the_ten_percent_band_is_furniture() {
+        // The footer's bottom edge is at 60 pt, 7.6% of a 792 pt page. ~keep
+        let footer = |text: &str| {
+            let mut p = make_margin_footer(text);
+            p.block_bbox = Some((50.0, 60.0, 300.0, 72.0));
+            p
+        };
+        let mut pages: Vec<_> = (0..4)
+            .map(|_| vec![footer("Page 1 of 10"), make_body_center("Unique content")])
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&[792.0; 4]), false, false);
+        assert!(pages[1][0].is_page_furniture);
+        assert!(!pages[1][1].is_page_furniture);
+    }
+
+    #[test]
     fn test_cross_page_repeating_text() {
         let page_heights = vec![792.0; 4];
         let mut pages = vec![

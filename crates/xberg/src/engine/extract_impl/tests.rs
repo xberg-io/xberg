@@ -23,7 +23,7 @@ fn effective_input_config_borrows_base_when_input_has_no_overrides() {
     let base = ExtractionConfig::default();
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
-    let effective = effective_input_config(&input, &base);
+    let effective = effective_input_config(&input, &base).unwrap();
 
     assert!(matches!(effective, Cow::Borrowed(_)));
     assert!(std::ptr::eq(effective.as_ref(), &base));
@@ -40,7 +40,7 @@ fn effective_input_config_owns_merged_config_when_input_has_overrides() {
         ..ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)
     };
 
-    let effective = effective_input_config(&input, &base);
+    let effective = effective_input_config(&input, &base).unwrap();
 
     assert!(matches!(effective, Cow::Owned(_)));
     assert!(effective.force_ocr);
@@ -63,7 +63,7 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
         ..ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)
     };
 
-    let effective = effective_input_config(&input, &base);
+    let effective = effective_input_config(&input, &base).unwrap();
 
     assert!(matches!(effective, Cow::Owned(_)));
     assert!(
@@ -79,7 +79,7 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
         ..Default::default()
     };
     let input_without_overrides = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let effective = effective_input_config(&input_without_overrides, &without_token);
+    let effective = effective_input_config(&input_without_overrides, &without_token).unwrap();
     assert!(matches!(effective, Cow::Borrowed(_)));
     assert!(effective.cancel_token.is_none());
 }
@@ -752,7 +752,7 @@ fn resolve_input_config_installs_a_cancel_token_when_a_timeout_is_configured() {
     };
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
-    let resolved = resolve_input_config(&input, &base);
+    let resolved = resolve_input_config(&input, &base).unwrap();
 
     assert!(
         resolved.cancel_token.is_some(),
@@ -772,7 +772,7 @@ fn resolve_input_config_preserves_a_caller_supplied_cancel_token() {
     };
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
-    let resolved = resolve_input_config(&input, &base);
+    let resolved = resolve_input_config(&input, &base).unwrap();
 
     supplied.cancel();
     assert!(
@@ -796,7 +796,7 @@ fn resolve_batch_input_config_shares_the_arc_when_nothing_needs_installing() {
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(base.concurrency.as_ref());
 
-    let resolved = resolve_batch_input_config(&input, &base, thread_budget);
+    let resolved = resolve_batch_input_config(&input, &base, thread_budget).unwrap();
 
     assert!(
         Arc::ptr_eq(&resolved, &base),
@@ -815,7 +815,7 @@ fn resolve_batch_input_config_installs_a_cancel_token_when_a_timeout_is_configur
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(base.concurrency.as_ref());
 
-    let resolved = resolve_batch_input_config(&input, &base, thread_budget);
+    let resolved = resolve_batch_input_config(&input, &base, thread_budget).unwrap();
 
     assert!(
         resolved.cancel_token.is_some(),
@@ -841,7 +841,7 @@ fn resolve_batch_input_config_carries_the_configured_recognition_limit() {
     });
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
-    let resolved = resolve_batch_input_config(&input, &base, 2);
+    let resolved = resolve_batch_input_config(&input, &base, 2).unwrap();
 
     let concurrency = resolved
         .concurrency
@@ -874,7 +874,7 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
         ..Default::default()
     });
 
-    let resolved = resolve_batch_input_config(&input, &base, 2);
+    let resolved = resolve_batch_input_config(&input, &base, 2).unwrap();
 
     assert!(resolved.force_ocr, "the per-input override is applied");
     assert_eq!(
@@ -887,7 +887,10 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[test]
 fn should_enable_explicit_layout_pages_from_default_native_settings_gh2255() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
     let input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
     assert!(!config.use_layout_for_markdown);
     assert!(config.layout.is_none());
@@ -909,6 +912,7 @@ fn should_activate_explicit_layout_while_preserving_configured_model_options_gh2
             table_model: crate::core::config::layout::TableModel::Disabled,
             ..Default::default()
         }),
+        output_format: crate::core::config::OutputFormat::Markdown,
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
@@ -923,7 +927,10 @@ fn should_activate_explicit_layout_while_preserving_configured_model_options_gh2
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[test]
 fn should_enable_explicit_layout_after_per_input_model_overrides_gh2255() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
     let mut input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
     input.config = Some(crate::core::config::FileExtractionConfig {
         layout: Some(crate::core::config::layout::LayoutDetectionConfig {
