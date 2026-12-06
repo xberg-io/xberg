@@ -150,7 +150,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a table cell word split by a kerning pair (`Body T` + `emperature`) is suppressed from prose only when the seam is between letters and the right run is the rest of one word. A run that goes on to further words, or touching digit runs such as `10.1` + `1`, no longer drags the left piece out of the prose flow.
 - **pdf:** explicit layout-page selection (`extract_with_layout_pages`, `extract_with_layout_region_text`) works again with a default plaintext config: the layout it turns on itself is no longer rejected by the plaintext-with-layout check, which applies only to a `layout` the caller sets, and region text is returned again.
 - **pdf:** a full sentence ending in a period, set larger than the rest of the document, stays prose instead of becoming a heading because it opens with an article.
-- **pdf:** a single ruled band no longer closes its open stub and last columns, so a header band drawn on its own rules is not read as a six-column fragment beside a four-column body band and the table, which reads whole from its text, keeps its Redfish Bay row.
+- **pdf:** a ruled header band closes its open stub and last columns again, and a grid that holds only that band no longer shadows the line cluster that reads the body under it, provided the cluster stays within the column rules' extent. The Redfish Bay row keeps its table, and the HCBS measure, partb-rates, budget, SF-1449 and Form 941 tables that the single-band gate lost are read as before.
 
 ## [1.5.5] - 2026-11-30
 
