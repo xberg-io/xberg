@@ -1103,6 +1103,26 @@ pub struct OcrConfig {
     #[serde(default)]
     pub vlm_fallback: VlmFallbackPolicy,
 
+    /// Maximum distinct source pages admitted to automatic VLM escalation in one PDF.
+    ///
+    /// An explicit [`OcrConfig::pipeline`] determines which stage is primary. The highest
+    /// priority is first, with ties resolved by declaration order. A VLM stage after an earlier
+    /// requested stage is escalation even if that earlier stage is unavailable. Enabled PDF
+    /// layout-region reads follow the same primary-stage decision.
+    ///
+    /// Without an explicit pipeline, [`VlmFallbackPolicy::OnLowQuality`] after a local backend
+    /// is escalation. [`VlmFallbackPolicy::Always`] or a directly selected `vlm` backend makes
+    /// VLM primary. The allowance applies only to escalation.
+    ///
+    /// Page OCR, whole-document OCR, retries and region reads share the allowance. A page takes
+    /// its slot when it is admitted, before the provider call, and keeps it if that call fails.
+    /// Later reads of an admitted page reuse its slot. Has no effect on wasm32, which has no VLM
+    /// route. A multi-page read proceeds only when every page fits.
+    /// On refusal, extraction retains usable local OCR or native text when available and records
+    /// an `ocr_pipeline` warning. `Some(0)` disables escalation and `None` leaves it unlimited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlm_escalation_max_pages: Option<usize>,
+
     /// VLM (Vision Language Model) OCR configuration.
     ///
     /// Required when `backend` is `"vlm"` or when `vlm_fallback` is not
@@ -1246,6 +1266,7 @@ impl Default for OcrConfig {
             pipeline: None,
             auto_rotate: None,
             vlm_fallback: VlmFallbackPolicy::Disabled,
+            vlm_escalation_max_pages: None,
             vlm_config: None,
             vlm_prompt: None,
             acceleration: None,
@@ -2716,6 +2737,21 @@ model_tier = "server"
         let eff_default = config_default.effective_thresholds();
         assert_eq!(eff_default.min_total_non_whitespace, 64);
         assert_eq!(eff_default.min_meaningful_words, 3);
+    }
+
+    #[test]
+    fn vlm_escalation_max_pages_is_unset_by_default() {
+        assert_eq!(OcrConfig::default().vlm_escalation_max_pages, None);
+    }
+
+    #[test]
+    fn vlm_escalation_max_pages_round_trips_and_keeps_zero() {
+        let config: OcrConfig = serde_json::from_str(r#"{"vlm_escalation_max_pages": 0}"#).unwrap();
+        assert_eq!(config.vlm_escalation_max_pages, Some(0));
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["vlm_escalation_max_pages"], 0);
+        let unset = serde_json::to_value(OcrConfig::default()).unwrap();
+        assert!(unset.get("vlm_escalation_max_pages").is_none());
     }
 
     #[test]

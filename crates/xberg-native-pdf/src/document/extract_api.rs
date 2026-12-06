@@ -17,6 +17,19 @@ pub(super) enum ScriptGeometry {
     Preserve,
 }
 
+/// The text one page read keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextVisibility {
+    /// All text, render modes 3 and 7 included. White text on no painted content follows
+    /// [`PdfDocument::set_keep_white_text`].
+    All,
+    /// The text of [`Self::All`] less the text in render modes 3 and 7.
+    Painting,
+    /// The text in render modes 3 and 7 dropped and white text kept wherever it sits: the OCR
+    /// bridge drops non-painting text itself and reads the rest as painted. ~keep
+    PaintingAndWhite,
+}
+
 /// Most estimated bytes the page-pass cache holds, however large the document.
 const PAGE_PASS_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
@@ -46,7 +59,7 @@ struct PageInterpretation {
     excluded_layers: HashSet<String>,
     excluded_inks: HashSet<String>,
     script_geometry: ScriptGeometry,
-    skip_nonpainting_text: bool,
+    visibility: TextVisibility,
     capture_cmsy: bool,
     pair_geometries: bool,
     caller: &'static str,
@@ -630,7 +643,7 @@ impl PdfDocument {
                         excluded_layers: HashSet::new(),
                         excluded_inks: HashSet::new(),
                         script_geometry,
-                        skip_nonpainting_text: false,
+                        visibility: TextVisibility::All,
                         capture_cmsy: capture,
                         pair_geometries,
                         caller: "page_pass",
@@ -816,7 +829,7 @@ impl PdfDocument {
             HashSet::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
-            false,
+            TextVisibility::All,
         )
     }
 
@@ -832,7 +845,7 @@ impl PdfDocument {
             excluded_layers,
             excluded_inks,
             ScriptGeometry::Flatten,
-            false,
+            TextVisibility::All,
         )
     }
 
@@ -843,7 +856,7 @@ impl PdfDocument {
         excluded_layers: HashSet<String>,
         excluded_inks: HashSet<String>,
         script_geometry: ScriptGeometry,
-        skip_nonpainting_text: bool,
+        visibility: TextVisibility,
     ) -> Result<Vec<crate::layout::TextSpan>> {
         self.note_page_pass(PagePassEvent::UncachedRead);
         let page = self.interpret_page_spans(PageInterpretation {
@@ -852,7 +865,7 @@ impl PdfDocument {
             excluded_layers,
             excluded_inks,
             script_geometry,
-            skip_nonpainting_text,
+            visibility,
             capture_cmsy: false,
             pair_geometries: false,
             caller: "uncached",
@@ -923,7 +936,7 @@ impl PdfDocument {
             excluded_layers,
             excluded_inks,
             script_geometry,
-            skip_nonpainting_text,
+            visibility,
             capture_cmsy,
             pair_geometries,
             caller,
@@ -939,7 +952,7 @@ impl PdfDocument {
             geometry = ?script_geometry,
             filtered = !excluded_layers.is_empty() || !excluded_inks.is_empty(),
             paired = pair_geometries,
-            skip_nonpainting = skip_nonpainting_text,
+            visibility = ?visibility,
             spans = tracing::field::Empty,
         );
         let _entered = span.enter();
@@ -996,9 +1009,8 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::with_config(config);
         extractor.preserve_script_baselines = matches!(script_geometry, ScriptGeometry::Preserve);
-        extractor.skip_nonpainting_text = skip_nonpainting_text;
-        // The OCR bridge drops non-painting text itself and reads the rest as painted. ~keep
-        if !skip_nonpainting_text && !self.keeps_white_text() {
+        extractor.skip_nonpainting_text = visibility != TextVisibility::All;
+        if visibility != TextVisibility::PaintingAndWhite && !self.keeps_white_text() {
             extractor.invisible_text_page = Some(page_index);
         }
         // Stamp the page index so spans carry McidScope::Page(page_index)
@@ -1060,17 +1072,28 @@ impl PdfDocument {
     /// Return the painting transcript and the positioned spans from the same extraction. ~keep
     #[doc(hidden)]
     pub fn extract_painting_text_and_spans(&self, page_index: usize) -> Result<(String, Vec<crate::layout::TextSpan>)> {
+        let spans = self.painting_spans(page_index, TextVisibility::PaintingAndWhite)?;
+        let text = self.assemble_text_from_spans(page_index, spans.clone(), &Default::default())?;
+        Ok((Self::apply_mixed_rtl_line_pass(text), spans))
+    }
+
+    /// The spans of [`Self::extract_spans`] less the text in render modes 3 and 7. White text
+    /// follows the same rule in both reads, so the two differ only by the text that paints nothing.
+    #[doc(hidden)]
+    pub fn extract_painting_spans(&self, page_index: usize) -> Result<Vec<crate::layout::TextSpan>> {
+        self.painting_spans(page_index, TextVisibility::Painting)
+    }
+
+    fn painting_spans(&self, page_index: usize, visibility: TextVisibility) -> Result<Vec<crate::layout::TextSpan>> {
         let spans = self.extract_spans_impl(
             page_index,
             crate::extractors::TextExtractionConfig::default(),
             HashSet::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
-            true,
+            visibility,
         )?;
-        let spans = self.postprocess_spans(page_index, spans)?;
-        let text = self.assemble_text_from_spans(page_index, spans.clone(), &Default::default())?;
-        Ok((Self::apply_mixed_rtl_line_pass(text), spans))
+        self.postprocess_spans(page_index, spans)
     }
 
     /// Reuse a conservative small-text density probe across planning and rendering.
@@ -1305,7 +1328,7 @@ impl PdfDocument {
                             excluded_layers,
                             excluded_inks,
                             script_geometry: ScriptGeometry::Flatten,
-                            skip_nonpainting_text: false,
+                            visibility: TextVisibility::All,
                             capture_cmsy: false,
                             pair_geometries: false,
                             caller: "raw_filtered",

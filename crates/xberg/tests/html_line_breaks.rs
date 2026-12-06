@@ -22,7 +22,7 @@ fn extract(bytes: &[u8], mime_type: &str, output_format: OutputFormat) -> String
 fn should_keep_br_as_hard_line_break_in_markdown_output() {
     assert_eq!(
         extract(BR_HTML, "text/html", OutputFormat::Markdown),
-        "line one  \nline two\n"
+        "line one\\\nline two\n"
     );
 }
 
@@ -43,7 +43,7 @@ fn should_keep_br_as_two_lines_when_markdown_output_is_reextracted() {
 
     assert_eq!(
         extract(rerendered.as_bytes(), "text/html", OutputFormat::Markdown),
-        "line one  \nline two\n"
+        "line one\\\nline two\n"
     );
 }
 
@@ -56,7 +56,7 @@ fn should_keep_br_variants_as_the_same_hard_line_break() {
     ] {
         assert_eq!(
             extract(html, "text/html", OutputFormat::Markdown),
-            "line one  \nline two\n",
+            "line one\\\nline two\n",
             "HTML: {}",
             std::str::from_utf8(html).unwrap()
         );
@@ -67,7 +67,7 @@ fn should_keep_br_variants_as_the_same_hard_line_break() {
 fn should_keep_every_br_in_a_run_as_a_hard_line_break() {
     assert_eq!(
         extract(b"<p>a<br>b<br>c</p>", "text/html", OutputFormat::Markdown),
-        "a  \nb  \nc\n"
+        "a\\\nb\\\nc\n"
     );
 }
 

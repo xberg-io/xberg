@@ -199,6 +199,11 @@ pin is refused before anything is downloaded. When a language is missing and can
 the error names the missing file and this command. To bake other languages into your own image, run
 the same command in a build stage and copy the directory into the image.
 
+The `best` Docker targets bake extra languages in directly: build with
+`--build-arg XBERG_TESSDATA_LANGS=deu_latf,frk` (comma or space separated). Each language must be
+pinned and is verified against its SHA-256 at build time; an unpinned name fails the build, and the
+default adds none.
+
 ### Tesseract in Wasm
 
 The Wasm package has no packaged helper that wires up a Tesseract backend for you (there is no

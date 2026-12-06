@@ -73,6 +73,8 @@ use std::time::Instant;
 pub struct CancellationToken {
     cancelled: Arc<AtomicBool>,
     stop: Arc<StopState>,
+    /// Per-input page budget, copied by value when scoping a request.
+    pub(crate) pdf_page_limit: Option<usize>,
 }
 
 /// Soft-stop state of one timed extraction.
@@ -177,6 +179,7 @@ impl CancellationToken {
         Self {
             cancelled: Arc::clone(&self.cancelled),
             stop: Arc::default(),
+            pdf_page_limit: self.pdf_page_limit,
         }
     }
 
@@ -286,6 +289,7 @@ impl<'de> Deserialize<'de> for CancellationToken {
         Ok(CancellationToken {
             cancelled: Arc::new(AtomicBool::new(cancelled)),
             stop: Arc::default(),
+            pdf_page_limit: None,
         })
     }
 }

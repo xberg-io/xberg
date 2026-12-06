@@ -4,22 +4,25 @@
 //! tracks (`trk`/`trkseg`/`trkpt`). Waypoints are listed in a table. Routes and
 //! tracks are summarised (point count, bounds, length, elevation range, time span)
 //! rather than emitting every point, so output stays proportional to the number of
-//! features and not to the number of recorded positions.
+//! features and not to the number of recorded positions. The text nodes of the file follow
+//! the summary, as the XML extractor reads them, so no name, comment or time is lost.
 
+use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::GPX_MIME_TYPE;
+use crate::extractors::SyncExtractor;
 use crate::extractors::security::SecurityBudget;
+use crate::extractors::xml::XmlExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::text::utf8_validation;
+use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
-use crate::types::ProcessingWarning;
-use crate::Result;
 use async_trait::async_trait;
 use roxmltree::Node;
 use std::borrow::Cow;
 
+const FULL_TEXT_HEADING: &str = "Full text";
 const GPX_WARNING_SOURCE: &str = "gpx";
 const MAX_LISTED_WAYPOINTS: usize = 1000;
 const MAX_LISTED_PATHS: usize = 1000;
@@ -265,17 +268,19 @@ fn push_waypoints(
     totals: &mut Totals,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<()> {
-    let mut rows = vec![[
-        "Name",
-        "Latitude",
-        "Longitude",
-        "Elevation (m)",
-        "Time",
-        "Description",
-        "Symbol",
-    ]
-    .map(String::from)
-    .to_vec()];
+    let mut rows = vec![
+        [
+            "Name",
+            "Latitude",
+            "Longitude",
+            "Elevation (m)",
+            "Time",
+            "Description",
+            "Symbol",
+        ]
+        .map(String::from)
+        .to_vec(),
+    ];
     for node in named_children(root, "wpt") {
         let Some(point) = parse_point(node) else {
             totals.invalid_points += 1;
@@ -399,15 +404,12 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
             &default_limits
         }
     };
-    // The streaming parse enforces depth, entity-length and iteration limits before
-    // the whole document is materialised as a tree below. ~keep
-    crate::extraction::xml::parse_xml(content, false, limits)?;
-
-    let content = content.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(content);
-    let (text, decoded_lossily) = match utf8_validation::from_utf8(content) {
-        Ok(valid) => (Cow::Borrowed(valid), false),
-        Err(_) => (String::from_utf8_lossy(content), true),
-    };
+    let (text, decoded_lossily) = decode_gpx_source(content);
+    // The XML extractor's streaming parse enforces depth, entity-length and iteration
+    // limits before the whole document is materialised as a tree below, and its text
+    // is kept beside the summary so no text node of the file is lost.
+    let utf8_source = declare_utf8(&text);
+    let full_text = XmlExtractor::new().extract_sync(utf8_source.as_bytes(), "application/xml", config)?;
     let tree = roxmltree::Document::parse(&text)
         .map_err(|error| crate::error::XbergError::parsing(format!("Invalid GPX document: {error}")))?;
     let root = tree.root_element();
@@ -453,7 +455,65 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
     for warning in warnings {
         builder.add_warning(warning);
     }
-    Ok(builder.build())
+    if !full_text.elements.is_empty() {
+        builder.push_heading(2, FULL_TEXT_HEADING, None, None);
+    }
+    let mut doc = builder.build();
+    for mut element in full_text.elements {
+        element = element.with_index(doc.elements.len() as u32);
+        doc.push_element(element);
+    }
+    doc.processing_warnings.extend(full_text.processing_warnings);
+    Ok(doc)
+}
+
+/// Decode a GPX source to UTF-8: UTF-16 by its byte-order mark, anything else by its XML
+/// declaration. Returns whether bytes were replaced by U+FFFD.
+fn decode_gpx_source(content: &[u8]) -> (String, bool) {
+    let utf16 = if content.starts_with(&[0xFF, 0xFE]) {
+        Some(encoding_rs::UTF_16LE)
+    } else if content.starts_with(&[0xFE, 0xFF]) {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
+    };
+    match utf16 {
+        Some(encoding) => {
+            let (decoded, _, had_errors) = encoding.decode(content);
+            (decoded.into_owned(), had_errors)
+        }
+        None => crate::utils::xml_utils::decode_xml_to_utf8(content),
+    }
+}
+
+/// Rewrite the XML declaration's `encoding` to UTF-8. The text is already decoded, and the
+/// XML extractor would otherwise decode it a second time by the original label.
+fn declare_utf8(text: &str) -> std::borrow::Cow<'_, str> {
+    let Some(prolog_end) = text.strip_prefix('\u{FEFF}').unwrap_or(text).find("?>") else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let offset = text.len() - text.strip_prefix('\u{FEFF}').unwrap_or(text).len();
+    let prolog = &text[offset..offset + prolog_end];
+    if !prolog.starts_with("<?xml") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let Some(label) = prolog.find("encoding") else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let after = &prolog[label + "encoding".len()..];
+    let Some(quote_at) = after.find(['"', '\'']) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let quote = after.as_bytes()[quote_at] as char;
+    let value_start = offset + label + "encoding".len() + quote_at + 1;
+    let Some(value_len) = text[value_start..].find(quote) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..value_start]);
+    out.push_str("UTF-8");
+    out.push_str(&text[value_start + value_len..]);
+    std::borrow::Cow::Owned(out)
 }
 
 impl Plugin for GpxExtractor {
@@ -598,10 +658,11 @@ mod tests {
         let summary = &doc.metadata.additional["gpx_summary"];
         assert_eq!(summary["waypoint_count"], 1);
         assert_eq!(summary["invalid_point_count"], 3);
-        assert!(doc
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points")));
+        assert!(
+            doc.processing_warnings
+                .iter()
+                .any(|warning| warning.source == GPX_WARNING_SOURCE && warning.message.contains("3 points"))
+        );
     }
 
     fn paragraph_texts(doc: &InternalDocument) -> Vec<&str> {
@@ -727,8 +788,10 @@ mod tests {
         assert_eq!(summary["bounds"], serde_json::json!([13.0, 10.0, 20.0, 52.0]));
         let texts = paragraph_texts(&doc);
         assert!(texts.contains(&"1 points; from 52.000000, 13.000000 to 52.000000, 13.000000"));
-        assert!(texts
-            .contains(&"1 segments; 2 points; from 10.000000, 20.000000 to 11.000000, 20.000000; length 111.20 km"));
+        assert!(
+            texts
+                .contains(&"1 segments; 2 points; from 10.000000, 20.000000 to 11.000000, 20.000000; length 111.20 km")
+        );
         assert_eq!(
             warning_messages(&doc),
             ["3 points with a missing, non-numeric or out-of-range `lat`/`lon` were skipped"]
@@ -766,11 +829,19 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_utf8_is_decoded_lossily_with_a_warning() {
-        let mut gpx = br#"<gpx version="1.1" creator="t"><wpt lat="1" lon="2"><name>Caf"#.to_vec();
+        let mut gpx =
+            br#"<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="t"><wpt lat="1" lon="2"><name>Caf"#
+                .to_vec();
         gpx.push(0xE9);
         gpx.extend_from_slice(b"</name></wpt></gpx>");
         let doc = extract(&gpx).await.unwrap();
-        assert_eq!(doc.tables[0].cells[1][0], "Caf\u{FFFD}");
+        // The `quality` mojibake cleanup strips every U+FFFD from decoded text.
+        let expected = if cfg!(feature = "quality") {
+            "Caf"
+        } else {
+            "Caf\u{FFFD}"
+        };
+        assert_eq!(doc.tables[0].cells[1][0], expected);
         assert_eq!(
             warning_messages(&doc),
             [
@@ -779,6 +850,95 @@ mod tests {
               Re-encode the input as UTF-8 to recover them"
             ]
         );
+    }
+
+    const FULL_TEXT_SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>Harbor loop</name><link href="https://example.com"><text>Harbor map page</text></link></metadata>
+  <wpt lat="47.1" lon="8.5"><name>Pier</name><cmt>Comment text</cmt><desc>Description text</desc><type>Landmark</type><link href="https://example.com/p"><text>Pier link text</text></link></wpt>
+  <rte><name>Walk</name><rtept lat="47.1" lon="8.5"><name>Start gate</name></rtept><rtept lat="47.2" lon="8.6"><name>End gate</name></rtept></rte>
+  <trk><name>Run</name><cmt>Track comment</cmt><desc>Track description</desc><trkseg>
+    <trkpt lat="47.1" lon="8.5"><time>2026-01-01T10:00:00Z</time><extensions><hr>142</hr></extensions></trkpt>
+    <trkpt lat="47.2" lon="8.6"><time>2026-01-01T10:05:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>"#;
+
+    fn all_text(doc: &InternalDocument) -> String {
+        paragraph_texts(doc).join("\n")
+    }
+
+    #[tokio::test]
+    async fn every_text_node_of_the_file_is_kept_beside_the_summary() {
+        let doc = extract(FULL_TEXT_SAMPLE.as_bytes()).await.unwrap();
+        let text = all_text(&doc);
+        for expected in [
+            "Start gate",
+            "End gate",
+            "Landmark",
+            "Pier link text",
+            "Harbor map page",
+            "Comment text",
+            "Track comment",
+            "Track description",
+            "142",
+            "2026-01-01T10:00:00Z",
+            "2026-01-01T10:05:00Z",
+        ] {
+            assert!(
+                paragraph_texts(&doc).contains(&expected),
+                "missing {expected:?} in {text}"
+            );
+        }
+        assert_eq!(doc.tables[0].cells[1][0], "Pier");
+    }
+
+    #[tokio::test]
+    async fn waypoints_beyond_the_listing_cap_keep_their_names_in_the_full_text() {
+        let mut gpx = String::from(r#"<gpx version="1.1" creator="t">"#);
+        for index in 0..(MAX_LISTED_WAYPOINTS + 5) {
+            gpx.push_str(&format!(r#"<wpt lat="10" lon="20"><name>point-{index}</name></wpt>"#));
+        }
+        gpx.push_str("</gpx>");
+        let doc = extract(gpx.as_bytes()).await.unwrap();
+        assert!(paragraph_texts(&doc).contains(&format!("point-{}", MAX_LISTED_WAYPOINTS + 4).as_str()));
+    }
+
+    #[tokio::test]
+    async fn iso_8859_1_text_is_decoded_by_its_declaration() {
+        let mut gpx = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<gpx version=\"1.1\" creator=\"t\"><wpt lat=\"47.37\" lon=\"8.54\"><name>Z".to_vec();
+        gpx.push(0xFC);
+        gpx.extend_from_slice(b"rich Gr");
+        gpx.push(0xFC);
+        gpx.push(0xDF);
+        gpx.extend_from_slice(b"e</name></wpt></gpx>");
+        let doc = extract(&gpx).await.unwrap();
+        assert_eq!(doc.tables[0].cells[1][0], "Z\u{fc}rich Gr\u{fc}\u{df}e");
+        assert!(paragraph_texts(&doc).contains(&"Z\u{fc}rich Gr\u{fc}\u{df}e"));
+        assert!(doc.processing_warnings.is_empty(), "{:?}", doc.processing_warnings);
+    }
+
+    fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
+        let mut bytes = if big_endian { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+        for unit in text.encode_utf16() {
+            let pair = if big_endian {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            };
+            bytes.extend_from_slice(&pair);
+        }
+        bytes
+    }
+
+    #[tokio::test]
+    async fn utf_16_input_is_decoded_without_nul_characters() {
+        let source = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<gpx version=\"1.1\" creator=\"t\"><wpt lat=\"47.37\" lon=\"8.54\"><name>Z\u{fc}rich</name></wpt></gpx>";
+        for big_endian in [false, true] {
+            let doc = extract(&utf16(source, big_endian)).await.unwrap();
+            assert_eq!(doc.tables[0].cells[1][0], "Z\u{fc}rich");
+            assert!(paragraph_texts(&doc).contains(&"Z\u{fc}rich"));
+            assert!(!all_text(&doc).contains('\0'));
+        }
     }
 
     #[tokio::test]

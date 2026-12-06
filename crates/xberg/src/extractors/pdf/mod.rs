@@ -297,9 +297,8 @@ fn enforce_page_limit_with(
 ///
 /// `run_ocr_pipeline_for_page` already builds a typed error for exactly this case, and its comment
 /// states the intent — "Degrading a per-page failure to a warning must not turn a wholesale OCR
-/// failure into a silently empty document". That guarantee was defeated one frame up, in the
-/// automatic-fallback arms of `extract_core_native`. The `force_ocr` path never had the bug: it
-/// propagates the identical error with `?`.
+/// failure into a silently empty document". Apply the same rule when the operator's VLM allowance
+/// prevents a forced OCR run from recovering with a later stage.
 ///
 /// Whitespace-only counts as nothing: a document yielding `"\n\n  "` is as total a loss as `""`.
 /// So does text of only lost-glyph markers: it is the same predicate that sends the page to OCR. ~keep
@@ -351,9 +350,12 @@ struct OutlineAndRevisionData {
 /// both reads stop at the catalog and the trailer chain, while the scan read every byte of a
 /// mapped file and so kept all of it resident. ~keep
 #[cfg(feature = "pdf")]
-fn extract_outline_and_revision_data(document: &xberg_native_pdf::PdfDocument) -> OutlineAndRevisionData {
+fn extract_outline_and_revision_data(
+    document: &xberg_native_pdf::PdfDocument,
+    page_limit: Option<usize>,
+) -> OutlineAndRevisionData {
     let graph = crate::pdf::object_graph::NativeObjectGraph::new(document);
-    let outline_entries = crate::pdf::bookmarks::extract_outline_entries(&graph);
+    let outline_entries = crate::pdf::bookmarks::extract_outline_entries(&graph, page_limit);
     let bookmark_uris = crate::pdf::bookmarks::extract_bookmarks_from_entries(&outline_entries);
     let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(&document.source_bytes, &graph);
     OutlineAndRevisionData {
@@ -364,8 +366,46 @@ fn extract_outline_and_revision_data(document: &xberg_native_pdf::PdfDocument) -
 }
 
 #[cfg(feature = "pdf")]
+fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
+    config.cancel_token.as_ref().and_then(|token| token.pdf_page_limit)
+}
+
+#[cfg(feature = "pdf")]
+#[derive(Clone, Copy)]
+struct TruncatedPages {
+    limit: usize,
+    total: usize,
+}
+
+#[cfg(feature = "pdf")]
+fn limit_native_pages(doc: &mut xberg_native_pdf::PdfDocument, limit: Option<usize>) -> Result<Option<TruncatedPages>> {
+    match limit {
+        Some(limit) => doc
+            .limit_pages(limit)
+            .map(|total| total.map(|total| TruncatedPages { limit, total }))
+            .map_err(|e| crate::XbergError::parsing(format!("Failed to get PDF page count: {e}"))),
+        None => Ok(None),
+    }
+}
+
+#[cfg(feature = "pdf")]
+fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning {
+    let first_skipped = limit + 1;
+    let skipped = if first_skipped == total {
+        format!("skipped page {total}")
+    } else {
+        format!("skipped pages {first_skipped} through {total}")
+    };
+    crate::types::ProcessingWarning {
+        source: "pdf_page_limit".into(),
+        message: format!("Limited extraction to pages 1 through {limit} of {total} PDF pages and {skipped}").into(),
+    }
+}
+
+#[cfg(feature = "pdf")]
 struct NativeBlockingOutput {
     source: bytes::Bytes,
+    truncated_pages: Option<TruncatedPages>,
     #[cfg(feature = "tokio-runtime")]
     may_have_embedded_files: bool,
     extraction: extraction::PdfExtractionPhaseResult,
@@ -595,6 +635,8 @@ fn extract_native_blocking(
         .and_then(|options| options.passwords.as_deref())
         .unwrap_or(&[]);
     let mut native_document = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?;
+    let page_limit = pdf_page_limit(&config);
+    let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
     source_mapping_tests::record_opened(&native_document.doc.source_bytes);
@@ -602,7 +644,7 @@ fn extract_native_blocking(
         outline_entries,
         bookmark_uris,
         revisions: pdf_revisions,
-    } = extract_outline_and_revision_data(&native_document.doc);
+    } = extract_outline_and_revision_data(&native_document.doc, truncated_pages.map(|pages| pages.limit));
     #[cfg(feature = "tokio-runtime")]
     let may_have_embedded_files = may_have_embedded_files(&native_document.doc);
     ensure_pdf_not_cancelled(&config)?;
@@ -623,6 +665,7 @@ fn extract_native_blocking(
         &mut native_document,
         &config,
         &outline_entries,
+        truncated_pages.is_some(),
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -646,6 +689,7 @@ fn extract_native_blocking(
 
     Ok(NativeBlockingOutput {
         source: std::mem::take(&mut native_document.doc.source_bytes),
+        truncated_pages,
         #[cfg(feature = "tokio-runtime")]
         may_have_embedded_files,
         extraction,
@@ -1630,6 +1674,7 @@ async fn run_ocr_with_layout_pages(
                 security_limits,
                 config.images.as_ref(),
                 layout_pages,
+                pdf_page_limit(config),
             )
             .await
             {
@@ -2212,7 +2257,7 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn pdf_page_sizes_pt(content: &[u8], page_count: usize) -> Option<Vec<(f32, f32)>> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
+    let doc = crate::pdf::native::open_page_prefix(content.to_vec(), Some(page_count)).ok()?;
     Some(
         (0..page_count)
             .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
@@ -3359,6 +3404,10 @@ impl PdfExtractor {
         let scoped_region_config = ocr::with_document_region_ocr_budget(config);
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let config = scoped_region_config.as_ref();
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let scoped_vlm_config = ocr::with_document_vlm_escalation_budget(config);
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
         enforce_page_limit(&content, config)?;
@@ -3502,7 +3551,7 @@ impl PdfExtractor {
             &mut native_routing::OcrRouteInputs {
                 content,
                 config,
-                path,
+                path: path.filter(|_| native_output.truncated_pages.is_none()),
                 layout_pages,
                 pdf_metadata: &pdf_metadata,
                 boundaries: boundaries.as_deref(),
@@ -3890,6 +3939,16 @@ impl PdfExtractor {
             );
         }
 
+        if let Some(TruncatedPages { limit, total }) = native_output.truncated_pages {
+            doc.set_source_page_count(total as u32);
+            doc.processing_warnings.push(prefix_warning(limit, total));
+            if let Some(pages) = doc.metadata.pages.as_mut() {
+                pages.total_count = total as u32;
+            }
+            if let Some(crate::types::FormatMetadata::Pdf(pdf)) = doc.metadata.format.as_mut() {
+                pdf.page_count = Some(total as u32);
+            }
+        }
         native_finalize::account_document_text(&doc, config)?;
 
         #[cfg(all(
