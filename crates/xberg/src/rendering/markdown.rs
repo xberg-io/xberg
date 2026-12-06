@@ -134,6 +134,7 @@ pub(crate) fn render_markdown_observed(
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
     if !doc.escape_markdown {
         keep_text_script_markers_unescaped(root, &arena);
+        keep_prose_punctuation_unescaped(root, &arena);
     }
     keep_emphasis_asterisks(root, &arena);
 
@@ -257,6 +258,94 @@ fn keep_text_script_markers_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Aren
     }
 }
 
+/// ~keep #3802: with `escape_markdown = false`, a `<`, `>`, `!`, `` ` `` or `\` of Text is written as a raw node where
+/// the bare character reads back as itself, so prose keeps them as written. Where it could start HTML, an autolink, a
+/// block quote, an image, a code span or a fence, or escape the next character, comrak's escape stays. Only Text is
+/// rewritten, so code, link destinations and table cell pipes keep their own escaping.
+fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>) {
+    const PUNCTUATION: [char; 5] = ['<', '>', '!', '`', '\\'];
+    for node in root.descendants().collect::<Vec<_>>() {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) if text.contains(PUNCTUATION) => text.to_string(),
+            _ => continue,
+        };
+        let lone_ticks = lone_backtick_runs(node);
+        let mut plain = String::new();
+        let mut i = 0;
+        while i < text.len() {
+            let c = text[i..].chars().next().expect("valid UTF-8");
+            let len = if c == '`' {
+                text[i..].bytes().take_while(|&b| b == b'`').count()
+            } else {
+                c.len_utf8()
+            };
+            let bare = match c {
+                '<' => opens_nothing(&text[i + 1..]),
+                '>' => text[..i]
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|line| !line.trim_matches([' ', '\t']).is_empty()),
+                '!' => text[i + 1..].chars().next().is_some_and(|next| next != '['),
+                '`' => len < 3 && lone_ticks.contains(&len),
+                '\\' => text[i + 1..]
+                    .chars()
+                    .next()
+                    .is_some_and(|next| !next.is_ascii_punctuation() && next != '\n' && next != '\r'),
+                _ => false,
+            };
+            if bare {
+                if !plain.is_empty() {
+                    node.insert_before(arena.alloc(AstNode::from(NodeValue::Text(std::mem::take(&mut plain).into()))));
+                }
+                node.insert_before(arena.alloc(AstNode::from(NodeValue::Raw(text[i..i + len].to_string()))));
+            } else {
+                plain.push_str(&text[i..i + len]);
+            }
+            i += len;
+        }
+        if !plain.is_empty() {
+            node.insert_before(arena.alloc(AstNode::from(NodeValue::Text(plain.into()))));
+        }
+        node.detach();
+    }
+}
+
+/// A bare `<` before `rest` reads back as itself unless it could open HTML (a letter, `/`, `!` or `?` next) or an
+/// autolink (`<scheme:...>` starts with a letter, `<user@host>` has an `@` before the next space).
+fn opens_nothing(rest: &str) -> bool {
+    let Some(next) = rest.chars().next() else {
+        return false;
+    };
+    let word = rest.split(char::is_whitespace).next().unwrap_or_default();
+    !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?') || word.contains('@'))
+}
+
+/// Lengths of the backtick runs that occur once in the block holding `node`: such a run has no partner to close a
+/// code span with. A block that also holds code or raw backticks gets none.
+fn lone_backtick_runs<'a>(node: &'a AstNode<'a>) -> Vec<usize> {
+    let Some(block) = node.ancestors().find(|n| n.data.borrow().value.block()) else {
+        return Vec::new();
+    };
+    let mut counts = std::collections::BTreeMap::<usize, usize>::new();
+    for inline in block.descendants() {
+        match &inline.data.borrow().value {
+            NodeValue::Text(text) => {
+                for run in text.split(|c| c != '`').filter(|run| !run.is_empty()) {
+                    *counts.entry(run.len()).or_default() += 1;
+                }
+            }
+            NodeValue::Code(_) => return Vec::new(),
+            NodeValue::Raw(raw) | NodeValue::HtmlInline(raw) if raw.contains('`') => return Vec::new(),
+            _ => {}
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|&(_, n)| n == 1)
+        .map(|(len, _)| len)
+        .collect()
+}
+
 /// ~keep Only semantic annotations create HTML; their text children retain normal CommonMark escaping.
 fn lower_standard_inline_html<'a>(
     root: &'a AstNode<'a>,
@@ -313,66 +402,8 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
         if let Cow::Owned(s) = cow {
             output = s;
         }
-        if let Cow::Owned(s) = unescape_prose_punctuation(&output) {
-            output = s;
-        }
     }
     output
-}
-
-/// Strip the escapes of `<`, `>`, `!`, `` ` `` and `\` for `escape_markdown = false` (#3802), except where the
-/// bare character would change what the text is:
-///
-/// - `\<` stays before an ASCII letter, `/`, `!` or `?`, which would start HTML or an autolink;
-/// - `\!` stays before `[`, which would start an image;
-/// - `\\` stays before one of those kept escapes, which its single backslash would undo.
-fn unescape_prose_punctuation(input: &str) -> Cow<'_, str> {
-    fn keeps_escape(bytes: &[u8], i: usize) -> bool {
-        let after = bytes.get(i + 2).copied();
-        match bytes[i + 1] {
-            b'<' => after.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?')),
-            b'!' => after == Some(b'['),
-            b'\\' => {
-                after == Some(b'\\')
-                    && bytes.get(i + 3).is_some_and(|c| matches!(c, b'<' | b'!'))
-                    && keeps_escape(bytes, i + 2)
-            }
-            b'>' | b'`' => false,
-            _ => true,
-        }
-    }
-    let bytes = input.as_bytes();
-    let keeps_escape = |i: usize| keeps_escape(bytes, i);
-    if !input.contains('\\') {
-        return Cow::Borrowed(input);
-    }
-    // ~keep one left-to-right scan: an escape pair is read as a whole, so the second backslash of `\\` starts nothing
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            if !keeps_escape(i) {
-                out.push(bytes[i + 1] as char);
-            } else if matches!(bytes[i + 1], b'<' | b'!' | b'\\') {
-                out.push_str(&input[i..i + 2]);
-            } else {
-                out.push('\\');
-                i += 1;
-                continue;
-            }
-            i += 2;
-            continue;
-        }
-        let c = input[i..].chars().next().expect("valid UTF-8");
-        out.push(c);
-        i += c.len_utf8();
-    }
-    // every stripped escape shortens the text
-    if out.len() == input.len() {
-        Cow::Borrowed(input)
-    } else {
-        Cow::Owned(out)
-    }
 }
 
 /// Append the `## Annotations` section to rendered output, when present.
@@ -499,6 +530,9 @@ mod flat_alpha_clause_tests;
 
 #[cfg(test)]
 mod parenthesis_roundtrip_tests;
+
+#[cfg(test)]
+mod prose_punctuation_tests;
 
 #[cfg(test)]
 mod source_ordinal_limits_tests;
@@ -745,36 +779,14 @@ mod tests {
     fn render_markdown_escape_markdown_false_keeps_angle_brackets_bang_backtick_and_backslash() {
         let mut b = InternalDocumentBuilder::new("test");
         b.push_paragraph("Price < 5 EUR, quantity > 10 units", vec![], None, None);
-        b.push_paragraph("Build 6.1 !beta, path C:\\reports, code `x`", vec![], None, None);
+        b.push_paragraph("Build 6.1 !beta, path C:\\reports, it`s", vec![], None, None);
         let mut doc = b.build();
         doc.escape_markdown = false;
 
         assert_eq!(
             render_markdown(&doc),
-            "Price < 5 EUR, quantity > 10 units\n\nBuild 6.1 !beta, path C:\\reports, code `x`\n"
+            "Price < 5 EUR, quantity > 10 units\n\nBuild 6.1 !beta, path C:\\reports, it`s\n"
         );
-    }
-
-    /// Issue #3802: the escapes that keep source text from becoming HTML, an autolink or an
-    /// image stay, and so does a backslash that would otherwise escape the next character.
-    #[test]
-    fn unescape_prose_punctuation_keeps_escapes_that_change_the_text() {
-        for (input, expected) in [
-            ("a \\< 5 \\> 3", "a < 5 > 3"),
-            ("\\<u\\>x", "\\<u>x"),
-            (
-                "\\</p\\> \\<!-- \\<?x \\<http://x\\>",
-                "\\</p> \\<!-- \\<?x \\<http://x>",
-            ),
-            ("\\!beta \\![alt](x)", "!beta \\![alt](x)"),
-            ("C:\\\\reports", "C:\\reports"),
-            ("\\\\\\<u \\\\\\![x", "\\\\\\<u \\\\\\![x"),
-            ("a\\\\_b \\\\#", "a\\_b \\#"),
-            ("\\`x\\` \\n", "`x` \\n"),
-        ] {
-            assert_eq!(unescape_prose_punctuation(input), expected, "{input}");
-        }
-        assert!(matches!(unescape_prose_punctuation("\\<b \\![x"), Cow::Borrowed(_)));
     }
 
     /// Issue #1292: with `escape_markdown = false`, the same literal text rendered
