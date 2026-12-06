@@ -40,17 +40,18 @@ pub(super) struct EmailAddressFields {
     references: Vec<String>,
 }
 
-/// The header section of `data`, decoded from the charset the message declares and followed by an empty body, when
-/// it holds raw 8-bit text that is not UTF-8.
+/// The header section of `data` with each line that is not UTF-8 decoded from the charset the message declares,
+/// followed by an empty body, when such a line exists.
 ///
 /// RFC 2047 asks for encoded-words in headers, but legacy mail clients (Korean `ks_c_5601-1987` and `euc-kr` mail
 /// in particular) write the subject and display names as raw bytes in the charset of the body. A parser that reads
 /// such bytes as UTF-8 turns them into U+FFFD and mojibake; mail clients read them in the message's charset. The
-/// first `charset` the message or any of its parts declares is used, and only when it decodes the whole header
-/// section without a replacement, so valid UTF-8 headers (RFC 6532) and messages without a usable charset are read
-/// as before.
+/// first `charset` the message or any of its parts declares is used when it is ASCII-compatible (so the header
+/// syntax survives) and not UTF-8. Each header line is converted on its own and only when it is not UTF-8 and the
+/// charset decodes it without a replacement, so UTF-8 lines (RFC 6532) next to legacy ones are kept as written. The
+/// header section ends at its first empty line, whether the message uses CRLF or LF.
 fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> Option<Vec<u8>> {
-    let headers = &data[..find_header_section_end(data, RAW_HEADER_SCAN_CAP)];
+    let headers = header_section(data);
     if headers.is_ascii() || std::str::from_utf8(headers).is_ok() {
         return None;
     }
@@ -59,13 +60,41 @@ fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]
             .and_then(|content_type| content_type.attribute("charset"))
             .and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes()))
     })?;
-    if charset == encoding_rs::UTF_8 {
+    if charset == encoding_rs::UTF_8 || !charset.is_ascii_compatible() {
         return None;
     }
-    let text = charset.decode_without_bom_handling_and_without_replacement(headers)?;
-    let mut transcoded = text.into_owned().into_bytes();
+    let mut transcoded = Vec::with_capacity(headers.len() + 4);
+    let mut changed = false;
+    for line in headers.split_inclusive(|&byte| byte == b'\n') {
+        match std::str::from_utf8(line) {
+            Ok(_) => transcoded.extend_from_slice(line),
+            Err(_) => match charset.decode_without_bom_handling_and_without_replacement(line) {
+                Some(text) => {
+                    transcoded.extend_from_slice(text.as_bytes());
+                    changed = true;
+                }
+                None => transcoded.extend_from_slice(line),
+            },
+        }
+    }
+    if !changed {
+        return None;
+    }
     transcoded.extend_from_slice(b"\r\n\r\n");
     Some(transcoded)
+}
+
+/// The header lines of `data`, up to the first empty line (CRLF or LF) or `RAW_HEADER_SCAN_CAP` bytes.
+fn header_section(data: &[u8]) -> &[u8] {
+    let data = &data[..data.len().min(RAW_HEADER_SCAN_CAP)];
+    let mut start = 0;
+    for line in data.split_inclusive(|&byte| byte == b'\n') {
+        if line == b"\n" || line == b"\r\n" {
+            return &data[..start];
+        }
+        start += line.len();
+    }
+    data
 }
 
 /// Read the sender's address and display name from the first `From:` mailbox.

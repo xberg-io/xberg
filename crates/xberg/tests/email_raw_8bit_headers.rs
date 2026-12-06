@@ -62,7 +62,7 @@ fn should_read_raw_8bit_headers_in_the_charset_of_a_text_part() {
     assert_eq!(result.metadata.authors.as_deref(), Some(&[NAME.to_string()][..]));
 }
 
-/// UTF-8 headers (RFC 6532) and headers whose bytes the declared charset cannot decode are read as before.
+/// UTF-8 headers (RFC 6532) and header lines whose bytes the declared charset cannot decode are read as before.
 #[test]
 fn should_keep_utf8_headers_and_undecodable_headers() {
     let mut utf8 = format!("From: {NAME} <sender@example.com>\r\nSubject: {SUBJECT}\r\n").into_bytes();
@@ -72,10 +72,42 @@ fn should_keep_utf8_headers_and_undecodable_headers() {
     assert_eq!(result.metadata.subject.as_deref(), Some(SUBJECT));
     assert_eq!(result.metadata.authors.as_deref(), Some(&[NAME.to_string()][..]));
 
-    // 0xFF 0xFF is not EUC-KR, so the declared charset is not used for the headers.
+    // 0xFF 0xFF is not EUC-KR, so the declared charset is not used for the `From:` line; the subject still is.
     let undecodable = message(b"Content-Type: text/plain; charset=euc-kr", &cp949(BODY));
     let undecodable = [&undecodable[..6], b"\xFF\xFF ", &undecodable[6..]].concat();
     let result = extract(&undecodable);
-    assert_ne!(result.metadata.subject.as_deref(), Some(SUBJECT));
+    assert_eq!(result.metadata.subject.as_deref(), Some(SUBJECT));
+    assert!(
+        !result
+            .metadata
+            .authors
+            .unwrap_or_default()
+            .iter()
+            .any(|author| author.contains(NAME)),
+        "the From line is read as before"
+    );
     assert!(result.content.contains(BODY), "{}", result.content);
+}
+
+/// A UTF-8 header next to a legacy one keeps its text; a charset that is not ASCII-compatible is not used; and body
+/// bytes after an LF-only blank line are not read as headers.
+#[test]
+fn should_convert_only_the_legacy_header_lines() {
+    let mut mixed = format!("Subject: {SUBJECT}\r\nFrom: ").into_bytes();
+    mixed.extend(cp949(NAME));
+    mixed.extend_from_slice(b" <sender@example.com>\r\nContent-Type: text/plain; charset=euc-kr\r\n\r\n");
+    mixed.extend(cp949(BODY));
+    let result = extract(&mixed);
+    assert_eq!(result.metadata.subject.as_deref(), Some(SUBJECT));
+    assert_eq!(result.metadata.authors.as_deref(), Some(&[NAME.to_string()][..]));
+
+    let mut utf16 = b"From: sender@example.com\r\nSubject: plain\r\nX-Note: \xE9\xE9\r\n".to_vec();
+    utf16.extend_from_slice(b"Content-Type: text/plain; charset=utf-16le\r\n\r\nbody");
+    let result = extract(&utf16);
+    assert_eq!(result.metadata.subject.as_deref(), Some("plain"));
+
+    let mut lf = b"Subject: caf\xC3\xA9\nContent-Type: text/plain; charset=windows-1252\n\n".to_vec();
+    lf.extend_from_slice(b"caf\xE9\r\n\r\nmore");
+    let result = extract(&lf);
+    assert_eq!(result.metadata.subject.as_deref(), Some("café"));
 }
