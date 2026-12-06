@@ -284,8 +284,7 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
     }
 }
 
-#[test]
-fn shared_radio_value_requires_a_retained_selected_widget() {
+fn shared_button_pdf() -> (lopdf::Document, lopdf::ObjectId, lopdf::ObjectId, lopdf::ObjectId) {
     use lopdf::{Document, Object, dictionary};
 
     let mut pdf = Document::load_mem(PDF).unwrap();
@@ -309,7 +308,7 @@ fn shared_radio_value_requires_a_retained_selected_widget() {
     pdf.set_object(
         parent,
         dictionary! {
-            "FT" => "Btn", "T" => Object::string_literal("answer"), "Ff" => 1 << 15,
+            "FT" => "Btn", "T" => Object::string_literal("answer"),
             "Kids" => vec![Object::Reference(first_widget), Object::Reference(last_widget)],
         },
     );
@@ -317,31 +316,226 @@ fn shared_radio_value_requires_a_retained_selected_widget() {
         .unwrap()
         .set("AcroForm", dictionary! { "Fields" => vec![Object::Reference(parent)] });
 
+    (pdf, parent, first_widget, last_widget)
+}
+
+#[test]
+fn a_retained_child_value_does_not_select_a_different_ancestor_value() {
+    use lopdf::{Object, dictionary};
+
+    let (mut pdf, root, first, last) = shared_button_pdf();
+    let stream = pdf.add_object(lopdf::Stream::new(
+        dictionary! { "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 10.into(), 20.into()] },
+        Vec::new(),
+    ));
+    let mut children = Vec::new();
+    for (widget, name, value) in [(first, "first", "Early"), (last, "last", "Late")] {
+        let child = pdf.add_object(dictionary! {
+            "T" => Object::string_literal(name), "V" => value, "Parent" => root,
+            "Kids" => vec![Object::Reference(widget)],
+        });
+        let widget = pdf.get_dictionary_mut(widget).unwrap();
+        widget.set("Parent", child);
+        let mut states = dictionary! { "Off" => stream };
+        states.set(value, stream);
+        widget.set("AP", dictionary! { "N" => states });
+        children.push(Object::Reference(child));
+    }
+    pdf.get_dictionary_mut(last).unwrap().set("AS", "Late");
+    let group = pdf.get_dictionary_mut(root).unwrap();
+    group.set("V", "Late");
+    group.set("Kids", children);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
     let mut cfg = config("native");
     cfg.output_format = xberg::core::config::OutputFormat::Markdown;
-    for (first_state, last_state, selected, expected) in [
-        ("Off", "LateSelection", "LateSelection", None),
-        ("EarlySelection", "Off", "EarlySelection", Some("EarlySelection")),
-    ] {
-        for (object, key, state) in [
-            (first_widget, "AS", first_state),
-            (last_widget, "AS", last_state),
-            (parent, "V", selected),
-        ] {
-            pdf.get_object_mut(object)
-                .unwrap()
-                .as_dict_mut()
-                .unwrap()
-                .set(key, Object::Name(state.as_bytes().to_vec()));
+    for limit in [None, Some(1)] {
+        let mut request =
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        request.pdf_page_limit = limit;
+        let result = run(request, &cfg).unwrap();
+        assert!(
+            result
+                .form_fields
+                .iter()
+                .any(|field| field.value.as_deref() == Some("Early"))
+        );
+        assert_eq!(
+            result
+                .form_fields
+                .iter()
+                .any(|field| field.value.as_deref() == Some("Late")),
+            limit.is_none()
+        );
+        assert!(result.content.contains("Early"));
+        assert_eq!(result.content.contains("Late"), limit.is_none());
+    }
+}
+
+#[test]
+fn null_widget_appearance_inherits_like_an_omitted_state() {
+    use lopdf::Object;
+
+    let (mut pdf, group, retained, skipped) = shared_button_pdf();
+    pdf.get_dictionary_mut(group).unwrap().set("V", "Yes");
+    pdf.get_dictionary_mut(skipped).unwrap().set("AS", "Off");
+    let null = pdf.add_object(Object::Null);
+    for state in [None, Some(Object::Null), Some(Object::Reference(null))] {
+        if let Some(state) = state {
+            pdf.get_dictionary_mut(retained).unwrap().set("AS", state);
         }
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+        request.pdf_page_limit = Some(1);
+        let result = run(request, &config("native")).unwrap();
+        let answer = result.form_fields.iter().find(|field| field.name == "answer").unwrap();
+        assert_eq!(answer.value.as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn button_without_appearance_state_only_inherits_a_supported_value() {
+    use lopdf::{Object, Stream, dictionary};
+
+    let (mut pdf, parent, first, last) = shared_button_pdf();
+    let normal = pdf.add_object(Stream::new(
+        dictionary! { "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 10.into(), 20.into()] },
+        Vec::new(),
+    ));
+    let mut cfg = config("native");
+    cfg.output_format = xberg::core::config::OutputFormat::Markdown;
+    const RADIO: i64 = 1 << 15;
+    const CHECKBOX: i64 = 0;
+    const IN_UNISON: i64 = 1 << 25;
+    for ([first_on, last_on], selected, flags, last_state, visible) in [
+        (["Yes", "Yes"], "Yes", CHECKBOX, Some("Yes"), true),
+        (["Early", "Yes"], "Yes", CHECKBOX, Some("Yes"), false),
+        (["Early", "Late"], "Late", RADIO, None, false),
+        (["Early", "Late"], "Early", RADIO, None, true),
+        (["Shared", "Shared"], "Shared", RADIO, Some("Shared"), false),
+        (["Shared", "Shared"], "Shared", RADIO | IN_UNISON, Some("Shared"), true),
+        (["Early", "Late"], "Late", RADIO | IN_UNISON, Some("Late"), false),
+    ] {
+        for (widget, on_state) in [(first, first_on), (last, last_on)] {
+            let mut states = dictionary! { "Off" => normal };
+            states.set(on_state, normal);
+            let states = pdf.add_object(states);
+            let appearance = pdf.add_object(dictionary! { "N" => states });
+            pdf.get_dictionary_mut(widget).unwrap().set("AP", appearance);
+        }
+        if let Some(state) = last_state {
+            pdf.get_dictionary_mut(last).unwrap().set("AS", state);
+        } else {
+            pdf.get_dictionary_mut(last).unwrap().remove(b"AS");
+        }
+        let group = pdf.get_dictionary_mut(parent).unwrap();
+        group.set("Ff", flags);
+        group.set("V", Object::Name(selected.as_bytes().to_vec()));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        for limit in [None, Some(1)] {
+            let mut request =
+                ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+            request.pdf_page_limit = limit;
+            let result = run(request, &cfg).unwrap();
+            let output_value = if selected == "Yes" { "true" } else { selected };
+            let expected = (limit.is_none() || visible).then_some(output_value);
+            let answer = result.form_fields.iter().find(|f| f.name == "answer").unwrap();
+            assert_eq!(
+                answer.value.as_deref(),
+                expected,
+                "limit={limit:?}, selected={selected}, flags={flags}"
+            );
+            assert_eq!(
+                result.content.contains(&format!("answer: {output_value}")),
+                expected.is_some()
+            );
+            if expected.is_none() {
+                assert!(result.form_fields.iter().all(|f| f.value.is_none()));
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_button_value_respects_retained_widget_appearance_states() {
+    use lopdf::{Object, Stream, dictionary};
+
+    let (mut pdf, parent, first_widget, last_widget) = shared_button_pdf();
+    let mut cfg = config("native");
+    cfg.output_format = xberg::core::config::OutputFormat::Markdown;
+    let normal = pdf.add_object(Stream::new(
+        dictionary! { "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 10.into(), 20.into()] },
+        Vec::new(),
+    ));
+    const RADIO: i64 = 1 << 15;
+    const CHECKBOX: i64 = 0;
+    for (flags, first_state, stream_appearance, last_state, selected, expected) in [
+        (RADIO, Some("Off"), false, "LateSelection", "LateSelection", None),
+        (
+            RADIO,
+            Some("EarlySelection"),
+            false,
+            "Off",
+            "EarlySelection",
+            Some("EarlySelection"),
+        ),
+        (RADIO, None, false, "Off", "EarlySelection", Some("EarlySelection")),
+        (RADIO, None, true, "Off", "EarlySelection", Some("EarlySelection")),
+        (RADIO, None, false, "LateSelection", "LateSelection", None),
+        (RADIO | (1 << 25), None, true, "LateSelection", "LateSelection", None),
+        (RADIO, None, false, "Off", "Off", Some("false")),
+        (RADIO, None, false, "Off", "0", Some("0")),
+        (RADIO, None, false, "1", "1", None),
+        (RADIO, None, true, "Off", "1", None),
+        (CHECKBOX, None, false, "Yes", "Yes", None),
+        (CHECKBOX, None, true, "Yes", "Yes", None),
+        (CHECKBOX, None, false, "Off", "Yes", Some("true")),
+        (CHECKBOX, None, true, "Off", "0", Some("0")),
+        (CHECKBOX, None, true, "1", "1", None),
+    ] {
+        let first = pdf.get_dictionary_mut(first_widget).unwrap();
+        if let Some(state) = first_state {
+            first.set("AS", Object::Name(state.as_bytes().to_vec()));
+        } else {
+            first.remove(b"AS");
+        }
+        if stream_appearance {
+            first.set("AP", dictionary! { "N" => normal });
+        } else {
+            first.remove(b"AP");
+        }
+        let group = pdf.get_dictionary_mut(parent).unwrap();
+        group.set("Ff", flags);
+        group.set("V", Object::Name(selected.as_bytes().to_vec()));
+        if matches!(selected, "0" | "1") {
+            group.set(
+                "Opt",
+                vec![
+                    Object::string_literal("EarlySelection"),
+                    Object::string_literal("LateSelection"),
+                ],
+            );
+        } else {
+            group.remove(b"Opt");
+        }
+        pdf.get_dictionary_mut(last_widget)
+            .unwrap()
+            .set("AS", Object::Name(last_state.as_bytes().to_vec()));
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
         let request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
         let full = run(request.clone(), &cfg).unwrap();
+        let full_value = match selected {
+            "Off" => "false",
+            "Yes" => "true",
+            other => other,
+        };
         assert!(
             full.form_fields
                 .iter()
-                .any(|field| field.value.as_deref() == Some(selected))
+                .any(|field| field.value.as_deref() == Some(full_value))
         );
 
         let mut limited_request = request;
@@ -354,7 +548,10 @@ fn shared_radio_value_requires_a_retained_selected_widget() {
                 .iter()
                 .all(|field| field.value.as_deref() == expected)
         );
-        assert_eq!(limited.content.contains(selected), expected.is_some());
+        assert_eq!(
+            limited.content.contains(&format!("answer: {full_value}")),
+            expected.is_some()
+        );
     }
 }
 
