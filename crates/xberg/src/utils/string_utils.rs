@@ -510,7 +510,10 @@ mod tests {
         let japanese_text = safe_decode(&japanese_bytes, None);
 
         assert!(korean_text.starts_with(&format!("{header}{korean}")), "{korean_text}");
-        assert!(japanese_text.starts_with(&format!("{header}{japanese}")), "{japanese_text}");
+        assert!(
+            japanese_text.starts_with(&format!("{header}{japanese}")),
+            "{japanese_text}"
+        );
     }
 
     /// Valid UTF-8 is content as written: decomposed accents, form feeds and a literal
