@@ -93,10 +93,19 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
 
     for path in cfb.list_streams() {
         if path.starts_with("BinData/") {
-            let image_data = cfb.read_stream(&path)?;
+            let stored = cfb.read_stream(&path)?;
+            // ~keep A compressed document stores its BinData streams as raw deflate, like its sections, unless an item
+            // was saved uncompressed; a stream that already starts with a known file signature is kept as stored.
+            let data = if header.is_compressed() && infer::get(&stored).is_none() {
+                let out = reader::decompress_stream(&stored, limits.max_content_size.min(decompressed_budget))?;
+                decompressed_budget -= out.len();
+                out
+            } else {
+                stored
+            };
             doc.images.push(model::HwpImage {
                 name: path.clone(),
-                data: image_data,
+                data,
             });
         }
     }
@@ -247,6 +256,58 @@ mod tests {
         };
         let doc = extract_hwp_document(&bytes, &fits).expect("sum of sections fits the total budget");
         assert_eq!(doc.sections.len(), 2);
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR image body";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0 image body";
+
+    /// A compressed document with one section and the given BinData streams, each stored as given.
+    fn compressed_hwp_with_bin_data(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        use std::io::Write;
+
+        let mut cfb = cfb::CompoundFile::open(std::io::Cursor::new(synthetic_compressed_hwp(16))).expect("open cfb");
+        cfb.create_storage("BinData").expect("BinData storage");
+        for (name, data) in streams {
+            cfb.create_stream(format!("BinData/{name}"))
+                .expect("BinData stream")
+                .write_all(data)
+                .expect("write BinData");
+        }
+        cfb.flush().expect("flush cfb");
+        cfb.into_inner().into_inner()
+    }
+
+    fn deflate(data: &[u8]) -> Vec<u8> {
+        use flate2::Compression;
+        use flate2::write::DeflateEncoder;
+        use std::io::Write;
+
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(data).expect("deflate");
+        enc.finish().expect("finish deflate")
+    }
+
+    #[test]
+    fn should_inflate_the_bin_data_of_a_compressed_document() {
+        let bytes = compressed_hwp_with_bin_data(&[("BIN0001.png", deflate(PNG)), ("BIN0002.jpg", JPEG.to_vec())]);
+        let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
+        let images: Vec<(&str, &[u8])> = doc
+            .images
+            .iter()
+            .map(|i| (i.name.as_str(), i.data.as_slice()))
+            .collect();
+        assert_eq!(images, [("BinData/BIN0001.png", PNG), ("BinData/BIN0002.jpg", JPEG)]);
+    }
+
+    #[test]
+    fn should_reject_bin_data_that_inflates_past_the_content_limit() {
+        let bytes = compressed_hwp_with_bin_data(&[("BIN0001.bmp", deflate(&vec![0u8; 64 * 1024]))]);
+        let limits = SecurityLimits {
+            max_content_size: 32 * 1024,
+            ..SecurityLimits::default()
+        };
+        let err = extract_hwp_document(&bytes, &limits).expect_err("bomb must be rejected");
+        assert!(matches!(err, HwpError::Security(_)), "got {err:?}");
     }
 
     #[test]
