@@ -486,6 +486,30 @@ fn char_metrics_guard_empty_and_oversized_inputs() {
 }
 
 #[test]
+fn char_error_rate_cap_is_exactly_16384_on_either_side() {
+    let at_cap = "a".repeat(16_384);
+    let over_cap = "a".repeat(16_385);
+    assert_eq!(CER_MAX_CHARS, 16_384);
+    assert_eq!(char_error_rate(&at_cap, &at_cap), 0.0);
+    assert!(char_error_rate(&at_cap, &over_cap).is_nan(), "hypothesis over cap");
+    assert!(char_error_rate(&over_cap, &at_cap).is_nan(), "reference over cap");
+
+    let reference = "a".repeat(100);
+    let q = compute_quality(&"b".repeat(16_385), &reference);
+    assert_eq!(q.cer, None);
+    assert_eq!(q.wer, Some(1.0));
+    assert!(compute_quality(&"b".repeat(16_384), &reference).cer.is_some());
+    assert_eq!(compute_quality(&reference, &"b".repeat(16_385)).cer, None);
+}
+
+#[test]
+fn compute_quality_normalises_the_reference_before_scoring() {
+    let q = compute_quality("a b", "  a \n  b  ");
+    assert_eq!(q.cer, Some(0.0));
+    assert_eq!(q.wer, Some(0.0));
+}
+
+#[test]
 fn word_error_rate_counts_word_edits_over_reference_words() {
     assert_eq!(word_error_rate("the cat sat", "the cat sat"), 0.0);
     assert_eq!(word_error_rate("the cat sat", "the dog sat"), 1.0 / 3.0);

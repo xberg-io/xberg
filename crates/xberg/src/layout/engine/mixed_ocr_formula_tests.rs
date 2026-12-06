@@ -278,6 +278,7 @@ enum Route {
 fn config(route: Route, layout: LayoutDetectionConfig, ocr_backend: &str) -> ExtractionConfig {
     let mut config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Markdown,
         layout: Some(layout),
         ocr: Some(OcrConfig {
             backend: ocr_backend.to_string(),

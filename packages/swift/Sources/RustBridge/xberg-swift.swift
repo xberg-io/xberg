@@ -18855,6 +18855,10 @@ extension OcrConfigRef {
         RustString(ptr: __swift_bridge__$OcrConfig$vlm_fallback(ptr))
     }
 
+    public func vlmEscalationMaxPages() -> Optional<UInt> {
+        __swift_bridge__$OcrConfig$vlm_escalation_max_pages(ptr).intoSwiftRepr()
+    }
+
     public func vlmConfig() -> Optional<LlmConfig> {
         { let val = __swift_bridge__$OcrConfig$vlm_config(ptr); if val != nil { return LlmConfig(ptr: val!) } else { return nil } }()
     }

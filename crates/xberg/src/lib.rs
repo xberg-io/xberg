@@ -27,7 +27,7 @@
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (145 file extensions)
+//! - Comprehensive MIME type detection (146 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
@@ -326,6 +326,7 @@ pub use core::extract::extract_with_layout_pages;
 pub use core::extract::map_url;
 pub use core::extract::{
     extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_json,
+    extract_with_input_options,
 };
 #[cfg(feature = "pdf")]
 pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract};

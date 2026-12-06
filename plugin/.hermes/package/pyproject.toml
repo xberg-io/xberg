@@ -5,7 +5,7 @@ build-backend = 'hatchling.build'
 [project]
 name = 'xberg-hermes-plugin'
 version = '1.6.0'
-description = 'Local document extraction: text, tables, metadata, images from 111 formats with optional OCR.'
+description = 'Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.'
 license = 'MIT'
 requires-python = '>=3.11'
 dependencies = ['mcp==2.3.0', 'PyYAML==6.0.3']
@@ -13,7 +13,7 @@ keywords = ['document-intelligence', 'extraction', 'ocr', 'pdf', 'tables']
 
 [project.readme]
 content-type = 'text/markdown'
-text = "# xberg Hermes plugin\n\nLocal document extraction: text, tables, metadata, images from 111 formats with optional OCR.\n\nInstall this package in the same Python environment as Hermes Agent:\n\n```sh\npython -m pip install xberg-hermes-plugin\n```\n\nEnable the plugin through Hermes Agent's plugin configuration. Available registrations depend on the plugin's authored Hermes adapter.\n"
+text = "# xberg Hermes plugin\n\nLocal document extraction: text, tables, metadata, images from 112 formats with optional OCR.\n\nInstall this package in the same Python environment as Hermes Agent:\n\n```sh\npython -m pip install xberg-hermes-plugin\n```\n\nEnable the plugin through Hermes Agent's plugin configuration. Available registrations depend on the plugin's authored Hermes adapter.\n"
 
 [project.entry-points]
 [project.entry-points.'hermes_agent.plugins']

@@ -319,6 +319,7 @@ struct EngineOptions {
     extract_metadata: bool,
     margins: PageMarginFractions,
     max_pages: Option<usize>,
+    page_limit: Option<usize>,
     budget: SecurityBudget,
     ocr_disabled: bool,
     option_warnings: Vec<ProcessingWarning>,
@@ -339,6 +340,7 @@ impl EngineOptions {
                 .is_none_or(|options| options.extract_metadata),
             margins: PageMarginFractions::from_extraction_config(Some(config)),
             max_pages: config.security_limits.as_ref().and_then(|limits| limits.max_pages),
+            page_limit: super::pdf_page_limit(config),
             budget: SecurityBudget::from_config(config),
             ocr_disabled: config.effective_disable_ocr(),
             option_warnings: warnings::unsupported_option_warnings(config),
@@ -394,7 +396,7 @@ fn collect_page_text(document: &PdfDocument<'_>, page_count: u32, options: &mut 
     let cancel_token = options.cancel_token.clone();
     let _page_loop = cancel_token.as_ref().map(CancellationToken::enter_page_loop);
 
-    for (index, page) in document.pages().iter().enumerate() {
+    for (index, page) in document.pages().iter().take(page_count as usize).enumerate() {
         check_cancelled(cancel_token.as_ref())?;
         let page_number = (index + 1) as u32;
         if let Some(token) = cancel_token.as_ref().filter(|token| token.stop_requested()) {
@@ -450,7 +452,8 @@ fn extract_blocking_serialized(
     let page_count = checked_page_count(document.pages().len() as i32)?;
     enforce_page_count(page_count as usize, options.max_pages)?;
 
-    let texts = collect_page_text(&document, page_count, &mut options)?;
+    let count = (page_count as usize).min(options.page_limit.unwrap_or(usize::MAX));
+    let texts = collect_page_text(&document, count as u32, &mut options)?;
 
     let mut doc = super::flat_pdf_document(&texts.text, mime_type, Some(&texts.boundaries));
 
@@ -499,6 +502,11 @@ fn extract_blocking_serialized(
         serde_json::Value::String(PDF_BACKEND_NAME.to_string()),
     );
 
+    if count < page_count as usize {
+        doc.set_source_page_count(page_count);
+        doc.processing_warnings
+            .push(super::prefix_warning(count, page_count as usize));
+    }
     doc.processing_warnings.append(&mut options.option_warnings);
     if page_count == 0 {
         doc.processing_warnings.push(ProcessingWarning {

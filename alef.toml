@@ -28,7 +28,6 @@ languages = [
   "zig",
 ]
 
-
 [workspace.tools]
 python_package_manager = "uv"
 node_package_manager = "pnpm"
@@ -58,7 +57,11 @@ user_owned = [
   "e2e/zig/build.zig",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
+  # Preserve two-component Java record patterns. Per-input PDF limits use the JSON entry point.
+  "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
+  # Keep Kotlin constructor and copy references unambiguous. PDF limits use the JSON entry point.
+  "packages/kotlin-android/src/main/kotlin/io/xberg/ExtractInputWithOptions.kt",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
 ]
@@ -73,7 +76,6 @@ elixir = "struct"
 go = "struct"
 java = "record"
 csharp = "record"
-
 
 [workspace.targets]
 mac_intel = false
@@ -360,7 +362,6 @@ include_paths = ["crates/xberg-ffi/include"]
 cwd = "crates/xberg-ffi/include"
 manifest = "crates/xberg-ffi/include/xberg.h"
 
-
 [workspace.sync]
 extra_paths = [
   "packages/python/xberg/__init__.py",
@@ -373,6 +374,109 @@ extra_paths = [
   "cli-proxy/npm/package.json",
   "Cargo.toml",
 ]
+
+# Alef 0.132.8 emits these two page-limit boundary checks incorrectly. Apply
+# the narrow corrections after binding generation until its templates handle them. ~keep
+[[workspace.sync.text_replacements]]
+path = "crates/xberg-ffi/src/lib.rs"
+search = '''(fn xberg_extract_input_with_options_has_pdf_page_limit\(handle: AlefHandle\) -> i32 \{\n    catch_ffi_panic\(-1, \|\| \{\n        if handle == 0 \{\n)(?:            set_handle_error\(&HandleError::InvalidZero\);\n)?(            return -1;)'''
+replace = '''${1}            set_handle_error(&HandleError::InvalidZero);
+${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "packages/ruby/ext/xberg_rb/src/lib.rs"
+search = '''(pdf_page_limit: match kwargs\.get\(ruby\.to_symbol\("pdf_page_limit"\)\)\.filter\(\|v\| !v\.is_nil\(\)\) \{\n)(?:                Some\(v\) if magnus::Integer::from_value\(v\)\.is_none\(\) => \{[\s\S]*?\n                \}\n)?(                Some\(v\) => Some\(i64::try_convert)'''
+replace = '''${1}                Some(v) if magnus::Integer::from_value(v).is_none() => {
+                    return Err(magnus::Error::new(
+                        ruby.exception_type_error(),
+                        "invalid value for `pdf_page_limit`: expected an Integer",
+                    ));
+                }
+${2}'''
+
+# Correct the page-limit entries whose public types differ from Alef's inferred types. ~keep
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-c.md"
+search = '''(?m)^\| `pdf_page_limit` \| .*\n(?:\nSet `pdf_page_limit` in the options JSON.*\n)?'''
+replace = '''| `pdf_page_limit` | `int64_t` getter | Absent | Read this optional value with `xberg_extract_input_with_options_pdf_page_limit`. |
+
+Set `pdf_page_limit` in the options JSON passed to `xberg_extract_input_with_options_from_json` or `xberg_extract_batch_with_input_options_json`. Call `xberg_extract_input_with_options_has_pdf_page_limit` before reading it. The presence check returns `1` for present, `0` for absent, and `-1` for an invalid handle. Use `xberg_last_error_code` for details.
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?\*\*Signature:\*\*\n\n)```dart\n.*?\n```\n\n\*\*Example:\*\*\n\n```dart\n.*?\n```'''
+replace = '''${1}```dart
+static Future<ExtractionResult> extractWithInputOptions(
+  ExtractInputWithOptions input, {
+  ExtractionConfig? config,
+})
+```
+
+**Example:**
+
+```dart
+final input = ExtractInput(kind: ExtractInputKind.uri, uri: 'report.pdf');
+final result = await XbergBridge.extractWithInputOptions(
+  ExtractInputWithOptions(input: input, pdfPageLimit: 2),
+);
+```'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?^\| `config` \| `ExtractionConfig\??` \| )(?:Yes|No)'''
+replace = '''${1}No'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-go.md"
+search = '''(?ms)(?:^#### ExtractInputWithOptions\n.*?^---\n\n)?^#### ExtractedDocument$'''
+replace = '''#### ExtractInputWithOptions
+
+Input type accepted by `ExtractBatchWithInputOptions`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `Input` | `*ExtractInput` | The bytes or URI input, including per-input overrides. |
+| `UseLayoutForMarkdown` | `*bool` | Optional override for PDF layout extraction. |
+
+For a page limit, use `ExtractBatchWithPageLimits` with `ExtractInputWithPageLimit`, which embeds the two-field type and adds `PdfPageLimit *int64`.
+
+---
+
+#### ExtractedDocument'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-java.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `@Nullable Long` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-kotlin-android.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `Long\?` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-rust.md"
+search = '''(?m)^(?:let mut input = ExtractInputWithOptions::new\(ExtractInput::from_uri\("document\.pdf"\)\);\ninput\.pdf_page_limit = Some\(2\);\n)?let result = extract_with_input_options\((?:ExtractInputWithOptions::default\(\)|input), &ExtractionConfig::default\(\)\)\.await\?;$'''
+replace = '''let mut input = ExtractInputWithOptions::new(ExtractInput::from_uri("document.pdf"));
+input.pdf_page_limit = Some(2);
+let result = extract_with_input_options(input, &ExtractionConfig::default()).await?;'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-typescript.md"
+search = '''(?m)^(\| `pdfPageLimit` \| )`number(?: \\\| null)?` \| (?:`null`|Omitted)( \| .*)$'''
+replace = '''${1}`number` | Omitted${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-wasm.md"
+search = '''(?m)^Uses the same fields and semantics as (?:`ExtractInputWithOptions`|\[`ExtractInputWithOptions`\]\([^()\n]+#extractinputwithoptions\))\. This is$'''
+replace = '''Uses the same fields and semantics as [`ExtractInputWithOptions`](/reference/types/#extractinputwithoptions). This is'''
 
 [workspace.poly]
 exclude = [
@@ -557,6 +661,7 @@ automatico = "automatico"
 recomend = "recomend"
 inspeccion = "inspeccion"
 oficial = "oficial"
+numer = "numer"
 certicate = "certicate"
 Ane = "Ane"
 Sade = "Sade"
@@ -1611,6 +1716,7 @@ module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_types = ["PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1672,6 +1778,7 @@ package_name = "@xberg-io/xberg"
 exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
 exclude_types = ["StreamReader", "PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1703,6 +1810,7 @@ default_features = false
 [crates.ruby]
 gem_name = "xberg"
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1751,6 +1859,7 @@ exclude_types = [
   "OcrBoundingGeometry",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1799,6 +1908,7 @@ nif_targets = [
   "x86_64-pc-windows-msvc",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1915,15 +2025,22 @@ features = [
 # per-file cap when wasm-pack's default wasm-opt is off. Run wasm-opt -Oz to
 # claw the binary back under the cap. ~keep
 wasm_opt = ["-Oz"]
-# Hand-written modules (src/bridge/, src/engine.rs): the injectable OCR bridge
-# and the stateful XbergEngine handle. alef declares them in the generated
-# lib.rs but does not manage their contents. ~keep
-custom_rust_modules = ["bridge", "engine"]
+# The OCR bridge, engine handle and BigInt-checked input options are implemented
+# in hand-written modules and re-exported by the generated lib.rs. ~keep
+custom_rust_modules = ["bridge", "engine", "input_options"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
 extra_features = ["sceptre-wasm"]
-exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
+exclude_types = [
+  "ExtractInputWithOptions",
+  "OcrFallbackDecision",
+  "OcrProcessor",
+  "OcrCacheStats",
+  "TessdataManager",
+  "PageLayoutResult",
+]
 exclude_functions = [
+  "extract_with_input_options",
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
   "extract_with_external_redaction",
@@ -2166,6 +2283,7 @@ features = [
 plugin_error_constructor = "xberg::XbergError::Plugin { message: msg, plugin_name: String::new() }"
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "find_all",
@@ -2325,6 +2443,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2402,7 +2521,8 @@ exclude_functions = [
   "embed_multi_vector",
   "embed_multi_vector_async",
 ]
-exclude_types = []
+# Keep the original two-field Go struct usable in positional literals.
+exclude_types = ["ExtractInputWithOptions"]
 
 [crates.java]
 package = "io.xberg"
@@ -2471,6 +2591,7 @@ features = [
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2491,6 +2612,8 @@ exclude_functions = [
 ]
 
 [crates.dart]
+# Export the single-input entry point to change FRB's function-name hash.
+# That hash separates the old two-field codec from the page-limit bridge. ~keep
 pubspec_name = "xberg"
 lib_name = "xberg"
 style = "frb"
@@ -2584,7 +2707,6 @@ default_features = false
 cfg = 'target_os = "windows"'
 features = ["windows-target", "simd-utf8"]
 default_features = false
-
 
 # Preserve the existing desktop core feature edge independently of wrapper defaults,
 # including builds using --no-default-features. Mobile overrides remain ORT-free. ~keep
@@ -2719,6 +2841,7 @@ features = [
 ]
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "embed_texts_async",
   "calculate_quality_score",
   "count_tokens",
@@ -2829,6 +2952,7 @@ features = [
 ]
 exclude_types = ["ExtractInputWithOptions", "PolygonAnnotationInput"]
 exclude_functions = [
+  "extract_with_input_options",
   # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
   # referenced a missing `RustBridge` member and the package did not compile. Drop it from
   # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
@@ -2968,6 +3092,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   # The generated vector wrapper allocates unmanaged input memory before
   # validating the config. Expose the safe JSON entry point in C# instead. ~keep
   "extract_batch_with_input_options",
@@ -3055,6 +3180,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -3178,7 +3304,6 @@ methods = [
   "MultipartApi.from_request",
 
   "TokenCounter.next_token",
-
 ]
 
 functions = [
@@ -3283,7 +3408,6 @@ functions = [
   # `lossy_sanitized_surface` stays armed for every other item. ~keep
   "try_count_tokens",
   "preload_tokenizer",
-
 ]
 
 [crates.test.python]
@@ -3516,7 +3640,6 @@ result_fields = [
   "crawl_redirect_count",
   "crawl_unique_normalized_urls",
 ]
-
 
 [crates.e2e.snippets]
 output = "docs-site/src/snippets-generated"
@@ -3872,7 +3995,6 @@ returns_result = true
 function = "listTokenizerBackends"
 module = "xberg"
 
-
 [crates.e2e.calls.list_reranker_backends]
 result_is_simple = true
 function = "list_reranker_backends"
@@ -3953,7 +4075,6 @@ function = "clearOcrBackends"
 function = "ClearOcrBackends"
 module = "Xberg"
 
-
 [crates.e2e.calls.clear_ocr_backends.overrides.swift]
 function = "clearOcrBackends"
 module = "Xberg"
@@ -4017,7 +4138,6 @@ function = "clearPostProcessors"
 [crates.e2e.calls.clear_post_processors.overrides.csharp]
 function = "ClearPostProcessors"
 module = "Xberg"
-
 
 [crates.e2e.calls.clear_post_processors.overrides.swift]
 function = "clearPostProcessors"
@@ -4083,7 +4203,6 @@ function = "clearValidators"
 function = "ClearValidators"
 module = "Xberg"
 
-
 [crates.e2e.calls.clear_validators.overrides.swift]
 function = "clearValidators"
 module = "Xberg"
@@ -4147,7 +4266,6 @@ function = "unregisterOcrBackend"
 [crates.e2e.calls.unregister_ocr_backend.overrides.csharp]
 function = "UnregisterOcrBackend"
 module = "Xberg"
-
 
 [crates.e2e.calls.unregister_ocr_backend.overrides.swift]
 function = "unregisterOcrBackend"
@@ -4281,7 +4399,6 @@ function = "unregisterPostProcessor"
 function = "UnregisterPostProcessor"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_post_processor.overrides.swift]
 function = "unregisterPostProcessor"
 module = "Xberg"
@@ -4346,7 +4463,6 @@ function = "unregisterValidator"
 function = "UnregisterValidator"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_validator.overrides.swift]
 function = "unregisterValidator"
 module = "Xberg"
@@ -4410,7 +4526,6 @@ function = "registerOcrBackend"
 [crates.e2e.calls.register_ocr_backend.overrides.csharp]
 function = "RegisterOcrBackend"
 module = "Xberg"
-
 
 [crates.e2e.calls.register_ocr_backend.overrides.swift]
 function = "registerOcrBackend"
@@ -4477,7 +4592,6 @@ function = "registerPostProcessor"
 function = "RegisterPostProcessor"
 module = "Xberg"
 
-
 [crates.e2e.calls.register_post_processor.overrides.swift]
 function = "registerPostProcessor"
 module = "Xberg"
@@ -4542,7 +4656,6 @@ function = "registerValidator"
 [crates.e2e.calls.register_validator.overrides.csharp]
 function = "RegisterValidator"
 module = "Xberg"
-
 
 [crates.e2e.calls.register_validator.overrides.swift]
 function = "registerValidator"
@@ -4609,7 +4722,6 @@ function = "registerEmbeddingBackend"
 function = "RegisterEmbeddingBackend"
 module = "Xberg"
 
-
 [crates.e2e.calls.register_embedding_backend.overrides.swift]
 function = "registerEmbeddingBackend"
 module = "Xberg"
@@ -4675,7 +4787,6 @@ function = "unregisterEmbeddingBackend"
 function = "UnregisterEmbeddingBackend"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_embedding_backend.overrides.swift]
 function = "unregisterEmbeddingBackend"
 module = "Xberg"
@@ -4740,7 +4851,6 @@ function = "clearEmbeddingBackends"
 function = "ClearEmbeddingBackends"
 module = "Xberg"
 
-
 [crates.e2e.calls.clear_embedding_backends.overrides.swift]
 function = "clearEmbeddingBackends"
 module = "Xberg"
@@ -4764,7 +4874,6 @@ module = "xberg"
 [crates.e2e.calls.clear_embedding_backends.overrides.kotlin_android]
 function = "clearAll"
 class = "EmbeddingBackendBridge"
-
 
 [crates.e2e.calls.register_reranker_backend]
 result_is_simple = true
@@ -4805,7 +4914,6 @@ function = "registerRerankerBackend"
 [crates.e2e.calls.register_reranker_backend.overrides.csharp]
 function = "RegisterRerankerBackend"
 module = "Xberg"
-
 
 [crates.e2e.calls.register_reranker_backend.overrides.swift]
 function = "registerRerankerBackend"
@@ -4872,7 +4980,6 @@ function = "unregisterRerankerBackend"
 function = "UnregisterRerankerBackend"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_reranker_backend.overrides.swift]
 function = "unregisterRerankerBackend"
 module = "Xberg"
@@ -4937,7 +5044,6 @@ function = "clearRerankerBackends"
 function = "ClearRerankerBackends"
 module = "Xberg"
 
-
 [crates.e2e.calls.clear_reranker_backends.overrides.swift]
 function = "clearRerankerBackends"
 module = "Xberg"
@@ -4961,7 +5067,6 @@ module = "xberg"
 [crates.e2e.calls.clear_reranker_backends.overrides.kotlin_android]
 function = "clearAll"
 class = "RerankerBackendBridge"
-
 
 [crates.e2e.calls.register_tokenizer_backend]
 result_is_simple = true
@@ -5002,7 +5107,6 @@ function = "registerTokenizerBackend"
 [crates.e2e.calls.register_tokenizer_backend.overrides.csharp]
 function = "RegisterTokenizerBackend"
 module = "Xberg"
-
 
 [crates.e2e.calls.register_tokenizer_backend.overrides.swift]
 function = "registerTokenizerBackend"
@@ -5069,7 +5173,6 @@ function = "unregisterTokenizerBackend"
 function = "UnregisterTokenizerBackend"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_tokenizer_backend.overrides.swift]
 function = "unregisterTokenizerBackend"
 module = "Xberg"
@@ -5134,7 +5237,6 @@ function = "clearTokenizerBackends"
 function = "ClearTokenizerBackends"
 module = "Xberg"
 
-
 [crates.e2e.calls.clear_tokenizer_backends.overrides.swift]
 function = "clearTokenizerBackends"
 module = "Xberg"
@@ -5198,7 +5300,6 @@ function = "registerRenderer"
 [crates.e2e.calls.register_renderer.overrides.csharp]
 function = "RegisterRenderer"
 module = "Xberg"
-
 
 [crates.e2e.calls.register_renderer.overrides.swift]
 function = "registerRenderer"
@@ -5265,7 +5366,6 @@ function = "unregisterRenderer"
 function = "UnregisterRenderer"
 module = "Xberg"
 
-
 [crates.e2e.calls.unregister_renderer.overrides.swift]
 function = "unregisterRenderer"
 module = "Xberg"
@@ -5329,7 +5429,6 @@ function = "clearRenderers"
 [crates.e2e.calls.clear_renderers.overrides.csharp]
 function = "ClearRenderers"
 module = "Xberg"
-
 
 [crates.e2e.calls.clear_renderers.overrides.swift]
 function = "clearRenderers"
@@ -5490,7 +5589,7 @@ name = "Rust"
 package_name = "xberg"
 badge_url = "https://img.shields.io/crates/v/xberg?label=Rust&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "High-performance document intelligence library for Rust. Extract text, tables, metadata, and code intelligence from 111 file formats and 371 programming languages."
+description = "High-performance document intelligence library for Rust. Extract text, tables, metadata, and code intelligence from 112 file formats and 426 programming languages."
 package_manager = ["cargo"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5503,7 +5602,7 @@ name = "Python"
 package_name = "xberg"
 badge_url = "https://img.shields.io/pypi/v/xberg?label=Python&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native Python bindings with async/await support, multiple OCR backends (Tesseract, PaddleOCR, Sceptre), and extensible plugin system."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native Python bindings with async/await support, multiple OCR backends (Tesseract, PaddleOCR, Sceptre), and extensible plugin system."
 package_manager = ["pip"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5517,7 +5616,7 @@ name = "TypeScript (Node.js)"
 package_name = "@xberg-io/xberg"
 badge_url = "https://img.shields.io/npm/v/@xberg-io/xberg?label=TypeScript&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native NAPI-RS bindings for Node.js with superior performance, async/await support, and TypeScript type definitions."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native NAPI-RS bindings for Node.js with superior performance, async/await support, and TypeScript type definitions."
 package_manager = ["pnpm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, config_discovery = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5531,7 +5630,7 @@ name = "Go"
 package_name = "github.com/xberg-io/xberg/packages/go"
 badge_url = "https://img.shields.io/github/v/tag/xberg-io/xberg?label=Go&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
 package_manager = ["go get"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5544,7 +5643,7 @@ name = "Java"
 package_name = "io.xberg:xberg"
 badge_url = "https://img.shields.io/maven-central/v/io.xberg/xberg?label=Java&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Java bindings with type-safe API, Foreign Function & Memory API integration, and native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Java bindings with type-safe API, Foreign Function & Memory API integration, and native performance."
 package_manager = ["maven", "gradle"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5557,7 +5656,7 @@ name = "PHP"
 package_name = "xberg-io/xberg"
 badge_url = "https://img.shields.io/packagist/v/xberg-io/xberg?label=PHP&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. PHP bindings with modern PHP 8.3+ support and type-safe API."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. PHP bindings with modern PHP 8.3+ support and type-safe API."
 package_manager = ["composer"]
 features = { ocr = true, async = false, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5570,7 +5669,7 @@ name = "Ruby"
 package_name = "xberg"
 badge_url = "https://img.shields.io/gem/v/xberg?label=Ruby&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Ruby bindings with idiomatic Ruby API and native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Ruby bindings with idiomatic Ruby API and native performance."
 package_manager = ["rubygems", "bundler"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5583,7 +5682,7 @@ name = "C#"
 package_name = "XbergIo.Xberg"
 badge_url = "https://img.shields.io/nuget/v/XbergIo.Xberg?label=C%23&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. .NET bindings with full type safety, async/await support, and .NET 10.0+ compatibility."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. .NET bindings with full type safety, async/await support, and .NET 10.0+ compatibility."
 package_manager = ["nuget"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5596,7 +5695,7 @@ name = "Elixir"
 package_name = "xberg"
 badge_url = "https://img.shields.io/hexpm/v/xberg?label=Elixir&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Elixir bindings with native BEAM concurrency, OTP integration, and idiomatic Elixir API."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Elixir bindings with native BEAM concurrency, OTP integration, and idiomatic Elixir API."
 package_manager = ["mix"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5610,7 +5709,7 @@ name = "WebAssembly"
 package_name = "@xberg-io/xberg-wasm"
 badge_url = "https://img.shields.io/npm/v/@xberg-io/xberg-wasm?label=WASM&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, and metadata from 111 file formats including PDF, Office documents, and images. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
+description = "Extract text, tables, images, and metadata from 112 file formats including PDF, Office documents, and images. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
 package_manager = ["pnpm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = false, code_intelligence = false }
 ocr_backends = ["tesseract-wasm", "sceptre (opt-in worker API)"]
@@ -5624,7 +5723,7 @@ name = "FFI (C/C++)"
 package_name = "xberg-ffi"
 badge_url = "https://img.shields.io/badge/C%2FC%2B%2B-xberg--ffi-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. C/C++ FFI bindings providing a stable ABI for native integration, shared library distribution, and cross-language interop."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. C/C++ FFI bindings providing a stable ABI for native integration, shared library distribution, and cross-language interop."
 package_manager = ["cargo"]
 # `async = false`: the C ABI is synchronous, so the template's async section ("full
 # async/await support") would be untrue here, and there is deliberately no
@@ -5652,7 +5751,7 @@ name = "Kotlin (Android)"
 package_name = "io.xberg:xberg-android"
 badge_url = "https://img.shields.io/badge/Android-xberg-3DDC84"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Android library (AAR) with bundled jniLibs/arm64-v8a and jniLibs/x86_64 — Gradle automatically picks up the native cdylib for emulator and device builds. Server-side Kotlin/JVM consumers can use the Java binding directly via standard Kotlin/Java interop."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Android library (AAR) with bundled jniLibs/arm64-v8a and jniLibs/x86_64 — Gradle automatically picks up the native cdylib for emulator and device builds. Server-side Kotlin/JVM consumers can use the Java binding directly via standard Kotlin/Java interop."
 package_manager = ["gradle", "maven"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "sceptre-tract"]
@@ -5665,7 +5764,7 @@ name = "Swift"
 package_name = "Xberg"
 badge_url = "https://img.shields.io/badge/Swift-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Swift bindings via swift-bridge for macOS and iOS, with native Swift types and async/await support."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Swift bindings via swift-bridge for macOS and iOS, with native Swift types and async/await support."
 package_manager = ["spm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5678,7 +5777,7 @@ name = "Dart / Flutter"
 package_name = "xberg"
 badge_url = "https://img.shields.io/badge/Dart-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
 package_manager = ["pub"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5691,7 +5790,7 @@ name = "Zig"
 package_name = "xberg"
 badge_url = "https://img.shields.io/badge/Zig-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 111 file formats and 371 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Zig bindings consuming the C FFI surface via @cImport, idiomatic error sets, optional types, and slice-based memory management."
+description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Zig bindings consuming the C FFI surface via @cImport, idiomatic error sets, optional types, and slice-based memory management."
 package_manager = ["zig"]
 features = { ocr = true, async = false, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]

@@ -97,6 +97,8 @@ impl ArtifactRetention {
             // ~keep Page numbers sit in either running region; the spec does not say which.
             ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
+            // ~keep A tag with no subtype that `resolve_untyped_pagination` could not place stays unresolved, and
+            // an unresolved tag is dropped in every mode: only a confirmed position keeps it.
             ArtifactType::Pagination(PaginationSubtype::Other)
             | ArtifactType::Layout
             | ArtifactType::Page
@@ -1156,6 +1158,7 @@ fn extract_final_spans_from_page_with_primes(
             return Ok(Vec::new());
         }
     };
+    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     if let Some(witnesses) = prime_witnesses {
         let captured = script_evidence::capture_literal_primes(&page_text_data.spans);
         if !captured.is_empty() && matches!(doc.doc.get_page_rotation(page_index), Ok(0)) {
@@ -1183,6 +1186,78 @@ fn extract_final_spans_from_page_with_primes(
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
         .unwrap_or(page_text_data.spans);
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
+}
+
+/// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
+/// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
+/// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
+/// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
+/// ordinary body text. A tag that no band can place, because the visible box has no height or the span
+/// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
+/// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
+/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees.
+fn resolve_untyped_pagination(
+    doc: &NativeDocument,
+    page_index: usize,
+    page_text_data: &mut xberg_native_pdf::layout::PageText,
+) {
+    use crate::pdf::structure::pipeline::PageBandFrame;
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
+    if !page_text_data
+        .spans
+        .iter()
+        .any(|span| span.artifact_type.as_ref() == Some(&untyped))
+    {
+        return;
+    }
+    let rotation = doc.doc.get_page_rotation(page_index).unwrap_or(0);
+    let (left, bottom, right, top) = doc.doc.get_page_visible_box(page_index).unwrap_or((
+        0.0,
+        0.0,
+        page_text_data.page_width,
+        page_text_data.page_height,
+    ));
+    // Each case maps the run's physical box to the rows `(low, high)` of the display, high being the display top.
+    type DisplayRows = fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32);
+    let (frame, display_rows): (PageBandFrame, DisplayRows) = match rotation {
+        90 => (PageBandFrame::new(-left, -right), |r| (-(r.x + r.width), -r.x)),
+        180 => (PageBandFrame::new(-bottom, -top), |r| (-(r.y + r.height), -r.y)),
+        270 => (PageBandFrame::new(right, left), |r| (r.x, r.x + r.width)),
+        _ => (PageBandFrame::new(top, bottom), |r| (r.y, r.y + r.height)),
+    };
+    if !(frame.height().is_finite() && frame.height() > 0.0) {
+        return;
+    }
+    for span in &mut page_text_data.spans {
+        if span.artifact_type.as_ref() != Some(&untyped) {
+            continue;
+        }
+        let (low, high) = display_rows(&span.page_bbox());
+        span.artifact_type = untyped_tag_at_rows(low, high, frame);
+    }
+}
+
+/// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top
+/// band, a page number in the bottom band, none outside both. A run with no finite extent has no position, so it
+/// keeps the untyped tag, which `ArtifactRetention` drops in every mode.
+fn untyped_tag_at_rows(
+    low: f32,
+    high: f32,
+    frame: crate::pdf::structure::pipeline::PageBandFrame,
+) -> Option<xberg_native_pdf::extractors::text::ArtifactType> {
+    use crate::pdf::structure::pipeline::margin_band_of_extent;
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    if !(low.is_finite() && high.is_finite()) {
+        return Some(ArtifactType::Pagination(PaginationSubtype::Other));
+    }
+    match margin_band_of_extent(low, high, frame) {
+        Some(true) => Some(ArtifactType::Pagination(PaginationSubtype::Header)),
+        Some(false) => Some(ArtifactType::Pagination(PaginationSubtype::PageNumber)),
+        None => None,
+    }
 }
 
 fn project_final_spans(
@@ -1612,7 +1687,11 @@ fn extract_all_segments_inner(
 /// The latter is built for reading-order/heading detection and deliberately skips
 /// parsing `/A` and `/Alt` (xberg_native_pdf's `structure::parser` module never populates
 /// `StructElem::alt_text`), so it cannot be used here.
-pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashMap<u32, Vec<Option<String>>> {
+pub(crate) fn extract_figure_alt_text_by_page(
+    doc: &mut NativeDocument,
+    page_count: usize,
+    page_limited: bool,
+) -> HashMap<u32, Vec<Option<String>>> {
     let mut by_page: HashMap<u32, Vec<Option<String>>> = HashMap::new();
 
     let Ok(catalog) = doc.doc.catalog() else {
@@ -1622,8 +1701,8 @@ pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashM
         return by_page;
     };
 
-    let page_id_map = build_page_id_map(doc, catalog_dict);
-    if page_id_map.is_empty() {
+    let visible = build_page_id_map(doc, catalog_dict, page_count);
+    if visible.is_empty() {
         return by_page;
     }
 
@@ -1636,7 +1715,8 @@ pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashM
     };
 
     if let Some(k_obj) = struct_root_dict.get("K") {
-        walk_struct_kids(doc, k_obj, &page_id_map, None, &mut by_page, 0);
+        let pages = FigurePages { visible, page_limited };
+        walk_struct_kids(doc, k_obj, &pages, None, &mut by_page, 0);
     }
 
     by_page
@@ -1669,7 +1749,8 @@ fn resolve_pdf_object(
 fn build_page_id_map(
     doc: &NativeDocument,
     catalog_dict: &HashMap<String, xberg_native_pdf::object::Object>,
-) -> HashMap<u32, u32> {
+    page_count: usize,
+) -> HashMap<xberg_native_pdf::object::ObjectRef, u32> {
     let mut map = HashMap::new();
     let Some(pages_obj) = catalog_dict.get("Pages") else {
         return map;
@@ -1680,17 +1761,18 @@ fn build_page_id_map(
 
     let mut index = 0u32;
     let mut visited = std::collections::HashSet::new();
-    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0);
+    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0, page_count);
     map
 }
 
 fn walk_pages_tree(
     doc: &NativeDocument,
     node_ref: xberg_native_pdf::object::ObjectRef,
-    map: &mut HashMap<u32, u32>,
+    map: &mut HashMap<xberg_native_pdf::object::ObjectRef, u32>,
     index: &mut u32,
     visited: &mut std::collections::HashSet<u32>,
     depth: usize,
+    page_count: usize,
 ) {
     if depth > MAX_PDF_OBJECT_TREE_DEPTH || !visited.insert(node_ref.id) {
         return;
@@ -1705,17 +1787,25 @@ fn walk_pages_tree(
     match node_dict.get("Kids").map(|kids_obj| resolve_pdf_object(doc, kids_obj)) {
         Some(xberg_native_pdf::object::Object::Array(kids)) => {
             for kid in &kids {
+                if *index as usize >= page_count {
+                    break;
+                }
                 if let Some(kid_ref) = kid.as_reference() {
-                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1);
+                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1, page_count);
                 }
             }
         }
         _ => {
             // No /Kids (or an unresolvable one): this is a leaf page node.
-            map.insert(node_ref.id, *index);
+            map.insert(node_ref, *index);
             *index += 1;
         }
     }
+}
+
+struct FigurePages {
+    visible: HashMap<xberg_native_pdf::object::ObjectRef, u32>,
+    page_limited: bool,
 }
 
 /// Walk a `/K` value of a structure element (or `StructTreeRoot`): a single
@@ -1725,7 +1815,7 @@ fn walk_pages_tree(
 fn walk_struct_kids(
     doc: &NativeDocument,
     k_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1736,11 +1826,11 @@ fn walk_struct_kids(
     match resolve_pdf_object(doc, k_obj) {
         xberg_native_pdf::object::Object::Array(items) => {
             for item in &items {
-                walk_struct_elem(doc, item, page_id_map, inherited_page, by_page, depth + 1);
+                walk_struct_elem(doc, item, pages, inherited_page, by_page, depth + 1);
             }
         }
         resolved @ xberg_native_pdf::object::Object::Dictionary(_) => {
-            walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth + 1);
+            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth + 1);
         }
         _ => {}
     }
@@ -1749,13 +1839,13 @@ fn walk_struct_kids(
 fn walk_struct_elem(
     doc: &NativeDocument,
     elem_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
 ) {
     let resolved = resolve_pdf_object(doc, elem_obj);
-    walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth);
+    walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth);
 }
 
 /// Core of the structure-element walk: records `/Alt` for `Figure` elements,
@@ -1764,7 +1854,7 @@ fn walk_struct_elem(
 fn walk_struct_elem_resolved(
     doc: &NativeDocument,
     resolved: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1781,11 +1871,13 @@ fn walk_struct_elem_resolved(
         return;
     };
 
-    let own_page = dict
-        .get("Pg")
-        .and_then(|pg| pg.as_reference())
-        .and_then(|pg_ref| page_id_map.get(&pg_ref.id).copied());
-    let effective_page = own_page.or(inherited_page);
+    let effective_page = match dict.get("Pg") {
+        Some(page) => page
+            .as_reference()
+            .and_then(|page| pages.visible.get(&page).copied())
+            .or_else(|| inherited_page.filter(|_| !pages.page_limited)),
+        None => inherited_page,
+    };
 
     if struct_type == "Figure"
         && let Some(page) = effective_page
@@ -1798,7 +1890,7 @@ fn walk_struct_elem_resolved(
     }
 
     if let Some(k_obj) = dict.get("K") {
-        walk_struct_kids(doc, k_obj, page_id_map, effective_page, by_page, depth + 1);
+        walk_struct_kids(doc, k_obj, pages, effective_page, by_page, depth + 1);
     }
 }
 
@@ -1859,6 +1951,49 @@ mod tests {
         assert!(footers_only.keeps(&footer));
         assert!(footers_only.keeps(&page_number));
         assert!(!footers_only.keeps(&header));
+    }
+
+    #[test]
+    fn untyped_tag_takes_its_type_from_its_band_and_stays_untyped_without_a_position() {
+        use super::untyped_tag_at_rows;
+        use crate::pdf::structure::pipeline::PageBandFrame;
+        use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+        let frame = PageBandFrame::new(800.0, 0.0);
+        let unresolved = ArtifactType::Pagination(PaginationSubtype::Other);
+        assert_eq!(
+            untyped_tag_at_rows(740.0, 750.0, frame),
+            Some(ArtifactType::Pagination(PaginationSubtype::Header))
+        );
+        assert_eq!(
+            untyped_tag_at_rows(20.0, 30.0, frame),
+            Some(ArtifactType::Pagination(PaginationSubtype::PageNumber))
+        );
+        assert_eq!(untyped_tag_at_rows(390.0, 400.0, frame), None);
+        for (low, high) in [
+            (f32::NAN, 30.0),
+            (20.0, f32::NAN),
+            (f32::NEG_INFINITY, 30.0),
+            (20.0, f32::INFINITY),
+        ] {
+            assert_eq!(
+                untyped_tag_at_rows(low, high, frame),
+                Some(unresolved.clone()),
+                "rows {low}..{high}"
+            );
+        }
+
+        for (headers, footers) in [(false, false), (true, false), (false, true), (true, true)] {
+            let retention = ArtifactRetention {
+                headers,
+                footers,
+                watermarks: true,
+            };
+            assert!(
+                !retention.keeps(&unresolved),
+                "an unresolved tag is dropped with headers={headers} footers={footers}"
+            );
+        }
     }
 
     #[test]

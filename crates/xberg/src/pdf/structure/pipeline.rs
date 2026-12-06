@@ -6,6 +6,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::error::Result;
@@ -1132,11 +1133,9 @@ const TABLE_SPILL_MIN_PARAGRAPH_OVERLAP: f64 = 0.2;
 
 /// Remove non-semantic spill inside table regions on overwhelmingly tabular pages.
 ///
-/// Layout table crops can leave out-of-bounds table continuations as ordinary
-/// paragraphs. The page-level dominance guards are only activation gates: a
-/// paragraph is removed only when enough of its own geometry overlaps an emitted
-/// table rectangle and its content looks like a row continuation or marker,
-/// preserving surrounding headings and short explanatory prose.
+/// The page-level dominance guards activate the cleanup. Removal requires one
+/// overlapping table to account for every occurrence of each exact word in the
+/// paragraph. Order and cell boundaries do not affect that evidence.
 fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emitted_tables: &[crate::types::Table]) {
     for (page_index, paragraphs) in pages.iter_mut().enumerate() {
         let page_number = page_index.saturating_add(1) as u32;
@@ -1172,15 +1171,22 @@ fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emit
             continue;
         }
 
-        let table_bboxes = page_tables
+        let spill_tables = page_tables
             .iter()
-            .filter_map(|table| table.bounding_box.as_ref())
+            .filter_map(|table| {
+                let bbox = table.bounding_box.as_ref()?;
+                let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
+                Some(SpillTable {
+                    bbox,
+                    word_counts: exact_word_counts(words),
+                })
+            })
             .collect::<Vec<_>>();
-        if table_bboxes.is_empty() {
+        if spill_tables.is_empty() {
             continue;
         }
         let before = paragraphs.len();
-        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &table_bboxes));
+        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &spill_tables));
         tracing::debug!(
             page = page_number,
             body_rows,
@@ -1195,23 +1201,52 @@ fn visible_char_count(text: &str) -> usize {
     text.chars().filter(|character| !character.is_whitespace()).count()
 }
 
-fn is_table_crop_spill(paragraph: &PdfParagraph, table_bboxes: &[&crate::types::BoundingBox]) -> bool {
+struct SpillTable<'a> {
+    bbox: &'a crate::types::BoundingBox,
+    word_counts: ahash::AHashMap<&'a str, usize>,
+}
+
+fn exact_word_counts<'a>(words: impl Iterator<Item = &'a str>) -> ahash::AHashMap<&'a str, usize> {
+    let mut counts = ahash::AHashMap::new();
+    for word in words {
+        *counts.entry(word).or_default() += 1;
+    }
+    counts
+}
+
+fn is_table_crop_spill(paragraph: &PdfParagraph, tables: &[SpillTable<'_>]) -> bool {
     if is_preserved_table_page_annotation(paragraph) {
         return false;
     }
     let Some(paragraph_bbox) = paragraph_geometry_bbox(paragraph) else {
         return false;
     };
-    if !table_bboxes.iter().any(|table_bbox| {
-        table_paragraph_overlap_fraction(paragraph_bbox, table_bbox) >= TABLE_SPILL_MIN_PARAGRAPH_OVERLAP
-    }) {
+    let mut overlapping_tables = tables
+        .iter()
+        .filter(|table| {
+            table_paragraph_overlap_fraction(paragraph_bbox, table.bbox) >= TABLE_SPILL_MIN_PARAGRAPH_OVERLAP
+        })
+        .peekable();
+    if overlapping_tables.peek().is_none() {
         return false;
     }
 
     let text = paragraph_text_raw(paragraph);
     let alphabetic_chars = text.chars().filter(|character| character.is_alphabetic()).count();
     let numeric_chars = text.chars().filter(|character| character.is_numeric()).count();
-    paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars
+    if !(paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars) {
+        return false;
+    }
+    let word_counts = exact_word_counts(text.split_whitespace());
+    !word_counts.is_empty()
+        && overlapping_tables.any(|table| {
+            word_counts.iter().all(|(word, required)| {
+                table
+                    .word_counts
+                    .get(word)
+                    .is_some_and(|available| available >= required)
+            })
+        })
 }
 
 fn table_paragraph_overlap_fraction(
@@ -2852,6 +2887,7 @@ fn blocks_to_paragraphs(
     }
 
     keep_adjacent_numbered_entries_as_list(&mut paragraphs);
+    demote_section_label_cells(&mut paragraphs);
 
     tracing::debug!(
         input_lines,
@@ -4089,6 +4125,305 @@ fn keep_adjacent_numbered_entries_as_list(paragraphs: &mut [PdfParagraph]) {
     }
 }
 
+/// Fewest other paragraphs with a line on the baseline of a section label that make it one cell
+/// of a row.
+const SECTION_LABEL_CELL_NEIGHBOURS: usize = 2;
+
+/// Points by which the left edges of two lines may differ when they start one column. A layout
+/// program sets the cells of a column at one position; the tolerance absorbs coordinate rounding.
+const SECTION_LABEL_COLUMN_TOLERANCE: f32 = 1.0;
+
+/// A line of a page as the section-label cell rule reads it.
+#[derive(Clone, Copy)]
+struct CellRuleLine {
+    baseline: f32,
+    left: f32,
+    paragraph: usize,
+    is_row: bool,
+    starts_paragraph: bool,
+}
+
+/// Take the heading level back from a section label that is one cell of a row.
+///
+/// A table set without ruling lines arrives as one paragraph for each cell, and a cell in a
+/// heading's font (`§ 12` between `A` and `Filed`) is a value, not a section. A section label
+/// stands alone on its baseline, or beside at most its own title. It is a cell when other
+/// paragraphs have lines on its baseline, one of those lines stands as a row of its own, and the
+/// row repeats in columns: the nearest paragraph above or below that starts in the label's
+/// column starts a row that holds a line starting where one of those lines starts. Only the first
+/// line of a paragraph opens a row, so a cell that wraps does not hide the row after it.
+///
+/// Beside columns of text the label stays a heading: each line there continues into its column,
+/// so the line before or after it in its paragraph overlaps it across the page. Between side
+/// notes it stays a heading too: no other row of the page lines up with it and with them.
+///
+/// The baselines of the page are sorted once, with a running count of row lines, and the left
+/// edges of first lines once. A label whose baseline holds no row line of another paragraph costs
+/// two binary searches, however many column lines share that baseline. Any other label reads the
+/// lines of its own row once, matching each against the sorted left edges of the rows next to it
+/// in its column, and the reading stops once the label is known to be a cell. The lists of
+/// neighbours and of aligned lines each hold one paragraph more than the rule needs, so that the
+/// label's own paragraph can be among them.
+fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
+    demote_section_label_cells_with(paragraphs, &mut RowReadings::default());
+}
+
+fn demote_section_label_cells_with(paragraphs: &mut [PdfParagraph], readings: &mut RowReadings) {
+    let labels: Vec<(usize, f32, f32)> = paragraphs
+        .iter()
+        .enumerate()
+        .filter(|(_, paragraph)| paragraph.heading_level.is_some())
+        .filter_map(|(index, paragraph)| {
+            let first = paragraph.lines.first()?;
+            let baseline = first.baseline_y.filter(|y| y.is_finite())?;
+            let left = Some(line_span_across(first).0).filter(|x| x.is_finite())?;
+            is_letterless_section_label(paragraph_text_raw(paragraph).trim()).then_some((index, baseline, left))
+        })
+        .collect();
+    if labels.is_empty() {
+        return;
+    }
+    let mut lines: Vec<CellRuleLine> = paragraphs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, paragraph)| {
+            paragraph.lines.iter().enumerate().filter_map(move |(position, line)| {
+                Some(CellRuleLine {
+                    baseline: line.baseline_y.filter(|y| y.is_finite())?,
+                    left: Some(line_span_across(line).0).filter(|x| x.is_finite())?,
+                    paragraph: index,
+                    is_row: is_row_line(&paragraph.lines, position),
+                    starts_paragraph: position == 0,
+                })
+            })
+        })
+        .collect();
+    lines.sort_by(|left, right| left.baseline.total_cmp(&right.baseline));
+    let row_lines_before: Vec<usize> = std::iter::once(0)
+        .chain(lines.iter().scan(0, |count, line| {
+            *count += usize::from(line.is_row);
+            Some(*count)
+        }))
+        .collect();
+    let mut columns: Vec<(i64, f32, f32)> = lines
+        .iter()
+        .filter(|line| line.starts_paragraph)
+        .map(|line| (column_key(line.left), line.baseline, line.left))
+        .collect();
+    columns.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
+    for (index, baseline, left) in labels {
+        let window = baseline_window(&lines, baseline);
+        let label_lines = &paragraphs[index].lines;
+        // The label's own row lines on its baseline, counted as `lines` holds them: a line with
+        // no finite left edge is not in `lines`, so it does not count here either. ~keep
+        let own_row_lines = (0..label_lines.len())
+            .filter(|&position| {
+                label_lines[position]
+                    .baseline_y
+                    .is_some_and(|y| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE)
+                    && line_span_across(&label_lines[position]).0.is_finite()
+                    && is_row_line(label_lines, position)
+            })
+            .count();
+        // A cell needs a line of another paragraph on its baseline that stands as a row. ~keep
+        if row_lines_before[window.end] - row_lines_before[window.start] <= own_row_lines {
+            continue;
+        }
+        let rows = rows_beside_in_column(&columns, left, baseline);
+        if rows.iter().all(Option::is_none) {
+            continue;
+        }
+        if readings.read(&lines, window, rows).is_cell_beside(index) {
+            paragraphs[index].heading_level = None;
+        }
+    }
+}
+
+/// What the lines on one baseline show about the cell rule, for any label on that baseline that
+/// has the same rows beside it.
+struct BaselineReading {
+    /// The first distinct paragraphs with a line on the baseline: one more than a label needs, so
+    /// that the label's own paragraph can be among them.
+    neighbours: Vec<usize>,
+    /// The first distinct paragraphs with a line on the baseline that starts a column of the rows.
+    aligned: Vec<usize>,
+}
+
+impl BaselineReading {
+    /// Whether the label in paragraph `label` has the neighbours and the column of rows that make
+    /// it one cell of a row.
+    fn is_cell_beside(&self, label: usize) -> bool {
+        self.neighbours.iter().filter(|&&paragraph| paragraph != label).count() >= SECTION_LABEL_CELL_NEIGHBOURS
+            && self.aligned.iter().any(|&paragraph| paragraph != label)
+    }
+}
+
+/// The baselines of the rows beside a label, as bit patterns that can key a map.
+type RowsKey = [Option<u32>; 2];
+
+/// Labels share the reading of their baseline when both neighbouring rows agree. Each
+/// neighbouring window shares its sorted edges even when the opposite row differs.
+#[derive(Default)]
+struct RowReadings {
+    row_lefts: ahash::AHashMap<std::ops::Range<usize>, Rc<[f32]>>,
+    retained_edges: usize,
+    // ~keep Keep the two most recent overflow windows for repeated pairs. Each holds at most
+    // ~keep one page of edges, so the main cache and both slots retain at most three per input line.
+    overflow: Vec<(std::ops::Range<usize>, Rc<[f32]>)>,
+    #[cfg(test)]
+    sorted_windows: usize,
+    readings: ahash::AHashMap<(usize, usize, RowsKey), BaselineReading>,
+}
+
+impl RowReadings {
+    fn read(
+        &mut self,
+        lines: &[CellRuleLine],
+        window: std::ops::Range<usize>,
+        rows: [Option<f32>; 2],
+    ) -> &BaselineReading {
+        let key: RowsKey = rows.map(|row| row.map(f32::to_bits));
+        self.readings.entry((window.start, window.end, key)).or_insert_with(|| {
+            let row_lefts = rows.map(|row| {
+                row.map(|baseline| {
+                    let range = baseline_window(lines, baseline);
+                    if let Some(edges) = self.row_lefts.get(&range) {
+                        return Rc::clone(edges);
+                    }
+                    if let Some(index) = self.overflow.iter().position(|(window, _)| *window == range) {
+                        self.overflow.swap(0, index);
+                        return Rc::clone(&self.overflow[0].1);
+                    }
+                    let mut lefts: Vec<_> = lines[range.clone()].iter().map(|line| line.left).collect();
+                    #[cfg(test)]
+                    {
+                        self.sorted_windows += 1;
+                    }
+                    lefts.sort_by(f32::total_cmp);
+                    let edges: Rc<[f32]> = lefts.into();
+                    if edges.len() <= lines.len() - self.retained_edges {
+                        self.retained_edges += edges.len();
+                        self.row_lefts.insert(range, Rc::clone(&edges));
+                    } else {
+                        self.overflow.truncate(1);
+                        self.overflow.insert(0, (range, Rc::clone(&edges)));
+                    }
+                    edges
+                })
+            });
+            let mut reading = BaselineReading {
+                neighbours: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS + 1),
+                aligned: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS),
+            };
+            for line in &lines[window] {
+                if reading.neighbours.len() <= SECTION_LABEL_CELL_NEIGHBOURS
+                    && !reading.neighbours.contains(&line.paragraph)
+                {
+                    reading.neighbours.push(line.paragraph);
+                }
+                if reading.aligned.len() < 2 && !reading.aligned.contains(&line.paragraph) {
+                    let first = row_lefts
+                        .iter()
+                        .flatten()
+                        .filter_map(|edges| {
+                            let start = edges.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
+                            edges.get(start).copied()
+                        })
+                        .min_by(f32::total_cmp);
+                    if first.is_some_and(|x| starts_one_column(x, line.left)) {
+                        reading.aligned.push(line.paragraph);
+                    }
+                }
+                if reading.neighbours.len() > SECTION_LABEL_CELL_NEIGHBOURS && reading.aligned.len() >= 2 {
+                    break;
+                }
+            }
+            reading
+        })
+    }
+}
+
+/// The range of the lines within the baseline tolerance of `baseline`, from lines sorted by
+/// baseline.
+fn baseline_window(lines: &[CellRuleLine], baseline: f32) -> std::ops::Range<usize> {
+    let start = lines.partition_point(|line| line.baseline < baseline - INLINE_STYLE_BASELINE_TOLERANCE);
+    let end = lines.partition_point(|line| line.baseline <= baseline + INLINE_STYLE_BASELINE_TOLERANCE);
+    start..end.max(start)
+}
+
+fn starts_one_column(left: f32, other: f32) -> bool {
+    (left - other).abs() <= SECTION_LABEL_COLUMN_TOLERANCE
+}
+
+/// The bucket of a left edge in the column index; two edges that start one column lie in the
+/// same bucket or in buckets next to each other.
+fn column_key(left: f32) -> i64 {
+    (left / SECTION_LABEL_COLUMN_TOLERANCE).floor() as i64
+}
+
+/// The baselines of the nearest rows below and above `baseline` that a paragraph starting at
+/// `left` opens, from `(column_key, baseline, left)` entries of first lines sorted by key, then
+/// baseline.
+fn rows_beside_in_column(columns: &[(i64, f32, f32)], left: f32, baseline: f32) -> [Option<f32>; 2] {
+    let key = column_key(left);
+    let in_column = |&&(_, _, x): &&(i64, f32, f32)| starts_one_column(x, left);
+    let mut rows: [Option<f32>; 2] = [None, None];
+    for bucket_key in key.saturating_sub(1)..=key.saturating_add(1) {
+        let start = columns.partition_point(|&(k, _, _)| k < bucket_key);
+        let end = start + columns[start..].partition_point(|&(k, _, _)| k == bucket_key);
+        let bucket = &columns[start..end];
+        let (below, above) = row_scan_bounds(bucket, baseline);
+        if let Some(&(_, y, _)) = bucket[..below].iter().rev().find(in_column) {
+            rows[0] = Some(rows[0].map_or(y, |row: f32| row.max(y)));
+        }
+        if let Some(&(_, y, _)) = bucket[above..].iter().find(in_column) {
+            rows[1] = Some(rows[1].map_or(y, |row: f32| row.min(y)));
+        }
+    }
+    rows
+}
+
+/// Where the two scans for the rows beside a label start in one bucket of `(column_key, baseline,
+/// left)` entries sorted by baseline: the scan towards lower baselines reads `bucket[..below]`
+/// from its end, the scan towards higher baselines reads `bucket[above..]` from its start.
+///
+/// The entries within the baseline tolerance of `baseline` stand on the label's own row, so none
+/// of them is another row. Two binary searches step over all of them, so labels that share a
+/// baseline and a column do not read each other's entries.
+fn row_scan_bounds(bucket: &[(i64, f32, f32)], baseline: f32) -> (usize, usize) {
+    let on_the_baseline = |y: f32| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE;
+    let split = bucket.partition_point(|&(_, y, _)| y < baseline);
+    let below = bucket[..split].partition_point(|&(_, y, _)| !on_the_baseline(y));
+    let above = split + bucket[split..].partition_point(|&(_, y, _)| on_the_baseline(y));
+    (below, above)
+}
+
+/// The span of a line across the page: the start of its first glyph and the end of its last.
+fn line_span_across(line: &super::types::PdfLine) -> (f32, f32) {
+    line.segments
+        .iter()
+        .map(SegmentData::upright_advance_extent)
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(start, end), (left, right)| {
+            (start.min(left), end.max(right))
+        })
+}
+
+/// Whether the line at `position` stands as a row of its own: neither line next to it in its
+/// paragraph overlaps it across the page. A line of a column of text has a neighbour above or
+/// below it that covers the same span; a paragraph that joins the end of one table row to the
+/// start of the next holds lines at different places across the page.
+fn is_row_line(lines: &[super::types::PdfLine], position: usize) -> bool {
+    let (start, end) = line_span_across(&lines[position]);
+    [position.checked_sub(1), position.checked_add(1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|other| lines.get(other))
+        .all(|other| {
+            let (other_start, other_end) = line_span_across(other);
+            other_end <= start || end <= other_start
+        })
+}
+
 /// A classified paragraph whose lines are still to be built from the segments of its run.
 ///
 /// Classification reads the run through references; holding the line spans back lets the
@@ -4548,20 +4883,72 @@ fn names_a_section(text: &str) -> bool {
         && !super::classify::is_matrix_fragment(text)
 }
 
-/// Whether `text` is a section or paragraph sign and its number alone (`§ 2.1`, `§§ 12–14`,
-/// `¶ 3`). Statutes and regulations title sections this way; the sign is what a folio or a
-/// figure value never carries, so the label stays a heading although it holds no letter.
+/// Characters that join the numbers of one section range or list (`§§ 12–14`, `§ 12/14`).
+const SECTION_LABEL_JOINERS: [char; 5] = ['-', '\u{2013}', '\u{2014}', ',', '/'];
+
+/// Longest name of a sub-paragraph in a section label: `(1)`, `(a)`, `(aa)`, `(iv)`.
+const SECTION_LABEL_MAX_PART_NAME: usize = 3;
+
+/// Whether `text` is a section or paragraph sign and a number or a list of numbers (`§ 2.1`,
+/// `§§ 12–14`, `§ 12, 13, 14`, `§ 12 (1)`, `§ 2:1`, `¶ 3`). Statutes and regulations title
+/// sections this way; the sign is what a folio or a figure value never carries, so the label stays
+/// a heading although it holds no letter. Numbers join by a dash, an em dash, a comma or a slash,
+/// never by a space alone: `§ 12 14 16 18` is a row of values. The caller passes trimmed text.
 fn is_sign_led_section_label(text: &str) -> bool {
-    let text = text.trim();
-    let number = text.trim_start_matches(['§', '¶']);
-    if number.len() == text.len() {
+    let Some(signed) = text.strip_prefix(['§', '¶']) else {
         return false;
+    };
+    let Some(mut rest) = strip_section_label_operand(signed.trim_start_matches(['§', '¶']).trim_start()) else {
+        return false;
+    };
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+        let Some(next) = rest
+            .strip_prefix(SECTION_LABEL_JOINERS)
+            .and_then(|after| strip_section_label_operand(after.trim_start()))
+        else {
+            return false;
+        };
+        rest = next;
     }
-    let number = number.trim_start();
-    number.starts_with(|c: char| c.is_ascii_digit())
-        && number
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ',' | '-' | '\u{2013}'))
+}
+
+/// Drop one section number and the sub-paragraph names after it (`12(a)`, `1.1 (2)`) from the
+/// front of `text`, and return the rest. `None` when `text` does not open with a digit.
+fn strip_section_label_operand(text: &str) -> Option<&str> {
+    let mut rest = strip_section_number(text)?;
+    while let Some(inner) = rest.trim_start().strip_prefix('(') {
+        let (name, after) = inner.split_once(')')?;
+        if !(1..=SECTION_LABEL_MAX_PART_NAME).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        rest = after;
+    }
+    Some(rest)
+}
+
+/// Drop a number of digit groups joined by a dot or a colon (`12`, `2.1`, `2:1`) and one closing
+/// dot from the front of `text`. `None` when `text` does not open with a digit.
+fn strip_section_number(text: &str) -> Option<&str> {
+    let mut rest = text
+        .strip_prefix(|c: char| c.is_ascii_digit())?
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    while let Some(group) = rest
+        .strip_prefix(['.', ':'])
+        .filter(|group| group.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        rest = group.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    Some(rest.strip_prefix('.').unwrap_or(rest))
+}
+
+/// Whether `text` is a section label that names its section by the sign and the number alone.
+pub(super) fn is_letterless_section_label(text: &str) -> bool {
+    !text.chars().any(char::is_alphabetic) && is_sign_led_section_label(text)
 }
 
 pub(super) fn opens_with_caption_label(text: &str) -> bool {
@@ -4803,13 +5190,13 @@ pub(crate) fn extract_document_structure_from_native_pages(
 /// CropBox can start above zero, and a band measured against the page height alone
 /// then lands on the wrong rows (GH#3650).
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PageBandFrame {
+pub(crate) struct PageBandFrame {
     pub(super) top: f32,
     pub(super) bottom: f32,
 }
 
 impl PageBandFrame {
-    pub(super) const fn new(top: f32, bottom: f32) -> Self {
+    pub(crate) const fn new(top: f32, bottom: f32) -> Self {
         Self { top, bottom }
     }
 
@@ -4821,7 +5208,7 @@ impl PageBandFrame {
         }
     }
 
-    pub(super) fn height(self) -> f32 {
+    pub(crate) fn height(self) -> f32 {
         self.top - self.bottom
     }
 }
@@ -9183,6 +9570,12 @@ const RUNNING_MARGIN_MAX_CHARS: usize = 120;
 /// disagree about which lines are headers and footers.
 pub(super) fn running_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame) -> Option<bool> {
     let (_, bottom, _, top) = finite_paragraph_bbox(paragraph)?;
+    margin_band_of_extent(bottom, top, frame)
+}
+
+/// [`running_margin_band`] for a vertical extent that is not a paragraph: the band of the rows
+/// `bottom..top` in the same space as `frame`.
+pub(crate) fn margin_band_of_extent(bottom: f32, top: f32, frame: PageBandFrame) -> Option<bool> {
     let height = frame.height();
     if bottom >= frame.top - height * RUNNING_MARGIN_FRACTION {
         Some(true)
@@ -9199,7 +9592,7 @@ pub(super) fn running_margin_key(
     hints: Option<&[LayoutHint]>,
 ) -> Option<(String, bool)> {
     if paragraph.layout_class.is_some()
-        || paragraph.heading_level.is_some()
+        || (paragraph.heading_level.is_some() && !is_letterless_section_label(paragraph_text_raw(paragraph).trim()))
         || paragraph.is_list_item
         || paragraph.is_formula
         || paragraph.is_code_block
@@ -9384,6 +9777,70 @@ fn running_page_keys(
     )
 }
 
+/// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
+fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
+    paragraph.heading_level.is_some()
+        && running_margin_band(paragraph, frame) == Some(true)
+        && is_letterless_section_label(paragraph_text_raw(paragraph).trim())
+}
+
+/// The section labels that head two pages or more. Only such a label can be a running head, and
+/// the caller drops it only when its head also stands on every body page. A label that heads
+/// one page is the title of its section, whatever repeats elsewhere in the document.
+fn repeated_head_section_labels(
+    pages: &[Vec<PdfParagraph>],
+    frame_of: &dyn Fn(usize) -> PageBandFrame,
+) -> ahash::AHashSet<String> {
+    let mut seen = ahash::AHashSet::<String>::new();
+    let mut repeated = ahash::AHashSet::<String>::new();
+    for (page_index, page) in pages.iter().enumerate() {
+        let frame = frame_of(page_index);
+        let labels: ahash::AHashSet<String> = page
+            .iter()
+            .filter(|paragraph| is_head_section_label(paragraph, frame))
+            .map(paragraph_text_whitespace_collapsed)
+            .collect();
+        for label in labels {
+            if !seen.insert(label.clone()) {
+                repeated.insert(label);
+            }
+        }
+    }
+    repeated
+}
+
+/// The letterless section labels in the body of a page, between its margin bands.
+fn body_section_labels(page: &[PdfParagraph], frame: PageBandFrame) -> ahash::AHashSet<String> {
+    page.iter()
+        .filter(|paragraph| {
+            finite_paragraph_bbox(paragraph).is_some() && running_margin_band(paragraph, frame).is_none()
+        })
+        .filter(|paragraph| is_letterless_section_label(paragraph_text_raw(paragraph).trim()))
+        .map(paragraph_text_whitespace_collapsed)
+        .collect()
+}
+
+/// Whether a top-margin section label is a section title: no other page repeats it in its head,
+/// and the page does not repeat it in its body. Dropping it as a running head would lose its
+/// words; a label that the body repeats loses none. `body_labels` holds the page's
+/// [`body_section_labels`], built on the first call for the page.
+fn is_section_title_of_page(
+    paragraph: &PdfParagraph,
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    repeated_labels: &ahash::AHashSet<String>,
+    body_labels: &mut Option<ahash::AHashSet<String>>,
+) -> bool {
+    if !is_head_section_label(paragraph, frame) {
+        return false;
+    }
+    let label = paragraph_text_whitespace_collapsed(paragraph);
+    !repeated_labels.contains(&label)
+        && !body_labels
+            .get_or_insert_with(|| body_section_labels(page, frame))
+            .contains(&label)
+}
+
 fn classify_running_margin_regions(
     pages: &mut [Vec<PdfParagraph>],
     frames: &[PageBandFrame],
@@ -9416,26 +9873,40 @@ fn classify_running_margin_regions(
     if body_pages < RUNNING_MARGIN_MIN_PAGES {
         return;
     }
-    // ~keep Require the same short margin text on every page with substantive body text before assigning furniture semantics.
-    for (page_index, page) in pages.iter_mut().enumerate() {
-        let frame = frames
+    let frame_of = |page_index: usize| {
+        frames
             .get(page_index)
             .copied()
-            .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS));
+            .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS))
+    };
+    let repeated_labels = repeated_head_section_labels(pages, &frame_of);
+    // ~keep Require the same short margin text on every page with substantive body text before assigning furniture semantics.
+    for (page_index, page) in pages.iter_mut().enumerate() {
+        let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
-        for paragraph in page {
-            let Some(key) = running_margin_key(paragraph, frame, hints) else {
-                continue;
-            };
-            if occurrences.get(&key).copied() != Some(body_pages) {
-                continue;
-            }
-            paragraph.layout_class = Some(if key.1 {
+        let view: &[PdfParagraph] = page;
+        let mut body_labels = None;
+        let running_lines: Vec<(usize, bool)> = view
+            .iter()
+            .enumerate()
+            .filter_map(|(index, paragraph)| {
+                let key = running_margin_key(paragraph, frame, hints)?;
+                let on_every_page = occurrences.get(&key).copied() == Some(body_pages);
+                let is_title = on_every_page
+                    && is_section_title_of_page(paragraph, view, frame, &repeated_labels, &mut body_labels);
+                (on_every_page && !is_title).then_some((index, key.1))
+            })
+            .collect();
+        for (index, header) in running_lines {
+            let paragraph = &mut page[index];
+            // ~keep A letterless section label that repeats on every page is a running line, not a heading.
+            paragraph.heading_level = None;
+            paragraph.layout_class = Some(if header {
                 LayoutHintClass::PageHeader
             } else {
                 LayoutHintClass::PageFooter
             });
-            paragraph.is_page_furniture = if key.1 { !include_headers } else { !include_footers };
+            paragraph.is_page_furniture = if header { !include_headers } else { !include_footers };
         }
     }
 }
@@ -10570,6 +11041,9 @@ mod list_marker_tests;
 
 #[cfg(test)]
 mod accent_line_tests;
+
+#[cfg(test)]
+mod section_sign_label_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

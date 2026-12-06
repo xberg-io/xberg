@@ -997,12 +997,21 @@ impl InternalDocumentExtractor for TypstExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let _ = config;
-        let typst_str = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let decoded = crate::utils::decode_markup_source(content);
+        let decoded_lossily = decoded.replaced_characters;
+        let typst_str = decoded.text;
         let (_text, metadata) = Self::extract_from_typst(&typst_str);
 
         let mut doc = Self::build_internal_document(&typst_str);
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                TYPST_WARNING_SOURCE,
+                "Typst source",
+            );
+        }
 
         Ok(doc)
     }
@@ -2024,5 +2033,31 @@ Actual content"#;
             typst_paragraphs("A \\# hash, \\*no bold\\*, a \\\\ backslash and \\u{1F600}."),
             ["A # hash, *no bold*, a \\ backslash and \u{1F600}."]
         );
+    }
+
+    #[tokio::test]
+    async fn should_keep_typst_text_and_warn_when_one_stray_byte_is_not_utf8() {
+        use crate::plugins::InternalDocumentExtractor as _;
+        let mut content = "= 건강검진 안내\n\n".as_bytes().to_vec();
+        content.push(0xFF);
+        content.push(b'\n');
+
+        let doc = TypstExtractor::new()
+            .extract_content(
+                &content,
+                "text/vnd.typst",
+                &crate::core::config::ExtractionConfig::default(),
+            )
+            .await
+            .expect("extraction should succeed");
+
+        assert!(
+            doc.elements.iter().any(|e| e.text == "건강검진 안내"),
+            "valid multi-byte text must not turn into mojibake: {:?}",
+            doc.elements
+        );
+        let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "typst").collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
     }
 }

@@ -16,7 +16,7 @@ runtimes = [
   "copilot",
 ]
 display_name = "Xberg"
-description = "Local document extraction: text, tables, metadata, images from 111 formats with optional OCR."
+description = "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR."
 homepage = "https://xberg.io"
 repository = "https://github.com/xberg-io/xberg"
 license = "MIT"
@@ -42,7 +42,7 @@ args = ["mcp", "--transport", "stdio"]
 
 [plugin.interface]
 display_name = "Xberg"
-short_description = "Local document extraction for 111 formats"
+short_description = "Local document extraction for 112 formats"
 long_description = "Extract text, tables, metadata, and images from PDFs, Office files, images, HTML, email, archives, and academic formats. Runs locally via the xberg CLI and an auto-registered MCP server. Plugin ships skills covering the CLI surface, OCR backends, table extraction, and output-format selection."
 developer_name = "Kreuzberg, Inc."
 category = "document-intelligence"

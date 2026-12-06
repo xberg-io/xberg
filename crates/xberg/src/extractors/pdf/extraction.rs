@@ -37,8 +37,19 @@ pub(crate) type PdfExtractionPhaseResult = (
     Vec<crate::types::ProcessingWarning>,
     Option<Vec<String>>,
     Vec<crate::types::internal::PdfPageCoordinateFrame>,
-    Vec<u32>,
+    OutlinedPages,
 );
+
+/// Pages the outline detector flagged, split by how OCR reads them.
+#[cfg(feature = "pdf")]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[derive(Default)]
+pub(crate) struct OutlinedPages {
+    /// A little real text sits on the page; the OCR read must keep every native line.
+    pub(crate) sparse_body: Vec<u32>,
+    /// Only margin text sits on the page; OCR reads it like any failing page.
+    pub(crate) margin_only: Vec<u32>,
+}
 
 #[cfg(feature = "pdf")]
 #[derive(Clone)]
@@ -642,6 +653,7 @@ pub(crate) fn extract_all_from_native_document(
     doc: &mut crate::pdf::native::NativeDocument,
     config: &ExtractionConfig,
     outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry],
+    truncated: bool,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -995,6 +1007,7 @@ pub(crate) fn extract_all_from_native_document(
         let max_images = config.images.as_ref().and_then(|i| i.max_images_per_page);
         let (extracted, image_warnings) = crate::pdf::native::images::extract_images_with_data(
             doc,
+            truncated,
             max_images,
             config.cancel_token.as_ref(),
             &ocr_skip_candidate_pages,
@@ -1270,12 +1283,12 @@ pub(crate) fn extract_all_from_native_document(
         if super::outline_ocr::requested(config, &native_text) {
             skipped_stages.push("outline OCR candidates");
         }
-        Vec::new()
+        OutlinedPages::default()
     } else {
         super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]))
     };
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-    let outlined_ocr_pages = Vec::new();
+    let outlined_ocr_pages = OutlinedPages::default();
 
     let has_font_encoding_issues = false;
 
@@ -1284,7 +1297,7 @@ pub(crate) fn extract_all_from_native_document(
         skipped_stages.push("form fields");
     }
     let form_fields = if !cut_short && form_fields_requested {
-        let (fields, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc);
+        let (fields, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc, truncated);
         extraction_warnings.extend(form_warnings);
         fields
     } else {
