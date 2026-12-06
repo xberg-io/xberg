@@ -313,8 +313,56 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
         if let Cow::Owned(s) = cow {
             output = s;
         }
+        if let Cow::Owned(s) = unescape_prose_punctuation(&output) {
+            output = s;
+        }
     }
     output
+}
+
+/// Strip the escapes of `<`, `>`, `!`, `` ` `` and `\` for `escape_markdown = false` (#3802), except where the
+/// bare character would change what the text is:
+///
+/// - `\<` stays before an ASCII letter, `/`, `!` or `?`, which would start HTML or an autolink;
+/// - `\!` stays before `[`, which would start an image;
+/// - `\\` stays before ASCII punctuation, which its single backslash would escape.
+fn unescape_prose_punctuation(input: &str) -> Cow<'_, str> {
+    let bytes = input.as_bytes();
+    let keeps_escape = |i: usize| {
+        let after = bytes.get(i + 2).copied();
+        match bytes[i + 1] {
+            b'<' => after.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?')),
+            b'!' => after == Some(b'['),
+            b'\\' => after.is_some_and(|c| c.is_ascii_punctuation()),
+            b'>' | b'`' => false,
+            _ => true,
+        }
+    };
+    let Some(first) = (0..bytes.len().saturating_sub(1)).find(|&i| bytes[i] == b'\\' && !keeps_escape(i)) else {
+        return Cow::Borrowed(input);
+    };
+    let mut out = String::with_capacity(input.len());
+    out.push_str(&input[..first]);
+    let mut i = first;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            if !keeps_escape(i) {
+                out.push(bytes[i + 1] as char);
+            } else if matches!(bytes[i + 1], b'<' | b'!' | b'\\') {
+                out.push_str(&input[i..i + 2]);
+            } else {
+                out.push('\\');
+                i += 1;
+                continue;
+            }
+            i += 2;
+            continue;
+        }
+        let c = input[i..].chars().next().expect("valid UTF-8");
+        out.push(c);
+        i += c.len_utf8();
+    }
+    Cow::Owned(out)
 }
 
 /// Append the `## Annotations` section to rendered output, when present.
@@ -561,7 +609,8 @@ mod tests {
         }
         assert_eq!(raw_tokens, 2);
         let markdown = render_markdown(&doc);
-        assert_eq!(markdown, "\\<img src=x\\>~x~\n");
+        // ~keep the escaped `<` is what keeps the text from being HTML; the bare `>` closes nothing (#3802)
+        assert_eq!(markdown, "\\<img src=x>~x~\n");
         let parsed = comrak::parse_document(&arena, &markdown, &comrak_options());
         assert_eq!(
             parsed
@@ -678,6 +727,43 @@ mod tests {
             "expected clean, unescaped dash: {rendered}"
         );
         assert!(!rendered.contains("\\- clause"), "escape must be stripped: {rendered}");
+    }
+
+    /// Issue #3802: `escape_markdown = false` also strips the escapes of `<`, `>`, `!`,
+    /// `` ` `` and `\\`, so prose comes through as written.
+    #[test]
+    fn render_markdown_escape_markdown_false_keeps_angle_brackets_bang_backtick_and_backslash() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_paragraph("Price < 5 EUR, quantity > 10 units", vec![], None, None);
+        b.push_paragraph("Build 6.1 !beta, path C:\\reports, code `x`", vec![], None, None);
+        let mut doc = b.build();
+        doc.escape_markdown = false;
+
+        assert_eq!(
+            render_markdown(&doc),
+            "Price < 5 EUR, quantity > 10 units\n\nBuild 6.1 !beta, path C:\\reports, code `x`\n"
+        );
+    }
+
+    /// Issue #3802: the escapes that keep source text from becoming HTML, an autolink or an
+    /// image stay, and so does a backslash that would otherwise escape the next character.
+    #[test]
+    fn unescape_prose_punctuation_keeps_escapes_that_change_the_text() {
+        for (input, expected) in [
+            ("a \\< 5 \\> 3", "a < 5 > 3"),
+            ("\\<u\\>x", "\\<u>x"),
+            (
+                "\\</p\\> \\<!-- \\<?x \\<http://x\\>",
+                "\\</p> \\<!-- \\<?x \\<http://x>",
+            ),
+            ("\\!beta \\![alt](x)", "!beta \\![alt](x)"),
+            ("C:\\\\reports", "C:\\reports"),
+            ("\\\\\\<u \\\\\\_", "\\\\\\<u \\\\\\_"),
+            ("\\`x\\` \\n", "`x` \\n"),
+        ] {
+            assert_eq!(unescape_prose_punctuation(input), expected, "{input}");
+        }
+        assert!(matches!(unescape_prose_punctuation("\\<b \\![x"), Cow::Borrowed(_)));
     }
 
     /// Issue #1292: with `escape_markdown = false`, the same literal text rendered
