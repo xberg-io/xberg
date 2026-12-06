@@ -156,6 +156,9 @@ async fn should_keep_first_duplicate_encoding_attributes() {
     }
 }
 
+/// Without `quality` an undeclared page is decoded lossily. With it the encoding is detected,
+/// which `should_detect_the_encoding_of_an_undeclared_page_with_quality` covers.
+#[cfg(not(feature = "quality"))]
 #[tokio::test]
 async fn should_keep_lossy_text_and_warning_without_eligible_charset() {
     let text_bytes = encoding_rs::WINDOWS_1252.encode(TEXT).0;
@@ -196,8 +199,37 @@ async fn should_finish_meta_attributes_before_the_prescan_limit() {
         html.push_str(&format!("<p>{TEXT}</p>"));
         let bytes = encoding_rs::WINDOWS_1252.encode(&html).0.into_owned();
         let (content, warnings) = extract(&bytes).await;
-        assert_eq!(content.trim(), if eligible { TEXT } else { &lossy }, "{prefix}{suffix}");
-        let expected_warnings: &[&str] = if eligible { &[] } else { &["html"] };
+        // With `quality` a page without an eligible declaration is decoded in its detected
+        // encoding, so only the declaration-less build is left with U+FFFD and a warning.
+        let detected = eligible || cfg!(feature = "quality");
+        assert_eq!(content.trim(), if detected { TEXT } else { &lossy }, "{prefix}{suffix}");
+        let expected_warnings: &[&str] = if detected { &[] } else { &["html"] };
         assert_eq!(warnings, expected_warnings, "{prefix}{suffix}");
     }
+}
+
+/// With `quality`, a page that declares no usable charset is decoded in its detected encoding,
+/// as a browser does, instead of becoming U+FFFD. A Korean page saved as CP949 without its
+/// HTTP `Content-Type` header is the common case.
+#[cfg(feature = "quality")]
+#[tokio::test]
+async fn should_detect_the_encoding_of_an_undeclared_page_with_quality() {
+    let korean = "\u{AD6D}\u{BBFC}\u{AC74}\u{AC15}\u{BCF4}\u{D5D8}\u{ACF5}\u{B2E8}\u{C740} \u{C62C}\u{D574} \u{AC74}\u{AC15}\u{AC80}\u{C9C4} \u{B300}\u{C0C1}\u{C790}\u{C5D0}\u{AC8C} \u{C548}\u{B0B4}\u{BB38}\u{C744} \u{BCF4}\u{B0C8}\u{B2E4}. ";
+    let body = korean.repeat(4);
+    let html = format!("<html><head><title>\u{C548}\u{B0B4}</title></head><body><p>{body}</p></body></html>");
+    let bytes = encoding_rs::EUC_KR.encode(&html).0.into_owned();
+    assert!(std::str::from_utf8(&bytes).is_err());
+
+    let (content, warnings) = extract(&bytes).await;
+
+    assert_eq!(content.trim(), body.trim());
+    assert_eq!(warnings, Vec::<String>::new());
+
+    let bytes = encoding_rs::WINDOWS_1252
+        .encode(&page("<meta content='charset=windows-1252'>"))
+        .0
+        .into_owned();
+    let (content, warnings) = extract(&bytes).await;
+    assert_eq!(content.trim(), TEXT);
+    assert_eq!(warnings, Vec::<String>::new());
 }

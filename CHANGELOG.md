@@ -105,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **html:** with `quality`, a page that is not UTF-8 and declares no charset (for example a Korean page saved as CP949 without the HTTP header that named it) is decoded in its detected encoding, as plain text is, instead of becoming U+FFFD; the lossy-decode warning is reported only when characters were actually replaced. A declared charset is still used first, and without `quality` the decode is unchanged. (#3789)
 - **kmz:** a ZIP with a root `.kml` beside other root-level files is no longer typed as KMZ by content, so its file listing and the text of its other entries are kept; a ZIP is a KMZ by content only when every root-level entry is a `.kml`, and the `.kmz` extension still selects KMZ (#3753).
 - **gpx:** the text nodes of a GPX file (route point names, waypoint type and link text, comments, descriptions, extension values, every point time, and waypoints beyond the 1000 listed) follow the summary again, as the XML extractor read them (#3754).
 - **gpx:** an ISO-8859-1 or other declared-encoding GPX file is decoded by its XML declaration, and a UTF-16 file by its byte-order mark, once, before both the limits check and the tree parse (#3755).
