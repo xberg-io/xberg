@@ -4243,23 +4243,36 @@ fn column_key(left: f32) -> i64 {
 /// baseline.
 fn rows_beside_in_column(columns: &[(i64, f32, f32)], left: f32, baseline: f32) -> [Option<f32>; 2] {
     let key = column_key(left);
-    let in_column = |&&(_, y, x): &&(i64, f32, f32)| {
-        starts_one_column(x, left) && (y - baseline).abs() > INLINE_STYLE_BASELINE_TOLERANCE
-    };
+    let in_column = |&&(_, _, x): &&(i64, f32, f32)| starts_one_column(x, left);
     let mut rows: [Option<f32>; 2] = [None, None];
     for bucket_key in key.saturating_sub(1)..=key.saturating_add(1) {
         let start = columns.partition_point(|&(k, _, _)| k < bucket_key);
         let end = start + columns[start..].partition_point(|&(k, _, _)| k == bucket_key);
         let bucket = &columns[start..end];
-        let split = bucket.partition_point(|&(_, y, _)| y < baseline);
-        if let Some(&(_, y, _)) = bucket[..split].iter().rev().find(in_column) {
+        let (below, above) = row_scan_bounds(bucket, baseline);
+        if let Some(&(_, y, _)) = bucket[..below].iter().rev().find(in_column) {
             rows[0] = Some(rows[0].map_or(y, |row: f32| row.max(y)));
         }
-        if let Some(&(_, y, _)) = bucket[split..].iter().find(in_column) {
+        if let Some(&(_, y, _)) = bucket[above..].iter().find(in_column) {
             rows[1] = Some(rows[1].map_or(y, |row: f32| row.min(y)));
         }
     }
     rows
+}
+
+/// Where the two scans for the rows beside a label start in one bucket of `(column_key, baseline,
+/// left)` entries sorted by baseline: the scan towards lower baselines reads `bucket[..below]`
+/// from its end, the scan towards higher baselines reads `bucket[above..]` from its start.
+///
+/// The entries within the baseline tolerance of `baseline` stand on the label's own row, so none
+/// of them is another row. Two binary searches step over all of them, so labels that share a
+/// baseline and a column do not read each other's entries.
+fn row_scan_bounds(bucket: &[(i64, f32, f32)], baseline: f32) -> (usize, usize) {
+    let on_the_baseline = |y: f32| (y - baseline).abs() <= INLINE_STYLE_BASELINE_TOLERANCE;
+    let split = bucket.partition_point(|&(_, y, _)| y < baseline);
+    let below = bucket[..split].partition_point(|&(_, y, _)| !on_the_baseline(y));
+    let above = split + bucket[split..].partition_point(|&(_, y, _)| on_the_baseline(y));
+    (below, above)
 }
 
 /// The span of a line across the page: the start of its first glyph and the end of its last.

@@ -955,6 +955,42 @@ fn many_section_labels_on_a_baseline_of_text_columns_stay_headings() {
     );
 }
 
+/// Scaling fixture for the search of the rows beside a label: 100,000 first lines of other
+/// paragraphs stand on the label's baseline in the label's column, half a little above it and half
+/// a little below, with one row far below and one far above. Both scans must start past the whole
+/// run, so a page of labels on that baseline does not read the run once for each label.
+#[test]
+fn the_scans_for_the_rows_beside_a_label_start_past_the_run_on_its_baseline() {
+    const RUN: usize = 100_000;
+    let tolerance = INLINE_STYLE_BASELINE_TOLERANCE;
+    let left = 200.0_f32;
+    let mut bucket: Vec<(i64, f32, f32)> = (0..RUN)
+        .map(|entry| {
+            let offset = 0.5 * tolerance * (entry % 3) as f32;
+            let baseline = if entry % 2 == 0 { 498.0 - offset } else { 498.0 + offset };
+            (column_key(left), baseline, left)
+        })
+        .collect();
+    bucket.push((column_key(left), 520.0, left));
+    bucket.push((column_key(left), 476.0, left));
+    bucket.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (below, above) = row_scan_bounds(&bucket, 498.0);
+    assert_eq!(
+        below, 1,
+        "the backward scan starts below the whole run: only the row at 476 is left"
+    );
+    assert_eq!(
+        above,
+        RUN + 1,
+        "the forward scan starts above the whole run: only the row at 520 is left"
+    );
+    assert_eq!(
+        rows_beside_in_column(&bucket, left, 498.0),
+        [Some(476.0), Some(520.0)],
+        "the nearest rows past the run"
+    );
+}
+
 /// A line without glyphs has no left edge and takes no part in the rule, also when it belongs to
 /// the label: it must not cancel a row line of a neighbour in the count of row lines.
 #[test]
