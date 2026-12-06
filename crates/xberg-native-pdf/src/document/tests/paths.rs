@@ -769,6 +769,7 @@ fn bounded_filled_paths_are_the_filled_paths_of_the_full_read() {
         ("0 0 1 1 re f 0 0 m 1 1 l S 2 2 1 1 re B", FORM_X1.to_string()),
         ("/X1 Do 0 0 m 1 1 l S /X1 Do", repeat.clone()),
         ("/X1 Do /X1 Do", repeat.clone()),
+        ("/X1 Do /X1 Do", form_with("0 0 m 1 1 l S 0 0 1 1 re f")),
         ("/X1 Do", form_with("0 0 m 1 1 l S 0 0 1 1 re W n 0 0 1 1 re f")),
     ] {
         let doc = page_with_xobject(paint, &form);
@@ -789,6 +790,7 @@ fn bounded_filled_paths_stop_at_a_page_clip_an_inline_image_or_the_byte_limit() 
     assert_eq!(doc.extract_bounded_page_filled_paths(0, 10).unwrap().len(), 0);
     for paint in [
         "0 0 1 1 re f 0 0 2 2 re W n",
+        "0 0 1 1 re f 0 0 2 2 re W* n",
         "0 0 1 1 re f q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q",
     ] {
         let doc = page_with_xobject(paint, IMAGE_X1);
@@ -825,5 +827,18 @@ fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
     assert!(
         !doc.bounded_page_local_read_passes(0, 1 << 20, 5).unwrap(),
         "over the operator limit"
+    );
+    let content = "0 0 1 1 re f";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>";
+    let flat = PdfDocument::from_bytes(build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[(3, page.as_slice()), (4, stream.as_bytes())],
+    ))
+    .unwrap();
+    assert!(
+        !flat.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+        "a page that draws no curve"
     );
 }

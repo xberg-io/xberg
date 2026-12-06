@@ -481,3 +481,20 @@ fn cached_extgstate_ignores_a_nan_stroke_opacity() {
         "a stroke after a NaN CA keeps its colour"
     );
 }
+
+#[test]
+fn a_fills_only_read_keeps_a_fill_only_with_a_colour_and_alpha() {
+    for (colour, alpha, kept) in [
+        (Some(Color::black()), 1.0, 1),
+        (None, 1.0, 0),
+        (Some(Color::black()), 0.0, 0),
+    ] {
+        let mut extractor = PathExtractor::new();
+        extractor.keep_fills_only();
+        extractor.current_fill_color = colour;
+        extractor.current_fill_alpha = alpha;
+        extractor.rectangle(0.0, 0.0, 1.0, 1.0);
+        extractor.fill(FillRule::NonZero);
+        assert_eq!(extractor.finish().len(), kept, "colour {colour:?}, alpha {alpha}");
+    }
+}
