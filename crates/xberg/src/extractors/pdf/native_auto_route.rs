@@ -111,10 +111,10 @@ async fn evaluate_auto_gate(
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-    let script = ScriptProbe {
+    let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
     };
-    union_flagged_pages(route, &mut decision);
+    union_flagged_pages(route, &mut decision, &mut script.native_script_pages);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -194,9 +194,23 @@ async fn probe_native_script(
     })
 }
 
-fn union_flagged_pages(route: &mut OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
+fn union_flagged_pages(
+    route: &mut OcrRouteInputs<'_>,
+    decision: &mut ocr::OcrFallbackDecision,
+    native_script: &mut Vec<u32>,
+) {
     let (pdf_metadata, boundaries) = (route.pdf_metadata, route.boundaries);
     let outlined = &mut *route.outlined_ocr_pages;
+    let fabricated = pdf_metadata
+        .pdf_specific
+        .fabricated_text_pages
+        .as_deref()
+        .unwrap_or(&[]);
+    let implausible = pdf_metadata
+        .pdf_specific
+        .implausible_text_pages
+        .as_deref()
+        .unwrap_or(&[]);
     // `NativeTextStats`' character-class checks cannot see a font whose mapping
     // legitimately (per the §9.10.2 cascade) resolves to the wrong-but-ordinary
     // letters and punctuation (issue #1667): the text is structurally clean. The
@@ -207,11 +221,7 @@ fn union_flagged_pages(route: &mut OcrRouteInputs<'_>, decision: &mut ocr::OcrFa
     let has_boundaries = boundaries.is_some_and(|b| !b.is_empty());
     ocr::apply_flagged_pages(
         decision,
-        pdf_metadata
-            .pdf_specific
-            .fabricated_text_pages
-            .as_deref()
-            .unwrap_or(&[]),
+        fabricated,
         has_boundaries,
         pdf_metadata.pdf_specific.page_count,
     );
@@ -224,26 +234,42 @@ fn union_flagged_pages(route: &mut OcrRouteInputs<'_>, decision: &mut ocr::OcrFa
     // provenance signal, so both share one union step. ~keep
     ocr::apply_flagged_pages(
         decision,
-        pdf_metadata
-            .pdf_specific
-            .implausible_text_pages
-            .as_deref()
-            .unwrap_or(&[]),
+        implausible,
         has_boundaries,
         pdf_metadata.pdf_specific.page_count,
     );
 
-    apply_outlined_pages(outlined, decision, has_boundaries);
+    let misread: Vec<u32> = fabricated.iter().chain(implausible).copied().collect();
+    apply_outlined_pages(outlined, decision, native_script, &misread, has_boundaries);
 }
 
 /// Adds the outline detector's pages to the failing pages. The margin-only pages move into the failing
 /// pages and leave the list, so that later reads of the list see only pages that keep their native lines.
+///
+/// A margin-only page also on `native_script` takes the band rule, not the script rule, and leaves
+/// `native_script`: the band keeps its native margin lines and OCR reads its body, so neither is lost.
+/// `misread` lists the pages whose text the provenance or plausibility check flags; they keep the script
+/// rule.
 fn apply_outlined_pages(
     outlined: &mut super::extraction::OutlinedPages,
     decision: &mut ocr::OcrFallbackDecision,
+    native_script: &mut Vec<u32>,
+    misread: &[u32],
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
+    // checks of an ordinary failing page: the band rule would put its native lines back without them.
+    // A page that fails only for its native script is the exception: the script rule would keep the
+    // margin lines and drop the OCR body. ~keep
+    outlined.band_kept = margin_only
+        .iter()
+        .copied()
+        .filter(|page| {
+            !decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page))
+        })
+        .collect();
+    native_script.retain(|page| !outlined.band_kept.contains(page));
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
@@ -386,14 +412,7 @@ async fn read_whole_document(
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
     native_text: &str,
 ) -> ocr::OcrRunResult<WholePageOcrOutput> {
-    let (content, config, path, layout_pages, pdf_metadata, boundaries) = (
-        route.content,
-        route.config,
-        route.path,
-        route.layout_pages,
-        route.pdf_metadata,
-        route.boundaries,
-    );
+    let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     // `images.run_ocr_on_images` controls whether extracted images are
     // separately OCR'd (`core/pipeline/mod.rs`); it does not gate this
     // document-level page OCR fallback. Reading it here made any
@@ -406,6 +425,7 @@ async fn read_whole_document(
         .probe_reads
         .as_ref()
         .and_then(|reads| reads.release_after_final_read());
+    let hints = whole_read_hints(route, gate, native_text);
     let whole_read = run_ocr_with_layout_pages(
         content,
         config,
@@ -414,15 +434,7 @@ async fn read_whole_document(
             pages: layout_pages,
             #[cfg(all(feature = "pdf", feature = "layout-detection"))]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
-            hints: {
-                #[allow(unused_mut)]
-                let mut hints = whole_document_ocr_hints(pdf_metadata, native_text, boundaries, config);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-                if let Some(reads) = &gate.probe_reads {
-                    hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
-                }
-                hints
-            },
+            hints,
         },
         #[cfg(feature = "layout-detection")]
         route.layout.images.take(),
@@ -435,6 +447,28 @@ async fn read_whole_document(
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     drop(release_reads);
     whole_read
+}
+
+/// The hints of the whole-document read. The margin-only pages that keep their native band lines come
+/// from the route itself, so no caller can hand the read another list.
+fn whole_read_hints(
+    route: &OcrRouteInputs<'_>,
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
+    native_text: &str,
+) -> Option<ocr::PageOcrHints> {
+    #[allow(unused_mut)]
+    let mut hints = whole_document_ocr_hints(
+        route.pdf_metadata,
+        native_text,
+        route.boundaries,
+        route.config,
+        &route.outlined_ocr_pages.band_kept,
+    );
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if let Some(reads) = &gate.probe_reads {
+        hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
+    }
+    hints
 }
 
 async fn retry_dropped_script_pages(
@@ -539,10 +573,11 @@ async fn targeted_script_retry(
         route.boundaries,
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
-            ocr::extract_mixed_ocr_native_with_layout_pages(
+            ocr::extract_mixed_ocr_native_with_band_pages(
                 native_text,
                 bounds,
                 (
@@ -556,7 +591,11 @@ async fn targeted_script_retry(
                 content,
                 config,
                 layout_pages,
-                (outlined_ocr_pages, &gate.native_script_pages),
+                ocr::NativeKeptPages {
+                    preserve_native: outlined_ocr_pages,
+                    native_script: &gate.native_script_pages,
+                    band_kept,
+                },
             )
             .await,
         ),
@@ -762,6 +801,7 @@ async fn run_targeted_pages_ocr(
     let (content, config, layout_pages, pdf_metadata) =
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
+    let band_kept = &route.outlined_ocr_pages.band_kept;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -775,18 +815,29 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages, gate.probe_reads.clone()),
+        (
+            ocr::NativeKeptPages {
+                preserve_native: outlined_ocr_pages,
+                native_script: &gate.native_script_pages,
+                band_kept,
+            },
+            gate.probe_reads.clone(),
+        ),
     )
     .await;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-    let selected_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+    let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         native_text,
         bounds,
         (pages, fabricated_text_pages),
         content,
         config,
         layout_pages,
-        (outlined_ocr_pages, &gate.native_script_pages),
+        ocr::NativeKeptPages {
+            preserve_native: outlined_ocr_pages,
+            native_script: &gate.native_script_pages,
+            band_kept,
+        },
     )
     .await;
     selected_run
@@ -955,22 +1006,24 @@ mod outlined_pages_tests {
         OutlinedPages {
             sparse_body: sparse_body.to_vec(),
             margin_only: margin_only.to_vec(),
+            band_kept: Vec::new(),
         }
     }
 
     #[test]
     fn a_margin_only_page_becomes_a_failing_page_and_leaves_the_list() {
         let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![], false));
-        apply_outlined_pages(&mut outlined, &mut decision, true);
+        apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
         assert_eq!(decision.failing_pages, vec![2]);
         assert!(outlined.margin_only.is_empty());
+        assert_eq!(outlined.band_kept, vec![2]);
         assert!(outlined.sparse_body.is_empty());
     }
 
     #[test]
     fn a_sparse_body_page_keeps_its_native_lines_and_is_not_a_failing_page_twice() {
         let (mut outlined, mut decision) = (pages(&[2, 3], &[]), decision(vec![3], false));
-        apply_outlined_pages(&mut outlined, &mut decision, true);
+        apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
         assert_eq!(
             outlined.sparse_body,
             vec![2],
@@ -979,10 +1032,51 @@ mod outlined_pages_tests {
     }
 
     #[test]
+    fn a_margin_only_page_that_already_fails_takes_no_band_rule() {
+        let (mut outlined, mut decision) = (pages(&[], &[2, 3]), decision(vec![3], false));
+        apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
+        assert_eq!(outlined.band_kept, vec![2], "page 3 already fails and keeps its checks");
+        let mut failing = decision.failing_pages.clone();
+        failing.sort_unstable();
+        assert_eq!(failing, vec![2, 3]);
+    }
+
+    #[test]
+    fn a_margin_only_page_in_a_native_script_takes_the_band_rule_and_leaves_the_script_list() {
+        for whole_doc_failure in [false, true] {
+            let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![2, 4], whole_doc_failure));
+            let mut native_script = vec![2, 4];
+            apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+            assert_eq!(outlined.band_kept, vec![2], "whole document {whole_doc_failure}");
+            assert_eq!(native_script, vec![4], "page 4 has body text and keeps the script rule");
+        }
+    }
+
+    #[test]
+    fn a_misread_margin_only_page_in_a_native_script_keeps_the_script_rule() {
+        let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![2], false));
+        let mut native_script = vec![2];
+        apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[2], true);
+        assert!(outlined.band_kept.is_empty());
+        assert_eq!(native_script, vec![2]);
+    }
+
+    #[test]
     fn a_whole_document_failure_clears_the_sparse_body_pages() {
         let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
-        apply_outlined_pages(&mut outlined, &mut decision, true);
+        apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
+        assert_eq!(outlined.band_kept, vec![3]);
         assert!(outlined.sparse_body.is_empty());
         assert!(decision.failing_pages.is_empty());
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "native_auto_route/band_route_tests.rs"]
+mod band_route_tests;

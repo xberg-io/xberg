@@ -1501,12 +1501,14 @@ pub(crate) fn page_line_boxes(
     (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
-/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. ~keep
+/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in
+/// `band_kept` is a margin-only page whose native band lines stay: it takes the band rule. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageLayers<'a> {
     pub(crate) lines: &'a ahash::AHashMap<u32, String>,
     pub(crate) boxes: &'a ahash::AHashMap<u32, PageLineBoxes>,
+    pub(crate) band_kept: &'a [u32],
 }
 // OCR lines this thread's `OcrRowIndex::band` windows held, so a test can bound the matching work without
 // timing it. ~keep
@@ -1733,7 +1735,7 @@ pub(crate) fn layer_lines_to_put_first(
     noise_verdict: bool,
     thresholds: &OcrQualityThresholds,
     boxes: Option<&PageLineBoxes>,
-    mut plain_rows: PlainOcrRows,
+    plain_rows: PlainOcrRows,
 ) -> Option<LayerFirst> {
     if !noise_verdict && !ocr_confirms_layer(layer, ocr_text, thresholds) {
         return None;
@@ -1745,6 +1747,106 @@ pub(crate) fn layer_lines_to_put_first(
         }
         _ => layer_lines_absent_from_ocr(layer, ocr_text)?,
     };
+    layer_first_of(restore, plain_rows)
+}
+/// The text of each page in `pages`, trimmed: the native band lines of a margin-only page that goes to
+/// OCR. A page with no text is absent. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn band_layers(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    pages: &[u32],
+) -> ahash::AHashMap<u32, String> {
+    boundaries
+        .iter()
+        .filter(|boundary| pages.contains(&boundary.page_number))
+        .filter_map(|boundary| {
+            let text = native_text.get(boundary.byte_start..boundary.byte_end)?.trim();
+            (!text.is_empty()).then(|| (boundary.page_number, text.to_string()))
+        })
+        .collect()
+}
+/// The alphanumeric words of a row, folded to lower case: two rows that differ only in markup,
+/// punctuation or spacing have equal words. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn alphanumeric_words(row: &str) -> Vec<String> {
+    row.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+/// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
+/// confirms the layer: the page holds only band text, so no body text can confirm it. An OCR row whose
+/// alphanumeric words equal those of a restored row is that row read again and leaves the OCR text, so
+/// the band prints once. When the equal OCR row sits in a block of its own (a heading, a table cell),
+/// the block stays and the native row is not restored: the block already holds every word. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
+    let mut restore = layer_lines_absent_from_ocr(layer, ocr_text)?;
+    let ocr_rows: Vec<(usize, String)> = ocr_text
+        .lines()
+        .enumerate()
+        .map(|(at, line)| (at, line_key(line)))
+        .filter(|(_, key)| !key.is_empty())
+        .collect();
+    let misread_is_plain: Vec<bool> = restore.misread.iter().map(|row| plain_rows.take(&row.key)).collect();
+    let mut twins: Vec<MisreadOcrRow> = Vec::new();
+    let mut held: Vec<usize> = Vec::new();
+    let mut claimed: Vec<usize> = Vec::new();
+    let mut covered = vec![false; restore.rows.len()];
+    for (index, row) in restore.rows.iter().enumerate() {
+        let native_key = line_key(row);
+        let words = alphanumeric_words(row);
+        if words.is_empty() {
+            continue;
+        }
+        // A misread block of its own that holds every word of the row holds the row. ~keep
+        if let Some(read) = restore
+            .misread
+            .iter()
+            .enumerate()
+            .position(|(at, read)| read.native_key == native_key && !misread_is_plain[at] && !claimed.contains(&at))
+        {
+            claimed.push(read);
+            covered[index] = alphanumeric_words(&restore.misread[read].key) == words;
+            continue;
+        }
+        if restore.misread.iter().any(|read| read.native_key == native_key)
+            || twins.iter().any(|read| read.native_key == native_key)
+        {
+            continue;
+        }
+        let taken =
+            |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
+        if let Some((at, key)) = ocr_rows
+            .iter()
+            .find(|(at, key)| !taken(*at) && alphanumeric_words(key) == words)
+        {
+            if plain_rows.take(key) {
+                twins.push(MisreadOcrRow::at_line(*at, key, native_key));
+            } else {
+                held.push(*at);
+                covered[index] = true;
+            }
+        }
+    }
+    let mut plain = misread_is_plain.into_iter();
+    restore.misread.retain(|_| plain.next().unwrap_or(false));
+    restore.misread.extend(twins);
+    let mut rows = covered.into_iter();
+    restore.rows.retain(|_| !rows.next().unwrap_or(false));
+    // Each misread row took its plain row above: every row that remains is plain. ~keep
+    layer_first_of(
+        restore,
+        PlainOcrRows {
+            page: plain_rows.page,
+            rows: None,
+        },
+    )
+}
+/// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn layer_first_of(restore: RowsToRestore<'_>, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
     let mut lines = restore.rows.join("\n");
     // The rows put first are the only layer text that reaches the output: strip them once. ~keep
     let lost_glyphs = super::super::unmapped_glyphs::strip_native_fragment(&mut lines);
@@ -1941,6 +2043,25 @@ fn structured_misread_lines(
         .collect()
 }
 
+/// Whether an element or a table cell of `page` (of the row's page, when it names one) still
+/// holds a line with the row's key. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn document_holds_row(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &MisreadOcrRow) -> bool {
+    let on_page = |at: Option<u32>| page.or(row.page).is_none_or(|page| at == Some(page));
+    let in_elements = doc
+        .elements
+        .iter()
+        .filter(|element| on_page(element.page))
+        .any(|element| element.text.lines().any(|line| line_key(line) == row.key));
+    in_elements
+        || doc
+            .tables
+            .iter()
+            .filter(|table| on_page(Some(table.page_number)))
+            .flat_map(|table| table.cells.iter().flatten())
+            .any(|cell| cell.lines().any(|line| line_key(line) == row.key))
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn unique_structured_misread(
     doc: &crate::types::internal::InternalDocument,
@@ -2100,17 +2221,26 @@ fn finish_layer_prepend_on_page(
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();
         for (row, position) in first.misread_ocr_rows.iter().zip(positions) {
-            if let Some((flat, structured)) = flat_misread_line(&keys, row).zip(position) {
-                *flat_counts.entry(flat).or_insert(0) += 1;
-                *structured_counts.entry(structured).or_insert(0) += 1;
-                pairs.push((row, flat, structured));
+            let Some(flat) = flat_misread_line(&keys, row) else {
+                continue;
+            };
+            // A row that no element or table cell holds any more was taken out of the structure
+            // after the decision read it as plain OCR text (the running-header pass of a run does
+            // this): nothing is left to protect, so its text line alone certifies it. ~keep
+            if position.is_none() && document_holds_row(doc, page, row) {
+                continue;
             }
+            *flat_counts.entry(flat).or_insert(0) += 1;
+            if let Some(structured) = position {
+                *structured_counts.entry(structured).or_insert(0) += 1;
+            }
+            pairs.push((row, flat, position));
         }
         let mut positions = ahash::AHashSet::new();
         for (row, flat, structured) in pairs {
-            if flat_counts[&flat] == 1 && structured_counts[&structured] == 1 {
+            if flat_counts[&flat] == 1 && structured.is_none_or(|at| structured_counts[&at] == 1) {
                 certified.misread_ocr_rows.push(row.clone());
-                positions.insert(structured);
+                positions.extend(structured);
             }
         }
         remove_misread_rows_from_document(doc, &positions);
@@ -2241,17 +2371,22 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
             continue;
         };
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
-        let Some(first) = layer_lines_to_put_first(
-            source,
-            read,
-            noise_verdict,
-            &thresholds,
-            layers
-                .boxes
-                .get(&page)
-                .filter(|_| matches!(recovered, NativePrepend::Original)),
-            plain_rows,
-        ) else {
+        let first = if layers.band_kept.contains(&page) {
+            band_lines_to_put_first(source, read, plain_rows)
+        } else {
+            layer_lines_to_put_first(
+                source,
+                read,
+                noise_verdict,
+                &thresholds,
+                layers
+                    .boxes
+                    .get(&page)
+                    .filter(|_| matches!(recovered, NativePrepend::Original)),
+                plain_rows,
+            )
+        };
+        let Some(first) = first else {
             continue;
         };
         lost_glyphs = lost_glyphs.saturating_add(first.lost_glyphs);
@@ -5771,6 +5906,10 @@ mod table_grid_geometry_tests;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "document/source_strip_frame_tests.rs"]
 mod source_strip_frame_tests;
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/band_lines_tests.rs"]
+mod band_lines_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "liter-llm"))]
 mod vlm_markdown_page_tests {

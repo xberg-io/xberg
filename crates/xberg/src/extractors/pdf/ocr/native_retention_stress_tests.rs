@@ -1483,6 +1483,7 @@ fn should_print_a_row_once_when_its_ocr_misread_is_a_paragraph_on_a_page_with_a_
         PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[],
         0,
@@ -1637,6 +1638,7 @@ fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
             PageLayers {
                 lines: &layers,
                 boxes: &ahash::AHashMap::default(),
+                band_kept: &[],
             },
             std::slice::from_ref(&verdict),
             0,

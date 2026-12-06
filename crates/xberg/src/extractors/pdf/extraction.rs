@@ -49,6 +49,8 @@ pub(crate) struct OutlinedPages {
     pub(crate) sparse_body: Vec<u32>,
     /// Only margin text sits on the page; OCR reads it like any failing page.
     pub(crate) margin_only: Vec<u32>,
+    /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
+    pub(crate) band_kept: Vec<u32>,
 }
 
 #[cfg(feature = "pdf")]
