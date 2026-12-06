@@ -43,6 +43,7 @@ pub fn serve_command(
         .enable_all()
         .thread_stack_size(crate::commands::extract::RUNTIME_WORKER_STACK_SIZE_BYTES)
         .build()?;
+    rt.block_on(crate::commands::init_temporal_executor_async())?;
     rt.block_on(xberg::api::serve_with_server_config(
         extraction_config,
         server_config.clone(),
@@ -87,6 +88,7 @@ pub fn mcp_command(
         .enable_all()
         .thread_stack_size(crate::commands::extract::RUNTIME_WORKER_STACK_SIZE_BYTES)
         .build()?;
+    rt.block_on(crate::commands::init_temporal_executor_async())?;
 
     match transport.to_lowercase().as_str() {
         "stdio" => {

@@ -99,6 +99,9 @@ impl Engine {
     /// the caller's tokio task-locals do not cross into the extraction. It costs one task spawn and one clone
     /// of `config` per call.
     pub async fn extract(&self, input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
+        if let Some(executor) = seams::global_pipeline_executor() {
+            return executor.extract_single(input, config).await;
+        }
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let result = {
             let work = crate::core::runtime::pin_boxed(|| {
@@ -321,6 +324,10 @@ impl Engine {
         inputs: Vec<ExtractInput>,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
+        if let Some(executor) = seams::global_pipeline_executor() {
+            let wrapped = inputs.into_iter().map(ExtractInputWithOptions::new).collect();
+            return executor.extract_batch(wrapped, config).await;
+        }
         self.extract_batch_inputs(inputs, config).await
     }
 
@@ -330,6 +337,9 @@ impl Engine {
         inputs: Vec<ExtractInputWithOptions>,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
+        if let Some(executor) = seams::global_pipeline_executor() {
+            return executor.extract_batch(inputs, config).await;
+        }
         self.extract_batch_inputs(inputs, config).await
     }
 

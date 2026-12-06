@@ -8,14 +8,14 @@
 mod bytes;
 pub(crate) mod cache_context;
 pub(crate) mod cacheability;
-mod file;
-mod helpers;
-mod lenient;
+pub(crate) mod file;
+pub(crate) mod helpers;
+pub(crate) mod lenient;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) mod time_limit;
 
 #[allow(unused_imports)]
-pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages};
+pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages, resolve_validated_mime};
 #[allow(unused_imports)]
 pub(crate) use file::extract_file;
 

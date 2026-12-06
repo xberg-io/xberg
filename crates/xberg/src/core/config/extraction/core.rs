@@ -835,7 +835,7 @@ impl ExtractionConfig {
     /// let resolved = base.with_file_overrides(&override_config);
     /// assert!(resolved.force_ocr);
     /// ```
-    pub(crate) fn with_file_overrides(&self, overrides: &FileExtractionConfig) -> Self {
+    pub fn with_file_overrides(&self, overrides: &FileExtractionConfig) -> Self {
         let FileExtractionConfig {
             ref mime_detection_policy,
             ref enable_quality_processing,

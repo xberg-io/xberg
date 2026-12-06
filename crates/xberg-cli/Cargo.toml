@@ -232,6 +232,7 @@ all = [
 anstyle = "1"
 anyhow = { workspace = true }
 base64 = { workspace = true }
+bytes = { workspace = true }
 clap = { workspace = true }
 clap_complete = "4.6"
 libc = { workspace = true }
@@ -245,6 +246,7 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tree-sitter-language-pack = { workspace = true, features = ["dynamic-loading", "download", "serde"], optional = true }
 xberg = { workspace = true, features = ["tokio-runtime", "simd-utf8"] }
+xberg-temporal = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false, optional = true }

@@ -1,0 +1,66 @@
+[package]
+name = "xberg-temporal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Temporal workflow orchestration and S3/MinIO object-storage pipeline for Xberg"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+full = ["xberg/full", "xberg/api", "xberg/mcp", "xberg/mcp-http"]
+pdf = ["xberg/pdf"]
+office = ["xberg/office"]
+excel = ["xberg/excel"]
+html = ["xberg/html"]
+xml = ["xberg/xml"]
+email = ["xberg/email"]
+archives = ["xberg/archives"]
+ocr = ["xberg/ocr"]
+paddle-ocr = ["xberg/paddle-ocr"]
+sceptre-ocr = ["xberg/sceptre-ocr"]
+candle-vlm-ocr = ["xberg/candle-vlm-ocr"]
+layout-detection = ["xberg/layout-detection"]
+chunking = ["xberg/chunking"]
+embeddings = ["xberg/embeddings"]
+reranker = ["xberg/reranker"]
+liter-llm = ["xberg/liter-llm"]
+redaction = ["xberg/redaction"]
+language-detection = ["xberg/language-detection"]
+transcription = ["xberg/transcription"]
+url-ingestion = ["xberg/url-ingestion"]
+tree-sitter = ["xberg/tree-sitter"]
+heuristics = ["xberg/heuristics"]
+api = ["xberg/api"]
+mcp = ["xberg/mcp"]
+
+[dependencies]
+async-trait.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+futures.workspace = true
+object_store = { version = "0.14", features = ["aws"] }
+rmp-serde = "1.3"
+serde.workspace = true
+serde_json.workspace = true
+temporalio-client = "1"
+temporalio-common = "1"
+temporalio-macros = "1"
+temporalio-sdk = "1"
+temporalio-workflow = "1"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "fs", "sync", "time", "macros"] }
+tracing.workspace = true
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+xberg = { workspace = true, features = ["tokio-runtime", "simd-utf8"] }
+zstd = "0.14"
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -26,8 +26,8 @@ use super::{
     auth::ApiAuth,
     handlers::{
         cache_clear_handler, cache_manifest_handler, cache_stats_handler, cache_warm_handler, cancel_job_handler,
-        detect_handler, extract_async_handler, extract_handler, formats_handler, health_handler, info_handler,
-        job_status_handler, not_found_handler, version_handler,
+        detect_handler, extract_async_handler, extract_handler, extract_s3_handler, formats_handler, health_handler,
+        info_handler, job_status_handler, not_found_handler, version_handler,
     },
     openweb::{openweb_docling_handler, openweb_external_handler},
     types::{ApiSizeLimits, ApiState},
@@ -292,6 +292,7 @@ fn build_router(
         Router::new()
             .route("/extract", post(extract_handler))
             .route("/extract-async", post(extract_async_handler))
+            .route("/extract-s3", post(extract_s3_handler))
             .route("/detect", post(detect_handler))
             .route("/process", put(openweb_external_handler))
             .route("/v1/convert/file", post(openweb_docling_handler))

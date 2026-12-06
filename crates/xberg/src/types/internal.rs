@@ -611,7 +611,7 @@ impl InternalDocument {
 }
 
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OcrSourceSpan {
     pub(crate) owner: InternalElementId,
     pub(crate) occurrence: usize,
@@ -622,13 +622,13 @@ pub(crate) struct OcrSourceSpan {
     pub(crate) destination: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OcrPanelOrder {
     pub(crate) heading: [usize; 2],
     pub(crate) panel: [usize; 5],
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OcrGapInsertion {
     pub(crate) anchors: [[usize; 2]; 2],
     pub(crate) text: String,
@@ -1120,6 +1120,103 @@ pub enum RelationshipTarget {
 
 pub use super::document_structure::RelationshipKind;
 
+/// Serializable snapshot of an [`InternalDocument`] that preserves every
+/// `#[serde(skip)]` internal field needed across Temporal activity boundaries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InternalDocumentSnapshot {
+    /// Core serialized document.
+    pub document: InternalDocument,
+    uris_dropped: usize,
+    ocr_text_pages: Vec<u32>,
+    recorded_formulas: Vec<crate::types::Formula>,
+    ocr_text_only: bool,
+    append_ocr_text: bool,
+    escape_markdown: bool,
+    include_watermarks: bool,
+    page_marker_format: Option<String>,
+    table_anchors: bool,
+    ocr_coordinate_frame: Option<(u32, u32, u32)>,
+    ocr_text_claimed_by_tables: bool,
+    element_ocr_source_spans: Vec<(usize, Vec<OcrSourceSpan>)>,
+}
+
+impl InternalDocumentSnapshot {
+    /// Capture an [`InternalDocument`] together with all internal-only fields.
+    pub fn from_document(document: InternalDocument) -> Self {
+        let uris_dropped = document.uris_dropped;
+        let ocr_text_pages = document.ocr_text_pages.clone();
+        let recorded_formulas = document.recorded_formulas.clone();
+        let ocr_text_only = document.ocr_text_only;
+        let append_ocr_text = document.append_ocr_text;
+        let escape_markdown = document.escape_markdown;
+        let include_watermarks = document.include_watermarks;
+        let page_marker_format = document.page_marker_format.clone();
+        let table_anchors = document.table_anchors;
+        #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+        let ocr_coordinate_frame = document
+            .ocr_coordinate_frame
+            .map(|f| (f.page_number, f.width, f.height));
+        #[cfg(not(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")))]
+        let ocr_coordinate_frame = None;
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let ocr_text_claimed_by_tables = document.ocr_text_claimed_by_tables;
+        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        let ocr_text_claimed_by_tables = false;
+        let element_ocr_source_spans = document
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, elem)| !elem.ocr_source_spans.is_empty())
+            .map(|(idx, elem)| (idx, elem.ocr_source_spans.clone()))
+            .collect();
+
+        Self {
+            document,
+            uris_dropped,
+            ocr_text_pages,
+            recorded_formulas,
+            ocr_text_only,
+            append_ocr_text,
+            escape_markdown,
+            include_watermarks,
+            page_marker_format,
+            table_anchors,
+            ocr_coordinate_frame,
+            ocr_text_claimed_by_tables,
+            element_ocr_source_spans,
+        }
+    }
+
+    /// Reconstruct the [`InternalDocument`] with all internal-only fields restored.
+    pub fn into_document(mut self) -> InternalDocument {
+        self.document.uris_dropped = self.uris_dropped;
+        self.document.ocr_text_pages = self.ocr_text_pages;
+        self.document.recorded_formulas = self.recorded_formulas;
+        self.document.ocr_text_only = self.ocr_text_only;
+        self.document.append_ocr_text = self.append_ocr_text;
+        self.document.escape_markdown = self.escape_markdown;
+        self.document.include_watermarks = self.include_watermarks;
+        self.document.page_marker_format = self.page_marker_format;
+        self.document.table_anchors = self.table_anchors;
+        #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+        {
+            self.document.ocr_coordinate_frame = self
+                .ocr_coordinate_frame
+                .map(|(page, width, height)| OcrPageCoordinateFrame::new(page, width, height));
+        }
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        {
+            self.document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
+        }
+        for (idx, spans) in self.element_ocr_source_spans {
+            if let Some(elem) = self.document.elements.get_mut(idx) {
+                elem.ocr_source_spans = spans;
+            }
+        }
+        self.document
+    }
+}
+
 const _: () = {
     #[allow(dead_code)]
     fn assert_send_sync<T: Send + Sync>() {}
@@ -1127,6 +1224,7 @@ const _: () = {
     fn _check() {
         assert_send_sync::<InternalDocument>();
         assert_send_sync::<InternalElement>();
+        assert_send_sync::<InternalDocumentSnapshot>();
     }
 };
 

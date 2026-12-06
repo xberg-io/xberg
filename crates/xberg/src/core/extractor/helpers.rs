@@ -19,7 +19,7 @@ use std::sync::Arc;
 ///
 /// RwLock read + HashMap lookup is ~100ns, fast enough without caching.
 /// Removed thread-local cache to avoid Tokio work-stealing scheduler issues.
-pub(in crate::core::extractor) fn get_extractor_with_layout_pages(
+pub(crate) fn get_extractor_with_layout_pages(
     mime_type: &str,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<(Arc<dyn InternalDocumentExtractor>, bool)> {

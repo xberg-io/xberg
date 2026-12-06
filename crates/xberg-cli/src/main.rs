@@ -226,6 +226,10 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
+        /// Submit extraction asynchronously to Temporal and print the workflow/job ID instead of waiting.
+        #[arg(long = "async")]
+        async_mode: bool,
+
         /// Extraction configuration overrides
         #[command(flatten)]
         overrides: ExtractionOverrides,
@@ -442,6 +446,19 @@ enum Commands {
         allowed_host: Vec<String>,
     },
 
+    /// Start a Temporal worker process polling Xberg task queues.
+    Worker {
+        /// Task queues to poll: "all" (default) or comma-separated aliases/names (e.g. "cpu,ocr", "llm", "embed").
+        #[arg(long, default_value = "all")]
+        queues: String,
+    },
+
+    /// Inspect or cancel Temporal extraction jobs.
+    Job {
+        #[command(subcommand)]
+        command: JobCommands,
+    },
+
     /// API utilities
     #[cfg(feature = "api")]
     Api {
@@ -536,6 +553,29 @@ enum Commands {
         /// Shell to generate completions for
         #[arg(value_enum)]
         shell: clap_complete::Shell,
+    },
+}
+
+#[derive(Subcommand)]
+enum JobCommands {
+    /// Query status (and optionally download the result) of a Temporal extraction job.
+    Status {
+        /// Temporal workflow/job ID returned by `--async` or `POST /extract-async`.
+        job_id: String,
+
+        /// Include the full extracted document content when completed.
+        #[arg(long)]
+        result: bool,
+
+        /// Output format (text, json, or toon).
+        #[arg(short, long, default_value = "text")]
+        format: WireFormat,
+    },
+
+    /// Request cooperative cancellation of a running Temporal extraction job.
+    Cancel {
+        /// Temporal workflow/job ID to cancel.
+        job_id: String,
     },
 }
 
@@ -984,6 +1024,7 @@ fn main() -> Result<()> {
             format,
             output_dir,
             output,
+            async_mode,
             overrides,
         } => {
             let input = resolve_extract_input(
@@ -1008,14 +1049,19 @@ fn main() -> Result<()> {
                 overrides,
             )?;
 
-            extract_command(
-                input,
-                config,
-                mime_type,
-                format,
-                commands::extract::ExtractDestinations { output_dir, output },
-                process_start,
-            )?;
+            if async_mode {
+                commands::extract_async_command(input, config, mime_type, format)?;
+            } else {
+                commands::init_temporal_executor(&config)?;
+                extract_command(
+                    input,
+                    config,
+                    mime_type,
+                    format,
+                    commands::extract::ExtractDestinations { output_dir, output },
+                    process_start,
+                )?;
+            }
         }
 
         Commands::Batch {
@@ -1066,6 +1112,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
+            commands::init_temporal_executor(&config)?;
             batch_command(input_uris, file_configs_map, config, format, output_dir, output)?;
         }
 
@@ -1135,6 +1182,23 @@ fn main() -> Result<()> {
             };
             mcp_command(config, transport, http_options)?;
         }
+
+        Commands::Worker { queues } => {
+            commands::worker_command(queues)?;
+        }
+
+        Commands::Job { command } => match command {
+            JobCommands::Status {
+                job_id,
+                result,
+                format,
+            } => {
+                commands::job_status_command(job_id, result, format)?;
+            }
+            JobCommands::Cancel { job_id } => {
+                commands::job_cancel_command(job_id)?;
+            }
+        },
 
         Commands::Cache { command } => match command {
             CacheCommands::Stats { cache_dir, format } => {

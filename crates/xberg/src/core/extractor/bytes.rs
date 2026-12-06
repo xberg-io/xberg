@@ -179,7 +179,7 @@ pub(crate) async fn extract_bytes_with_layout_pages(
 ///
 /// A caller-supplied `application/octet-stream` carries no information, so the
 /// bytes are sniffed instead; anything else is validated as given.
-fn resolve_validated_mime(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<String> {
+pub(crate) fn resolve_validated_mime(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<String> {
     use crate::core::mime;
 
     let validated_mime = if mime::is_generic_mime_type(mime_type) {

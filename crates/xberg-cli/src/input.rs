@@ -76,6 +76,9 @@ pub(crate) fn validate_extract_input(input: &ExtractInputSource) -> Result<()> {
     match input {
         ExtractInputSource::Stdin => Ok(()),
         ExtractInputSource::Uri(uri) => {
+            if uri.starts_with("s3://") {
+                return Ok(());
+            }
             if is_remote_uri(uri) {
                 #[cfg(feature = "url-surface")]
                 return Ok(());
@@ -122,7 +125,7 @@ pub(crate) fn validate_batch_input_uris(uris: &[String]) -> Result<()> {
 
     let local_paths: Vec<PathBuf> = uris
         .iter()
-        .filter(|uri| !is_remote_uri(uri))
+        .filter(|uri| !is_remote_uri(uri) && !uri.starts_with("s3://"))
         .map(|uri| uri_to_local_path(uri))
         .collect::<Result<Vec<_>>>()?;
     if local_paths.is_empty() {

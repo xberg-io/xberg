@@ -9,6 +9,7 @@ pub(crate) mod features;
 mod format;
 mod initialization;
 mod page_markers;
+pub mod stages;
 
 #[cfg(all(test, feature = "quality"))]
 mod normalization_tests;

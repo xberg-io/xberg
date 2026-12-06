@@ -65,6 +65,34 @@ impl Service<ExtractionRequest> for ExtractionService {
     fn call(&mut self, req: ExtractionRequest) -> Self::Future {
         let config = resolve_config(req.config, req.file_overrides);
 
+        if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+            return Box::pin(async move {
+                let input = match req.source {
+                    ExtractionSource::File { path, mime_hint } => {
+                        let mut inp = crate::core::config::ExtractInput::from_uri(path.to_string_lossy().into_owned());
+                        inp.mime_type = mime_hint;
+                        inp
+                    }
+                    ExtractionSource::Bytes { data, mime_type } => {
+                        crate::core::config::ExtractInput::from_bytes(data.to_vec(), mime_type, None)
+                    }
+                };
+                let res = executor.extract_single(input, &config).await?;
+                res.results
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| {
+                        let msg = res
+                            .errors
+                            .into_iter()
+                            .next()
+                            .map(|e| e.message)
+                            .unwrap_or_else(|| "Temporal workflow returned no extraction result".to_string());
+                        XbergError::Other(msg)
+                    })
+            });
+        }
+
         match req.source {
             ExtractionSource::File { path, mime_hint } => {
                 Box::pin(async move { extract_file(&path, mime_hint.as_deref(), &config).await })

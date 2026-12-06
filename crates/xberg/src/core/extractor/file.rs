@@ -21,7 +21,7 @@ use std::path::Path;
 #[cfg(feature = "otel")]
 use tracing::Instrument;
 
-pub(super) fn ensure_builtin_extraction_method(doc: &mut crate::types::internal::InternalDocument, is_builtin: bool) {
+pub(crate) fn ensure_builtin_extraction_method(doc: &mut crate::types::internal::InternalDocument, is_builtin: bool) {
     if !is_builtin {
         return;
     }
@@ -919,7 +919,7 @@ fn normalize_llm_config_for_cache_key(llm: &mut crate::core::config::LlmConfig) 
 /// result. Uses a clone-and-normalize approach to ensure determinism: cache fields are
 /// zeroed, then the struct is serialized to canonical JSON via serde_json's sorted-keys
 /// representation.
-fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String {
+pub(crate) fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String {
     let mut normalized = config.clone();
     normalized.use_cache = true;
     normalized.cache_namespace = None;

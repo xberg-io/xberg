@@ -1,0 +1,31 @@
+//! Temporal workflow orchestration and S3/MinIO object-storage pipeline for Xberg.
+//!
+//! All heavy document payloads, offloaded embedded images, intermediate stage snapshots,
+//! and content-addressed cache entries live in S3/MinIO via [`storage::BlobStore`], while
+//! Temporal workflow state tracks lightweight control flow, stage status, and object keys.
+
+#![deny(unsafe_code)]
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
+pub mod activities;
+pub mod client;
+pub mod config;
+pub mod error;
+pub mod executor;
+pub mod snapshot;
+pub mod storage;
+pub mod types;
+pub mod worker;
+pub mod workflows;
+
+pub use client::{TemporalJobStatus, XbergTemporalClient};
+pub use config::{RuntimeConfig, StorageConfig, TaskQueueConfig, TemporalConfig};
+pub use error::{Retryability, TemporalPipelineError, TemporalResult};
+pub use snapshot::{OffloadedImageRef, PipelineSnapshot};
+pub use storage::{BlobStore, ObjectRef, ObjectStoreBlobStore, S3CacheBackend};
+pub use types::{
+    BatchDocumentItem, BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, BatchItemOutcome,
+    BatchProgressState, ExtractionWorkflowInput, ExtractionWorkflowOutput, WorkflowProgressState, WorkflowStage,
+};
+pub use worker::{WorkerRunOptions, run_worker};
+pub use workflows::{BatchExtractionWorkflow, DocumentExtractionWorkflow};

@@ -3,31 +3,22 @@ members = [
     "crates/xberg",
     "crates/xberg-candle-ocr",
     "crates/xberg-cli",
-    "crates/xberg-ffi",
     "crates/xberg-gliner",
-    "crates/xberg-jni",
     "crates/xberg-libwpd",
     "crates/xberg-native-pdf",
-    "crates/xberg-node",
     "crates/xberg-paddle-ocr",
     "crates/xberg-pdfium-render",
-    "crates/xberg-php",
-    "crates/xberg-py",
+    "crates/xberg-temporal",
     "crates/xberg-tesseract",
-    "crates/xberg-wasm",
     "crates/xberg/tests/support/child-process",
-    "packages/dart/rust",
-    "packages/swift/rust",
     "tools/benchmark-harness",
 ]
 exclude = [
     "e2e/rust",
-    "packages/elixir/native/xberg_nif",
-    "packages/ruby/ext/xberg_rb",
     "tools/benchmark-harness/nli_qualification",
     "vendored/sysinfo",
 ]
-default-members = ["crates/xberg", "crates/xberg-cli"]
+default-members = ["crates/xberg", "crates/xberg-temporal", "crates/xberg-cli"]
 resolver = "2"
 
 [workspace.package]
@@ -169,6 +160,7 @@ xberg-gliner = { path = "./crates/xberg-gliner", version = "1.6.0", default-feat
 # hiding a different lib name is what cost twelve days of dropped font warnings in GH#697.
 # Path dependency inside the workspace; needs no [patch.crates-io] entry.
 xberg-native-pdf = { path = "./crates/xberg-native-pdf", version = "1.6.0" }
+xberg-temporal = { path = "./crates/xberg-temporal", version = "1.6.0" }
 
 [patch.crates-io]
 # Out-of-tree overrides are forbidden here: CI and standalone documentation snippets
@@ -212,14 +204,6 @@ opt-level = 1
 
 [profile.release.package.zip]
 opt-level = 2
-
-[profile.release.package.xberg-node]
-# ~keep rustc's Mach-O strip pass can misalign LINKEDIT string pools; build.rs delegates stripping to ld64.
-strip = false
-
-# WASM size optimization: reduce memory spikes during compilation
-[profile.release.package.xberg-wasm]
-opt-level = "z"
 
 # Thin LTO for the musl CLI, the one build fat LTO cannot finish. With `--features all` the
 # aarch64 job reaches the final crate and then emits nothing for 45 minutes -- fat LTO produces

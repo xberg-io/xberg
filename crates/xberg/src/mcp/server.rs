@@ -946,7 +946,7 @@ fn ner_warm_label(model: &str) -> String {
 }
 
 fn is_remote_uri(uri: &str) -> bool {
-    uri.starts_with("http://") || uri.starts_with("https://")
+    uri.starts_with("http://") || uri.starts_with("https://") || uri.starts_with("s3://")
 }
 
 /// Whether the operator set [`MCP_ALLOW_LOCAL_URI_INPUTS_ENV`].

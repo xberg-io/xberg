@@ -55,7 +55,7 @@ fn is_limit_recoverable(mime_type: &str) -> bool {
 
 /// Why `error` from the extractor for `mime_type` may be recovered as plain text, as the
 /// warning message to attach. `None` means the error must be returned unchanged.
-pub(super) fn recovery_reason(error: &XbergError, mime_type: &str, config: &ExtractionConfig) -> Option<String> {
+pub(crate) fn recovery_reason(error: &XbergError, mime_type: &str, config: &ExtractionConfig) -> Option<String> {
     if config.strict_parse {
         return None;
     }
@@ -99,14 +99,14 @@ fn truncate_on_char_boundary(content: &[u8], max: usize) -> &[u8] {
     }
 }
 
-/// Re-extract `content` as plain text, recording `reason` (and any truncation to
-/// `security_limits.max_content_size`) in the result's warnings.
-pub(super) async fn extract_plain_text(
+/// Re-extract `content` as an [`InternalDocument`] plain-text fallback without
+/// running the post-processing pipeline yet (used by staged Temporal execution).
+pub(crate) async fn extract_plain_text_internal(
     content: &[u8],
     mime_type: &str,
     config: &ExtractionConfig,
     reason: &str,
-) -> Result<ExtractedDocument> {
+) -> Result<crate::types::internal::InternalDocument> {
     let max = max_content_size(config);
     let truncated = content.len() > max;
     let content = if truncated {
@@ -127,5 +127,17 @@ pub(super) async fn extract_plain_text(
         );
     }
     super::file::ensure_builtin_extraction_method(&mut doc, true);
+    Ok(doc)
+}
+
+/// Re-extract `content` as plain text, recording `reason` (and any truncation to
+/// `security_limits.max_content_size`) in the result's warnings.
+pub(super) async fn extract_plain_text(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    reason: &str,
+) -> Result<ExtractedDocument> {
+    let doc = extract_plain_text_internal(content, mime_type, config, reason).await?;
     Box::pin(crate::core::pipeline::run_pipeline(doc, config)).await
 }

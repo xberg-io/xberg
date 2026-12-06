@@ -12,6 +12,7 @@
 //!
 
 mod cache;
+mod executor;
 mod progress;
 
 #[cfg(feature = "liter-llm")]
@@ -25,6 +26,10 @@ mod structured_policy;
 mod model_provider;
 
 pub use cache::{CacheBackend, NoopCache};
+pub use executor::{
+    ExternalCancelOutcome, ExternalJobStatus, PipelineExecutor, clear_global_pipeline_executor,
+    global_pipeline_executor, set_global_pipeline_executor,
+};
 // ~keep Liveness is configuration-dependent: the only consumers are compiled out on
 // narrow feature legs, so `-D dead-code` fires there and nowhere else. A hand-kept
 // union-of-consumers `cfg` is what drifted here and failed the 1.3.0 publish (GH#1951).

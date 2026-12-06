@@ -901,7 +901,7 @@ fn api_allows_local_uri_inputs() -> bool {
 }
 
 fn is_remote_uri(uri: &str) -> bool {
-    uri.starts_with("http://") || uri.starts_with("https://")
+    uri.starts_with("http://") || uri.starts_with("https://") || uri.starts_with("s3://")
 }
 
 /// Formats endpoint handler.
@@ -1447,6 +1447,25 @@ pub(crate) async fn extract_async_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut effective_config, allow_local)?;
     apply_multipart_config_fields(&mut effective_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &effective_config)?;
+
+    // Temporal-native execution path: stage raw uploads to S3/MinIO (or accept direct s3:// URIs)
+    // and start a durable Temporal workflow instead of storing ephemeral state in memory.
+    if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+        let core_inputs = inputs
+            .into_iter()
+            .map(ResolvedApiExtractInput::into_core_input)
+            .collect();
+        let job_id = executor
+            .submit_async(core_inputs, &effective_config)
+            .await
+            .map_err(ApiError::from)?;
+        return Ok((
+            axum::http::StatusCode::ACCEPTED,
+            axum::Json(AsyncJobResponse { job_id }),
+        )
+            .into_response());
+    }
+
     // Created after the last fallible step: a rejected submission must not hold a slot. ~keep
     let Some(job_id) = state.job_store.create_job() else {
         return Err(ApiError::new(
@@ -1566,6 +1585,25 @@ pub(crate) async fn job_status_handler(
     State(state): State<ApiState>,
     axum::extract::Path(job_id): axum::extract::Path<String>,
 ) -> Result<axum::Json<JobStatusResponse>, ApiError> {
+    if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+        let maybe_status = executor
+            .get_job_status(&job_id, true)
+            .await
+            .map_err(ApiError::from)?;
+        return match maybe_status {
+            Some(ext) => Ok(axum::Json(external_status_to_job_status(ext)?)),
+            None => Err(ApiError {
+                status: axum::http::StatusCode::NOT_FOUND,
+                body: super::types::ErrorResponse {
+                    error_type: "NotFoundError".to_string(),
+                    message: format!("Job '{}' not found or expired", job_id),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::NOT_FOUND.as_u16(),
+                },
+            }),
+        };
+    }
+
     match state.job_store.get(&job_id) {
         Some(status) => Ok(axum::Json(status)),
         None => Err(ApiError {
@@ -1616,6 +1654,35 @@ pub(crate) async fn cancel_job_handler(
     State(state): State<ApiState>,
     axum::extract::Path(job_id): axum::extract::Path<String>,
 ) -> Result<axum::Json<JobStatusResponse>, ApiError> {
+    if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+        return match executor.cancel_job(&job_id).await.map_err(ApiError::from)? {
+            crate::engine::seams::ExternalCancelOutcome::Cancelled(ext) => {
+                Ok(axum::Json(external_status_to_job_status(ext)?))
+            }
+            crate::engine::seams::ExternalCancelOutcome::Conflict(ext) => Err(ApiError {
+                status: axum::http::StatusCode::CONFLICT,
+                body: super::types::ErrorResponse {
+                    error_type: "ConflictError".to_string(),
+                    message: format!(
+                        "Job '{}' already reached state '{}' and cannot be cancelled",
+                        job_id, ext.state
+                    ),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::CONFLICT.as_u16(),
+                },
+            }),
+            crate::engine::seams::ExternalCancelOutcome::NotFound => Err(ApiError {
+                status: axum::http::StatusCode::NOT_FOUND,
+                body: super::types::ErrorResponse {
+                    error_type: "NotFoundError".to_string(),
+                    message: format!("Job '{}' not found or expired", job_id),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::NOT_FOUND.as_u16(),
+                },
+            }),
+        };
+    }
+
     let outcome = state.job_store.cancel(&job_id, super::jobs::now_rfc3339());
 
     #[cfg(feature = "otel")]
@@ -1652,6 +1719,109 @@ pub(crate) async fn cancel_job_handler(
             },
         }),
     }
+}
+
+#[cfg(feature = "api")]
+fn external_status_to_job_status(
+    ext: crate::engine::seams::ExternalJobStatus,
+) -> Result<super::types::JobStatus, ApiError> {
+    let state = match ext.state.as_str() {
+        "pending" => super::types::JobState::Pending,
+        "running" => super::types::JobState::Running,
+        "completed" => super::types::JobState::Completed,
+        "failed" => super::types::JobState::Failed,
+        "cancelled" => super::types::JobState::Cancelled,
+        _ => super::types::JobState::Running,
+    };
+    let result = match ext.result {
+        Some(res) => Some(super::response::serialize_results(res, false).map_err(|e| {
+            ApiError::internal(crate::error::XbergError::Other(format!(
+                "Failed to serialize Temporal job result: {e}"
+            )))
+        })?),
+        None => None,
+    };
+    Ok(super::types::JobStatus {
+        job_id: ext.job_id,
+        state,
+        created_at: ext.created_at,
+        updated_at: ext.updated_at,
+        result,
+        error: ext.error,
+    })
+}
+
+/// Request payload for `POST /extract-s3` (extract directly from an existing S3/MinIO URI).
+#[cfg(feature = "api")]
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct ExtractS3Request {
+    /// S3 URI (`s3://bucket/key`) to extract.
+    pub s3_uri: String,
+    /// Optional MIME type hint.
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    /// Optional original filename hint.
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Optional per-request extraction config override.
+    #[serde(default)]
+    pub config: Option<crate::core::config::ExtractionConfig>,
+    /// When true, submit asynchronously and return `202 Accepted` with `{ job_id }`.
+    #[serde(default)]
+    pub async_mode: bool,
+    /// Whether to include raw image bytes in the JSON response (default false).
+    #[serde(default)]
+    pub include_image_data: bool,
+}
+
+/// Extract directly from an existing `s3://bucket/key` object via Temporal.
+///
+/// POST /extract-s3
+#[cfg(feature = "api")]
+pub(crate) async fn extract_s3_handler(
+    State(state): State<ApiState>,
+    Json(req): Json<ExtractS3Request>,
+) -> Result<axum::response::Response, ApiError> {
+    if !req.s3_uri.starts_with("s3://") {
+        return Err(ApiError::validation(crate::error::XbergError::validation(
+            "s3_uri must start with 's3://'",
+        )));
+    }
+    let config = req.config.unwrap_or_else(|| (*state.default_config).clone());
+    let mut input = crate::core::config::ExtractInput::from_uri(req.s3_uri);
+    input.mime_type = req.mime_type;
+    input.filename = req.filename;
+
+    if req.async_mode {
+        let executor = crate::engine::seams::global_pipeline_executor().ok_or_else(|| {
+            ApiError::internal(crate::error::XbergError::Other(
+                "Temporal pipeline executor is not initialized".to_string(),
+            ))
+        })?;
+        let job_id = executor
+            .submit_async(
+                vec![crate::core::config::ExtractInputWithOptions::new(input)],
+                &config,
+            )
+            .await
+            .map_err(ApiError::from)?;
+        return Ok((
+            axum::http::StatusCode::ACCEPTED,
+            axum::Json(AsyncJobResponse { job_id }),
+        )
+            .into_response());
+    }
+
+    let result = crate::extract(input, &config).await.map_err(ApiError::from)?;
+    if !req.include_image_data {
+        let value = super::response::serialize_results(result, false).map_err(|e| {
+            ApiError::internal(crate::error::XbergError::Other(format!(
+                "Failed to serialize extraction response: {e}"
+            )))
+        })?;
+        return Ok(Json(value).into_response());
+    }
+    Ok(Json(result).into_response())
 }
 
 /// Handler for 404 Not Found errors.

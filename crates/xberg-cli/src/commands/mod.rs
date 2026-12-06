@@ -30,6 +30,7 @@ pub mod onnx_candidates;
 pub mod overrides;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub mod server;
+pub mod temporal;
 #[cfg(feature = "tree-sitter")]
 pub mod tree_sitter;
 #[cfg(any(
@@ -70,6 +71,10 @@ pub use formats::compiled_in_formats;
 pub use server::serve_command;
 #[cfg(feature = "mcp")]
 pub use server::{mcp_command, resolve_mcp_allowed_hosts};
+pub use temporal::{
+    extract_async_command, init_temporal_executor, init_temporal_executor_async, job_cancel_command,
+    job_status_command, worker_command,
+};
 #[cfg(feature = "tree-sitter")]
 pub use tree_sitter::{cache_dir_command, clean_command, download_command, list_command};
 
