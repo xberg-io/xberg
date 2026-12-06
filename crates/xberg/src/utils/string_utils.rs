@@ -154,9 +154,9 @@ fn calculate_cache_key(data: &[u8]) -> String {
     // collision alone cannot hand one document another's encoding. ~keep
     let mut primary = AHasher::default();
     data.hash(&mut primary);
-    let mut check = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F).build_hasher();
-    data.hash(&mut check);
-    format!("{}:{:x}:{:x}", data.len(), primary.finish(), check.finish())
+    let check_seed = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F);
+    let check = BuildHasher::hash_one(&check_seed, data);
+    format!("{}:{:x}:{check:x}", data.len(), primary.finish())
 }
 
 /// Decode raw bytes into UTF-8, using heuristics and fallback encodings when necessary.
