@@ -154,7 +154,6 @@ fn unpaired_brackets(text: &str, run: &[Token]) -> Vec<usize> {
         }
     }
     unpaired.extend(open.drain(..).map(|bracket| bracket.at));
-    unpaired.sort_unstable();
     unpaired
 }
 
