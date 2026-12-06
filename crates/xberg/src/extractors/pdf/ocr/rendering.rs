@@ -540,14 +540,23 @@ pub(super) async fn recover_image_xobjects(
         .is_some_and(|preprocessing| preprocessing.dimension_clamped);
     outcome.read_is_noise = !outcome.text.trim().is_empty()
         && ((clamped && verdict.suspected()) || (verdict.low_confidence && thresholds.discard_suspected_ocr_noise));
-    if outcome.read_is_noise {
-        // A refused read is not kept, so the per-image "text was retained" warnings do not describe it. ~keep
-        outcome
-            .warnings
-            .retain(|warning| !super::scoring::is_retained_noise_warning(warning));
-    }
     Ok(outcome)
 }
+
+/// The warnings of a retry for a caller that refuses a read judged noise. A refused read is not
+/// kept, so the per-image "text was retained" warnings do not describe it; a caller that keeps the
+/// read keeps them all.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) fn warnings_after_gate(
+    read_is_noise: bool,
+    mut warnings: Vec<crate::types::ProcessingWarning>,
+) -> Vec<crate::types::ProcessingWarning> {
+    if read_is_noise {
+        warnings.retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+    }
+    warnings
+}
+
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
 /// dropped: each is in its own image's pixels, not the page's.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]

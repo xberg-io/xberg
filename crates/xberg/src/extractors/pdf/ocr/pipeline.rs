@@ -2708,7 +2708,8 @@ impl MixedOcrContext<'_> {
             }) = recovery
             {
                 retry_causes = failure_causes;
-                self.accumulated_warnings.extend(warnings);
+                self.accumulated_warnings
+                    .extend(super::rendering::warnings_after_gate(read_is_noise, warnings));
                 // A retry that only reads as noise is what the budget retry recovers from: adopting
                 // it makes the page look read and skips the source-image strips that would have
                 // read it. The page then stays a failure. ~keep
@@ -10263,6 +10264,10 @@ mod budget_refusal_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/low_confidence_retry_tests.rs"]
 mod low_confidence_retry_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/retry_warning_tests.rs"]
+mod retry_warning_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "ocr"))]
 #[path = "pipeline/layer_lost_glyph_tests.rs"]
