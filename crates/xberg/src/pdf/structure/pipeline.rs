@@ -4129,6 +4129,10 @@ struct CellRuleLine {
 /// in its column, and the reading stops once the label is known to be a cell. The list of
 /// neighbours holds at most the count the rule needs.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
+    demote_section_label_cells_with(paragraphs, &mut RowReadings::default());
+}
+
+fn demote_section_label_cells_with(paragraphs: &mut [PdfParagraph], readings: &mut RowReadings) {
     let labels: Vec<(usize, f32, f32)> = paragraphs
         .iter()
         .enumerate()
@@ -4193,30 +4197,98 @@ fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
         if rows.iter().all(Option::is_none) {
             continue;
         }
-        let mut row_lefts: Vec<f32> = rows
-            .iter()
-            .flatten()
-            .flat_map(|&row| lines[baseline_window(&lines, row)].iter().map(|line| line.left))
-            .collect();
-        row_lefts.sort_by(f32::total_cmp);
-        let mut neighbours: Vec<usize> = Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS);
-        let mut in_a_column_of_rows = false;
-        for line in &lines[window] {
-            if line.paragraph == index {
-                continue;
-            }
-            if !in_a_column_of_rows {
-                let start = row_lefts.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
-                in_a_column_of_rows = row_lefts.get(start).is_some_and(|&x| starts_one_column(x, line.left));
-            }
-            if neighbours.len() < SECTION_LABEL_CELL_NEIGHBOURS && !neighbours.contains(&line.paragraph) {
-                neighbours.push(line.paragraph);
-            }
-            if in_a_column_of_rows && neighbours.len() >= SECTION_LABEL_CELL_NEIGHBOURS {
-                paragraphs[index].heading_level = None;
-                break;
-            }
+        if readings.read(&lines, window, rows).is_cell_beside(index) {
+            paragraphs[index].heading_level = None;
         }
+    }
+}
+
+/// What the lines on one baseline show about the cell rule, for any label on that baseline that
+/// has the same rows beside it.
+struct BaselineReading {
+    /// The first distinct paragraphs with a line on the baseline: one more than a label needs, so
+    /// that the label's own paragraph can be among them.
+    neighbours: Vec<usize>,
+    /// The first distinct paragraphs with a line on the baseline that starts a column of the rows.
+    aligned: Vec<usize>,
+}
+
+impl BaselineReading {
+    /// Whether the label in paragraph `label` has the neighbours and the column of rows that make
+    /// it one cell of a row.
+    fn is_cell_beside(&self, label: usize) -> bool {
+        self.neighbours.iter().filter(|&&paragraph| paragraph != label).count() >= SECTION_LABEL_CELL_NEIGHBOURS
+            && self.aligned.iter().any(|&paragraph| paragraph != label)
+    }
+}
+
+/// The baselines of the rows beside a label, as bit patterns that can key a map.
+type RowsKey = [Option<u32>; 2];
+
+/// The left edges of the lines on the rows beside a label, sorted, and the readings of the
+/// baselines, each made once.
+///
+/// A page with many labels on one baseline reads that baseline and the rows beside it once for all
+/// the labels that share them, not once for each label.
+#[derive(Default)]
+struct RowReadings {
+    row_lefts: std::collections::HashMap<RowsKey, Vec<f32>>,
+    readings: std::collections::HashMap<(usize, usize, RowsKey), BaselineReading>,
+    /// How many sorted edge lists and baseline readings were built, for the test of the reuse.
+    #[cfg(test)]
+    passes: usize,
+}
+
+impl RowReadings {
+    fn read(
+        &mut self,
+        lines: &[CellRuleLine],
+        window: std::ops::Range<usize>,
+        rows: [Option<f32>; 2],
+    ) -> &BaselineReading {
+        let key: RowsKey = rows.map(|row| row.map(f32::to_bits));
+        #[cfg(test)]
+        let passes = &mut self.passes;
+        let row_lefts = self.row_lefts.entry(key).or_insert_with(|| {
+            #[cfg(test)]
+            {
+                *passes += 1;
+            }
+            let mut lefts: Vec<f32> = rows
+                .iter()
+                .flatten()
+                .flat_map(|&row| lines[baseline_window(lines, row)].iter().map(|line| line.left))
+                .collect();
+            lefts.sort_by(f32::total_cmp);
+            lefts
+        });
+        self.readings.entry((window.start, window.end, key)).or_insert_with(|| {
+            #[cfg(test)]
+            {
+                *passes += 1;
+            }
+            let mut reading = BaselineReading {
+                neighbours: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS + 1),
+                aligned: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS),
+            };
+            for line in &lines[window] {
+                if reading.neighbours.len() <= SECTION_LABEL_CELL_NEIGHBOURS
+                    && !reading.neighbours.contains(&line.paragraph)
+                {
+                    reading.neighbours.push(line.paragraph);
+                }
+                if reading.aligned.len() < 2 && !reading.aligned.contains(&line.paragraph) {
+                    let start = row_lefts.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
+                    if row_lefts.get(start).is_some_and(|&x| starts_one_column(x, line.left)) {
+                        reading.aligned.push(line.paragraph);
+                    }
+                }
+                if reading.neighbours.len() > SECTION_LABEL_CELL_NEIGHBOURS && reading.aligned.len() >= 2 {
+                    break;
+                }
+            }
+            reading
+        })
     }
 }
 

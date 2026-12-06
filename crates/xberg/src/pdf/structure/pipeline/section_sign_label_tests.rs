@@ -991,6 +991,36 @@ fn the_scans_for_the_rows_beside_a_label_start_past_the_run_on_its_baseline() {
     );
 }
 
+/// Scaling fixture for the reading of a baseline: a row of 2,000 section labels, each in the
+/// column of one cell above it and one cell below it. All labels share their baseline and their
+/// rows, so the lines of the baseline are read once for all of them, not once for each label.
+#[test]
+fn the_labels_of_one_row_share_one_reading_of_their_baseline() {
+    const LABELS: usize = 2_000;
+    let x = |column: usize| 40.0 * column as f32;
+    let mut paragraphs: Vec<PdfParagraph> = (0..LABELS)
+        .map(|column| {
+            let mut label = placed_paragraph("\u{a7} 12", &[(x(column), 30.0, 498.0)]);
+            label.heading_level = Some(2);
+            label
+        })
+        .collect();
+    paragraphs.extend((0..LABELS).map(|column| placed_paragraph("Above", &[(x(column), 30.0, 520.0)])));
+    paragraphs.extend((0..LABELS).map(|column| placed_paragraph("Below", &[(x(column), 30.0, 476.0)])));
+    let mut readings = RowReadings::default();
+    demote_section_label_cells_with(&mut paragraphs, &mut readings);
+    assert!(
+        paragraphs[..LABELS]
+            .iter()
+            .all(|paragraph| paragraph.heading_level.is_none()),
+        "every label of the row is one cell of it"
+    );
+    assert_eq!(
+        readings.passes, 2,
+        "one list of row edges and one reading of the baseline serve all {LABELS} labels"
+    );
+}
+
 /// A line without glyphs has no left edge and takes no part in the rule, also when it belongs to
 /// the label: it must not cancel a row line of a neighbour in the count of row lines.
 #[test]
