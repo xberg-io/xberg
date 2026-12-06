@@ -167,6 +167,42 @@ fn parent_limit_does_not_truncate_an_attached_pdf() {
 }
 
 #[test]
+fn bookmark_to_a_missing_page_dictionary_respects_its_position_in_kids() {
+    use lopdf::{Document, Object, dictionary};
+
+    let mut pdf = Document::load_mem(PDF).unwrap();
+    let second = pdf.get_pages()[&2];
+    pdf.objects.remove(&second).unwrap(); // Keep the page slot in /Kids.
+    let bookmark = pdf.add_object(dictionary! {
+        "Title" => Object::string_literal("Second page"),
+        "Dest" => vec![Object::Reference(second), Object::Name(b"Fit".to_vec())],
+    });
+    let outlines = pdf.add_object(dictionary! { "Type" => "Outlines", "First" => bookmark, "Last" => bookmark });
+    pdf.catalog_mut().unwrap().set("Outlines", outlines);
+
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    for limit in [2, 1] {
+        let mut request =
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        request.pdf_page_limit = Some(limit);
+        let result = run(request, &config("native")).unwrap();
+        let uris = result.uris.unwrap_or_default();
+        let links: Vec<_> = uris
+            .iter()
+            .filter(|uri| uri.label.as_deref() == Some("Second page"))
+            .collect();
+        if limit == 2 {
+            assert_eq!(links.len(), 1);
+            assert_eq!(links[0].url, "#page=2");
+            assert_eq!(links[0].page, Some(2));
+        } else {
+            assert!(links.is_empty());
+        }
+    }
+}
+
+#[test]
 fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
     use lopdf::{Document, Object, Stream, dictionary};
 

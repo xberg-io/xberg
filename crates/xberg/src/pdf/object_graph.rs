@@ -190,16 +190,18 @@ impl PageTreeMembership {
         let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
             return false;
         };
-        let Some(node) = get_dictionary(graph, id) else {
-            return false;
-        };
-        if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
-            return false;
-        }
         if self.pages_from_kids.contains(&id) {
             return true;
         }
-        let mut parent = node.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
+        let mut parent = match get_dictionary(graph, id) {
+            Some(node) if matches!(node.get_type(), Ok(b"Page") | Err(_)) => {
+                node.get(b"Parent").ok().and_then(|p| p.as_reference().ok())
+            }
+            Some(_) => return false,
+            // PageTreeWalk counts unreadable /Kids entries as page positions.
+            // Their membership can only be established through /Kids.
+            None => None,
+        };
         let mut child = id;
         for _ in 0..=PAGE_TREE_DEPTH_LIMIT {
             // A flat tree can still establish membership via the root's /Kids.
