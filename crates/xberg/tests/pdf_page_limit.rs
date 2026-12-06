@@ -426,6 +426,12 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     );
     assert!(limited.content.contains("first choice, second choice"));
     assert!(!limited.content.contains("second page value"));
+    for unplaced in ["unplaced", "direct value"] {
+        assert!(
+            !limited.content.contains(unplaced),
+            "a truncated PDF must not splice fields that have no visible widget: {unplaced}"
+        );
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -512,6 +518,19 @@ fn page_limit_rejects_nonpositive_values_and_preserves_the_security_limit() {
                 .to_string()
                 .contains("too many pages")
         );
+    }
+}
+
+#[tokio::test]
+async fn single_input_entry_rejects_nonpositive_limits_instead_of_extracting_in_full() {
+    use xberg::core::extract::extract_with_input_options;
+
+    for invalid in [0, -1, i64::MIN] {
+        let error = extract_with_input_options(input(Some(invalid)), &config("native"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, xberg::XbergError::Validation { .. }), "{error:?}");
+        assert!(error.to_string().contains("pdf_page_limit"), "{error}");
     }
 }
 

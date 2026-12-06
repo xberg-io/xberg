@@ -1597,6 +1597,35 @@ mod tests {
         );
     }
 
+    /// The per-input PDF page limit travels on the token, so installing or keeping a token
+    /// for a timeout must not drop it.
+    #[test]
+    fn ensure_cancel_token_keeps_the_pdf_page_limit_of_a_supplied_token() {
+        let mut token = crate::cancellation::CancellationToken::new();
+        token.pdf_page_limit = Some(2);
+        let mut config = ExtractionConfig {
+            extraction_timeout_secs: Some(30),
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        config.ensure_cancel_token();
+        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
+    }
+
+    #[test]
+    fn without_pdf_limit_for_other_formats_clears_only_for_non_pdf() {
+        let mut token = crate::cancellation::CancellationToken::new();
+        token.pdf_page_limit = Some(2);
+        let config = ExtractionConfig {
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        assert!(config.without_pdf_limit_for_other_formats("application/pdf").is_none());
+        let scoped = config.without_pdf_limit_for_other_formats("application/zip").unwrap();
+        assert_eq!(scoped.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), None);
+        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
+    }
+
     /// Without a configured timeout, no internal timeout path needs an automatically
     /// installed token. A caller may still supply its own explicit cancellation token.
     #[test]
