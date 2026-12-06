@@ -61,13 +61,15 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         if let Some(engine) = self.write().get(&key) {
             return Ok(Arc::clone(engine));
         }
-        let engine = Arc::new(init()?);
-        self.write().put(key.clone(), Arc::clone(&engine));
+        let built = init().map(Arc::new);
+        if let Ok(engine) = &built {
+            self.write().put(key.clone(), Arc::clone(engine));
+        }
         self.building
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&key);
-        Ok(engine)
+        built
     }
 
     /// Remove every engine whose key matches `matches`. Returns the number removed.
@@ -257,6 +259,7 @@ mod tests {
         let result = cache.get_or_try_init("a".to_string(), || Err::<u32, _>("download failed"));
         assert_eq!(result.unwrap_err(), "download failed");
         assert_eq!(cache.len(), 0);
+        assert!(cache.building.lock().unwrap().is_empty(), "a failed build left its slot behind");
     }
 
     #[test]
