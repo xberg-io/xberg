@@ -61,26 +61,135 @@ pub(crate) fn inline_math_annotations(text: &str) -> Vec<(u32, u32)> {
     spans
 }
 
-/// Emit one run when it reads as an equation, then clear it.
+/// Emit the math of one run, then clear it. A bracket that pairs with no other is prose: it cuts
+/// the run, and each side is judged as a run of its own.
 fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
-    let leading = run.iter().take_while(|token| token.role == Role::Operator).count();
-    run.drain(..leading);
-    while run.last().is_some_and(|token| token.role == Role::Operator) {
-        run.pop();
-    }
-    let qualifies = !run_has_stray_number(text, run)
-        && !run_juxtaposes_relations(run)
-        && match run.len() {
-            0 => false,
-            1 => run[0].superscript || (run[0].relation && run_reads_as_equation(text, run)),
-            count => {
-                count <= MAX_RUN_TOKENS && run.iter().any(|token| token.relation) && run_reads_as_equation(text, run)
-            }
-        };
-    if qualifies && let (Some(first), Some(last)) = (run.first(), run.last()) {
-        spans.push((first.start as u32, last.end as u32));
+    let unpaired = unpaired_brackets(text, run);
+    for piece in split_at_brackets(text, run, &unpaired) {
+        emit_piece(text, piece, spans);
     }
     run.clear();
+}
+
+/// Emit one piece when it reads as an equation. Every bracket left in the piece pairs inside it, so
+/// a leading operator is dropped unless it opens a group, and a trailing operator is dropped unless
+/// it closes one.
+fn emit_piece(text: &str, mut piece: Vec<Token>, spans: &mut Vec<(u32, u32)>) {
+    let leading = piece
+        .iter()
+        .take_while(|token| token.role == Role::Operator && !text[token.start..token.end].starts_with(['(', '[', '{']))
+        .count();
+    piece.drain(..leading);
+    let keep = piece
+        .iter()
+        .rposition(|token| token.role != Role::Operator || text[token.start..token.end].ends_with([')', ']', '}']))
+        .map_or(0, |last| last + 1);
+    piece.truncate(keep);
+    let qualifies = !run_has_stray_number(text, &piece)
+        && !run_juxtaposes_relations(&piece)
+        && match piece.len() {
+            0 => false,
+            1 => piece[0].superscript || (piece[0].relation && run_reads_as_equation(text, &piece)),
+            count => {
+                count <= MAX_RUN_TOKENS
+                    && piece.iter().any(|token| token.relation)
+                    && run_reads_as_equation(text, &piece)
+            }
+        };
+    if qualifies && let (Some(first), Some(last)) = (piece.first(), piece.last()) {
+        spans.push((first.start as u32, last.end as u32));
+    }
+}
+
+/// A bracket that the scan has read and not yet paired.
+struct OpenBracket {
+    ch: char,
+    at: usize,
+    /// Commas read since it opened, outside every group nested in it.
+    commas: usize,
+}
+
+/// Whether the bracket `first` and the later bracket `second` bound one group. The same kind
+/// pairs (`(` `)`). A round and a square bracket pair when exactly one comma separates the
+/// endpoints of the group: `[0, 1)` and `(0, 1]`, and the reversed `]0, 1[`. A brace pairs
+/// with a brace only.
+fn brackets_pair(first: char, second: char, commas: usize) -> bool {
+    match (first, second) {
+        ('(', ')') | ('[', ']') | ('{', '}') => true,
+        ('(', ']') | ('[', ')') | (']', '[') => commas == 1,
+        _ => false,
+    }
+}
+
+/// Byte offsets of the brackets in `run` that pair with no other bracket, in order.
+///
+/// One pass with a stack of open brackets. A bracket pairs with the one on top of the stack when
+/// [`brackets_pair`] says so. A closer that does not pair leaves every bracket still open
+/// unpaired, as it is itself, so a later matching closer cannot reach across it. A `]` that does
+/// not pair stays on the stack, because it can open the reversed interval `]0, 1[`. ~keep
+fn unpaired_brackets(text: &str, run: &[Token]) -> Vec<usize> {
+    let (Some(first), Some(last)) = (run.first(), run.last()) else {
+        return Vec::new();
+    };
+    let mut open: Vec<OpenBracket> = Vec::new();
+    let mut unpaired = Vec::new();
+    for (offset, ch) in text[first.start..last.end].char_indices() {
+        let at = first.start + offset;
+        if ch == ',' {
+            if let Some(top) = open.last_mut() {
+                top.commas += 1;
+            }
+        } else if !is_bracket(ch) {
+            continue;
+        } else if open.last().is_some_and(|top| brackets_pair(top.ch, ch, top.commas)) {
+            open.pop();
+        } else if matches!(ch, '(' | '[' | '{' | ']') {
+            if ch == ']' {
+                unpaired.extend(open.drain(..).map(|bracket| bracket.at));
+            }
+            open.push(OpenBracket { ch, at, commas: 0 });
+        } else {
+            unpaired.extend(open.drain(..).map(|bracket| bracket.at));
+            unpaired.push(at);
+        }
+    }
+    unpaired.extend(open.drain(..).map(|bracket| bracket.at));
+    unpaired.sort_unstable();
+    unpaired
+}
+
+/// The pieces of `run` between the brackets at `unpaired`. A token that holds one is cut into the
+/// text before and after it, and each part is classified again on its own; the bracket itself
+/// stays prose and ends the piece.
+fn split_at_brackets(text: &str, run: &[Token], unpaired: &[usize]) -> Vec<Vec<Token>> {
+    fn add_token(pieces: &mut Vec<Vec<Token>>, token: Option<Token>) {
+        match (token, pieces.last_mut()) {
+            (Some(token), Some(piece)) => piece.push(token),
+            _ => pieces.push(Vec::new()),
+        }
+    }
+    fn add_part(text: &str, from: usize, to: usize, pieces: &mut Vec<Vec<Token>>) {
+        if from < to {
+            add_token(pieces, classify_token(&text[from..to], from, to));
+        }
+    }
+    let mut pieces: Vec<Vec<Token>> = vec![Vec::new()];
+    let mut next = 0usize;
+    for token in run {
+        if unpaired.get(next).is_none_or(|&at| at >= token.end) {
+            add_token(&mut pieces, Some(*token));
+            continue;
+        }
+        let mut from = token.start;
+        while let Some(&at) = unpaired.get(next).filter(|&&at| at < token.end) {
+            add_part(text, from, at, &mut pieces);
+            pieces.push(Vec::new());
+            from = at + 1;
+            next += 1;
+        }
+        add_part(text, from, token.end, &mut pieces);
+    }
+    pieces
 }
 
 /// Byte ranges of bracketed reference lists (`[45, 48]`, `[3-5]`).
@@ -768,13 +877,201 @@ fn is_math_punctuation(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_math_annotations, relations_join_operands, relations_side_by_side};
+    use super::{
+        Token, inline_math_annotations, relations_join_operands, relations_side_by_side, split_at_brackets, tokenize,
+        unpaired_brackets,
+    };
 
     fn spans(text: &str) -> Vec<&str> {
         inline_math_annotations(text)
             .into_iter()
             .map(|(start, end)| &text[start as usize..end as usize])
             .collect()
+    }
+
+    #[test]
+    fn should_end_a_run_before_an_opening_bracket_it_does_not_close() {
+        assert_eq!(
+            spans("when (M \u{2212} m + 1)2 \u{2192} \u{3bb} > 0 (t is a real variable)."),
+            ["(M \u{2212} m + 1)2 \u{2192} \u{3bb} > 0"]
+        );
+        assert_eq!(spans("then x = 0 [t is a real variable]."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 {t is a real variable}."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_drop_the_operator_a_trimmed_opening_bracket_leaves_at_the_end() {
+        assert_eq!(spans("then x = 0 + (t is a real variable)."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_drop_the_operator_that_ends_a_run_with_balanced_brackets() {
+        assert_eq!(spans("then x = (0) + is true."), ["x = (0)"]);
+    }
+
+    #[test]
+    fn should_not_close_a_bracket_with_a_closer_of_another_kind() {
+        assert_eq!(spans("then x = 0 (t] is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_of_another_kind_even_when_a_matching_closer_follows_it() {
+        assert!(spans("then x = (0]) is true.").is_empty());
+        assert_eq!(spans("then x = 0 (a] b) is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 (a} b) is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 {a] b, c[ d} is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_that_the_open_bracket_on_top_does_not_match() {
+        assert_eq!(spans("then x = 0 ((a] is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 [(a] ) is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_stop_at_a_closer_with_no_opener() {
+        assert_eq!(spans("then x = 0 ) is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0) is true."), ["x = 0"]);
+    }
+
+    #[test]
+    fn should_keep_a_spaced_bracket_pair_that_ends_the_run() {
+        assert_eq!(spans("then x = ( 0 ) is true."), ["x = ( 0 )"]);
+        assert_eq!(spans("then x = [ 0 ] is true."), ["x = [ 0 ]"]);
+        assert_eq!(spans("then ( x = 0 ) is true."), ["( x = 0 )"]);
+    }
+
+    #[test]
+    fn should_keep_a_trailing_arithmetic_operator_outside_a_spaced_bracket_pair() {
+        assert_eq!(spans("then x = ( 0 ) + is true."), ["x = ( 0 )"]);
+        assert!(spans("then x = ( 0 + is true.").is_empty());
+    }
+
+    #[test]
+    fn should_keep_a_bracket_the_run_closes_inside_the_run() {
+        assert_eq!(spans("then x = 0 (t) is true."), ["x = 0 (t)"]);
+        assert_eq!(spans("then x \u{2208} [0, 1] and more."), ["x \u{2208} [0, 1]"]);
+        assert_eq!(spans("then (x = 0) is true."), ["(x = 0)"]);
+    }
+
+    #[test]
+    fn should_read_a_long_spaced_run_once_when_every_bracket_is_unpaired() {
+        let text = format!("x = ({}", " 1 +".repeat(8000));
+        let run: Vec<Token> = tokenize(&text).into_iter().map_while(|token| token).collect();
+        assert!(run.len() > 10_000, "the run holds {} tokens", run.len());
+        assert_eq!(unpaired_brackets(&text, &run).len(), 1);
+        let openers = format!("x = {}", "( ".repeat(8000));
+        let run: Vec<Token> = tokenize(&openers).into_iter().map_while(|token| token).collect();
+        let unpaired = unpaired_brackets(&openers, &run);
+        assert_eq!(unpaired.len(), 8000);
+        assert!(split_at_brackets(&openers, &run, &unpaired).len() > 8000);
+        assert!(spans(&text).is_empty());
+    }
+
+    #[test]
+    fn should_cut_at_the_first_opening_bracket_when_a_second_one_follows_it() {
+        assert_eq!(spans("then x = 0 (t and (u is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 (t) and (u is true."), ["x = 0 (t)"]);
+    }
+
+    #[test]
+    fn should_keep_the_math_after_an_opener_that_closes_in_prose() {
+        assert_eq!(spans("then (x = 0 and y is true)"), ["x = 0"]);
+        assert_eq!(spans("then ( x = 0 is true."), ["x = 0"]);
+        assert_eq!(
+            spans("The field vanishes as (t \u{2208} [0, T) holds at the boundary)."),
+            ["t \u{2208} [0, T)"]
+        );
+        assert_eq!(
+            spans("We take the bound (F(x) = P(X \u{2264} x) holds in this study)."),
+            ["F(x) = P(X \u{2264} x)"]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_math_before_a_closer_that_opens_in_prose() {
+        assert_eq!(spans("Choose a value (for example x = 0) in this range."), ["x = 0"]);
+        assert_eq!(spans("then x \u{2208} [0, 1)) is true."), ["x \u{2208} [0, 1)"]);
+        assert_eq!(
+            spans("The field vanishes (for example B = 0) at the boundary."),
+            ["B = 0"]
+        );
+        assert_eq!(
+            spans("Pick a sample size (for example n = 30) in this study."),
+            ["n = 30"]
+        );
+        assert_eq!(
+            spans("Pick a size (for example x = ( 0 )) in this study."),
+            ["x = ( 0 )"]
+        );
+    }
+
+    #[test]
+    fn should_pair_a_half_open_interval_written_with_two_bracket_kinds() {
+        assert_eq!(spans("then x \u{2208} [0, 1) is true."), ["x \u{2208} [0, 1)"]);
+        assert_eq!(spans("then x \u{2208} (0, 1] is true."), ["x \u{2208} (0, 1]"]);
+        assert_eq!(spans("then x\u{2208}[0,1) is true."), ["x\u{2208}[0,1)"]);
+        assert_eq!(
+            spans("then x \u{2208} (\u{2212}\u{221e}, 0] is true."),
+            ["x \u{2208} (\u{2212}\u{221e}, 0]"]
+        );
+        assert_eq!(spans("then x \u{2208} [0, (1)) is true."), ["x \u{2208} [0, (1))"]);
+        assert_eq!(
+            spans("then x \u{2208} [0, 1) \u{222a} (2, 3] is true."),
+            ["x \u{2208} [0, 1) \u{222a} (2, 3]"]
+        );
+        assert_eq!(
+            spans("For every time t \u{2208} [0, T) the field stays constant."),
+            ["t \u{2208} [0, T)"]
+        );
+        assert_eq!(
+            spans("In the sample we take p \u{2208} (0, 1] as the bound."),
+            ["p \u{2208} (0, 1]"]
+        );
+    }
+
+    #[test]
+    fn should_pair_a_spaced_half_open_interval() {
+        assert_eq!(spans("then x \u{2208} [ 0, 1 ) is true."), ["x \u{2208} [ 0, 1 )"]);
+        assert_eq!(spans("then x \u{2208} ( 0, 1 ] is true."), ["x \u{2208} ( 0, 1 ]"]);
+        assert!(spans("then x \u{2208} [ 0 , 1 ) is true.").is_empty());
+    }
+
+    #[test]
+    fn should_count_only_the_commas_of_the_group_itself_for_an_interval() {
+        assert_eq!(
+            spans("then x \u{2208} [0, (1, 2)) is true."),
+            ["x \u{2208} [0, (1, 2))"]
+        );
+        assert!(spans("then x \u{2208} [0, 1, (2, 3)) is true.").is_empty());
+    }
+
+    #[test]
+    fn should_pair_a_reversed_interval() {
+        assert_eq!(spans("then x \u{2208} ]0, 1[ is true."), ["x \u{2208} ]0, 1["]);
+        assert!(spans("then x \u{2208} ]0, 1, 2[ is true.").is_empty());
+    }
+
+    #[test]
+    fn should_read_both_sides_of_a_stray_closer_as_separate_runs() {
+        assert_eq!(spans("then x = 0) y = 1 is true."), ["x = 0", "y = 1"]);
+    }
+
+    #[test]
+    fn should_cut_each_line_at_its_own_unpaired_brackets() {
+        assert_eq!(spans("then x = 0) is true.\nthen y = 1) is true."), ["x = 0", "y = 1"]);
+        assert_eq!(spans("then x = 0 caf)e is true."), ["x = 0"]);
+        assert_eq!(spans("then (x = 0\nthen y = 1) is true."), ["x = 0", "y = 1"]);
+    }
+
+    #[test]
+    fn should_not_pair_two_bracket_kinds_around_anything_but_two_endpoints() {
+        assert!(spans("then x = (0]) is true.").is_empty());
+        assert!(spans("then x \u{2208} [0, 1, 2) is true.").is_empty());
+        assert!(spans("then x = (0] is true.").is_empty());
+        assert!(spans("then x = [0) is true.").is_empty());
+        assert!(spans("then x \u{2208} {0, 1) is true.").is_empty());
+        assert!(spans("then x = [0, 1, (2)) is true.").is_empty());
     }
 
     #[test]

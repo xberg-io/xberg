@@ -3222,7 +3222,7 @@ pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, 
     let Some(body) = row_body_size(segments, bracket, index) else {
         return false;
     };
-    body <= bracket.font_size && bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
+    bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
 }
 
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
