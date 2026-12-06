@@ -26,11 +26,12 @@ function extractBatchWithInputOptions(inputs, config) {
       );
       return Promise.reject(error);
     }
-    checked[i] = {
-      input: options.input,
-      useLayoutForMarkdown: options.useLayoutForMarkdown,
-      pdfPageLimit: limit,
-    };
+    // Reuse the validated value and let N-API read other fields on demand.
+    checked[i] = new Proxy(options, {
+      get(target, key) {
+        return key === "pdfPageLimit" ? limit : Reflect.get(target, key);
+      },
+    });
   }
   return binding.extractBatchWithInputOptions(checked, config);
 }

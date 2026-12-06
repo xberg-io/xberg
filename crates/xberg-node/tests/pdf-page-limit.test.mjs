@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import esm, { extractBatchWithInputOptions, extractBatchWithInputOptionsJson } from "@xberg-io/xberg";
 
-const xberg = createRequire(import.meta.url)("@xberg-io/xberg");
+const require = createRequire(import.meta.url);
+const xberg = require("@xberg-io/xberg");
 
 const fixture = new URL("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf", import.meta.url);
 
@@ -73,6 +74,28 @@ test("typed options ignore unrelated getters when no page limit is set", async (
   const result = await extractBatchWithInputOptions([options], { useCache: false });
   assert.deepEqual(result.errors ?? [], []);
   assert.equal(result.results[0].content, "Hello");
+});
+
+test("forwards future binding fields without evaluating other getters", async (t) => {
+  class Options {
+    #value = "future value";
+    get futureField() {
+      return this.#value;
+    }
+    get auxiliary() {
+      throw new Error("unexpected access to auxiliary");
+    }
+  }
+  const options = new Options();
+  let reads = 0;
+  Object.defineProperty(options, "pdfPageLimit", { get: () => ++reads });
+  Object.freeze(options);
+  t.mock.method(require("../index.js"), "extractBatchWithInputOptions", async ([forwarded]) => {
+    assert.equal(forwarded.futureField, "future value");
+    assert.equal(forwarded.pdfPageLimit, 1);
+  });
+  await extractBatchWithInputOptions([options], {});
+  assert.equal(reads, 1);
 });
 
 test("legacy argument conversion errors are synchronous", () => {
