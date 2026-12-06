@@ -471,6 +471,7 @@ mod tests {
         // A model serialized before `paragraphs_before` existed has no such field.
         let legacy: HwpTable = serde_json::from_str(r#"{"rows": [["old", "x"], ["y", "z"]]}"#).unwrap();
         assert_eq!(legacy.paragraphs_before, usize::MAX);
+        assert_eq!(HwpTable::default().paragraphs_before, usize::MAX);
 
         let section = Section {
             paragraphs: vec![text_paragraph("Title"), text_paragraph("Body")],

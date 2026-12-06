@@ -45,7 +45,7 @@ pub struct Section {
 /// A table extracted from a `HWPTAG_TABLE` record and its nested `HWPTAG_LIST_HEADER`
 /// cells.
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HwpTable {
     /// Cell text, as a row-major grid (`rows[r][c]`). Cells covered by a merged
     /// (rowspan/colspan > 1) neighbor are empty strings rather than omitted, so every
@@ -57,9 +57,19 @@ pub struct HwpTable {
     ///
     /// A model serialized before this field existed has none. It deserializes to
     /// `usize::MAX`, which places the table after all of the section's paragraphs, where
-    /// tables were placed before positions were recorded.
+    /// tables were placed before positions were recorded. `HwpTable::default()` uses the
+    /// same value.
     #[serde(default = "HwpTable::after_all_paragraphs")]
     pub paragraphs_before: usize,
+}
+
+impl Default for HwpTable {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            paragraphs_before: Self::after_all_paragraphs(),
+        }
+    }
 }
 
 impl HwpTable {
