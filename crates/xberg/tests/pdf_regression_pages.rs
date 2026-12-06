@@ -885,77 +885,146 @@ mod input_checks {
         assert_eq!(failures, vec!["b.pdf: no output"]);
     }
 
-    fn record_variant(snapshots: &Path, page_stem: &str, file: &str, text: &str) {
-        let dir = snapshots.join(VARIANTS_DIR).join(page_stem);
-        std::fs::create_dir_all(&dir).expect("create the variants folder");
-        std::fs::write(dir.join(file), text).expect("write a variant");
-    }
+    /// The recorded variants of a page. Only the OCR route records any, so these tests build with its
+    /// features and run in its focused suite.
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    mod variants {
+        use super::*;
 
-    #[test]
-    fn a_page_passes_on_any_recorded_variant() {
-        let dir = corpus(&[("a.md", "golden"), ("b.md", "same")]);
-        record_variant(dir.path(), "a", "variant-b.md", "second");
-        record_variant(dir.path(), "a", "variant-c.md", "third");
-        let expected = list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]);
-        for text in ["golden", "second", "third"] {
-            let failures = compare_outputs(&[output("a.pdf", text), output("b.pdf", "same")], &expected, dir.path());
-            assert!(failures.is_empty(), "{text}: {failures:?}");
+        fn record_variant(snapshots: &Path, page_stem: &str, file: &str, text: &str) {
+            let dir = snapshots.join(VARIANTS_DIR).join(page_stem);
+            std::fs::create_dir_all(&dir).expect("create the variants folder");
+            std::fs::write(dir.join(file), text).expect("write a variant");
         }
-        let failures = compare_outputs(
-            &[output("a.pdf", "golden"), output("b.pdf", "second")],
-            &expected,
-            dir.path(),
-        );
-        assert_eq!(
-            failures.len(),
-            1,
-            "a variant of one page must not admit another: {failures:?}"
-        );
-    }
 
-    #[test]
-    fn a_page_matching_no_variant_fails_and_prints_it() {
-        let dir = corpus(&[("a.md", "x\ny")]);
-        record_variant(dir.path(), "a", "variant-b.md", "x\nw");
-        let failures = compare_outputs(
-            &[output("a.pdf", "x\nz\ntail")],
-            &list(&[("a.pdf", HASH_A)]),
-            dir.path(),
-        );
-        assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(
-            failures[0].starts_with(r#"a: line 2: expected "y", actual "z""#),
-            "{failures:?}"
-        );
-        assert!(
-            failures[0].contains("\nx\nz\ntail\n"),
-            "the failure must hold the whole output: {failures:?}"
-        );
-    }
+        #[test]
+        fn a_page_passes_on_any_recorded_variant() {
+            let dir = corpus(&[("a.md", "golden"), ("b.md", "same")]);
+            record_variant(dir.path(), "a", "variant-b.md", "second");
+            record_variant(dir.path(), "a", "variant-c.md", "third");
+            let expected = list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]);
+            for text in ["golden", "second", "third"] {
+                let failures =
+                    compare_outputs(&[output("a.pdf", text), output("b.pdf", "same")], &expected, dir.path());
+                assert!(failures.is_empty(), "{text}: {failures:?}");
+            }
+            let failures = compare_outputs(
+                &[output("a.pdf", "golden"), output("b.pdf", "second")],
+                &expected,
+                dir.path(),
+            );
+            assert_eq!(
+                failures.len(),
+                1,
+                "a variant of one page must not admit another: {failures:?}"
+            );
+        }
 
-    #[test]
-    fn write_mode_keeps_a_golden_whose_output_is_a_recorded_variant() {
-        let dir = corpus(&[("a.md", "golden")]);
-        record_variant(dir.path(), "a", "variant-b.md", "second");
-        write_golden(dir.path(), "a.pdf", "second");
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
-            "golden"
-        );
-        write_golden(dir.path(), "a.pdf", "third");
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
-            "third"
-        );
-    }
+        #[test]
+        fn a_page_matching_no_variant_fails_and_prints_it() {
+            let dir = corpus(&[("a.md", "x\ny")]);
+            record_variant(dir.path(), "a", "variant-b.md", "x\nw");
+            let failures = compare_outputs(
+                &[output("a.pdf", "x\nz\ntail")],
+                &list(&[("a.pdf", HASH_A)]),
+                dir.path(),
+            );
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            assert!(
+                failures[0].starts_with(r#"a: line 2: expected "y", actual "z""#),
+                "{failures:?}"
+            );
+            assert!(
+                failures[0].contains("\nx\nz\ntail\n"),
+                "the failure must hold the whole output: {failures:?}"
+            );
+        }
 
-    #[test]
-    fn a_variant_without_a_listed_page_fails() {
-        let dir = corpus(&[("a.md", "")]);
-        record_variant(dir.path(), "a", "variant-b.md", "");
-        record_variant(dir.path(), "old", "variant-b.md", "");
-        let problems = check_snapshots(dir.path(), &list(&[("a.pdf", HASH_A)]));
-        assert_eq!(problems, vec!["variants/old: variant of no listed page"]);
+        #[test]
+        fn write_mode_keeps_a_golden_whose_output_is_a_recorded_variant() {
+            let dir = corpus(&[("a.md", "golden")]);
+            record_variant(dir.path(), "a", "variant-b.md", "second");
+            write_golden(dir.path(), "a.pdf", "second");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
+                "golden"
+            );
+            write_golden(dir.path(), "a.pdf", "third");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
+                "third"
+            );
+        }
+
+        #[test]
+        fn a_variant_without_a_listed_page_fails() {
+            let dir = corpus(&[("a.md", "")]);
+            record_variant(dir.path(), "a", "variant-b.md", "");
+            record_variant(dir.path(), "old", "variant-b.md", "");
+            let problems = check_snapshots(dir.path(), &list(&[("a.pdf", HASH_A)]));
+            assert_eq!(problems, vec!["variants/old: variant of no listed page"]);
+        }
+
+        /// The output of one page compared with its golden and one variant, as the failures it yields.
+        fn failures_against_a_variant(variant: &str, actual: &str) -> Vec<String> {
+            let dir = corpus(&[("a.md", "golden")]);
+            record_variant(dir.path(), "a", "variant-b.md", variant);
+            compare_outputs(&[output("a.pdf", actual)], &list(&[("a.pdf", HASH_A)]), dir.path())
+        }
+
+        #[test]
+        fn a_variant_differing_only_in_trailing_whitespace_does_not_match() {
+            let variant = "one two\nthree\n";
+            assert!(failures_against_a_variant(variant, variant).is_empty());
+            for actual in [
+                "one two\nthree",
+                "one two\nthree\n\n",
+                "one two\nthree \n",
+                "one two \nthree\n",
+            ] {
+                let failures = failures_against_a_variant(variant, actual);
+                assert_eq!(failures.len(), 1, "{actual:?} matched the variant {variant:?}");
+            }
+        }
+
+        #[test]
+        fn an_empty_or_partial_output_does_not_match_a_variant() {
+            let variant = "one two\nthree\n";
+            for actual in ["", "one two", "two\nthree\n", "one\nthree\n"] {
+                let failures = failures_against_a_variant(variant, actual);
+                assert_eq!(failures.len(), 1, "{actual:?} matched the variant {variant:?}");
+            }
+        }
+
+        /// A real OCR write of a listed page keeps a golden that differs from the output while the output
+        /// is a recorded variant of the page, and replaces the golden once that variant is gone.
+        #[test]
+        fn write_mode_keeps_the_golden_of_a_page_read_as_a_variant() {
+            let Some(page) = crate::route_witnesses::listed_page(crate::route_witnesses::SCAN) else {
+                return;
+            };
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (pages, snapshots) = (dir.path().join("pages"), dir.path().join("snapshots"));
+            let name = file_name(&page);
+            std::fs::create_dir_all(&pages).expect("create the pages folder");
+            std::fs::copy(&page, pages.join(&name)).expect("copy the page");
+            let expected = list(&[(name.as_str(), sha256_hex(&page).as_str())]);
+            let read = extract_with(&page, Route::OcrLayout).expect("an OCR read of the page");
+            let golden = snapshots.join(snapshot_name(&name));
+            std::fs::create_dir_all(&snapshots).expect("create the snapshots folder");
+            std::fs::write(&golden, "an older golden").expect("write the golden");
+            record_variant(&snapshots, stem(&name), "variant-b.md", &read);
+            let list_path = dir.path().join("list.sha256");
+            write_goldens(&pages, &list_path, &snapshots, &expected, Route::OcrLayout);
+            assert_eq!(
+                std::fs::read_to_string(&golden).expect("golden"),
+                "an older golden",
+                "the write replaced the golden of a page whose output is a recorded variant"
+            );
+            std::fs::remove_dir_all(snapshots.join(VARIANTS_DIR)).expect("remove the variants");
+            write_goldens(&pages, &list_path, &snapshots, &expected, Route::OcrLayout);
+            assert_eq!(std::fs::read_to_string(&golden).expect("golden"), read);
+        }
     }
 }
 
@@ -970,13 +1039,13 @@ mod route_witnesses {
     use xberg::types::{ExtractionMethod, OcrElementConfig, ProcessingWarning};
 
     /// A page of scanned print: only OCR yields most of its text.
-    const SCAN: &str = "usgs-ofr20221090-p7.pdf";
+    pub(super) const SCAN: &str = "usgs-ofr20221090-p7.pdf";
     /// A page whose third table exists only when the staged layout model loads and finds it.
     const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
     const TABLE_PAGE_TABLES: usize = 3;
 
     /// The page's path once its hash matches the committed list, or `None` for a local opt-out.
-    fn listed_page(name: &str) -> Option<PathBuf> {
+    pub(super) fn listed_page(name: &str) -> Option<PathBuf> {
         if switch(SKIP_VAR) {
             assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
             eprintln!("Skipping route witness: {SKIP_VAR}=1 (local opt-out)");
@@ -1072,7 +1141,8 @@ mod route_witnesses {
     }
 
     /// One element read by Tesseract must not vouch for another: the read cut to two elements
-    /// fails when the second carries no backend, a backend that is not a string, or another engine.
+    /// fails when the second carries no backend, a backend that is not a string, or another engine,
+    /// also one whose name holds "tesseract" after a prefix.
     #[test]
     fn scan_witness_refuses_an_untagged_ocr_element() {
         let Some(page) = listed_page(SCAN) else { return };
@@ -1082,7 +1152,8 @@ mod route_witnesses {
         elements.truncate(2);
         let problems = scan_problems(&two);
         assert!(problems.is_empty(), "two Tesseract elements must pass: {problems:?}");
-        for backend in [None, Some(serde_json::json!(7)), Some(serde_json::json!("paddleocr"))] {
+        let others = ["paddleocr", "paddleocr-tesseract"].map(|name| Some(serde_json::json!(name)));
+        for backend in [None, Some(serde_json::json!(7))].into_iter().chain(others) {
             let mut cut = two.clone();
             let metadata = &mut cut.ocr_elements.as_mut().expect("two elements")[1].backend_metadata;
             match backend.clone() {
