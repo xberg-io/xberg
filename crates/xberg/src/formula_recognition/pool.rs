@@ -127,6 +127,12 @@ static RECOGNIZERS: std::sync::Mutex<ResourcePool<PooledRecognizer>> =
     std::sync::Mutex::new(ResourcePool::new(RECOGNIZER_SLOTS));
 static RECOGNIZER_READY: std::sync::Condvar = std::sync::Condvar::new();
 
+#[cfg(test)]
+thread_local! {
+    // ~keep Use real CPU model sessions for the Auto cache key without relying on a particular GPU.
+    static LOAD_TEST_MODELS_ON_CPU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Borrow the pooled recognizer that matches `accel`, loading (model download
 /// included) or rebuilding it when no idle slot does.
 ///
@@ -139,7 +145,15 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
         |pooled| pooled.acceleration.as_ref() == accel,
         || {
             let paths = models_for_load().inspect_err(|_| record_init_failure(FailureScope::Models))?;
-            let loaded = FormulaRecognizer::load(&paths, accel);
+            #[cfg(test)]
+            let test_cpu = LOAD_TEST_MODELS_ON_CPU
+                .get()
+                .then(crate::ort_discovery::cpu_retry_acceleration);
+            #[cfg(test)]
+            let load_acceleration = test_cpu.as_ref().or(accel);
+            #[cfg(not(test))]
+            let load_acceleration = accel;
+            let loaded = FormulaRecognizer::load(&paths, load_acceleration);
             record_session_outcome(accel, loaded.is_ok());
             match loaded {
                 Ok(recognizer) => Ok(PooledRecognizer {
@@ -168,12 +182,13 @@ mod tests {
 
     #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
     mod cpu_retry {
-        use super::super::RECOGNIZERS;
+        use super::super::{LOAD_TEST_MODELS_ON_CPU, RECOGNIZERS};
         use crate::core::config::acceleration::ExecutionProviderType;
         use crate::formula_recognition::{
             FormulaModelPaths, cooldown_tests::Fixture, ensure_models, formula_crop::render_test_formula,
-            recognize_crop_pooled, recognize_with_cpu_retry,
+            recognize_crop_pooled_with, recognize_with_cpu_retry,
         };
+        use crate::layout::error::LayoutError;
         use std::sync::PoisonError;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -189,6 +204,7 @@ mod tests {
         impl FreshPool {
             fn new() -> Self {
                 Self::clear_idle();
+                LOAD_TEST_MODELS_ON_CPU.set(true);
                 Self
             }
 
@@ -200,6 +216,7 @@ mod tests {
         impl Drop for FreshPool {
             fn drop(&mut self) {
                 Self::clear_idle();
+                LOAD_TEST_MODELS_ON_CPU.set(false);
             }
         }
 
@@ -215,27 +232,34 @@ mod tests {
             let blank = image::RgbImage::from_pixel(96, 48, image::Rgb([255; 3]));
             let recover = |crop: &image::RgbImage| {
                 let (latex, warning) = recognize_with_cpu_retry(None, |attempt| {
-                    if attempt.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu) {
-                        recognize_crop_pooled(crop, attempt)
-                    } else {
-                        Err("simulated automatic provider failure".to_owned())
-                    }
+                    recognize_crop_pooled_with(crop, attempt, |recognizer, crop| {
+                        if attempt.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu) {
+                            recognizer.recognize(crop)
+                        } else {
+                            Err(LayoutError::Ort(ort::Error::new_with_code(
+                                ort::ErrorCode::ExecutionProviderFailure,
+                                "simulated automatic provider failure after its session loads",
+                            )))
+                        }
+                    })
                 })
                 .expect("the real CPU model must recover the crop");
-                let warning = warning.expect("the first failure must be retained");
+                let warning = warning.expect("the provider failure must be reported");
                 assert_eq!(warning.source, "formula_recognition");
-                assert!(warning.message.contains("simulated automatic provider failure"));
-                latex
+                assert!(warning.message.contains("recovered on CPU"));
+                (latex, warning)
             };
 
-            let latex = recover(&formula).expect("a formula-shaped crop yields LaTeX");
+            let (latex, first_warning) = recover(&formula);
+            let latex = latex.expect("a formula-shaped crop yields LaTeX");
             assert!(!latex.is_empty());
-            assert_eq!(recover(&blank), None);
-            assert_eq!(recover(&formula).as_deref(), Some(latex.as_str()));
+            assert!(first_warning.message.contains("simulated automatic provider failure"));
+            assert_eq!(recover(&blank).0, None);
+            assert_eq!(recover(&formula).0.as_deref(), Some(latex.as_str()));
             assert_eq!(
                 MODEL_LOADS.load(Ordering::SeqCst),
-                1,
-                "all three crops used one model load"
+                2,
+                "load the automatic session once and reuse one CPU session across all crops"
             );
         }
     }
