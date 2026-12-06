@@ -224,6 +224,8 @@ mod tests {
                 table_count: None,
                 formula_edit_distance_hungarian: None,
                 formula_count: None,
+                cer: None,
+                wer: None,
             }),
             iterations: vec![],
             statistics: None,

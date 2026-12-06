@@ -14319,7 +14319,6 @@ const _: fn() = || {
         let _: Option<crate::ContentFilterConfig> = ExtractionConfig.content_filter;
         let _: Option<crate::ImageExtractionConfig> = ExtractionConfig.images;
         let _: Option<crate::PdfConfig> = ExtractionConfig.pdf_options;
-        let _: Option<crate::SpreadsheetConfig> = ExtractionConfig.spreadsheet_options;
         let _: Option<crate::TokenReductionOptions> = ExtractionConfig.token_reduction;
         let _: Option<crate::LanguageDetectionConfig> = ExtractionConfig.language_detection;
         let _: Option<crate::PageConfig> = ExtractionConfig.pages;
@@ -14361,6 +14360,7 @@ const _: fn() = || {
         let _: Option<crate::ChunkClassificationConfig> = ExtractionConfig.chunk_classification;
         let _: Option<crate::CaptioningConfig> = ExtractionConfig.captioning;
         let _: Option<bool> = ExtractionConfig.qr_codes;
+        let _: Option<crate::SpreadsheetConfig> = ExtractionConfig.spreadsheet_options;
     }
     {
         let ExtractionDiff = None::<crate::ExtractionDiff>.unwrap();
@@ -14416,7 +14416,6 @@ const _: fn() = || {
         let _: Option<crate::ContentFilterConfig> = FileExtractionConfig.content_filter;
         let _: Option<crate::ImageExtractionConfig> = FileExtractionConfig.images;
         let _: Option<crate::PdfConfig> = FileExtractionConfig.pdf_options;
-        let _: Option<crate::SpreadsheetConfig> = FileExtractionConfig.spreadsheet_options;
         let _: Option<crate::TokenReductionOptions> = FileExtractionConfig.token_reduction;
         let _: Option<crate::LanguageDetectionConfig> = FileExtractionConfig.language_detection;
         let _: Option<crate::PageConfig> = FileExtractionConfig.pages;
@@ -14442,6 +14441,7 @@ const _: fn() = || {
         let _: Option<crate::ChunkClassificationConfig> = FileExtractionConfig.chunk_classification;
         let _: Option<crate::CaptioningConfig> = FileExtractionConfig.captioning;
         let _: Option<bool> = FileExtractionConfig.qr_codes;
+        let _: Option<crate::SpreadsheetConfig> = FileExtractionConfig.spreadsheet_options;
     }
     {
         let Footnote = None::<crate::Footnote>.unwrap();
@@ -15204,6 +15204,7 @@ const _: fn() = || {
         let _: Option<crate::OcrPipelineConfig> = OcrConfig.pipeline;
         let _: Option<bool> = OcrConfig.auto_rotate;
         let _: crate::VlmFallbackPolicy = OcrConfig.vlm_fallback;
+        let _: Option<i64> = OcrConfig.vlm_escalation_max_pages;
         let _: Option<crate::LlmConfig> = OcrConfig.vlm_config;
         let _: Option<String> = OcrConfig.vlm_prompt;
         let _: Option<crate::AccelerationConfig> = OcrConfig.acceleration;
@@ -15498,6 +15499,8 @@ const _: fn() = || {
         let _: i64 = PatternMatch.end;
         let _: crate::PiiCategory = PatternMatch.category;
         let _: String = PatternMatch.text;
+        let _: Option<String> = PatternMatch.country;
+        let _: Option<String> = PatternMatch.identifier;
     }
     {
         let PdfAnnotation = None::<crate::PdfAnnotation>.unwrap();
@@ -15578,6 +15581,14 @@ const _: fn() = || {
         crate::PiiCategory::Custom { field0 } => {
             let _: String = field0;
         }
+        crate::PiiCategory::NationalId => {}
+        crate::PiiCategory::TaxId => {}
+        crate::PiiCategory::SocialSecurityId => {}
+        crate::PiiCategory::HealthInsuranceId => {}
+        crate::PiiCategory::IdentityDocument => {}
+        crate::PiiCategory::PassportNumber => {}
+        crate::PiiCategory::DriverLicense => {}
+        crate::PiiCategory::VatId => {}
     }
     {
         let PixelDimensions = None::<crate::PixelDimensions>.unwrap();
@@ -15758,6 +15769,7 @@ const _: fn() = || {
         let _: Option<f64> = RedactionConfig.min_score;
         let _: Option<String> = RedactionConfig.findings_path;
         let _: crate::RedactionOffsetEncoding = RedactionConfig.findings_offset_encoding;
+        let _: Vec<String> = RedactionConfig.countries;
     }
     {
         let RedactionFinding = None::<crate::RedactionFinding>.unwrap();
@@ -15766,6 +15778,8 @@ const _: fn() = || {
         let _: crate::PiiCategory = RedactionFinding.category;
         let _: crate::RedactionStrategy = RedactionFinding.strategy;
         let _: String = RedactionFinding.replacement_token;
+        let _: Option<String> = RedactionFinding.country;
+        let _: Option<String> = RedactionFinding.identifier;
     }
     {
         let RedactionPattern = None::<crate::RedactionPattern>.unwrap();
@@ -19931,7 +19945,6 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_contentFilter = <Option<crate::ContentFilterConfig>>::sse_decode(deserializer);
         let mut var_images = <Option<crate::ImageExtractionConfig>>::sse_decode(deserializer);
         let mut var_pdfOptions = <Option<crate::PdfConfig>>::sse_decode(deserializer);
-        let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
         let mut var_tokenReduction = <Option<crate::TokenReductionOptions>>::sse_decode(deserializer);
         let mut var_languageDetection = <Option<crate::LanguageDetectionConfig>>::sse_decode(deserializer);
         let mut var_pages = <Option<crate::PageConfig>>::sse_decode(deserializer);
@@ -19973,6 +19986,7 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_chunkClassification = <Option<crate::ChunkClassificationConfig>>::sse_decode(deserializer);
         let mut var_captioning = <Option<crate::CaptioningConfig>>::sse_decode(deserializer);
         let mut var_qrCodes = <Option<bool>>::sse_decode(deserializer);
+        let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
         return crate::ExtractionConfig {
             mime_detection_policy: var_mimeDetectionPolicy,
             use_cache: var_useCache,
@@ -19990,7 +20004,6 @@ impl SseDecode for crate::ExtractionConfig {
             content_filter: var_contentFilter,
             images: var_images,
             pdf_options: var_pdfOptions,
-            spreadsheet_options: var_spreadsheetOptions,
             token_reduction: var_tokenReduction,
             language_detection: var_languageDetection,
             pages: var_pages,
@@ -20032,6 +20045,7 @@ impl SseDecode for crate::ExtractionConfig {
             chunk_classification: var_chunkClassification,
             captioning: var_captioning,
             qr_codes: var_qrCodes,
+            spreadsheet_options: var_spreadsheetOptions,
         };
     }
 }
@@ -20162,7 +20176,6 @@ impl SseDecode for crate::FileExtractionConfig {
         let mut var_contentFilter = <Option<crate::ContentFilterConfig>>::sse_decode(deserializer);
         let mut var_images = <Option<crate::ImageExtractionConfig>>::sse_decode(deserializer);
         let mut var_pdfOptions = <Option<crate::PdfConfig>>::sse_decode(deserializer);
-        let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
         let mut var_tokenReduction = <Option<crate::TokenReductionOptions>>::sse_decode(deserializer);
         let mut var_languageDetection = <Option<crate::LanguageDetectionConfig>>::sse_decode(deserializer);
         let mut var_pages = <Option<crate::PageConfig>>::sse_decode(deserializer);
@@ -20188,6 +20201,7 @@ impl SseDecode for crate::FileExtractionConfig {
         let mut var_chunkClassification = <Option<crate::ChunkClassificationConfig>>::sse_decode(deserializer);
         let mut var_captioning = <Option<crate::CaptioningConfig>>::sse_decode(deserializer);
         let mut var_qrCodes = <Option<bool>>::sse_decode(deserializer);
+        let mut var_spreadsheetOptions = <Option<crate::SpreadsheetConfig>>::sse_decode(deserializer);
         return crate::FileExtractionConfig {
             mime_detection_policy: var_mimeDetectionPolicy,
             enable_quality_processing: var_enableQualityProcessing,
@@ -20200,7 +20214,6 @@ impl SseDecode for crate::FileExtractionConfig {
             content_filter: var_contentFilter,
             images: var_images,
             pdf_options: var_pdfOptions,
-            spreadsheet_options: var_spreadsheetOptions,
             token_reduction: var_tokenReduction,
             language_detection: var_languageDetection,
             pages: var_pages,
@@ -20226,6 +20239,7 @@ impl SseDecode for crate::FileExtractionConfig {
             chunk_classification: var_chunkClassification,
             captioning: var_captioning,
             qr_codes: var_qrCodes,
+            spreadsheet_options: var_spreadsheetOptions,
         };
     }
 }
@@ -23470,6 +23484,7 @@ impl SseDecode for crate::OcrConfig {
         let mut var_pipeline = <Option<crate::OcrPipelineConfig>>::sse_decode(deserializer);
         let mut var_autoRotate = <Option<bool>>::sse_decode(deserializer);
         let mut var_vlmFallback = <crate::VlmFallbackPolicy>::sse_decode(deserializer);
+        let mut var_vlmEscalationMaxPages = <Option<i64>>::sse_decode(deserializer);
         let mut var_vlmConfig = <Option<crate::LlmConfig>>::sse_decode(deserializer);
         let mut var_vlmPrompt = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -23493,6 +23508,7 @@ impl SseDecode for crate::OcrConfig {
             pipeline: var_pipeline,
             auto_rotate: var_autoRotate,
             vlm_fallback: var_vlmFallback,
+            vlm_escalation_max_pages: var_vlmEscalationMaxPages,
             vlm_config: var_vlmConfig,
             vlm_prompt: var_vlmPrompt,
             acceleration: var_acceleration,
@@ -25917,11 +25933,15 @@ impl SseDecode for crate::PatternMatch {
         let mut var_end = <i64>::sse_decode(deserializer);
         let mut var_category = <crate::PiiCategory>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_country = <Option<String>>::sse_decode(deserializer);
+        let mut var_identifier = <Option<String>>::sse_decode(deserializer);
         return crate::PatternMatch {
             start: var_start,
             end: var_end,
             category: var_category,
             text: var_text,
+            country: var_country,
+            identifier: var_identifier,
         };
     }
 }
@@ -26144,6 +26164,30 @@ impl SseDecode for crate::PiiCategory {
             12 => {
                 let mut var_field0 = <String>::sse_decode(deserializer);
                 return crate::PiiCategory::Custom { field0: var_field0 };
+            }
+            13 => {
+                return crate::PiiCategory::NationalId;
+            }
+            14 => {
+                return crate::PiiCategory::TaxId;
+            }
+            15 => {
+                return crate::PiiCategory::SocialSecurityId;
+            }
+            16 => {
+                return crate::PiiCategory::HealthInsuranceId;
+            }
+            17 => {
+                return crate::PiiCategory::IdentityDocument;
+            }
+            18 => {
+                return crate::PiiCategory::PassportNumber;
+            }
+            19 => {
+                return crate::PiiCategory::DriverLicense;
+            }
+            20 => {
+                return crate::PiiCategory::VatId;
             }
             _ => {
                 unimplemented!("");
@@ -26664,6 +26708,7 @@ impl SseDecode for crate::RedactionConfig {
         let mut var_minScore = <Option<f64>>::sse_decode(deserializer);
         let mut var_findingsPath = <Option<String>>::sse_decode(deserializer);
         let mut var_findingsOffsetEncoding = <crate::RedactionOffsetEncoding>::sse_decode(deserializer);
+        let mut var_countries = <Vec<String>>::sse_decode(deserializer);
         return crate::RedactionConfig {
             categories: var_categories,
             strategy: var_strategy,
@@ -26675,6 +26720,7 @@ impl SseDecode for crate::RedactionConfig {
             min_score: var_minScore,
             findings_path: var_findingsPath,
             findings_offset_encoding: var_findingsOffsetEncoding,
+            countries: var_countries,
         };
     }
 }
@@ -26687,12 +26733,16 @@ impl SseDecode for crate::RedactionFinding {
         let mut var_category = <crate::PiiCategory>::sse_decode(deserializer);
         let mut var_strategy = <crate::RedactionStrategy>::sse_decode(deserializer);
         let mut var_replacementToken = <String>::sse_decode(deserializer);
+        let mut var_country = <Option<String>>::sse_decode(deserializer);
+        let mut var_identifier = <Option<String>>::sse_decode(deserializer);
         return crate::RedactionFinding {
             start: var_start,
             end: var_end,
             category: var_category,
             strategy: var_strategy,
             replacement_token: var_replacementToken,
+            country: var_country,
+            identifier: var_identifier,
         };
     }
 }
@@ -31651,7 +31701,6 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractionConfig> {
             self.0.content_filter.into_into_dart().into_dart(),
             self.0.images.into_into_dart().into_dart(),
             self.0.pdf_options.into_into_dart().into_dart(),
-            self.0.spreadsheet_options.into_into_dart().into_dart(),
             self.0.token_reduction.into_into_dart().into_dart(),
             self.0.language_detection.into_into_dart().into_dart(),
             self.0.pages.into_into_dart().into_dart(),
@@ -31693,6 +31742,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractionConfig> {
             self.0.chunk_classification.into_into_dart().into_dart(),
             self.0.captioning.into_into_dart().into_dart(),
             self.0.qr_codes.into_into_dart().into_dart(),
+            self.0.spreadsheet_options.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -31831,7 +31881,6 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::FileExtractionConfig> {
             self.0.content_filter.into_into_dart().into_dart(),
             self.0.images.into_into_dart().into_dart(),
             self.0.pdf_options.into_into_dart().into_dart(),
-            self.0.spreadsheet_options.into_into_dart().into_dart(),
             self.0.token_reduction.into_into_dart().into_dart(),
             self.0.language_detection.into_into_dart().into_dart(),
             self.0.pages.into_into_dart().into_dart(),
@@ -31857,6 +31906,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::FileExtractionConfig> {
             self.0.chunk_classification.into_into_dart().into_dart(),
             self.0.captioning.into_into_dart().into_dart(),
             self.0.qr_codes.into_into_dart().into_dart(),
+            self.0.spreadsheet_options.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -33863,6 +33913,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::OcrConfig> {
             self.0.pipeline.into_into_dart().into_dart(),
             self.0.auto_rotate.into_into_dart().into_dart(),
             self.0.vlm_fallback.into_into_dart().into_dart(),
+            self.0.vlm_escalation_max_pages.into_into_dart().into_dart(),
             self.0.vlm_config.into_into_dart().into_dart(),
             self.0.vlm_prompt.into_into_dart().into_dart(),
             self.0.acceleration.into_into_dart().into_dart(),
@@ -34669,6 +34720,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::PatternMatch> {
             self.0.end.into_into_dart().into_dart(),
             self.0.category.into_into_dart().into_dart(),
             self.0.text.into_into_dart().into_dart(),
+            self.0.country.into_into_dart().into_dart(),
+            self.0.identifier.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -34851,6 +34904,14 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::PiiCategory> {
             crate::PiiCategory::Organization => [10.into_dart()].into_dart(),
             crate::PiiCategory::Location => [11.into_dart()].into_dart(),
             crate::PiiCategory::Custom { field0 } => [12.into_dart(), field0.into_into_dart().into_dart()].into_dart(),
+            crate::PiiCategory::NationalId => [13.into_dart()].into_dart(),
+            crate::PiiCategory::TaxId => [14.into_dart()].into_dart(),
+            crate::PiiCategory::SocialSecurityId => [15.into_dart()].into_dart(),
+            crate::PiiCategory::HealthInsuranceId => [16.into_dart()].into_dart(),
+            crate::PiiCategory::IdentityDocument => [17.into_dart()].into_dart(),
+            crate::PiiCategory::PassportNumber => [18.into_dart()].into_dart(),
+            crate::PiiCategory::DriverLicense => [19.into_dart()].into_dart(),
+            crate::PiiCategory::VatId => [20.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -35370,6 +35431,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::RedactionConfig> {
             self.0.min_score.into_into_dart().into_dart(),
             self.0.findings_path.into_into_dart().into_dart(),
             self.0.findings_offset_encoding.into_into_dart().into_dart(),
+            self.0.countries.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -35389,6 +35451,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::RedactionFinding> {
             self.0.category.into_into_dart().into_dart(),
             self.0.strategy.into_into_dart().into_dart(),
             self.0.replacement_token.into_into_dart().into_dart(),
+            self.0.country.into_into_dart().into_dart(),
+            self.0.identifier.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -39328,7 +39392,6 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::ContentFilterConfig>>::sse_encode(self.content_filter, serializer);
         <Option<crate::ImageExtractionConfig>>::sse_encode(self.images, serializer);
         <Option<crate::PdfConfig>>::sse_encode(self.pdf_options, serializer);
-        <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
         <Option<crate::TokenReductionOptions>>::sse_encode(self.token_reduction, serializer);
         <Option<crate::LanguageDetectionConfig>>::sse_encode(self.language_detection, serializer);
         <Option<crate::PageConfig>>::sse_encode(self.pages, serializer);
@@ -39370,6 +39433,7 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::ChunkClassificationConfig>>::sse_encode(self.chunk_classification, serializer);
         <Option<crate::CaptioningConfig>>::sse_encode(self.captioning, serializer);
         <Option<bool>>::sse_encode(self.qr_codes, serializer);
+        <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
     }
 }
 
@@ -39467,7 +39531,6 @@ impl SseEncode for crate::FileExtractionConfig {
         <Option<crate::ContentFilterConfig>>::sse_encode(self.content_filter, serializer);
         <Option<crate::ImageExtractionConfig>>::sse_encode(self.images, serializer);
         <Option<crate::PdfConfig>>::sse_encode(self.pdf_options, serializer);
-        <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
         <Option<crate::TokenReductionOptions>>::sse_encode(self.token_reduction, serializer);
         <Option<crate::LanguageDetectionConfig>>::sse_encode(self.language_detection, serializer);
         <Option<crate::PageConfig>>::sse_encode(self.pages, serializer);
@@ -39493,6 +39556,7 @@ impl SseEncode for crate::FileExtractionConfig {
         <Option<crate::ChunkClassificationConfig>>::sse_encode(self.chunk_classification, serializer);
         <Option<crate::CaptioningConfig>>::sse_encode(self.captioning, serializer);
         <Option<bool>>::sse_encode(self.qr_codes, serializer);
+        <Option<crate::SpreadsheetConfig>>::sse_encode(self.spreadsheet_options, serializer);
     }
 }
 
@@ -42173,6 +42237,7 @@ impl SseEncode for crate::OcrConfig {
         <Option<crate::OcrPipelineConfig>>::sse_encode(self.pipeline, serializer);
         <Option<bool>>::sse_encode(self.auto_rotate, serializer);
         <crate::VlmFallbackPolicy>::sse_encode(self.vlm_fallback, serializer);
+        <Option<i64>>::sse_encode(self.vlm_escalation_max_pages, serializer);
         <Option<crate::LlmConfig>>::sse_encode(self.vlm_config, serializer);
         <Option<String>>::sse_encode(self.vlm_prompt, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
@@ -44236,6 +44301,8 @@ impl SseEncode for crate::PatternMatch {
         <i64>::sse_encode(self.end, serializer);
         <crate::PiiCategory>::sse_encode(self.category, serializer);
         <String>::sse_encode(self.text, serializer);
+        <Option<String>>::sse_encode(self.country, serializer);
+        <Option<String>>::sse_encode(self.identifier, serializer);
     }
 }
 
@@ -44405,6 +44472,30 @@ impl SseEncode for crate::PiiCategory {
             crate::PiiCategory::Custom { field0 } => {
                 <i32>::sse_encode(12, serializer);
                 <String>::sse_encode(field0, serializer);
+            }
+            crate::PiiCategory::NationalId => {
+                <i32>::sse_encode(13, serializer);
+            }
+            crate::PiiCategory::TaxId => {
+                <i32>::sse_encode(14, serializer);
+            }
+            crate::PiiCategory::SocialSecurityId => {
+                <i32>::sse_encode(15, serializer);
+            }
+            crate::PiiCategory::HealthInsuranceId => {
+                <i32>::sse_encode(16, serializer);
+            }
+            crate::PiiCategory::IdentityDocument => {
+                <i32>::sse_encode(17, serializer);
+            }
+            crate::PiiCategory::PassportNumber => {
+                <i32>::sse_encode(18, serializer);
+            }
+            crate::PiiCategory::DriverLicense => {
+                <i32>::sse_encode(19, serializer);
+            }
+            crate::PiiCategory::VatId => {
+                <i32>::sse_encode(20, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -44794,6 +44885,7 @@ impl SseEncode for crate::RedactionConfig {
         <Option<f64>>::sse_encode(self.min_score, serializer);
         <Option<String>>::sse_encode(self.findings_path, serializer);
         <crate::RedactionOffsetEncoding>::sse_encode(self.findings_offset_encoding, serializer);
+        <Vec<String>>::sse_encode(self.countries, serializer);
     }
 }
 
@@ -44805,6 +44897,8 @@ impl SseEncode for crate::RedactionFinding {
         <crate::PiiCategory>::sse_encode(self.category, serializer);
         <crate::RedactionStrategy>::sse_encode(self.strategy, serializer);
         <String>::sse_encode(self.replacement_token, serializer);
+        <Option<String>>::sse_encode(self.country, serializer);
+        <Option<String>>::sse_encode(self.identifier, serializer);
     }
 }
 

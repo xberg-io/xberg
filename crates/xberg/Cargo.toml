@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 107 formats and 371 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 112 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -853,13 +853,13 @@ no-ort-target = [
 # bytes-based constructors do. Table STRUCTURE recognition (TATR, SLANeXT) and PP-DocLayout-V3
 # stay ORT-only and are therefore unavailable here too (see the `layout-tract` feature doc above).
 # NOTE: tree-sitter is intentionally EXCLUDED from wasm-target. The statically
-# linked tree-sitter grammar pack (371 languages) pushed the browser wasm binary
+# linked tree-sitter grammar pack (426 languages) pushed the browser wasm binary
 # past ~100 MB, over jsDelivr's 50 MB per-file limit, which broke the live demo
 # (the CDN 403s the oversized .wasm). Code intelligence is therefore unavailable
 # in the WASM build; native targets keep `tree-sitter`. See docs (WASM limitations).
 # NOTE: the `tree-sitter-wasm` feature defined above (`tree-sitter-wasm = ["tree-sitter"]`)
 # is currently ORPHANED — it is not enabled by `wasm-target` or by anything else in this
-# manifest, and as defined it is a plain alias for the full 371-language `tree-sitter`
+# manifest, and as defined it is a plain alias for the full 426-language `tree-sitter`
 # feature (no curated/lite parser subset), so enabling it today would hit the exact
 # jsDelivr size limit and Clang OOM problems described above. It appears to be a stub
 # left over from an abandoned plan to ship a curated "lite" parser set (markdown,
@@ -1456,7 +1456,7 @@ org = { version = "0.3", optional = true }
 # `[features] cuda`/`tensorrt`) that callers must explicitly request together with a
 # matching CUDA/TensorRT-enabled ONNX Runtime build. `ort_discovery.rs` #[cfg]-gates the
 # corresponding EP construction code to match.
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-18"], optional = true }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24"], optional = true }
 outlook-pst = { version = "1.2.0", optional = true }
 parking_lot = { workspace = true }
 pastey = "0.2"
@@ -1779,7 +1779,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls", "json"
 
 # ort CoreML EP (macOS only): Cargo unions this dependency's `features` additively with the
 # base `ort` declaration above for the matching platform, so this only adds `coreml` to the
-# feature set actually compiled on macOS — linux/windows stay on the plain std/ndarray/api-18
+# feature set actually compiled on macOS — linux/windows stay on the plain std/ndarray/api-24
 # feature set and resolve the CPU-only `download-binaries` prebuilt. See the comment on the
 # base `ort` dependency for why this must NOT be a blanket feature.
 [target.'cfg(target_os = "macos")'.dependencies.ort]

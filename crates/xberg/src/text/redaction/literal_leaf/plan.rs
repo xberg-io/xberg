@@ -1,11 +1,14 @@
 use super::{Error, Limits, Range, Work, projection};
 use crate::extractors::security::SecurityLimits;
-use crate::text::redaction::patterns::{BorrowedMatch, visit_category};
+use crate::text::redaction::patterns::national::{self, Detector};
+use crate::text::redaction::patterns::{BorrowedMatch, visit_category_in};
+use crate::text::redaction::strategy::category_label_str;
 use crate::types::redaction::{PiiCategory, RedactionFinding, RedactionStrategy};
 use std::{cell::RefCell, collections::HashSet, mem::size_of};
 
 pub(in crate::text::redaction) struct Matchers<'a> {
     pub categories: &'a [PiiCategory],
+    pub countries: &'a [String],
     pub requested: &'a HashSet<PiiCategory>,
     pub custom: &'a [(String, regex::Regex)],
     pub ner: &'a [(PiiCategory, regex::Regex)],
@@ -18,6 +21,9 @@ enum Category<'a> {
     Known(&'a PiiCategory),
     Custom(&'a str),
 }
+/// `"date_of_birth".len()`: the bound every built-in label had before the national categories.
+const PRIOR_BUILTIN_LABEL_BOUND: usize = 13;
+
 impl<'a> Category<'a> {
     fn custom(self) -> Option<&'a str> {
         match self {
@@ -30,20 +36,9 @@ impl<'a> Category<'a> {
         match self {
             Self::Custom(label) => label.len(),
             Self::Known(PiiCategory::Custom(label)) => label.len(),
-            Self::Known(
-                PiiCategory::Email
-                | PiiCategory::Phone
-                | PiiCategory::Ssn
-                | PiiCategory::CreditCard
-                | PiiCategory::PostalCode
-                | PiiCategory::IpAddress
-                | PiiCategory::Iban
-                | PiiCategory::SwiftBic
-                | PiiCategory::DateOfBirth
-                | PiiCategory::Person
-                | PiiCategory::Organization
-                | PiiCategory::Location,
-            ) => "date_of_birth".len(),
+            // Never below the longest label that predates the national categories, so the
+            // budget reserved for existing categories stays what it was.
+            Self::Known(category) => category_label_str(category).len().max(PRIOR_BUILTIN_LABEL_BOUND),
         }
     }
     fn same(self, other: Self) -> bool {
@@ -65,6 +60,7 @@ struct Candidate<'a> {
     identity: Range<usize>,
     decoded: bool,
     category: Category<'a>,
+    detector: Option<&'static Detector>,
 }
 
 pub(in crate::text::redaction) struct LiteralMatch {
@@ -72,6 +68,7 @@ pub(in crate::text::redaction) struct LiteralMatch {
     pub identity: Range<usize>,
     pub decoded: bool,
     pub category: PiiCategory,
+    pub detector: Option<&'static Detector>,
 }
 
 pub(in crate::text::redaction) struct LiteralPlan {
@@ -81,7 +78,10 @@ pub(in crate::text::redaction) struct LiteralPlan {
     pub replacements: Vec<(usize, usize, String)>,
 }
 
-fn streams(category: &PiiCategory) -> usize {
+fn streams(category: &PiiCategory, countries: &[String]) -> usize {
+    if national::is_national(category) {
+        return national::streams(category, countries);
+    }
     match category {
         PiiCategory::IpAddress => 2,
         PiiCategory::PostalCode => 3,
@@ -105,15 +105,16 @@ impl<'a> Matchers<'a> {
     ) -> Result<(), Error> {
         if self.builtins {
             for category in self.categories {
-                let count = streams(category);
+                let count = streams(category, self.countries);
                 work.borrow_mut()
                     .charge(text.len().checked_mul(count).ok_or(Error::Budget)?, limits)?;
                 if matches!(category, PiiCategory::Iban | PiiCategory::PostalCode) {
                     work.borrow_mut().reserve(text.len(), limits)?;
                 }
-                visit_category(
+                visit_category_in(
                     text,
                     category,
+                    self.countries,
                     &mut |hit| {
                         let mut budget = work.borrow_mut();
                         if matches!(category, PiiCategory::CreditCard | PiiCategory::Iban) {
@@ -122,6 +123,8 @@ impl<'a> Matchers<'a> {
                         budget.charge(hit.text.len().checked_add(1).ok_or(Error::Budget)?, limits)
                     },
                     &mut |hit| eligible(hit, Category::Known(category)),
+                    // National detectors buffer keyword hits and validated spans until the scan ends. ~keep
+                    &mut |bytes| work.borrow_mut().reserve(bytes, limits),
                 )?;
             }
         }
@@ -145,6 +148,7 @@ impl<'a> Matchers<'a> {
                             start: hit.start(),
                             end: hit.end(),
                             text: hit.as_str(),
+                            detector: None,
                         },
                         category,
                     )?;
@@ -391,7 +395,9 @@ fn collect<'a>(
         .categories
         .iter()
         .filter(|_| matchers.builtins)
-        .try_fold(0usize, |sum, category| sum.checked_add(streams(category)))
+        .try_fold(0usize, |sum, category| {
+            sum.checked_add(streams(category, matchers.countries))
+        })
         .and_then(|n| n.checked_add(matchers.custom.len()))
         .and_then(|n| n.checked_add(matchers.ner.len()))
         .and_then(|n| n.checked_add(matchers.external.len()))
@@ -435,6 +441,7 @@ fn collect<'a>(
                     identity,
                     decoded,
                     category,
+                    detector: hit.detector,
                 },
                 bound,
                 limits,
@@ -566,6 +573,7 @@ fn prepare<'a>(
             identity: item.identity.clone(),
             decoded: item.decoded,
             category: item.category.owned(),
+            detector: item.detector,
         });
     }
     Ok(LiteralPlan {
@@ -595,4 +603,122 @@ pub(in crate::text::redaction) fn plan(
         };
         crate::XbergError::validation(format!("formatted literal Markdown redaction: {reason}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINES: usize = 10_000;
+
+    /// `LINES` keyword paragraphs before a tax ID whose check digit is `check`.
+    fn keyword_flood(check: char) -> String {
+        format!("{}IdNr 6593821400{check}\n", "IdNr\n\n".repeat(LINES))
+    }
+
+    fn plan_tax_ids(source: &str, max_content_size: usize) -> (Result<usize, Error>, usize) {
+        let categories = [PiiCategory::TaxId];
+        let requested = HashSet::new();
+        let matchers = Matchers {
+            categories: &categories,
+            countries: &[],
+            requested: &requested,
+            custom: &[],
+            ner: &[],
+            external: &[],
+            builtins: true,
+        };
+        let security = SecurityLimits {
+            max_content_size,
+            ..SecurityLimits::default()
+        };
+        let work = RefCell::new(Work::default());
+        let result =
+            prepare(source, &matchers, &security, RedactionStrategy::Mask, &work).map(|plan| plan.matches.len());
+        let reserved = work.borrow().reserved;
+        (result, reserved)
+    }
+
+    #[test]
+    fn builtin_label_bound_covers_its_label_and_keeps_the_prior_bound() {
+        assert_eq!(PRIOR_BUILTIN_LABEL_BOUND, "date_of_birth".len());
+        for category in crate::text::redaction::strategy::builtin_categories() {
+            let label = serde_json::to_value(&category).expect("category serializes");
+            let label = label.as_str().expect("built-in categories serialize as strings");
+            assert_eq!(
+                Category::Known(&category).label_bytes(),
+                label.len().max(PRIOR_BUILTIN_LABEL_BOUND),
+                "{label}"
+            );
+        }
+        assert_eq!(Category::Known(&PiiCategory::Ssn).label_bytes(), 13);
+        assert_eq!(Category::Known(&PiiCategory::HealthInsuranceId).label_bytes(), 19);
+        assert_eq!(
+            replacement_bound(RedactionStrategy::TokenReplace, Category::Known(&PiiCategory::Email)),
+            Ok("[date_of_birth_4294967295]".len())
+        );
+        assert_eq!(
+            Category::Known(&PiiCategory::Custom("employee".into())).label_bytes(),
+            "employee".len()
+        );
+    }
+
+    #[test]
+    fn same_span_phone_and_tax_id_resolve_to_the_tax_id_as_on_the_plain_path() {
+        let source = "Steuer-ID 65938214002";
+        for active in [
+            [PiiCategory::Phone, PiiCategory::TaxId],
+            [PiiCategory::TaxId, PiiCategory::Phone],
+        ] {
+            let categories = crate::text::redaction::engine::ordered_categories(&active.into_iter().collect());
+            let requested = HashSet::new();
+            let matchers = Matchers {
+                categories: &categories,
+                countries: &[],
+                requested: &requested,
+                custom: &[],
+                ner: &[],
+                external: &[],
+                builtins: true,
+            };
+            let work = RefCell::new(Work::default());
+            let plan = prepare(
+                source,
+                &matchers,
+                &SecurityLimits::default(),
+                RedactionStrategy::Mask,
+                &work,
+            )
+            .expect("plan succeeds");
+            assert_eq!(
+                plan.matches
+                    .iter()
+                    .map(|m| (m.raw.clone(), m.category.clone(), m.detector.map(|d| d.id)))
+                    .collect::<Vec<_>>(),
+                vec![(10..21, PiiCategory::TaxId, Some("de.tax_id"))]
+            );
+        }
+    }
+
+    #[test]
+    fn keyword_flood_reserves_its_keyword_hits() {
+        let (without, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
+        assert_eq!(without, Ok(0));
+        let (with, reserved) = plan_tax_ids(&keyword_flood('2'), SecurityLimits::default().max_content_size);
+        assert_eq!(with, Ok(1));
+        assert!(
+            reserved - baseline >= LINES * size_of::<(usize, usize)>(),
+            "{reserved} - {baseline}"
+        );
+    }
+
+    #[test]
+    fn keyword_flood_is_rejected_by_the_owned_budget() {
+        let (_, baseline) = plan_tax_ids(&keyword_flood('3'), SecurityLimits::default().max_content_size);
+        let limit = baseline + 64 * 1024;
+        // Without a valid tax ID no keyword scratch is reserved, so the same limit suffices. ~keep
+        assert_eq!(plan_tax_ids(&keyword_flood('3'), limit).0, Ok(0));
+        let (result, _) = plan_tax_ids(&keyword_flood('2'), limit);
+        assert_eq!(result, Err(Error::Budget));
+    }
 }

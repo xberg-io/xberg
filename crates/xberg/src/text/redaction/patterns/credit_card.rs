@@ -28,6 +28,7 @@ pub(super) fn visit_matches<'s, E>(
             start: m.start(),
             end: m.end(),
             text: m.as_str(),
+            detector: None,
         };
         candidate(matched)?;
         let digits: String = matched.text.chars().filter(|c| c.is_ascii_digit()).collect();

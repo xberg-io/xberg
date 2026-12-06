@@ -591,6 +591,30 @@ mod tests {
     }
 
     #[test]
+    fn should_preserve_text_after_char_controls_in_body_and_cell_paragraphs() {
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0; 24]);
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("보고서\u{18}가나다라마바사 끝")));
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        let mut cell = [0; 16];
+        cell[12..14].copy_from_slice(&1u16.to_le_bytes()); // column span
+        cell[14..16].copy_from_slice(&1u16.to_le_bytes()); // row span
+        stream.extend(make_record(TAG_LIST_HEADER, 1, &cell));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("마감\u{1e}오후 12:00")));
+
+        let mut warnings = Vec::new();
+        let mut budget = usize::MAX;
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget).unwrap();
+
+        assert!(warnings.is_empty());
+        assert_eq!(
+            sections[0].paragraphs[0].text.as_ref().unwrap().content,
+            "보고서-가나다라마바사 끝"
+        );
+        assert_eq!(sections[0].tables[0].rows, [["마감 오후 12:00"]]);
+    }
+
+    #[test]
     fn should_fill_inline_equation_slot_with_latex() {
         let mut para_text_data = utf16le("Result: ");
         para_text_data.extend_from_slice(&0x000Bu16.to_le_bytes());
