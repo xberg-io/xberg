@@ -1244,6 +1244,16 @@ impl ExtractionConfig {
         Ok(())
     }
 
+    /// Prevent an input's PDF page limit from reaching PDFs embedded in a different input format.
+    pub(crate) fn without_pdf_limit_for_other_formats(&self, mime: &str) -> Option<Box<Self>> {
+        if mime == "application/pdf" || self.cancel_token.as_ref()?.pdf_page_limit.is_none() {
+            return None;
+        }
+        let mut config = Box::new(self.clone());
+        config.cancel_token.as_mut()?.pdf_page_limit = None;
+        Some(config)
+    }
+
     /// Returns the effective disable-OCR value, accounting for both the top-level
     /// `disable_ocr` flag and the `ocr.enabled` shorthand on [`OcrConfig`].
     ///

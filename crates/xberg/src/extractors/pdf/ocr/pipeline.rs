@@ -82,6 +82,8 @@ use super::document::{
 use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_layout};
 // Same two blocks as `apply_ocr_layout_content_filter` above, but their uses sit inside
 // the blocks' nested `#[cfg(feature = "pdf")]` margin-filter scopes. ~keep
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+use super::super::pdf_page_limit;
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "pdf",
@@ -95,10 +97,12 @@ use super::document::{
 };
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::rendering::EncodedPage;
+#[cfg(all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+use super::rendering::open_pdf_for_full_ocr;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PreRenderedPageGeometry, XObjectRecoveryOutcome,
-    clone_rgb_for_png_encode, fallback_render_document, open_pdf_for_full_ocr, open_pdf_for_page_ocr,
+    clone_rgb_for_png_encode, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
     page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
     recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
     render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, share_rendered_page_images,
@@ -1897,7 +1901,7 @@ async fn select_mixed_ocr_pages(
                 tracing::warn!("force_ocr_pages contains 0; page numbers are 1-indexed, ignoring");
                 false
             } else {
-                true
+                pdf_page_limit(config).is_none_or(|limit| p as usize <= limit)
             }
         })
         .collect();
@@ -1908,7 +1912,7 @@ async fn select_mixed_ocr_pages(
 
     let mut page_indices: Vec<usize> = ocr_set.iter().map(|&p| (p - 1) as usize).collect();
     page_indices.sort_unstable();
-    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr(content)?;
+    let (render_doc, page_count, page_rotations) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
     // Shared with each spawned pipeline task below, whose embedded-image retry reads it (#1912).
     let render_doc = std::sync::Arc::new(render_doc);
     // A listed page that carries a scan keeps the scan's segmentation mode; see
@@ -2023,6 +2027,7 @@ async fn resolve_mixed_ocr_layout(
             security_limits,
             config.images.as_ref(),
             selected_layout_pages,
+            pdf_page_limit(config),
         )
         .await
         {
@@ -4647,6 +4652,13 @@ fn encode_one_page(
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+struct LayerPrepend {
+    complete_native_pages: std::collections::HashSet<u32>,
+    clean_native_ink_pages: std::collections::HashSet<u32>,
+    page_layers_first: ahash::AHashMap<u32, super::document::LayerFirst>,
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 impl MixedOcrContext<'_> {
     /// Judge the collected reads, decide which pages they replace, and assemble the run.
     fn finish(&mut self) -> OcrRunResult<MixedOcrRun> {
@@ -4681,11 +4693,15 @@ impl MixedOcrContext<'_> {
             not(all(feature = "ocr", not(target_arch = "wasm32"))),
             allow(unused_mut, unused_variables)
         )]
-        let (mut complete_native_pages, clean_native_ink_pages, page_layers_first) = self.assemble_layer_prepend(
+        let LayerPrepend {
+            mut complete_native_pages,
+            clean_native_ink_pages,
+            page_layers_first,
+        } = self.assemble_layer_prepend(
             &mut accepted_replacements,
             native_preservation_enabled,
             ink_proof_layout_free,
-        );
+        )?;
         super::super::ensure_pdf_not_cancelled(self.config)?;
         self.structured_ocr_pages.retain(|page, _| {
             accepted_replacements.contains_key(page) || self.table_only_xobject_recovery_pages.contains(page)
@@ -5032,11 +5048,7 @@ impl MixedOcrContext<'_> {
         accepted_replacements: &mut ahash::AHashMap<u32, String>,
         native_preservation_enabled: bool,
         ink_proof_layout_free: bool,
-    ) -> (
-        std::collections::HashSet<u32>,
-        std::collections::HashSet<u32>,
-        ahash::AHashMap<u32, super::document::LayerFirst>,
-    ) {
+    ) -> crate::Result<LayerPrepend> {
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = ink_proof_layout_free;
         let mut page_layers_first: ahash::AHashMap<u32, super::document::LayerFirst> = ahash::AHashMap::new();
@@ -5066,14 +5078,19 @@ impl MixedOcrContext<'_> {
                     .number_primary_texts
                     .get(page_number)
                     .map_or(confirmation_text, String::as_str);
-                let boxes = layers.get(page_number).and_then(|layer| {
-                    if self.noise_verdict_pages.contains(page_number)
-                        || !super::document::ocr_confirms_layer(layer, confirmation_text, &self.ocr_output_thresholds)
+                let boxes = match layers.get(page_number) {
+                    Some(layer)
+                        if !self.noise_verdict_pages.contains(page_number)
+                            && super::document::ocr_confirms_layer(
+                                layer,
+                                confirmation_text,
+                                &self.ocr_output_thresholds,
+                            ) =>
                     {
-                        return None;
+                        geometry.page_boxes(*page_number, self.ocr_page_paragraphs.get(page_number), ocr_scale)?
                     }
-                    geometry.page_boxes(*page_number, self.ocr_page_paragraphs.get(page_number), ocr_scale)
-                });
+                    _ => None,
+                };
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 let clean_ink_layer = clean_ink_layer_of(self.native_coverage_layers.as_deref(), page_number);
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -5170,7 +5187,11 @@ impl MixedOcrContext<'_> {
                 }
             }
         }
-        (complete_native_pages, clean_native_ink_pages, page_layers_first)
+        Ok(LayerPrepend {
+            complete_native_pages,
+            clean_native_ink_pages,
+            page_layers_first,
+        })
     }
 
     /// Document-global heading/list heuristic (same font-clustering pass the OCR-only
@@ -5812,7 +5833,7 @@ pub(crate) async fn accepted_single_page_first_pass(
     page_ocr_hints: Option<PageOcrHints>,
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) -> Option<(WholeDirectOcrOutput, bool)> {
-    let Ok((document, 1, _)) = open_pdf_for_page_ocr(content) else {
+    let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config)) else {
         return None;
     };
     if !render_budget_bounds_first_page(&document, config) {
@@ -5948,7 +5969,7 @@ async fn extract_pages_with_per_page_pipeline(
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled.into());
     }
-    let (_, page_count, _) = open_pdf_for_page_ocr(content)?;
+    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, pdf_page_limit(config))?;
     let page_numbers = (1..=page_count as u32).collect::<Vec<_>>();
     let native_layers = page_ocr_hints
         .as_ref()
@@ -6260,7 +6281,7 @@ async fn extract_with_ocr_with_unpruned_text(
         page_texts,
         doc,
         config,
-    );
+    )?;
     super::super::ensure_pdf_not_cancelled(config)?;
     Ok((
         (
@@ -6329,7 +6350,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some(content) = content else { return Ok(None) };
-    let Ok((document, 1, _)) = open_pdf_for_full_ocr(content) else {
+    let Ok((document, 1, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
         return Ok(None);
     };
     let Some((result, psm)) =
@@ -8007,7 +8028,7 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
         };
         backend
     };
-    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr(content) else {
+    let Ok((doc, page_count, _)) = open_pdf_for_full_ocr_limited(content, pdf_page_limit(config)) else {
         return Ok(None);
     };
 
@@ -8351,9 +8372,9 @@ fn with_run_layers_first(
     mut page_texts: Vec<String>,
     mut doc: Option<crate::types::internal::InternalDocument>,
     config: &ExtractionConfig,
-) -> (String, Vec<String>, Option<crate::types::internal::InternalDocument>) {
+) -> crate::Result<(String, Vec<String>, Option<crate::types::internal::InternalDocument>)> {
     if let Some(layers) = layers {
-        let boxes = run_merge_geometry(&layers, &run, &page_texts, config);
+        let boxes = run_merge_geometry(&layers, &run, &page_texts, config)?;
         let remaining = |page: u32, layer: &str, flat: &str| {
             #[cfg(all(
                 feature = "pdf",
@@ -8397,7 +8418,7 @@ fn with_run_layers_first(
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
     }
-    (text, page_texts, doc)
+    Ok((text, page_texts, doc))
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -8406,7 +8427,7 @@ fn run_merge_geometry(
     run: &RunLayerSources<'_>,
     page_texts: &[String],
     config: &ExtractionConfig,
-) -> ahash::AHashMap<u32, super::document::PageLineBoxes> {
+) -> crate::Result<ahash::AHashMap<u32, super::document::PageLineBoxes>> {
     let mut boxes = ahash::AHashMap::new();
     let mut geometry = run.content.map(|content| MergeGeometrySession::new(content, config));
     let thresholds = route_noise_thresholds(config);
@@ -8432,12 +8453,12 @@ fn run_merge_geometry(
         }
         // Per-page OCR frames are optional; unknown frames cannot authorize removal. ~keep
         if let Some(geometry) = geometry.as_mut()
-            && let Some(page_boxes) = geometry.page_boxes(page_number, Some(&page.paragraphs), page.ocr_scale)
+            && let Some(page_boxes) = geometry.page_boxes(page_number, Some(&page.paragraphs), page.ocr_scale)?
         {
             boxes.insert(page_number, page_boxes);
         }
     }
-    boxes
+    Ok(boxes)
 }
 
 /// What a whole-document run gives the layer merge beside its text: the noise verdicts, the
@@ -8582,9 +8603,9 @@ struct MergeGeometrySession<'a> {
 fn open_merge_geometry_document(
     content: &[u8],
     config: &ExtractionConfig,
-) -> Option<crate::pdf::native::NativeDocument> {
+) -> crate::Result<Option<crate::pdf::native::NativeDocument>> {
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
-        return None;
+        return Ok(None);
     }
     let passwords = config
         .pdf_options
@@ -8593,9 +8614,12 @@ fn open_merge_geometry_document(
         .unwrap_or(&[]);
     #[cfg(test)]
     geometry_session_tests::record_open();
-    let document = crate::pdf::native::NativeDocument::open_bytes_with_passwords(content, passwords).ok()?;
+    let Ok(mut document) = crate::pdf::native::NativeDocument::open_bytes_with_passwords(content, passwords) else {
+        return Ok(None);
+    };
+    super::super::limit_native_pages(&mut document.doc, pdf_page_limit(config))?;
     document.doc.set_keep_white_text(super::super::keeps_white_text(config));
-    Some(document)
+    Ok(Some(document))
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -8621,35 +8645,43 @@ impl<'a> MergeGeometrySession<'a> {
         page_number: u32,
         paragraphs: Option<&Vec<crate::pdf::structure::types::PdfParagraph>>,
         scale: Option<(f32, f32)>,
-    ) -> Option<super::document::PageLineBoxes> {
+    ) -> crate::Result<Option<super::document::PageLineBoxes>> {
         if self.cancelled() {
-            return None;
+            return Ok(None);
         }
-        let scale = scale?;
-        let paragraphs =
-            paragraphs.filter(|paragraphs| paragraphs.iter().any(|paragraph| !paragraph.lines.is_empty()))?;
-        let page_index = (page_number as usize).checked_sub(1)?;
+        let (Some(scale), Some(paragraphs), Some(page_index)) = (
+            scale,
+            paragraphs.filter(|paragraphs| paragraphs.iter().any(|paragraph| !paragraph.lines.is_empty())),
+            (page_number as usize).checked_sub(1),
+        ) else {
+            return Ok(None);
+        };
         #[cfg(feature = "pdf")]
         {
             let config = self.config;
             let content = self.content;
-            let document = self
-                .document
-                .get_or_insert_with(|| open_merge_geometry_document(content, config))
-                .as_mut()?;
+            if self.document.is_none() {
+                self.document = Some(open_merge_geometry_document(content, config)?);
+            }
+            let Some(document) = self.document.as_mut().and_then(Option::as_mut) else {
+                return Ok(None);
+            };
             if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
-                return None;
+                return Ok(None);
             }
             let artifacts =
                 crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
-            let segments =
-                crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts).ok()?;
-            super::document::page_line_boxes(&segments, paragraphs, scale)
+            let Ok(segments) =
+                crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts)
+            else {
+                return Ok(None);
+            };
+            Ok(super::document::page_line_boxes(&segments, paragraphs, scale))
         }
         #[cfg(not(feature = "pdf"))]
         {
             let _ = (self.content, paragraphs, scale, page_index);
-            None
+            Ok(None)
         }
     }
 }
@@ -9248,7 +9280,7 @@ async fn run_ocr_pipeline_stages(
                         stage_page_texts,
                         stage_doc,
                         config,
-                    );
+                    )?;
                     super::super::ensure_pdf_not_cancelled(config)?;
                     if let Some(read) = selected_read_evidence.retained_hocr_read.as_ref() {
                         tracing::trace!(
@@ -9377,7 +9409,7 @@ async fn run_ocr_pipeline_stages(
                 page_texts,
                 doc,
                 config,
-            );
+            )?;
             super::super::ensure_pdf_not_cancelled(config)?;
             let threshold = pipeline.quality_thresholds.pipeline_min_quality;
             tracing::warn!(

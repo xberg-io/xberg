@@ -1692,7 +1692,11 @@ fn extract_all_segments_inner(
 /// The latter is built for reading-order/heading detection and deliberately skips
 /// parsing `/A` and `/Alt` (xberg_native_pdf's `structure::parser` module never populates
 /// `StructElem::alt_text`), so it cannot be used here.
-pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashMap<u32, Vec<Option<String>>> {
+pub(crate) fn extract_figure_alt_text_by_page(
+    doc: &mut NativeDocument,
+    page_count: usize,
+    page_limited: bool,
+) -> HashMap<u32, Vec<Option<String>>> {
     let mut by_page: HashMap<u32, Vec<Option<String>>> = HashMap::new();
 
     let Ok(catalog) = doc.doc.catalog() else {
@@ -1702,8 +1706,8 @@ pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashM
         return by_page;
     };
 
-    let page_id_map = build_page_id_map(doc, catalog_dict);
-    if page_id_map.is_empty() {
+    let visible = build_page_id_map(doc, catalog_dict, page_count);
+    if visible.is_empty() {
         return by_page;
     }
 
@@ -1716,7 +1720,8 @@ pub(crate) fn extract_figure_alt_text_by_page(doc: &mut NativeDocument) -> HashM
     };
 
     if let Some(k_obj) = struct_root_dict.get("K") {
-        walk_struct_kids(doc, k_obj, &page_id_map, None, &mut by_page, 0);
+        let pages = FigurePages { visible, page_limited };
+        walk_struct_kids(doc, k_obj, &pages, None, &mut by_page, 0);
     }
 
     by_page
@@ -1749,7 +1754,8 @@ fn resolve_pdf_object(
 fn build_page_id_map(
     doc: &NativeDocument,
     catalog_dict: &HashMap<String, xberg_native_pdf::object::Object>,
-) -> HashMap<u32, u32> {
+    page_count: usize,
+) -> HashMap<xberg_native_pdf::object::ObjectRef, u32> {
     let mut map = HashMap::new();
     let Some(pages_obj) = catalog_dict.get("Pages") else {
         return map;
@@ -1760,17 +1766,18 @@ fn build_page_id_map(
 
     let mut index = 0u32;
     let mut visited = std::collections::HashSet::new();
-    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0);
+    walk_pages_tree(doc, pages_ref, &mut map, &mut index, &mut visited, 0, page_count);
     map
 }
 
 fn walk_pages_tree(
     doc: &NativeDocument,
     node_ref: xberg_native_pdf::object::ObjectRef,
-    map: &mut HashMap<u32, u32>,
+    map: &mut HashMap<xberg_native_pdf::object::ObjectRef, u32>,
     index: &mut u32,
     visited: &mut std::collections::HashSet<u32>,
     depth: usize,
+    page_count: usize,
 ) {
     if depth > MAX_PDF_OBJECT_TREE_DEPTH || !visited.insert(node_ref.id) {
         return;
@@ -1785,17 +1792,25 @@ fn walk_pages_tree(
     match node_dict.get("Kids").map(|kids_obj| resolve_pdf_object(doc, kids_obj)) {
         Some(xberg_native_pdf::object::Object::Array(kids)) => {
             for kid in &kids {
+                if *index as usize >= page_count {
+                    break;
+                }
                 if let Some(kid_ref) = kid.as_reference() {
-                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1);
+                    walk_pages_tree(doc, kid_ref, map, index, visited, depth + 1, page_count);
                 }
             }
         }
         _ => {
             // No /Kids (or an unresolvable one): this is a leaf page node.
-            map.insert(node_ref.id, *index);
+            map.insert(node_ref, *index);
             *index += 1;
         }
     }
+}
+
+struct FigurePages {
+    visible: HashMap<xberg_native_pdf::object::ObjectRef, u32>,
+    page_limited: bool,
 }
 
 /// Walk a `/K` value of a structure element (or `StructTreeRoot`): a single
@@ -1805,7 +1820,7 @@ fn walk_pages_tree(
 fn walk_struct_kids(
     doc: &NativeDocument,
     k_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1816,11 +1831,11 @@ fn walk_struct_kids(
     match resolve_pdf_object(doc, k_obj) {
         xberg_native_pdf::object::Object::Array(items) => {
             for item in &items {
-                walk_struct_elem(doc, item, page_id_map, inherited_page, by_page, depth + 1);
+                walk_struct_elem(doc, item, pages, inherited_page, by_page, depth + 1);
             }
         }
         resolved @ xberg_native_pdf::object::Object::Dictionary(_) => {
-            walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth + 1);
+            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth + 1);
         }
         _ => {}
     }
@@ -1829,13 +1844,13 @@ fn walk_struct_kids(
 fn walk_struct_elem(
     doc: &NativeDocument,
     elem_obj: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
 ) {
     let resolved = resolve_pdf_object(doc, elem_obj);
-    walk_struct_elem_resolved(doc, &resolved, page_id_map, inherited_page, by_page, depth);
+    walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth);
 }
 
 /// Core of the structure-element walk: records `/Alt` for `Figure` elements,
@@ -1844,7 +1859,7 @@ fn walk_struct_elem(
 fn walk_struct_elem_resolved(
     doc: &NativeDocument,
     resolved: &xberg_native_pdf::object::Object,
-    page_id_map: &HashMap<u32, u32>,
+    pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
     depth: usize,
@@ -1861,11 +1876,13 @@ fn walk_struct_elem_resolved(
         return;
     };
 
-    let own_page = dict
-        .get("Pg")
-        .and_then(|pg| pg.as_reference())
-        .and_then(|pg_ref| page_id_map.get(&pg_ref.id).copied());
-    let effective_page = own_page.or(inherited_page);
+    let effective_page = match dict.get("Pg") {
+        Some(page) => page
+            .as_reference()
+            .and_then(|page| pages.visible.get(&page).copied())
+            .or_else(|| inherited_page.filter(|_| !pages.page_limited)),
+        None => inherited_page,
+    };
 
     if struct_type == "Figure"
         && let Some(page) = effective_page
@@ -1878,7 +1895,7 @@ fn walk_struct_elem_resolved(
     }
 
     if let Some(k_obj) = dict.get("K") {
-        walk_struct_kids(doc, k_obj, page_id_map, effective_page, by_page, depth + 1);
+        walk_struct_kids(doc, k_obj, pages, effective_page, by_page, depth + 1);
     }
 }
 
