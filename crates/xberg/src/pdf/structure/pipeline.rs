@@ -5230,9 +5230,10 @@ impl PageBandFrame {
 /// margin bands land on the wrong rows (GH#3650). Margin bands are offsets from the
 /// box edges, not from `y = 0`: a CropBox can start above zero. The topmost text is
 /// kept as a lower bound for the top edge so a page whose geometry exceeds its box
-/// still contains its content. Without a usable box (OCR pages, segment-only callers,
-/// a zero-area or non-finite box) that inferred top with the US-Letter floor is the
-/// only estimate available, and the page starts at zero.
+/// still contains its content; a page with no text passes negative infinity and keeps
+/// its box. Without a usable box (OCR pages, segment-only callers, a zero-area or
+/// non-finite box) that inferred top with the US-Letter floor is the only estimate
+/// available, and the page starts at zero.
 fn page_band_frame(visible_box: Option<(f32, f32, f32, f32)>, content_top: f32) -> PageBandFrame {
     visible_box
         .map(|(_, bottom, _, top)| PageBandFrame::new(top, bottom))
@@ -5241,6 +5242,18 @@ fn page_band_frame(visible_box: Option<(f32, f32, f32, f32)>, content_top: f32) 
             || PageBandFrame::from_height(content_top.max(FALLBACK_PAGE_HEIGHT_PTS)),
             |frame| PageBandFrame::new(frame.top.max(content_top), frame.bottom),
         )
+}
+
+/// The highest top edge of the finite text on a page, or negative infinity when it has none.
+///
+/// The fold starts below every coordinate. A start of zero would lift the top edge of a box
+/// that lies wholly below zero to zero, and move the top margin band out of the box.
+fn page_content_top(segments: &[SegmentData]) -> f32 {
+    segments
+        .iter()
+        .map(|segment| segment.y + segment.height)
+        .filter(|top| top.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max)
 }
 
 /// One frame per page, from one query of each page's visible box. Page heights derive
@@ -5253,12 +5266,8 @@ fn document_page_band_frames(
         .iter()
         .enumerate()
         .map(|(page_index, segments)| {
-            let content_top = segments
-                .iter()
-                .map(|segment| segment.y + segment.height)
-                .fold(0.0_f32, f32::max);
             let visible_box = native_document.and_then(|document| document.get_page_visible_box(page_index).ok());
-            page_band_frame(visible_box, content_top)
+            page_band_frame(visible_box, page_content_top(segments))
         })
         .collect()
 }

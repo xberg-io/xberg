@@ -1,6 +1,7 @@
+#[cfg(feature = "layout-detection")]
+use super::tests::issue_3650_config;
 use super::tests::{
-    issue_3650_config, issue_3650_document, issue_3650_page_box_with_crop, line, outline_para, para, positioned_para,
-    seg_at,
+    issue_3650_document, issue_3650_page_box_with_crop, line, outline_para, para, positioned_para, seg_at,
 };
 use super::*;
 use crate::pdf::hierarchy::SegmentData;
@@ -166,6 +167,68 @@ fn the_box_and_not_the_topmost_text_sets_the_page_height() {
     assert_eq!((unboxed.top, unboxed.bottom), (813.0, 0.0), "no box: the inferred top");
     let short = page_band_frame(None, 500.0);
     assert_eq!((short.top, short.bottom), (792.0, 0.0), "no box: the Letter floor");
+}
+
+/// Four pages whose MediaBox reaches below zero and whose CropBox lies wholly below it, so the
+/// visible box is `(0, -900, 612, -100)`.
+fn crop_box_below_zero_document() -> xberg_native_pdf::PdfDocument {
+    use lopdf::{Document, Object, dictionary};
+
+    let rectangle = |bottom: i64, top: i64| -> Vec<Object> {
+        vec![
+            Object::Integer(0),
+            Object::Integer(bottom),
+            Object::Integer(612),
+            Object::Integer(top),
+        ]
+    };
+    let mut document = Document::with_version("1.4");
+    let page_tree = document.new_object_id();
+    let kids: Vec<Object> = (0..4)
+        .map(|_| {
+            let page = document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => page_tree,
+                "MediaBox" => rectangle(-1000, 0),
+                "CropBox" => rectangle(-900, -100),
+            });
+            Object::Reference(page)
+        })
+        .collect();
+    document.objects.insert(
+        page_tree,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 4_i64 }),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => page_tree });
+    document.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("write a page box below zero");
+    xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open a page box below zero")
+}
+
+/// A box wholly below zero keeps its own top edge. The top of the text on a page is not
+/// compared with zero: text at -470 sits inside the box, and a page with no text has none.
+/// The third page is the control: text above the box top still lifts the edge. The fourth page
+/// holds a coordinate that is not finite beside text inside the box: it reads as no text.
+#[test]
+fn a_crop_box_wholly_below_zero_keeps_its_top_edge() {
+    let document = crop_box_below_zero_document();
+    let pages = vec![
+        vec![seg_at("Text inside the box", 60.0, -500.0, 30.0, false)],
+        Vec::new(),
+        vec![seg_at("Text above the box", 60.0, -95.0, 10.0, false)],
+        vec![
+            seg_at("Text inside the box", 60.0, -500.0, 30.0, false),
+            seg_at("Text at infinity", 60.0, f32::INFINITY, 10.0, false),
+            seg_at("Text at nan", 60.0, f32::NAN, 10.0, false),
+        ],
+    ];
+    let frames = document_page_band_frames(Some(&document), &pages);
+    let edges: Vec<(f32, f32)> = frames.iter().map(|frame| (frame.top, frame.bottom)).collect();
+    assert_eq!(
+        edges,
+        vec![(-100.0, -900.0), (-100.0, -900.0), (-85.0, -900.0), (-100.0, -900.0)]
+    );
 }
 
 /// Text that reaches above its box lifts the top edge, so the frame still contains it.
