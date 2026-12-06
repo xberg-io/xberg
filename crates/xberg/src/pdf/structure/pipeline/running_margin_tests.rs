@@ -3,7 +3,8 @@ use super::*;
 use crate::pdf::structure::types::PdfParagraph;
 
 /// The body line of a dense packet page: well over the 80 characters a body page needs.
-const PACKET_BODY: &str = "The board reviewed the annual report and confirmed that every regional office met its sustainability targets this year.";
+const PACKET_BODY: &str = "The board reviewed the annual report and confirmed that every regional office met \
+                           its sustainability targets this year.";
 
 /// A packet of `page_count` pages. A page in `line_on` is dense and starts with "Attachment B" in
 /// its top band; every other page holds four short form lines and no top line.
@@ -162,4 +163,148 @@ fn a_head_missing_from_a_dense_page_is_not_removed() {
     let frames = vec![PageBandFrame::from_height(792.0); 12];
     classify_running_margin_regions(&mut pages, &frames, false, false, None);
     assert_eq!(packet_header_pages(&pages), Vec::<usize>::new());
+}
+
+/// A short page whose paragraph grouper joined the margin line to the form lines below it: one
+/// paragraph of the line at `line_y` and four form rows, with the full text of the paragraph.
+/// The line is its first line when `line_y` is above the rows and its last line when `line_y`
+/// is below them.
+fn joined_form_page(line_y: f32) -> Vec<PdfParagraph> {
+    let mut joined = outline_para("Attachment B");
+    let template = joined.lines[0].clone();
+    let at = |text: &str, y: f32| {
+        let mut line = template.clone();
+        line.segments[0].text = text.to_string();
+        line.segments[0].y = y;
+        line.segments[0].baseline_y = y;
+        line
+    };
+    let rows: Vec<_> = (0..4)
+        .map(|row| at(&format!("Field {}: ____", row + 1), 600.0 - 30.0 * row as f32))
+        .collect();
+    joined.lines = if line_y > 600.0 {
+        std::iter::once(at("Attachment B", line_y)).chain(rows).collect()
+    } else {
+        rows.into_iter()
+            .chain(std::iter::once(at("Attachment B", line_y)))
+            .collect()
+    };
+    let words: Vec<&str> = joined
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter().map(|segment| segment.text.as_str()))
+        .collect();
+    joined.text = words.join(" ");
+    joined.word_count = PdfParagraph::compute_word_count(&joined.text, &joined.lines);
+    vec![joined]
+}
+
+/// Three dense pages (1, 4 and 8) that carry the line as a paragraph of its own, in the top band
+/// or, with `footer`, in the bottom band, and nine short pages that hold `joined_page`.
+fn joined_packet(footer: bool, joined_page: impl Fn() -> Vec<PdfParagraph>) -> Vec<Vec<PdfParagraph>> {
+    let dense = [1, 4, 8];
+    let mut pages = packet_pages(&dense, 12);
+    for (index, page) in pages.iter_mut().enumerate() {
+        if dense.contains(&index) {
+            let (bottom, top) = if footer { (30.0, 42.0) } else { (740.0, 760.0) };
+            page[0].block_bbox = Some((50.0, bottom, 400.0, top));
+        } else {
+            *page = joined_page();
+        }
+    }
+    pages
+}
+
+/// The pages whose paragraph "Attachment B" is marked as running furniture, and the pages whose
+/// joined paragraph carries a mark.
+fn marked_pages(pages: &[Vec<PdfParagraph>]) -> (Vec<usize>, Vec<usize>) {
+    let marked = |joined: bool| -> Vec<usize> {
+        pages
+            .iter()
+            .enumerate()
+            .filter(|(_, page)| {
+                page.iter().any(|paragraph| {
+                    (paragraph.lines.len() > 1) == joined
+                        && paragraph.layout_class.is_some()
+                        && paragraph_text_whitespace_collapsed(paragraph).contains("Attachment B")
+                })
+            })
+            .map(|(index, _)| index)
+            .collect()
+    };
+    (marked(false), marked(true))
+}
+
+fn classify_marked(mut pages: Vec<Vec<PdfParagraph>>) -> (Vec<usize>, Vec<usize>) {
+    let frames = vec![PageBandFrame::from_height(792.0); pages.len()];
+    classify_running_margin_regions(&mut pages, &frames, false, false, None);
+    marked_pages(&pages)
+}
+
+/// A page whose paragraph starts with the line counts toward the share: the line is on 12 of 12
+/// pages, so it leaves the three dense pages. The joined paragraph keeps its words.
+#[test]
+fn a_line_joined_to_the_text_below_it_counts_toward_the_share() {
+    let (lines, joined) = classify_marked(joined_packet(false, || joined_form_page(752.0)));
+    assert_eq!(lines, vec![1, 4, 8]);
+    assert_eq!(joined, Vec::<usize>::new(), "a joined copy stays in the text");
+}
+
+/// A page whose paragraph ends with the line counts too: the same rule for the bottom band.
+#[test]
+fn a_line_joined_to_the_text_above_it_counts_toward_the_share() {
+    let (lines, joined) = classify_marked(joined_packet(true, || joined_form_page(40.0)));
+    assert_eq!(lines, vec![1, 4, 8]);
+    assert_eq!(joined, Vec::<usize>::new());
+}
+
+/// Negative control: a first line that sits below the band is body text, not a carrier. Three
+/// of 12 pages carry the line, so it stays.
+#[test]
+fn a_first_line_below_the_band_does_not_count_toward_the_share() {
+    let (lines, joined) = classify_marked(joined_packet(false, || joined_form_page(660.0)));
+    assert_eq!(lines, Vec::<usize>::new());
+    assert_eq!(joined, Vec::<usize>::new());
+}
+
+/// Only the first and last line of a paragraph carry the line: a copy in the middle of a
+/// paragraph is not a margin line.
+#[test]
+fn a_line_in_the_middle_of_a_joined_paragraph_does_not_count_toward_the_share() {
+    let middle = || {
+        let mut page = joined_form_page(752.0);
+        let lines = &mut page[0].lines;
+        let first = lines.remove(0);
+        lines.insert(2, first);
+        page
+    };
+    let (lines, _) = classify_marked(joined_packet(false, middle));
+    assert_eq!(lines, Vec::<usize>::new());
+}
+
+/// The recorded box of a paragraph that reaches into the band does not stand for its first line:
+/// the line is read where it sits.
+#[test]
+fn a_joined_paragraph_counts_by_its_line_and_not_by_its_recorded_box() {
+    let boxed = || {
+        let mut page = joined_form_page(752.0);
+        page[0].block_bbox = Some((50.0, 510.0, 500.0, 764.0));
+        page
+    };
+    let (lines, joined) = classify_marked(joined_packet(false, boxed));
+    assert_eq!(lines, vec![1, 4, 8]);
+    assert_eq!(joined, Vec::<usize>::new());
+}
+
+/// Negative control: a paragraph whose recorded box lies below the band cannot carry the line,
+/// whatever its line geometry says.
+#[test]
+fn a_joined_paragraph_whose_recorded_box_is_below_the_band_does_not_count_toward_the_share() {
+    let boxed = || {
+        let mut page = joined_form_page(752.0);
+        page[0].block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+        page
+    };
+    let (lines, _) = classify_marked(joined_packet(false, boxed));
+    assert_eq!(lines, Vec::<usize>::new());
 }
