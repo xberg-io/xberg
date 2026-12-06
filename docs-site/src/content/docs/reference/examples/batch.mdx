@@ -69,8 +69,7 @@ batch = await extract_batch_with_input_options([preview, full], config)
 ```
 
 In Dart, pass a single input to `XbergBridge.extractWithInputOptions`. The optional
-`config` is a named argument. On the Dart VM, use an `int` for the page limit as
-shown below. On the web, use `BigInt.from(2)`.
+`config` is a named argument. Pass the page limit as an `int`.
 
 <DartPageLimit />
 
