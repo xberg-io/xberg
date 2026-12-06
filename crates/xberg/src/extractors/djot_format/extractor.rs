@@ -857,7 +857,11 @@ impl InternalDocumentExtractor for DjotExtractor {
         doc.metadata = metadata;
         doc.processing_warnings.extend(frontmatter_warning);
         if decoded_lossily {
-            crate::core::diagnostics::push_lossy_decode_warning(&mut doc.processing_warnings, DJOT_WARNING_SOURCE, "Djot source");
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                DJOT_WARNING_SOURCE,
+                "Djot source",
+            );
         }
 
         Ok(doc)
