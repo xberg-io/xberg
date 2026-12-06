@@ -497,7 +497,10 @@ fn parse_table_at(
             let cell_level = record.level;
             let cell_end = find_cell_end(records, i, cell_level);
             match parse_cell_at(&records[i..cell_end], depth, &mut found, cell_budget) {
-                Some((row, col, text)) if row < row_count && col < col_count => {
+                // Text before the cell's first paragraph header has no paragraph to join;
+                // the cell keeps it only as text in the cell that holds this table.
+                Some(cell) if complete && cell.unplaced_text => return None,
+                Some(CellText { row, col, text, .. }) if row < row_count && col < col_count => {
                     if complete {
                         let slot = &mut placed[row * col_count + col];
                         if *slot {
@@ -524,14 +527,14 @@ fn parse_table_at(
 }
 
 /// Parses one table cell (`records[0]` must be its `TAG_LIST_HEADER`), returning its
-/// `(row, col, text)`. A table nested in the cell goes to `nested` (see
+/// address and text. A table nested in the cell goes to `nested` (see
 /// [`parse_table_at`]) instead of into the cell's text.
 fn parse_cell_at(
     records: &[Record],
     depth: usize,
     nested: &mut Vec<HwpTable>,
     cell_budget: &mut usize,
-) -> Option<(usize, usize, String)> {
+) -> Option<CellText> {
     let list_header = records.first()?;
     if list_header.data.len() < 16 {
         return None;
@@ -541,6 +544,7 @@ fn parse_cell_at(
 
     let mut lines: Vec<String> = Vec::new();
     let mut current: Option<Paragraph> = None;
+    let mut unplaced_text = false;
     let mut text_only_until = 0;
     let mut i = 1;
     while i < records.len() {
@@ -576,13 +580,14 @@ fn parse_cell_at(
                 }
                 current = Some(Paragraph::default());
             }
-            TAG_PARA_TEXT => {
-                if let Some(ref mut para) = current
-                    && let Ok(text) = ParaText::from_record(record)
-                {
-                    para.text = Some(text);
+            TAG_PARA_TEXT => match current {
+                Some(ref mut para) => {
+                    if let Ok(text) = ParaText::from_record(record) {
+                        para.text = Some(text);
+                    }
                 }
-            }
+                None => unplaced_text = true,
+            },
             _ => {}
         }
     }
@@ -592,7 +597,21 @@ fn parse_cell_at(
         lines.push(text.content);
     }
 
-    Some((row, col, lines.join("\n")))
+    Some(CellText {
+        row,
+        col,
+        text: lines.join("\n"),
+        unplaced_text,
+    })
+}
+
+/// One table cell read by [`parse_cell_at`].
+struct CellText {
+    row: usize,
+    col: usize,
+    text: String,
+    /// The cell had paragraph text before any paragraph header, which this cell drops.
+    unplaced_text: bool,
 }
 
 #[cfg(test)]
@@ -938,6 +957,15 @@ mod tests {
                     make_record(TAG_PARA_HEADER, 4, &[0u8; 24]),
                     make_record(TAG_PARA_TEXT, 5, &utf16le("a")),
                     nested_cell(cell_header(3, 0, 0), "b"),
+                ]
+                .concat(),
+            ),
+            (
+                "paragraph text before a cell's first paragraph header",
+                [
+                    cell_header(3, 0, 0),
+                    make_record(TAG_PARA_TEXT, 4, &utf16le("a")),
+                    nested_cell(cell_header(3, 0, 1), "b"),
                 ]
                 .concat(),
             ),
