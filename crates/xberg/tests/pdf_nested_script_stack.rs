@@ -177,7 +177,7 @@ fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base(
 
 #[test]
 fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
-    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ<sub>*m*</sub> = ∑");
+    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ<sup>*2*</sup> <sub>*m*</sub> = ∑");
 }
 
 /// The sources set a fraction in each exponent or index: the glyph stream of gutenberg-33283-p84 reads
