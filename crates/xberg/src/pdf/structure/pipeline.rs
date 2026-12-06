@@ -9865,9 +9865,9 @@ fn classify_running_margin_regions(
             .copied()
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS));
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
-        // A cover or title page has no body text and so no keys of its own; it must not
-        // veto the repetition evidence the body pages establish (GH#3650). Its own
-        // margin line is still marked below when its key qualifies.
+        // Keys count toward the body-page total on pages with body text, and toward the share of
+        // text pages on every page with text. A sparse page that holds text without the line
+        // lowers that share and can stop the classification.
         let (keys, has_body_text) = running_page_keys(page, frame, hints);
         if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
             text_pages += 1;
