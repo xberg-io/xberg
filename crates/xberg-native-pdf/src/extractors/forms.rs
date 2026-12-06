@@ -486,8 +486,8 @@ impl FormExtractor {
                 .and_then(|d| d.get("AS"))
                 .and_then(|state| Self::resolve_object(doc, state).ok());
             if state.as_ref().and_then(Object::as_name) == Some(value.as_str()) {
-                // With RadiosInUnison a sibling can also be on if it has the same on-state.
-                return if flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON != 0 {
+                // Checkboxes and radios in unison may share the same on-state.
+                return if flags & field_flags::RADIO == 0 || flags & field_flags::RADIOS_IN_UNISON != 0 {
                     ButtonSelection::NamedAppearance {
                         value,
                         allow_unknown: false,
