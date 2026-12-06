@@ -158,8 +158,7 @@ fn should_return_an_error_when_geometry_cannot_apply_the_pdf_page_limit() {
     let mut session = MergeGeometrySession::new(&bytes, &config);
     let error = session
         .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
-        .err()
-        .expect("geometry must propagate the failure to limit the page tree");
+        .expect_err("geometry must propagate the failure to limit the page tree");
     assert!(error.to_string().contains("Failed to get PDF page count"));
 }
 

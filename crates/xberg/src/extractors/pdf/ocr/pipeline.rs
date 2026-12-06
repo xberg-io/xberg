@@ -4657,6 +4657,13 @@ fn encode_one_page(
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+struct LayerPrepend {
+    complete_native_pages: std::collections::HashSet<u32>,
+    clean_native_ink_pages: std::collections::HashSet<u32>,
+    page_layers_first: ahash::AHashMap<u32, super::document::LayerFirst>,
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 impl MixedOcrContext<'_> {
     /// Judge the collected reads, decide which pages they replace, and assemble the run.
     fn finish(&mut self) -> OcrRunResult<MixedOcrRun> {
@@ -4691,7 +4698,11 @@ impl MixedOcrContext<'_> {
             not(all(feature = "ocr", not(target_arch = "wasm32"))),
             allow(unused_mut, unused_variables)
         )]
-        let (mut complete_native_pages, clean_native_ink_pages, page_layers_first) = self.assemble_layer_prepend(
+        let LayerPrepend {
+            mut complete_native_pages,
+            clean_native_ink_pages,
+            page_layers_first,
+        } = self.assemble_layer_prepend(
             &mut accepted_replacements,
             native_preservation_enabled,
             ink_proof_layout_free,
@@ -5042,11 +5053,7 @@ impl MixedOcrContext<'_> {
         accepted_replacements: &mut ahash::AHashMap<u32, String>,
         native_preservation_enabled: bool,
         ink_proof_layout_free: bool,
-    ) -> crate::Result<(
-        std::collections::HashSet<u32>,
-        std::collections::HashSet<u32>,
-        ahash::AHashMap<u32, super::document::LayerFirst>,
-    )> {
+    ) -> crate::Result<LayerPrepend> {
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = ink_proof_layout_free;
         let mut page_layers_first: ahash::AHashMap<u32, super::document::LayerFirst> = ahash::AHashMap::new();
@@ -5185,7 +5192,11 @@ impl MixedOcrContext<'_> {
                 }
             }
         }
-        Ok((complete_native_pages, clean_native_ink_pages, page_layers_first))
+        Ok(LayerPrepend {
+            complete_native_pages,
+            clean_native_ink_pages,
+            page_layers_first,
+        })
     }
 
     /// Document-global heading/list heuristic (same font-clustering pass the OCR-only
