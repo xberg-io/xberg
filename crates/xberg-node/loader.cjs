@@ -28,7 +28,8 @@ function extractBatchWithInputOptions(inputs, config) {
     }
     // N-API also accepts options whose known fields are inherited or non-enumerable.
     if (!Object.hasOwn(otherOptions, "input")) otherOptions.input = options.input;
-    if (!Object.hasOwn(otherOptions, "useLayoutForMarkdown")) otherOptions.useLayoutForMarkdown = options.useLayoutForMarkdown;
+    if (!Object.hasOwn(otherOptions, "useLayoutForMarkdown"))
+      otherOptions.useLayoutForMarkdown = options.useLayoutForMarkdown;
     otherOptions.pdfPageLimit = limit;
     checked[i] = otherOptions;
   }
