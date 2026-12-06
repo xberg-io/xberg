@@ -391,7 +391,7 @@ pub(super) fn reads_as_math_fragment(text: &str) -> bool {
 
 /// An arithmetic, relation or n-ary operator: ASCII `+ < = >`, `± × ÷` and the Mathematical
 /// Operators blocks (`∑ − ≤ ∫` and the rest).
-fn is_math_operator(c: char) -> bool {
+pub(crate) fn is_math_operator(c: char) -> bool {
     matches!(
         c,
         '+' | '<'

@@ -789,6 +789,20 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_grid_whose_rows_are_item_numbers_and_operators() {
+        // Item numbers over lone operators are the axis rows of stacked fractions, not definitions.
+        let axis_rows = [("1.", "\u{d7}"), ("2.", "\u{f7}"), ("3.", "+"), ("4.", "\u{2212}")];
+        let words = grid(40, 190, ("Item", "Sign"), &axis_rows, 200);
+        assert!(super::super::is_stacked_fraction_region(&words));
+        assert!(segment_region(&words, frame(&[])).is_none());
+
+        // The same shape with names for the rows is a definition grid.
+        let named = [("Alpha", "x"), ("Beta", "y"), ("Gamma", "z"), ("Delta", "w")];
+        let words = grid(40, 190, ("Item", "Sign"), &named, 200);
+        assert!(segment_region(&words, frame(&[])).is_some());
+    }
+
+    #[test]
     fn keeps_a_lone_definition_grid_whose_values_are_single_letters() {
         // This is the shape the borderless reconstruction loses: a lowercase
         // value reads as a sentence continuation and the value `=` is not a
