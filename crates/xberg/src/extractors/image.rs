@@ -3964,6 +3964,8 @@ impl ImageExtractor {
         config: &ExtractionConfig,
         pipeline: &crate::core::config::OcrPipelineConfig,
     ) -> Result<InternalDocument> {
+        let scoped_vlm_config = crate::extractors::pdf::ocr::with_document_vlm_escalation_budget(config);
+        let config = scoped_vlm_config.as_ref();
         let default_security_limits = crate::extractors::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         let (image, original_width, original_height, scale) = decode_pipeline_image(content, security_limits)?;
@@ -4014,11 +4016,6 @@ impl ImageExtractor {
                 known_full_page_scan: true,
                 single_block_pages: None,
                 native_page_layers: None,
-                vlm_escalation: config
-                    .ocr
-                    .as_ref()
-                    .and_then(|ocr| ocr.vlm_escalation_max_pages)
-                    .map(|limit| std::sync::Arc::new(crate::extractors::pdf::ocr::VlmEscalationBudget::new(limit))),
                 ..Default::default()
             }),
         ))

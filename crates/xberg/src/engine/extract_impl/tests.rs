@@ -887,7 +887,10 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[test]
 fn should_enable_explicit_layout_pages_from_default_native_settings_gh2255() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
     let input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
     assert!(!config.use_layout_for_markdown);
     assert!(config.layout.is_none());
@@ -909,6 +912,7 @@ fn should_activate_explicit_layout_while_preserving_configured_model_options_gh2
             table_model: crate::core::config::layout::TableModel::Disabled,
             ..Default::default()
         }),
+        output_format: crate::core::config::OutputFormat::Markdown,
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
@@ -923,7 +927,10 @@ fn should_activate_explicit_layout_while_preserving_configured_model_options_gh2
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[test]
 fn should_enable_explicit_layout_after_per_input_model_overrides_gh2255() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
     let mut input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
     input.config = Some(crate::core::config::FileExtractionConfig {
         layout: Some(crate::core::config::layout::LayoutDetectionConfig {

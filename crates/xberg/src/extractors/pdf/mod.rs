@@ -297,9 +297,8 @@ fn enforce_page_limit_with(
 ///
 /// `run_ocr_pipeline_for_page` already builds a typed error for exactly this case, and its comment
 /// states the intent — "Degrading a per-page failure to a warning must not turn a wholesale OCR
-/// failure into a silently empty document". That guarantee was defeated one frame up, in the
-/// automatic-fallback arms of `extract_core_native`. The `force_ocr` path never had the bug: it
-/// propagates the identical error with `?`.
+/// failure into a silently empty document". Apply the same rule when the operator's VLM allowance
+/// prevents a forced OCR run from recovering with a later stage.
 ///
 /// Whitespace-only counts as nothing: a document yielding `"\n\n  "` is as total a loss as `""`.
 /// So does text of only lost-glyph markers: it is the same predicate that sends the page to OCR. ~keep
@@ -3359,6 +3358,10 @@ impl PdfExtractor {
         let scoped_region_config = ocr::with_document_region_ocr_budget(config);
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let config = scoped_region_config.as_ref();
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let scoped_vlm_config = ocr::with_document_vlm_escalation_budget(config);
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
         enforce_page_limit(&content, config)?;
