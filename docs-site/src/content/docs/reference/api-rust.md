@@ -14690,6 +14690,7 @@ cells.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `rows` | `Vec<Vec<String>>` | `vec![]` | Cell text, as a row-major grid (`rows[r][c]`). Cells covered by a merged (rowspan/colspan > 1) neighbor are empty strings rather than omitted, so every row has `column_count` entries. |
+| `paragraphs_before` | `usize` | `HwpTable::after_all_paragraphs()` | How many of the section's `paragraphs` come before this table in reading order. A table sits in the paragraph whose control anchors it, so it follows `paragraphs[paragraphs_before - 1]`; `0` puts it at the start of the section. A model serialized before this field existed has none. It deserializes to `usize::MAX`, which places the table after all of the section's paragraphs, where tables were placed before positions were recorded. |
 
 ---
 

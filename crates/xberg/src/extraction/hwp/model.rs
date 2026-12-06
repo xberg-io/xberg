@@ -32,9 +32,12 @@ pub struct HwpDocument {
 pub struct Section {
     /// All paragraphs in this section, in document order.
     pub paragraphs: Vec<Paragraph>,
-    /// All tables found in this section (#105, #236). Not interleaved with
-    /// `paragraphs` in reading order — the same simplification already used for
-    /// `HwpDocument::images`.
+    /// All tables found in this section (#105, #236), in reading order. Each records
+    /// where it sits among `paragraphs` in [`HwpTable::paragraphs_before`].
+    ///
+    /// Invariant: `paragraphs_before` never decreases along this list, since the parser
+    /// pushes each table as its record is reached in the stream; tables with the same
+    /// value were anchored in the same paragraph and keep their source order.
     #[serde(default)]
     pub tables: Vec<HwpTable>,
 }
@@ -42,12 +45,39 @@ pub struct Section {
 /// A table extracted from a `HWPTAG_TABLE` record and its nested `HWPTAG_LIST_HEADER`
 /// cells.
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HwpTable {
     /// Cell text, as a row-major grid (`rows[r][c]`). Cells covered by a merged
     /// (rowspan/colspan > 1) neighbor are empty strings rather than omitted, so every
     /// row has `column_count` entries.
     pub rows: Vec<Vec<String>>,
+    /// How many of the section's `paragraphs` come before this table in reading order.
+    /// A table sits in the paragraph whose control anchors it, so it follows
+    /// `paragraphs[paragraphs_before - 1]`; `0` puts it at the start of the section.
+    ///
+    /// A model serialized before this field existed has none. It deserializes to
+    /// `usize::MAX`, which places the table after all of the section's paragraphs, where
+    /// tables were placed before positions were recorded. `HwpTable::default()` uses the
+    /// same value.
+    #[serde(default = "HwpTable::after_all_paragraphs")]
+    pub paragraphs_before: usize,
+}
+
+impl Default for HwpTable {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            paragraphs_before: Self::after_all_paragraphs(),
+        }
+    }
+}
+
+impl HwpTable {
+    /// The position given to a table whose position was not recorded: after every
+    /// paragraph of its section.
+    fn after_all_paragraphs() -> usize {
+        usize::MAX
+    }
 }
 
 /// Document metadata decoded from the OLE `SummaryInformation`-compatible property-set

@@ -296,7 +296,9 @@ fn parse_records_into_paragraphs_and_tables(
             TAG_TABLE => {
                 let table_level = record.level;
                 let table_end = find_block_end(records, idx, table_level);
-                if let Some(table) = parse_table_at(&records[idx..table_end]) {
+                if let Some(mut table) = parse_table_at(&records[idx..table_end]) {
+                    // The open paragraph anchors the table, so the table follows it.
+                    table.paragraphs_before = paragraphs.len() + usize::from(current_paragraph.is_some());
                     tables.push(table);
                 }
                 idx = table_end;
@@ -459,7 +461,10 @@ fn parse_table_at(records: &[Record]) -> Option<HwpTable> {
         }
     }
 
-    Some(HwpTable { rows: grid })
+    Some(HwpTable {
+        rows: grid,
+        paragraphs_before: 0,
+    })
 }
 
 /// Parses one table cell (`records[0]` must be its `TAG_LIST_HEADER`), returning its
@@ -700,6 +705,119 @@ mod tests {
             .map(|p| p.text.as_ref().map(|t| t.content.as_str()).unwrap_or(""))
             .collect();
         assert_eq!(paragraph_texts, vec!["Table:", "After table"]);
+    }
+
+    #[test]
+    fn should_record_how_many_paragraphs_come_before_each_table() {
+        // Two paragraphs, then a third that anchors a one-cell table, then a fourth.
+        let mut stream = Vec::new();
+        for text in ["Title", "Body"] {
+            stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        }
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        let mut list_header = vec![0u8; 16];
+        list_header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        list_header[14..16].copy_from_slice(&1u16.to_le_bytes());
+        stream.extend(make_record(TAG_LIST_HEADER, 1, &list_header));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("Cell")));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        assert_eq!(sections[0].paragraphs.len(), 4);
+        assert_eq!(sections[0].tables.len(), 1);
+        assert_eq!(sections[0].tables[0].paragraphs_before, 3);
+    }
+
+    /// A one-cell table anchored in the open paragraph, laid out as Hancom writes it: the
+    /// control header at level 1, the `TAG_TABLE` record and its `TAG_LIST_HEADER` cell at
+    /// (0, 0) at level 2, and the cell's paragraph holding `text` below them. The control
+    /// header closes the previous table's block, so tables can follow one another.
+    fn one_cell_table(text: &str) -> Vec<u8> {
+        const TAG_CTRL_HEADER: u16 = HWPTAG_BEGIN + 55;
+        let mut records = make_record(TAG_CTRL_HEADER, 1, b" lbt");
+        records.extend(make_record(TAG_TABLE, 2, &table_record_data(1, 1)));
+        let mut list_header = vec![0u8; 16];
+        list_header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        list_header[14..16].copy_from_slice(&1u16.to_le_bytes());
+        records.extend(make_record(TAG_LIST_HEADER, 2, &list_header));
+        records.extend(make_record(TAG_PARA_HEADER, 3, &[0u8; 24]));
+        records.extend(make_record(TAG_PARA_TEXT, 4, &utf16le(text)));
+        records
+    }
+
+    fn paragraph_records(text: &str) -> Vec<u8> {
+        let mut records = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        records.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        records
+    }
+
+    #[test]
+    fn should_record_the_same_position_for_two_tables_in_one_paragraph() {
+        let mut stream = paragraph_records("Intro");
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(one_cell_table("first"));
+        stream.extend(one_cell_table("second"));
+        stream.extend(paragraph_records("Outro"));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        let tables = &sections[0].tables;
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].rows, vec![vec!["first".to_string()]]);
+        assert_eq!(tables[1].rows, vec![vec!["second".to_string()]]);
+        assert_eq!(tables[0].paragraphs_before, 2);
+        assert_eq!(tables[1].paragraphs_before, 2);
+    }
+
+    #[test]
+    fn should_place_parsed_tables_in_reading_order_through_the_extractor() {
+        // Parser and extractor together: P1 [T1] P2 P3 [T2] P4.
+        let mut stream = paragraph_records("P1");
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(one_cell_table("T1"));
+        stream.extend(paragraph_records("P2"));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("P3")));
+        stream.extend(one_cell_table("T2"));
+        stream.extend(paragraph_records("P4"));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+        let document = crate::extraction::hwp::model::HwpDocument {
+            sections,
+            ..Default::default()
+        };
+
+        let internal = crate::extractors::hwp::build_hwp_internal_document(&document);
+        let order: Vec<String> = internal
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { table_index } => {
+                    Some(format!("table:{}", internal.tables[table_index as usize].cells[0][0]))
+                }
+                _ if element.text.is_empty() => None,
+                _ => Some(element.text.clone()),
+            })
+            .collect();
+
+        assert_eq!(order, vec!["P1", "table:T1", "P2", "P3", "table:T2", "P4"]);
     }
 
     /// Builds a bare `TAG_TABLE` record's payload: ctrl-id `"tbl "` (stored
