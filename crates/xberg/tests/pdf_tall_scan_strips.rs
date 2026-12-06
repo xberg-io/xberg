@@ -825,7 +825,10 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
         );
         return;
     }
-    let document = extract(TALL, &configured(serde_json::json!({"layout": {}, "output_format": "markdown"})));
+    let document = extract(
+        TALL,
+        &configured(serde_json::json!({"layout": {}, "output_format": "markdown"})),
+    );
     assert!(
         document
             .processing_warnings

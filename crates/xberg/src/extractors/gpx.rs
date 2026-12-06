@@ -836,7 +836,11 @@ mod tests {
         gpx.extend_from_slice(b"</name></wpt></gpx>");
         let doc = extract(&gpx).await.unwrap();
         // The `quality` mojibake cleanup strips every U+FFFD from decoded text.
-        let expected = if cfg!(feature = "quality") { "Caf" } else { "Caf\u{FFFD}" };
+        let expected = if cfg!(feature = "quality") {
+            "Caf"
+        } else {
+            "Caf\u{FFFD}"
+        };
         assert_eq!(doc.tables[0].cells[1][0], expected);
         assert_eq!(
             warning_messages(&doc),
