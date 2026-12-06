@@ -202,6 +202,21 @@ pub(crate) fn decode_with_provenance(byte_data: &[u8], encoding: Option<&str>) -
     }
 }
 
+/// Decode the source of a plain-text markup format (Markdown, MDX, reStructuredText,
+/// Org, Djot, Typst) and strip a leading byte-order mark.
+///
+/// Valid UTF-8 is used exactly as before. Other bytes go through
+/// [`decode_with_provenance`], the decoder plain text uses, so that a Markdown file
+/// saved as CP949, Shift_JIS or GBK is read in its encoding under `quality` instead
+/// of becoming replacement characters. Without `quality` the result is unchanged:
+/// a lossy UTF-8 decode.
+pub(crate) fn decode_markup_source(content: &[u8]) -> String {
+    match std::str::from_utf8(content) {
+        Ok(text) => strip_bom(text).to_owned(),
+        Err(_) => strip_bom(&decode_with_provenance(content, None).text).to_owned(),
+    }
+}
+
 #[cfg(any(
     all(feature = "layout-detection", feature = "pdf"),
     feature = "office",
@@ -414,5 +429,39 @@ mod decode_provenance_tests {
             .into_iter()
             .max_by(|a, b| cmp_nan_lowest(*a, *b));
         assert_eq!(best, Some(0.5));
+    }
+}
+
+#[cfg(test)]
+mod decode_markup_source_tests {
+    use super::*;
+
+    /// A Korean Markdown file as a Windows editor saves it in the legacy code page.
+    const KOREAN_MARKDOWN: &str = "# 건강검진 안내\n\n국민건강보험공단은 올해 건강검진 대상자에게 안내문을 보냈다. \
+검진은 가까운 지정 병원에서 받을 수 있으며, 비용은 공단이 부담한다. 문의는 고객센터로 하면 된다.\n";
+
+    fn cp949(text: &str) -> Vec<u8> {
+        let (bytes, _, had_errors) = encoding_rs::EUC_KR.encode(text);
+        assert!(!had_errors);
+        bytes.into_owned()
+    }
+
+    #[test]
+    fn should_keep_valid_utf8_and_strip_a_byte_order_mark() {
+        let source = format!("\u{FEFF}{KOREAN_MARKDOWN}");
+        assert_eq!(decode_markup_source(source.as_bytes()), KOREAN_MARKDOWN);
+    }
+
+    #[cfg(feature = "quality")]
+    #[test]
+    fn should_read_cp949_markup_in_its_encoding() {
+        assert_eq!(decode_markup_source(&cp949(KOREAN_MARKDOWN)), KOREAN_MARKDOWN);
+    }
+
+    #[cfg(not(feature = "quality"))]
+    #[test]
+    fn should_decode_non_utf8_markup_lossily_without_quality() {
+        let bytes = cp949(KOREAN_MARKDOWN);
+        assert_eq!(decode_markup_source(&bytes), String::from_utf8_lossy(&bytes));
     }
 }

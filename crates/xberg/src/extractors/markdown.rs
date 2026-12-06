@@ -1014,7 +1014,7 @@ impl InternalDocumentExtractor for MarkdownExtractor {
         tracing::debug!(format = "markdown", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
         budget.account_text(content.len())?;
-        let text = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let text = crate::utils::decode_markup_source(content);
 
         let (yaml, remaining_content, frontmatter_warning) = extract_frontmatter_with_warning(&text);
 
@@ -1144,6 +1144,20 @@ mod tests {
             }
         }
         cited
+    }
+
+    #[cfg(feature = "quality")]
+    #[tokio::test]
+    async fn should_read_a_cp949_markdown_file_in_its_encoding() {
+        let source = "# 건강검진 안내\n\n국민건강보험공단은 올해 건강검진 대상자에게 안내문을 보냈다. \
+검진은 가까운 지정 병원에서 받을 수 있으며, 비용은 공단이 부담한다.\n";
+        let (content, _, _) = encoding_rs::EUC_KR.encode(source);
+        let doc = MarkdownExtractor::new()
+            .extract_content(&content, "text/markdown", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(doc.metadata.title.as_deref(), Some("건강검진 안내"));
     }
 
     #[tokio::test]
