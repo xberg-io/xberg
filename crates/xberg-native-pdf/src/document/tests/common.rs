@@ -405,9 +405,14 @@ pub(super) fn build_pages_pdf(
         ));
         objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
     }
+    pdf_from_objects(&objects)
+}
+
+pub(super) fn pdf_from_objects(objects: &[impl AsRef<str>]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.5\n".to_vec();
     let mut offs = Vec::new();
     for (i, body) in objects.iter().enumerate() {
+        let body = body.as_ref();
         offs.push(pdf.len());
         pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
     }

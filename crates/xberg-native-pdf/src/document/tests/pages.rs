@@ -15,6 +15,33 @@ fn prefix_extraction_only_populates_the_visible_page_cache() {
 }
 
 #[test]
+fn unselected_radio_does_not_load_a_skipped_widget() {
+    use crate::extractors::{FieldValue, FormExtractor};
+
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 100 100] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
+        "<< /T (answer) /FT /Btn /Ff 32768 /V /Off /Kids [6 0 R 7 0 R] >>",
+        "<< /Subtype /Widget /Parent 5 0 R /P 3 0 R /Rect [0 0 10 10] >>",
+        "<< /Subtype /Widget /Parent 5 0 R /P 4 0 R /Rect [0 0 10 10] /AS /Off >>",
+    ]);
+    let mut doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
+    let skipped_widget = ObjectRef::new(7, 0);
+    let is_cached = || doc.object_cache.lock_or_recover().get_shared(&skipped_widget).is_some();
+    assert!(!is_cached());
+    let fields = FormExtractor::extract_visible_page_fields(&doc).unwrap();
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.name == "answer" && matches!(f.value, FieldValue::Boolean(false)))
+    );
+    assert!(!is_cached(), "reading the unselected field loaded its skipped widget");
+}
+
+#[test]
 fn test_page_inherits_mediabox() {
     let mut pdf = b"%PDF-1.4\n".to_vec();
 
