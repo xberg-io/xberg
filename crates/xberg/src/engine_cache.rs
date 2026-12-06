@@ -1,6 +1,7 @@
 //! Process-wide cache of loaded model engines with an optional bound on the
 //! number of resident engines. Least recently used engines leave first.
 
+use std::collections::HashMap;
 use std::hash::Hash;
 #[cfg(any(
     feature = "embeddings",
@@ -10,7 +11,7 @@ use std::hash::Hash;
     feature = "late-interaction"
 ))]
 use std::num::NonZeroUsize;
-use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 
 use lru::LruCache;
 
@@ -20,6 +21,9 @@ use lru::LruCache;
 /// frees its memory once the last caller drops its handle.
 pub(crate) struct EngineCache<K, V> {
     inner: RwLock<LruCache<K, Arc<V>>>,
+    /// One build slot per key being loaded; callers of the same key queue on it
+    /// while callers of other keys proceed.
+    building: Mutex<HashMap<K, Arc<Mutex<()>>>>,
 }
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
@@ -27,6 +31,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
+            building: Mutex::new(HashMap::new()),
         }
     }
 
@@ -36,17 +41,32 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     /// Return the resident engine for `key`, or build one with `init` and keep it.
     ///
-    /// The cache stays locked while `init` runs, so a second caller for the
-    /// same key waits for the first engine instead of building another. When
-    /// the cache is at its bound, the least recently used engine is dropped to
-    /// make room.
+    /// Only callers of the same key wait on a build in flight, so a second
+    /// caller for that key reuses the first engine instead of building another
+    /// while lookups and loads of other keys proceed. A failed build is not
+    /// kept; the next caller retries. When the cache is at its bound, the least
+    /// recently used engine is dropped to make room.
     pub(crate) fn get_or_try_init<E>(&self, key: K, init: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
-        let mut cache = self.write();
-        if let Some(engine) = cache.get(&key) {
+        if let Some(engine) = self.write().get(&key) {
+            return Ok(Arc::clone(engine));
+        }
+        let slot = Arc::clone(
+            self.building
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key.clone())
+                .or_default(),
+        );
+        let _building = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(engine) = self.write().get(&key) {
             return Ok(Arc::clone(engine));
         }
         let engine = Arc::new(init()?);
-        cache.put(key, Arc::clone(&engine));
+        self.write().put(key.clone(), Arc::clone(&engine));
+        self.building
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key);
         Ok(engine)
     }
 
@@ -157,6 +177,77 @@ mod tests {
             .expect("init cannot fail");
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(*second, 1);
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn a_slow_load_does_not_block_another_key() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let cache = Arc::new(cache());
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let slow = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                cache
+                    .get_or_try_init("slow".to_string(), || {
+                        started_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        Ok::<_, ()>(1)
+                    })
+                    .unwrap()
+            })
+        };
+        started_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("slow init started");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let fast = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                let engine = load(&cache, "fast", 2);
+                done_tx.send(()).unwrap();
+                engine
+            })
+        };
+        let finished_while_slow_loads = done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        release_tx.send(()).unwrap();
+        assert_eq!(*slow.join().unwrap(), 1);
+        assert_eq!(*fast.join().unwrap(), 2);
+        assert!(
+            finished_while_slow_loads,
+            "a load of another key waited on the slow one"
+        );
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn concurrent_callers_of_one_key_build_it_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = Arc::new(cache());
+        let builds = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let cache = Arc::clone(&cache);
+                let builds = Arc::clone(&builds);
+                std::thread::spawn(move || {
+                    cache
+                        .get_or_try_init("a".to_string(), || {
+                            builds.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            Ok::<_, ()>(5)
+                        })
+                        .unwrap()
+                })
+            })
+            .collect();
+        let engines: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        assert!(engines.iter().all(|e| Arc::ptr_eq(e, &engines[0])));
         assert_eq!(cache.len(), 1);
     }
 
