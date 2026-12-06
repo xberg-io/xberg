@@ -40,6 +40,34 @@ pub(super) struct EmailAddressFields {
     references: Vec<String>,
 }
 
+/// The header section of `data`, decoded from the charset the message declares and followed by an empty body, when
+/// it holds raw 8-bit text that is not UTF-8.
+///
+/// RFC 2047 asks for encoded-words in headers, but legacy mail clients (Korean `ks_c_5601-1987` and `euc-kr` mail
+/// in particular) write the subject and display names as raw bytes in the charset of the body. A parser that reads
+/// such bytes as UTF-8 turns them into U+FFFD and mojibake; mail clients read them in the message's charset. The
+/// first `charset` the message or any of its parts declares is used, and only when it decodes the whole header
+/// section without a replacement, so valid UTF-8 headers (RFC 6532) and messages without a usable charset are read
+/// as before.
+fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> Option<Vec<u8>> {
+    let headers = &data[..find_header_section_end(data, RAW_HEADER_SCAN_CAP)];
+    if headers.is_ascii() || std::str::from_utf8(headers).is_ok() {
+        return None;
+    }
+    let charset = message.parts().find_map(|part| {
+        part.content_type()
+            .and_then(|content_type| content_type.attribute("charset"))
+            .and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes()))
+    })?;
+    if charset == encoding_rs::UTF_8 {
+        return None;
+    }
+    let text = charset.decode_without_bom_handling_and_without_replacement(headers)?;
+    let mut transcoded = text.into_owned().into_bytes();
+    transcoded.extend_from_slice(b"\r\n\r\n");
+    Some(transcoded)
+}
+
 /// Read the sender's address and display name from the first `From:` mailbox.
 pub(super) fn extract_sender_fields(message: &mail_parser::MessageRef<'_>) -> (Option<String>, Option<String>) {
     let sender = message.from().and_then(|from| from.first());
@@ -71,6 +99,14 @@ pub(super) fn extract_email_date_field(message: &mail_parser::MessageRef<'_>, da
 /// bytes (`data`, needed because `extract_raw_date_header` reads the literal `Date:`
 /// header text rather than `mail_parser`'s own parsed value -- see that function).
 pub(super) fn extract_email_address_fields(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> EmailAddressFields {
+    // ~keep Raw 8-bit header text is read in the message's charset, see `headers_in_message_charset`.
+    let transcoded = headers_in_message_charset(message, data);
+    let reparsed = transcoded
+        .as_deref()
+        .and_then(|headers| mail_parser::MessageParser::default().parse(headers));
+    let header_message = reparsed.as_ref().map(|parsed| parsed.root());
+    let message = header_message.as_ref().unwrap_or(message);
+
     let subject = message.subject().map(|s| s.to_string());
     let (from_email, from_name) = extract_sender_fields(message);
 
