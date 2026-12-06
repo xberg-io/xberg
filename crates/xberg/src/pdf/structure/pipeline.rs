@@ -4126,8 +4126,9 @@ struct CellRuleLine {
 /// edges of first lines once. A label whose baseline holds no row line of another paragraph costs
 /// two binary searches, however many column lines share that baseline. Any other label reads the
 /// lines of its own row once, matching each against the sorted left edges of the rows next to it
-/// in its column, and the reading stops once the label is known to be a cell. The list of
-/// neighbours holds at most the count the rule needs.
+/// in its column, and the reading stops once the label is known to be a cell. The lists of
+/// neighbours and of aligned lines each hold one paragraph more than the rule needs, so that the
+/// label's own paragraph can be among them.
 fn demote_section_label_cells(paragraphs: &mut [PdfParagraph]) {
     demote_section_label_cells_with(paragraphs, &mut RowReadings::default());
 }
@@ -4234,9 +4235,6 @@ type RowsKey = [Option<u32>; 2];
 struct RowReadings {
     row_lefts: ahash::AHashMap<RowsKey, Vec<f32>>,
     readings: ahash::AHashMap<(usize, usize, RowsKey), BaselineReading>,
-    /// How many sorted edge lists and baseline readings were built, for the test of the reuse.
-    #[cfg(test)]
-    passes: usize,
 }
 
 impl RowReadings {
@@ -4247,13 +4245,7 @@ impl RowReadings {
         rows: [Option<f32>; 2],
     ) -> &BaselineReading {
         let key: RowsKey = rows.map(|row| row.map(f32::to_bits));
-        #[cfg(test)]
-        let passes = &mut self.passes;
         let row_lefts = self.row_lefts.entry(key).or_insert_with(|| {
-            #[cfg(test)]
-            {
-                *passes += 1;
-            }
             let mut lefts: Vec<f32> = rows
                 .iter()
                 .flatten()
@@ -4263,10 +4255,6 @@ impl RowReadings {
             lefts
         });
         self.readings.entry((window.start, window.end, key)).or_insert_with(|| {
-            #[cfg(test)]
-            {
-                *passes += 1;
-            }
             let mut reading = BaselineReading {
                 neighbours: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS + 1),
                 aligned: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS),

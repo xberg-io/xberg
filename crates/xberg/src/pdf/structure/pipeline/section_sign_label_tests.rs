@@ -1016,8 +1016,97 @@ fn the_labels_of_one_row_share_one_reading_of_their_baseline() {
         "every label of the row is one cell of it"
     );
     assert_eq!(
-        readings.passes, 2,
+        (readings.row_lefts.len(), readings.readings.len()),
+        (1, 1),
         "one list of row edges and one reading of the baseline serve all {LABELS} labels"
+    );
+}
+
+/// A label whose first line stands at `x` and whose later lines stand at `later`, all on `baseline`.
+/// Each line holds one piece of the label, so the paragraph reads `\u{a7} 2 -3` and is one label.
+fn label_of_lines(x: f32, later: &[f32], baseline: f32) -> PdfParagraph {
+    let mut lines = vec![(x, 30.0, baseline)];
+    lines.extend(later.iter().map(|&x| (x, 30.0, baseline)));
+    let mut label = placed_paragraph("\u{a7} 2", &lines);
+    for line in label.lines.iter_mut().skip(1) {
+        line.segments[0].text = "-3".to_string();
+    }
+    label.heading_level = Some(2);
+    label
+}
+
+fn heading_levels(mut paragraphs: Vec<PdfParagraph>, count: usize) -> Vec<Option<u8>> {
+    demote_section_label_cells(&mut paragraphs);
+    paragraphs[..count]
+        .iter()
+        .map(|paragraph| paragraph.heading_level)
+        .collect()
+}
+
+fn label_at_baseline(text: &str, x: f32, baseline: f32) -> PdfParagraph {
+    let mut label = placed_paragraph(text, &[(x, 30.0, baseline)]);
+    label.heading_level = Some(2);
+    label
+}
+
+/// Two labels on one baseline share the baseline and the cells beside it, but each has the rows of
+/// its own column. The rows above the first one hold lines that start where the cell `Section`
+/// starts, and the rows above the second hold none, so only the first is one cell of a row.
+#[test]
+fn labels_on_one_baseline_read_the_rows_of_their_own_column() {
+    let mut paragraphs = vec![
+        label_at_baseline("\u{a7} 1", 100.0, 500.0),
+        label_at_baseline("\u{a7} 2", 300.0, 500.0),
+    ];
+    paragraphs.extend(placed_row(&[(200.0, "Section"), (400.0, "Filed")], 500.0));
+    paragraphs.extend(placed_row(&[(100.0, "Item"), (200.0, "Section")], 520.0));
+    paragraphs.extend(placed_row(&[(300.0, "Item"), (350.0, "Section")], 540.0));
+    assert_eq!(
+        heading_levels(paragraphs, 2),
+        vec![None, Some(2)],
+        "the first label has a line of its row beside its neighbour, the second has none"
+    );
+}
+
+/// Two labels whose baselines differ by less than the tolerance read the lines of their own
+/// windows: the line at 500.8 is within the tolerance of the second label only. The first label
+/// has one neighbour, so it stays a heading.
+#[test]
+fn labels_on_baselines_that_reach_different_lines_read_their_own_window() {
+    let mut paragraphs = vec![
+        label_at_baseline("\u{a7} 1", 100.0, 500.0),
+        label_at_baseline("\u{a7} 2", 100.3, 500.4),
+        placed_paragraph("Filed", &[(400.0, 30.0, 500.8)]),
+    ];
+    paragraphs.extend(placed_row(&[(100.0, "Item")], 520.0));
+    assert_eq!(
+        heading_levels(paragraphs, 2),
+        vec![Some(2), None],
+        "the second label has two neighbours and the first label has one"
+    );
+}
+
+/// The paragraphs on the baseline come in the order of the page. The label's own lines start the
+/// order, so a cell beside it that comes last must still be read, and the label's own paragraph
+/// counts once however many lines of it line up with the rows.
+#[test]
+fn a_label_with_two_lines_that_line_up_still_reads_the_cell_after_it() {
+    let rows = || placed_row(&[(100.0, "Item"), (200.0, "Section"), (250.0, "Note")], 520.0);
+    let build = |last_cell_at: f32| {
+        let mut paragraphs = vec![label_of_lines(100.0, &[200.0], 500.0)];
+        paragraphs.extend(placed_row(&[(300.0, "A"), (400.0, "B"), (last_cell_at, "C")], 500.0));
+        paragraphs.extend(rows());
+        paragraphs
+    };
+    assert_eq!(
+        heading_levels(build(250.0), 1),
+        vec![None],
+        "the last cell lines up with a row and makes the label one cell"
+    );
+    assert_eq!(
+        heading_levels(build(270.0), 1),
+        vec![Some(2)],
+        "no neighbour lines up with a row: the two lines of the label do not make it a cell"
     );
 }
 
