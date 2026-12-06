@@ -58,9 +58,19 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
         // ~keep DocInfo is compressed like the sections; its BIN_DATA records say which BinData items differ from the
         // document's default.
         let doc_info = if header.is_compressed() {
-            reader::decompress_stream(&doc_info_data, limits.max_content_size.min(decompressed_budget))
-                .inspect(|out| decompressed_budget -= out.len())
-                .ok()
+            match reader::decompress_stream(&doc_info_data, limits.max_content_size.min(decompressed_budget)) {
+                Ok(out) => {
+                    decompressed_budget -= out.len();
+                    Some(out)
+                }
+                Err(e) => {
+                    doc.warnings.push(format!(
+                        "HWP DocInfo stream could not be inflated, so every BinData item follows the document's \
+                         compression setting: {e}"
+                    ));
+                    None
+                }
+            }
         } else {
             Some(doc_info_data.clone())
         };
@@ -117,6 +127,13 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
             .unwrap_or(header.is_compressed());
         let data = if compressed {
             match reader::decompress_stream(&stored, limits.max_content_size.min(decompressed_budget)) {
+                // `decompress_stream` hands back data that is neither raw deflate nor zlib unchanged.
+                Ok(out) if !stored.is_empty() && out == stored => {
+                    doc.warnings.push(format!(
+                        "HWP picture stream '{path}' is marked compressed but is not deflate data and was skipped"
+                    ));
+                    continue;
+                }
                 Ok(out) => {
                     decompressed_budget -= out.len();
                     out
@@ -440,6 +457,36 @@ mod tests {
             "{:?}",
             doc.warnings
         );
+    }
+
+    #[test]
+    fn should_skip_a_compressed_picture_that_is_not_deflate_data() {
+        let bytes = hwp_with_bin_data(
+            true,
+            &[(COMPRESS, 1)],
+            &[
+                ("BIN0001.png", b"\xff\xff not deflate".to_vec()),
+                ("BIN0002.png", deflate(PNG)),
+            ],
+        );
+        let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
+        assert_eq!(images(&doc), [("BinData/BIN0002.png", PNG)]);
+        assert!(
+            doc.warnings.iter().any(|w| w.contains("BinData/BIN0001.png")),
+            "{:?}",
+            doc.warnings
+        );
+    }
+
+    #[test]
+    fn should_warn_when_doc_info_cannot_be_inflated() {
+        let bytes = hwp_with_bin_data(true, &[(STORE, 1)], &[]);
+        let limits = SecurityLimits {
+            max_content_size: 8,
+            ..SecurityLimits::default()
+        };
+        let doc = extract_hwp_document(&bytes, &limits).expect("extract");
+        assert!(doc.warnings.iter().any(|w| w.contains("DocInfo")), "{:?}", doc.warnings);
     }
 
     #[test]
