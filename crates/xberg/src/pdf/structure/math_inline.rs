@@ -913,6 +913,10 @@ mod tests {
     #[test]
     fn should_not_close_a_bracket_with_a_closer_of_another_kind() {
         assert_eq!(spans("then x = 0 (t] is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 1 + (0, 1} is true."), ["x = 1"]);
+        assert_eq!(spans("then x = 1 + [0, 1[ is true."), ["x = 1"]);
+        assert_eq!(spans("then x = 1 + ]0, 1] is true."), ["x = 1"]);
+        assert_eq!(spans("then x = 1 + {0, 1) is true."), ["x = 1"]);
     }
 
     #[test]
@@ -1061,6 +1065,138 @@ mod tests {
         assert_eq!(spans("then x = 1 + ]0, 1 [ is true."), ["x = 1 + ]0, 1 ["]);
         assert_eq!(spans("then ] 0, 1[ = y is true."), ["] 0, 1[ = y"]);
         assert_eq!(spans("then ] 0, 1 [ = y is true."), ["] 0, 1 [ = y"]);
+    }
+
+    /// Assert the span of each input; an empty expected span means no span.
+    fn assert_each_span(cases: &[(&str, &str)]) {
+        for &(input, expected) in cases {
+            let want: Vec<&str> = if expected.is_empty() {
+                Vec::new()
+            } else {
+                vec![expected]
+            };
+            assert_eq!(spans(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn should_pair_a_round_opener_with_each_closer_by_kind_and_comma_count() {
+        assert_each_span(&[
+            ("then x \u{2208} (a) is true.", "x \u{2208} (a)"),
+            ("then x \u{2208} (a ) is true.", "x \u{2208} (a )"),
+            ("then x \u{2208} (a, b) is true.", "x \u{2208} (a, b)"),
+            ("then x \u{2208} (a, b ) is true.", "x \u{2208} (a, b )"),
+            ("then x \u{2208} (a, b, c) is true.", "x \u{2208} (a, b, c)"),
+            ("then x \u{2208} (a, b, c ) is true.", "x \u{2208} (a, b, c )"),
+            ("then x \u{2208} (a] is true.", ""),
+            ("then x \u{2208} (a ] is true.", ""),
+            ("then x \u{2208} (a, b] is true.", "x \u{2208} (a, b]"),
+            ("then x \u{2208} (a, b ] is true.", "x \u{2208} (a, b ]"),
+            ("then x \u{2208} (a, b, c] is true.", ""),
+            ("then x \u{2208} (a, b, c ] is true.", ""),
+            ("then x \u{2208} (a[ is true.", ""),
+            ("then x \u{2208} (a [ is true.", ""),
+            ("then x \u{2208} (a, b[ is true.", ""),
+            ("then x \u{2208} (a, b [ is true.", ""),
+            ("then x \u{2208} (a, b, c[ is true.", ""),
+            ("then x \u{2208} (a, b, c [ is true.", ""),
+            ("then x \u{2208} (a} is true.", ""),
+            ("then x \u{2208} (a } is true.", ""),
+            ("then x \u{2208} (a, b} is true.", ""),
+            ("then x \u{2208} (a, b } is true.", ""),
+            ("then x \u{2208} (a, b, c} is true.", ""),
+            ("then x \u{2208} (a, b, c } is true.", ""),
+        ]);
+    }
+
+    #[test]
+    fn should_pair_a_square_opener_with_each_closer_by_kind_and_comma_count() {
+        assert_each_span(&[
+            ("then x \u{2208} [a) is true.", ""),
+            ("then x \u{2208} [a ) is true.", ""),
+            ("then x \u{2208} [a, b) is true.", "x \u{2208} [a, b)"),
+            ("then x \u{2208} [a, b ) is true.", "x \u{2208} [a, b )"),
+            ("then x \u{2208} [a, b, c) is true.", ""),
+            ("then x \u{2208} [a, b, c ) is true.", ""),
+            ("then x \u{2208} [a] is true.", "x \u{2208} [a]"),
+            ("then x \u{2208} [a ] is true.", "x \u{2208} [a ]"),
+            ("then x \u{2208} [a, b] is true.", "x \u{2208} [a, b]"),
+            ("then x \u{2208} [a, b ] is true.", "x \u{2208} [a, b ]"),
+            ("then x \u{2208} [a, b, c] is true.", "x \u{2208} [a, b, c]"),
+            ("then x \u{2208} [a, b, c ] is true.", "x \u{2208} [a, b, c ]"),
+            ("then x \u{2208} [a[ is true.", ""),
+            ("then x \u{2208} [a [ is true.", ""),
+            ("then x \u{2208} [a, b[ is true.", ""),
+            ("then x \u{2208} [a, b [ is true.", ""),
+            ("then x \u{2208} [a, b, c[ is true.", ""),
+            ("then x \u{2208} [a, b, c [ is true.", ""),
+            ("then x \u{2208} [a} is true.", ""),
+            ("then x \u{2208} [a } is true.", ""),
+            ("then x \u{2208} [a, b} is true.", ""),
+            ("then x \u{2208} [a, b } is true.", ""),
+            ("then x \u{2208} [a, b, c} is true.", ""),
+            ("then x \u{2208} [a, b, c } is true.", ""),
+        ]);
+    }
+
+    #[test]
+    fn should_pair_a_reversed_square_opener_with_each_closer_by_kind_and_comma_count() {
+        assert_each_span(&[
+            ("then x \u{2208} ]a) is true.", ""),
+            ("then x \u{2208} ]a ) is true.", ""),
+            ("then x \u{2208} ]a, b) is true.", ""),
+            ("then x \u{2208} ]a, b ) is true.", ""),
+            ("then x \u{2208} ]a, b, c) is true.", ""),
+            ("then x \u{2208} ]a, b, c ) is true.", ""),
+            ("then x \u{2208} ]a] is true.", ""),
+            ("then x \u{2208} ]a ] is true.", ""),
+            ("then x \u{2208} ]a, b] is true.", ""),
+            ("then x \u{2208} ]a, b ] is true.", ""),
+            ("then x \u{2208} ]a, b, c] is true.", ""),
+            ("then x \u{2208} ]a, b, c ] is true.", ""),
+            ("then x \u{2208} ]a[ is true.", ""),
+            ("then x \u{2208} ]a [ is true.", ""),
+            ("then x \u{2208} ]a, b[ is true.", "x \u{2208} ]a, b["),
+            ("then x \u{2208} ]a, b [ is true.", "x \u{2208} ]a, b ["),
+            ("then x \u{2208} ]a, b, c[ is true.", ""),
+            ("then x \u{2208} ]a, b, c [ is true.", ""),
+            ("then x \u{2208} ]a} is true.", ""),
+            ("then x \u{2208} ]a } is true.", ""),
+            ("then x \u{2208} ]a, b} is true.", ""),
+            ("then x \u{2208} ]a, b } is true.", ""),
+            ("then x \u{2208} ]a, b, c} is true.", ""),
+            ("then x \u{2208} ]a, b, c } is true.", ""),
+        ]);
+    }
+
+    #[test]
+    fn should_pair_a_brace_opener_with_each_closer_by_kind_and_comma_count() {
+        assert_each_span(&[
+            ("then x \u{2208} {a) is true.", ""),
+            ("then x \u{2208} {a ) is true.", ""),
+            ("then x \u{2208} {a, b) is true.", ""),
+            ("then x \u{2208} {a, b ) is true.", ""),
+            ("then x \u{2208} {a, b, c) is true.", ""),
+            ("then x \u{2208} {a, b, c ) is true.", ""),
+            ("then x \u{2208} {a] is true.", ""),
+            ("then x \u{2208} {a ] is true.", ""),
+            ("then x \u{2208} {a, b] is true.", ""),
+            ("then x \u{2208} {a, b ] is true.", ""),
+            ("then x \u{2208} {a, b, c] is true.", ""),
+            ("then x \u{2208} {a, b, c ] is true.", ""),
+            ("then x \u{2208} {a[ is true.", ""),
+            ("then x \u{2208} {a [ is true.", ""),
+            ("then x \u{2208} {a, b[ is true.", ""),
+            ("then x \u{2208} {a, b [ is true.", ""),
+            ("then x \u{2208} {a, b, c[ is true.", ""),
+            ("then x \u{2208} {a, b, c [ is true.", ""),
+            ("then x \u{2208} {a} is true.", "x \u{2208} {a}"),
+            ("then x \u{2208} {a } is true.", "x \u{2208} {a }"),
+            ("then x \u{2208} {a, b} is true.", "x \u{2208} {a, b}"),
+            ("then x \u{2208} {a, b } is true.", "x \u{2208} {a, b }"),
+            ("then x \u{2208} {a, b, c} is true.", "x \u{2208} {a, b, c}"),
+            ("then x \u{2208} {a, b, c } is true.", "x \u{2208} {a, b, c }"),
+        ]);
     }
 
     #[test]
