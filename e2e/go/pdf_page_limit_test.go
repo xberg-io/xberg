@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,5 +34,13 @@ func TestExtractBatchWithPageLimits(t *testing.T) {
 	preview, full := result.Results[0], result.Results[1]
 	if !strings.Contains(preview.Content, "First page body") || strings.Contains(preview.Content, "Last page body") || !strings.Contains(full.Content, "Last page body") {
 		t.Fatalf("unexpected page contents: preview %q, full %q", preview.Content, full.Content)
+	}
+
+	for _, invalidLimit := range []int64{0, -1} {
+		batch := []xberg.ExtractInputWithPageLimit{{ExtractInputWithOptions: input, PdfPageLimit: &invalidLimit}}
+		result, err := xberg.ExtractBatchWithPageLimits(batch, config)
+		if result != nil || !errors.Is(err, xberg.ErrValidation) || !strings.Contains(err.Error(), "pdf_page_limit") {
+			t.Fatalf("limit %d: expected a pdf_page_limit validation error, got result %v, error %v", invalidLimit, result, err)
+		}
 	}
 }
