@@ -1360,7 +1360,8 @@ impl SyncExtractor for HtmlExtractor {
                     (text.into_owned(), had_errors)
                 }
                 None => {
-                    let outcome = crate::utils::decode_with_provenance(content, None);
+                    let outcome = crate::utils::decode_if_mostly_utf8(content)
+                        .unwrap_or_else(|| crate::utils::decode_with_provenance(content, None));
                     (outcome.text, outcome.replaced_characters)
                 }
             },
