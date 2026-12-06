@@ -998,6 +998,36 @@ mod tests {
     }
 
     #[test]
+    fn should_give_a_nested_table_the_position_of_the_table_that_holds_it() {
+        // Two paragraphs, then a third that anchors a table holding a nested table, then
+        // a fourth: both tables follow the third paragraph.
+        let mut stream = Vec::new();
+        for text in ["Title", "Body"] {
+            stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        }
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 1)));
+        stream.extend(cell_header(3, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 5, &utf16le("inner")));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
+
+        let tables = parse_tables(stream);
+
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[1].rows, vec![vec!["inner".to_string()]]);
+        assert_eq!(
+            tables.iter().map(|t| t.paragraphs_before).collect::<Vec<_>>(),
+            vec![3, 3]
+        );
+    }
+
+    #[test]
     fn should_keep_text_of_a_rejected_nested_table_and_its_children_in_the_cell() {
         // The outer cell holds a nested table with zero rows (rejected) whose block
         // contains a valid 1 x 1 table: both keep their text in the outer cell.
