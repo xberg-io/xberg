@@ -193,9 +193,23 @@ pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&st
         };
     }
 
-    if let Some(enc_name) = encoding
-        && let Some(enc) = Encoding::for_label(enc_name.as_bytes())
+    let requested = encoding.and_then(|enc_name| Encoding::for_label(enc_name.as_bytes()));
+
+    // Valid UTF-8 needs no detection and no mojibake cleanup: the cleanup deletes form
+    // feeds, U+FFFD and every combining mark in U+0300-U+036F, which in valid text are
+    // content (page breaks, decomposed accents, Vietnamese tone marks). Return it as
+    // written, without a byte-order mark, as `encoding_rs` would. ~keep
+    if requested.is_none_or(|enc| enc == encoding_rs::UTF_8)
+        && let Ok(text) = std::str::from_utf8(byte_data)
     {
+        return DecodeOutcome {
+            text: text.strip_prefix('\u{FEFF}').unwrap_or(text).to_owned(),
+            fell_back: false,
+            replaced_characters: false,
+        };
+    }
+
+    if let Some(enc) = requested {
         return decode_with(enc, byte_data);
     }
 
@@ -488,6 +502,20 @@ mod tests {
 
         assert!(korean_text.starts_with(&format!("{header}{korean}")), "{korean_text}");
         assert!(japanese_text.starts_with(&format!("{header}{japanese}")), "{japanese_text}");
+    }
+
+    /// Valid UTF-8 is content as written: decomposed accents, form feeds and a literal
+    /// U+FFFD survive, with or without an explicit UTF-8 label.
+    #[test]
+    fn should_keep_valid_utf8_text_as_written() {
+        let text = "Cafe\u{301} cre\u{300}me. Tie\u{302}\u{301}ng Vie\u{323}\u{302}t\npage one\u{c}page two \u{FFFD}";
+        for encoding in [None, Some("utf-8")] {
+            let outcome = safe_decode_with_provenance(text.as_bytes(), encoding);
+            assert_eq!(outcome.text, text, "{encoding:?}");
+            assert!(!outcome.fell_back && !outcome.replaced_characters, "{encoding:?}");
+        }
+        let with_bom = format!("\u{FEFF}{text}");
+        assert_eq!(safe_decode(with_bom.as_bytes(), None), text);
     }
 
     #[test]
