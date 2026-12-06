@@ -1133,11 +1133,9 @@ const TABLE_SPILL_MIN_PARAGRAPH_OVERLAP: f64 = 0.2;
 
 /// Remove non-semantic spill inside table regions on overwhelmingly tabular pages.
 ///
-/// Layout table crops can leave out-of-bounds table continuations as ordinary
-/// paragraphs. The page-level dominance guards are only activation gates: a
-/// paragraph is removed only when enough of its own geometry overlaps an emitted
-/// table rectangle and its content looks like a row continuation or marker,
-/// preserving surrounding headings and short explanatory prose.
+/// The page-level dominance guards activate the cleanup. Removal requires one
+/// overlapping table to account for every occurrence of each exact word in the
+/// paragraph. Order and cell boundaries do not affect that evidence.
 fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emitted_tables: &[crate::types::Table]) {
     for (page_index, paragraphs) in pages.iter_mut().enumerate() {
         let page_number = page_index.saturating_add(1) as u32;
@@ -1173,15 +1171,22 @@ fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emit
             continue;
         }
 
-        let table_bboxes = page_tables
+        let spill_tables = page_tables
             .iter()
-            .filter_map(|table| table.bounding_box.as_ref())
+            .filter_map(|table| {
+                let bbox = table.bounding_box.as_ref()?;
+                let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
+                Some(SpillTable {
+                    bbox,
+                    word_counts: exact_word_counts(words),
+                })
+            })
             .collect::<Vec<_>>();
-        if table_bboxes.is_empty() {
+        if spill_tables.is_empty() {
             continue;
         }
         let before = paragraphs.len();
-        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &table_bboxes));
+        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &spill_tables));
         tracing::debug!(
             page = page_number,
             body_rows,
@@ -1196,23 +1201,52 @@ fn visible_char_count(text: &str) -> usize {
     text.chars().filter(|character| !character.is_whitespace()).count()
 }
 
-fn is_table_crop_spill(paragraph: &PdfParagraph, table_bboxes: &[&crate::types::BoundingBox]) -> bool {
+struct SpillTable<'a> {
+    bbox: &'a crate::types::BoundingBox,
+    word_counts: ahash::AHashMap<&'a str, usize>,
+}
+
+fn exact_word_counts<'a>(words: impl Iterator<Item = &'a str>) -> ahash::AHashMap<&'a str, usize> {
+    let mut counts = ahash::AHashMap::new();
+    for word in words {
+        *counts.entry(word).or_default() += 1;
+    }
+    counts
+}
+
+fn is_table_crop_spill(paragraph: &PdfParagraph, tables: &[SpillTable<'_>]) -> bool {
     if is_preserved_table_page_annotation(paragraph) {
         return false;
     }
     let Some(paragraph_bbox) = paragraph_geometry_bbox(paragraph) else {
         return false;
     };
-    if !table_bboxes.iter().any(|table_bbox| {
-        table_paragraph_overlap_fraction(paragraph_bbox, table_bbox) >= TABLE_SPILL_MIN_PARAGRAPH_OVERLAP
-    }) {
+    let mut overlapping_tables = tables
+        .iter()
+        .filter(|table| {
+            table_paragraph_overlap_fraction(paragraph_bbox, table.bbox) >= TABLE_SPILL_MIN_PARAGRAPH_OVERLAP
+        })
+        .peekable();
+    if overlapping_tables.peek().is_none() {
         return false;
     }
 
     let text = paragraph_text_raw(paragraph);
     let alphabetic_chars = text.chars().filter(|character| character.is_alphabetic()).count();
     let numeric_chars = text.chars().filter(|character| character.is_numeric()).count();
-    paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars
+    if !(paragraph.word_count >= 13 || alphabetic_chars < 5 || numeric_chars >= alphabetic_chars) {
+        return false;
+    }
+    let word_counts = exact_word_counts(text.split_whitespace());
+    !word_counts.is_empty()
+        && overlapping_tables.any(|table| {
+            word_counts.iter().all(|(word, required)| {
+                table
+                    .word_counts
+                    .get(word)
+                    .is_some_and(|available| available >= required)
+            })
+        })
 }
 
 fn table_paragraph_overlap_fraction(
