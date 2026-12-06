@@ -204,7 +204,7 @@ pub(crate) fn decode_with_provenance(byte_data: &[u8], encoding: Option<&str>) -
 
 /// Lossy UTF-8 decode for input that is mostly valid UTF-8 with a few stray bytes.
 ///
-/// Returns `None` unless the invalid bytes are at most 5% of the multi-byte UTF-8 content.
+/// Returns `None` unless the invalid bytes are at most 25% of the multi-byte UTF-8 content.
 /// Encoding detection on such input can read valid multi-byte text as a legacy single-byte
 /// encoding and turn it into mojibake, while a legacy-encoded file has almost no valid
 /// multi-byte sequences. The outcome reports `replaced_characters` because the stray bytes
@@ -215,7 +215,7 @@ pub(crate) fn decode_if_mostly_utf8(content: &[u8]) -> Option<DecodeOutcome> {
         valid_non_ascii += chunk.valid().bytes().filter(|b| !b.is_ascii()).count();
         invalid += chunk.invalid().len();
     }
-    if valid_non_ascii == 0 || invalid * 20 > valid_non_ascii {
+    if valid_non_ascii == 0 || invalid * 4 > valid_non_ascii {
         return None;
     }
     Some(DecodeOutcome {
