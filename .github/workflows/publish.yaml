@@ -1122,7 +1122,7 @@ jobs:
           use-napi-cross: "false"
           pack-target-tarball: node-bindings-${{ matrix.target }}.tar.gz
 
-      - name: Ship the alef-generated index.d.ts, not napi's regenerated one
+      - name: Restore the Node loader and declarations before repacking
         shell: bash
         run: |
           set -euo pipefail
@@ -1134,7 +1134,8 @@ jobs:
           # what ships. On macOS the vendor step below repacks again with the
           # dylib closure, reusing this restored file; on the other targets this
           # repack produces the final tarball (build-node-napi does not repack).
-          git checkout HEAD -- crates/xberg-node/index.d.ts
+          # Restore index.js too so binding.cjs can wrap native errors in the published package.
+          git checkout HEAD -- crates/xberg-node/index.js crates/xberg-node/index.d.ts
           notice_roots=()
           for platform_dir in crates/xberg-node/npm/*/; do
             ls "$platform_dir"*.node >/dev/null 2>&1 || continue
