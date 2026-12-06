@@ -176,7 +176,8 @@ fn page_tree_kids<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Vec<Objec
 #[derive(Default)]
 pub(crate) struct PageTreeMembership {
     parents: HashMap<ObjectId, Option<PageTreeParent>>,
-    pages_from_kids: Option<HashSet<ObjectId>>,
+    pages_from_kids: HashSet<ObjectId>,
+    walk: Option<PageTreeWalk>,
 }
 
 struct PageTreeParent {
@@ -195,8 +196,8 @@ impl PageTreeMembership {
         if !matches!(node.get_type(), Ok(b"Page") | Err(_)) {
             return false;
         }
-        if let Some(pages) = &self.pages_from_kids {
-            return pages.contains(&id);
+        if self.pages_from_kids.contains(&id) {
+            return true;
         }
         let mut parent = node.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
         let mut child = id;
@@ -229,12 +230,53 @@ impl PageTreeMembership {
             parent = entry.parent;
             child = id;
         }
-        // For a broken parent chain, use the same bounded /Kids walk that numbers
-        // pages without a limit. Cache the result across unresolved destinations.
-        let pages = self
-            .pages_from_kids
-            .get_or_insert_with(|| page_ids(graph, None).into_iter().collect());
-        pages.contains(&id)
+        // Follow /Kids only as far as necessary. Later destinations reuse both
+        // the pages already found and the remaining walk.
+        let walk = self.walk.get_or_insert_with(|| PageTreeWalk::new(graph, root));
+        while let Some(page) = walk.next_page(graph) {
+            self.pages_from_kids.insert(page);
+            if page == id {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Resumable depth-first walk, with the same depth and object limits as lopdf.
+struct PageTreeWalk {
+    stack: Vec<std::vec::IntoIter<Object>>,
+    remaining: usize,
+}
+
+impl PageTreeWalk {
+    fn new<G: ObjectGraph + ?Sized>(graph: &G, root: ObjectId) -> Self {
+        Self {
+            stack: vec![page_tree_kids(graph, root).into_iter()],
+            remaining: graph.object_count(),
+        }
+    }
+
+    fn next_page<G: ObjectGraph + ?Sized>(&mut self, graph: &G) -> Option<ObjectId> {
+        while self.remaining > 0 {
+            let Some(kid) = self.stack.last_mut()?.next() else {
+                self.stack.pop();
+                continue;
+            };
+            self.remaining -= 1;
+            let Ok(id) = kid.as_reference() else { continue };
+            let Some(node) = get_dictionary(graph, id) else {
+                return Some(id);
+            };
+            match node.get_type() {
+                Ok(b"Page") | Err(_) => return Some(id),
+                Ok(b"Pages") if self.stack.len() <= PAGE_TREE_DEPTH_LIMIT => {
+                    self.stack.push(page_tree_kids(graph, id).into_iter());
+                }
+                Ok(_) => {}
+            }
+        }
+        None
     }
 }
 
@@ -243,39 +285,13 @@ impl PageTreeMembership {
 /// A kid that does not load as a dictionary with a type is kept as a stand-in page, as lopdf
 /// keeps it, so later page numbers do not shift.
 pub(crate) fn page_ids<G: ObjectGraph + ?Sized>(graph: &G, page_limit: Option<usize>) -> Vec<ObjectId> {
-    let mut pages = Vec::new();
     let Some(root) = catalog(graph).and_then(|catalog| catalog.get(b"Pages").ok()?.as_reference().ok()) else {
-        return pages;
+        return Vec::new();
     };
-    let mut iter_limit = graph.object_count();
-    let mut kids = page_tree_kids(graph, root).into_iter();
-    let mut stack = Vec::new();
-    loop {
-        while let Some(kid) = kids.next() {
-            if iter_limit == 0 || page_limit.is_some_and(|limit| pages.len() >= limit) {
-                return pages;
-            }
-            iter_limit -= 1;
-            let Ok(kid_id) = kid.as_reference() else {
-                continue;
-            };
-            let Some(node) = get_dictionary(graph, kid_id) else {
-                pages.push(kid_id);
-                continue;
-            };
-            match node.get_type() {
-                Ok(b"Page") | Err(_) => pages.push(kid_id),
-                Ok(b"Pages") if stack.len() < PAGE_TREE_DEPTH_LIMIT => {
-                    stack.push(std::mem::replace(&mut kids, page_tree_kids(graph, kid_id).into_iter()));
-                }
-                Ok(_) => {}
-            }
-        }
-        match stack.pop() {
-            Some(parent) => kids = parent,
-            None => return pages,
-        }
-    }
+    let mut walk = PageTreeWalk::new(graph, root);
+    std::iter::from_fn(|| walk.next_page(graph))
+        .take(page_limit.unwrap_or(usize::MAX))
+        .collect()
 }
 
 /// The offset lopdf records as `xref_start` for `content`: the number after the `startxref`

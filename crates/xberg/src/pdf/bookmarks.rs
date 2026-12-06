@@ -554,36 +554,36 @@ mod tests {
         assert_eq!(extract_outline_entries(&document, Some(1)), limited);
     }
 
+    struct CountingGraph {
+        document: Document,
+        page_reads: std::cell::Cell<usize>,
+        parent_reads: std::cell::Cell<usize>,
+    }
+
+    impl ObjectGraph for CountingGraph {
+        fn trailer_entry(&self, key: &[u8]) -> Option<Object> {
+            self.document.trailer_entry(key)
+        }
+        fn stored_object(&self, id: ObjectId) -> Option<Object> {
+            let object = self.document.stored_object(id)?;
+            if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Page") {
+                self.page_reads.set(self.page_reads.get() + 1);
+            }
+            if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Pages") {
+                self.parent_reads.set(self.parent_reads.get() + 1);
+            }
+            Some(object)
+        }
+        fn object_count(&self) -> usize {
+            self.document.object_count()
+        }
+        fn xref_start(&self) -> usize {
+            self.document.xref_start
+        }
+    }
+
     #[test]
     fn limited_outline_does_not_read_intervening_pages() {
-        struct CountingGraph {
-            document: Document,
-            page_reads: std::cell::Cell<usize>,
-            parent_reads: std::cell::Cell<usize>,
-        }
-
-        impl ObjectGraph for CountingGraph {
-            fn trailer_entry(&self, key: &[u8]) -> Option<Object> {
-                self.document.trailer_entry(key)
-            }
-            fn stored_object(&self, id: ObjectId) -> Option<Object> {
-                let object = self.document.stored_object(id)?;
-                if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Page") {
-                    self.page_reads.set(self.page_reads.get() + 1);
-                }
-                if object.as_dict().ok().and_then(|node| node.get_type().ok()) == Some(b"Pages") {
-                    self.parent_reads.set(self.parent_reads.get() + 1);
-                }
-                Some(object)
-            }
-            fn object_count(&self) -> usize {
-                self.document.object_count()
-            }
-            fn xref_start(&self) -> usize {
-                self.document.xref_start
-            }
-        }
-
         let (mut document, pages) = document_with_pages(300);
         let last = document.add_object(dictionary! {
             "Title" => Object::string_literal("Last page"),
@@ -606,6 +606,44 @@ mod tests {
         assert_eq!(graph.page_reads.get(), 3);
         // One read for the visible prefix and one for both destination lookups.
         assert_eq!(graph.parent_reads.get(), 2);
+    }
+
+    #[test]
+    fn nested_bookmark_lookup_stops_at_the_destination_and_resumes() {
+        let (mut document, pages) = document_with_pages(300);
+        let root = document
+            .catalog()
+            .unwrap()
+            .get(b"Pages")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let nested = document.add_object(dictionary! {
+            "Type" => "Pages", "Parent" => root, "Count" => 300,
+            "Kids" => pages.iter().copied().map(Object::Reference).collect::<Vec<_>>(),
+        });
+        document
+            .get_dictionary_mut(root)
+            .unwrap()
+            .set("Kids", vec![Object::Reference(nested)]);
+        for &page in &pages {
+            document.get_dictionary_mut(page).unwrap().remove(b"Parent");
+        }
+
+        let graph = CountingGraph {
+            document,
+            page_reads: 0.into(),
+            parent_reads: 0.into(),
+        };
+        let mut membership = object_graph::PageTreeMembership::default();
+        assert!(membership.contains(&graph, pages[1]));
+        // One destination lookup and two page dictionaries from the /Kids walk.
+        assert_eq!(graph.page_reads.get(), 3);
+        assert!(membership.contains(&graph, pages[3]));
+        // The second lookup reads only the next two pages.
+        assert_eq!(graph.page_reads.get(), 6);
+        assert!(membership.contains(&graph, pages[2]));
+        assert!(graph.page_reads.get() <= 7);
     }
 
     #[test]
