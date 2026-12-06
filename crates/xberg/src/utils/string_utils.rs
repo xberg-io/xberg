@@ -13,6 +13,10 @@ static CONTROL_CHARS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F-\x9F]")
         .expect("Control chars regex pattern is valid and should compile")
 });
+static NEVER_CONTENT_CONTROLS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\x00-\x08\x0B\x0E-\x1F\x7F-\x9F]")
+        .expect("Never-content control chars regex pattern is valid and should compile")
+});
 static REPLACEMENT_CHARS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\u{FFFD}+").expect("Replacement chars regex pattern is valid and should compile"));
 static ISOLATED_COMBINING: LazyLock<Regex> = LazyLock::new(|| {
@@ -163,9 +167,10 @@ fn calculate_cache_key(data: &[u8]) -> String {
 ///
 /// Thin wrapper over [`super::decode_with_provenance`] for the many existing callers
 /// that only want the text. Callers that need to know whether the decode was lossy
-/// should call [`super::decode_with_provenance`] directly (#395): the U+FFFD marker
-/// this function's mojibake cleanup used to leave behind is stripped before it gets
-/// here, so checking the returned `String` for it can never detect a lossy decode.
+/// should call [`super::decode_with_provenance`] directly (#395): a non-UTF-8 decode
+/// has its U+FFFD markers stripped by the mojibake cleanup before it gets here, so
+/// checking the returned `String` for one cannot detect a lossy decode (valid UTF-8
+/// is returned as written, so a U+FFFD in it is real content).
 pub(crate) fn safe_decode(byte_data: &[u8], encoding: Option<&str>) -> String {
     let outcome = super::decode_with_provenance(byte_data, encoding);
     // Surface the provenance this wrapper otherwise discards so it is not silently
@@ -198,12 +203,16 @@ pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&st
     // Valid UTF-8 needs no detection and no mojibake cleanup: the cleanup deletes form
     // feeds, U+FFFD and every combining mark in U+0300-U+036F, which in valid text are
     // content (page breaks, decomposed accents, Vietnamese tone marks). Return it as
-    // written, without a byte-order mark, as `encoding_rs` would. ~keep
+    // written, without a byte-order mark, as `encoding_rs` would. Controls that are never
+    // content (NUL, C0 other than tab, newline, carriage return and form feed, DEL, C1)
+    // are still stripped. ~keep
     if requested.is_none_or(|enc| enc == encoding_rs::UTF_8)
         && let Ok(text) = std::str::from_utf8(byte_data)
     {
         return DecodeOutcome {
-            text: text.strip_prefix('\u{FEFF}').unwrap_or(text).to_owned(),
+            text: NEVER_CONTENT_CONTROLS
+                .replace_all(text.strip_prefix('\u{FEFF}').unwrap_or(text), "")
+                .into_owned(),
             fell_back: false,
             replaced_characters: false,
         };
@@ -516,6 +525,19 @@ mod tests {
         }
         let with_bom = format!("\u{FEFF}{text}");
         assert_eq!(safe_decode(with_bom.as_bytes(), None), text);
+    }
+
+    /// Valid UTF-8 keeps its content characters but loses NUL, ESC, DEL and C1 controls.
+    #[test]
+    fn should_strip_never_content_controls_from_valid_utf8() {
+        let input = "a\u{0}b\u{1B}c\u{7F}d\u{85}e\tf\ng\rh\u{c}i";
+        for encoding in [None, Some("utf-8")] {
+            assert_eq!(
+                safe_decode_with_provenance(input.as_bytes(), encoding).text,
+                "abcde\tf\ng\rh\u{c}i",
+                "{encoding:?}"
+            );
+        }
     }
 
     #[test]

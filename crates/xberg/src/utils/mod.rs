@@ -119,9 +119,10 @@ pub(crate) use xml_utils::xml_tag_name;
 /// Result of decoding raw bytes into UTF-8, reporting how the text was produced.
 ///
 /// Callers used to infer a lossy decode by checking the returned string for
-/// U+FFFD, but that check silently stops working under the `quality` feature: its
-/// mojibake cleanup strips every replacement character from the result before a
-/// caller can see it. `DecodeOutcome` records provenance at the point where a
+/// U+FFFD, but that check silently stops working under the `quality` feature: for a
+/// non-UTF-8 decode its mojibake cleanup strips every replacement character from the
+/// result before a caller can see it (valid UTF-8 is returned as written, so a
+/// U+FFFD there is real content). `DecodeOutcome` records provenance at the point where a
 /// fallback or replacement actually happens, before any such cleanup runs, so it
 /// reports the same thing regardless of which build produced it (#395).
 #[derive(Debug, Clone, PartialEq, Eq)]
