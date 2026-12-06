@@ -195,3 +195,139 @@ podDisruptionBudget:
   enabled: false
   # -- Minimum available pods during disruption
   minAvailable: 1
+
+# -- Temporal cluster connection settings (required for all Xberg workloads)
+temporal:
+  # -- Temporal frontend gRPC endpoint
+  address: "http://temporal-frontend.temporal.svc.cluster.local:7233"
+  # -- Temporal namespace
+  namespace: "default"
+  # -- Enable TLS when connecting to Temporal (e.g. Temporal Cloud)
+  tlsEnabled: false
+  # -- Optional existing Secret holding the Temporal API key (TEMPORAL_API_KEY)
+  apiKeySecret:
+    name: ""
+    key: "api-key"
+  # -- Task queue names polled by specialized worker pools
+  taskQueues:
+    cpu: "xberg-cpu"
+    ocr: "xberg-ocr"
+    llm: "xberg-llm"
+    embed: "xberg-embed"
+
+# -- S3 / MinIO object storage settings (raw uploads, offloaded images, snapshots, results, cache)
+storage:
+  # -- Custom S3/MinIO endpoint URL (leave empty for AWS S3)
+  endpoint: ""
+  # -- Bucket name for inputs, runs, results, and cache
+  bucket: "xberg"
+  # -- AWS / S3 region
+  region: "us-east-1"
+  # -- Allow plain HTTP connections (set true for internal MinIO without TLS)
+  allowHttp: false
+  # -- Optional object key prefix inside the bucket
+  prefix: ""
+  # -- Existing Secret holding S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (leave empty for IRSA/IAM roles)
+  credentialsSecret:
+    name: ""
+    accessKeyIdKey: "access-key-id"
+    secretAccessKeyKey: "secret-access-key"
+
+# -- Optional standalone MCP HTTP server deployment (`xberg mcp --transport http`)
+mcp:
+  # -- Enable standalone MCP HTTP server deployment + Service
+  enabled: false
+  # -- Number of MCP HTTP server replicas
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 8001
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Independently scalable Temporal worker pools (`xberg worker --queues <queues>`)
+workers:
+  cpu:
+    enabled: true
+    queues: "cpu"
+    replicaCount: 1
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "500m"
+      limits:
+        memory: "2Gi"
+        cpu: "2000m"
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 75
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  ocr:
+    enabled: true
+    queues: "ocr"
+    replicaCount: 1
+    resources:
+      requests:
+        memory: "2Gi"
+        cpu: "1000m"
+      limits:
+        memory: "6Gi"
+        cpu: "4000m"
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 75
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  llm:
+    enabled: true
+    queues: "llm"
+    replicaCount: 1
+    resources:
+      requests:
+        memory: "256Mi"
+        cpu: "250m"
+      limits:
+        memory: "1Gi"
+        cpu: "1000m"
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 75
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  embed:
+    enabled: true
+    queues: "embed"
+    replicaCount: 1
+    resources:
+      requests:
+        memory: "1Gi"
+        cpu: "1000m"
+      limits:
+        memory: "4Gi"
+        cpu: "4000m"
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 75
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}

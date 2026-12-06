@@ -1,0 +1,34 @@
+{{- range $poolName, $pool := .Values.workers }}
+{{- if and $pool.enabled $pool.autoscaling $pool.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "xberg.fullname" $ }}-worker-{{ $poolName }}
+  labels:
+    {{- include "xberg.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker-{{ $poolName }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "xberg.fullname" $ }}-worker-{{ $poolName }}
+  minReplicas: {{ $pool.autoscaling.minReplicas | default 1 }}
+  maxReplicas: {{ $pool.autoscaling.maxReplicas | default 10 }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $pool.autoscaling.targetCPUUtilizationPercentage | default 75 }}
+    {{- if $pool.autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ $pool.autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+{{- end }}
+{{- end }}

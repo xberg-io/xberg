@@ -10,4 +10,5 @@ spec:
   selector:
     matchLabels:
       {{- include "xberg.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
 {{- end }}

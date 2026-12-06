@@ -1,0 +1,102 @@
+{{- range $poolName, $pool := .Values.workers }}
+{{- if $pool.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "xberg.fullname" $ }}-worker-{{ $poolName }}
+  labels:
+    {{- include "xberg.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker-{{ $poolName }}
+spec:
+  {{- if not (and $pool.autoscaling $pool.autoscaling.enabled) }}
+  replicas: {{ $pool.replicaCount | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "xberg.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: worker-{{ $poolName }}
+  template:
+    metadata:
+      {{- with $.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "xberg.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: worker-{{ $poolName }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "xberg.serviceAccountName" $ }}
+      enableServiceLinks: {{ $.Values.enableServiceLinks }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      {{- if $.Values.cache.seedFromImage }}
+      initContainers:
+        - name: seed-cache
+          image: {{ include "xberg.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c", "cp -R --preserve=mode,timestamps --update=none /app/.xberg/. /seed/"]
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml ($pool.resources | default $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - name: cache
+              mountPath: /seed
+      {{- end }}
+      containers:
+        - name: xberg-worker-{{ $poolName }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          image: {{ include "xberg.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["worker", "--queues", {{ $pool.queues | default $poolName | quote }}]
+          env:
+            - name: RUST_LOG
+              value: {{ $.Values.xberg.logLevel | quote }}
+            {{- with $.Values.xberg.tessdataPrefix }}
+            - name: TESSDATA_PREFIX
+              value: {{ . | quote }}
+            {{- end }}
+            - name: XBERG_OCR_TESSDATA_MODEL
+              value: {{ $.Values.ocr.tesseractModelSet | quote }}
+            - name: XBERG_OCR_LANGUAGE
+              value: {{ $.Values.xberg.ocrLanguage | quote }}
+            - name: XBERG_CACHE_DIR
+              value: "/app/.xberg"
+            - name: HF_HOME
+              value: "/app/.xberg/huggingface"
+            {{- include "xberg.temporalStorageEnv" $ | nindent 12 }}
+            {{- with $.Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml ($pool.resources | default $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - name: cache
+              mountPath: /app/.xberg
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+      {{- with ($pool.nodeSelector | default $.Values.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with ($pool.affinity | default $.Values.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with ($pool.tolerations | default $.Values.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

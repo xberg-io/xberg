@@ -159,4 +159,7 @@ S3_PREFIX=
   - `live_temporal_e2e`: raw upload + `s3://` URI + S3 cache hit + `BatchExtractionWorkflow` (**2/2 passed**)
   - Full-feature suite (`--features all`): Native PDF, Tesseract Image OCR on `xberg-ocr`, Tree-Sitter Rust code extraction, heterogeneous 4-document `BatchExtractionWorkflow` (PDF + PNG OCR + Rust + Markdown), and `EmbedTextWorkflow` on `xberg-embed` (384-dim vectors) (**5/5 passed**)
   - Multi-pipeline suite: Recursive nested ZIP archive fan-out (`sub/inner.zip` -> `nested.json`), HTML + Stage 4 PII redaction, `UrlIngestionWorkflow` (`https://example.com`), `ChunkTextWorkflow` (`xberg chunk`), S3/MinIO cache stats/clear (REST + CLI), and live MCP HTTP server (**6/6 passed**)
-- [ ] *(Optional next)* Update Dockerfiles and Helm chart (`charts/xberg`) for separate API/MCP + multi-queue Worker container deployments.
+- [x] **Dockerfiles, Docker Compose & Helm Chart Updated:**
+  - Removed 6 obsolete polyglot Dockerfiles (`manylinux-node`, `manylinux-rustler`, `musl-ffi`, `musl-node`, `musl-python`, `musl-rustler`) and updated all 5 remaining Dockerfiles (`Dockerfile.full`, `Dockerfile.core`, `Dockerfile.cli`, `Dockerfile.binstall-musl`, `Dockerfile.musl-build`) to copy `crates/xberg-temporal/`.
+  - Added `docker/docker-compose.temporal.yml` for separate `api`, `mcp`, `worker-cpu`, `worker-ocr`, `worker-llm`, and `worker-embed` containers against external Temporal + MinIO.
+  - Updated `charts/xberg` (`values.yaml`, `values.schema.json`, `_helpers.tpl`, `deployment.yaml`, `service.yaml`, `pdb.yaml`, plus new `mcp-deployment.yaml`, `mcp-service.yaml`, `worker-deployments.yaml`, `worker-hpa.yaml`) for Temporal/S3 env wiring, standalone MCP HTTP, and independently scalable per-queue worker Deployments & HPAs.

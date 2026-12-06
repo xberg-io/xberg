@@ -81,8 +81,9 @@ COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
 COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
 COPY crates/xberg-libwpd/ crates/xberg-libwpd/
+COPY crates/xberg-temporal/ crates/xberg-temporal/
 
-RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-node/d; /xberg-ffi/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml
+RUN sed -i '/benchmark-harness/d; /e2e\/rust/d' Cargo.toml
 
 # `.dockerignore` excludes `**/.git/`, so build.rs cannot derive XBERG_BUILD_ID from git here and
 # falls back to `""` -- which makes every binstall binary built at the same crate version share one OCR

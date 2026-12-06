@@ -86,4 +86,77 @@ Reject values that cannot work together.
 {{- if and (eq .Values.ocr.tesseractModelSet "best") .Values.xberg.tessdataPrefix }}
 {{- fail "xberg.tessdataPrefix must be empty with ocr.tesseractModelSet=best: TESSDATA_PREFIX is used as given for every model set, so it would replace the best models" }}
 {{- end }}
+{{- if not .Values.temporal.address }}
+{{- fail "temporal.address must be set (e.g. http://temporal-frontend:7233)" }}
+{{- end }}
+{{- if not .Values.storage.bucket }}
+{{- fail "storage.bucket must be set (S3/MinIO bucket name)" }}
+{{- end }}
+{{- end }}
+
+{{/*
+Common Temporal and S3/MinIO environment variables shared by API, MCP, and Worker pods.
+*/}}
+{{- define "xberg.temporalStorageEnv" -}}
+- name: TEMPORAL_ADDRESS
+  value: {{ .Values.temporal.address | quote }}
+- name: TEMPORAL_NAMESPACE
+  value: {{ .Values.temporal.namespace | default "default" | quote }}
+- name: TEMPORAL_TLS_ENABLED
+  value: {{ .Values.temporal.tlsEnabled | default false | quote }}
+{{- with .Values.temporal.apiKeySecret }}
+{{- if .name }}
+- name: TEMPORAL_API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .key | default "api-key" | quote }}
+{{- end }}
+{{- end }}
+{{- with .Values.temporal.taskQueues }}
+{{- if .cpu }}
+- name: XBERG_QUEUE_CPU
+  value: {{ .cpu | quote }}
+{{- end }}
+{{- if .ocr }}
+- name: XBERG_QUEUE_OCR
+  value: {{ .ocr | quote }}
+{{- end }}
+{{- if .llm }}
+- name: XBERG_QUEUE_LLM
+  value: {{ .llm | quote }}
+{{- end }}
+{{- if .embed }}
+- name: XBERG_QUEUE_EMBED
+  value: {{ .embed | quote }}
+{{- end }}
+{{- end }}
+{{- with .Values.storage.endpoint }}
+- name: S3_ENDPOINT
+  value: {{ . | quote }}
+{{- end }}
+- name: S3_BUCKET
+  value: {{ .Values.storage.bucket | quote }}
+- name: S3_REGION
+  value: {{ .Values.storage.region | default "us-east-1" | quote }}
+- name: S3_ALLOW_HTTP
+  value: {{ .Values.storage.allowHttp | default false | quote }}
+{{- with .Values.storage.prefix }}
+- name: S3_PREFIX
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.storage.credentialsSecret }}
+{{- if .name }}
+- name: S3_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .accessKeyIdKey | default "access-key-id" | quote }}
+- name: S3_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .secretAccessKeyKey | default "secret-access-key" | quote }}
+{{- end }}
+{{- end }}
 {{- end }}

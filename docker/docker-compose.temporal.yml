@@ -1,0 +1,82 @@
+# Xberg Temporal multi-container deployment (REST API + MCP HTTP + 4 specialized worker pools)
+#
+# Prerequisites:
+#   - External Temporal server and S3/MinIO configured in repo-root `.env` (see `.env.example`).
+#   - Build the full image once (or point XBERG_IMAGE at your registry tag):
+#       docker build -f docker/Dockerfile.full --build-arg XBERG_BUILD_ID=$(git rev-parse --short HEAD) -t xberg:full .
+#
+# Start all services:
+#   docker compose -f docker/docker-compose.temporal.yml --env-file .env up -d
+#
+# Scale individual worker queues independently:
+#   docker compose -f docker/docker-compose.temporal.yml --env-file .env up -d --scale worker-cpu=2 --scale worker-ocr=2
+
+x-xberg-env: &xberg-env
+  RUST_LOG: ${RUST_LOG:-info}
+  TEMPORAL_ADDRESS: ${TEMPORAL_ADDRESS:?set TEMPORAL_ADDRESS in .env}
+  TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+  TEMPORAL_TLS_ENABLED: ${TEMPORAL_TLS_ENABLED:-false}
+  TEMPORAL_API_KEY: ${TEMPORAL_API_KEY:-}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  S3_ALLOW_HTTP: ${S3_ALLOW_HTTP:-true}
+  S3_PREFIX: ${S3_PREFIX:-}
+
+x-xberg-common: &xberg-common
+  image: ${XBERG_IMAGE:-xberg:full}
+  restart: unless-stopped
+  env_file:
+    - ../.env
+  environment:
+    <<: *xberg-env
+  volumes:
+    - xberg-model-cache:/app/.xberg
+
+services:
+  api:
+    <<: *xberg-common
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *xberg-env
+      XBERG_API_TOKEN: ${XBERG_API_TOKEN:-}
+      XBERG_ALLOW_UNAUTHENTICATED: ${XBERG_ALLOW_UNAUTHENTICATED:-false}
+    ports:
+      - "${XBERG_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  mcp:
+    <<: *xberg-common
+    command: ["mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      <<: *xberg-env
+      XBERG_API_TOKEN: ${XBERG_API_TOKEN:-}
+      XBERG_ALLOW_UNAUTHENTICATED: ${XBERG_ALLOW_UNAUTHENTICATED:-false}
+    ports:
+      - "${XBERG_MCP_PORT:-8001}:8001"
+
+  worker-cpu:
+    <<: *xberg-common
+    command: ["worker", "--queues", "cpu"]
+
+  worker-ocr:
+    <<: *xberg-common
+    command: ["worker", "--queues", "ocr"]
+
+  worker-llm:
+    <<: *xberg-common
+    command: ["worker", "--queues", "llm"]
+
+  worker-embed:
+    <<: *xberg-common
+    command: ["worker", "--queues", "embed"]
+
+volumes:
+  xberg-model-cache:

@@ -4,6 +4,7 @@ metadata:
   name: {{ include "xberg.fullname" . }}
   labels:
     {{- include "xberg.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
 spec:
   type: {{ .Values.service.type }}
   ports:
@@ -13,3 +14,4 @@ spec:
       name: http
   selector:
     {{- include "xberg.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api

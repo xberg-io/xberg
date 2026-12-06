@@ -1,24 +1,30 @@
 # Xberg Helm chart
 
-Deploy the [Xberg](https://github.com/xberg-io/xberg) document-intelligence server
-(HTTP API + MCP) on Kubernetes. Extract text, tables, metadata, and structured data
-from PDFs, Office documents, images, and 112 formats, with optional OCR.
+Deploy the Temporal-orchestrated [Xberg](https://github.com/xberg-io/xberg) document-intelligence
+engine on Kubernetes with separate REST API, optional MCP HTTP, and independently scalable
+multi-queue Temporal worker deployments (`cpu`, `ocr`, `llm`, `embed`) backed by S3/MinIO.
 
 The chart is published as an OCI artifact to GHCR.
 
 ## Install
 
 ```bash
-helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 1.6.0
+helm install xberg ./charts/xberg \
+  --set temporal.address="http://temporal-frontend.temporal.svc.cluster.local:7233" \
+  --set storage.endpoint="http://minio.minio.svc.cluster.local:9000" \
+  --set storage.bucket="xberg" \
+  --set storage.allowHttp=true \
+  --set storage.credentialsSecret.name="xberg-s3-creds" \
+  --set xberg.apiTokenSecret.name="xberg-api-token"
 ```
 
-Override values inline or with a file:
+Scale individual worker queues or enable the standalone MCP HTTP server:
 
 ```bash
-helm install xberg oci://ghcr.io/xberg-io/charts/xberg \
-  --version 1.6.0 \
-  --set service.type=LoadBalancer \
-  --set cache.size=5Gi
+helm upgrade --install xberg ./charts/xberg \
+  --set workers.cpu.replicaCount=2 \
+  --set workers.ocr.replicaCount=2 \
+  --set mcp.enabled=true
 ```
 
 ## Configuration
@@ -48,6 +54,18 @@ Values are validated against `values.schema.json`. Common keys:
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
 | `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |
+| `temporal.address`   | `http://temporal-frontend...` | Temporal frontend gRPC endpoint (`TEMPORAL_ADDRESS`). |
+| `temporal.namespace` | `default`          | Temporal namespace (`TEMPORAL_NAMESPACE`).               |
+| `temporal.tlsEnabled` | `false`           | Enable TLS (`TEMPORAL_TLS_ENABLED`).                     |
+| `temporal.apiKeySecret.name` | `""`       | Existing Secret for `TEMPORAL_API_KEY` (Temporal Cloud). |
+| `storage.endpoint`   | `""`               | Custom S3/MinIO endpoint (`S3_ENDPOINT`; empty for AWS S3). |
+| `storage.bucket`     | `xberg`            | S3/MinIO bucket (`S3_BUCKET`).                           |
+| `storage.allowHttp`  | `false`            | Allow plain HTTP for internal MinIO (`S3_ALLOW_HTTP`).   |
+| `storage.credentialsSecret.name` | `""`   | Existing Secret with S3 credentials (omit for IRSA/IAM). |
+| `mcp.enabled`        | `false`            | Deploy standalone MCP HTTP server (`xberg mcp --transport http`). |
+| `workers.<pool>.enabled` | `true`         | Enable per-queue Temporal worker Deployment (`cpu`, `ocr`, `llm`, `embed`). |
+| `workers.<pool>.replicaCount` | `1`       | Independent replica count per worker queue pool.         |
+| `workers.<pool>.autoscaling.enabled` | `false` | Enable per-queue HorizontalPodAutoscaler.           |
 
 See [`values.yaml`](values.yaml) for the full, commented list.
 

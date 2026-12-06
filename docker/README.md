@@ -109,32 +109,56 @@ Both architectures use the same pure-Rust PDF library — no architecture-specif
 
 ## Usage Modes
 
-All images support three execution modes via ENTRYPOINT:
+All images execute exclusively through **Temporal + S3/MinIO** (configure `TEMPORAL_ADDRESS`, `S3_BUCKET`, and S3/MinIO credentials via `--env-file .env` or `-e` flags; see `.env.example`) and support four execution modes via `ENTRYPOINT`:
 
 ### 1. API Server (default)
 
 ```bash
-docker run -p 8000:8000 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:core
+docker run --env-file .env -p 8000:8000 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:full
 # or override host/port:
-docker run -p 8000:8000 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:core serve --host 0.0.0.0 --port 8000
+docker run --env-file .env -p 8000:8000 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:full serve --host 0.0.0.0 --port 8000
 ```
 
 The images bind `0.0.0.0`, so the server exits at startup unless `XBERG_API_TOKEN` is set (clients send
 `Authorization: Bearer <token>`; `GET /health` stays open). Set `XBERG_ALLOW_UNAUTHENTICATED=true`
 instead only on a trusted network, for example behind a reverse proxy. The token must be ASCII.
 
-### 2. CLI Mode
+### 2. Temporal Workers (Multi-Queue Scaling)
+
+Run dedicated workers per hardware/workload queue (`cpu`, `ocr`, `llm`, `embed`) or a combined worker (`all`):
 
 ```bash
-docker run -v $(pwd):/data xberg:core extract /data/document.pdf
-docker run -v $(pwd):/data xberg:core detect /data/file.bin
-docker run -v $(pwd):/data xberg:core batch /data/*.pdf
+docker run --env-file .env xberg:full worker --queues all
+docker run --env-file .env xberg:full worker --queues cpu
+docker run --env-file .env xberg:full worker --queues ocr
+docker run --env-file .env xberg:full worker --queues llm
+docker run --env-file .env xberg:full worker --queues embed
 ```
 
-### 3. MCP Server Mode
+### 3. MCP Server Mode (stdio or HTTP)
 
 ```bash
-docker run xberg:core mcp
+# stdio transport
+docker run -i --env-file .env xberg:full mcp
+# HTTP transport
+docker run --env-file .env -p 8001:8001 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:full mcp --transport http --host 0.0.0.0 --port 8001
+```
+
+### 4. CLI Mode
+
+```bash
+docker run --env-file .env -v $(pwd):/data xberg:full extract /data/document.pdf
+docker run --env-file .env xberg:full extract s3://xberg/inputs/example.pdf
+docker run --env-file .env -v $(pwd):/data xberg:full batch /data/*.pdf
+```
+
+### Multi-Container Stack (`docker-compose.temporal.yml`)
+
+Launch API + MCP HTTP + all four worker pools against an external Temporal & S3/MinIO cluster:
+
+```bash
+docker compose -f docker/docker-compose.temporal.yml --env-file .env up -d
+docker compose -f docker/docker-compose.temporal.yml --env-file .env up -d --scale worker-cpu=2 --scale worker-ocr=2
 ```
 
 ## Testing
