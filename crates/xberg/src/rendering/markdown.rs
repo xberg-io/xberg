@@ -325,10 +325,11 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
     }
 }
 
-/// For each byte of `text`, whether an `@` follows it before the next whitespace, computed in one backward pass.
+/// For each byte of `text`, whether an `@` may follow it before the next whitespace, computed in one backward pass.
+/// The end of the text counts as one: the next node (after a script marker split, for example) is not seen here.
 fn at_before_next_space(text: &str) -> Vec<bool> {
     let mut result = vec![false; text.len() + 1];
-    let mut seen_at = false;
+    let mut seen_at = true;
     for (i, byte) in text.bytes().enumerate().rev() {
         result[i] = seen_at;
         if byte.is_ascii_whitespace() {
@@ -341,7 +342,8 @@ fn at_before_next_space(text: &str) -> Vec<bool> {
 }
 
 /// A bare `<` before `rest` reads back as itself unless it could open HTML (a letter, `/`, `!` or `?` next) or an
-/// autolink (`<scheme:...>` starts with a letter, `<user@host>` has an `@` before the next space).
+/// autolink (`<scheme:...>` starts with a letter, `<user@host>` has an `@` before the next space, or the text ends
+/// before a space).
 fn opens_nothing(rest: &str, at_before_space: bool) -> bool {
     let Some(next) = rest.chars().next() else {
         return false;

@@ -283,3 +283,18 @@ fn a_gt_after_a_list_marker_opens_no_block_quote() {
         );
     }
 }
+
+/// A `<` whose word runs to the end of its text node stays escaped: the `@` of an email autolink can sit in the next
+/// node, as after a `~` that is written as its own raw node.
+#[test]
+fn lt_before_a_split_email_autolink_stays_escaped() {
+    let markdown = render("<7~x@example.com>", vec![], false);
+    let arena = Arena::new();
+    let root = parse_document(&arena, &markdown, &comrak_options());
+    assert!(
+        !root
+            .descendants()
+            .any(|node| matches!(node.data.borrow().value, NodeValue::Link(_))),
+        "{markdown}"
+    );
+}
