@@ -105,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **quality:** the encoding cache of the shared decoder keys on every byte of a document instead of its first kilobyte and its length, so a document that shares both with an earlier one (for example a long ASCII header over CP949 rows after the same header over Shift_JIS rows) is decoded in its own encoding instead of the earlier document's. (#3788)
 - **kmz:** a ZIP with a root `.kml` beside other root-level files is no longer typed as KMZ by content, so its file listing and the text of its other entries are kept; a ZIP is a KMZ by content only when every root-level entry is a `.kml`, and the `.kmz` extension still selects KMZ (#3753).
 - **gpx:** the text nodes of a GPX file (route point names, waypoint type and link text, comments, descriptions, extension values, every point time, and waypoints beyond the 1000 listed) follow the summary again, as the XML extractor read them (#3754).
 - **gpx:** an ISO-8859-1 or other declared-encoding GPX file is decoded by its XML declaration, and a UTF-16 file by its byte-order mark, once, before both the limits check and the tree parse (#3755).
