@@ -119,7 +119,8 @@
 /// Invalidate cached extraction results whose table-only pages carried no warning that their refused text was discarded (#3794). ~keep
 /// Invalidate cached PDFs whose kerning-split cell words dropped table-adjacent prose and whose single ruled bands lost their table to open-column fragments. ~keep
 /// Invalidate cached PDFs whose lone sentences set above body size were promoted to headings. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 33;
+/// Invalidate cached extraction results whose chunks lost the classifications and translated text that post-processors wrote to them (#3878). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 34;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
