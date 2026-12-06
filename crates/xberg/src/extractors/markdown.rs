@@ -29,6 +29,8 @@ use pulldown_cmark::{Event, Options, Tag, TagEnd};
 #[cfg(not(feature = "notebook"))]
 use std::borrow::Cow;
 
+const MARKDOWN_WARNING_SOURCE: &str = "markdown";
+
 /// Annotation tracking entry: (kind_tag, byte_start, optional link data).
 ///
 /// kind_tag: 0=bold, 1=italic, 2=strikethrough, 3=code, 4=link, 5=superscript, 6=subscript
@@ -1014,7 +1016,9 @@ impl InternalDocumentExtractor for MarkdownExtractor {
         tracing::debug!(format = "markdown", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
         budget.account_text(content.len())?;
-        let text = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let decoded = crate::utils::decode_markup_source(content);
+        let decoded_lossily = decoded.replaced_characters;
+        let text = decoded.text;
 
         let (yaml, remaining_content, frontmatter_warning) = extract_frontmatter_with_warning(&text);
 
@@ -1039,6 +1043,13 @@ impl InternalDocumentExtractor for MarkdownExtractor {
             doc.metadata = metadata;
             doc.metadata.additional.extend(notebook_additional);
             doc.processing_warnings.extend(frontmatter_warning);
+            if decoded_lossily {
+                crate::core::diagnostics::push_lossy_decode_warning(
+                    &mut doc.processing_warnings,
+                    MARKDOWN_WARNING_SOURCE,
+                    "Markdown source",
+                );
+            }
             return Ok(doc);
         }
 
@@ -1065,6 +1076,13 @@ impl InternalDocumentExtractor for MarkdownExtractor {
         }
         doc.mime_type = mime_type.to_string();
         doc.processing_warnings.extend(frontmatter_warning);
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                MARKDOWN_WARNING_SOURCE,
+                "Markdown source",
+            );
+        }
 
         tracing::debug!(
             element_count = doc.elements.len(),
@@ -1144,6 +1162,20 @@ mod tests {
             }
         }
         cited
+    }
+
+    #[cfg(feature = "quality")]
+    #[tokio::test]
+    async fn should_read_a_cp949_markdown_file_in_its_encoding() {
+        let source = "# 건강검진 안내\n\n국민건강보험공단은 올해 건강검진 대상자에게 안내문을 보냈다. \
+검진은 가까운 지정 병원에서 받을 수 있으며, 비용은 공단이 부담한다.\n";
+        let (content, _, _) = encoding_rs::EUC_KR.encode(source);
+        let doc = MarkdownExtractor::new()
+            .extract_content(&content, "text/markdown", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(doc.metadata.title.as_deref(), Some("건강검진 안내"));
     }
 
     #[tokio::test]
@@ -2083,5 +2115,35 @@ nested:
             text.contains('\u{2013}') || text.contains('\u{2014}'),
             "-- becomes en/em dash: {text}"
         );
+    }
+
+    #[tokio::test]
+    async fn should_keep_markdown_text_and_warn_when_one_stray_byte_is_not_utf8() {
+        use crate::plugins::InternalDocumentExtractor as _;
+        let mut content = "# 건강검진 안내\n\n".as_bytes().to_vec();
+        content.push(0xFF);
+        content.push(b'\n');
+
+        let doc = MarkdownExtractor::new()
+            .extract_content(
+                &content,
+                "text/markdown",
+                &crate::core::config::ExtractionConfig::default(),
+            )
+            .await
+            .expect("extraction should succeed");
+
+        assert!(
+            doc.elements.iter().any(|e| e.text == "건강검진 안내"),
+            "valid multi-byte text must not turn into mojibake: {:?}",
+            doc.elements
+        );
+        let warnings: Vec<_> = doc
+            .processing_warnings
+            .iter()
+            .filter(|w| w.source == "markdown")
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
     }
 }

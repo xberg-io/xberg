@@ -18,4 +18,13 @@ class XbergScaffoldTest {
         val json = mapper.writeValueAsString(original)
         assertEquals(original, mapper.readValue(json, CacheStats::class.java))
     }
+
+    @Test
+    fun inputOptionsSupportConstructorAndCopyReferences() {
+        val makeOptions = ::ExtractInputWithOptions
+        val input = ExtractInput()
+        val options = makeOptions(input, true)
+        val copyOptions = options::copy
+        assertEquals(ExtractInputWithOptions(input, false), copyOptions(input, false))
+    }
 }

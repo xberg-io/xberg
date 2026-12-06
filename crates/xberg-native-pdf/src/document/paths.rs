@@ -113,6 +113,26 @@ impl PdfDocument {
         self.bounded_page_local_paths(page_index, byte_limit, operator_limit, FormRead::FollowPainting)
     }
 
+    /// Whether the read of [`Self::extract_bounded_page_local_paths`] (or, with `through_forms`, of
+    /// [`Self::extract_bounded_page_local_paths_through_forms`]) accepts the page: the strict scan of the
+    /// page stream and its forms under the same limits, without building a path. The outline check runs
+    /// it only on a page whose filled paths already show rows of outlined text. ~keep
+    #[doc(hidden)]
+    pub fn bounded_page_local_read_passes(
+        &self,
+        page_index: usize,
+        byte_limit: usize,
+        operator_limit: usize,
+        through_forms: bool,
+    ) -> Result<bool> {
+        let read = if through_forms {
+            FormRead::FollowPainting
+        } else {
+            FormRead::StopAtPainting
+        };
+        self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read)
+    }
+
     fn bounded_page_local_paths(
         &self,
         page_index: usize,
@@ -120,12 +140,25 @@ impl PdfDocument {
         operator_limit: usize,
         read: FormRead,
     ) -> Result<Vec<crate::elements::PathContent>> {
+        if !self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read)? {
+            return Ok(Vec::new());
+        }
+        self.extract_paths(page_index)
+    }
+
+    fn bounded_page_local_scan(
+        &self,
+        page_index: usize,
+        byte_limit: usize,
+        operator_limit: usize,
+        read: FormRead,
+    ) -> Result<bool> {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
 
         let content = self.cached_page_content(page_index)?;
         if content.len() > byte_limit {
-            return Ok(Vec::new());
+            return Ok(false);
         }
         let mut has_curve = false;
         let mut page_resources = None;
@@ -154,10 +187,7 @@ impl PdfDocument {
                 _ => true,
             }
         });
-        if !matches!(supported, Ok(true)) || !has_curve {
-            return Ok(Vec::new());
-        }
-        self.extract_paths(page_index)
+        Ok(matches!(supported, Ok(true)) && has_curve)
     }
 
     /// Whether the bounded read may pass the named XObject. Under `StopAtPainting` it passes a Form whose
@@ -317,8 +347,44 @@ impl PdfDocument {
     pub(super) fn walk_page_paths(
         &self,
         page_index: usize,
+        form_budget: FormPathBudget,
+        bottom_pagination: Option<&mut BottomPaginationSeparators>,
+    ) -> Result<Vec<crate::elements::PathContent>> {
+        self.walk_page_paths_kept(page_index, form_budget, bottom_pagination, false)
+    }
+
+    /// The filled paths of the page, as [`Self::extract_paths`] builds them, in one read of the page
+    /// stream with the fast path parser. A path painted without a visible fill is dropped as soon as it
+    /// is painted, and the read gives no paths at all for a page stream longer than `byte_limit` or at
+    /// the first clip or inline image of the page stream, which [`Self::bounded_page_local_read_passes`]
+    /// refuses too. Forms are read under the page budget of [`Self::extract_paths`]. ~keep
+    #[doc(hidden)]
+    pub fn extract_bounded_page_filled_paths(
+        &self,
+        page_index: usize,
+        byte_limit: usize,
+    ) -> Result<Vec<crate::elements::PathContent>> {
+        if self.cached_page_content(page_index)?.len() > byte_limit {
+            return Ok(Vec::new());
+        }
+        self.walk_page_paths_kept(
+            page_index,
+            FormPathBudget::new(
+                MAX_FORM_VISITS_PER_PAGE,
+                MAX_FORM_BYTES_PER_PAGE,
+                MAX_FORM_OPERATORS_PER_PAGE,
+            ),
+            None,
+            true,
+        )
+    }
+
+    fn walk_page_paths_kept(
+        &self,
+        page_index: usize,
         mut form_budget: FormPathBudget,
         mut bottom_pagination: Option<&mut BottomPaginationSeparators>,
+        fills_only: bool,
     ) -> Result<Vec<crate::elements::PathContent>> {
         let _warnings = self.warning_scope();
         use crate::content::Operator;
@@ -359,6 +425,10 @@ impl PdfDocument {
         };
 
         let mut extractor = PathExtractor::new();
+        if fills_only {
+            extractor.keep_fills_only();
+        }
+        let mut refused = false;
         let mut state_stack = PathGraphicsStateStack::new();
 
         if let Some(resources) = page_dict.get("Resources") {
@@ -373,6 +443,15 @@ impl PdfDocument {
         let mut apply = |op: Operator| -> ControlFlow<Error> {
             if let Some(evidence) = bottom_pagination.as_deref_mut() {
                 evidence.observe(&op, &extractor);
+            }
+            if fills_only
+                && matches!(
+                    op,
+                    Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd
+                )
+            {
+                refused = true;
+                return ControlFlow::Break(Error::LayoutAnalysis("bounded path read refused".into()));
             }
             match op {
                 Operator::SaveState => {
@@ -557,7 +636,7 @@ impl PdfDocument {
             (None, None) => ControlFlow::Continue(()),
         };
         if let ControlFlow::Break(error) = flow {
-            return Err(error);
+            return if refused { Ok(Vec::new()) } else { Err(error) };
         }
 
         Ok(extractor.finish())

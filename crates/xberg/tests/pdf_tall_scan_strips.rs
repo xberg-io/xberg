@@ -825,7 +825,10 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
         );
         return;
     }
-    let document = extract(TALL, &configured(serde_json::json!({"layout": {}})));
+    let document = extract(
+        TALL,
+        &configured(serde_json::json!({"layout": {}, "output_format": "markdown"})),
+    );
     assert!(
         document
             .processing_warnings
@@ -843,7 +846,7 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
 #[cfg(feature = "layout-detection")]
 #[test]
 fn a_layout_request_keeps_the_gray_jpeg_render_refusal() {
-    let config = configured(serde_json::json!({"layout": {}}));
+    let config = configured(serde_json::json!({"layout": {}, "output_format": "markdown"}));
     let document = extract(TALL_JPEG, &config);
     assert!(!strip_warning(&document));
     assert!(

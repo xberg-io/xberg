@@ -131,13 +131,36 @@ fn run_merge(config: &ExtractionConfig, verdicts: &[OcrPageNoiseVerdict], empty_
         read,
         None,
         config,
-    );
+    )
+    .unwrap();
     opens()
 }
 
 #[test]
 fn should_open_and_authenticate_once_for_two_page_geometry_merge() {
     assert_eq!(run_merge(&ExtractionConfig::default(), &[], false), 1);
+}
+
+#[test]
+fn should_return_an_error_when_geometry_cannot_apply_the_pdf_page_limit() {
+    let bytes = source_pdf();
+    let pages = source_pages(&bytes);
+    let mut malformed = lopdf::Document::load_mem(&bytes).unwrap();
+    malformed.catalog_mut().unwrap().remove(b"Pages");
+    let mut bytes = Vec::new();
+    malformed.save_to(&mut bytes).unwrap();
+
+    let mut token = crate::cancellation::CancellationToken::new();
+    token.pdf_page_limit = Some(1);
+    let config = ExtractionConfig {
+        cancel_token: Some(token),
+        ..Default::default()
+    };
+    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let error = session
+        .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
+        .expect_err("geometry must propagate the failure to limit the page tree");
+    assert!(error.to_string().contains("Failed to get PDF page count"));
 }
 
 #[test]
@@ -183,9 +206,11 @@ fn should_reuse_geometry_without_mixing_two_pages() {
     OPEN_ROUTINES.with(|count| count.set(0));
     let first = session
         .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
+        .unwrap()
         .unwrap();
     let second = session
         .page_boxes(2, Some(&pages[1].paragraphs), pages[1].ocr_scale)
+        .unwrap()
         .unwrap();
     assert_eq!(first.layer.len(), 1);
     assert_eq!(second.layer.len(), 1);
@@ -210,12 +235,14 @@ fn should_stop_geometry_when_cancelled_between_pages() {
     assert!(
         session
             .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
+            .unwrap()
             .is_some()
     );
     token.cancel();
     assert!(
         session
             .page_boxes(2, Some(&pages[1].paragraphs), pages[1].ocr_scale)
+            .unwrap()
             .is_none()
     );
     assert_eq!(opens(), 1);
@@ -232,6 +259,7 @@ fn should_cache_invalid_pdf_failure_without_reopening_for_other_pages() {
         assert!(
             session
                 .page_boxes((index + 1) as u32, Some(&page.paragraphs), page.ocr_scale)
+                .unwrap()
                 .is_none()
         );
     }
@@ -245,7 +273,12 @@ fn should_not_open_geometry_without_a_known_raster_frame() {
     let config = ExtractionConfig::default();
     let mut session = MergeGeometrySession::new(&bytes, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
-    assert!(session.page_boxes(1, Some(&pages[0].paragraphs), None).is_none());
+    assert!(
+        session
+            .page_boxes(1, Some(&pages[0].paragraphs), None)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(opens(), 0);
 }
 
@@ -291,6 +324,7 @@ fn should_authenticate_encrypted_geometry_once_with_configured_passwords() {
     for (index, page) in pages.iter().enumerate() {
         let boxes = session
             .page_boxes((index + 1) as u32, Some(&page.paragraphs), page.ocr_scale)
+            .unwrap()
             .unwrap();
         assert_eq!(boxes.layer[0].key, SOURCE[index].to_lowercase());
     }
@@ -313,6 +347,7 @@ fn should_cache_authentication_failure_without_geometry_or_retries() {
         assert!(
             session
                 .page_boxes((index + 1) as u32, Some(&page.paragraphs), page.ocr_scale)
+                .unwrap()
                 .is_none()
         );
     }

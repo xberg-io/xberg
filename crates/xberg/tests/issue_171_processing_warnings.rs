@@ -67,12 +67,14 @@ fn assert_no_warning(document: &xberg::ExtractedDocument, source: &str) {
 // ---------------------------------------------------------------------------
 
 /// `0xE9` is a bare Latin-1 'é': valid cp1252, invalid UTF-8.
-#[cfg(feature = "html")]
+#[cfg(all(feature = "html", not(feature = "quality")))]
 const LATIN1_HTML: &[u8] = b"<html><body><p>caf\xE9 cr\xE8me</p></body></html>";
 #[cfg(feature = "html")]
 const CLEAN_HTML: &[u8] = b"<html><body><p>cafe creme</p></body></html>";
 
-#[cfg(feature = "html")]
+/// Without `quality` only: with it, an undeclared page is decoded in its detected encoding
+/// (here windows-1252), so nothing is replaced and nothing is reported.
+#[cfg(all(feature = "html", not(feature = "quality")))]
 #[tokio::test]
 async fn should_warn_when_html_source_is_decoded_lossily() {
     let result = extract_bytes_document(LATIN1_HTML, "text/html", &ExtractionConfig::default())

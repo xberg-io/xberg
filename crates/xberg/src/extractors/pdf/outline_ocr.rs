@@ -129,21 +129,16 @@ fn hides_text(doc: &PdfDocument, index: usize, spans: &[TextSpan]) -> bool {
             .is_ok_and(|painting| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
 }
 
-/// The rows of outlined text on the page. A page with margin text only has its path read follow a form
+/// The rows of outlined text on the page. A page with margin text only has its strict read follow a form
 /// that paints, because a running header drawn as a rule, a logo or a fill adds no glyph-sized fill and so
-/// no row; every other page keeps the read that stops at such a form. ~keep
+/// no row; every other page keeps the strict read that stops at such a form. ~keep
 fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_only: bool) -> Option<usize> {
     if doc.get_page_rotation(index).ok()? != 0 {
         return None;
     }
     let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
     let page_bounds = Rect::new(left, bottom, right - left, top - bottom);
-    let paths = if margin_only {
-        doc.extract_bounded_page_local_paths_through_forms(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
-    } else {
-        doc.extract_bounded_page_local_paths(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
-    }
-    .ok()?;
+    let paths = doc.extract_bounded_page_filled_paths(index, MAX_PAGE_BYTES).ok()?;
     let contours = filled_contours(&paths);
     let min_contours = (MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS).max(native_nonspace * MIN_CONTOURS_PER_NATIVE_CHARACTER);
     if contours.len() < min_contours {
@@ -162,17 +157,25 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_
         return None;
     }
 
-    let rows = aligned_rows(contours);
-    Some(
-        rows.into_iter()
-            .filter(|(row, count)| {
-                *count >= MIN_CONTOURS_PER_ROW
-                    && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
-                    && page_bounds.contains_rect(row)
-                    && native_boxes.iter().all(|bounds| !row.intersects(bounds))
-            })
-            .count(),
-    )
+    let rows = aligned_rows(contours)
+        .into_iter()
+        .filter(|(row, count)| {
+            *count >= MIN_CONTOURS_PER_ROW
+                && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
+                && page_bounds.contains_rect(row)
+                && native_boxes.iter().all(|bounds| !row.intersects(bounds))
+        })
+        .count();
+    // The strict read that proves the paths complete runs last, and only on a page whose filled paths
+    // show rows of outlined text: such a page goes to OCR, which costs far more than this read. ~keep
+    if rows >= MIN_PROSE_ROWS
+        && !doc
+            .bounded_page_local_read_passes(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS, margin_only)
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    Some(rows)
 }
 
 fn filled_contours(paths: &[PathContent]) -> Vec<Rect> {
@@ -478,6 +481,14 @@ mod tests {
     fn rows_are_read_in_a_stream_of_more_than_160000_operators() {
         let filler = "q Q ".repeat(100_000);
         assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0, false), Some(3));
+    }
+
+    #[test]
+    fn rows_in_a_stream_past_the_operator_limit_are_no_candidate() {
+        // The path read stops at the parser's operator cap and keeps the rows drawn before it; the strict
+        // read refuses the stream, so the page holds no proven rows. ~keep
+        let filler = "q Q ".repeat(MAX_PAGE_OPERATORS / 2 + 1);
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0, false), None);
     }
 
     #[test]

@@ -57,7 +57,11 @@ user_owned = [
   "e2e/zig/build.zig",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
+  # Preserve two-component Java record patterns. Per-input PDF limits use the JSON entry point.
+  "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
+  # Keep Kotlin constructor and copy references unambiguous. PDF limits use the JSON entry point.
+  "packages/kotlin-android/src/main/kotlin/io/xberg/ExtractInputWithOptions.kt",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
 ]
@@ -370,6 +374,109 @@ extra_paths = [
   "cli-proxy/npm/package.json",
   "Cargo.toml",
 ]
+
+# Alef 0.132.8 emits these two page-limit boundary checks incorrectly. Apply
+# the narrow corrections after binding generation until its templates handle them. ~keep
+[[workspace.sync.text_replacements]]
+path = "crates/xberg-ffi/src/lib.rs"
+search = '''(fn xberg_extract_input_with_options_has_pdf_page_limit\(handle: AlefHandle\) -> i32 \{\n    catch_ffi_panic\(-1, \|\| \{\n        if handle == 0 \{\n)(?:            set_handle_error\(&HandleError::InvalidZero\);\n)?(            return -1;)'''
+replace = '''${1}            set_handle_error(&HandleError::InvalidZero);
+${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "packages/ruby/ext/xberg_rb/src/lib.rs"
+search = '''(pdf_page_limit: match kwargs\.get\(ruby\.to_symbol\("pdf_page_limit"\)\)\.filter\(\|v\| !v\.is_nil\(\)\) \{\n)(?:                Some\(v\) if magnus::Integer::from_value\(v\)\.is_none\(\) => \{[\s\S]*?\n                \}\n)?(                Some\(v\) => Some\(i64::try_convert)'''
+replace = '''${1}                Some(v) if magnus::Integer::from_value(v).is_none() => {
+                    return Err(magnus::Error::new(
+                        ruby.exception_type_error(),
+                        "invalid value for `pdf_page_limit`: expected an Integer",
+                    ));
+                }
+${2}'''
+
+# Correct the page-limit entries whose public types differ from Alef's inferred types. ~keep
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-c.md"
+search = '''(?m)^\| `pdf_page_limit` \| .*\n(?:\nSet `pdf_page_limit` in the options JSON.*\n)?'''
+replace = '''| `pdf_page_limit` | `int64_t` getter | Absent | Read this optional value with `xberg_extract_input_with_options_pdf_page_limit`. |
+
+Set `pdf_page_limit` in the options JSON passed to `xberg_extract_input_with_options_from_json` or `xberg_extract_batch_with_input_options_json`. Call `xberg_extract_input_with_options_has_pdf_page_limit` before reading it. The presence check returns `1` for present, `0` for absent, and `-1` for an invalid handle. Use `xberg_last_error_code` for details.
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?\*\*Signature:\*\*\n\n)```dart\n.*?\n```\n\n\*\*Example:\*\*\n\n```dart\n.*?\n```'''
+replace = '''${1}```dart
+static Future<ExtractionResult> extractWithInputOptions(
+  ExtractInputWithOptions input, {
+  ExtractionConfig? config,
+})
+```
+
+**Example:**
+
+```dart
+final input = ExtractInput(kind: ExtractInputKind.uri, uri: 'report.pdf');
+final result = await XbergBridge.extractWithInputOptions(
+  ExtractInputWithOptions(input: input, pdfPageLimit: 2),
+);
+```'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-dart.md"
+search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?^\| `config` \| `ExtractionConfig\??` \| )(?:Yes|No)'''
+replace = '''${1}No'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-go.md"
+search = '''(?ms)(?:^#### ExtractInputWithOptions\n.*?^---\n\n)?^#### ExtractedDocument$'''
+replace = '''#### ExtractInputWithOptions
+
+Input type accepted by `ExtractBatchWithInputOptions`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `Input` | `*ExtractInput` | The bytes or URI input, including per-input overrides. |
+| `UseLayoutForMarkdown` | `*bool` | Optional override for PDF layout extraction. |
+
+For a page limit, use `ExtractBatchWithPageLimits` with `ExtractInputWithPageLimit`, which embeds the two-field type and adds `PdfPageLimit *int64`.
+
+---
+
+#### ExtractedDocument'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-java.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `@Nullable Long` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-kotlin-android.md"
+search = '''(?m)^(?:\| `pdfPageLimit` \| `Long\?` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
+replace = '''
+
+Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
+'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-rust.md"
+search = '''(?m)^(?:let mut input = ExtractInputWithOptions::new\(ExtractInput::from_uri\("document\.pdf"\)\);\ninput\.pdf_page_limit = Some\(2\);\n)?let result = extract_with_input_options\((?:ExtractInputWithOptions::default\(\)|input), &ExtractionConfig::default\(\)\)\.await\?;$'''
+replace = '''let mut input = ExtractInputWithOptions::new(ExtractInput::from_uri("document.pdf"));
+input.pdf_page_limit = Some(2);
+let result = extract_with_input_options(input, &ExtractionConfig::default()).await?;'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-typescript.md"
+search = '''(?m)^(\| `pdfPageLimit` \| )`number(?: \\\| null)?` \| (?:`null`|Omitted)( \| .*)$'''
+replace = '''${1}`number` | Omitted${2}'''
+
+[[workspace.sync.text_replacements]]
+path = "docs-site/src/content/docs/reference/api-wasm.md"
+search = '''(?m)^Uses the same fields and semantics as (?:`ExtractInputWithOptions`|\[`ExtractInputWithOptions`\]\([^()\n]+#extractinputwithoptions\))\. This is$'''
+replace = '''Uses the same fields and semantics as [`ExtractInputWithOptions`](/reference/types/#extractinputwithoptions). This is'''
 
 [workspace.poly]
 exclude = [
@@ -1609,6 +1716,7 @@ module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_types = ["PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1670,6 +1778,7 @@ package_name = "@xberg-io/xberg"
 exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
 exclude_types = ["StreamReader", "PooledString"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1701,6 +1810,7 @@ default_features = false
 [crates.ruby]
 gem_name = "xberg"
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1749,6 +1859,7 @@ exclude_types = [
   "OcrBoundingGeometry",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1797,6 +1908,7 @@ nif_targets = [
   "x86_64-pc-windows-msvc",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -1913,15 +2025,22 @@ features = [
 # per-file cap when wasm-pack's default wasm-opt is off. Run wasm-opt -Oz to
 # claw the binary back under the cap. ~keep
 wasm_opt = ["-Oz"]
-# Hand-written modules (src/bridge/, src/engine.rs): the injectable OCR bridge
-# and the stateful XbergEngine handle. alef declares them in the generated
-# lib.rs but does not manage their contents. ~keep
-custom_rust_modules = ["bridge", "engine"]
+# The OCR bridge, engine handle and BigInt-checked input options are implemented
+# in hand-written modules and re-exported by the generated lib.rs. ~keep
+custom_rust_modules = ["bridge", "engine", "input_options"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
 extra_features = ["sceptre-wasm"]
-exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
+exclude_types = [
+  "ExtractInputWithOptions",
+  "OcrFallbackDecision",
+  "OcrProcessor",
+  "OcrCacheStats",
+  "TessdataManager",
+  "PageLayoutResult",
+]
 exclude_functions = [
+  "extract_with_input_options",
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
   "extract_with_external_redaction",
@@ -2164,6 +2283,7 @@ features = [
 plugin_error_constructor = "xberg::XbergError::Plugin { message: msg, plugin_name: String::new() }"
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "find_all",
@@ -2323,6 +2443,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2400,7 +2521,8 @@ exclude_functions = [
   "embed_multi_vector",
   "embed_multi_vector_async",
 ]
-exclude_types = []
+# Keep the original two-field Go struct usable in positional literals.
+exclude_types = ["ExtractInputWithOptions"]
 
 [crates.java]
 package = "io.xberg"
@@ -2469,6 +2591,7 @@ features = [
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2489,6 +2612,8 @@ exclude_functions = [
 ]
 
 [crates.dart]
+# Export the single-input entry point to change FRB's function-name hash.
+# That hash separates the old two-field codec from the page-limit bridge. ~keep
 pubspec_name = "xberg"
 lib_name = "xberg"
 style = "frb"
@@ -2716,6 +2841,7 @@ features = [
 ]
 exclude_types = []
 exclude_functions = [
+  "extract_with_input_options",
   "embed_texts_async",
   "calculate_quality_score",
   "count_tokens",
@@ -2826,6 +2952,7 @@ features = [
 ]
 exclude_types = ["ExtractInputWithOptions", "PolygonAnnotationInput"]
 exclude_functions = [
+  "extract_with_input_options",
   # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
   # referenced a missing `RustBridge` member and the package did not compile. Drop it from
   # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
@@ -2965,6 +3092,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   # The generated vector wrapper allocates unmanaged input memory before
   # validating the config. Expose the safe JSON entry point in C# instead. ~keep
   "extract_batch_with_input_options",
@@ -3052,6 +3180,7 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
+  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",

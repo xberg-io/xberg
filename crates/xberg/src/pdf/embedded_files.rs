@@ -266,6 +266,9 @@ pub(crate) async fn extract_and_process_embedded_files(
     }
 
     let mut child_config = config.clone();
+    if let Some(token) = child_config.cancel_token.as_mut() {
+        token.pdf_page_limit = None;
+    }
     child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
 
     let max_ratio = config

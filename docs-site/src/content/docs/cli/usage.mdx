@@ -154,6 +154,16 @@ xberg extract document.pdf --content-format markdown --format toon
 
 `--content-format` formats `result.content`; `--format` controls the wire format of the entire response (`text`, `json`, or `toon`).
 
+## Extract the First Pages of a PDF
+
+```bash
+xberg extract document.pdf --pdf-page-limit 3
+```
+
+`--pdf-page-limit N` processes the first N physical pages, including blank pages. N must be positive. Omit the flag to process all pages. When pages are skipped, Xberg reports a warning and preserves the original PDF page count. The `security_limits.max_pages` setting still applies to the full PDF.
+
+For PDF bytes from stdin, use `xberg extract --stdin --mime-type application/pdf --pdf-page-limit 3`.
+
 ## OCR Extraction
 
 ### Enable OCR

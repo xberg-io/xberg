@@ -36,7 +36,7 @@ use crate::{
     Result, XbergError,
     core::config::{
         ExtractionConfig,
-        acceleration::{AccelerationConfig, ExecutionProviderType},
+        acceleration::AccelerationConfig,
         layout::{LayoutDetectionConfig, LayoutStrategy},
     },
     extractors::pdf::layout_hints::pixel_detection_to_layout_hints_pdf_space,
@@ -153,58 +153,44 @@ fn run_layout_with_auto_cpu_retry<T>(
     initial_acceleration_override: Option<AccelerationConfig>,
     mut run_once: impl FnMut(&LayoutDetectionConfig) -> Result<T>,
 ) -> Result<LayoutAttempt<T>> {
-    let mut initial_config = layout_config.clone();
-    if let Some(acceleration) = initial_acceleration_override.clone() {
-        initial_config.acceleration = Some(acceleration);
-    }
-    let initial_error = match run_once(&initial_config) {
-        Ok(output) => {
-            return Ok(LayoutAttempt {
-                output,
-                acceleration_override: initial_acceleration_override,
-                warning: None,
-            });
-        }
-        Err(error) => error,
-    };
-    let uses_auto_provider = !execution_provider_overridden
-        && layout_config
-            .acceleration
-            .as_ref()
-            .is_none_or(|acceleration| acceleration.provider == ExecutionProviderType::Auto);
-    let inference_run_failed = matches!(
-        &initial_error,
-        XbergError::Other(message) if message.starts_with(LAYOUT_INFERENCE_RUN_ERROR_PREFIX)
-    );
-    let already_uses_cpu = initial_acceleration_override
-        .as_ref()
-        .is_some_and(|acceleration| acceleration.provider == ExecutionProviderType::Cpu);
-    if !uses_auto_provider || !inference_run_failed || already_uses_cpu {
-        return Err(initial_error);
-    }
+    use crate::ort_discovery::{CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration};
 
-    tracing::warn!(
-        error = %initial_error,
-        "layout runner: automatic execution provider failed during inference, retrying once with CPU"
+    let initial_acceleration = initial_acceleration_override
+        .clone()
+        .or_else(|| layout_config.acceleration.clone());
+    let is_inference_run_error = |error: &XbergError| matches!(error, XbergError::Other(message) if message.starts_with(LAYOUT_INFERENCE_RUN_ERROR_PREFIX));
+    let outcome = crate::ort_discovery::run_with_auto_cpu_retry(
+        initial_acceleration.as_ref(),
+        execution_provider_overridden,
+        is_inference_run_error,
+        |acceleration| {
+            let mut attempt_config = layout_config.clone();
+            attempt_config.acceleration = acceleration.cloned();
+            run_once(&attempt_config)
+        },
     );
-    let warning = layout_cpu_fallback_warning(&initial_error);
-    let mut cpu_config = layout_config.clone();
-    cpu_config.acceleration = Some(AccelerationConfig {
-        provider: ExecutionProviderType::Cpu,
-        ..Default::default()
-    });
-    run_once(&cpu_config)
-        .map(|output| LayoutAttempt {
+    match outcome {
+        Ok((output, None)) => Ok(LayoutAttempt {
             output,
-            acceleration_override: cpu_config.acceleration,
-            warning: Some(warning),
-        })
-        .map_err(|cpu_error| {
-            XbergError::Other(format!(
-                "layout runner: CPU retry failed after automatic-provider inference run failure; \
-                 initial error: {initial_error}; CPU retry error: {cpu_error}"
-            ))
-        })
+            acceleration_override: initial_acceleration_override,
+            warning: None,
+        }),
+        Ok((output, Some(initial_error))) => Ok(LayoutAttempt {
+            output,
+            acceleration_override: Some(cpu_retry_acceleration()),
+            warning: Some(cpu_recovery_warning("layout", "layout inference", &initial_error)),
+        }),
+        Err(CpuRetryFailure::Initial(error)) => {
+            match crate::ort_discovery::explicit_provider_note(initial_acceleration.as_ref()) {
+                Some(note) => Err(XbergError::Other(format!("{error}; {note}"))),
+                None => Err(error),
+            }
+        }
+        Err(CpuRetryFailure::Retried { initial, cpu }) => Err(XbergError::Other(format!(
+            "layout runner: CPU retry failed after automatic-provider inference run failure; \
+             initial error: {initial}; CPU retry error: {cpu}"
+        ))),
+    }
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -285,8 +271,11 @@ async fn run_layout_for_pdf_pages_async(
         layout_config,
         thread_budget,
         gated_handling,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
+        None,
         None,
     )
     .await
@@ -298,9 +287,9 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
-    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
     if let Some(selection) = pages
@@ -312,8 +301,8 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     {
         let owned_content = content;
         let owned_config = layout_config.clone();
-        let owned_limits = security_limits.clone();
-        let owned_images_config = images_config.cloned();
+        let owned_limits = budget.security_limits.clone();
+        let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
@@ -328,9 +317,12 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         attempt_config,
                         thread_budget,
                         gated_handling,
-                        &owned_limits,
-                        owned_images_config.as_ref(),
+                        RenderBudget {
+                            security_limits: &owned_limits,
+                            images_config: owned_images_config.as_ref(),
+                        },
                         owned_pages.as_ref(),
+                        page_limit,
                     )
                 },
             )
@@ -491,8 +483,7 @@ fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: us
 /// `security_limits` pushed these two signatures past clippy's argument limit, and because
 /// passing one without the other is never correct -- a caller that clamps dimensions must also
 /// honour the configured DPI, or the clamp is computed against a resolution nothing renders at.
-/// Only these two functions take it; the others that carry the same pair are still under the
-/// limit and were left alone. ~keep
+/// The layout runner passes the pair through to the renderer. ~keep
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[derive(Clone, Copy)]
 struct RenderBudget<'a> {
@@ -1151,8 +1142,11 @@ fn run_layout_for_pdf_pages_with_security_limits(
         layout_config,
         thread_budget,
         gated_handling,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
+        None,
         None,
     )
 }
@@ -1163,11 +1157,11 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
-    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(content).map_err(|e| XbergError::Parsing {
+    let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1222,10 +1216,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         &page_rotations,
         gate_decisions.as_deref(),
         gated_handling,
-        RenderBudget {
-            security_limits,
-            images_config,
-        },
+        budget,
     );
     crate::layout::return_engine(engine);
     let ChunkedLayout {
@@ -1291,17 +1282,6 @@ pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types:
     }
 }
 
-/// Warning emitted when automatic layout inference failed but the CPU provider
-/// recovered the layout pass. The document keeps its layout while callers still
-/// receive a signal that recovery occurred (#1344).
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(super) fn layout_cpu_fallback_warning(error: &crate::XbergError) -> crate::types::ProcessingWarning {
-    crate::types::ProcessingWarning {
-        source: std::borrow::Cow::Borrowed("layout"),
-        message: std::borrow::Cow::Owned(format!("automatic layout inference failed ({error}); recovered on CPU")),
-    }
-}
-
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     content: bytes::Bytes,
@@ -1325,9 +1305,12 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         layout_config.as_ref(),
         thread_budget,
         GatedPageHandling::SkipRender,
-        security_limits,
-        config.images.as_ref(),
+        RenderBudget {
+            security_limits,
+            images_config: config.images.as_ref(),
+        },
         pages,
+        super::pdf_page_limit(config),
     )
     .await;
 
@@ -1452,6 +1435,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    page_limit: Option<usize>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
     if WATCHED_OCR_LAYOUT_CONTENT.load(std::sync::atomic::Ordering::SeqCst) == content.as_ptr() as usize {
@@ -1464,9 +1448,12 @@ pub(super) async fn run_layout_for_ocr_with_pages(
         layout_config,
         thread_budget,
         GatedPageHandling::RenderWithoutInference,
-        security_limits,
-        images_config,
+        RenderBudget {
+            security_limits,
+            images_config,
+        },
         pages,
+        page_limit,
     )
     .await
 }
@@ -1610,6 +1597,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn should_not_retry_when_inference_run_fails_for_explicit_provider() {
         for explicit_provider in [
             ExecutionProviderType::Cpu,
@@ -1632,12 +1620,49 @@ mod tests {
             })
             .expect_err("explicit providers must not retry");
 
-            assert_eq!(
-                error.to_string(),
-                inference_run_error("explicit provider failed").to_string()
-            );
+            let original = inference_run_error("explicit provider failed").to_string();
+            if explicit_provider == ExecutionProviderType::Cpu {
+                assert_eq!(error.to_string(), original);
+            } else {
+                let name = crate::ort_discovery::provider_name(&explicit_provider);
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "{original}; the {name} execution provider was requested explicitly, so there was no CPU retry"
+                    )
+                );
+            }
             assert_eq!(attempts, [explicit_provider]);
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn should_name_an_explicit_provider_when_it_fails_outside_inference() {
+        let config = LayoutDetectionConfig {
+            acceleration: Some(AccelerationConfig {
+                provider: ExecutionProviderType::CoreMl,
+                device_id: 0,
+            }),
+            ..Default::default()
+        };
+        let message = "layout runner: engine init failed: inference error: failed to load inference model";
+        let mut attempts = 0;
+
+        let error = run_layout_with_auto_cpu_retry(&config, false, None, |_| {
+            attempts += 1;
+            Err::<(), _>(XbergError::Other(message.to_string()))
+        })
+        .expect_err("an explicit provider must not retry");
+
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            error.to_string(),
+            XbergError::Other(format!(
+                "{message}; the coreml execution provider was requested explicitly, so there was no CPU retry"
+            ))
+            .to_string()
+        );
     }
 
     #[test]
@@ -2480,8 +2505,11 @@ mod tests {
     /// discarding the other.
     #[test]
     fn should_concatenate_cpu_retry_and_render_failure_warnings_without_dropping_either() {
-        let cpu_retry_warning =
-            super::layout_cpu_fallback_warning(&XbergError::Other("CoreML ExecuteKernel failed".to_string()));
+        let cpu_retry_warning = crate::ort_discovery::cpu_recovery_warning(
+            "layout",
+            "layout inference",
+            &XbergError::Other("CoreML ExecuteKernel failed".to_string()),
+        );
         let render_failure_warning = super::page_render_failure_warning(&["page 2 failed to render: boom".to_string()]);
 
         let combined = super::combine_layout_warnings(Some(cpu_retry_warning), Some(render_failure_warning))

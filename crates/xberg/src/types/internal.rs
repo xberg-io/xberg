@@ -467,7 +467,25 @@ impl From<InternalDocument> for crate::types::extraction::ExtractedDocument {
     }
 }
 
+const SOURCE_PAGE_COUNT_KEY: &str = "xberg:internal:pdf-source-page-count";
+
 impl InternalDocument {
+    #[cfg(feature = "pdf")]
+    pub(crate) fn set_source_page_count(&mut self, count: u32) {
+        self.metadata
+            .additional
+            .insert(SOURCE_PAGE_COUNT_KEY.into(), count.into());
+    }
+
+    pub(crate) fn take_source_page_count(&mut self) -> Option<u32> {
+        self.metadata
+            .additional
+            .remove(SOURCE_PAGE_COUNT_KEY)?
+            .as_u64()?
+            .try_into()
+            .ok()
+    }
+
     /// Apply the content filter to header and footer elements: drop the layers it excludes and opt the
     /// retained ones into body rendering, which otherwise skips furniture layers.
     #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]

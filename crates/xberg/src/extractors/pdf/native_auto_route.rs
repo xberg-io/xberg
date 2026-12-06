@@ -622,6 +622,12 @@ fn settle_whole_read(
             {
                 crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
             }
+            if let Some(refusal) = failed_run.vlm_escalation_refusal.as_deref() {
+                routing.fallback_warnings.push(crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("ocr_pipeline"),
+                    message: std::borrow::Cow::Owned(refusal.to_owned()),
+                });
+            }
             let e = &failed_run.error;
             routing.fallback_warnings.push(crate::types::ProcessingWarning {
                 source: std::borrow::Cow::Borrowed("ocr"),

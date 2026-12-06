@@ -628,6 +628,7 @@ fn image_outcome_from_decoded(
 /// # Arguments
 ///
 /// * `doc` - Mutable reference to the native document
+/// * `truncated` - Whether the extraction omitted pages from the end of the PDF
 /// * `max_images_per_page` - Optional limit on images per page
 /// * `cancel_token` - Optional cancellation token checked between pages
 ///
@@ -637,6 +638,7 @@ fn image_outcome_from_decoded(
 /// `Vec<ProcessingWarning>` describing any images that were skipped.
 pub(crate) fn extract_images_with_data(
     doc: &mut NativeDocument,
+    truncated: bool,
     max_images_per_page: Option<u32>,
     cancel_token: Option<&CancellationToken>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
@@ -659,7 +661,7 @@ pub(crate) fn extract_images_with_data(
     // Tagged-PDF `/Alt` text for `Figure` structure elements, keyed by 0-based page
     // index (issue #62). Empty for the (common) untagged-PDF case. It needs `&mut`, so
     // it runs before the page pass reborrows the document as a shared reference. ~keep
-    let alt_text_by_page = super::hierarchy::extract_figure_alt_text_by_page(doc);
+    let alt_text_by_page = super::hierarchy::extract_figure_alt_text_by_page(doc, page_count, truncated);
     let doc: &NativeDocument = doc;
 
     let per_page = extract_all_page_images(

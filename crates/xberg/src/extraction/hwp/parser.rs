@@ -145,6 +145,21 @@ const MAX_TABLE_DIMENSION: usize = 1_000;
 /// or a 316 x 316 square).
 const MAX_TABLE_CELLS: usize = 100_000;
 
+/// Deepest table nesting read as tables of their own. A table nested deeper than this
+/// keeps its text in the cell that holds it, so a crafted chain of nested controls
+/// cannot recurse without bound.
+const MAX_NESTED_TABLE_DEPTH: usize = 8;
+
+/// How a table is read: a top-level table keeps whatever cells it can place, while a
+/// nested table is read as a table only if every cell and every line of its text finds a
+/// place; otherwise it stays text in the cell that holds it, as before nested tables were
+/// read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TablePlacement {
+    BestEffort,
+    Complete,
+}
+
 /// Paragraph-level tags below are **not** verified against a real document (neither
 /// available fixture contains a styled/outlined paragraph exercising them) and are
 /// left at their original, likely-incorrect values. They are dead code in practice
@@ -296,9 +311,27 @@ fn parse_records_into_paragraphs_and_tables(
             TAG_TABLE => {
                 let table_level = record.level;
                 let table_end = find_block_end(records, idx, table_level);
-                if let Some(table) = parse_table_at(&records[idx..table_end]) {
+                let mut nested = Vec::new();
+                // A top-level table and the tables nested in it share one cell budget.
+                let mut cell_budget = MAX_TABLE_CELLS;
+                if let Some(mut table) = parse_table_at(
+                    &records[idx..table_end],
+                    0,
+                    &mut nested,
+                    &mut cell_budget,
+                    TablePlacement::BestEffort,
+                ) {
+                    // The open paragraph anchors the table, so the table follows it.
+                    let paragraphs_before = paragraphs.len() + usize::from(current_paragraph.is_some());
+                    table.paragraphs_before = paragraphs_before;
+                    // A table nested in a cell sits where the table that holds it sits.
+                    for inner in &mut nested {
+                        inner.paragraphs_before = paragraphs_before;
+                    }
                     tables.push(table);
                 }
+                // A table nested in a cell is read right after the table that holds it.
+                tables.append(&mut nested);
                 idx = table_end;
                 continue;
             }
@@ -409,7 +442,21 @@ fn find_cell_end(records: &[Record], start_idx: usize, cell_level: u16) -> usize
 /// column count (`u16`). Cell (`TAG_LIST_HEADER`) layout: offset 8-9 column index,
 /// offset 10-11 row index, offset 12-13 column span, offset 14-15 row span (all
 /// `u16`).
-fn parse_table_at(records: &[Record]) -> Option<HwpTable> {
+///
+/// Tables nested in its cells, at most [`MAX_NESTED_TABLE_DEPTH`] deep, are appended to
+/// `nested` depth first, in the order they are read, and their text stays out of the
+/// cell that holds them. Each table's grid is debited from `cell_budget`, which a
+/// top-level table shares with every table nested in it, so nesting cannot multiply the
+/// per-table bound. With [`TablePlacement::Complete`] the table is refused (`None`) when
+/// a cell header is short, a cell is addressed outside the grid or twice, or text sits
+/// outside every cell, so the caller can keep that text in the holding cell instead.
+fn parse_table_at(
+    records: &[Record],
+    depth: usize,
+    nested: &mut Vec<HwpTable>,
+    cell_budget: &mut usize,
+    placement: TablePlacement,
+) -> Option<HwpTable> {
     let table_record = records.first()?;
     if table_record.tag_id != TAG_TABLE || table_record.data.len() < 8 {
         return None;
@@ -438,8 +485,17 @@ fn parse_table_at(records: &[Record]) -> Option<HwpTable> {
         // "no table here" and continues from `table_end`, not as a fatal error.
         return None;
     }
+    let cells = row_count * col_count;
+    if cells > *cell_budget {
+        return None;
+    }
+    *cell_budget -= cells;
 
+    let complete = placement == TablePlacement::Complete;
     let mut grid: Vec<Vec<String>> = vec![vec![String::new(); col_count]; row_count];
+    let mut placed = vec![false; if complete { cells } else { 0 }];
+    // Tables nested in this one join `nested` only once this table is accepted.
+    let mut found = Vec::new();
 
     let mut i = 1;
     while i < records.len() {
@@ -447,24 +503,48 @@ fn parse_table_at(records: &[Record]) -> Option<HwpTable> {
         if record.tag_id == TAG_LIST_HEADER {
             let cell_level = record.level;
             let cell_end = find_cell_end(records, i, cell_level);
-            if let Some((row, col, text)) = parse_cell_at(&records[i..cell_end])
-                && row < row_count
-                && col < col_count
-            {
-                grid[row][col] = text;
+            match parse_cell_at(&records[i..cell_end], depth, &mut found, cell_budget) {
+                // Text before the cell's first paragraph header has no paragraph to join;
+                // the cell keeps it only as text in the cell that holds this table.
+                Some(cell) if complete && cell.unplaced_text => return None,
+                Some(CellText { row, col, text, .. }) if row < row_count && col < col_count => {
+                    if complete {
+                        let slot = &mut placed[row * col_count + col];
+                        if *slot {
+                            return None;
+                        }
+                        *slot = true;
+                    }
+                    grid[row][col] = text;
+                }
+                _ if complete => return None,
+                _ => {}
             }
             i = cell_end;
         } else {
+            if complete && record.tag_id == TAG_PARA_TEXT {
+                return None;
+            }
             i += 1;
         }
     }
 
-    Some(HwpTable { rows: grid })
+    nested.append(&mut found);
+    Some(HwpTable {
+        rows: grid,
+        paragraphs_before: 0,
+    })
 }
 
 /// Parses one table cell (`records[0]` must be its `TAG_LIST_HEADER`), returning its
-/// `(row, col, text)`.
-fn parse_cell_at(records: &[Record]) -> Option<(usize, usize, String)> {
+/// address and text. A table nested in the cell goes to `nested` (see
+/// [`parse_table_at`]) instead of into the cell's text.
+fn parse_cell_at(
+    records: &[Record],
+    depth: usize,
+    nested: &mut Vec<HwpTable>,
+    cell_budget: &mut usize,
+) -> Option<CellText> {
     let list_header = records.first()?;
     if list_header.data.len() < 16 {
         return None;
@@ -474,7 +554,33 @@ fn parse_cell_at(records: &[Record]) -> Option<(usize, usize, String)> {
 
     let mut lines: Vec<String> = Vec::new();
     let mut current: Option<Paragraph> = None;
-    for record in records.iter().skip(1) {
+    let mut unplaced_text = false;
+    let mut text_only_until = 0;
+    let mut i = 1;
+    while i < records.len() {
+        let record = &records[i];
+        if record.tag_id == TAG_TABLE && depth < MAX_NESTED_TABLE_DEPTH && i >= text_only_until {
+            let table_end = find_block_end(records, i, record.level);
+            let mut deeper = Vec::new();
+            if let Some(table) = parse_table_at(
+                &records[i..table_end],
+                depth + 1,
+                &mut deeper,
+                cell_budget,
+                TablePlacement::Complete,
+            ) {
+                nested.push(table);
+                nested.append(&mut deeper);
+                i = table_end;
+                continue;
+            }
+            // A nested table that cannot be read, or not read whole, keeps its text in this
+            // cell, as before, and so does everything under it: tables inside it are not
+            // extracted, and its records are walked once instead of searched again for
+            // every table among them.
+            text_only_until = table_end;
+        }
+        i += 1;
         match record.tag_id {
             TAG_PARA_HEADER => {
                 if let Some(para) = current.take()
@@ -484,13 +590,14 @@ fn parse_cell_at(records: &[Record]) -> Option<(usize, usize, String)> {
                 }
                 current = Some(Paragraph::default());
             }
-            TAG_PARA_TEXT => {
-                if let Some(ref mut para) = current
-                    && let Ok(text) = ParaText::from_record(record)
-                {
-                    para.text = Some(text);
+            TAG_PARA_TEXT => match current {
+                Some(ref mut para) => {
+                    if let Ok(text) = ParaText::from_record(record) {
+                        para.text = Some(text);
+                    }
                 }
-            }
+                None => unplaced_text = true,
+            },
             _ => {}
         }
     }
@@ -500,7 +607,21 @@ fn parse_cell_at(records: &[Record]) -> Option<(usize, usize, String)> {
         lines.push(text.content);
     }
 
-    Some((row, col, lines.join("\n")))
+    Some(CellText {
+        row,
+        col,
+        text: lines.join("\n"),
+        unplaced_text,
+    })
+}
+
+/// One table cell read by [`parse_cell_at`].
+struct CellText {
+    row: usize,
+    col: usize,
+    text: String,
+    /// The cell had paragraph text before any paragraph header, which this cell drops.
+    unplaced_text: bool,
 }
 
 #[cfg(test)]
@@ -702,6 +823,119 @@ mod tests {
         assert_eq!(paragraph_texts, vec!["Table:", "After table"]);
     }
 
+    #[test]
+    fn should_record_how_many_paragraphs_come_before_each_table() {
+        // Two paragraphs, then a third that anchors a one-cell table, then a fourth.
+        let mut stream = Vec::new();
+        for text in ["Title", "Body"] {
+            stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        }
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        let mut list_header = vec![0u8; 16];
+        list_header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        list_header[14..16].copy_from_slice(&1u16.to_le_bytes());
+        stream.extend(make_record(TAG_LIST_HEADER, 1, &list_header));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("Cell")));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        assert_eq!(sections[0].paragraphs.len(), 4);
+        assert_eq!(sections[0].tables.len(), 1);
+        assert_eq!(sections[0].tables[0].paragraphs_before, 3);
+    }
+
+    /// A one-cell table anchored in the open paragraph, laid out as Hancom writes it: the
+    /// control header at level 1, the `TAG_TABLE` record and its `TAG_LIST_HEADER` cell at
+    /// (0, 0) at level 2, and the cell's paragraph holding `text` below them. The control
+    /// header closes the previous table's block, so tables can follow one another.
+    fn one_cell_table(text: &str) -> Vec<u8> {
+        const TAG_CTRL_HEADER: u16 = HWPTAG_BEGIN + 55;
+        let mut records = make_record(TAG_CTRL_HEADER, 1, b" lbt");
+        records.extend(make_record(TAG_TABLE, 2, &table_record_data(1, 1)));
+        let mut list_header = vec![0u8; 16];
+        list_header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        list_header[14..16].copy_from_slice(&1u16.to_le_bytes());
+        records.extend(make_record(TAG_LIST_HEADER, 2, &list_header));
+        records.extend(make_record(TAG_PARA_HEADER, 3, &[0u8; 24]));
+        records.extend(make_record(TAG_PARA_TEXT, 4, &utf16le(text)));
+        records
+    }
+
+    fn paragraph_records(text: &str) -> Vec<u8> {
+        let mut records = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        records.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        records
+    }
+
+    #[test]
+    fn should_record_the_same_position_for_two_tables_in_one_paragraph() {
+        let mut stream = paragraph_records("Intro");
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(one_cell_table("first"));
+        stream.extend(one_cell_table("second"));
+        stream.extend(paragraph_records("Outro"));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        let tables = &sections[0].tables;
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].rows, vec![vec!["first".to_string()]]);
+        assert_eq!(tables[1].rows, vec![vec!["second".to_string()]]);
+        assert_eq!(tables[0].paragraphs_before, 2);
+        assert_eq!(tables[1].paragraphs_before, 2);
+    }
+
+    #[test]
+    fn should_place_parsed_tables_in_reading_order_through_the_extractor() {
+        // Parser and extractor together: P1 [T1] P2 P3 [T2] P4.
+        let mut stream = paragraph_records("P1");
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(one_cell_table("T1"));
+        stream.extend(paragraph_records("P2"));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("P3")));
+        stream.extend(one_cell_table("T2"));
+        stream.extend(paragraph_records("P4"));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+        let document = crate::extraction::hwp::model::HwpDocument {
+            sections,
+            ..Default::default()
+        };
+
+        let internal = crate::extractors::hwp::build_hwp_internal_document(&document);
+        let order: Vec<String> = internal
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { table_index } => {
+                    Some(format!("table:{}", internal.tables[table_index as usize].cells[0][0]))
+                }
+                _ if element.text.is_empty() => None,
+                _ => Some(element.text.clone()),
+            })
+            .collect();
+
+        assert_eq!(order, vec!["P1", "table:T1", "P2", "P3", "table:T2", "P4"]);
+    }
+
     /// Builds a bare `TAG_TABLE` record's payload: ctrl-id `"tbl "` (stored
     /// byte-reversed, per [`parse_table_at`]'s doc comment) followed by the row and
     /// column counts as little-endian `u16`s. No `TAG_LIST_HEADER` cells follow, which
@@ -712,6 +946,263 @@ mod tests {
         data.extend_from_slice(&row_count.to_le_bytes());
         data.extend_from_slice(&col_count.to_le_bytes());
         data
+    }
+
+    /// A `TAG_LIST_HEADER` cell at `level`, placed at `(row, col)` with no span.
+    fn cell_header(level: u16, row: u16, col: u16) -> Vec<u8> {
+        let mut list_header = vec![0u8; 16];
+        list_header[8..10].copy_from_slice(&col.to_le_bytes());
+        list_header[10..12].copy_from_slice(&row.to_le_bytes());
+        list_header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        list_header[14..16].copy_from_slice(&1u16.to_le_bytes());
+        make_record(TAG_LIST_HEADER, level, &list_header)
+    }
+
+    #[test]
+    fn should_read_a_table_nested_in_a_cell_as_a_table_of_its_own() {
+        // A 1 x 2 table whose second cell holds a paragraph and a 1 x 2 table.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 2)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("예산")));
+        stream.extend(cell_header(1, 0, 1));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("세부 내역")));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 2)));
+        for (col, text) in [(0u16, "인건비"), (1, "120")] {
+            stream.extend(cell_header(3, 0, col));
+            stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, 5, &utf16le(text)));
+        }
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        let tables: Vec<&Vec<Vec<String>>> = sections[0].tables.iter().map(|t| &t.rows).collect();
+        assert_eq!(
+            tables,
+            vec![
+                &vec![vec!["예산".to_string(), "세부 내역".to_string()]],
+                &vec![vec!["인건비".to_string(), "120".to_string()]],
+            ]
+        );
+        let last = sections[0].paragraphs.last().and_then(|p| p.text.as_ref());
+        assert_eq!(last.map(|t| t.content.as_str()), Some("After table"));
+    }
+
+    #[test]
+    fn should_give_a_nested_table_the_position_of_the_table_that_holds_it() {
+        // Two paragraphs, then a third that anchors a table holding a nested table, then
+        // a fourth: both tables follow the third paragraph.
+        let mut stream = Vec::new();
+        for text in ["Title", "Body"] {
+            stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le(text)));
+        }
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 1)));
+        stream.extend(cell_header(3, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 5, &utf16le("inner")));
+        stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
+
+        let tables = parse_tables(stream);
+
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[1].rows, vec![vec!["inner".to_string()]]);
+        assert_eq!(
+            tables.iter().map(|t| t.paragraphs_before).collect::<Vec<_>>(),
+            vec![3, 3]
+        );
+    }
+
+    #[test]
+    fn should_keep_text_of_a_rejected_nested_table_and_its_children_in_the_cell() {
+        // The outer cell holds a nested table with zero rows (rejected) whose block
+        // contains a valid 1 x 1 table: both keep their text in the outer cell.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(0, 1)));
+        stream.extend(cell_header(3, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 5, &utf16le("rejected")));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 5, &table_record_data(1, 1)));
+        stream.extend(cell_header(5, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 6, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 7, &utf16le("inner")));
+
+        let mut warnings = Vec::new();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+
+        assert_eq!(sections[0].tables.len(), 1, "only the outer table is a table");
+        assert_eq!(sections[0].tables[0].rows, vec![vec!["rejected\ninner".to_string()]]);
+    }
+
+    fn parse_tables(stream: Vec<u8>) -> Vec<HwpTable> {
+        let mut warnings = Vec::new();
+        let mut sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
+            usize::MAX
+        })
+        .unwrap();
+        std::mem::take(&mut sections[0].tables)
+    }
+
+    /// A 1 x 1 table whose cell holds `holder` and then a 1 x 2 nested table built from
+    /// `nested_body` (the nested `TAG_TABLE` is at level 3, its cells at level 3).
+    fn table_holding(nested_body: Vec<u8>) -> Vec<u8> {
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_PARA_TEXT, 3, &utf16le("holder")));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 2)));
+        stream.extend(nested_body);
+        stream
+    }
+
+    fn nested_cell(header: Vec<u8>, text: &str) -> Vec<u8> {
+        let mut records = header;
+        records.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        records.extend(make_record(TAG_PARA_TEXT, 5, &utf16le(text)));
+        records
+    }
+
+    #[test]
+    fn should_keep_a_nested_table_as_cell_text_when_it_cannot_place_every_record() {
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "a cell addressed outside the grid",
+                [
+                    nested_cell(cell_header(3, 0, 0), "a"),
+                    nested_cell(cell_header(3, 0, 5), "b"),
+                ]
+                .concat(),
+            ),
+            (
+                "two cells at one address",
+                [
+                    nested_cell(cell_header(3, 0, 0), "a"),
+                    nested_cell(cell_header(3, 0, 0), "b"),
+                ]
+                .concat(),
+            ),
+            (
+                "a paragraph before the first cell",
+                [
+                    make_record(TAG_PARA_HEADER, 4, &[0u8; 24]),
+                    make_record(TAG_PARA_TEXT, 5, &utf16le("a")),
+                    nested_cell(cell_header(3, 0, 0), "b"),
+                ]
+                .concat(),
+            ),
+            (
+                "paragraph text before a cell's first paragraph header",
+                [
+                    cell_header(3, 0, 0),
+                    make_record(TAG_PARA_TEXT, 4, &utf16le("a")),
+                    nested_cell(cell_header(3, 0, 1), "b"),
+                ]
+                .concat(),
+            ),
+            (
+                "a short cell header",
+                [
+                    nested_cell(cell_header(3, 0, 0), "a"),
+                    nested_cell(make_record(TAG_LIST_HEADER, 3, &[0u8; 10]), "b"),
+                ]
+                .concat(),
+            ),
+        ];
+        for (case, body) in cases {
+            let tables = parse_tables(table_holding(body));
+            assert_eq!(tables.len(), 1, "{case}: the nested table stays text");
+            assert_eq!(tables[0].rows, vec![vec!["holder\na\nb".to_string()]], "{case}");
+        }
+    }
+
+    #[test]
+    fn should_read_tables_nine_deep_and_keep_the_tenth_as_text() {
+        // A chain of ten 1 x 1 tables, each cell holding "Lk" and the next table.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        for depth in 0u16..10 {
+            let level = 1 + depth * 2;
+            stream.extend(make_record(TAG_TABLE, level, &table_record_data(1, 1)));
+            stream.extend(cell_header(level, 0, 0));
+            stream.extend(make_record(TAG_PARA_HEADER, level + 1, &[0u8; 24]));
+            stream.extend(make_record(TAG_PARA_TEXT, level + 2, &utf16le(&format!("L{depth}"))));
+            stream.extend(make_record(TAG_PARA_HEADER, level + 1, &[0u8; 24]));
+        }
+
+        let tables = parse_tables(stream);
+
+        // The top-level table and eight nested levels are tables; the table at depth 9
+        // keeps its text in the cell of the table at depth 8.
+        assert_eq!(tables.len(), 1 + MAX_NESTED_TABLE_DEPTH);
+        assert_eq!(tables[0].rows, vec![vec!["L0".to_string()]]);
+        assert_eq!(tables[MAX_NESTED_TABLE_DEPTH].rows, vec![vec!["L8\nL9".to_string()]]);
+    }
+
+    #[test]
+    fn should_list_nested_tables_depth_first() {
+        // A 1 x 2 table: cell A holds table A, which holds table A1; cell B holds table B.
+        let one_cell = |level: u16, text: &str| -> Vec<u8> {
+            let mut records = make_record(TAG_TABLE, level, &table_record_data(1, 1));
+            records.extend(cell_header(level, 0, 0));
+            records.extend(make_record(TAG_PARA_HEADER, level + 1, &[0u8; 24]));
+            records.extend(make_record(TAG_PARA_TEXT, level + 2, &utf16le(text)));
+            records
+        };
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 2)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(one_cell(3, "A"));
+        stream.extend(make_record(TAG_PARA_HEADER, 4, &[0u8; 24]));
+        stream.extend(one_cell(5, "A1"));
+        stream.extend(cell_header(1, 0, 1));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(one_cell(3, "B"));
+
+        let tables = parse_tables(stream);
+
+        let first_cells: Vec<&str> = tables.iter().map(|t| t.rows[0][0].as_str()).collect();
+        assert_eq!(first_cells, vec!["", "A", "A1", "B"]);
+    }
+
+    #[test]
+    fn should_share_one_cell_budget_between_a_table_and_the_tables_nested_in_it() {
+        // A 1 x 1 table whose cell holds twelve 10 x 1,000 tables with no cells. Each is
+        // within the per-table bound, but together they exceed it: only those that fit
+        // in what the outer table left (100,000 - 1) are tables.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        for _ in 0..12 {
+            stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+            stream.extend(make_record(TAG_TABLE, 3, &table_record_data(10, 1_000)));
+        }
+
+        let tables = parse_tables(stream);
+
+        assert_eq!(tables.len(), 1 + 9, "nine 10,000-cell tables fit in 99,999 cells");
     }
 
     #[test]
@@ -735,7 +1226,13 @@ mod tests {
             data: table_data,
         }];
 
-        let table = parse_table_at(&records);
+        let table = parse_table_at(
+            &records,
+            0,
+            &mut Vec::new(),
+            &mut MAX_TABLE_CELLS.clone(),
+            TablePlacement::BestEffort,
+        );
 
         assert!(
             table.is_none(),
@@ -790,7 +1287,16 @@ mod tests {
             data: table_record_data(row_count, col_count),
         }];
 
-        assert!(parse_table_at(&records).is_none());
+        assert!(
+            parse_table_at(
+                &records,
+                0,
+                &mut Vec::new(),
+                &mut MAX_TABLE_CELLS.clone(),
+                TablePlacement::BestEffort
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -808,7 +1314,14 @@ mod tests {
             data: table_record_data(row_count, col_count),
         }];
 
-        let table = parse_table_at(&records).expect("a table at the cap must still parse");
+        let table = parse_table_at(
+            &records,
+            0,
+            &mut Vec::new(),
+            &mut MAX_TABLE_CELLS.clone(),
+            TablePlacement::BestEffort,
+        )
+        .expect("a table at the cap must still parse");
         assert_eq!(table.rows.len(), row_count as usize);
         assert_eq!(table.rows[0].len(), col_count as usize);
     }

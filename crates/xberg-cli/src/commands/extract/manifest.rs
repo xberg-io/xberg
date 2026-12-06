@@ -91,23 +91,23 @@ fn build_extract_input(
 ) -> Result<ExtractInputWithOptions> {
     let mut options = ExtractInputWithOptions::new(ExtractInput::from_uri(uri));
     if let Some(config) = file_configs_map.and_then(|map| map.get(uri)) {
-        let (file_config, use_layout_for_markdown) =
-            parse_file_config(config.clone()).with_context(|| format!("Failed to parse file config for '{}'", uri))?;
-        options.input.config = Some(file_config);
-        options.use_layout_for_markdown = use_layout_for_markdown;
+        apply_file_config(&mut options, config.clone())
+            .with_context(|| format!("Failed to parse file config for '{uri}'"))?;
     }
     Ok(options)
 }
 
-fn parse_file_config(mut value: serde_json::Value) -> serde_json::Result<(FileExtractionConfig, Option<bool>)> {
-    let use_layout_for_markdown = value
-        .as_object_mut()
-        .and_then(|fields| fields.remove("use_layout_for_markdown"))
-        .map(serde_json::from_value::<Option<bool>>)
-        .transpose()?
-        .flatten();
-    let config = serde_json::from_value(value)?;
-    Ok((config, use_layout_for_markdown))
+fn apply_file_config(options: &mut ExtractInputWithOptions, mut value: serde_json::Value) -> serde_json::Result<()> {
+    if let Some(fields) = value.as_object_mut() {
+        if let Some(layout) = fields.remove("use_layout_for_markdown") {
+            options.use_layout_for_markdown = serde_json::from_value(layout)?;
+        }
+        if let Some(limit) = fields.remove("pdf_page_limit") {
+            options.pdf_page_limit = serde_json::from_value(limit)?;
+        }
+    }
+    options.input.config = Some(serde_json::from_value::<FileExtractionConfig>(value)?);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -124,11 +124,16 @@ mod tests {
     fn mixed_batch_accepts_per_file_layout_overrides() {
         let uris = ["a.pdf".into(), "b.pdf".into(), "c.pdf".into()];
         let overrides = std::collections::HashMap::from([
-            ("a.pdf".into(), serde_json::json!({"use_layout_for_markdown": true})),
+            (
+                "a.pdf".into(),
+                serde_json::json!({"use_layout_for_markdown": true, "pdf_page_limit": 1}),
+            ),
             ("c.pdf".into(), serde_json::json!({"use_layout_for_markdown": false})),
         ]);
 
         let inputs = build_batch_inputs(&uris, Some(&overrides)).unwrap();
+        assert_eq!(inputs[0].pdf_page_limit, Some(1));
+        assert_eq!(inputs[1].pdf_page_limit, None);
         let overrides: Vec<_> = inputs.iter().map(|input| input.use_layout_for_markdown).collect();
         assert_eq!(overrides, [Some(true), None, Some(false)]);
     }

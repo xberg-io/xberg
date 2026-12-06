@@ -118,6 +118,7 @@ use input::{
     extraction_config, resolve_batch_inputs, resolve_extract_input, validate_batch_input_uris, validate_extract_input,
 };
 use serde_json::json;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -209,6 +210,10 @@ enum Commands {
         /// Controls how the CLI displays results, not the extraction content format.
         #[arg(short, long, default_value = "text")]
         format: WireFormat,
+
+        /// Process only the first N pages of a PDF, including blank pages. Omit to process all pages.
+        #[arg(long, value_name = "N")]
+        pdf_page_limit: Option<NonZeroUsize>,
 
         /// Directory where extracted image files are written (text/toon output only).
         ///
@@ -982,6 +987,7 @@ fn main() -> Result<()> {
             config_json_base64,
             mime_type,
             format,
+            pdf_page_limit,
             output_dir,
             output,
             overrides,
@@ -1014,6 +1020,7 @@ fn main() -> Result<()> {
                 mime_type,
                 format,
                 commands::extract::ExtractDestinations { output_dir, output },
+                pdf_page_limit,
                 process_start,
             )?;
         }

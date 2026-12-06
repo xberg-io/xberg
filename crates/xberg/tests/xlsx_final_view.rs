@@ -88,6 +88,8 @@ fn xlsx_final_view_blanks_merged_and_hidden_values() {
         "## Merges\n\n\
          | Merged label |  |  |  | 1 |\n\
          | --- | --- | --- | --- | --- |\n\
+         |  |  |  |  |  |\n\
+         |  |  |  |  |  |\n\
          |  | pipes \\| line break |  |  |  |\n",
     );
 }

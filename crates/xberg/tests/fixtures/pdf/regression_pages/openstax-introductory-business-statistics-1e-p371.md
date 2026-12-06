@@ -28,11 +28,11 @@ Use this sample data to construct a 90% confidence interval for the mean age of 
 
 109. Unoccupied seats on flights cause airlines to lose revenue. Suppose a large airline wants to estimate its mean number of unoccupied seats per flight over the past year. To accomplish this, the records of 225 flights are randomly selected and the number of unoccupied seats is noted for each of the sampled flights. The sample mean is 11.6 seats and the sample standard deviation is 4.1 seats. -
 
-a. i. *x* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;
+a. i. *x* = __________
 
-- ii. *s*<sub>*x*</sub> = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;
-- iii. *n* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;
-- iv. *n*-1 = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; -
+- ii. *s*<sub>*x*</sub> = __________
+- iii. *n* = __________
+- iv. *n*-1 = __________ -
 
 b. Define the random variables *X* and *X* in words.
 

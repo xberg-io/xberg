@@ -124,7 +124,7 @@ pub(super) async fn read_retained_picture_pages(
     if eligible.peek().is_none() {
         return Ok(additions);
     }
-    let document = match xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()) {
+    let document = match crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "could not open PDF for picture-layer OCR");

@@ -15,19 +15,19 @@ fn paired(flag: Option<bool>) -> ExtractInputWithOptions {
 fn paired_omitted_options_preserve_legacy_borrowed_config() {
     let base = ExtractionConfig::default();
     let legacy = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let old = effective_input_config(&legacy, &base);
+    let old = effective_input_config(&legacy, &base).unwrap();
     assert!(matches!(old, Cow::Borrowed(_)));
     assert!(std::ptr::eq(old.as_ref(), &base));
     drop(old);
     let item = ExtractInputWithOptions::new(legacy);
-    let actual = effective_input_config(&item, &base);
+    let actual = effective_input_config(&item, &base).unwrap();
     assert!(matches!(actual, Cow::Borrowed(_)));
     assert!(std::ptr::eq(actual.as_ref(), &base));
     drop(actual);
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         let base = Arc::new(base);
-        assert!(Arc::ptr_eq(&resolve_input_config_arc(&item, &base), &base));
+        assert!(Arc::ptr_eq(&resolve_input_config_arc(&item, &base).unwrap(), &base));
     }
 }
 
@@ -42,7 +42,7 @@ fn paired_effective_config_resolves_the_complete_layout_matrix() {
         };
         for flag in [None, Some(true), Some(false)] {
             let item = paired(flag);
-            let resolved = effective_input_config(&item, &base);
+            let resolved = effective_input_config(&item, &base).unwrap();
             assert_eq!(resolved.max_concurrent_extractions, Some(7));
             assert_eq!(base.use_layout_for_markdown, base_flag);
             actual.push(resolved.use_layout_for_markdown);
@@ -66,7 +66,7 @@ fn paired_layout_override_keeps_existing_file_override_precedence() {
         strict_parse: Some(true),
         ..Default::default()
     });
-    let resolved = effective_input_config(&item, &base);
+    let resolved = effective_input_config(&item, &base).unwrap();
     assert!(!resolved.enable_quality_processing);
     assert!(resolved.strict_parse);
     assert_eq!(resolved.max_concurrent_extractions, Some(7));
@@ -186,4 +186,35 @@ fn paired_actual_classifier_without_backend_keeps_layout_work_disabled() {
         classify_layout_batch(&base, &inputs),
         crate::core::config::concurrency::LayoutBatchWorkload::None
     );
+}
+
+#[test]
+fn pdf_prefixes_have_distinct_content_cache_keys() {
+    let base = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
+    let mut item = paired(None);
+    let full_key = content_cache_key(&item.input, &base).unwrap();
+    assert_eq!(content_cache_key(&item, &base).unwrap(), full_key);
+    item.pdf_page_limit = Some(1);
+    let one = content_cache_key(&item, &base).unwrap();
+    item.pdf_page_limit = Some(2);
+    let two = content_cache_key(&item, &base).unwrap();
+    assert_ne!(one, two);
+    assert_ne!(one, full_key);
+    assert_ne!(two, full_key);
+}
+
+#[test]
+fn resolving_input_options_rejects_nonpositive_pdf_page_limits() {
+    let config = ExtractionConfig::default();
+    for limit in [0, -1] {
+        let mut item = paired(None);
+        item.pdf_page_limit = Some(limit);
+        assert!(matches!(
+            effective_input_config(&item, &config),
+            Err(XbergError::Validation { .. })
+        ));
+    }
 }
