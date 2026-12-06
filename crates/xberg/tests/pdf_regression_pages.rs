@@ -16,11 +16,15 @@
 //! build without them does not compile it, so it never passes falsely. Two route witnesses read
 //! one known scan and one known table page and check which engine produced the result: the OCR
 //! backend of each OCR element, and the tables that only the layout model finds.
+//! A page whose output differs between the platforms that run this suite keeps each output as a
+//! recorded variant in `<snapshots>/variants/<stem>/*.md`; the page passes when its output equals its
+//! golden or one variant, and a failing page prints its whole output.
 //! Regenerate the snapshots only for an intentional change, then review the diff:
 //! `XBERG_PDF_PAGES_GOLDEN_WRITE=1 cargo test -p xberg --features pdf --test pdf_regression_pages`.
 //! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,bundle-tessdata-eng`
 //! and `-- ocr_layout`; that write touches only `regression_pages_ocr/`.
-//! Write mode covers exactly the listed pages and refuses a missing or unlisted PDF. The OCR write
+//! Write mode covers exactly the listed pages, keeps the golden of a page whose output equals one of
+//! its variants, and refuses a missing or unlisted PDF. The OCR write
 //! also refuses a PDF whose hash differs from the list, because it does not update the list.
 //! To add a page, put its PDF in `test_documents/pdf/regression_pages/` and publish it to the corpus, add its name
 //! to the list (any 64-hex hash) and run write mode; to remove one, delete its name and the file
@@ -56,6 +60,8 @@ const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-de
 /// CI's `RUST_MIN_STACK`: debug builds with the full feature set overflow the 2 MiB thread default.
 const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPORTED: usize = 20;
+/// The folder beside the goldens that holds each page's recorded variants, one subfolder per page.
+const VARIANTS_DIR: &str = "variants";
 const MAX_THREADS: usize = 8;
 const FETCH_HINT: &str = "The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py";
 
@@ -90,6 +96,15 @@ fn names_in(dir: &Path, extension: &str) -> std::io::Result<BTreeSet<String>> {
         .filter(|path| path.extension().is_some_and(|ext| ext == extension))
         .map(|path| file_name(&path))
         .collect())
+}
+
+/// Whether `actual` equals one of the page's recorded variants in `<snapshots>/variants/<stem>/`.
+fn matches_a_variant(snapshots: &Path, name: &str, actual: &str) -> bool {
+    let dir = snapshots.join(VARIANTS_DIR).join(stem(name));
+    names_in(&dir, "md")
+        .unwrap_or_default()
+        .iter()
+        .any(|file| std::fs::read_to_string(dir.join(file)).is_ok_and(|variant| variant == actual))
 }
 
 fn switch(var: &str) -> bool {
@@ -163,17 +178,28 @@ fn check_inputs(dir: &Path, expected: &PageList, hashes: bool) -> Result<Vec<Pat
     }
 }
 
-/// One message per listed page without a snapshot and per snapshot of no listed page.
+/// One message per listed page without a snapshot, per snapshot of no listed page and per variant
+/// folder of no listed page.
 fn check_snapshots(dir: &Path, expected: &PageList) -> Vec<String> {
     let present = names_in(dir, "md").unwrap_or_default();
     let listed: BTreeSet<String> = expected.iter().map(|(name, _)| snapshot_name(name)).collect();
+    let stems: BTreeSet<&str> = expected.iter().map(|(name, _)| stem(name)).collect();
     let missing = listed
         .difference(&present)
         .map(|name| format!("{name}: snapshot missing"));
     let extra = present
         .difference(&listed)
         .map(|name| format!("{name}: snapshot of no listed page"));
-    missing.chain(extra).collect()
+    let variant_folders: BTreeSet<String> = std::fs::read_dir(dir.join(VARIANTS_DIR))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| file_name(&entry.path())))
+        .collect();
+    let orphans = variant_folders
+        .iter()
+        .filter(|name| !stems.contains(name.as_str()))
+        .map(|name| format!("{VARIANTS_DIR}/{name}: variant of no listed page"));
+    missing.chain(extra).chain(orphans).collect()
 }
 
 /// How a page is read: the native route (OCR and layout off) or the OCR and table-layout route.
@@ -311,8 +337,9 @@ fn first_difference(expected: &str, actual: &str) -> String {
     }
 }
 
-/// One failure per page whose output is an error or differs from its snapshot. Results that do not
-/// cover exactly the listed names in order fail by name, before any snapshot is read.
+/// One failure per page whose output is an error or equals neither its snapshot nor one of its
+/// recorded variants. Results that do not cover exactly the listed names in order fail by name,
+/// before any snapshot is read.
 fn compare_outputs(results: &[(String, Result<String, String>)], list: &PageList, snapshots: &Path) -> Vec<String> {
     let listed: Vec<&str> = list.iter().map(|(name, _)| name.as_str()).collect();
     let produced: Vec<&str> = results.iter().map(|(name, _)| name.as_str()).collect();
@@ -338,8 +365,11 @@ fn compare_outputs(results: &[(String, Result<String, String>)], list: &PageList
                 Err(error) => Some(error.clone()),
                 Ok(actual) => match std::fs::read_to_string(&path) {
                     Err(e) => Some(format!("read {}: {e}", path.display())),
-                    Ok(expected) if &expected == actual => None,
-                    Ok(expected) => Some(first_difference(&expected, actual)),
+                    Ok(expected) if &expected == actual || matches_a_variant(snapshots, name, actual) => None,
+                    Ok(expected) => Some(format!(
+                        "{}; it equals no recorded variant. Whole output:\n{actual}\n<end of output>",
+                        first_difference(&expected, actual)
+                    )),
                 },
             };
             failure.map(|failure| format!("{}: {failure}", stem(name)))
@@ -380,9 +410,7 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
     );
     std::fs::create_dir_all(snapshots).unwrap_or_else(|e| panic!("create {snapshots:?}: {e}"));
     for (name, output) in outputs {
-        let path = snapshots.join(snapshot_name(&name));
-        let actual = output.expect("every extraction succeeded");
-        std::fs::write(&path, actual).unwrap_or_else(|e| panic!("write {path:?}: {e}"));
+        write_golden(snapshots, &name, &output.expect("every extraction succeeded"));
     }
     let live: BTreeSet<String> = list.iter().map(|(name, _)| snapshot_name(name)).collect();
     let present = names_in(snapshots, "md").unwrap_or_else(|e| panic!("read {snapshots:?}: {e}"));
@@ -393,6 +421,16 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
     if route.writes_list() {
         std::fs::write(list_path, format_list(&hashed)).unwrap_or_else(|e| panic!("write {list_path:?}: {e}"));
     }
+}
+
+/// Writes a page's golden unless its output equals one of the page's recorded variants, so a write
+/// on one platform keeps the golden that another platform reproduces.
+fn write_golden(snapshots: &Path, name: &str, actual: &str) {
+    if matches_a_variant(snapshots, name, actual) {
+        return;
+    }
+    let path = snapshots.join(snapshot_name(name));
+    std::fs::write(&path, actual).unwrap_or_else(|e| panic!("write {path:?}: {e}"));
 }
 
 #[test]
@@ -829,7 +867,11 @@ mod input_checks {
         let dir = corpus(&[("a.md", "same"), ("b.md", "x\ny")]);
         let results = [output("a.pdf", "same"), output("b.pdf", "x\nz")];
         let failures = compare_outputs(&results, &list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]), dir.path());
-        assert_eq!(failures, vec![r#"b: line 2: expected "y", actual "z""#]);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with(r#"b: line 2: expected "y", actual "z""#),
+            "{failures:?}"
+        );
     }
 
     #[test]
@@ -841,6 +883,79 @@ mod input_checks {
             dir.path(),
         );
         assert_eq!(failures, vec!["b.pdf: no output"]);
+    }
+
+    fn record_variant(snapshots: &Path, page_stem: &str, file: &str, text: &str) {
+        let dir = snapshots.join(VARIANTS_DIR).join(page_stem);
+        std::fs::create_dir_all(&dir).expect("create the variants folder");
+        std::fs::write(dir.join(file), text).expect("write a variant");
+    }
+
+    #[test]
+    fn a_page_passes_on_any_recorded_variant() {
+        let dir = corpus(&[("a.md", "golden"), ("b.md", "same")]);
+        record_variant(dir.path(), "a", "variant-b.md", "second");
+        record_variant(dir.path(), "a", "variant-c.md", "third");
+        let expected = list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]);
+        for text in ["golden", "second", "third"] {
+            let failures = compare_outputs(&[output("a.pdf", text), output("b.pdf", "same")], &expected, dir.path());
+            assert!(failures.is_empty(), "{text}: {failures:?}");
+        }
+        let failures = compare_outputs(
+            &[output("a.pdf", "golden"), output("b.pdf", "second")],
+            &expected,
+            dir.path(),
+        );
+        assert_eq!(
+            failures.len(),
+            1,
+            "a variant of one page must not admit another: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn a_page_matching_no_variant_fails_and_prints_it() {
+        let dir = corpus(&[("a.md", "x\ny")]);
+        record_variant(dir.path(), "a", "variant-b.md", "x\nw");
+        let failures = compare_outputs(
+            &[output("a.pdf", "x\nz\ntail")],
+            &list(&[("a.pdf", HASH_A)]),
+            dir.path(),
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with(r#"a: line 2: expected "y", actual "z""#),
+            "{failures:?}"
+        );
+        assert!(
+            failures[0].contains("\nx\nz\ntail\n"),
+            "the failure must hold the whole output: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn write_mode_keeps_a_golden_whose_output_is_a_recorded_variant() {
+        let dir = corpus(&[("a.md", "golden")]);
+        record_variant(dir.path(), "a", "variant-b.md", "second");
+        write_golden(dir.path(), "a.pdf", "second");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
+            "golden"
+        );
+        write_golden(dir.path(), "a.pdf", "third");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).expect("golden"),
+            "third"
+        );
+    }
+
+    #[test]
+    fn a_variant_without_a_listed_page_fails() {
+        let dir = corpus(&[("a.md", "")]);
+        record_variant(dir.path(), "a", "variant-b.md", "");
+        record_variant(dir.path(), "old", "variant-b.md", "");
+        let problems = check_snapshots(dir.path(), &list(&[("a.pdf", HASH_A)]));
+        assert_eq!(problems, vec!["variants/old: variant of no listed page"]);
     }
 }
 
@@ -898,15 +1013,23 @@ mod route_witnesses {
                 document.extraction_method
             ));
         }
-        let backends: BTreeSet<&str> = document
-            .ocr_elements
+        let elements = document.ocr_elements.as_deref().unwrap_or_default();
+        if elements.is_empty() {
+            problems.push("the read holds no OCR element".to_string());
+        }
+        let others: BTreeSet<String> = elements
             .iter()
-            .flatten()
-            .filter_map(|element| element.backend_metadata.get("backend").and_then(|name| name.as_str()))
+            .map(|element| element.backend_metadata.get("backend"))
+            .filter(|backend| {
+                !backend
+                    .and_then(|name| name.as_str())
+                    .is_some_and(|name| name.starts_with("tesseract"))
+            })
+            .map(|backend| format!("{backend:?}"))
             .collect();
-        if backends.is_empty() || !backends.iter().all(|name| name.starts_with("tesseract")) {
+        if !others.is_empty() {
             problems.push(format!(
-                "OCR elements name the backends {backends:?}, expected only Tesseract"
+                "OCR elements carry the backends {others:?}, expected Tesseract on every element"
             ));
         }
         problems
@@ -946,6 +1069,51 @@ mod route_witnesses {
             "{TABLE_PAGE}: {problems:?}{}",
             Route::OcrLayout.environment_note()
         );
+    }
+
+    /// One element read by Tesseract must not vouch for another: the read cut to two elements
+    /// fails when the second carries no backend, a backend that is not a string, or another engine.
+    #[test]
+    fn scan_witness_refuses_an_untagged_ocr_element() {
+        let Some(page) = listed_page(SCAN) else { return };
+        let mut two = read(&page, Route::OcrLayout);
+        let elements = two.ocr_elements.as_mut().expect("OCR elements on the scan page");
+        assert!(elements.len() >= 2, "{SCAN} has fewer than two OCR elements");
+        elements.truncate(2);
+        let problems = scan_problems(&two);
+        assert!(problems.is_empty(), "two Tesseract elements must pass: {problems:?}");
+        for backend in [None, Some(serde_json::json!(7)), Some(serde_json::json!("paddleocr"))] {
+            let mut cut = two.clone();
+            let metadata = &mut cut.ocr_elements.as_mut().expect("two elements")[1].backend_metadata;
+            match backend.clone() {
+                None => metadata.remove("backend"),
+                Some(value) => metadata.insert("backend".to_string(), value),
+            };
+            assert!(
+                !scan_problems(&cut).is_empty(),
+                "one Tesseract element and one with backend {backend:?} passed"
+            );
+            cut.ocr_elements.as_mut().expect("two elements").reverse();
+            assert!(
+                !scan_problems(&cut).is_empty(),
+                "one element with backend {backend:?} before a Tesseract element passed"
+            );
+        }
+    }
+
+    /// An OCR read that holds no OCR element names no engine, so it cannot pass.
+    #[test]
+    fn scan_witness_refuses_a_read_without_ocr_elements() {
+        let Some(page) = listed_page(SCAN) else { return };
+        let mut document = read(&page, Route::OcrLayout);
+        for elements in [Some(Vec::new()), None] {
+            document.ocr_elements = elements;
+            assert!(
+                !scan_problems(&document).is_empty(),
+                "a read with OCR elements {:?} passed",
+                document.ocr_elements
+            );
+        }
     }
 
     /// The native read of the same pages has no OCR and no layout model, so both witnesses must fail.
