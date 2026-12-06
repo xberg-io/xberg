@@ -405,11 +405,11 @@ impl FormExtractor {
                 {
                     continue;
                 }
-                // Without /AS a widget can display the inherited /V. An explicit
-                // /Off (or an unreadable /AS) provides no selected state.
-                let appearance = dict
-                    .get("AS")
-                    .map(|state| Self::resolve_object(doc, state).unwrap_or(Object::Null));
+                // A missing or null /AS allows inheritance. An unreadable /AS does not.
+                let appearance = dict.get("AS").and_then(|state| match Self::resolve_object(doc, state) {
+                    Ok(Object::Null) => None,
+                    resolved => Some(resolved),
+                });
                 let mut parent = dict.get("Parent").and_then(Object::as_reference);
                 let inherits_value = appearance.is_none()
                     && parent.is_none_or(|group| {
@@ -418,6 +418,7 @@ impl FormExtractor {
                             .or_insert_with(|| Self::button_selection(doc, group))
                             .allows_inheritance(doc, reference, dict.get("AP"))
                     });
+                let appearance = appearance.and_then(Result::ok);
                 visible_fields
                     .entry(reference)
                     .or_default()

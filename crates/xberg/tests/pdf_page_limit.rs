@@ -320,6 +320,28 @@ fn shared_button_pdf() -> (lopdf::Document, lopdf::ObjectId, lopdf::ObjectId, lo
 }
 
 #[test]
+fn null_widget_appearance_inherits_like_an_omitted_state() {
+    use lopdf::Object;
+
+    let (mut pdf, group, retained, skipped) = shared_button_pdf();
+    pdf.get_dictionary_mut(group).unwrap().set("V", "Yes");
+    pdf.get_dictionary_mut(skipped).unwrap().set("AS", "Off");
+    let null = pdf.add_object(Object::Null);
+    for state in [None, Some(Object::Null), Some(Object::Reference(null))] {
+        if let Some(state) = state {
+            pdf.get_dictionary_mut(retained).unwrap().set("AS", state);
+        }
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+        request.pdf_page_limit = Some(1);
+        let result = run(request, &config("native")).unwrap();
+        let answer = result.form_fields.iter().find(|field| field.name == "answer").unwrap();
+        assert_eq!(answer.value.as_deref(), Some("true"));
+    }
+}
+
+#[test]
 fn radio_without_appearance_state_only_inherits_a_supported_value() {
     use lopdf::{Object, Stream, dictionary};
 
