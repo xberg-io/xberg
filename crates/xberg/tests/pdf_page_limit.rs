@@ -505,11 +505,11 @@ fn page_limit_rejects_nonpositive_values_and_preserves_the_security_limit() {
                 .contains("pdf_page_limit")
         );
     }
-    for backend in [
-        "native",
-        #[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
-        "pdfium",
-    ] {
+    #[allow(unused_mut, reason = "pdfium is added only when that backend is compiled in")]
+    let mut backends = vec!["native"];
+    #[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+    backends.push("pdfium");
+    for backend in backends {
         let mut limited = config(backend);
         limited.security_limits = Some(serde_json::from_value(serde_json::json!({"max_pages": 2})).unwrap());
         assert!(

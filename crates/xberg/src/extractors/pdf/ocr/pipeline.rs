@@ -2764,8 +2764,11 @@ impl MixedOcrContext<'_> {
             }) = recovery
             {
                 retry_causes = failure_causes;
-                self.accumulated_warnings
-                    .extend(super::rendering::warnings_after_gate(read_is_noise, warnings));
+                self.accumulated_warnings.extend(super::rendering::warnings_after_gate(
+                    read_is_noise,
+                    !tables.is_empty(),
+                    warnings,
+                ));
                 // A retry that only reads as noise is what the budget retry recovers from: adopting
                 // it makes the page look read and skips the source-image strips that would have
                 // read it. The page then stays a failure. ~keep
