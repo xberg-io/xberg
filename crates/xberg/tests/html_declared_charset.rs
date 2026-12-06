@@ -63,30 +63,27 @@ async fn should_skip_commented_out_and_unsupported_charset_declarations() {
     }
 }
 
+const KOREAN_BODY: &str = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>똠방각하 회의 안내</p></body></html>";
+
+/// Without `quality` the page below is decoded as UTF-8 and every Hangul syllable became U+FFFD. With `quality` the
+/// detecting decoder already reads it, and the declaration is not consulted.
 #[tokio::test]
 async fn should_read_a_page_in_the_encoding_its_xml_declaration_names() {
-    let body = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>똠방각하 회의 안내</p></body></html>";
     for declaration in [
         r#"<?xml version="1.0" encoding="euc-kr"?>"#,
         r#"<?xml version='1.0' encoding = 'ks_c_5601-1987' ?>"#,
         "<?xml version=\"1.0\"\n  encoding=\"EUC-KR\"\n?>",
     ] {
-        let page = format!("{declaration}{body}");
-        let bytes = encoding_rs::EUC_KR.encode(&page).0.into_owned();
-        for mime in ["text/html", "application/xhtml+xml"] {
-            let result = extract_bytes_document(&bytes, mime, &ExtractionConfig::default())
-                .await
-                .expect("the page extracts");
-            assert!(
-                result.content.contains("똠방각하 회의 안내"),
-                "{declaration} as {mime}: {}",
-                result.content
-            );
-            assert!(
-                result.processing_warnings.is_empty(),
-                "{declaration} as {mime}: no character was lost"
-            );
-        }
+        let bytes = encoding_rs::EUC_KR
+            .encode(&format!("{declaration}{KOREAN_BODY}"))
+            .0
+            .into_owned();
+        let (content, warnings) = extract(&bytes).await;
+        assert!(content.contains("똠방각하 회의 안내"), "{declaration}: {content}");
+        assert!(
+            warnings.is_empty(),
+            "{declaration}: no character was lost, got {warnings:?}"
+        );
     }
 
     // A `<meta>` declaration found by the prescan still wins over the XML declaration.
@@ -95,6 +92,45 @@ async fn should_read_a_page_in_the_encoding_its_xml_declaration_names() {
     );
     let (content, _) = extract(&encoding_rs::WINDOWS_1252.encode(&page).0).await;
     assert_eq!(content.trim(), TEXT);
+}
+
+/// A declaration whose decode loses characters never replaces what the page reads as without it, and one over a
+/// page the decoder already reads without loss changes nothing.
+#[tokio::test]
+async fn should_not_let_a_wrong_xml_declaration_change_a_page() {
+    let euc_kr = |label: &str| {
+        encoding_rs::EUC_KR
+            .encode(&format!(r#"<?xml version="1.0" encoding="{label}"?>{KOREAN_BODY}"#))
+            .0
+            .into_owned()
+    };
+    let mut stray_byte = br#"<?xml version="1.0" encoding="utf-8"?><p>caf"#.to_vec();
+    stray_byte.extend_from_slice(b"\xE9 \xE2\x80\x93 na\xC3\xAFve \xE2\x80\x99</p>");
+    // `true`: the declared decode loses characters, so the declaration is never used.
+    let pages = [
+        (euc_kr("utf-8"), true),
+        (euc_kr("utf-16"), true),
+        (euc_kr("iso-2022-kr"), true),
+        (stray_byte, true),
+        (euc_kr("iso-8859-1"), false),
+        (euc_kr("x-user-defined"), false),
+    ];
+    for (page, declared_decode_is_lossy) in pages {
+        let end = page.iter().position(|&byte| byte == b'>').unwrap() + 1;
+        let label = String::from_utf8_lossy(&page[..end]).into_owned();
+        let (with, with_warnings) = extract(&page).await;
+        let (without, without_warnings) = extract(&page[end..]).await;
+        if declared_decode_is_lossy || without_warnings.is_empty() {
+            assert_eq!(with, without, "{label}");
+            assert_eq!(with_warnings, without_warnings, "{label}");
+        }
+    }
+
+    // `x-user-defined` is read as windows-1252, as for `<meta>`.
+    let page = format!(r#"<?xml version="1.0" encoding="x-user-defined"?><p>{TEXT}</p>"#);
+    let (content, warnings) = extract(&encoding_rs::WINDOWS_1252.encode(&page).0).await;
+    assert_eq!(content.trim(), TEXT);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 #[tokio::test]
