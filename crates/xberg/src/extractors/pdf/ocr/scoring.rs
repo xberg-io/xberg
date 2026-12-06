@@ -1194,6 +1194,23 @@ pub(super) fn accept_or_reject_ocr_page(
 const RETAINED_NOISE_DISPOSITION: &str =
     "its text was retained. Set discard_suspected_ocr_noise to true to discard suspected noise.";
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const DISCARDED_TEXT_KEPT_TABLES_DISPOSITION: &str = "its text was discarded and its tables were kept.";
+
+/// The warning of a read that was refused as noise but whose tables were kept, from one of the
+/// "text was retained" warnings of that read.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn tables_kept_noise_warning(retained: crate::types::ProcessingWarning) -> crate::types::ProcessingWarning {
+    let stem = retained
+        .message
+        .strip_suffix(RETAINED_NOISE_DISPOSITION)
+        .unwrap_or(&retained.message);
+    crate::types::ProcessingWarning {
+        source: retained.source.clone(),
+        message: format!("{stem}{DISCARDED_TEXT_KEPT_TABLES_DISPOSITION}").into(),
+    }
+}
+
 /// Whether a warning says that the noisy text of its page was kept.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn is_retained_noise_warning(warning: &crate::types::ProcessingWarning) -> bool {

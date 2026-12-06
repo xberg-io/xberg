@@ -568,14 +568,29 @@ pub(super) async fn recover_image_xobjects(
 
 /// The warnings of a retry for a caller that refuses a read judged noise. A refused read is not
 /// kept, so the per-image "text was retained" warnings do not describe it; a caller that keeps the
-/// read keeps them all.
+/// read keeps them all. A refused read that still adds tables keeps one of them, reworded to say
+/// the text was discarded and the tables kept.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn warnings_after_gate(
     read_is_noise: bool,
+    adds_tables: bool,
     mut warnings: Vec<crate::types::ProcessingWarning>,
 ) -> Vec<crate::types::ProcessingWarning> {
-    if read_is_noise {
-        warnings.retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+    if !read_is_noise {
+        return warnings;
+    }
+    let tables_kept = adds_tables
+        .then(|| {
+            warnings
+                .iter()
+                .find(|warning| super::scoring::is_retained_noise_warning(warning))
+        })
+        .flatten()
+        .cloned()
+        .map(super::scoring::tables_kept_noise_warning);
+    warnings.retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+    if let Some(warning) = tables_kept {
+        warnings.insert(0, warning);
     }
     warnings
 }
