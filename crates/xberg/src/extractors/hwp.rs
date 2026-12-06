@@ -86,7 +86,7 @@ fn standalone_equation(text: &str) -> Option<&str> {
 }
 
 /// Build an `InternalDocument` from HWP structured model.
-fn build_hwp_internal_document(hwp_doc: &HwpDocument) -> InternalDocument {
+pub(crate) fn build_hwp_internal_document(hwp_doc: &HwpDocument) -> InternalDocument {
     let mut builder = InternalDocumentBuilder::new("hwp");
 
     if let Some(metadata) = build_metadata(hwp_doc.summary_info.as_ref()) {
@@ -96,6 +96,8 @@ fn build_hwp_internal_document(hwp_doc: &HwpDocument) -> InternalDocument {
     for section in &hwp_doc.sections {
         // Tables are recorded in reading order, each after the paragraph that anchors it
         // (#105/#236 read them from the model; they used to follow the whole section).
+        // `Section::tables` is ordered by `paragraphs_before` (see its invariant), so only
+        // the next table needs checking before each paragraph.
         let mut tables = section.tables.iter().filter(|table| !table.rows.is_empty()).peekable();
         for (index, para) in section.paragraphs.iter().enumerate() {
             while let Some(table) = tables.next_if(|table| table.paragraphs_before <= index) {
@@ -412,6 +414,97 @@ mod tests {
             order,
             vec!["table:first", "Title", "Body", "table:second", "Closing", "table:last"]
         );
+    }
+
+    /// The reading order of an internal document: paragraph text, and `table:<first cell>`
+    /// for each table.
+    fn reading_order(internal_doc: &InternalDocument) -> Vec<String> {
+        internal_doc
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { table_index } => {
+                    format!("table:{}", internal_doc.tables[table_index as usize].cells[0][0])
+                }
+                _ => element.text.clone(),
+            })
+            .collect()
+    }
+
+    fn text_paragraph(text: &str) -> Paragraph {
+        Paragraph {
+            text: Some(crate::extraction::hwp::model::ParaText {
+                content: text.to_string(),
+            }),
+            ..Paragraph::default()
+        }
+    }
+
+    fn two_by_two(cell: &str, paragraphs_before: usize) -> HwpTable {
+        HwpTable {
+            rows: vec![
+                vec![cell.to_string(), "x".to_string()],
+                vec!["y".to_string(), "z".to_string()],
+            ],
+            paragraphs_before,
+        }
+    }
+
+    #[test]
+    fn should_keep_source_order_for_tables_anchored_in_one_paragraph() {
+        let section = Section {
+            paragraphs: vec![text_paragraph("Intro"), text_paragraph("Outro")],
+            tables: vec![two_by_two("first", 1), two_by_two("second", 1)],
+        };
+        let hwp_doc = HwpDocument {
+            sections: vec![section],
+            ..HwpDocument::default()
+        };
+
+        let order = reading_order(&build_hwp_internal_document(&hwp_doc));
+
+        assert_eq!(order, vec!["Intro", "table:first", "table:second", "Outro"]);
+    }
+
+    #[test]
+    fn should_place_a_table_without_a_recorded_position_after_all_paragraphs() {
+        // A model serialized before `paragraphs_before` existed has no such field.
+        let legacy: HwpTable = serde_json::from_str(r#"{"rows": [["old", "x"], ["y", "z"]]}"#).unwrap();
+        assert_eq!(legacy.paragraphs_before, usize::MAX);
+
+        let section = Section {
+            paragraphs: vec![text_paragraph("Title"), text_paragraph("Body")],
+            tables: vec![legacy],
+        };
+        let hwp_doc = HwpDocument {
+            sections: vec![section],
+            ..HwpDocument::default()
+        };
+
+        let order = reading_order(&build_hwp_internal_document(&hwp_doc));
+
+        assert_eq!(order, vec!["Title", "Body", "table:old"]);
+    }
+
+    #[test]
+    fn should_skip_a_table_without_rows() {
+        let empty = HwpTable {
+            rows: Vec::new(),
+            paragraphs_before: 1,
+        };
+        let section = Section {
+            paragraphs: vec![text_paragraph("Only")],
+            tables: vec![empty, two_by_two("kept", 1)],
+        };
+        let hwp_doc = HwpDocument {
+            sections: vec![section],
+            ..HwpDocument::default()
+        };
+
+        let internal_doc = build_hwp_internal_document(&hwp_doc);
+
+        assert_eq!(internal_doc.tables.len(), 1);
+        assert_eq!(reading_order(&internal_doc), vec!["Only", "table:kept"]);
     }
 
     #[tokio::test]
