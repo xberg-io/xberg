@@ -325,25 +325,30 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
 ///
 /// - `\<` stays before an ASCII letter, `/`, `!` or `?`, which would start HTML or an autolink;
 /// - `\!` stays before `[`, which would start an image;
-/// - `\\` stays before ASCII punctuation, which its single backslash would escape.
+/// - `\\` stays before one of those kept escapes, which its single backslash would undo.
 fn unescape_prose_punctuation(input: &str) -> Cow<'_, str> {
-    let bytes = input.as_bytes();
-    let keeps_escape = |i: usize| {
+    fn keeps_escape(bytes: &[u8], i: usize) -> bool {
         let after = bytes.get(i + 2).copied();
         match bytes[i + 1] {
             b'<' => after.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?')),
             b'!' => after == Some(b'['),
-            b'\\' => after.is_some_and(|c| c.is_ascii_punctuation()),
+            b'\\' => {
+                after == Some(b'\\')
+                    && bytes.get(i + 3).is_some_and(|c| matches!(c, b'<' | b'!'))
+                    && keeps_escape(bytes, i + 2)
+            }
             b'>' | b'`' => false,
             _ => true,
         }
-    };
-    let Some(first) = (0..bytes.len().saturating_sub(1)).find(|&i| bytes[i] == b'\\' && !keeps_escape(i)) else {
+    }
+    let bytes = input.as_bytes();
+    let keeps_escape = |i: usize| keeps_escape(bytes, i);
+    if !input.contains('\\') {
         return Cow::Borrowed(input);
-    };
+    }
+    // ~keep one left-to-right scan: an escape pair is read as a whole, so the second backslash of `\\` starts nothing
     let mut out = String::with_capacity(input.len());
-    out.push_str(&input[..first]);
-    let mut i = first;
+    let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
             if !keeps_escape(i) {
@@ -362,7 +367,12 @@ fn unescape_prose_punctuation(input: &str) -> Cow<'_, str> {
         out.push(c);
         i += c.len_utf8();
     }
-    Cow::Owned(out)
+    // every stripped escape shortens the text
+    if out.len() == input.len() {
+        Cow::Borrowed(input)
+    } else {
+        Cow::Owned(out)
+    }
 }
 
 /// Append the `## Annotations` section to rendered output, when present.
@@ -758,7 +768,8 @@ mod tests {
             ),
             ("\\!beta \\![alt](x)", "!beta \\![alt](x)"),
             ("C:\\\\reports", "C:\\reports"),
-            ("\\\\\\<u \\\\\\_", "\\\\\\<u \\\\\\_"),
+            ("\\\\\\<u \\\\\\![x", "\\\\\\<u \\\\\\![x"),
+            ("a\\\\_b \\\\#", "a\\_b \\#"),
             ("\\`x\\` \\n", "`x` \\n"),
         ] {
             assert_eq!(unescape_prose_punctuation(input), expected, "{input}");
