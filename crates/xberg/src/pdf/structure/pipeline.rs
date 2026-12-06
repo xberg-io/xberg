@@ -4232,8 +4232,8 @@ type RowsKey = [Option<u32>; 2];
 /// the labels that share them, not once for each label.
 #[derive(Default)]
 struct RowReadings {
-    row_lefts: std::collections::HashMap<RowsKey, Vec<f32>>,
-    readings: std::collections::HashMap<(usize, usize, RowsKey), BaselineReading>,
+    row_lefts: ahash::AHashMap<RowsKey, Vec<f32>>,
+    readings: ahash::AHashMap<(usize, usize, RowsKey), BaselineReading>,
     /// How many sorted edge lists and baseline readings were built, for the test of the reuse.
     #[cfg(test)]
     passes: usize,
