@@ -77,12 +77,14 @@ fn flush_run(text: &str, run: &mut Vec<Token>, spans: &mut Vec<(u32, u32)>) {
 fn emit_piece(text: &str, mut piece: Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     let leading = piece
         .iter()
-        .take_while(|token| token.role == Role::Operator && !text[token.start..token.end].starts_with(['(', '[', '{']))
+        .take_while(|token| {
+            token.role == Role::Operator && !text[token.start..token.end].starts_with(['(', '[', '{', ']'])
+        })
         .count();
     piece.drain(..leading);
     let keep = piece
         .iter()
-        .rposition(|token| token.role != Role::Operator || text[token.start..token.end].ends_with([')', ']', '}']))
+        .rposition(|token| token.role != Role::Operator || text[token.start..token.end].ends_with([')', ']', '}', '[']))
         .map_or(0, |last| last + 1);
     piece.truncate(keep);
     let qualifies = !run_has_stray_number(text, &piece)
@@ -1055,6 +1057,10 @@ mod tests {
     fn should_pair_a_reversed_interval() {
         assert_eq!(spans("then x \u{2208} ]0, 1[ is true."), ["x \u{2208} ]0, 1["]);
         assert!(spans("then x \u{2208} ]0, 1, 2[ is true.").is_empty());
+        assert_eq!(spans("then x \u{2208} ]0, 1 [ is true."), ["x \u{2208} ]0, 1 ["]);
+        assert_eq!(spans("then x = 1 + ]0, 1 [ is true."), ["x = 1 + ]0, 1 ["]);
+        assert_eq!(spans("then ] 0, 1[ = y is true."), ["] 0, 1[ = y"]);
+        assert_eq!(spans("then ] 0, 1 [ = y is true."), ["] 0, 1 [ = y"]);
     }
 
     #[test]
