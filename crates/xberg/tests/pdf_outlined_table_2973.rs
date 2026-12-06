@@ -11,6 +11,7 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, OutputFormat
 
 const TABLE: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/table.pdf");
 const SHORT: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/short-heading.pdf");
+const MARGIN_RULES: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/margin-rules.pdf");
 const GEOMETRY: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/geometry.pdf");
 const HEADLESS: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/headless.pdf");
 const PROSE: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/prose.pdf");
@@ -165,6 +166,29 @@ async fn outlined_table_controls_preserve_route_and_multiplicity() {
                 method
             };
             assert_eq!(document.extraction_method, Some(method), "{format:?} {label}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn auto_reads_outlined_table_when_the_only_native_text_is_in_the_margins() {
+    let body = ROWS.join("\n");
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let document = read(MARGIN_RULES, format.clone(), false, false).await;
+        let [first, second] = document.pages.as_deref().expect("page output requested") else {
+            panic!("expected two pages");
+        };
+        let (mut actual, mut expected) = (tokens(&first.content), tokens(PROSE_BODY));
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{format:?} page 1 keeps its text layer");
+        // OCR also reads the asterisk rules as stray letters, so every table token must be present
+        // once, and the stray letters are not compared. ~keep
+        let mut actual = tokens(&second.content);
+        for token in tokens(&body) {
+            let found = actual.iter().position(|candidate| *candidate == token);
+            assert!(found.is_some(), "{format:?} page 2 lost {token}");
+            actual.swap_remove(found.unwrap());
         }
     }
 }
