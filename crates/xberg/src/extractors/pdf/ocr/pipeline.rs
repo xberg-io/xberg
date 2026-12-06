@@ -9504,14 +9504,15 @@ async fn run_ocr_pipeline_stages(
                 ));
             }
 
-            let detail = if stage_failures.is_empty() {
+            let causes = stage_failures
+                .iter()
+                .map(|(backend, error)| format!("{backend}: {error}"))
+                .chain(escalation_skips.first().cloned())
+                .collect::<Vec<_>>()
+                .join("; ");
+            let detail = if causes.is_empty() {
                 String::new()
             } else {
-                let causes = stage_failures
-                    .iter()
-                    .map(|(backend, error)| format!("{backend}: {error}"))
-                    .collect::<Vec<_>>()
-                    .join("; ");
                 format!(" ({causes})")
             };
             const HEADLINE: &str = "All OCR pipeline backends failed";

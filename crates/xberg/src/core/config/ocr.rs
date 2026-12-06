@@ -1114,8 +1114,10 @@ pub struct OcrConfig {
     /// is escalation. [`VlmFallbackPolicy::Always`] or a directly selected `vlm` backend makes
     /// VLM primary. The allowance applies only to escalation.
     ///
-    /// Page OCR, whole-document OCR, retries and region reads share the allowance. Later reads
-    /// of an admitted page reuse its slot. A multi-page read proceeds only when every page fits.
+    /// Page OCR, whole-document OCR, retries and region reads share the allowance. A page takes
+    /// its slot when it is admitted, before the provider call, and keeps it if that call fails.
+    /// Later reads of an admitted page reuse its slot. Has no effect on wasm32, which has no VLM
+    /// route. A multi-page read proceeds only when every page fits.
     /// On refusal, extraction retains usable local OCR or native text when available and records
     /// an `ocr_pipeline` warning. `Some(0)` disables escalation and `None` leaves it unlimited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
