@@ -127,10 +127,12 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
             .unwrap_or(header.is_compressed());
         let data = if compressed {
             match reader::decompress_stream(&stored, limits.max_content_size.min(decompressed_budget)) {
-                // `decompress_stream` hands back data that is neither raw deflate nor zlib unchanged.
-                Ok(out) if !stored.is_empty() && out == stored => {
+                // `decompress_stream` hands back data that is neither raw deflate nor zlib, a truncated stream
+                // included, unchanged; an empty stream holds no picture either.
+                Ok(out) if out == stored => {
                     doc.warnings.push(format!(
-                        "HWP picture stream '{path}' is marked compressed but is not deflate data and was skipped"
+                        "HWP picture stream '{path}' is marked compressed but holds no complete deflate data and was \
+                         skipped"
                     ));
                     continue;
                 }
@@ -467,15 +469,19 @@ mod tests {
             &[
                 ("BIN0001.png", b"\xff\xff not deflate".to_vec()),
                 ("BIN0002.png", deflate(PNG)),
+                ("BIN0003.png", deflate(PNG)[..8].to_vec()),
+                ("BIN0004.png", Vec::new()),
             ],
         );
         let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
         assert_eq!(images(&doc), [("BinData/BIN0002.png", PNG)]);
-        assert!(
-            doc.warnings.iter().any(|w| w.contains("BinData/BIN0001.png")),
-            "{:?}",
-            doc.warnings
-        );
+        for skipped in ["BIN0001", "BIN0003", "BIN0004"] {
+            assert!(
+                doc.warnings.iter().any(|w| w.contains(skipped)),
+                "{skipped}: {:?}",
+                doc.warnings
+            );
+        }
     }
 
     #[test]
