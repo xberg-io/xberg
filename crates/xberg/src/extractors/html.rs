@@ -1347,9 +1347,11 @@ impl SyncExtractor for HtmlExtractor {
         let _span = tracing::debug_span!("extract_html", element_count = tracing::field::Empty,).entered();
 
         // A page that is not UTF-8 is decoded in the encoding its byte order mark or `<meta>`
-        // declares. Without a declaration it still extracts, but every undecodable byte has
-        // become U+FFFD by the time anything downstream sees it, so the caller is told the text
-        // was mangled instead of being handed silent mojibake (#171). ~keep
+        // declares. Without a declaration it goes through the decoder plain text uses: with
+        // `quality` that detects the encoding (as browsers do for an undeclared page, which
+        // matters for pages saved without the HTTP header that named their charset);
+        // without it every undecodable byte becomes U+FFFD. Either way the caller is told
+        // when characters were replaced instead of being handed silent mojibake (#171). ~keep
         let (html, decoded_lossily) = match utf8_validation::from_utf8(content) {
             Ok(valid) => (valid.to_string(), false),
             Err(_) => match declared_html_encoding(content) {
@@ -1357,7 +1359,11 @@ impl SyncExtractor for HtmlExtractor {
                     let (text, _, had_errors) = encoding.decode(content);
                     (text.into_owned(), had_errors)
                 }
-                None => (String::from_utf8_lossy(content).into_owned(), true),
+                None => {
+                    let outcome = crate::utils::decode_if_mostly_utf8(content)
+                        .unwrap_or_else(|| crate::utils::decode_with_provenance(content, None));
+                    (outcome.text, outcome.replaced_characters)
+                }
             },
         };
 

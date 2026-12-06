@@ -24,6 +24,14 @@ pub async fn extract(input: ExtractInput, config: &ExtractionConfig) -> Result<E
     DEFAULT_ENGINE.extract(input, config).await
 }
 
+/// Extract one input with per-input options, preserving single-document diagnostics and timeouts.
+pub async fn extract_with_input_options(
+    input: ExtractInputWithOptions,
+    config: &ExtractionConfig,
+) -> Result<ExtractionResult> {
+    DEFAULT_ENGINE.extract_with_input_options(input, config).await
+}
+
 /// Extract one PDF bytes input with layout inference restricted to explicit 1-based pages. ~keep
 ///
 /// This call enables layout on the native PDF route even when ordinary extraction leaves it disabled.

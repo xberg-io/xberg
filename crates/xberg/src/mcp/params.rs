@@ -119,10 +119,15 @@ fn extract_input_schema(_generator: &mut schemars::SchemaGenerator) -> schemars:
 
 fn extract_inputs_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     let mut input_schema = extract_input_schema(generator);
-    input_schema
+    let properties = input_schema
         .ensure_object()
         .get_mut("properties")
-        .expect("input properties exist")["use_layout_for_markdown"] = serde_json::json!({
+        .expect("input properties exist");
+    properties["pdf_page_limit"] = serde_json::json!({
+        "type": "integer", "minimum": 1,
+        "description": "Extract at most this many physical pages of this PDF input."
+    });
+    properties["use_layout_for_markdown"] = serde_json::json!({
         "type": "boolean",
         "description": "Override native PDF layout for Markdown for this input. Omit to inherit the batch setting."
     });

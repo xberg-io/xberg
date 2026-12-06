@@ -6,6 +6,10 @@ use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OutputFormat, Pag
 use xberg::types::ExtractedDocument;
 
 fn extract_markdown(fixture: &str) -> ExtractedDocument {
+    extract_markdown_with(fixture, false)
+}
+
+fn extract_markdown_with(fixture: &str, keep_white_text: bool) -> ExtractedDocument {
     let path = helpers::get_test_file_path(fixture);
     assert!(path.is_file(), "public PDF fixture is missing: {}", path.display());
     let config = ExtractionConfig {
@@ -20,6 +24,10 @@ fn extract_markdown(fixture: &str) -> ExtractedDocument {
         pages: Some(PageConfig {
             extract_pages: true,
             insert_page_markers: true,
+            ..Default::default()
+        }),
+        pdf_options: Some(xberg::core::config::PdfConfig {
+            keep_white_text,
             ..Default::default()
         }),
         ..Default::default()
@@ -88,7 +96,8 @@ fn redfish_bay_row_carries_its_take_rate_on_page_13() {
 
 #[test]
 fn federal_register_preserves_the_rotated_stamp_on_page_8() {
-    let document = extract_markdown("vendored/pdfplumber/pdf/federal-register-2020-17221.pdf");
+    // The stamp is white text over unpainted page area, which the default hidden-text policy drops.
+    let document = extract_markdown_with("vendored/pdfplumber/pdf/federal-register-2020-17221.pdf", true);
     let markdown = markdown_page(&document.content, 8);
     let count = markdown
         .lines()

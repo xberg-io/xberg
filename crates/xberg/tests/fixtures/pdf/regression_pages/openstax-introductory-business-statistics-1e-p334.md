@@ -14,9 +14,9 @@ c. Find the 80<sup>th</sup> percentile of the distribution of the average of 49 
 
 51. According to the Internal Revenue Service, the average length of time for an individual to complete (keep records for, learn, prepare, copy, assemble, and send) IRS Form 1040 is 10.53 hours (without any attached schedules). The distribution is unknown. Let us assume that the standard deviation is two hours. Suppose we randomly sample 36 taxpayers.
 
-a. In words, *Χ* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; –
+a. In words, *Χ* = _____________ –
 
-b. In words, *X* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; –
+b. In words, *X* = _____________ –
 
 c. *X* \~ &#95;&#95;&#95;&#95;&#95;(&#95;&#95;&#95;&#95;&#95;,&#95;&#95;&#95;&#95;&#95;)
 
@@ -36,11 +36,11 @@ d. Find the median of the average running times.
 
 53. The length of songs in a collector's iTunes album collection is uniformly distributed from two to 3.5 minutes. Suppose we randomly pick five albums from the collection. There are a total of 43 songs on the five albums.
 
-a. In words, *Χ* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;
+a. In words, *Χ* = _________
 
-b. *Χ* \~ &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; –
+b. *Χ* \~ _____________ –
 
-c. In words, *X* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; –
+c. In words, *X* = _____________ –
 
 d. *X* \~ &#95;&#95;&#95;&#95;&#95;(&#95;&#95;&#95;&#95;&#95;,&#95;&#95;&#95;&#95;&#95;)
 
@@ -50,13 +50,13 @@ f. The IQR(interquartile range) for the average song length is from &#95;&#95;&#
 
 54. In 1940 the average size of a U.S. farm was 174 acres. Let's say that the standard deviation was 55 acres. Suppose we randomly survey 38 farmers from 1940.
 
-a. In words, *Χ* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; -
+a. In words, *Χ* = _____________ -
 
-b. In words, *X* = &#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95;&#95; –
+b. In words, *X* = _____________ –
 
 c. *X* \~ &#95;&#95;&#95;&#95;&#95;(&#95;&#95;&#95;&#95;&#95;,&#95;&#95;&#95;&#95;&#95;) –
 
-d. The IQR for *X* is from &#95;&#95;&#95;&#95;&#95;&#95;&#95; acres to &#95;&#95;&#95;&#95;&#95;&#95;&#95; acres.
+d. The IQR for *X* is from _______ acres to _______ acres.
 
 55. Determine which of the following are true and which are false. Then, in complete sentences, justify your answers. –
 

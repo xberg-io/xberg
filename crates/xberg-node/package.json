@@ -17,19 +17,21 @@
     "type": "git",
     "url": "git+https://github.com/xberg-io/xberg.git"
   },
-  "main": "index.js",
+  "main": "loader.cjs",
   "types": "index.d.ts",
   "exports": {
     ".": {
       "types": "./index.d.ts",
-      "import": "./index.mjs",
-      "require": "./index.js",
-      "default": "./index.js"
+      "import": "./loader.mjs",
+      "require": "./loader.cjs",
+      "default": "./loader.cjs"
     }
   },
   "files": [
     "index.js",
     "binding.cjs",
+    "loader.cjs",
+    "loader.mjs",
     "index.mjs",
     "index.d.ts",
     "*.node"

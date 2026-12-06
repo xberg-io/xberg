@@ -521,7 +521,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
     run_pipeline_from_extractor(
         doc,
         config,
-        false,
+        None,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -544,7 +544,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
 pub(crate) async fn run_pipeline_from_extractor(
     doc: InternalDocument,
     config: &ExtractionConfig,
-    builtin_html_origin: bool,
+    builtin_extractor: Option<&str>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -559,7 +559,7 @@ pub(crate) async fn run_pipeline_from_extractor(
             doc,
             config,
             ProcessorSource::Global,
-            builtin_html_origin,
+            builtin_extractor,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -585,7 +585,7 @@ async fn run_pipeline_with_isolated_registry(
         doc,
         config,
         ProcessorSource::Isolated(state),
-        false,
+        None,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -633,7 +633,7 @@ async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
     processor_source: ProcessorSource,
-    _builtin_html_origin: bool,
+    builtin_extractor: Option<&str>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -642,6 +642,20 @@ async fn run_pipeline_impl(
     ))]
     placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
 ) -> Result<ExtractedDocument> {
+    let source_page_count = if builtin_extractor == Some("pdf-extractor")
+        && config
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.pdf_page_limit.is_some())
+        && doc
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "pdf_page_limit")
+    {
+        doc.take_source_page_count()
+    } else {
+        None
+    };
     // Embedding a long cut-short document runs for minutes and would carry the pages already read
     // past the grace period into a hard Timeout; the chunks stay, without vectors. ~keep
     let without_vectors;
@@ -660,7 +674,7 @@ async fn run_pipeline_impl(
         config
     };
     #[cfg(feature = "redaction")]
-    let replace_html_djot = _builtin_html_origin
+    let replace_html_djot = builtin_extractor == Some("html-extractor")
         && config.output_format == crate::core::config::OutputFormat::Djot
         && crate::extraction::derive::surfaces::has_structured_html_djot_prerender(&doc);
 
@@ -1051,7 +1065,7 @@ async fn run_pipeline_impl(
     // ordering note on this function's doc comment (#213).
     execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1226,7 +1240,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     // ordering note on `run_pipeline`'s doc comment (#213).
     execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, None);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1254,7 +1268,11 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
 /// page tree up front), and finally `0` for inputs that are not page-addressable
 /// (plain text, etc.). Table and image counts are the lengths of the
 /// already-populated collections.
-fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after_ocr: usize) {
+fn populate_document_counts(
+    result: &mut ExtractedDocument,
+    images_dropped_after_ocr: usize,
+    source_page_count: Option<u32>,
+) {
     // ~keep `counts.pages` is documented as the SOURCE document's page count, so the format's own
     // count is a floor and not merely a last resort. Page tracking counts the pages that produced
     // content, which is fewer than the document has whenever a page yields none: with OCR off, a
@@ -1274,7 +1292,7 @@ fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after
         (None, declared) => declared.unwrap_or(0),
     };
     result.counts = crate::types::DocumentCounts {
-        pages,
+        pages: source_page_count.map_or(pages, |total| total as usize),
         tables: result.tables.len(),
         images: result.images.as_ref().map_or(images_dropped_after_ocr, Vec::len),
     };

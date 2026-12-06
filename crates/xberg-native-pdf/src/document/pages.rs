@@ -15,7 +15,18 @@ impl PdfDocument {
         matches!(self.load_object(reference), Ok(resolved) if !matches!(resolved, Object::Null | Object::Reference(_)))
     }
 
-    /// Get the number of pages in the document.
+    /// Restrict subsequent page reads to a prefix. Returns the original count when truncated.
+    /// Call once on a freshly opened, authenticated document, before starting page work.
+    pub fn limit_pages(&mut self, limit: usize) -> Result<Option<usize>> {
+        let count = self.page_count()?;
+        if limit < count {
+            self.page_limit = Some(limit);
+            return Ok(Some(count));
+        }
+        Ok(None)
+    }
+
+    /// Get the number of visible pages in the document.
     ///
     /// This function:
     /// 1. Loads the catalog (root object)
@@ -39,6 +50,9 @@ impl PdfDocument {
     /// # Ok::<(), xberg_native_pdf::error::Error>(())
     /// ```
     pub fn page_count(&self) -> Result<usize> {
+        if let Some(count) = self.page_limit {
+            return Ok(count);
+        }
         let primary: Result<usize> = match self.get_page_count_standard() {
             Ok(count) => {
                 tracing::debug!(target: LOG_TARGET, "Page count from /Count: {}", count);
@@ -490,6 +504,11 @@ impl PdfDocument {
 
     /// Like [`Self::get_page`] but shares the cached page dictionary instead of deep-copying it.
     pub(crate) fn get_page_shared(&self, page_index: usize) -> Result<Arc<Object>> {
+        if self.page_limit.is_some_and(|count| page_index >= count) {
+            return Err(Error::InvalidPdf(format!(
+                "Page index {page_index} exceeds extraction range"
+            )));
+        }
         // Check page cache first — page tree is static per §7.7.3.2 ~keep
         let cached = self.page_cache.lock_or_recover().get(&page_index).cloned();
         if let Some(cached) = cached {
@@ -726,6 +745,9 @@ impl PdfDocument {
 
                 if let Some(kids) = node_dict.get("Kids").and_then(|obj| obj.as_array()) {
                     for kid in kids {
+                        if self.page_limit.is_some_and(|count| *page_index >= count) {
+                            break;
+                        }
                         if let Some(kid_ref) = kid.as_reference()
                             && let Err(error) =
                                 self.collect_all_pages(kid_ref, page_index, inherited, visited, depth + 1)
@@ -1063,6 +1085,11 @@ impl PdfDocument {
     ///
     /// This is used by outline and annotations to find page references.
     pub(crate) fn get_page_ref(&self, page_index: usize) -> Result<ObjectRef> {
+        if self.page_limit.is_some_and(|count| page_index >= count) {
+            return Err(Error::InvalidPdf(format!(
+                "Page index {page_index} exceeds extraction range"
+            )));
+        }
         let catalog = self.catalog()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),

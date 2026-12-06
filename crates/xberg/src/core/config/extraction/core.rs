@@ -572,6 +572,15 @@ pub struct ExtractionConfig {
     #[cfg_attr(alef, alef(skip))]
     pub archive_budget: Option<std::sync::Arc<crate::extractors::security::ArchiveBudget>>,
 
+    /// Page allowance of automatic VLM escalation for one document, installed by the PDF and
+    /// image extractors from `ocr.vlm_escalation_max_pages` and inherited through the config each
+    /// OCR pass, retry and layout-region read of the document runs with. Internal state, not
+    /// configuration.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub vlm_escalation_budget: Option<std::sync::Arc<crate::extractors::security::VlmEscalationBudget>>,
+
     /// Transient source-filename hint for extension-based language detection.
     ///
     /// Set internally during extraction (from `ExtractInput::filename` or a
@@ -697,6 +706,7 @@ impl Default for ExtractionConfig {
             cancel_token: None,
             pdf_region_ocr_calls: None,
             archive_budget: None,
+            vlm_escalation_budget: None,
             source_name: None,
         }
     }
@@ -1234,6 +1244,16 @@ impl ExtractionConfig {
         Ok(())
     }
 
+    /// Prevent an input's PDF page limit from reaching PDFs embedded in a different input format.
+    pub(crate) fn without_pdf_limit_for_other_formats(&self, mime: &str) -> Option<Box<Self>> {
+        if mime == "application/pdf" || self.cancel_token.as_ref()?.pdf_page_limit.is_none() {
+            return None;
+        }
+        let mut config = Box::new(self.clone());
+        config.cancel_token.as_mut()?.pdf_page_limit = None;
+        Some(config)
+    }
+
     /// Returns the effective disable-OCR value, accounting for both the top-level
     /// `disable_ocr` flag and the `ocr.enabled` shorthand on [`OcrConfig`].
     ///
@@ -1575,6 +1595,35 @@ mod tests {
             "ensure_cancel_token must keep the SAME token (a clone of the same Arc), not \
              install an unrelated one that never observes the caller's cancel() call"
         );
+    }
+
+    /// The per-input PDF page limit travels on the token, so installing or keeping a token
+    /// for a timeout must not drop it.
+    #[test]
+    fn ensure_cancel_token_keeps_the_pdf_page_limit_of_a_supplied_token() {
+        let mut token = crate::cancellation::CancellationToken::new();
+        token.pdf_page_limit = Some(2);
+        let mut config = ExtractionConfig {
+            extraction_timeout_secs: Some(30),
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        config.ensure_cancel_token();
+        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
+    }
+
+    #[test]
+    fn without_pdf_limit_for_other_formats_clears_only_for_non_pdf() {
+        let mut token = crate::cancellation::CancellationToken::new();
+        token.pdf_page_limit = Some(2);
+        let config = ExtractionConfig {
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        assert!(config.without_pdf_limit_for_other_formats("application/pdf").is_none());
+        let scoped = config.without_pdf_limit_for_other_formats("application/zip").unwrap();
+        assert_eq!(scoped.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), None);
+        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
     }
 
     /// Without a configured timeout, no internal timeout path needs an automatically

@@ -29,6 +29,15 @@ uv run --no-project --with reportlab==4.4.4 --with fonttools==4.60.1 python vect
 - `prose.pdf` `17e892a4db189dd5d5588a78eb11a98aa5d9fe4ec284a815af28587f3cc67d39`
 - `headless.pdf` `390bef0cfcf85ec8ca1eb5551b17aca78fc18724e66d1ca1c0b50f68460e5cbd`
 
+`margin-rules.pdf` has two pages. Page 1 is an ordinary text page. Page 2 is the same table. Its only native text is a header
+in the top margin and the same header in the bottom margin, each a line of words between two rules of 30 asterisks:
+
+```sh
+uv run --no-project --with reportlab==4.4.4 --with fonttools==4.60.1 python vector_table.py table margin-rules.pdf 10 stars
+```
+
+- `margin-rules.pdf` `658558ede5fdb092db1d7b54388c1fd75ce0e7791f2fed991d76a0ac5184df31`
+
 The geometry control has seven filled bars below the native heading. The prose
 control uses the reporter's positive 12 pt outlined-prose variant. The headless
 control uses the same table paths with no native heading.

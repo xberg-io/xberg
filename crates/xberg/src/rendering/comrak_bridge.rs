@@ -69,19 +69,28 @@ fn mk_text<'a>(arena: &'a comrak::Arena<'a>, text: &str) -> &'a AstNode<'a> {
 /// the source's underscore survives; comrak's own writer escapes the `&` of an entity written in a
 /// text node, and `finish_markdown` strips a `\_`, so the reference is a `Raw` node, as the math
 /// escaper writes its own. NACA report 1135 p. 8's `uau2--_a,2=P2--P_` is one such run: read as
-/// prose its underscores vanished. An underscore inside a word (`full_join`) cannot open emphasis
-/// and is left alone.
+/// prose its underscores vanished. A run of underscores opens emphasis only when no alphanumeric
+/// precedes it and a non-space follows it, so an underscore inside a word (`full_join`) and a
+/// fill-in blank (`Name: ______ `) are left alone.
 fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: &str) {
     let normalized = normalize_text(text);
     let mut start = 0usize;
     let mut before = None;
+    let mut run_opens = false;
     for (index, ch) in normalized.char_indices() {
-        if ch == '_' && !before.is_some_and(char::is_alphanumeric) {
-            if start < index {
-                parent.append(mk_text(arena, &normalized[start..index]));
+        if ch == '_' {
+            if before != Some('_') {
+                let after = normalized[index..].trim_start_matches('_').chars().next();
+                run_opens =
+                    !before.is_some_and(char::is_alphanumeric) && after.is_some_and(|next| !next.is_whitespace());
             }
-            parent.append(mk(arena, NodeValue::Raw("&#95;".to_string())));
-            start = index + ch.len_utf8();
+            if run_opens {
+                if start < index {
+                    parent.append(mk_text(arena, &normalized[start..index]));
+                }
+                parent.append(mk(arena, NodeValue::Raw("&#95;".to_string())));
+                start = index + ch.len_utf8();
+            }
         }
         before = Some(ch);
     }

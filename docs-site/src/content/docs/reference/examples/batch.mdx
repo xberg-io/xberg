@@ -44,3 +44,51 @@ let inputs = """
 """
 let result = try await extractBatchWithInputOptionsJson(inputs, "{}")
 ```
+
+## Read the first pages of a PDF
+
+Set `pdf_page_limit` on an input to extract its first N physical pages. Blank
+pages count toward the limit. The same input options work with bytes and URIs.
+In REST `/extract` requests and MCP `extract_batch` calls, set `pdf_page_limit`
+on the input object. For `xberg batch`, set it in that input's entry in the
+`--file-configs` JSON map.
+
+```python
+from xberg import (
+    ExtractInput, ExtractInputWithOptions, ExtractionConfig,
+    extract_batch_with_input_options,
+)
+
+pdf = ExtractInput(kind="uri", uri="report.pdf")
+preview = ExtractInputWithOptions(input=pdf, pdf_page_limit=2)
+full = ExtractInputWithOptions(input=pdf)
+config = ExtractionConfig()
+single = await extract_batch_with_input_options([preview], config)
+batch = await extract_batch_with_input_options([preview, full], config)
+```
+
+The WebAssembly binding takes a JavaScript `bigint` for this field. Set `options.pdfPageLimit = 2n` on a
+`WasmExtractInputWithOptions` instance to request the first two pages.
+
+In Java and Kotlin (Android), pass the input options to `Xberg.extractBatchWithInputOptionsJson`.
+Both bindings retain the two-field `ExtractInputWithOptions` API.
+
+```java
+var config = ExtractionConfig.builder().build();
+var result = Xberg.extractBatchWithInputOptionsJson("""
+    [{"input":{"kind":"uri","uri":"file:///data/report.pdf"},"pdf_page_limit":2}]
+    """, config);
+```
+
+In Go, use `ExtractBatchWithPageLimits` for a batch with page limits. Each
+`ExtractInputWithPageLimit` embeds the existing `ExtractInputWithOptions` and
+accepts an optional `PdfPageLimit` pointer. Omit the pointer to read the full PDF.
+
+When a PDF has more pages than requested, the result includes one
+`pdf_page_limit` processing warning with the extracted and skipped ranges and the
+original page count. `counts.pages` reports that original count even when PDF metadata
+extraction is disabled. Omitting the limit reads the full document. Specify a
+positive page count. The security limit `max_pages` applies to the full PDF.
+When a PDF is truncated, `form_fields` includes AcroForm fields associated with
+widgets on the retained pages. A shared button field includes a selection only if a retained widget is selected.
+XFA fields have no page attribution and are omitted.

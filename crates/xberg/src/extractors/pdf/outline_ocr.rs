@@ -1,14 +1,18 @@
+use super::extraction::OutlinedPages;
 use crate::core::config::{ExtractionConfig, OcrStrategy};
+use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
 use crate::types::PageBoundary;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
+use xberg_native_pdf::layout::TextSpan;
 
 const MAX_NATIVE_NONSPACE: usize = 200;
 const MAX_CANDIDATE_PAGES: usize = 32;
-// An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a full page of rows. ~keep
-const MAX_PAGE_BYTES: usize = 6 * 1024 * 1024;
-const MAX_PAGE_OPERATORS: usize = 160_000;
+// An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
+// The operator ceiling equals the parser's own ceiling. ~keep
+const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PAGE_OPERATORS: usize = 1_000_000;
 const MIN_CONTOURS_PER_ROW: usize = 16;
 const MIN_PROSE_ROWS: usize = 3;
 const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
@@ -30,12 +34,13 @@ pub(super) fn candidates(
     config: &ExtractionConfig,
     text: &str,
     boundaries: &[PageBoundary],
-) -> Vec<u32> {
+) -> OutlinedPages {
     if !requested(config, text) {
-        return Vec::new();
+        return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
-    boundaries
+    let mut pages = OutlinedPages::default();
+    for (page, margin_only) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
         .filter_map(|boundary| {
@@ -52,10 +57,70 @@ pub(super) fn candidates(
         .take(MAX_CANDIDATE_PAGES)
         .filter_map(|(page, nonspace)| {
             let index = page.checked_sub(1)? as usize;
-            let outlined = outline_rows(doc, index, nonspace).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-            (outlined || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index))).then_some(page)
+            let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
+            let outlined = outline_rows(doc, index, allowance).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
+            (outlined || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
+                .then_some((page, margin_only))
         })
-        .collect()
+    {
+        if margin_only {
+            pages.margin_only.push(page);
+        } else {
+            pages.sparse_body.push(page);
+        }
+    }
+    pages
+}
+
+/// The native text a page may hold before the ink must outweigh it, and whether the page holds visible
+/// margin text only. A page with body text keeps its whole allowance; a page with margin text only
+/// claims none, so that a running header does not raise the ink the page needs. A page whose spans
+/// cannot be read is judged by its whole text. ~keep
+fn native_allowance(body: Option<usize>, nonspace: usize) -> (usize, bool) {
+    let body = body.unwrap_or(nonspace);
+    (if body == 0 { 0 } else { nonspace }, body == 0)
+}
+
+/// Non-space characters of the page's own text: spans that are not artifact-typed and do not lie
+/// wholly inside the top or bottom margin band. Text the reader cannot see counts as the page's own
+/// wherever it sits, so a page whose margin holds only hidden text is not margin-only: OCR cannot
+/// read that text, so that page keeps the check that the OCR read holds every native line. `None`
+/// when the page cannot be read or has no spans.
+fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
+    let (_, bottom, _, top) = doc.get_page_media_box(index).ok()?;
+    let spans = doc.extract_spans(index).ok()?;
+    if spans.is_empty() {
+        return None;
+    }
+    let band = (top - bottom) * RUNNING_MARGIN_BAND_FRACTION;
+    let body = nonspace(
+        own_spans(&spans).filter(|span| span.bbox.y < top - band && span.bbox.y + span.bbox.height > bottom + band),
+    );
+    if body == 0 && hides_text(doc, index, &spans) {
+        return Some(nonspace(own_spans(&spans)));
+    }
+    Some(body)
+}
+
+/// Spans that are not artifact-typed.
+fn own_spans(spans: &[TextSpan]) -> impl Iterator<Item = &TextSpan> {
+    spans.iter().filter(|span| span.artifact_type.is_none())
+}
+
+fn nonspace<'a>(spans: impl Iterator<Item = &'a TextSpan>) -> usize {
+    spans
+        .map(|span| span.text.chars().filter(|c| !c.is_whitespace()).count())
+        .sum()
+}
+
+/// Whether the page holds non-artifact text that paints nothing: white text, or text in render mode 3
+/// or 7. The painting read leaves out the render-mode text and reads white text under the same rule,
+/// so its shorter count shows that text.
+fn hides_text(doc: &PdfDocument, index: usize, spans: &[TextSpan]) -> bool {
+    own_spans(spans).any(|span| span.color.is_white())
+        || doc
+            .extract_painting_spans(index)
+            .is_ok_and(|painting| nonspace(own_spans(&painting)) < nonspace(own_spans(spans)))
 }
 
 fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
@@ -64,9 +129,7 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Opti
     }
     let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
     let page_bounds = Rect::new(left, bottom, right - left, top - bottom);
-    let paths = doc
-        .extract_bounded_page_local_paths(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
-        .ok()?;
+    let paths = doc.extract_bounded_page_filled_paths(index, MAX_PAGE_BYTES).ok()?;
     let contours = filled_contours(&paths);
     let min_contours = (MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS).max(native_nonspace * MIN_CONTOURS_PER_NATIVE_CHARACTER);
     if contours.len() < min_contours {
@@ -85,17 +148,25 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Opti
         return None;
     }
 
-    let rows = aligned_rows(contours);
-    Some(
-        rows.into_iter()
-            .filter(|(row, count)| {
-                *count >= MIN_CONTOURS_PER_ROW
-                    && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
-                    && page_bounds.contains_rect(row)
-                    && native_boxes.iter().all(|bounds| !row.intersects(bounds))
-            })
-            .count(),
-    )
+    let rows = aligned_rows(contours)
+        .into_iter()
+        .filter(|(row, count)| {
+            *count >= MIN_CONTOURS_PER_ROW
+                && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
+                && page_bounds.contains_rect(row)
+                && native_boxes.iter().all(|bounds| !row.intersects(bounds))
+        })
+        .count();
+    // The strict read that proves the paths complete runs last, and only on a page whose filled paths
+    // show rows of outlined text: such a page goes to OCR, which costs far more than this read. ~keep
+    if rows >= MIN_PROSE_ROWS
+        && !doc
+            .bounded_page_local_read_passes(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS)
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    Some(rows)
 }
 
 fn filled_contours(paths: &[PathContent]) -> Vec<Rect> {
@@ -166,4 +237,243 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_with_content(content: &str) -> PdfDocument {
+        page_with_media_box("0 0 612 792", content)
+    }
+
+    fn page_with_media_box(media_box: &str, content: &str) -> PdfDocument {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Contents 4 0 R \
+                 /Resources << /Font << /F1 5 0 R >> >> >>"
+            ),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        PdfDocument::from_bytes(pdf).unwrap()
+    }
+
+    fn text_at(y: u32, text: &str) -> String {
+        format!("BT /F1 10 Tf 72 {y} Td ({text}) Tj ET\n")
+    }
+
+    #[test]
+    fn text_inside_the_top_and_bottom_bands_is_not_body_text() {
+        let page = page_with_content(&(text_at(750, "Running header") + &text_at(40, "Page 7")));
+        assert_eq!(body_nonspace(&page, 0), Some(0));
+    }
+
+    #[test]
+    fn white_text_inside_a_band_is_body_text() {
+        let page = page_with_content(&format!("1 g {}", text_at(760, "Whiteheading")));
+        page.set_keep_white_text(true);
+        assert_eq!(body_nonspace(&page, 0), Some("Whiteheading".len()));
+    }
+
+    #[test]
+    fn text_in_render_mode_3_inside_a_band_is_body_text() {
+        let page = page_with_content(&format!("3 Tr {}", text_at(760, "Hiddenheading")));
+        assert_eq!(body_nonspace(&page, 0), Some("Hiddenheading".len()));
+    }
+
+    #[test]
+    fn text_in_render_mode_7_inside_a_band_is_body_text() {
+        let page = page_with_content(&format!("7 Tr {}", text_at(760, "Clippedheading")));
+        assert_eq!(body_nonspace(&page, 0), Some("Clippedheading".len()));
+    }
+
+    #[test]
+    fn hidden_text_counts_beside_visible_margin_text() {
+        let content = format!("{}3 Tr {}", text_at(780, "Visible"), text_at(30, "Hiddenfooter"));
+        assert_eq!(
+            body_nonspace(&page_with_content(&content), 0),
+            Some("VisibleHiddenfooter".len())
+        );
+    }
+
+    #[test]
+    fn hidden_margin_text_counts_beside_white_margin_text_the_read_drops() {
+        // The read drops the white footer and keeps the render mode 3 one. Both hold 12 non-space
+        // characters, so two reads under different white-text rules would count the same. ~keep
+        let content = format!(
+            "{}3 Tr {}0 Tr 1 g {}",
+            text_at(780, "Visible"),
+            text_at(30, "Hiddenfooter"),
+            text_at(50, "Whitefooter1")
+        );
+        let page = page_with_content(&content);
+        page.set_keep_white_text(false);
+        let native = "VisibleHiddenfooter".len();
+
+        let body = body_nonspace(&page, 0);
+
+        assert_eq!(body, Some(native));
+        assert_eq!(
+            native_allowance(body, native),
+            (native, false),
+            "the page keeps the native-line check"
+        );
+    }
+
+    #[test]
+    fn white_margin_text_the_read_drops_leaves_a_margin_only_page() {
+        let page = page_with_content(&format!(
+            "{}1 g {}",
+            text_at(780, "Visible"),
+            text_at(30, "Whitefooter1")
+        ));
+        page.set_keep_white_text(false);
+        let body = body_nonspace(&page, 0);
+        assert_eq!(body, Some(0));
+        assert_eq!(native_allowance(body, "Visible".len()), (0, true));
+    }
+
+    #[test]
+    fn dark_text_inside_a_band_stays_margin_text() {
+        let page = page_with_content(&format!("0.5 g {}", text_at(760, "Greyheading")));
+        assert_eq!(body_nonspace(&page, 0), Some(0));
+    }
+
+    #[test]
+    fn text_between_the_bands_is_body_text() {
+        let page = page_with_content(&(text_at(750, "Running header") + &text_at(400, "Body line")));
+        assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
+    }
+
+    #[test]
+    fn text_just_inside_the_band_edge_is_body_text() {
+        // The band starts at 712.8 pt on a 792 pt page; a line whose glyphs start below it is body text. ~keep
+        let page = page_with_content(&text_at(700, "Almost header"));
+        assert_eq!(body_nonspace(&page, 0), Some("Almostheader".len()));
+        let page = page_with_content(&text_at(90, "Almost footer"));
+        assert_eq!(body_nonspace(&page, 0), Some("Almostfooter".len()));
+    }
+
+    #[test]
+    fn artifact_text_between_the_bands_is_not_body_text() {
+        let marked = format!(
+            "/Artifact << /Type /Pagination >> BDC\n{}EMC\n",
+            text_at(400, "Folio 12")
+        );
+        let page = page_with_content(&(marked + &text_at(300, "Real text")));
+        assert_eq!(body_nonspace(&page, 0), Some("Realtext".len()));
+    }
+
+    #[test]
+    fn the_bands_follow_a_media_box_that_does_not_start_at_the_origin() {
+        // The box spans y 200 to 992, so the bands are 200 to 279.2 and 912.8 to 992. ~keep
+        let page = page_with_media_box(
+            "0 200 612 992",
+            &(text_at(960, "Running header") + &text_at(230, "Page 7")),
+        );
+        assert_eq!(body_nonspace(&page, 0), Some(0));
+        let page = page_with_media_box(
+            "0 200 612 992",
+            &(text_at(960, "Running header") + &text_at(600, "Body line")),
+        );
+        assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
+    }
+
+    #[test]
+    fn a_page_with_margin_text_only_claims_no_native_allowance() {
+        assert_eq!(native_allowance(Some(0), 14), (0, true));
+        assert_eq!(native_allowance(Some(8), 14), (14, false));
+        assert_eq!(native_allowance(None, 14), (14, false));
+    }
+
+    /// Three rows of 16 curved, glyph-sized outlines under a margin header, then `filler`.
+    fn outlined_rows_page(filler: &str) -> PdfDocument {
+        outlined_rows_under("Running header", filler)
+    }
+
+    fn outlined_rows_under(header: &str, filler: &str) -> PdfDocument {
+        let mut content = text_at(750, header);
+        for row in 0..3 {
+            for column in 0..16 {
+                let (x, y) = (72 + column * 30, 400 - row * 30);
+                content += &format!(
+                    "{x} {y} m {} {} {} {} {x} {} c h f\n",
+                    x + 8,
+                    y + 2,
+                    x + 8,
+                    y + 8,
+                    y + 10
+                );
+            }
+        }
+        page_with_content(&(content + filler))
+    }
+
+    #[test]
+    fn rows_of_glyph_outlines_are_read() {
+        assert_eq!(outline_rows(&outlined_rows_page(""), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn a_margin_only_page_with_sparse_ink_is_still_detected() {
+        // Three rows are 48 outlines, the least that counts as prose. The long header would need 2 outlines
+        // per header character if the page kept its native allowance, so only the margin-only verdict
+        // lets these three rows through. ~keep
+        let header = "Annual Report of the Planning Committee, Summary Tables of the Quarter";
+        let native = header.chars().filter(|c| !c.is_whitespace()).count();
+        assert!(native * MIN_CONTOURS_PER_NATIVE_CHARACTER > MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS);
+        let page = outlined_rows_under(header, "");
+
+        let (allowance, margin_only) = native_allowance(body_nonspace(&page, 0), native);
+        assert!(margin_only);
+        assert_eq!(allowance, 0);
+        assert_eq!(outline_rows(&page, 0, allowance), Some(MIN_PROSE_ROWS));
+        assert_eq!(outline_rows(&page, 0, native), None);
+    }
+
+    #[test]
+    fn rows_are_read_in_a_stream_of_more_than_160000_operators() {
+        let filler = "q Q ".repeat(100_000);
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn rows_in_a_stream_past_the_operator_limit_are_no_candidate() {
+        // The path read stops at the parser's operator cap and keeps the rows drawn before it; the strict
+        // read refuses the stream, so the page holds no proven rows. ~keep
+        let filler = "q Q ".repeat(MAX_PAGE_OPERATORS / 2 + 1);
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0), None);
+    }
+
+    #[test]
+    fn rows_are_read_in_a_stream_of_more_than_6_mib() {
+        let filler = " ".repeat(7 * 1024 * 1024);
+        assert_eq!(outline_rows(&outlined_rows_page(&filler), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn a_page_without_text_has_no_body_count() {
+        assert_eq!(body_nonspace(&page_with_content("0 0 m 10 10 l S"), 0), None);
+    }
 }

@@ -176,3 +176,46 @@ async fn public_url_recursive_document_links_followed_from_page() {
         result.metadata.additional.get("source_kind").and_then(Value::as_str) == Some("url_document")
     }));
 }
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn crawl_pdf_page_limit_applies_only_to_the_seed() {
+    let server = MockServer::start().await;
+    let pdf = include_bytes!("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
+    Mock::given(method("GET"))
+        .and(path("/report.pdf"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(pdf.as_slice(), "application/pdf"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/index.html"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<html><body><a href="/report.pdf">report</a></body></html>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+
+    let mut config = url_config(UrlExtractionMode::Crawl);
+    config.disable_ocr = true;
+    config.use_cache = false;
+    for (seed, truncated) in [("report.pdf", true), ("index.html", false)] {
+        let mut input = xberg::ExtractInputWithOptions::new(ExtractInput::from_uri(format!("{}/{seed}", server.uri())));
+        input.pdf_page_limit = Some(1);
+        let output = xberg::core::extract::extract_with_input_options(input, &config)
+            .await
+            .unwrap();
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        let pdf = output
+            .results
+            .iter()
+            .find(|doc| doc.mime_type == "application/pdf")
+            .expect("downloaded PDF");
+        assert!(pdf.content.contains("First page body"));
+        assert_eq!(pdf.content.contains("Last page body"), !truncated, "{seed}");
+        assert_eq!(
+            pdf.processing_warnings.iter().any(|w| w.source == "pdf_page_limit"),
+            truncated
+        );
+    }
+}

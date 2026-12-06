@@ -196,7 +196,7 @@ async fn probe_native_script(
 
 fn union_flagged_pages(route: &mut OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
     let (pdf_metadata, boundaries) = (route.pdf_metadata, route.boundaries);
-    let outlined_ocr_pages = &mut *route.outlined_ocr_pages;
+    let outlined = &mut *route.outlined_ocr_pages;
     // `NativeTextStats`' character-class checks cannot see a font whose mapping
     // legitimately (per the §9.10.2 cascade) resolves to the wrong-but-ordinary
     // letters and punctuation (issue #1667): the text is structurally clean. The
@@ -233,12 +233,28 @@ fn union_flagged_pages(route: &mut OcrRouteInputs<'_>, decision: &mut ocr::OcrFa
         pdf_metadata.pdf_specific.page_count,
     );
 
+    apply_outlined_pages(outlined, decision, has_boundaries);
+}
+
+/// Adds the outline detector's pages to the failing pages. The margin-only pages move into the failing
+/// pages and leave the list, so that later reads of the list see only pages that keep their native lines.
+fn apply_outlined_pages(
+    outlined: &mut super::extraction::OutlinedPages,
+    decision: &mut ocr::OcrFallbackDecision,
+    has_boundaries: bool,
+) {
+    let margin_only = std::mem::take(&mut outlined.margin_only);
     if decision.whole_doc_failure {
-        outlined_ocr_pages.clear();
+        outlined.sparse_body.clear();
     } else {
-        outlined_ocr_pages.retain(|page| !decision.failing_pages.contains(page));
+        outlined
+            .sparse_body
+            .retain(|page| !decision.failing_pages.contains(page));
         // Keep the selected-page acceptance check even when every page qualifies. ~keep
-        ocr::apply_flagged_pages(decision, outlined_ocr_pages, has_boundaries, None);
+        ocr::apply_flagged_pages(decision, &outlined.sparse_body, has_boundaries, None);
+        // A page with only margin text is an ordinary failing page: OCR replaces it without the
+        // keep-every-native-line check that the sparse-body pages carry. ~keep
+        ocr::apply_flagged_pages(decision, &margin_only, has_boundaries, None);
     }
 }
 
@@ -522,7 +538,7 @@ async fn targeted_script_retry(
         route.pdf_metadata,
         route.boundaries,
     );
-    let outlined_ocr_pages = &*route.outlined_ocr_pages;
+    let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
@@ -585,6 +601,12 @@ fn settle_whole_read(
                 unmapped_glyphs::unrecovered_page_glyph_warning(1, failed_run.unrecovered_glyphs_on_page_one)
             {
                 crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
+            }
+            if let Some(refusal) = failed_run.vlm_escalation_refusal.as_deref() {
+                routing.fallback_warnings.push(crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("ocr_pipeline"),
+                    message: std::borrow::Cow::Owned(refusal.to_owned()),
+                });
             }
             let e = &failed_run.error;
             routing.fallback_warnings.push(crate::types::ProcessingWarning {
@@ -739,7 +761,7 @@ async fn run_targeted_pages_ocr(
 ) -> crate::Result<ocr::MixedOcrRun> {
     let (content, config, layout_pages, pdf_metadata) =
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
-    let outlined_ocr_pages = &*route.outlined_ocr_pages;
+    let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -911,4 +933,56 @@ async fn read_picture_pages(
         }
     }
     Ok((text, method))
+}
+
+#[cfg(test)]
+mod outlined_pages_tests {
+    use super::super::extraction::OutlinedPages;
+    use super::*;
+
+    fn decision(failing_pages: Vec<u32>, whole_doc_failure: bool) -> ocr::OcrFallbackDecision {
+        ocr::OcrFallbackDecision {
+            stats: Default::default(),
+            avg_non_whitespace: 0.0,
+            avg_alnum: 0.0,
+            fallback: !failing_pages.is_empty(),
+            failing_pages,
+            whole_doc_failure,
+        }
+    }
+
+    fn pages(sparse_body: &[u32], margin_only: &[u32]) -> OutlinedPages {
+        OutlinedPages {
+            sparse_body: sparse_body.to_vec(),
+            margin_only: margin_only.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_margin_only_page_becomes_a_failing_page_and_leaves_the_list() {
+        let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![], false));
+        apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert_eq!(decision.failing_pages, vec![2]);
+        assert!(outlined.margin_only.is_empty());
+        assert!(outlined.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_sparse_body_page_keeps_its_native_lines_and_is_not_a_failing_page_twice() {
+        let (mut outlined, mut decision) = (pages(&[2, 3], &[]), decision(vec![3], false));
+        apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert_eq!(
+            outlined.sparse_body,
+            vec![2],
+            "page 3 already fails and loses the native-lines check"
+        );
+    }
+
+    #[test]
+    fn a_whole_document_failure_clears_the_sparse_body_pages() {
+        let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
+        apply_outlined_pages(&mut outlined, &mut decision, true);
+        assert!(outlined.sparse_body.is_empty());
+        assert!(decision.failing_pages.is_empty());
+    }
 }

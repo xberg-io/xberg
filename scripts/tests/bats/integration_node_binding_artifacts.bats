@@ -9,6 +9,8 @@ setup() {
 	cp "$REPOSITORY_ROOT/crates/xberg-node/package.json" crates/xberg-node/
 	printf 'reviewed loader\n' >crates/xberg-node/index.js
 	printf 'export wrapper\n' >crates/xberg-node/index.mjs
+	printf 'CommonJS entry\n' >crates/xberg-node/loader.cjs
+	printf 'ESM entry\n' >crates/xberg-node/loader.mjs
 	printf 'binding wrapper\n' >crates/xberg-node/binding.cjs
 	printf 'type declarations\n' >crates/xberg-node/index.d.ts
 	unset INSTALL_STATUS BUILD_STATUS
@@ -30,11 +32,13 @@ exec napi build --no-js --output-dir . --release --platform|jobs=1'
 	xberg_assert_file crates/xberg-node/index.js 'reviewed loader'
 	xberg_assert_file dist/node/index.js 'reviewed loader'
 	xberg_assert_file dist/node/index.mjs 'export wrapper'
+	xberg_assert_file dist/node/loader.cjs 'CommonJS entry'
+	xberg_assert_file dist/node/loader.mjs 'ESM entry'
 	xberg_assert_file dist/node/binding.cjs 'binding wrapper'
 	xberg_assert_file dist/node/index.d.ts 'type declarations'
 	xberg_assert_file dist/node/fixture.node 'native artifact'
 	cmp crates/xberg-node/package.json dist/node/package.json
-	[ "$(find dist/node -type f | wc -l | tr -d '[:space:]')" -eq 6 ]
+	[ "$(find dist/node -type f | wc -l | tr -d '[:space:]')" -eq 8 ]
 }
 
 @test "integration Node binding build should stop before compilation when installation fails" {

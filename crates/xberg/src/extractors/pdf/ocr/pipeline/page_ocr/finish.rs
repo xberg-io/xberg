@@ -265,6 +265,7 @@ impl PageOcrContext<'_> {
             return Err(FailedOcrRun {
                 error,
                 page_failures,
+                vlm_escalation_refusal: None,
                 unrecovered_glyphs_on_page_one: 0,
             });
         }
