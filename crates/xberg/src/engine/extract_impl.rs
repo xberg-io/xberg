@@ -237,11 +237,13 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
     config.validate()?;
     validate_input_overrides(std::slice::from_ref(input))?;
     let mut resolved = resolve_input_config(input, config)?;
+    resolved.validate()?;
     // ~keep Explicit page selection opts into layout even when the ordinary native route leaves it disabled.
+    // The injected layout is not validated: the plaintext-with-layout rejection is for a caller's own `layout`,
+    // and a default config must keep working with explicit page selection.
     resolved.use_layout_for_markdown = true;
     resolved.layout.get_or_insert_with(Default::default);
     resolved.use_cache = false;
-    resolved.validate()?;
     check_cancelled(resolved.cancel_token.as_ref())?;
     Ok(resolved)
 }
