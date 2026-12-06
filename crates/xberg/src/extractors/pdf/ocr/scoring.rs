@@ -1201,6 +1201,23 @@ pub(super) fn is_retained_noise_warning(warning: &crate::types::ProcessingWarnin
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const REFUSED_NOISE_TABLES_DISPOSITION: &str = "its text was discarded and its tables were retained.";
+
+/// The warning for a read whose text a caller refused as noise but whose tables the caller kept.
+/// It names the same page and reasons as the retained-text warning, and says that the tables were
+/// kept and the text was not. `None` for a warning that is not a retained-text warning.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn refused_noise_tables_warning(
+    warning: &crate::types::ProcessingWarning,
+) -> Option<crate::types::ProcessingWarning> {
+    let page = warning.message.strip_suffix(RETAINED_NOISE_DISPOSITION)?;
+    Some(crate::types::ProcessingWarning {
+        source: warning.source.clone(),
+        message: std::borrow::Cow::Owned(format!("{page}{REFUSED_NOISE_TABLES_DISPOSITION}")),
+    })
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_noise_warning(
     verdict: &OcrPageNoiseVerdict,
     thresholds: &OcrQualityThresholds,

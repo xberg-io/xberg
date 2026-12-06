@@ -566,18 +566,28 @@ pub(super) async fn recover_image_xobjects(
     Ok(outcome)
 }
 
-/// The warnings of a retry for a caller that refuses a read judged noise. A refused read is not
-/// kept, so the per-image "text was retained" warnings do not describe it; a caller that keeps the
-/// read keeps them all.
+/// The warnings of a retry for a caller that refuses a read judged noise. A refused read's text is
+/// not kept, so the per-image "text was retained" warnings do not describe it. When the caller
+/// still keeps the tables of that read, the first of them becomes one warning that says the tables
+/// were kept and the text was not. A caller that keeps the read keeps all warnings.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn warnings_after_gate(
     read_is_noise: bool,
-    mut warnings: Vec<crate::types::ProcessingWarning>,
+    keeps_tables: bool,
+    warnings: Vec<crate::types::ProcessingWarning>,
 ) -> Vec<crate::types::ProcessingWarning> {
-    if read_is_noise {
-        warnings.retain(|warning| !super::scoring::is_retained_noise_warning(warning));
+    if !read_is_noise {
+        return warnings;
     }
-    warnings
+    let tables_warning = keeps_tables
+        .then(|| warnings.iter().find_map(super::scoring::refused_noise_tables_warning))
+        .flatten();
+    let mut kept: Vec<_> = warnings
+        .into_iter()
+        .filter(|warning| !super::scoring::is_retained_noise_warning(warning))
+        .collect();
+    kept.extend(tables_warning);
+    kept
 }
 
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are

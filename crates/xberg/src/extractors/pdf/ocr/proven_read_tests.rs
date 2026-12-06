@@ -602,11 +602,34 @@ mod collected_reads {
             message: std::borrow::Cow::Borrowed("another warning"),
         };
         let warnings = || vec![retained_warning(), other.clone()];
-        let refused = super::super::rendering::warnings_after_gate(true, warnings());
+        let refused = super::super::rendering::warnings_after_gate(true, false, warnings());
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(refused[0].message, "another warning");
-        let kept = super::super::rendering::warnings_after_gate(false, warnings());
+        let kept = super::super::rendering::warnings_after_gate(false, false, warnings());
         assert_eq!(kept.len(), 2, "{kept:?}");
+    }
+
+    /// A caller that refuses the text of a read but keeps its tables warns once about the tables,
+    /// keeps the other warnings, and never says the text was kept.
+    #[test]
+    fn a_refused_read_that_keeps_tables_warns_about_the_tables_and_not_the_text() {
+        let other = crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed("another warning"),
+        };
+        let warnings = vec![retained_warning(), retained_warning(), other];
+        let refused = super::super::rendering::warnings_after_gate(true, true, warnings);
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert_eq!(refused[0].message, "another warning");
+        assert_eq!(
+            refused[1].message,
+            "Page 1 reads as noise; its text was discarded and its tables were retained."
+        );
+        assert!(
+            refused
+                .iter()
+                .all(|warning| !super::super::scoring::is_retained_noise_warning(warning))
+        );
     }
 
     /// The shared retry reports a refused read with the warnings of its per-image verdict; the

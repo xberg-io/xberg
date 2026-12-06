@@ -116,7 +116,8 @@
 /// Invalidate OCR results produced before the VLM page budget covered the whole document (#3778). ~keep
 /// Invalidate cached results produced before automatic formula recognition could recover on CPU (#3690). ~keep
 /// Invalidate cached extraction results whose retained-text warnings did not follow the read the page kept (#3667). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 30;
+/// Invalidate cached extraction results whose refused retry read kept its tables with no warning (#3794). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 31;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
