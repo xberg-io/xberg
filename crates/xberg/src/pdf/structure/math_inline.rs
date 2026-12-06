@@ -180,11 +180,6 @@ fn split_at_brackets(text: &str, run: &[Token], unpaired: &[usize]) -> Vec<Vec<T
             add_token(&mut pieces, Some(*token));
             continue;
         }
-        let punctuation: usize = text[token.end..]
-            .chars()
-            .take_while(|ch| matches!(ch, '.' | ',' | ';' | ':' | '!' | '?'))
-            .map(char::len_utf8)
-            .sum();
         let mut from = token.start;
         while let Some(&at) = unpaired.get(next).filter(|&&at| at < token.end) {
             add_part(text, from, at, &mut pieces);
@@ -192,7 +187,7 @@ fn split_at_brackets(text: &str, run: &[Token], unpaired: &[usize]) -> Vec<Vec<T
             from = at + 1;
             next += 1;
         }
-        add_part(text, from, token.end + punctuation, &mut pieces);
+        add_part(text, from, token.end, &mut pieces);
     }
     pieces
 }
@@ -923,6 +918,8 @@ mod tests {
     fn should_stop_at_a_closer_of_another_kind_even_when_a_matching_closer_follows_it() {
         assert!(spans("then x = (0]) is true.").is_empty());
         assert_eq!(spans("then x = 0 (a] b) is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 (a} b) is true."), ["x = 0"]);
+        assert_eq!(spans("then x = 0 {a] b, c[ d} is true."), ["x = 0"]);
     }
 
     #[test]
@@ -1041,6 +1038,15 @@ mod tests {
     }
 
     #[test]
+    fn should_count_only_the_commas_of_the_group_itself_for_an_interval() {
+        assert_eq!(
+            spans("then x \u{2208} [0, (1, 2)) is true."),
+            ["x \u{2208} [0, (1, 2))"]
+        );
+        assert!(spans("then x \u{2208} [0, 1, (2, 3)) is true.").is_empty());
+    }
+
+    #[test]
     fn should_pair_a_reversed_interval() {
         assert_eq!(spans("then x \u{2208} ]0, 1[ is true."), ["x \u{2208} ]0, 1["]);
         assert!(spans("then x \u{2208} ]0, 1, 2[ is true.").is_empty());
@@ -1049,6 +1055,13 @@ mod tests {
     #[test]
     fn should_read_both_sides_of_a_stray_closer_as_separate_runs() {
         assert_eq!(spans("then x = 0) y = 1 is true."), ["x = 0", "y = 1"]);
+    }
+
+    #[test]
+    fn should_cut_each_line_at_its_own_unpaired_brackets() {
+        assert_eq!(spans("then x = 0) is true.\nthen y = 1) is true."), ["x = 0", "y = 1"]);
+        assert_eq!(spans("then x = 0 caf)e is true."), ["x = 0"]);
+        assert_eq!(spans("then (x = 0\nthen y = 1) is true."), ["x = 0", "y = 1"]);
     }
 
     #[test]
