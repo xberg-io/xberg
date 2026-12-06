@@ -19,44 +19,25 @@ thread_local! {
     static CHOICE_OPTIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[derive(Default)]
-struct VisibleWidgetStates {
-    selected: HashSet<String>,
-    inherits_value: bool,
-}
-
-impl VisibleWidgetStates {
-    /// Return whether this widget adds information to propagate to its parent.
-    fn record(&mut self, appearance: Option<&Object>, inherits_value: bool) -> bool {
-        match appearance {
-            None if inherits_value => {
-                let changed = !self.inherits_value;
-                self.inherits_value = true;
-                changed
-            }
-            Some(Object::Name(name)) if name != "Off" => self.selected.insert(name.clone()),
-            _ => false,
-        }
-    }
-}
-
 /// Where a button field's /V can be attributed when a widget omits /AS.
 enum ButtonSelection {
-    Inherited,
     NamedAppearance { value: String, allow_unknown: bool },
-    ExplicitAppearance,
-    IndexedWidget(ObjectRef),
+    NoInheritance,
+    IndexedWidget { widget: ObjectRef, value: String },
 }
 
 impl ButtonSelection {
-    fn allows_inheritance(&self, doc: &PdfDocument, widget: ObjectRef, appearance: Option<&Object>) -> bool {
+    fn inherited_name(&self, doc: &PdfDocument, widget: ObjectRef, appearance: Option<&Object>) -> Option<&str> {
         match self {
-            Self::Inherited => true,
             Self::NamedAppearance { value, allow_unknown } => appearance
                 .and_then(|ap| normal_appearance_supports(doc, ap, value))
-                .unwrap_or(*allow_unknown),
-            Self::ExplicitAppearance => false,
-            Self::IndexedWidget(selected) => *selected == widget,
+                .unwrap_or(*allow_unknown)
+                .then_some(value.as_str()),
+            Self::IndexedWidget {
+                widget: selected,
+                value,
+            } if *selected == widget => Some(value),
+            _ => None,
         }
     }
 }
@@ -78,7 +59,7 @@ fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &st
 struct FieldWalk<'a> {
     visited: HashSet<ObjectRef>,
     visited_fields: usize,
-    visible_fields: Option<&'a HashMap<ObjectRef, VisibleWidgetStates>>,
+    visible_fields: Option<&'a HashMap<ObjectRef, HashSet<String>>>,
     /// Keep choice values as export values (what FDF/XFDF `/V` must carry) instead of display text.
     export_values: bool,
 }
@@ -378,7 +359,7 @@ impl FormExtractor {
         {
             return Ok(Vec::new());
         }
-        let mut visible_fields = HashMap::<ObjectRef, VisibleWidgetStates>::new();
+        let mut visible_fields = HashMap::<ObjectRef, HashSet<String>>::new();
         let mut button_selections = HashMap::new();
         for index in 0..doc.page_count()? {
             let Ok(page) = doc.get_page_shared(index) else {
@@ -411,28 +392,38 @@ impl FormExtractor {
                     resolved => Some(resolved),
                 });
                 let mut parent = dict.get("Parent").and_then(Object::as_reference);
-                let inherits_value = appearance.is_none()
-                    && parent.is_none_or(|group| {
-                        button_selections
-                            .entry(group)
-                            .or_insert_with(|| Self::button_selection(doc, group))
-                            .allows_inheritance(doc, reference, dict.get("AP"))
-                    });
-                let appearance = appearance.and_then(Result::ok);
-                visible_fields
-                    .entry(reference)
-                    .or_default()
-                    .record(appearance.as_ref(), inherits_value);
+                let selected = match appearance {
+                    Some(Ok(Object::Name(name))) if name != "Off" => Some(name),
+                    None => {
+                        // A merged field/widget may override its parent's /V.
+                        let field = if dict.contains_key("V") {
+                            Some(reference)
+                        } else {
+                            parent
+                        };
+                        field.and_then(|field| {
+                            button_selections
+                                .entry(field)
+                                .or_insert_with(|| Self::button_selection(doc, field))
+                                .inherited_name(doc, reference, dict.get("AP"))
+                                .map(str::to_owned)
+                        })
+                    }
+                    _ => None,
+                };
+                let states = visible_fields.entry(reference).or_default();
+                states.extend(selected.iter().cloned());
                 for _ in 0..MAX_PARENT_DEPTH {
                     let Some(reference) = parent else { break };
                     match visible_fields.entry(reference) {
                         Entry::Vacant(entry) => {
-                            entry
-                                .insert(VisibleWidgetStates::default())
-                                .record(appearance.as_ref(), inherits_value);
+                            entry.insert(selected.iter().cloned().collect());
                         }
                         Entry::Occupied(mut entry) => {
-                            if !entry.get_mut().record(appearance.as_ref(), inherits_value) {
+                            if selected
+                                .as_ref()
+                                .is_none_or(|name| !entry.get_mut().insert(name.clone()))
+                            {
                                 break;
                             }
                         }
@@ -452,23 +443,23 @@ impl FormExtractor {
 
     fn button_selection(doc: &PdfDocument, group: ObjectRef) -> ButtonSelection {
         let Ok(field) = doc.load_object_shared(group) else {
-            return ButtonSelection::Inherited;
+            return ButtonSelection::NoInheritance;
         };
         let Some(dict) = field.as_dict() else {
-            return ButtonSelection::Inherited;
+            return ButtonSelection::NoInheritance;
         };
         let flags = Self::field_dict_integer(doc, dict, "Ff").unwrap_or_default();
         if flags & field_flags::PUSH_BUTTON != 0
             || !Self::inherited_attr(doc, dict, "FT").is_some_and(|ft| ft.as_name() == Some("Btn"))
         {
-            return ButtonSelection::Inherited;
+            return ButtonSelection::NoInheritance;
         }
         let Some(Object::Name(value)) = Self::inherited_attr(doc, dict, "V") else {
-            return ButtonSelection::Inherited;
+            return ButtonSelection::NoInheritance;
         };
-        // /Off means no widget is selected, so every widget can inherit it.
+        // /Off is not a selected name.
         if value == "Off" {
-            return ButtonSelection::Inherited;
+            return ButtonSelection::NoInheritance;
         }
         let Some(Object::Array(kids)) = dict.get("Kids").and_then(|kids| Self::resolve_object(doc, kids).ok()) else {
             return ButtonSelection::NamedAppearance {
@@ -482,7 +473,7 @@ impl FormExtractor {
             && index < options.len()
             && let Some(widget) = kids.get(index).and_then(Object::as_reference)
         {
-            return ButtonSelection::IndexedWidget(widget);
+            return ButtonSelection::IndexedWidget { widget, value };
         }
         if flags & field_flags::RADIO == 0 {
             return ButtonSelection::NamedAppearance {
@@ -508,7 +499,7 @@ impl FormExtractor {
                         allow_unknown: false,
                     }
                 } else {
-                    ButtonSelection::ExplicitAppearance
+                    ButtonSelection::NoInheritance
                 };
             }
         }
@@ -521,7 +512,7 @@ impl FormExtractor {
     fn extract_fields_impl(
         doc: &PdfDocument,
         export_values: bool,
-        visible_fields: Option<&HashMap<ObjectRef, VisibleWidgetStates>>,
+        visible_fields: Option<&HashMap<ObjectRef, HashSet<String>>>,
     ) -> Result<Vec<FormField>> {
         let catalog = doc.catalog()?;
         let catalog_dict = catalog
@@ -642,8 +633,7 @@ impl FormExtractor {
             && let Some(value) = Self::inherited_attr(doc, field_dict, "V")
             && let Some(name) = value.as_name()
             && name != "Off"
-            && !states.inherits_value
-            && !states.selected.contains(name)
+            && !states.contains(name)
         {
             attrs.value = FieldValue::None;
         }
