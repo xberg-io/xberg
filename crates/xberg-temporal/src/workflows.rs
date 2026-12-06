@@ -18,10 +18,13 @@ use temporalio_sdk::{
 
 use crate::activities::XbergActivities;
 use crate::types::{
-    BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, BatchItemOutcome, BatchProgressState,
-    EmbeddedImageOcrActivityInput, ExtractFormatActivityInput, ExtractionWorkflowInput, ExtractionWorkflowOutput,
-    FinalizeActivityInput, IngestPlanActivityInput, PostProcessActivityInput, StructuredLlmActivityInput,
-    WorkflowProgressState, WorkflowStage,
+    ArchiveChildOutcome, BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, BatchItemOutcome,
+    BatchProgressState, ChunkTextWorkflowInput, ChunkTextWorkflowOutput, EmbedTextWorkflowInput,
+    EmbedTextWorkflowOutput, EmbeddedImageOcrActivityInput, ExtractFormatActivityInput, ExtractionWorkflowInput,
+    ExtractionWorkflowOutput, FetchUrlActivityInput, FinalizeActivityInput, IngestPlanActivityInput,
+    MergeArchiveChildrenActivityInput, MergeUrlResultsActivityInput, PostProcessActivityInput,
+    StructuredLlmActivityInput, UnpackArchiveActivityInput, UrlChildOutcome, UrlIngestionWorkflowInput,
+    UrlIngestionWorkflowOutput, WorkflowProgressState, WorkflowStage,
 };
 
 fn cpu_retry_policy() -> RetryPolicy {
@@ -145,59 +148,185 @@ impl DocumentExtractionWorkflow {
         }
 
         // -------------------------------------------------------------------
-        // Stage 2: Extract format (routed to xberg-cpu or xberg-ocr)
+        // Stage 2: Extract format OR Archive Unpack + Child Workflow Fan-Out
         // -------------------------------------------------------------------
-        ctx.state_mut(|s| s.progress.stage = WorkflowStage::Extracting);
+        let (snapshot_key, needs_embedded_image_ocr) = if ingest.plan.is_archive_fanout {
+            ctx.state_mut(|s| s.progress.stage = WorkflowStage::UnpackingArchive);
 
-        let extract_queue = if ingest.plan.route_extract_to_ocr_queue {
-            input.queues.ocr.clone()
-        } else {
-            input.queues.cpu.clone()
-        };
-        let extract_timeout = if ingest.plan.route_extract_to_ocr_queue {
-            Duration::from_secs(1800)
-        } else {
-            Duration::from_secs(300)
-        };
-        let extract_retry = if ingest.plan.route_extract_to_ocr_queue {
-            ocr_retry_policy()
-        } else {
-            cpu_retry_policy()
-        };
+            let unpack_opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(300))
+                .task_queue(input.queues.cpu.clone())
+                .heartbeat_timeout(Duration::from_secs(45))
+                .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
+                .retry_policy(cpu_retry_policy())
+                .build();
 
-        let extract_opts = ActivityOptions::with_start_to_close_timeout(extract_timeout)
-            .task_queue(extract_queue)
-            .heartbeat_timeout(Duration::from_secs(45))
-            .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
-            .retry_policy(extract_retry)
-            .build();
+            let unpacked = ctx
+                .execute_activity(
+                    XbergActivities::unpack_archive,
+                    UnpackArchiveActivityInput {
+                        workflow_id: workflow_id.clone(),
+                        run_id: run_id.clone(),
+                        input_s3_uri: input.input_s3_uri.clone(),
+                        mime_type: ingest.plan.mime_type.clone(),
+                        config: input.config.clone(),
+                    },
+                    unpack_opts,
+                )
+                .await
+                .map_err(|e| {
+                    ctx.state_mut(|s| {
+                        s.progress.stage = WorkflowStage::Failed;
+                        s.progress.message = Some(e.to_string());
+                    });
+                    e
+                })?;
 
-        let extracted = ctx
-            .execute_activity(
-                XbergActivities::extract_format,
-                ExtractFormatActivityInput {
-                    workflow_id: workflow_id.clone(),
-                    run_id: run_id.clone(),
-                    input_s3_uri: input.input_s3_uri.clone(),
-                    mime_type: ingest.plan.mime_type.clone(),
-                    config: input.config.clone(),
-                    layout_pages: input.layout_pages.clone(),
-                },
-                extract_opts,
-            )
-            .await
-            .map_err(|e| {
-                ctx.state_mut(|s| {
-                    s.progress.stage = WorkflowStage::Failed;
-                    s.progress.message = Some(e.to_string());
-                });
-                e
-            })?;
+            // Fan out each archive entry as an independent child DocumentExtractionWorkflow
+            // (with bounded concurrency and decremented max_archive_depth for nested archives).
+            ctx.state_mut(|s| s.progress.stage = WorkflowStage::Extracting);
+            let mut child_outcomes = Vec::with_capacity(unpacked.entries.len());
+            let mut child_config = input.config.clone();
+            child_config.max_archive_depth = input.config.max_archive_depth.saturating_sub(1);
+
+            for (chunk_idx, chunk) in unpacked.entries.chunks(16).enumerate() {
+                let base_idx = chunk_idx * 16;
+                let mut starts = Vec::with_capacity(chunk.len());
+                for (offset, entry) in chunk.iter().enumerate() {
+                    let idx = base_idx + offset;
+                    let child_wf_id = format!("{workflow_id}-arc-{idx}");
+                    let child_input = ExtractionWorkflowInput {
+                        input_s3_uri: entry.input_s3_uri.clone(),
+                        declared_mime: Some(entry.mime_type.clone()),
+                        filename: Some(entry.path.clone()),
+                        config: child_config.clone(),
+                        layout_pages: None,
+                        queues: input.queues.clone(),
+                    };
+                    let child_opts = ChildWorkflowOptions::builder()
+                        .workflow_id(child_wf_id)
+                        .task_queue(input.queues.cpu.clone())
+                        .parent_close_policy(ParentClosePolicy::RequestCancel)
+                        .build();
+                    starts.push((
+                        entry.path.clone(),
+                        entry.mime_type.clone(),
+                        ctx.start_child_workflow(DocumentExtractionWorkflow::run, child_input, child_opts),
+                    ));
+                }
+
+                let started_list = join_all(starts.into_iter().map(|(path, mime, fut)| async move {
+                    (path, mime, fut.await)
+                }))
+                .await;
+
+                let chunk_outcomes = join_all(started_list.into_iter().map(|(path, mime, res)| async move {
+                    match res {
+                        Ok(started) => match started.result().await {
+                            Ok(out) => ArchiveChildOutcome {
+                                path,
+                                mime_type: mime,
+                                result_s3_uri: Some(out.result_s3_uri),
+                                error: None,
+                            },
+                            Err(e) => ArchiveChildOutcome {
+                                path,
+                                mime_type: mime,
+                                result_s3_uri: None,
+                                error: Some(e.to_string()),
+                            },
+                        },
+                        Err(e) => ArchiveChildOutcome {
+                            path,
+                            mime_type: mime,
+                            result_s3_uri: None,
+                            error: Some(e.to_string()),
+                        },
+                    }
+                }))
+                .await;
+                child_outcomes.extend(chunk_outcomes);
+            }
+
+            ctx.state_mut(|s| s.progress.stage = WorkflowStage::MergingResults);
+            let merge_opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(300))
+                .task_queue(input.queues.cpu.clone())
+                .retry_policy(cpu_retry_policy())
+                .build();
+            let merged = ctx
+                .execute_activity(
+                    XbergActivities::merge_archive_children,
+                    MergeArchiveChildrenActivityInput {
+                        workflow_id: workflow_id.clone(),
+                        run_id: run_id.clone(),
+                        skeleton_snapshot_s3_key: unpacked.skeleton_snapshot_s3_key,
+                        children: child_outcomes,
+                    },
+                    merge_opts,
+                )
+                .await
+                .map_err(|e| {
+                    ctx.state_mut(|s| {
+                        s.progress.stage = WorkflowStage::Failed;
+                        s.progress.message = Some(e.to_string());
+                    });
+                    e
+                })?;
+
+            (merged.snapshot_s3_key, false)
+        } else {
+            ctx.state_mut(|s| s.progress.stage = WorkflowStage::Extracting);
+
+            let extract_queue = if ingest.plan.route_extract_to_ocr_queue {
+                input.queues.ocr.clone()
+            } else {
+                input.queues.cpu.clone()
+            };
+            let extract_timeout = if ingest.plan.route_extract_to_ocr_queue {
+                Duration::from_secs(1800)
+            } else {
+                Duration::from_secs(300)
+            };
+            let extract_retry = if ingest.plan.route_extract_to_ocr_queue {
+                ocr_retry_policy()
+            } else {
+                cpu_retry_policy()
+            };
+
+            let extract_opts = ActivityOptions::with_start_to_close_timeout(extract_timeout)
+                .task_queue(extract_queue)
+                .heartbeat_timeout(Duration::from_secs(45))
+                .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
+                .retry_policy(extract_retry)
+                .build();
+
+            let extracted = ctx
+                .execute_activity(
+                    XbergActivities::extract_format,
+                    ExtractFormatActivityInput {
+                        workflow_id: workflow_id.clone(),
+                        run_id: run_id.clone(),
+                        input_s3_uri: input.input_s3_uri.clone(),
+                        mime_type: ingest.plan.mime_type.clone(),
+                        config: input.config.clone(),
+                        layout_pages: input.layout_pages.clone(),
+                    },
+                    extract_opts,
+                )
+                .await
+                .map_err(|e| {
+                    ctx.state_mut(|s| {
+                        s.progress.stage = WorkflowStage::Failed;
+                        s.progress.message = Some(e.to_string());
+                    });
+                    e
+                })?;
+            (extracted.snapshot_s3_key, extracted.needs_embedded_image_ocr)
+        };
 
         // -------------------------------------------------------------------
         // Stage 3 (conditional): Embedded image OCR on xberg-ocr queue
         // -------------------------------------------------------------------
-        let snapshot_key = if extracted.needs_embedded_image_ocr {
+        let snapshot_key = if needs_embedded_image_ocr {
             ctx.state_mut(|s| s.progress.stage = WorkflowStage::ProcessingImages);
 
             let img_opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(1800))
@@ -213,7 +342,7 @@ impl DocumentExtractionWorkflow {
                     EmbeddedImageOcrActivityInput {
                         workflow_id: workflow_id.clone(),
                         run_id: run_id.clone(),
-                        snapshot_s3_key: extracted.snapshot_s3_key,
+                        snapshot_s3_key: snapshot_key,
                         config: input.config.clone(),
                     },
                     img_opts,
@@ -228,7 +357,7 @@ impl DocumentExtractionWorkflow {
                 })?;
             img_out.snapshot_s3_key
         } else {
-            extracted.snapshot_s3_key
+            snapshot_key
         };
 
         // -------------------------------------------------------------------
@@ -495,5 +624,230 @@ impl BatchExtractionWorkflow {
             succeeded,
             failed,
         })
+    }
+}
+
+/// URL ingestion & web crawling Temporal workflow.
+///
+/// Fetches/crawls an `http(s)://` URL via `xberg.fetch_url` (`crawlberg`), stages every
+/// scraped page and downloaded document to S3/MinIO, fans out child
+/// [`DocumentExtractionWorkflow`]s in parallel, and merges the combined result.
+#[workflow]
+pub struct UrlIngestionWorkflow {
+    input: UrlIngestionWorkflowInput,
+    progress: WorkflowProgressState,
+}
+
+#[workflow_methods]
+impl UrlIngestionWorkflow {
+    #[init]
+    pub fn new(_ctx: &WorkflowContextView, input: UrlIngestionWorkflowInput) -> Self {
+        Self {
+            input,
+            progress: WorkflowProgressState::default(),
+        }
+    }
+
+    #[query(name = "get_progress")]
+    pub fn get_progress(&self, _ctx: &WorkflowContextView) -> WorkflowProgressState {
+        self.progress.clone()
+    }
+
+    #[run(name = "xberg.UrlIngestionWorkflow")]
+    pub async fn run(ctx: &mut WorkflowContext<Self>) -> WorkflowResult<UrlIngestionWorkflowOutput> {
+        let workflow_id = ctx.workflow_id().to_string();
+        let input = ctx.state(|s| s.input.clone());
+        let max_concurrency = input.max_concurrency.max(1);
+
+        ctx.state_mut(|s| s.progress.stage = WorkflowStage::FetchingUrl);
+
+        let fetch_opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(600))
+            .task_queue(input.queues.cpu.clone())
+            .heartbeat_timeout(Duration::from_secs(60))
+            .cancellation_type(ActivityCancellationType::WaitCancellationCompleted)
+            .retry_policy(cpu_retry_policy())
+            .build();
+
+        let fetched = ctx
+            .execute_activity(
+                XbergActivities::fetch_url,
+                FetchUrlActivityInput {
+                    url: input.url.clone(),
+                    config: input.config.clone(),
+                },
+                fetch_opts,
+            )
+            .await
+            .map_err(|e| {
+                ctx.state_mut(|s| {
+                    s.progress.stage = WorkflowStage::Failed;
+                    s.progress.message = Some(e.to_string());
+                });
+                e
+            })?;
+
+        ctx.state_mut(|s| s.progress.stage = WorkflowStage::Extracting);
+        let mut child_outcomes = Vec::with_capacity(fetched.items.len());
+
+        for (chunk_idx, chunk) in fetched.items.chunks(max_concurrency).enumerate() {
+            let base_idx = chunk_idx * max_concurrency;
+            let mut starts = Vec::with_capacity(chunk.len());
+            for (offset, item) in chunk.iter().enumerate() {
+                let idx = base_idx + offset;
+                let child_wf_id = format!("{workflow_id}-url-{idx}");
+                let child_input = ExtractionWorkflowInput {
+                    input_s3_uri: item.input_s3_uri.clone(),
+                    declared_mime: item.mime_type.clone(),
+                    filename: item.filename.clone(),
+                    config: input.config.clone(),
+                    layout_pages: None,
+                    queues: input.queues.clone(),
+                };
+                let child_opts = ChildWorkflowOptions::builder()
+                    .workflow_id(child_wf_id)
+                    .task_queue(input.queues.cpu.clone())
+                    .parent_close_policy(ParentClosePolicy::RequestCancel)
+                    .build();
+                starts.push((
+                    idx,
+                    item.source_url.clone(),
+                    item.is_downloaded_document,
+                    item.status_code,
+                    ctx.start_child_workflow(DocumentExtractionWorkflow::run, child_input, child_opts),
+                ));
+            }
+
+            let started_list = join_all(starts.into_iter().map(|(idx, url, is_doc, status, fut)| async move {
+                (idx, url, is_doc, status, fut.await)
+            }))
+            .await;
+
+            let outcomes = join_all(started_list.into_iter().map(|(idx, url, is_doc, status, res)| async move {
+                match res {
+                    Ok(started) => match started.result().await {
+                        Ok(out) => UrlChildOutcome {
+                            index: idx,
+                            source_url: url,
+                            is_downloaded_document: is_doc,
+                            status_code: status,
+                            result_s3_uri: Some(out.result_s3_uri),
+                            error: None,
+                        },
+                        Err(e) => UrlChildOutcome {
+                            index: idx,
+                            source_url: url,
+                            is_downloaded_document: is_doc,
+                            status_code: status,
+                            result_s3_uri: None,
+                            error: Some(e.to_string()),
+                        },
+                    },
+                    Err(e) => UrlChildOutcome {
+                        index: idx,
+                        source_url: url,
+                        is_downloaded_document: is_doc,
+                        status_code: status,
+                        result_s3_uri: None,
+                        error: Some(e.to_string()),
+                    },
+                }
+            }))
+            .await;
+            child_outcomes.extend(outcomes);
+        }
+
+        ctx.state_mut(|s| s.progress.stage = WorkflowStage::MergingResults);
+        let merge_opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(180))
+            .task_queue(input.queues.cpu.clone())
+            .retry_policy(cpu_retry_policy())
+            .build();
+
+        let merged = ctx
+            .execute_activity(
+                XbergActivities::merge_url_results,
+                MergeUrlResultsActivityInput {
+                    workflow_id: workflow_id.clone(),
+                    source_url: input.url,
+                    children: child_outcomes,
+                    crawl_final_urls: fetched.crawl_final_urls,
+                    crawl_redirect_count: fetched.crawl_redirect_count,
+                    crawl_unique_normalized_urls: fetched.crawl_unique_normalized_urls,
+                    pages_crawled: fetched.pages_crawled,
+                    documents_downloaded: fetched.documents_downloaded,
+                    crawl_error: fetched.crawl_error,
+                },
+                merge_opts,
+            )
+            .await
+            .map_err(|e| {
+                ctx.state_mut(|s| {
+                    s.progress.stage = WorkflowStage::Failed;
+                    s.progress.message = Some(e.to_string());
+                });
+                e
+            })?;
+
+        ctx.state_mut(|s| {
+            s.progress.stage = WorkflowStage::Completed;
+            s.progress.result_s3_uri = Some(merged.result_s3_uri.clone());
+        });
+
+        Ok(UrlIngestionWorkflowOutput {
+            workflow_id,
+            result_s3_uri: merged.result_s3_uri,
+            succeeded: merged.succeeded,
+            failed: merged.failed,
+        })
+    }
+}
+
+/// Standalone text chunking Temporal workflow (`xberg-cpu` queue).
+#[workflow]
+pub struct ChunkTextWorkflow {
+    input: ChunkTextWorkflowInput,
+}
+
+#[workflow_methods]
+impl ChunkTextWorkflow {
+    #[init]
+    pub fn new(_ctx: &WorkflowContextView, input: ChunkTextWorkflowInput) -> Self {
+        Self { input }
+    }
+
+    #[run(name = "xberg.ChunkTextWorkflow")]
+    pub async fn run(ctx: &mut WorkflowContext<Self>) -> WorkflowResult<ChunkTextWorkflowOutput> {
+        let input = ctx.state(|s| s.input.clone());
+        let opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(120))
+            .task_queue(input.queues.cpu.clone())
+            .retry_policy(cpu_retry_policy())
+            .build();
+        let out = ctx.execute_activity(XbergActivities::chunk_text, input, opts).await?;
+        Ok(out)
+    }
+}
+
+/// Standalone text embedding Temporal workflow (`xberg-embed` queue).
+#[workflow]
+pub struct EmbedTextWorkflow {
+    input: EmbedTextWorkflowInput,
+}
+
+#[workflow_methods]
+impl EmbedTextWorkflow {
+    #[init]
+    pub fn new(_ctx: &WorkflowContextView, input: EmbedTextWorkflowInput) -> Self {
+        Self { input }
+    }
+
+    #[run(name = "xberg.EmbedTextWorkflow")]
+    pub async fn run(ctx: &mut WorkflowContext<Self>) -> WorkflowResult<EmbedTextWorkflowOutput> {
+        let input = ctx.state(|s| s.input.clone());
+        let opts = ActivityOptions::with_start_to_close_timeout(Duration::from_secs(600))
+            .task_queue(input.queues.embed.clone())
+            .heartbeat_timeout(Duration::from_secs(60))
+            .retry_policy(embed_retry_policy())
+            .build();
+        let out = ctx.execute_activity(XbergActivities::embed_texts, input, opts).await?;
+        Ok(out)
     }
 }

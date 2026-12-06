@@ -65,11 +65,31 @@ pub trait PipelineExecutor: Send + Sync + 'static {
         config: &ExtractionConfig,
     ) -> Result<String>;
 
+    /// Extract a single input with explicit 1-based PDF layout page selection.
+    async fn extract_with_layout_pages(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+    ) -> Result<ExtractionResult>;
+
     /// Query the durable status of an async job (optionally downloading the result).
     async fn get_job_status(&self, job_id: &str, include_result: bool) -> Result<Option<ExternalJobStatus>>;
 
     /// Request cooperative cancellation of a pending or running async job.
     async fn cancel_job(&self, job_id: &str) -> Result<ExternalCancelOutcome>;
+
+    /// Return `(total_files, total_size_mb)` for the distributed S3/MinIO cache.
+    async fn cache_stats(&self) -> Result<(usize, f64)>;
+
+    /// Clear the distributed S3/MinIO cache, returning `(removed_files, freed_mb)`.
+    async fn cache_clear(&self) -> Result<(usize, f64)>;
+
+    /// Split text into chunks via Temporal (`ChunkTextWorkflow`).
+    async fn chunk_text(&self, text: String, config_json: serde_json::Value) -> Result<Vec<String>>;
+
+    /// Compute embeddings for texts via Temporal (`EmbedTextWorkflow`).
+    async fn embed_texts(&self, texts: Vec<String>, config_json: serde_json::Value) -> Result<Vec<Vec<f32>>>;
 }
 
 static GLOBAL_EXECUTOR: OnceLock<RwLock<Option<Arc<dyn PipelineExecutor>>>> = OnceLock::new();

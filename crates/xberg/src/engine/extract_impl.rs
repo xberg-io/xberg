@@ -5,6 +5,8 @@
 //! `crate::extract_batch` delegate here via a process-global default
 //! [`crate::engine::Engine`].
 
+#![cfg_attr(not(test), allow(dead_code))]
+
 use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
 use crate::core::extractor::cacheability;

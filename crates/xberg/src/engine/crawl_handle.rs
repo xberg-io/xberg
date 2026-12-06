@@ -10,6 +10,8 @@
 //!
 //! This module is engine-internal and not part of the binding surface.
 
+#![cfg_attr(not(test), allow(dead_code))]
+
 #[cfg(all(feature = "url-ingestion", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use crawlberg::{CrawlConfig, CrawlEngine};
 

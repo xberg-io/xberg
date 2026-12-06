@@ -28,6 +28,7 @@ pub(crate) fn is_batch_mode() -> bool {
 ///
 /// This sets the task-local BATCH_MODE flag for the duration of the future.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn with_batch_mode<F, T>(future: F) -> T
 where
     F: std::future::Future<Output = T>,

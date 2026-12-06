@@ -56,6 +56,7 @@ struct EngineInner {
     /// is reused when the incoming [`crawlberg::CrawlConfig`] fingerprint
     /// matches, otherwise a fresh engine is built and stored.
     #[cfg(all(feature = "url-ingestion", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg_attr(not(test), allow(dead_code))]
     crawl: parking_lot::Mutex<Option<crawl_handle::CrawlHandleMemo>>,
 
     /// Content-addressed byte cache. Default: [`NoopCache`].
@@ -102,27 +103,38 @@ impl Engine {
         if let Some(executor) = seams::global_pipeline_executor() {
             return executor.extract_single(input, config).await;
         }
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let result = {
-            let work = crate::core::runtime::pin_boxed(|| {
-                let (engine, config) = (self.clone(), config.clone());
-                async move { crate::core::runtime::pin_boxed(|| engine.extract_on_current_stack(input, &config)).await }
-            });
-            #[cfg(test)]
-            let work = inherit_test_task_locals(work);
-            crate::core::runtime::run_on_large_stack(work).await?
-        };
+        #[cfg(not(test))]
+        {
+            let _ = (input, config);
+            return Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized; configure TEMPORAL_ADDRESS and S3_BUCKET and run via Temporal".to_string(),
+            ));
+        }
+        #[cfg(test)]
+        #[allow(unreachable_code)]
+        {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let result = {
+                let work = crate::core::runtime::pin_boxed(|| {
+                    let (engine, config) = (self.clone(), config.clone());
+                    async move { crate::core::runtime::pin_boxed(|| engine.extract_on_current_stack(input, &config)).await }
+                });
+                let work = inherit_test_task_locals(work);
+                crate::core::runtime::run_on_large_stack(work).await?
+            };
 
-        #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-        let result = self.extract_on_current_stack(input, config).await;
+            #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+            let result = self.extract_on_current_stack(input, config).await;
 
-        result
+            result
+        }
     }
 
     /// The body of [`Engine::extract`], polled on the caller's stack.
     ///
     /// Callers that already run on the 16 MiB runtime, or that scope a task-local around the call, use this
     /// directly: a hop to a new task would not inherit the task-local.
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn extract_on_current_stack(
         &self,
         input: ExtractInput,
@@ -151,8 +163,21 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<ExtractionResult> {
-        let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        self.extract_with_layout_selection(input, config, &selection).await
+        if let Some(executor) = seams::global_pipeline_executor() {
+            return executor.extract_with_layout_pages(input, config, pages).await;
+        }
+        #[cfg(not(test))]
+        {
+            let _ = (input, config, pages);
+            return Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized; configure TEMPORAL_ADDRESS and S3_BUCKET".to_string(),
+            ));
+        }
+        #[cfg(test)]
+        {
+            let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
+            self.extract_with_layout_selection(input, config, &selection).await
+        }
     }
 
     /// Extract one PDF bytes input and collect source-proven text for explicitly selected layout pages.
@@ -328,6 +353,14 @@ impl Engine {
             let wrapped = inputs.into_iter().map(ExtractInputWithOptions::new).collect();
             return executor.extract_batch(wrapped, config).await;
         }
+        #[cfg(not(test))]
+        {
+            let _ = (inputs, config);
+            return Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized; configure TEMPORAL_ADDRESS and S3_BUCKET".to_string(),
+            ));
+        }
+        #[cfg(test)]
         self.extract_batch_inputs(inputs, config).await
     }
 
@@ -340,9 +373,18 @@ impl Engine {
         if let Some(executor) = seams::global_pipeline_executor() {
             return executor.extract_batch(inputs, config).await;
         }
+        #[cfg(not(test))]
+        {
+            let _ = (inputs, config);
+            return Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized; configure TEMPORAL_ADDRESS and S3_BUCKET".to_string(),
+            ));
+        }
+        #[cfg(test)]
         self.extract_batch_inputs(inputs, config).await
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn extract_batch_inputs<I: extract_impl::BatchInputRef + Send + 'static>(
         &self,
         inputs: Vec<I>,

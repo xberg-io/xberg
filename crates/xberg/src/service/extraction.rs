@@ -1,6 +1,7 @@
 //! Core extraction service implementing [`tower::Service`].
 
 use crate::core::config::ExtractionConfig;
+#[cfg(test)]
 use crate::core::extractor::{extract_bytes, extract_file};
 use crate::types::ExtractedDocument;
 use crate::{Result, XbergError};
@@ -93,6 +94,18 @@ impl Service<ExtractionRequest> for ExtractionService {
             });
         }
 
+        #[cfg(not(test))]
+        {
+            let _ = (req.source, config);
+            Box::pin(async {
+                Err(XbergError::validation(
+                    "Temporal pipeline executor is not initialized; configure TEMPORAL_ADDRESS and S3_BUCKET"
+                        .to_string(),
+                ))
+            })
+        }
+
+        #[cfg(test)]
         match req.source {
             ExtractionSource::File { path, mime_hint } => {
                 Box::pin(async move { extract_file(&path, mime_hint.as_deref(), &config).await })

@@ -16,6 +16,7 @@ use serde_json::json;
 ))]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(test)]
 use xberg::cache;
 
 use crate::{WireFormat, style};
@@ -108,52 +109,31 @@ impl CacheManifestEntry {
     clippy::print_stdout,
     reason = "cache statistics are the command's stdout result output"
 )]
-pub fn stats_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
-    let default_cache_dir = std::env::current_dir()
-        .context("Failed to get current directory")?
-        .join(".xberg");
-
-    let cache_path = cache_dir.unwrap_or(default_cache_dir);
-    let cache_dir_str = cache_path.to_string_lossy();
-
-    let stats = cache::get_cache_metadata(&cache_dir_str).with_context(|| {
-        format!(
-            "Failed to get cache statistics from directory '{}'. Ensure the directory exists and is readable.",
-            cache_dir_str
-        )
+pub fn stats_command(_cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let (bucket, total_files, total_size_mb) = rt.block_on(async {
+        let client = crate::commands::init_temporal_executor_async().await?;
+        let (files, size_mb) = client
+            .cache_stats()
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to query S3/MinIO cache stats: {e}"))?;
+        Ok::<_, anyhow::Error>((client.store().bucket().to_string(), files, size_mb))
     })?;
+    let cache_dir_str = format!("s3://{bucket}/cache/v1");
 
     match format {
         WireFormat::Text => {
-            println!("{}", style::header("Cache Statistics"));
-            println!("{}", style::dim("================"));
-            println!("{} {}", style::label("Directory:"), style::success(&cache_dir_str));
-            println!("{} {}", style::label("Total files:"), stats.total_files);
-            println!("{} {:.2} MB", style::label("Total size:"), stats.total_size_mb);
-            println!(
-                "{} {:.2} MB",
-                style::label("Available space:"),
-                stats.available_space_mb
-            );
-            println!(
-                "{} {:.2} days",
-                style::label("Oldest file age:"),
-                stats.oldest_file_age_days
-            );
-            println!(
-                "{} {:.2} days",
-                style::label("Newest file age:"),
-                stats.newest_file_age_days
-            );
+            println!("{}", style::header("S3/MinIO Cache Statistics"));
+            println!("{}", style::dim("========================="));
+            println!("{} {}", style::label("Location:"), style::success(&cache_dir_str));
+            println!("{} {}", style::label("Total files:"), total_files);
+            println!("{} {:.4} MB", style::label("Total size:"), total_size_mb);
         }
         WireFormat::Json => {
             let output = json!({
                 "directory": cache_dir_str,
-                "total_files": stats.total_files,
-                "total_size_mb": stats.total_size_mb,
-                "available_space_mb": stats.available_space_mb,
-                "oldest_file_age_days": stats.oldest_file_age_days,
-                "newest_file_age_days": stats.newest_file_age_days,
+                "total_files": total_files,
+                "total_size_mb": total_size_mb,
             });
             println!(
                 "{}",
@@ -163,11 +143,8 @@ pub fn stats_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<(
         WireFormat::Toon => {
             let output = json!({
                 "directory": cache_dir_str,
-                "total_files": stats.total_files,
-                "total_size_mb": stats.total_size_mb,
-                "available_space_mb": stats.available_space_mb,
-                "oldest_file_age_days": stats.oldest_file_age_days,
-                "newest_file_age_days": stats.newest_file_age_days,
+                "total_files": total_files,
+                "total_size_mb": total_size_mb,
             });
             println!(
                 "{}",
@@ -179,33 +156,29 @@ pub fn stats_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<(
     Ok(())
 }
 
-/// Clear the Xberg-managed cache. Shared Hugging Face cache files are excluded.
+/// Clear the Xberg-managed S3/MinIO cache (`cache/v1/`).
 #[expect(
     clippy::print_stdout,
     reason = "cache clear summary is the command's stdout result output"
 )]
-pub fn clear_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
-    let default_cache_dir = std::env::current_dir()
-        .context("Failed to get current directory")?
-        .join(".xberg");
-
-    let cache_path = cache_dir.unwrap_or(default_cache_dir);
-    let cache_dir_str = cache_path.to_string_lossy();
-
-    let (removed_files, freed_mb) = cache::clear_cache_directory(&cache_dir_str).with_context(|| {
-        format!(
-            "Failed to clear cache directory '{}'. Ensure you have write permissions.",
-            cache_dir_str
-        )
+pub fn clear_command(_cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let (bucket, removed_files, freed_mb) = rt.block_on(async {
+        let client = crate::commands::init_temporal_executor_async().await?;
+        let (removed, freed) = client
+            .clear_cache()
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to clear S3/MinIO cache: {e}"))?;
+        Ok::<_, anyhow::Error>((client.store().bucket().to_string(), removed, freed))
     })?;
+    let cache_dir_str = format!("s3://{bucket}/cache/v1");
 
     match format {
         WireFormat::Text => {
-            println!("{}", style::success("Xberg-managed cache cleared successfully"));
-            println!("Shared Hugging Face Hub cache files were not removed.");
-            println!("{} {}", style::label("Directory:"), style::success(&cache_dir_str));
+            println!("{}", style::success("S3/MinIO extraction cache cleared successfully"));
+            println!("{} {}", style::label("Location:"), style::success(&cache_dir_str));
             println!("{} {}", style::label("Removed files:"), removed_files);
-            println!("{} {:.2} MB", style::label("Freed space:"), freed_mb);
+            println!("{} {:.4} MB", style::label("Freed space:"), freed_mb);
         }
         WireFormat::Json => {
             let output = json!({

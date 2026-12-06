@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), allow(dead_code))]
+
 use crate::core::config::{ExtractInput, ExtractInputWithOptions};
 
 pub(in crate::engine) trait BatchInputRef: Send + 'static {

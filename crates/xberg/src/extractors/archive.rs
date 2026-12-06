@@ -685,5 +685,217 @@ impl InternalDocumentExtractor for GzipExtractor {
     }
 }
 
+/// One extractable member unpacked from an archive for Temporal child-workflow fan-out.
+#[derive(Debug, Clone)]
+pub struct UnpackedArchiveEntry {
+    /// Entry path inside the archive.
+    pub path: String,
+    /// Detected MIME type for this entry.
+    pub mime_type: String,
+    /// Raw decompressed bytes (to be staged to S3/MinIO by the Temporal activity).
+    pub bytes: Vec<u8>,
+}
+
+/// Result of unpacking an archive container without running nested extractions locally.
+#[derive(Debug, Clone)]
+pub struct UnpackedArchive {
+    /// Parent archive document (metadata, file list, text summary, security warnings;
+    /// `children` is `None` until Temporal child workflows finish and merge back).
+    pub skeleton_doc: InternalDocument,
+    /// Extractable child entries to fan out as Temporal child workflows.
+    pub entries: Vec<UnpackedArchiveEntry>,
+}
+
+/// Return `true` if `mime_type` is one of the archive container formats supported by
+/// Temporal child-workflow fan-out (ZIP, TAR, 7z, GZIP).
+pub fn is_archive_mime(mime_type: &str) -> bool {
+    matches!(
+        mime_type,
+        "application/zip"
+            | "application/x-zip-compressed"
+            | "application/x-tar"
+            | "application/tar"
+            | "application/x-gtar"
+            | "application/x-ustar"
+            | "application/x-7z-compressed"
+            | "application/gzip"
+            | "application/x-gzip"
+    )
+}
+
+/// Unpack an archive container (ZIP, TAR, 7z, or GZIP) with full zip-bomb and
+/// security-limit validation, returning the parent skeleton [`InternalDocument`]
+/// plus all extractable child entries for distributed Temporal fan-out.
+pub fn unpack_archive_for_temporal(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<UnpackedArchive> {
+    let (limits, budget) = budgeted_limits(config);
+    let mut decoder_budget = DecompressedBudget::shared(&budget);
+
+    let (format_name, contents): (&'static str, ArchiveContents) = match mime_type {
+        "application/zip" | "application/x-zip-compressed" => {
+            let cursor = Cursor::new(content);
+            let mut archive = zip::ZipArchive::new(cursor)
+                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read ZIP archive: {e}")))?;
+            let validator = ZipBombValidator::new(limits.clone());
+            validator
+                .validate(&mut archive)
+                .map_err(|e| crate::error::XbergError::validation(e.to_string()))?;
+            let extraction_metadata = extract_zip_metadata(content, &limits)?;
+            let members = extract_zip_members(
+                content,
+                &limits,
+                &mut decoder_budget,
+                Some(limits.max_content_size as u64),
+            )?;
+            (
+                "ZIP",
+                ArchiveContents {
+                    extraction_metadata,
+                    text_contents: members.text,
+                    file_bytes: members.bytes,
+                    skipped_paths: members.skipped_paths,
+                },
+            )
+        }
+        "application/x-tar" | "application/tar" | "application/x-gtar" | "application/x-ustar" => {
+            let extraction_metadata = extract_tar_metadata(content, &limits)?;
+            let members = extract_tar_members(
+                content,
+                &limits,
+                &mut decoder_budget,
+                None,
+                Some(limits.max_content_size as u64),
+            )?;
+            (
+                "TAR",
+                ArchiveContents {
+                    extraction_metadata,
+                    text_contents: members.text,
+                    file_bytes: members.bytes,
+                    skipped_paths: members.skipped_paths,
+                },
+            )
+        }
+        "application/x-7z-compressed" => {
+            let mut archive = open_7z(content, &limits)?;
+            let extraction_metadata = extract_7z_metadata(&archive, &limits)?;
+            let members = extract_7z_members(&mut archive, &mut decoder_budget, Some(limits.max_content_size as u64))?;
+            (
+                "7Z",
+                ArchiveContents {
+                    extraction_metadata,
+                    text_contents: members.text,
+                    file_bytes: members.bytes,
+                    skipped_paths: members.skipped_paths,
+                },
+            )
+        }
+        "application/gzip" | "application/x-gzip" => {
+            let (extraction_metadata, text_contents, file_bytes) =
+                extract_gzip_with_bytes(content, &limits, &mut decoder_budget)?;
+            (
+                "GZIP",
+                ArchiveContents {
+                    extraction_metadata,
+                    text_contents,
+                    file_bytes,
+                    skipped_paths: Vec::new(),
+                },
+            )
+        }
+        other => {
+            return Err(crate::error::XbergError::UnsupportedFormat(format!(
+                "MIME type '{other}' is not a supported archive container"
+            )));
+        }
+    };
+
+    let ArchiveContents {
+        extraction_metadata,
+        text_contents,
+        file_bytes,
+        skipped_paths,
+    } = contents;
+
+    let mut processing_warnings = Vec::new();
+    let unreadable_entries: Vec<String> = extraction_metadata
+        .file_list
+        .iter()
+        .filter(|entry| !entry.is_dir && !file_bytes.contains_key(&entry.path))
+        .map(|entry| entry.path.clone())
+        .collect();
+    if !unreadable_entries.is_empty() {
+        let message = format!(
+            "Skipped {} archive entr{} that could not be read: {}",
+            unreadable_entries.len(),
+            if unreadable_entries.len() == 1 { "y" } else { "ies" },
+            crate::core::diagnostics::format_entry_list(&unreadable_entries)
+        );
+        crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
+    }
+    if !skipped_paths.is_empty() {
+        let message = format!(
+            "Skipped the rest of each affected 7z solid block after a read failure in: {}",
+            crate::core::diagnostics::format_entry_list(&skipped_paths)
+        );
+        crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
+    }
+
+    let mut entries = Vec::new();
+    let mut filtered_paths = Vec::new();
+    if config.max_archive_depth > 0 && !file_bytes.is_empty() {
+        let mut sorted: Vec<(String, Vec<u8>)> = file_bytes.into_iter().collect();
+        sorted.sort_by(|(a, _), (b, _)| a.cmp(b));
+        for (path, bytes) in sorted {
+            if is_archive_metadata_path(&path) {
+                filtered_paths.push(path);
+                continue;
+            }
+            let sniffed_mime = crate::core::mime::detect_mime_type_from_bytes(&bytes).ok();
+            let file_mime = match sniffed_mime {
+                Some(m) if m != crate::core::mime::PLAIN_TEXT_MIME_TYPE => m,
+                sniffed => crate::core::mime::detect_mime_type(&path, false)
+                    .ok()
+                    .or(sniffed)
+                    .unwrap_or_else(|| "application/octet-stream".to_string()),
+            };
+            if file_mime == "application/octet-stream" {
+                filtered_paths.push(path);
+                continue;
+            }
+            entries.push(UnpackedArchiveEntry {
+                path,
+                mime_type: file_mime,
+                bytes,
+            });
+        }
+    }
+
+    if !filtered_paths.is_empty() {
+        let message = format!(
+            "Skipped {} non-document archive entr{}: {}",
+            filtered_paths.len(),
+            if filtered_paths.len() == 1 { "y" } else { "ies" },
+            crate::core::diagnostics::format_entry_list(&filtered_paths)
+        );
+        crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
+    }
+
+    let mut skeleton_doc = build_archive_doc_inner(
+        extraction_metadata,
+        text_contents,
+        format_name,
+        mime_type,
+        Vec::new(),
+        processing_warnings,
+    );
+    crate::core::extractor::file::ensure_builtin_extraction_method(&mut skeleton_doc, true);
+
+    Ok(UnpackedArchive { skeleton_doc, entries })
+}
+
 #[cfg(test)]
 mod tests;

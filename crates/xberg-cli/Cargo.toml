@@ -88,10 +88,10 @@ formats = ["formats-no-heic", "pdf-surface", "xberg/formats"]
 # email, html, xml, archives, notebook, hwp/hwpx, iwork, wordperfect, svg, mdx)
 # without the HEIC decoder. Backs `legacy-base` and the self-contained `binstall`
 # profile. ~keep
-formats-no-heic = ["pdf-surface", "xberg/formats-no-heic"]
-analysis = ["xberg/analysis"]
+formats-no-heic = ["pdf-surface", "xberg/formats-no-heic", "xberg-temporal/archives"]
+analysis = ["xberg/analysis", "xberg-temporal/chunking"]
 url-surface = []
-core-cli = ["url-surface", "xberg/url-ingestion", "xberg/cli"]
+core-cli = ["url-surface", "xberg/url-ingestion", "xberg-temporal/url-ingestion", "xberg/cli"]
 # Internal compatibility aggregate. Before lean PDF profiles existed, every
 # xberg-cli feature inherited these capabilities from the dependency declaration.
 # Uses `formats-no-heic` (not `formats`); `default`/`all`/`heic` re-add HEIC
@@ -121,7 +121,7 @@ mcp-http = ["legacy-base", "xberg/mcp-http"]
 # Opt-in Prometheus `/metrics` endpoint (#1391). Passthrough only: xberg/prometheus already
 # pulls in xberg/api + xberg/otel.
 prometheus = ["legacy-base", "xberg/prometheus"]
-embeddings = ["legacy-base", "xberg/embeddings"]
+embeddings = ["legacy-base", "xberg/embeddings", "xberg-temporal/embeddings"]
 paddle-ocr = ["legacy-base", "ocr-surface", "xberg/paddle-ocr"]
 sceptre-ocr = ["legacy-base", "ocr-surface", "xberg/sceptre-ocr"]
 candle-ocr = ["legacy-base", "ocr-surface", "xberg/candle-ocr"]
@@ -137,7 +137,7 @@ candle-mkl = ["legacy-base", "xberg/candle-mkl"]
 layout-detection = ["legacy-base", "xberg/layout-detection"]
 chunking-tokenizers = ["legacy-base", "xberg/chunking-tokenizers"]
 html = ["legacy-base", "xberg/html"]
-url-ingestion = ["legacy-base", "url-surface", "xberg/url-ingestion"]
+url-ingestion = ["legacy-base", "url-surface", "xberg/url-ingestion", "xberg-temporal/url-ingestion"]
 liter-llm = ["legacy-base", "ocr-surface", "xberg/liter-llm"]
 # Page classification (issue #1298): pulls only `xberg/classification` (which
 # depends on the already-enabled `liter-llm` HTTP path, no ORT/model deps), so

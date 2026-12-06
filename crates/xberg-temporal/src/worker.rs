@@ -14,7 +14,9 @@ use crate::client::connect_temporal_client;
 use crate::config::RuntimeConfig;
 use crate::error::{TemporalPipelineError, TemporalResult};
 use crate::storage::{BlobStore, ObjectStoreBlobStore};
-use crate::workflows::{BatchExtractionWorkflow, DocumentExtractionWorkflow};
+use crate::workflows::{
+    BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow, UrlIngestionWorkflow,
+};
 
 /// Options controlling worker queue subscriptions and concurrency.
 #[derive(Debug, Clone)]
@@ -62,7 +64,13 @@ pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> Temporal
                 .register_workflow::<DocumentExtractionWorkflow>()
                 .map_err(|e| TemporalPipelineError::Temporal(format!("register DocumentExtractionWorkflow: {e}")))?
                 .register_workflow::<BatchExtractionWorkflow>()
-                .map_err(|e| TemporalPipelineError::Temporal(format!("register BatchExtractionWorkflow: {e}")))?;
+                .map_err(|e| TemporalPipelineError::Temporal(format!("register BatchExtractionWorkflow: {e}")))?
+                .register_workflow::<UrlIngestionWorkflow>()
+                .map_err(|e| TemporalPipelineError::Temporal(format!("register UrlIngestionWorkflow: {e}")))?
+                .register_workflow::<ChunkTextWorkflow>()
+                .map_err(|e| TemporalPipelineError::Temporal(format!("register ChunkTextWorkflow: {e}")))?
+                .register_workflow::<EmbedTextWorkflow>()
+                .map_err(|e| TemporalPipelineError::Temporal(format!("register EmbedTextWorkflow: {e}")))?;
         }
         let worker_opts = builder.build();
 

@@ -14,14 +14,22 @@ pub fn chunk_command(text: String, config: xberg::ChunkingConfig, format: WireFo
         anyhow::bail!("No text provided for chunking. Provide --text or pipe text via stdin.");
     }
 
-    let result = xberg::chunking::chunk_text(&text, &config, None).context("Failed to chunk text")?;
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let chunks_vec = rt.block_on(async {
+        let client = crate::commands::init_temporal_executor_async().await?;
+        let cfg_json = serde_json::to_value(&config).context("Failed to serialize chunking config")?;
+        client
+            .chunk_text(text.clone(), cfg_json)
+            .await
+            .map_err(|e| anyhow::anyhow!("Temporal chunk workflow failed: {e}"))
+    })?;
+    let chunk_count = chunks_vec.len();
 
     match format {
         WireFormat::Json => {
-            let chunks: Vec<&str> = result.chunks.iter().map(|c| c.content.as_str()).collect();
             let output = serde_json::json!({
-                "chunks": chunks,
-                "chunk_count": result.chunk_count,
+                "chunks": chunks_vec,
+                "chunk_count": chunk_count,
                 "config": {
                     "max_characters": config.max_characters,
                     "overlap": config.overlap,
@@ -35,10 +43,9 @@ pub fn chunk_command(text: String, config: xberg::ChunkingConfig, format: WireFo
             );
         }
         WireFormat::Toon => {
-            let chunks: Vec<&str> = result.chunks.iter().map(|c| c.content.as_str()).collect();
             let output = serde_json::json!({
-                "chunks": chunks,
-                "chunk_count": result.chunk_count,
+                "chunks": chunks_vec,
+                "chunk_count": chunk_count,
                 "config": {
                     "max_characters": config.max_characters,
                     "overlap": config.overlap,
@@ -52,11 +59,11 @@ pub fn chunk_command(text: String, config: xberg::ChunkingConfig, format: WireFo
             );
         }
         WireFormat::Text => {
-            for (i, chunk) in result.chunks.iter().enumerate() {
-                if result.chunks.len() > 1 {
+            for (i, chunk) in chunks_vec.iter().enumerate() {
+                if chunks_vec.len() > 1 {
                     println!("{}", style::dim(&format!("--- chunk {} ---", i + 1)));
                 }
-                println!("{}", chunk.content);
+                println!("{chunk}");
             }
         }
     }

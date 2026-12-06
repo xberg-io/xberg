@@ -587,6 +587,7 @@ fn resolve_thread_budget_with_guard(
     )
 ))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct BatchExecutionPlan {
     pub workers: usize,
     pub thread_budget: usize,
@@ -604,6 +605,7 @@ pub(crate) struct BatchExecutionPlan {
     )
 ))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum LayoutBatchWorkload {
     /// No input has layout inference configured.
     None,
@@ -635,6 +637,7 @@ pub(crate) enum LayoutBatchWorkload {
         feature = "sparse-embeddings"
     )
 ))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn resolve_batch_execution_plan(
     config: Option<&ConcurrencyConfig>,
     layout_workload: LayoutBatchWorkload,

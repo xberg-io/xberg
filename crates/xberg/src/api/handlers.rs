@@ -7,11 +7,13 @@ use axum::{Json, extract::State, response::IntoResponse};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 
+#[cfg(test)]
 use crate::cache;
 use crate::core::config::{
     ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionResult, FileExtractionConfig,
 };
 
+#[cfg(test)]
 use std::sync::Arc;
 
 use super::{
@@ -943,25 +945,45 @@ pub(crate) async fn formats_handler() -> Json<Vec<crate::SupportedFormat>> {
 )]
 #[cfg_attr(feature = "otel", tracing::instrument(name = "api.cache_stats"))]
 pub(crate) async fn cache_stats_handler() -> Result<Json<CacheStatsResponse>, ApiError> {
-    let cache_dir = crate::cache_dir::resolve_cache_base();
+    if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+        let (total_files, total_size_mb) = executor.cache_stats().await.map_err(ApiError::internal)?;
+        return Ok(Json(CacheStatsResponse {
+            directory: "s3://cache/v1".to_string(),
+            total_files,
+            total_size_mb,
+            available_space_mb: 0.0,
+            oldest_file_age_days: 0.0,
+            newest_file_age_days: 0.0,
+        }));
+    }
 
-    let cache_dir_str = cache_dir.to_str().ok_or_else(|| {
-        ApiError::internal(crate::error::XbergError::Other(format!(
-            "Cache directory path contains non-UTF8 characters: {}",
-            cache_dir.display()
-        )))
-    })?;
+    #[cfg(not(test))]
+    return Err(ApiError::internal(crate::error::XbergError::Other(
+        "Temporal pipeline executor is not initialized".to_string(),
+    )));
 
-    let stats = cache::get_cache_metadata(cache_dir_str).map_err(ApiError::internal)?;
+    #[cfg(test)]
+    {
+        let cache_dir = crate::cache_dir::resolve_cache_base();
 
-    Ok(Json(CacheStatsResponse {
-        directory: String::new(),
-        total_files: stats.total_files,
-        total_size_mb: stats.total_size_mb,
-        available_space_mb: stats.available_space_mb,
-        oldest_file_age_days: stats.oldest_file_age_days,
-        newest_file_age_days: stats.newest_file_age_days,
-    }))
+        let cache_dir_str = cache_dir.to_str().ok_or_else(|| {
+            ApiError::internal(crate::error::XbergError::Other(format!(
+                "Cache directory path contains non-UTF8 characters: {}",
+                cache_dir.display()
+            )))
+        })?;
+
+        let stats = cache::get_cache_metadata(cache_dir_str).map_err(ApiError::internal)?;
+
+        Ok(Json(CacheStatsResponse {
+            directory: String::new(),
+            total_files: stats.total_files,
+            total_size_mb: stats.total_size_mb,
+            available_space_mb: stats.available_space_mb,
+            oldest_file_age_days: stats.oldest_file_age_days,
+            newest_file_age_days: stats.newest_file_age_days,
+        }))
+    }
 }
 
 /// Clear the Xberg-managed cache. Shared Hugging Face Hub cache files are excluded.
@@ -985,10 +1007,26 @@ pub(crate) async fn cache_stats_handler() -> Result<Json<CacheStatsResponse>, Ap
 )]
 #[cfg_attr(feature = "otel", tracing::instrument(name = "api.cache_clear"))]
 pub(crate) async fn cache_clear_handler() -> Result<Json<CacheClearResponse>, ApiError> {
+    if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
+        let (removed_files, freed_mb) = executor.cache_clear().await.map_err(ApiError::internal)?;
+        return Ok(Json(CacheClearResponse {
+            directory: "s3://cache/v1".to_string(),
+            removed_files,
+            freed_mb,
+        }));
+    }
+
+    #[cfg(not(test))]
+    return Err(ApiError::internal(crate::error::XbergError::Other(
+        "Temporal pipeline executor is not initialized".to_string(),
+    )));
+
+    #[cfg(test)]
     clear_cache_at(&crate::cache_dir::resolve_cache_base())
 }
 
-/// The body of [`cache_clear_handler`] for a given cache directory.
+/// The body of [`cache_clear_handler`] for a given cache directory (unit-test fallback only).
+#[cfg(test)]
 fn clear_cache_at(cache_dir: &std::path::Path) -> Result<Json<CacheClearResponse>, ApiError> {
     let cache_dir_str = cache_dir.to_str().ok_or_else(|| {
         ApiError::internal(crate::error::XbergError::Other(format!(
@@ -1360,12 +1398,12 @@ fn resolve_cache_base() -> std::path::PathBuf {
 /// `null` — `server_default_secs` (`ApiState::job_timeout_secs`) applies. An explicit `null`
 /// deliberately does NOT mean "run unbounded": an unbounded job on a shared server is a
 /// denial-of-service risk.
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
     request_timeout_secs.unwrap_or(server_default_secs)
 }
 
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 async fn timeout_extraction<F>(
     duration: std::time::Duration,
     cancel_token: Option<crate::cancellation::CancellationToken>,
@@ -1466,39 +1504,50 @@ pub(crate) async fn extract_async_handler(
             .into_response());
     }
 
-    // Created after the last fallible step: a rejected submission must not hold a slot. ~keep
-    let Some(job_id) = state.job_store.create_job() else {
-        return Err(ApiError::new(
-            axum::http::StatusCode::TOO_MANY_REQUESTS,
-            crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
+    #[cfg(not(test))]
+    {
+        let _ = state;
+        return Err(ApiError::internal(crate::error::XbergError::Other(
+            "Temporal pipeline executor is not initialized".to_string(),
+        )));
+    }
+
+    #[cfg(test)]
+    {
+        // Created after the last fallible step: a rejected submission must not hold a slot. ~keep
+        let Some(job_id) = state.job_store.create_job() else {
+            return Err(ApiError::new(
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
+            ));
+        };
+        effective_config.cancel_token = state.job_store.cancellation_token(&job_id);
+
+        // Built before spawning so a task dropped before its first poll (runtime shutdown)
+        // still releases the job's slot. ~keep
+        let guard = JobAbortGuard {
+            store: Arc::clone(&state.job_store),
+            job_id: job_id.clone(),
+        };
+        tokio::spawn(run_extraction_job(
+            guard,
+            inputs,
+            effective_config,
+            request.include_image_data,
+            state.job_timeout_secs,
         ));
-    };
-    effective_config.cancel_token = state.job_store.cancellation_token(&job_id);
 
-    // Built before spawning so a task dropped before its first poll (runtime shutdown)
-    // still releases the job's slot. ~keep
-    let guard = JobAbortGuard {
-        store: Arc::clone(&state.job_store),
-        job_id: job_id.clone(),
-    };
-    tokio::spawn(run_extraction_job(
-        guard,
-        inputs,
-        effective_config,
-        request.include_image_data,
-        state.job_timeout_secs,
-    ));
-
-    Ok((
-        axum::http::StatusCode::ACCEPTED,
-        axum::Json(AsyncJobResponse { job_id }),
-    )
-        .into_response())
+        Ok((
+            axum::http::StatusCode::ACCEPTED,
+            axum::Json(AsyncJobResponse { job_id }),
+        )
+            .into_response())
+    }
 }
 
 /// Run one async extraction job to its terminal state. `guard` fails the job if this
 /// future is dropped or panics before it reports a result.
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 async fn run_extraction_job(
     guard: JobAbortGuard,
     inputs: Vec<ResolvedApiExtractInput>,
@@ -1544,13 +1593,13 @@ async fn run_extraction_job(
 /// `Pending` or `Running` and hold its slot forever. It cancels the job's token before
 /// the job shows `Failed`, so blocking extraction that outlives the task stops. After a
 /// normal completion or failure `abort` is a no-op.
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 struct JobAbortGuard {
     store: Arc<super::jobs::JobStore>,
     job_id: String,
 }
 
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 impl Drop for JobAbortGuard {
     fn drop(&mut self) {
         self.store.abort(
@@ -1604,6 +1653,15 @@ pub(crate) async fn job_status_handler(
         };
     }
 
+    #[cfg(not(test))]
+    {
+        let _ = state;
+        Err(ApiError::internal(crate::error::XbergError::Other(
+            "Temporal pipeline executor is not initialized".to_string(),
+        )))
+    }
+
+    #[cfg(test)]
     match state.job_store.get(&job_id) {
         Some(status) => Ok(axum::Json(status)),
         None => Err(ApiError {
@@ -1683,41 +1741,52 @@ pub(crate) async fn cancel_job_handler(
         };
     }
 
-    let outcome = state.job_store.cancel(&job_id, super::jobs::now_rfc3339());
+    #[cfg(not(test))]
+    {
+        let _ = state;
+        Err(ApiError::internal(crate::error::XbergError::Other(
+            "Temporal pipeline executor is not initialized".to_string(),
+        )))
+    }
 
-    #[cfg(feature = "otel")]
-    tracing::Span::current().record(
-        "outcome",
-        match &outcome {
-            super::jobs::CancelOutcome::Cancelled(_) => "cancelled",
-            super::jobs::CancelOutcome::Conflict(_) => "conflict",
-            super::jobs::CancelOutcome::NotFound => "not_found",
-        },
-    );
+    #[cfg(test)]
+    {
+        let outcome = state.job_store.cancel(&job_id, super::jobs::now_rfc3339());
 
-    match outcome {
-        super::jobs::CancelOutcome::Cancelled(status) => Ok(axum::Json(status)),
-        super::jobs::CancelOutcome::Conflict(status) => Err(ApiError {
-            status: axum::http::StatusCode::CONFLICT,
-            body: super::types::ErrorResponse {
-                error_type: "ConflictError".to_string(),
-                message: format!(
-                    "Job '{}' already reached state '{:?}' and cannot be cancelled",
-                    job_id, status.state
-                ),
-                traceback: None,
-                status_code: axum::http::StatusCode::CONFLICT.as_u16(),
+        #[cfg(feature = "otel")]
+        tracing::Span::current().record(
+            "outcome",
+            match &outcome {
+                super::jobs::CancelOutcome::Cancelled(_) => "cancelled",
+                super::jobs::CancelOutcome::Conflict(_) => "conflict",
+                super::jobs::CancelOutcome::NotFound => "not_found",
             },
-        }),
-        super::jobs::CancelOutcome::NotFound => Err(ApiError {
-            status: axum::http::StatusCode::NOT_FOUND,
-            body: super::types::ErrorResponse {
-                error_type: "NotFoundError".to_string(),
-                message: format!("Job '{}' not found or expired", job_id),
-                traceback: None,
-                status_code: axum::http::StatusCode::NOT_FOUND.as_u16(),
-            },
-        }),
+        );
+
+        match outcome {
+            super::jobs::CancelOutcome::Cancelled(status) => Ok(axum::Json(status)),
+            super::jobs::CancelOutcome::Conflict(status) => Err(ApiError {
+                status: axum::http::StatusCode::CONFLICT,
+                body: super::types::ErrorResponse {
+                    error_type: "ConflictError".to_string(),
+                    message: format!(
+                        "Job '{}' already reached state '{:?}' and cannot be cancelled",
+                        job_id, status.state
+                    ),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::CONFLICT.as_u16(),
+                },
+            }),
+            super::jobs::CancelOutcome::NotFound => Err(ApiError {
+                status: axum::http::StatusCode::NOT_FOUND,
+                body: super::types::ErrorResponse {
+                    error_type: "NotFoundError".to_string(),
+                    message: format!("Job '{}' not found or expired", job_id),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::NOT_FOUND.as_u16(),
+                },
+            }),
+        }
     }
 }
 

@@ -25,7 +25,11 @@ pub use snapshot::{OffloadedImageRef, PipelineSnapshot};
 pub use storage::{BlobStore, ObjectRef, ObjectStoreBlobStore, S3CacheBackend};
 pub use types::{
     BatchDocumentItem, BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, BatchItemOutcome,
-    BatchProgressState, ExtractionWorkflowInput, ExtractionWorkflowOutput, WorkflowProgressState, WorkflowStage,
+    BatchProgressState, ChunkTextWorkflowInput, ChunkTextWorkflowOutput, EmbedTextWorkflowInput,
+    EmbedTextWorkflowOutput, ExtractionWorkflowInput, ExtractionWorkflowOutput, UrlIngestionWorkflowInput,
+    UrlIngestionWorkflowOutput, WorkflowProgressState, WorkflowStage,
 };
 pub use worker::{WorkerRunOptions, run_worker};
-pub use workflows::{BatchExtractionWorkflow, DocumentExtractionWorkflow};
+pub use workflows::{
+    BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow, UrlIngestionWorkflow,
+};

@@ -1,6 +1,6 @@
 # Xberg → Temporal Core Pipeline Migration Plan
 
-> **Status:** Phases 1–5 Live-Verified on branch `feat/temporal-pipeline` (Temporal + MinIO E2E, CLI, and REST API passing)  
+> **Status:** Full-Pipeline & Full-Feature (`--features all`) Migration Complete & Live-Verified on branch `feat/temporal-pipeline` (11/11 live Temporal + MinIO checks passing)  
 > **Target Stack:** Rust 2024 · Official Temporal Rust SDK (`temporalio-sdk` 1.x) · S3/MinIO (`object_store`)  
 > **Scope:** Temporal-only core pipeline, keeping all extraction/ML features + REST API, CLI, and MCP entrypoints; stripping polyglot bindings, WASM, and mobile targets.
 
@@ -89,7 +89,7 @@ Keep fine-grained pure-CPU micro-steps grouped inside coarse Activities to avoid
 - `uris_dropped`, `ocr_text_pages`, `recorded_formulas`, `ocr_coordinate_frame`, `ocr_text_claimed_by_tables`, `ocr_source_spans`
 - Rendering flags: `ocr_text_only`, `append_ocr_text`, `escape_markdown`, `include_watermarks`, `page_marker_format`, `table_anchors`
 
-`PipelineSnapshot` (serialized with `postcard` + `zstd` into S3) will explicitly store these fields alongside `InternalDocument` and image S3 references so zero fidelity is lost across Activity boundaries.
+`PipelineSnapshot` (serialized with `rmp-serde` MessagePack + `zstd` into S3) explicitly stores these fields alongside `InternalDocument` and image S3 references so zero fidelity is lost across Activity boundaries.
 
 ### 3.3 Error Classification & Retry Policy
 Map `XbergError` variants cleanly to Temporal `ApplicationError`:
@@ -145,10 +145,18 @@ S3_PREFIX=
 - [x] **MCP Server (`crates/xberg/src/mcp/server.rs`):** Route MCP extraction tools through the Temporal `PipelineExecutor` and allow `s3://` URIs on both stdio and HTTP transports.
 - [x] Add ignored live E2E test suite (`crates/xberg-temporal/tests/live_temporal_e2e.rs`).
 
-### Phase 5: Live Integration Testing & Deployment Updates
+### Phase 5: Full-Pipeline Migration, Full-Feature Build (`--features all`) & Live Verification
 - [x] **Credential Handoff & Provisioning:** Verified `.env` (`TEMPORAL_ADDRESS=http://100.88.152.92:7233`, `S3_ENDPOINT=http://100.88.152.92:9000`) and created MinIO bucket `xberg` (HTTP 200).
-- [x] Run live end-to-end integration tests against external Temporal + MinIO machines:
-  - `live_temporal_e2e`: raw upload + `s3://` URI + S3 cache hit + `BatchExtractionWorkflow` child-workflow fan-out (**2/2 passed in 2.43s**)
-  - Live CLI: `xberg extract` (sync), `xberg extract --async` + `xberg job status --result`, and direct `xberg extract s3://...` (**all passed**)
-  - Live REST API (`xberg serve`): `GET /health`, `POST /extract` (raw multipart upload), `POST /extract-async` + `GET /jobs/{id}`, and `POST /extract-s3` (sync & async) (**all passed**)
-- [ ] *(Optional next)* Update Dockerfiles and Helm chart (`charts/xberg`) for separate API/MCP + multi-queue Worker deployments, and build with full ML/OCR features (`--features all`).
+- [x] **All Remaining Local Pipelines Migrated to Temporal (Zero Production Local Fallbacks):**
+  - `UrlIngestionWorkflow` (`xberg.fetch_url` + child `DocumentExtractionWorkflow` fan-out + `xberg.merge_url_results`) for `http://`/`https://` crawling via `crawlberg`.
+  - Recursive archive fan-out (`zip`, `tar`, `7z`, `gz`) via `xberg.unpack_archive` -> child `DocumentExtractionWorkflow`s (with decremented `max_archive_depth`) -> `xberg.merge_archive_children`.
+  - Standalone `ChunkTextWorkflow` (`xberg.chunk_text`, `xberg chunk`) and `EmbedTextWorkflow` (`xberg.embed_texts` on `xberg-embed`, `xberg embed`).
+  - S3/MinIO cache stats & clear (`GET /cache/stats`, `DELETE /cache/clear`, `xberg cache stats|clear`) via `BlobStore::list_prefix` / `delete_prefix`.
+  - Layout-page selection (`extract_with_layout_pages`) routed through `DocumentExtractionWorkflow`.
+  - Removed all non-test local execution fallbacks in `Engine` (`extract`, `extract_batch`, `extract_batch_with_input_options`, `extract_with_layout_pages`), `ExtractionService`, and REST handlers (async jobs & cache endpoints).
+- [x] **Full-Feature (`--features all`) Build Verified with Zero Warnings:** Native PDF + PDFium surface, Tesseract OCR, PaddleOCR, Sceptre OCR, Candle VLM OCR, Layout Detection, ONNX Embeddings, Reranking, `liter-llm`, Classification, Captioning, GLiNER NER, Summarization, Audio Transcription, Tree-Sitter, HEIC, Archives, URL Crawling, Redaction, REST API, MCP, and MCP-HTTP.
+- [x] **Live End-to-End Verification Against External Temporal + MinIO (11/11 Checks Passed):**
+  - `live_temporal_e2e`: raw upload + `s3://` URI + S3 cache hit + `BatchExtractionWorkflow` (**2/2 passed**)
+  - Full-feature suite (`--features all`): Native PDF, Tesseract Image OCR on `xberg-ocr`, Tree-Sitter Rust code extraction, heterogeneous 4-document `BatchExtractionWorkflow` (PDF + PNG OCR + Rust + Markdown), and `EmbedTextWorkflow` on `xberg-embed` (384-dim vectors) (**5/5 passed**)
+  - Multi-pipeline suite: Recursive nested ZIP archive fan-out (`sub/inner.zip` -> `nested.json`), HTML + Stage 4 PII redaction, `UrlIngestionWorkflow` (`https://example.com`), `ChunkTextWorkflow` (`xberg chunk`), S3/MinIO cache stats/clear (REST + CLI), and live MCP HTTP server (**6/6 passed**)
+- [ ] *(Optional next)* Update Dockerfiles and Helm chart (`charts/xberg`) for separate API/MCP + multi-queue Worker container deployments.

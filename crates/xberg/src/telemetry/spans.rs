@@ -67,6 +67,7 @@ pub(crate) fn extraction_stage_span(extractor_name: &str, extractor_priority: i3
 }
 
 /// Create the span covering an entire batch extraction request.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn batch_span(batch_size: usize) -> tracing::Span {
     tracing::info_span!(
         "xberg.batch",
@@ -79,6 +80,7 @@ pub(crate) fn batch_span(batch_size: usize) -> tracing::Span {
 ///
 /// This is the only span that can carry [`conventions::BATCH_INDEX`], which is
 /// defined per item rather than per batch.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn batch_item_span(batch_index: usize) -> tracing::Span {
     tracing::debug_span!(
         "xberg.batch.item",

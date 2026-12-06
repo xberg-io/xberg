@@ -15,21 +15,27 @@ use bytes::Bytes;
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use xberg::cancellation::CancellationToken;
-use xberg::core::config::{ExtractionConfig, ExtractionResult};
+use xberg::core::config::{ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionSummary};
 use xberg::core::pipeline::stages::{
     PostProcessStageOutput, StructuredLlmStageOutput, stage_chunk_embed_finalize, stage_extract_format,
-    stage_ingest_and_plan, stage_postprocess_redact_render, stage_process_embedded_images,
+    stage_fetch_url, stage_ingest_and_plan, stage_postprocess_redact_render, stage_process_embedded_images,
     stage_structured_llm_extract,
 };
+use xberg::types::{ArchiveEntry, ProcessingWarning};
 
 use crate::error::{TemporalPipelineError, TemporalResult};
 use crate::snapshot::PipelineSnapshot;
 use crate::storage::{BlobStore, keys};
+#[cfg(feature = "archives")]
+use crate::types::StagedArchiveEntry;
 use crate::types::{
+    ChunkTextWorkflowInput, ChunkTextWorkflowOutput, EmbedTextWorkflowInput, EmbedTextWorkflowOutput,
     EmbeddedImageOcrActivityInput, EmbeddedImageOcrActivityOutput, ExtractFormatActivityInput,
-    ExtractFormatActivityOutput, FinalizeActivityInput, FinalizeActivityOutput, IngestPlanActivityInput,
-    IngestPlanActivityOutput, PostProcessActivityInput, PostProcessActivityOutput, StructuredLlmActivityInput,
-    StructuredLlmActivityOutput,
+    ExtractFormatActivityOutput, FetchUrlActivityInput, FetchUrlActivityOutput, FinalizeActivityInput,
+    FinalizeActivityOutput, IngestPlanActivityInput, IngestPlanActivityOutput, MergeArchiveChildrenActivityInput,
+    MergeArchiveChildrenActivityOutput, MergeUrlResultsActivityInput, MergeUrlResultsActivityOutput,
+    PostProcessActivityInput, PostProcessActivityOutput, StagedUrlItem, StructuredLlmActivityInput,
+    StructuredLlmActivityOutput, UnpackArchiveActivityInput, UnpackArchiveActivityOutput,
 };
 
 /// Interval between automatic activity heartbeats during long-running stages.
@@ -201,6 +207,89 @@ impl XbergActivities {
         let _guard = attach_lifecycle(&ctx, "chunk_embed_finalize", &mut input.config);
         let _ = ctx.record_heartbeat("chunk_embed_finalize:start".to_string()).await;
         self.chunk_embed_finalize_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **URL Activity 1 (`xberg-cpu`):** Fetch or crawl an `http(s)://` URL via `crawlberg`
+    /// and stage every scraped page / downloaded document into S3/MinIO.
+    #[activity(name = "xberg.fetch_url")]
+    pub async fn fetch_url(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        mut input: FetchUrlActivityInput,
+    ) -> Result<FetchUrlActivityOutput, ActivityError> {
+        let _guard = attach_lifecycle(&ctx, "fetch_url", &mut input.config);
+        let _ = ctx.record_heartbeat("fetch_url:start".to_string()).await;
+        self.fetch_url_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **URL Activity 2 (`xberg-cpu`):** Aggregate child document extraction results from a
+    /// URL scrape/crawl into a single persisted `ExtractionResult` in S3/MinIO.
+    #[activity(name = "xberg.merge_url_results")]
+    pub async fn merge_url_results(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: MergeUrlResultsActivityInput,
+    ) -> Result<MergeUrlResultsActivityOutput, ActivityError> {
+        self.merge_url_results_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **Archive Activity 1 (`xberg-cpu`):** Unpack ZIP/TAR/7z/GZIP with zip-bomb & security
+    /// limits, save parent skeleton snapshot, and stage every extractable entry to S3/MinIO.
+    #[activity(name = "xberg.unpack_archive")]
+    pub async fn unpack_archive(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        mut input: UnpackArchiveActivityInput,
+    ) -> Result<UnpackArchiveActivityOutput, ActivityError> {
+        let _guard = attach_lifecycle(&ctx, "unpack_archive", &mut input.config);
+        let _ = ctx.record_heartbeat("unpack_archive:start".to_string()).await;
+        self.unpack_archive_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **Archive Activity 2 (`xberg-cpu`):** Hydrate completed child archive entries from
+    /// S3/MinIO into the parent archive's `PipelineSnapshot` before post-processing.
+    #[activity(name = "xberg.merge_archive_children")]
+    pub async fn merge_archive_children(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: MergeArchiveChildrenActivityInput,
+    ) -> Result<MergeArchiveChildrenActivityOutput, ActivityError> {
+        self.merge_archive_children_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **Standalone Chunk Activity (`xberg-cpu`):** Split staged UTF-8 text into chunks
+    /// and store the JSON chunks array in S3/MinIO.
+    #[activity(name = "xberg.chunk_text")]
+    pub async fn chunk_text(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: ChunkTextWorkflowInput,
+    ) -> Result<ChunkTextWorkflowOutput, ActivityError> {
+        self.chunk_text_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    /// **Standalone Embed Activity (`xberg-embed`):** Compute embeddings for staged texts
+    /// and store the JSON vectors in S3/MinIO.
+    #[activity(name = "xberg.embed_texts")]
+    pub async fn embed_texts(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        input: EmbedTextWorkflowInput,
+    ) -> Result<EmbedTextWorkflowOutput, ActivityError> {
+        let _ = ctx.record_heartbeat("embed_texts:start".to_string()).await;
+        self.embed_texts_inner(input)
             .await
             .map_err(TemporalPipelineError::into_activity_error)
     }
@@ -385,6 +474,282 @@ impl XbergActivities {
             warnings_count,
             chunks_count,
         })
+    }
+
+    pub async fn fetch_url_inner(&self, input: FetchUrlActivityInput) -> TemporalResult<FetchUrlActivityOutput> {
+        let fetched = stage_fetch_url(&input.url, &input.config).await?;
+        let mut items = Vec::with_capacity(fetched.items.len());
+        for item in fetched.items {
+            let (obj_ref, _) = self.store.stage_input_bytes(Bytes::from(item.bytes)).await?;
+            items.push(StagedUrlItem {
+                input_s3_uri: obj_ref.to_s3_uri(),
+                mime_type: item.mime_type,
+                filename: item.filename,
+                source_url: item.source_url,
+                is_downloaded_document: item.is_downloaded_document,
+                status_code: item.status_code,
+            });
+        }
+        Ok(FetchUrlActivityOutput {
+            items,
+            crawl_final_urls: fetched.crawl_final_urls,
+            crawl_redirect_count: fetched.crawl_redirect_count,
+            crawl_unique_normalized_urls: fetched.crawl_unique_normalized_urls,
+            pages_crawled: fetched.pages_crawled,
+            documents_downloaded: fetched.documents_downloaded,
+            crawl_error: fetched.crawl_error,
+        })
+    }
+
+    pub async fn merge_url_results_inner(
+        &self,
+        input: MergeUrlResultsActivityInput,
+    ) -> TemporalResult<MergeUrlResultsActivityOutput> {
+        let mut results = Vec::new();
+        let mut errors = Vec::new();
+
+        for child in input.children {
+            if let Some(ref uri) = child.result_s3_uri {
+                let key = self.store.resolve_key(uri)?;
+                let raw = self.store.get_bytes(&key).await?;
+                let mut child_res: ExtractionResult = serde_json::from_slice(&raw)
+                    .map_err(|e| TemporalPipelineError::Codec(format!("child result JSON decode failed: {e}")))?;
+                for doc in &mut child_res.results {
+                    doc.metadata.additional.insert(
+                        std::borrow::Cow::Borrowed("source_url"),
+                        serde_json::json!(child.source_url),
+                    );
+                    if let Some(code) = child.status_code {
+                        doc.metadata.additional.insert(
+                            std::borrow::Cow::Borrowed("status_code"),
+                            serde_json::json!(code),
+                        );
+                    }
+                    doc.metadata.additional.insert(
+                        std::borrow::Cow::Borrowed("source_kind"),
+                        serde_json::json!(if child.is_downloaded_document {
+                            "url_document"
+                        } else {
+                            "url_page"
+                        }),
+                    );
+                }
+                results.append(&mut child_res.results);
+                errors.append(&mut child_res.errors);
+            } else {
+                errors.push(ExtractionErrorItem {
+                    index: child.index,
+                    code: 1017,
+                    error_type: "workflow_error".to_string(),
+                    source: child.source_url,
+                    message: child
+                        .error
+                        .unwrap_or_else(|| "URL child extraction workflow failed".to_string()),
+                });
+            }
+        }
+
+        if let Some(crawl_err) = input.crawl_error {
+            errors.push(ExtractionErrorItem {
+                index: 0,
+                code: 1099,
+                error_type: "crawl".to_string(),
+                source: input.source_url,
+                message: crawl_err,
+            });
+        }
+
+        let succeeded = results.len();
+        let failed = errors.len();
+        let combined = ExtractionResult {
+            results,
+            errors,
+            summary: ExtractionSummary {
+                inputs: 1,
+                results: succeeded,
+                errors: failed,
+                remote_urls: 1,
+                pages_crawled: input.pages_crawled,
+                documents_downloaded: input.documents_downloaded,
+            },
+            crawl_final_urls: input.crawl_final_urls,
+            crawl_redirect_count: input.crawl_redirect_count,
+            crawl_unique_normalized_urls: input.crawl_unique_normalized_urls,
+        };
+
+        let json_bytes = serde_json::to_vec(&combined)
+            .map_err(|e| TemporalPipelineError::Codec(format!("URL result JSON encode failed: {e}")))?;
+        let result_key = keys::final_result(&input.workflow_id);
+        let obj_ref = self.store.put_bytes(&result_key, Bytes::from(json_bytes)).await?;
+
+        Ok(MergeUrlResultsActivityOutput {
+            result_s3_uri: obj_ref.to_s3_uri(),
+            succeeded,
+            failed,
+        })
+    }
+
+    pub async fn unpack_archive_inner(
+        &self,
+        input: UnpackArchiveActivityInput,
+    ) -> TemporalResult<UnpackArchiveActivityOutput> {
+        #[cfg(feature = "archives")]
+        {
+            let key = self.store.resolve_key(&input.input_s3_uri)?;
+            let raw = self.store.get_bytes(&key).await?;
+            let unpacked = xberg::core::pipeline::stages::stage_unpack_archive(&raw, &input.mime_type, &input.config)?;
+
+            let mut entries = Vec::with_capacity(unpacked.entries.len());
+            for entry in unpacked.entries {
+                let (obj_ref, _) = self.store.stage_input_bytes(Bytes::from(entry.bytes)).await?;
+                entries.push(StagedArchiveEntry {
+                    path: entry.path,
+                    mime_type: entry.mime_type,
+                    input_s3_uri: obj_ref.to_s3_uri(),
+                });
+            }
+
+            let snapshot = PipelineSnapshot::from_document(unpacked.skeleton_doc, false);
+            let snap_key = keys::stage_snapshot(&input.workflow_id, &input.run_id, "archive_skeleton");
+            let saved_key = snapshot.save_to_store(&self.store, &snap_key).await?;
+
+            Ok(UnpackArchiveActivityOutput {
+                skeleton_snapshot_s3_key: saved_key,
+                entries,
+            })
+        }
+        #[cfg(not(feature = "archives"))]
+        {
+            let _ = input;
+            Err(TemporalPipelineError::Xberg(xberg::XbergError::UnsupportedFormat(
+                "Archive unpacking requires the `archives` feature".to_string(),
+            )))
+        }
+    }
+
+    pub async fn merge_archive_children_inner(
+        &self,
+        input: MergeArchiveChildrenActivityInput,
+    ) -> TemporalResult<MergeArchiveChildrenActivityOutput> {
+        let snapshot = PipelineSnapshot::load_from_store(&self.store, &input.skeleton_snapshot_s3_key).await?;
+        let (mut doc, builtin_html) = snapshot.into_document();
+
+        let mut merged = Vec::new();
+        for child in input.children {
+            if let Some(ref uri) = child.result_s3_uri {
+                let key = self.store.resolve_key(uri)?;
+                let raw = self.store.get_bytes(&key).await?;
+                match serde_json::from_slice::<ExtractionResult>(&raw) {
+                    Ok(res) => {
+                        if let Some(extracted_doc) = res.results.into_iter().next() {
+                            merged.push(ArchiveEntry {
+                                path: child.path,
+                                mime_type: child.mime_type,
+                                result: Box::new(extracted_doc),
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        doc.processing_warnings.push(ProcessingWarning {
+                            source: std::borrow::Cow::Borrowed("archive"),
+                            message: std::borrow::Cow::Owned(format!(
+                                "Failed to decode archive child '{}': {e}",
+                                child.path
+                            )),
+                        });
+                    }
+                }
+            } else if let Some(err) = child.error {
+                doc.processing_warnings.push(ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("archive"),
+                    message: std::borrow::Cow::Owned(format!("Failed to extract archive entry '{}': {err}", child.path)),
+                });
+            }
+        }
+
+        let children_merged = merged.len();
+        if !merged.is_empty() {
+            doc.children = Some(merged);
+        }
+
+        let updated = PipelineSnapshot::from_document(doc, builtin_html);
+        let snap_key = keys::stage_snapshot(&input.workflow_id, &input.run_id, "archive_merged");
+        let saved_key = updated.save_to_store(&self.store, &snap_key).await?;
+
+        Ok(MergeArchiveChildrenActivityOutput {
+            snapshot_s3_key: saved_key,
+            children_merged,
+        })
+    }
+
+    pub async fn chunk_text_inner(&self, input: ChunkTextWorkflowInput) -> TemporalResult<ChunkTextWorkflowOutput> {
+        #[cfg(feature = "chunking")]
+        {
+            let key = self.store.resolve_key(&input.text_s3_uri)?;
+            let raw = self.store.get_bytes(&key).await?;
+            let text = String::from_utf8(raw.to_vec())
+                .map_err(|e| TemporalPipelineError::InvalidInput(format!("chunk input is not valid UTF-8: {e}")))?;
+            let cfg: xberg::ChunkingConfig = serde_json::from_value(input.chunking_config_json)
+                .map_err(|e| TemporalPipelineError::InvalidInput(format!("invalid chunking config: {e}")))?;
+            let chunks = xberg::core::pipeline::stages::stage_chunk_text(&text, &cfg)?;
+            let chunk_count = chunks.len();
+            let out_bytes = serde_json::to_vec(&chunks)
+                .map_err(|e| TemporalPipelineError::Codec(format!("chunk JSON encode failed: {e}")))?;
+            let hash = blake3::hash(&out_bytes).to_hex();
+            let out_ref = self
+                .store
+                .put_bytes(&format!("results/chunks/{hash}.json"), Bytes::from(out_bytes))
+                .await?;
+            Ok(ChunkTextWorkflowOutput {
+                chunks_s3_uri: out_ref.to_s3_uri(),
+                chunk_count,
+            })
+        }
+        #[cfg(not(feature = "chunking"))]
+        {
+            let _ = input;
+            Err(TemporalPipelineError::Xberg(xberg::XbergError::UnsupportedFormat(
+                "Chunking requires the `chunking` feature".to_string(),
+            )))
+        }
+    }
+
+    pub async fn embed_texts_inner(&self, input: EmbedTextWorkflowInput) -> TemporalResult<EmbedTextWorkflowOutput> {
+        #[cfg(feature = "embeddings")]
+        {
+            let key = self.store.resolve_key(&input.texts_s3_uri)?;
+            let raw = self.store.get_bytes(&key).await?;
+            let texts: Vec<String> = serde_json::from_slice(&raw)
+                .map_err(|e| TemporalPipelineError::InvalidInput(format!("invalid texts JSON: {e}")))?;
+            let cfg: xberg::EmbeddingConfig = serde_json::from_value(input.embedding_config_json)
+                .map_err(|e| TemporalPipelineError::InvalidInput(format!("invalid embedding config: {e}")))?;
+            let embeddings = tokio::task::spawn_blocking(move || {
+                xberg::core::pipeline::stages::stage_embed_texts(texts, &cfg)
+            })
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("embed task join failed: {e}")))??;
+            let count = embeddings.len();
+            let dimensions = embeddings.first().map_or(0, Vec::len);
+            let out_bytes = serde_json::to_vec(&embeddings)
+                .map_err(|e| TemporalPipelineError::Codec(format!("embeddings JSON encode failed: {e}")))?;
+            let hash = blake3::hash(&out_bytes).to_hex();
+            let out_ref = self
+                .store
+                .put_bytes(&format!("results/embeddings/{hash}.json"), Bytes::from(out_bytes))
+                .await?;
+            Ok(EmbedTextWorkflowOutput {
+                embeddings_s3_uri: out_ref.to_s3_uri(),
+                count,
+                dimensions,
+            })
+        }
+        #[cfg(not(feature = "embeddings"))]
+        {
+            let _ = input;
+            Err(TemporalPipelineError::Xberg(xberg::XbergError::UnsupportedFormat(
+                "Embeddings require the `embeddings` feature".to_string(),
+            )))
+        }
     }
 }
 

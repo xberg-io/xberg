@@ -18,10 +18,14 @@ use crate::config::{RuntimeConfig, TaskQueueConfig, TemporalConfig};
 use crate::error::{TemporalPipelineError, TemporalResult};
 use crate::storage::{BlobStore, ObjectStoreBlobStore};
 use crate::types::{
-    BatchDocumentItem, BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, ExtractionWorkflowInput,
-    ExtractionWorkflowOutput, WorkflowProgressState, WorkflowStage,
+    BatchDocumentItem, BatchExtractionWorkflowInput, BatchExtractionWorkflowOutput, ChunkTextWorkflowInput,
+    ChunkTextWorkflowOutput, EmbedTextWorkflowInput, EmbedTextWorkflowOutput, ExtractionWorkflowInput,
+    ExtractionWorkflowOutput, UrlIngestionWorkflowInput, UrlIngestionWorkflowOutput, WorkflowProgressState,
+    WorkflowStage,
 };
-use crate::workflows::{BatchExtractionWorkflow, DocumentExtractionWorkflow};
+use crate::workflows::{
+    BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow, UrlIngestionWorkflow,
+};
 
 /// Normalized status of a Temporal extraction workflow job (for REST `GET /jobs/{id}`,
 /// CLI polling, and MCP status tools).
@@ -244,6 +248,131 @@ impl XbergTemporalClient {
             .get_result(WorkflowGetResultOptions::default())
             .await
             .map_err(|e| TemporalPipelineError::Temporal(format!("batch workflow '{workflow_id}' failed: {e}")))
+    }
+
+    /// Start a [`UrlIngestionWorkflow`] for an `http://` or `https://` URL.
+    pub async fn start_url_extraction(
+        &self,
+        url: String,
+        config: ExtractionConfig,
+        max_concurrency: usize,
+    ) -> TemporalResult<String> {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(TemporalPipelineError::InvalidInput(format!(
+                "expected http:// or https:// URL, got '{url}'"
+            )));
+        }
+        let workflow_id = format!("xberg-url-{}", Uuid::new_v4());
+        let wf_input = UrlIngestionWorkflowInput {
+            url,
+            config,
+            max_concurrency: max_concurrency.max(1),
+            queues: self.queues.clone(),
+        };
+        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), workflow_id.clone()).build();
+        self.client
+            .start_workflow(UrlIngestionWorkflow::run, wf_input, opts)
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("failed to start URL workflow: {e}")))?;
+        Ok(workflow_id)
+    }
+
+    /// Start a [`UrlIngestionWorkflow`], await completion, and load the combined [`ExtractionResult`].
+    pub async fn extract_url(
+        &self,
+        url: String,
+        config: ExtractionConfig,
+    ) -> TemporalResult<(String, ExtractionResult)> {
+        let wf_id = self.start_url_extraction(url, config, 16).await?;
+        let handle = self
+            .client
+            .get_workflow_handle::<UrlIngestionWorkflow>(wf_id.clone());
+        let out: UrlIngestionWorkflowOutput = handle
+            .get_result(WorkflowGetResultOptions::default())
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("URL workflow '{wf_id}' failed: {e}")))?;
+        let res = self.load_result_from_s3(&out.result_s3_uri).await?;
+        Ok((wf_id, res))
+    }
+
+    /// Execute standalone text chunking via [`ChunkTextWorkflow`] and S3/MinIO.
+    pub async fn chunk_text(
+        &self,
+        text: String,
+        chunking_config_json: serde_json::Value,
+    ) -> TemporalResult<Vec<String>> {
+        let (obj_ref, _) = self.store.stage_input_bytes(Bytes::from(text.into_bytes())).await?;
+        let wf_id = format!("xberg-chunk-{}", Uuid::new_v4());
+        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), wf_id.clone()).build();
+        let handle = self
+            .client
+            .start_workflow(
+                ChunkTextWorkflow::run,
+                ChunkTextWorkflowInput {
+                    text_s3_uri: obj_ref.to_s3_uri(),
+                    chunking_config_json,
+                    queues: self.queues.clone(),
+                },
+                opts,
+            )
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("failed to start chunk workflow: {e}")))?;
+        let out: ChunkTextWorkflowOutput = handle
+            .get_result(WorkflowGetResultOptions::default())
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("chunk workflow '{wf_id}' failed: {e}")))?;
+        let key = self.store.resolve_key(&out.chunks_s3_uri)?;
+        let raw = self.store.get_bytes(&key).await?;
+        serde_json::from_slice(&raw)
+            .map_err(|e| TemporalPipelineError::Codec(format!("chunk output decode failed: {e}")))
+    }
+
+    /// Execute standalone text embedding via [`EmbedTextWorkflow`] on `xberg-embed` and S3/MinIO.
+    pub async fn embed_texts(
+        &self,
+        texts: Vec<String>,
+        embedding_config_json: serde_json::Value,
+    ) -> TemporalResult<Vec<Vec<f32>>> {
+        let payload = serde_json::to_vec(&texts)
+            .map_err(|e| TemporalPipelineError::Codec(format!("embed input JSON encode failed: {e}")))?;
+        let (obj_ref, _) = self.store.stage_input_bytes(Bytes::from(payload)).await?;
+        let wf_id = format!("xberg-embed-{}", Uuid::new_v4());
+        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), wf_id.clone()).build();
+        let handle = self
+            .client
+            .start_workflow(
+                EmbedTextWorkflow::run,
+                EmbedTextWorkflowInput {
+                    texts_s3_uri: obj_ref.to_s3_uri(),
+                    embedding_config_json,
+                    queues: self.queues.clone(),
+                },
+                opts,
+            )
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("failed to start embed workflow: {e}")))?;
+        let out: EmbedTextWorkflowOutput = handle
+            .get_result(WorkflowGetResultOptions::default())
+            .await
+            .map_err(|e| TemporalPipelineError::Temporal(format!("embed workflow '{wf_id}' failed: {e}")))?;
+        let key = self.store.resolve_key(&out.embeddings_s3_uri)?;
+        let raw = self.store.get_bytes(&key).await?;
+        serde_json::from_slice(&raw)
+            .map_err(|e| TemporalPipelineError::Codec(format!("embed output decode failed: {e}")))
+    }
+
+    /// Return `(cached_objects, total_size_mb)` for the S3/MinIO result cache (`cache/v1/`).
+    pub async fn cache_stats(&self) -> TemporalResult<(usize, f64)> {
+        let entries = self.store.list_prefix("cache/v1").await?;
+        let count = entries.len();
+        let total_bytes: u64 = entries.iter().map(|(_, size)| *size).sum();
+        Ok((count, total_bytes as f64 / (1024.0 * 1024.0)))
+    }
+
+    /// Delete all entries in the S3/MinIO result cache (`cache/v1/`), returning `(removed, freed_mb)`.
+    pub async fn clear_cache(&self) -> TemporalResult<(usize, f64)> {
+        let (removed, freed_bytes) = self.store.delete_prefix("cache/v1").await?;
+        Ok((removed, freed_bytes as f64 / (1024.0 * 1024.0)))
     }
 
     /// Query live status of a [`DocumentExtractionWorkflow`], optionally downloading the

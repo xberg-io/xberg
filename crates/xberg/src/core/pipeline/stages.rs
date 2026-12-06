@@ -44,6 +44,9 @@ pub struct IngestPlan {
     pub needs_structured_llm: bool,
     /// Whether `chunk_embed_finalize` (Stage 6) needs ML embeddings/reranking queue.
     pub route_finalize_to_embed_queue: bool,
+    /// Whether this input is an archive container that should unpack & fan out child workflows.
+    #[serde(default)]
+    pub is_archive_fanout: bool,
     /// Whether this extraction result is eligible for content-addressed S3 caching.
     pub cacheable: bool,
 }
@@ -170,6 +173,12 @@ pub fn stage_ingest_and_plan(
     let route_finalize_to_embed_queue = config.chunking.as_ref().is_some_and(|c| {
         c.embedding.is_some() || c.sparse_embedding.is_some() || c.late_interaction.is_some()
     });
+    #[cfg(feature = "archives")]
+    let is_archive_fanout =
+        crate::extractors::archive::is_archive_mime(&mime_type) && config.max_archive_depth > 0;
+    #[cfg(not(feature = "archives"))]
+    let is_archive_fanout = false;
+
     let cacheable = config.use_cache;
 
     Ok(IngestPlan {
@@ -180,6 +189,7 @@ pub fn stage_ingest_and_plan(
         route_extract_to_ocr_queue,
         needs_structured_llm,
         route_finalize_to_embed_queue,
+        is_archive_fanout,
         cacheable,
     })
 }
@@ -374,7 +384,16 @@ pub async fn stage_postprocess_redact_render(
 
     let inline_images = images_without_an_element(&doc);
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    super::fold_embedded_image_ocr_text(&mut doc);
+    super::fold_embedded_image_ocr_text_with_gap(
+        &mut doc,
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        None,
+    );
 
     if let Some(format) = doc.page_marker_format.clone() {
         page_markers::inject_page_marker_elements(&mut doc, &format);
@@ -614,7 +633,9 @@ pub async fn stage_structured_llm_extract(
         match crate::llm::structured::extract_structured(plain_content, structured_config).await {
             Ok((val, usage)) => {
                 output.structured_output = Some(val);
-                output.llm_usage.push(usage);
+                if let Some(usage) = usage {
+                    output.llm_usage.push(usage);
+                }
             }
             Err(e) => {
                 // Propagate retryable/transient transport errors so Temporal can retry
@@ -696,4 +717,193 @@ pub fn stage_chunk_embed_finalize(
     format::finish_output_format(&mut result, &config.output_format)?;
 
     Ok(result)
+}
+
+/// One scraped page or downloaded document returned by [`stage_fetch_url`].
+#[derive(Debug, Clone)]
+pub struct FetchedUrlItem {
+    /// Raw bytes of the HTML page or downloaded document.
+    pub bytes: Vec<u8>,
+    /// MIME type reported by the HTTP response or downloader.
+    pub mime_type: Option<String>,
+    /// Optional filename for downloaded documents.
+    pub filename: Option<String>,
+    /// Final/source URL this item came from.
+    pub source_url: String,
+    /// `true` when fetched as a non-HTML downloaded document (PDF, DOCX, etc.).
+    pub is_downloaded_document: bool,
+    /// HTTP status code if available.
+    pub status_code: Option<u16>,
+}
+
+/// Output of [`stage_fetch_url`] (used by Temporal `UrlIngestionWorkflow`).
+#[derive(Debug, Clone, Default)]
+pub struct UrlFetchStageOutput {
+    /// Fetched pages and downloaded documents ready to be staged into S3/MinIO.
+    pub items: Vec<FetchedUrlItem>,
+    /// Final URLs reached after redirects.
+    pub crawl_final_urls: Vec<String>,
+    /// Total redirect hops followed.
+    pub crawl_redirect_count: usize,
+    /// Deduplicated normalized URLs visited during crawl.
+    pub crawl_unique_normalized_urls: Vec<String>,
+    /// Count of HTML pages scraped/crawled.
+    pub pages_crawled: usize,
+    /// Count of non-HTML documents downloaded.
+    pub documents_downloaded: usize,
+    /// Non-fatal crawl-level error reported by `crawlberg`, if any.
+    pub crawl_error: Option<String>,
+}
+
+/// **URL Stage (`xberg-cpu`):** Fetch or crawl an `http(s)://` URL using `crawlberg`,
+/// returning raw pages and downloaded documents ready to be staged to S3/MinIO and
+/// fanned out as Temporal child [`DocumentExtractionWorkflow`]s.
+pub async fn stage_fetch_url(url: &str, config: &ExtractionConfig) -> Result<UrlFetchStageOutput> {
+    #[cfg(feature = "url-ingestion")]
+    {
+        use crate::core::config::UrlExtractionMode;
+        use crawlberg::CrawlEngine;
+
+        let crawl_config = config.url.crawl.clone();
+        crawl_config
+            .validate()
+            .map_err(|e| XbergError::validation(format!("invalid crawl configuration: {e}")))?;
+        let engine = CrawlEngine::builder()
+            .config(crawl_config)
+            .build()
+            .map_err(|e| XbergError::Other(format!("failed to initialize crawl engine: {e}")))?;
+
+        let mut out = UrlFetchStageOutput::default();
+
+        match config.url.mode {
+            UrlExtractionMode::Auto | UrlExtractionMode::Document => {
+                let scrape = engine
+                    .scrape(url)
+                    .await
+                    .map_err(|e| XbergError::Other(format!("URL scrape failed for '{url}': {e}")))?;
+                let final_url = scrape.final_url.clone();
+                let status_code = Some(scrape.status_code);
+                out.crawl_final_urls.push(final_url.clone());
+
+                if let Some(doc) = scrape.downloaded_document {
+                    out.documents_downloaded = 1;
+                    out.items.push(FetchedUrlItem {
+                        bytes: doc.content,
+                        mime_type: Some(doc.mime_type.into_owned()),
+                        filename: doc.filename.map(Into::into),
+                        source_url: doc.url,
+                        is_downloaded_document: true,
+                        status_code,
+                    });
+                } else {
+                    out.pages_crawled = 1;
+                    let mime = if scrape.content_type.trim().is_empty() {
+                        "text/html".to_string()
+                    } else {
+                        scrape
+                            .content_type
+                            .split(';')
+                            .next()
+                            .unwrap_or("text/html")
+                            .trim()
+                            .to_string()
+                    };
+                    out.items.push(FetchedUrlItem {
+                        bytes: scrape.html.into_bytes(),
+                        mime_type: Some(mime),
+                        filename: None,
+                        source_url: final_url,
+                        is_downloaded_document: false,
+                        status_code,
+                    });
+                }
+            }
+            UrlExtractionMode::Crawl => {
+                let crawl = engine
+                    .crawl(url)
+                    .await
+                    .map_err(|e| XbergError::Other(format!("URL crawl failed for '{url}': {e}")))?;
+                out.crawl_final_urls.push(crawl.final_url.clone());
+                out.crawl_redirect_count = crawl.redirect_count;
+                out.crawl_error = crawl.error.clone();
+                out.pages_crawled = crawl.pages.len();
+
+                let mut seen = std::collections::HashSet::new();
+                for page in &crawl.pages {
+                    if seen.insert(page.normalized_url.as_str()) {
+                        out.crawl_unique_normalized_urls.push(page.normalized_url.clone());
+                    }
+                }
+
+                for page in crawl.pages {
+                    let status_code = Some(page.status_code);
+                    if let Some(doc) = page.downloaded_document {
+                        out.documents_downloaded += 1;
+                        out.items.push(FetchedUrlItem {
+                            bytes: doc.content,
+                            mime_type: Some(doc.mime_type.into_owned()),
+                            filename: doc.filename.map(Into::into),
+                            source_url: doc.url,
+                            is_downloaded_document: true,
+                            status_code,
+                        });
+                    } else {
+                        let mime = if page.content_type.trim().is_empty() {
+                            "text/html".to_string()
+                        } else {
+                            page.content_type
+                                .split(';')
+                                .next()
+                                .unwrap_or("text/html")
+                                .trim()
+                                .to_string()
+                        };
+                        out.items.push(FetchedUrlItem {
+                            bytes: page.html.into_bytes(),
+                            mime_type: Some(mime),
+                            filename: None,
+                            source_url: page.url,
+                            is_downloaded_document: false,
+                            status_code,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(out)
+    }
+
+    #[cfg(not(feature = "url-ingestion"))]
+    {
+        let _ = config;
+        Err(XbergError::UnsupportedFormat(format!(
+            "HTTP(S) URL extraction requires the 'url-ingestion' feature: {url}"
+        )))
+    }
+}
+
+/// **Archive Stage (`xberg-cpu`):** Unpack an archive container into its parent skeleton
+/// document and raw child entries for Temporal child-workflow fan-out.
+#[cfg(feature = "archives")]
+pub fn stage_unpack_archive(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<crate::extractors::archive::UnpackedArchive> {
+    crate::extractors::archive::unpack_archive_for_temporal(content, mime_type, config)
+}
+
+/// **Standalone Chunk Stage (`xberg-cpu`):** Split text into chunks using Xberg's chunker.
+#[cfg(feature = "chunking")]
+pub fn stage_chunk_text(text: &str, config: &crate::core::config::ChunkingConfig) -> Result<Vec<String>> {
+    let result = crate::chunking::chunk_text(text, config, None)?;
+    Ok(result.chunks.into_iter().map(|c| c.content).collect())
+}
+
+/// **Standalone Embed Stage (`xberg-embed`):** Generate embeddings for texts using Xberg's
+/// local ONNX, LLM, or plugin embedding backend.
+#[cfg(feature = "embeddings")]
+pub fn stage_embed_texts(texts: Vec<String>, config: &crate::core::config::EmbeddingConfig) -> Result<Vec<Vec<f32>>> {
+    crate::embed_texts(texts, config)
 }

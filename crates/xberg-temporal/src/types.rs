@@ -16,8 +16,11 @@ use crate::snapshot::OffloadedImageRef;
 pub enum WorkflowStage {
     Queued,
     Ingesting,
+    FetchingUrl,
+    UnpackingArchive,
     Extracting,
     ProcessingImages,
+    MergingResults,
     PostProcessing,
     StructuredLlm,
     Finalizing,
@@ -282,4 +285,208 @@ pub struct FinalizeActivityOutput {
     pub result_s3_uri: String,
     pub warnings_count: usize,
     pub chunks_count: usize,
+}
+
+// ---------------------------------------------------------------------------
+// URL Ingestion & Web Crawling Workflow / Activity DTOs
+// ---------------------------------------------------------------------------
+
+/// One fetched page or downloaded document staged into S3/MinIO by `xberg.fetch_url`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StagedUrlItem {
+    /// S3 URI (`s3://bucket/inputs/{blake3}`) holding the fetched page/document bytes.
+    pub input_s3_uri: String,
+    /// Detected/reported MIME type.
+    pub mime_type: Option<String>,
+    /// Optional filename for downloaded documents.
+    pub filename: Option<String>,
+    /// Source URL this item originated from.
+    pub source_url: String,
+    /// `true` when downloaded as a non-HTML document.
+    pub is_downloaded_document: bool,
+    /// HTTP status code if available.
+    pub status_code: Option<u16>,
+}
+
+/// Input to [`crate::workflows::UrlIngestionWorkflow`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UrlIngestionWorkflowInput {
+    /// Target `http://` or `https://` URL to scrape or crawl.
+    pub url: String,
+    /// Full extraction + URL/crawl configuration.
+    pub config: ExtractionConfig,
+    /// Max concurrent child document workflows (default: 16).
+    #[serde(default = "default_batch_concurrency")]
+    pub max_concurrency: usize,
+    /// Task queue routing configuration.
+    #[serde(default)]
+    pub queues: TaskQueueConfig,
+}
+
+/// Output of [`crate::workflows::UrlIngestionWorkflow`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UrlIngestionWorkflowOutput {
+    /// Workflow ID.
+    pub workflow_id: String,
+    /// S3 URI holding the aggregated [`xberg::core::config::ExtractionResult`].
+    pub result_s3_uri: String,
+    /// Number of child items succeeded.
+    pub succeeded: usize,
+    /// Number of child items failed.
+    pub failed: usize,
+}
+
+/// Input to Activity `xberg.fetch_url`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FetchUrlActivityInput {
+    pub url: String,
+    pub config: ExtractionConfig,
+}
+
+/// Output of Activity `xberg.fetch_url`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FetchUrlActivityOutput {
+    pub items: Vec<StagedUrlItem>,
+    pub crawl_final_urls: Vec<String>,
+    pub crawl_redirect_count: usize,
+    pub crawl_unique_normalized_urls: Vec<String>,
+    pub pages_crawled: usize,
+    pub documents_downloaded: usize,
+    pub crawl_error: Option<String>,
+}
+
+/// Outcome of one child document extracted from a URL crawl/scrape.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UrlChildOutcome {
+    pub index: usize,
+    pub source_url: String,
+    pub is_downloaded_document: bool,
+    pub status_code: Option<u16>,
+    pub result_s3_uri: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Input to Activity `xberg.merge_url_results`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeUrlResultsActivityInput {
+    pub workflow_id: String,
+    pub source_url: String,
+    pub children: Vec<UrlChildOutcome>,
+    pub crawl_final_urls: Vec<String>,
+    pub crawl_redirect_count: usize,
+    pub crawl_unique_normalized_urls: Vec<String>,
+    pub pages_crawled: usize,
+    pub documents_downloaded: usize,
+    pub crawl_error: Option<String>,
+}
+
+/// Output of Activity `xberg.merge_url_results`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeUrlResultsActivityOutput {
+    pub result_s3_uri: String,
+    pub succeeded: usize,
+    pub failed: usize,
+}
+
+// ---------------------------------------------------------------------------
+// Recursive Archive Fan-Out Activity DTOs
+// ---------------------------------------------------------------------------
+
+/// One unpacked archive entry staged to S3/MinIO for child-workflow fan-out.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StagedArchiveEntry {
+    /// Entry path inside the archive.
+    pub path: String,
+    /// Detected MIME type.
+    pub mime_type: String,
+    /// S3 URI (`s3://bucket/inputs/{blake3}`) holding the decompressed bytes.
+    pub input_s3_uri: String,
+}
+
+/// Input to Activity `xberg.unpack_archive`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnpackArchiveActivityInput {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub input_s3_uri: String,
+    pub mime_type: String,
+    pub config: ExtractionConfig,
+}
+
+/// Output of Activity `xberg.unpack_archive`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnpackArchiveActivityOutput {
+    /// S3 key of the parent archive skeleton `PipelineSnapshot`.
+    pub skeleton_snapshot_s3_key: String,
+    /// Extractable archive members staged in S3/MinIO.
+    pub entries: Vec<StagedArchiveEntry>,
+}
+
+/// Child workflow outcome for one archive member.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveChildOutcome {
+    pub path: String,
+    pub mime_type: String,
+    pub result_s3_uri: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Input to Activity `xberg.merge_archive_children`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeArchiveChildrenActivityInput {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub skeleton_snapshot_s3_key: String,
+    pub children: Vec<ArchiveChildOutcome>,
+}
+
+/// Output of Activity `xberg.merge_archive_children`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeArchiveChildrenActivityOutput {
+    /// S3 key of the merged `PipelineSnapshot` ready for Stage 4 post-processing.
+    pub snapshot_s3_key: String,
+    pub children_merged: usize,
+}
+
+// ---------------------------------------------------------------------------
+// Standalone Chunk & Embed Workflow / Activity DTOs
+// ---------------------------------------------------------------------------
+
+/// Input to [`crate::workflows::ChunkTextWorkflow`] & Activity `xberg.chunk_text`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkTextWorkflowInput {
+    /// S3 URI holding the UTF-8 text to chunk.
+    pub text_s3_uri: String,
+    /// JSON-serialized [`xberg::ChunkingConfig`] (opaque to keep feature gating clean).
+    pub chunking_config_json: serde_json::Value,
+    #[serde(default)]
+    pub queues: TaskQueueConfig,
+}
+
+/// Output of [`crate::workflows::ChunkTextWorkflow`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkTextWorkflowOutput {
+    /// S3 URI holding JSON array of chunk strings.
+    pub chunks_s3_uri: String,
+    pub chunk_count: usize,
+}
+
+/// Input to [`crate::workflows::EmbedTextWorkflow`] & Activity `xberg.embed_texts`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbedTextWorkflowInput {
+    /// S3 URI holding JSON array of strings to embed.
+    pub texts_s3_uri: String,
+    /// JSON-serialized [`xberg::EmbeddingConfig`].
+    pub embedding_config_json: serde_json::Value,
+    #[serde(default)]
+    pub queues: TaskQueueConfig,
+}
+
+/// Output of [`crate::workflows::EmbedTextWorkflow`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbedTextWorkflowOutput {
+    /// S3 URI holding JSON `Vec<Vec<f32>>` embeddings.
+    pub embeddings_s3_uri: String,
+    pub count: usize,
+    pub dimensions: usize,
 }

@@ -178,7 +178,15 @@ pub fn embed_command(texts: Vec<String>, options: EmbedProviderOptions, format: 
 
     let (config, model_label) = resolve_embedding_config(&options)?;
 
-    let embeddings = xberg::embed_texts(texts.clone(), &config).context("Failed to generate embeddings")?;
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let embeddings = rt.block_on(async {
+        let client = crate::commands::init_temporal_executor_async().await?;
+        let cfg_json = serde_json::to_value(&config).context("Failed to serialize embedding config")?;
+        client
+            .embed_texts(texts.clone(), cfg_json)
+            .await
+            .map_err(|e| anyhow::anyhow!("Temporal embed workflow failed: {e}"))
+    })?;
 
     print_embeddings(format, &embeddings, &model_label, texts.len())
 }

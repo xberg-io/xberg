@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures::TryStreamExt;
 use object_store::aws::AmazonS3Builder;
 use object_store::memory::InMemory;
 use object_store::path::Path as ObjectPath;
@@ -84,6 +85,22 @@ pub trait BlobStore: Send + Sync + 'static {
 
     /// Delete `key` if present.
     async fn delete(&self, key: &str) -> TemporalResult<()>;
+
+    /// List `(key, size_bytes)` for all objects under `prefix`.
+    async fn list_prefix(&self, prefix: &str) -> TemporalResult<Vec<(String, u64)>>;
+
+    /// Delete all objects under `prefix`, returning `(removed_count, total_bytes_freed)`.
+    async fn delete_prefix(&self, prefix: &str) -> TemporalResult<(usize, u64)> {
+        let entries = self.list_prefix(prefix).await?;
+        let mut removed = 0usize;
+        let mut freed_bytes = 0u64;
+        for (key, size) in entries {
+            self.delete(&key).await?;
+            removed += 1;
+            freed_bytes = freed_bytes.saturating_add(size);
+        }
+        Ok((removed, freed_bytes))
+    }
 
     /// Stage raw uploaded input bytes under a content-addressed key (`inputs/{blake3}`).
     /// Returns the object reference and hex BLAKE3 digest.
@@ -242,6 +259,20 @@ impl BlobStore for ObjectStoreBlobStore {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(other) => Err(TemporalPipelineError::Storage(format!("delete '{key}' failed: {other}"))),
         }
+    }
+
+    async fn list_prefix(&self, prefix: &str) -> TemporalResult<Vec<(String, u64)>> {
+        let path = self.full_path(prefix)?;
+        let metas: Vec<object_store::ObjectMeta> = self
+            .store
+            .list(Some(&path))
+            .try_collect()
+            .await
+            .map_err(|e| TemporalPipelineError::Storage(format!("list '{prefix}' failed: {e}")))?;
+        Ok(metas
+            .into_iter()
+            .map(|m| (m.location.to_string(), m.size))
+            .collect())
     }
 }
 

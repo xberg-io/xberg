@@ -291,6 +291,7 @@ pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
     use tracing::instrument::WithSubscriber;
 
