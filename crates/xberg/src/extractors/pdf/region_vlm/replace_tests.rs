@@ -1065,8 +1065,10 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
             &[hints],
             &[detection],
             &table_region_llm_config(server.uri()),
+            None,
         )
-        .await;
+        .await
+        .results;
         let mut document = table_region_document();
         let before = texts(&document);
         inject_region_results(&mut document, results, None);
@@ -1080,4 +1082,220 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
         assert_eq!(document.tables.len(), 2);
         assert_eq!(document.relationships.len(), 2);
     }
+}
+
+fn chat_answer(content: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": "chatcmpl-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "openai/gpt-4o-mini",
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": content },
+            "finish_reason": "stop"
+        }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20 }
+    })
+}
+
+/// Three pages: two table regions on the first, one on each of the others.
+fn three_region_pages() -> (Vec<image::RgbImage>, Vec<Vec<LayoutHint>>, Vec<DetectionResult>) {
+    let detection = |boxes: &[BBox]| {
+        DetectionResult::new(
+            1_275,
+            1_650,
+            boxes
+                .iter()
+                .map(|bbox| LayoutDetection::new(LayoutClass::Table, 0.9, *bbox))
+                .collect(),
+        )
+    };
+    let upper = BBox::new(100.0, 100.0, 1_100.0, 600.0);
+    let lower = BBox::new(100.0, 900.0, 1_100.0, 1_400.0);
+    let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);
+    (
+        vec![image::RgbImage::new(1_275, 1_650); 3],
+        vec![vec![hint(), hint()], vec![hint()], vec![hint()]],
+        vec![detection(&[upper, lower]), detection(&[upper]), detection(&[upper])],
+    )
+}
+
+#[tokio::test]
+async fn should_send_regions_only_of_pages_the_escalation_budget_admits() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+    let budget = crate::extractors::security::VlmEscalationBudget::new(2);
+    assert!(budget.try_admit(2), "an earlier OCR pass escalated the third page");
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        Some(&budget),
+    )
+    .await;
+
+    assert_eq!(
+        server.received_requests().await.map(|requests| requests.len()),
+        Some(3),
+        "both regions of the first page and the region of the already admitted third page are sent"
+    );
+    assert_eq!(reads.refused_pages, [1]);
+    let pages: Vec<usize> = reads.results.iter().map(|result| result.page_index).collect();
+    assert_eq!(pages, [0, 0, 2]);
+    assert_eq!(budget.admitted_pages(), 2);
+}
+
+#[tokio::test]
+async fn should_send_no_region_under_a_zero_escalation_budget() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+    let budget = crate::extractors::security::VlmEscalationBudget::new(0);
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        Some(&budget),
+    )
+    .await;
+
+    assert_eq!(server.received_requests().await.map(|requests| requests.len()), Some(0));
+    assert_eq!(reads.refused_pages, [0, 1, 2]);
+    assert!(reads.results.is_empty());
+}
+
+#[tokio::test]
+async fn should_send_every_region_without_an_escalation_budget() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("region answer")))
+        .mount(&server)
+        .await;
+    let (images, hints, detections) = three_region_pages();
+
+    let reads = extract_vlm_regions(
+        &images,
+        &hints,
+        &detections,
+        &table_region_llm_config(server.uri()),
+        None,
+    )
+    .await;
+
+    assert_eq!(server.received_requests().await.map(|requests| requests.len()), Some(4));
+    assert!(reads.refused_pages.is_empty());
+    assert_eq!(reads.results.len(), 4);
+}
+
+#[tokio::test]
+async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_native_table() {
+    use base64::Engine as _;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::core::config::OcrConfig;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("Recovered native-1 and row read as text.")))
+        .mount(&server)
+        .await;
+
+    let first_pixel = image::Rgb([197, 15, 123]);
+    let second_pixel = image::Rgb([12, 144, 209]);
+    let rasters = [first_pixel, second_pixel].map(|pixel| image::RgbImage::from_pixel(800, 900, pixel));
+    let table = || LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 100.0, 600.0, 400.0));
+    let extra = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 450.0, 600.0, 750.0));
+    let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);
+    let detections = [
+        DetectionResult::new(800, 900, vec![table(), extra]),
+        DetectionResult::new(800, 900, vec![table()]),
+    ];
+    let hints = [
+        vec![hint(), region_hint(LayoutHintClass::Table, 220.0, 280.0)],
+        vec![hint()],
+    ];
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: "vlm".into(),
+            vlm_escalation_max_pages: Some(1),
+            vlm_fallback: VlmFallbackPolicy::Always,
+            pipeline: Some(
+                serde_json::from_value(serde_json::json!({
+                    "stages": [{"backend": "vlm", "priority": 50}, {"backend": "tesseract", "priority": 100}]
+                }))
+                .unwrap(),
+            ),
+            vlm_config: Some(table_region_llm_config(server.uri())),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let config = super::super::ocr::with_document_vlm_escalation_budget(&config);
+    let mut document = table_region_document();
+    assert!(
+        super::super::native_finalize::inject_vlm_region_results(
+            &mut document,
+            config.as_ref(),
+            Some(&rasters),
+            Some(&hints),
+            Some(&detections),
+        )
+        .await
+    );
+    let requests = server.received_requests().await.expect("capture region requests");
+    let sent_pixels: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            let body: serde_json::Value = request.body_json().expect("region request JSON");
+            let parts = body["messages"][0]["content"].as_array().expect("multimodal content");
+            let image = parts
+                .iter()
+                .find(|part| part["type"] == "image_url")
+                .expect("region image");
+            let url = image["image_url"]["url"].as_str().expect("region data URL");
+            let (_, encoded) = url.split_once(";base64,").expect("inline image");
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .expect("image base64");
+            *image::load_from_memory(&bytes)
+                .expect("region decodes")
+                .into_rgb8()
+                .get_pixel(0, 0)
+        })
+        .collect();
+    assert_eq!(
+        sent_pixels,
+        [first_pixel, first_pixel],
+        "both requests belong to the same admitted page"
+    );
+    assert!(texts(&document).iter().any(|text| text == "table:| native-2 |"));
+    assert!(document.processing_warnings.iter().any(|warning| {
+        warning.source == "ocr_pipeline"
+            && warning
+                .message
+                .starts_with("VLM region extraction skipped for pages 2:")
+    }));
 }

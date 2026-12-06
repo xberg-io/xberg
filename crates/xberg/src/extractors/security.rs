@@ -18,6 +18,9 @@
 ))]
 use std::io::{Read, Seek};
 
+mod vlm_escalation_budget;
+pub use vlm_escalation_budget::VlmEscalationBudget;
+
 /// Configuration for security limits across extractors.
 ///
 /// All limits are intentionally conservative to prevent DoS attacks

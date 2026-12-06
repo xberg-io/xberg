@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ExtractInput;
-use crate::core::config::{ExtractionConfig, FileExtractionConfig, LayoutDetectionConfig, PageConfig};
+use crate::core::config::{ExtractionConfig, FileExtractionConfig, LayoutDetectionConfig, OutputFormat, PageConfig};
 use crate::engine::Engine;
 use crate::engine::seams::CacheBackend;
 
@@ -49,6 +49,7 @@ fn config() -> ExtractionConfig {
     ExtractionConfig {
         disable_ocr: true,
         use_cache: true,
+        output_format: OutputFormat::Markdown,
         use_layout_for_markdown: true,
         layout: Some(LayoutDetectionConfig::default()),
         pages: Some(PageConfig {
@@ -263,6 +264,7 @@ fn should_reject_unsupported_selection_on_the_highest_priority_extractor_gh2255(
 async fn should_accept_default_native_settings_for_explicit_layout_pages_gh2255() {
     let config = ExtractionConfig {
         disable_ocr: true,
+        output_format: OutputFormat::Markdown,
         ..Default::default()
     };
     assert!(!config.use_layout_for_markdown);

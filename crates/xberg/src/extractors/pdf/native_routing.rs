@@ -89,7 +89,7 @@ pub(super) struct OcrRouteInputs<'a> {
     pub(super) boundaries: Option<&'a [crate::types::PageBoundary]>,
     pub(super) page_contents: Option<&'a [crate::types::PageContent]>,
     pub(super) has_pre_rendered_doc: bool,
-    pub(super) outlined_ocr_pages: &'a mut Vec<u32>,
+    pub(super) outlined_ocr_pages: &'a mut super::extraction::OutlinedPages,
     #[cfg(feature = "layout-detection")]
     pub(super) layout: MarkdownLayoutInputs<'a>,
 }
@@ -103,7 +103,7 @@ pub(super) async fn route_native_text(
     if config.effective_disable_ocr() || native_text_stopped_by_time_limit(config) {
         Ok((native_text, ExtractionMethod::Native))
     } else if config.force_ocr {
-        route_force_ocr(route, routing, &native_text).await
+        route_force_ocr(route, routing, native_text).await
     } else if let Some(ref ocr_pages) = config.force_ocr_pages {
         route_force_ocr_pages(route, routing, native_text, ocr_pages).await
     } else if let Some(scanned_pages) = scanned_pages_to_ocr(config, route.pdf_metadata, &native_text, route.boundaries)
@@ -120,7 +120,7 @@ pub(super) async fn route_native_text(
 async fn route_force_ocr(
     route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
-    native_text: &str,
+    native_text: String,
 ) -> Result<(String, ExtractionMethod)> {
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     let run = run_ocr_with_layout_pages(
@@ -140,8 +140,31 @@ async fn route_force_ocr(
         #[cfg(feature = "layout-detection")]
         route.layout.acceleration_override.take(),
     )
-    .await?;
-    Ok(adopt_forced_ocr_run(route, routing, native_text, run))
+    .await;
+    match run {
+        Ok(run) => Ok(adopt_forced_ocr_run(route, routing, &native_text, run)),
+        Err(failure) => {
+            let Some(refusal) = failure
+                .vlm_escalation_refusal
+                .as_deref()
+                .filter(|_| !failed_ocr_fallback_is_total_loss(&native_text))
+            else {
+                return Err(failure.error);
+            };
+            super::ensure_pdf_not_cancelled(config)?;
+            routing.fallback_warnings.push(crate::types::ProcessingWarning {
+                source: "ocr_pipeline".into(),
+                message: refusal.to_owned().into(),
+            });
+            routing.page_failures.extend(ocr::failed_run_page_failures(
+                &failure,
+                route.pdf_metadata.pdf_specific.page_count.unwrap_or(0),
+                &native_text,
+                route.boundaries.unwrap_or(&[]),
+            ));
+            Ok((native_text, ExtractionMethod::Native))
+        }
+    }
 }
 
 /// Adopts a forced whole-document OCR run: its warnings, the native pages whose OCR text is empty,

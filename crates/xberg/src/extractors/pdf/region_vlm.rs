@@ -67,6 +67,13 @@ pub(crate) struct RegionVlmResult {
     pub hint: LayoutHint,
 }
 
+/// The region reads of a document: the answers, and the zero-based pages whose regions were not
+/// sent because the document's VLM escalation budget had no slot for them.
+pub(crate) struct RegionVlmReads {
+    pub results: Vec<RegionVlmResult>,
+    pub refused_pages: Vec<usize>,
+}
+
 /// Maps a layout hint class to the [`RegionKind`] that should handle it via VLM,
 /// or `None` if the class should stay on the classical extraction path.
 ///
@@ -118,10 +125,13 @@ pub(crate) fn region_vlm_config(config: &ExtractionConfig) -> Option<&LlmConfig>
 /// * `layout_hints` — Per-page layout detection results, each a `Vec<LayoutHint>`.
 /// * `layout_detections` — The pixel-space detections each page's hints were converted from, one to one.
 /// * `llm_config` — LLM provider configuration for the VLM calls.
+/// * `budget` — The document's VLM escalation budget when region reads are escalation. A page
+///   takes a slot before its first region is sent; a page refused one sends no region and keeps
+///   its native content.
 ///
 /// # Returns
 ///
-/// A `Vec<RegionVlmResult>` with one entry per successfully extracted region.
+/// One [`RegionVlmResult`] per successfully extracted region, and the pages refused by `budget`.
 /// Errors from individual regions are logged as warnings but do not propagate —
 /// a VLM failure on one region must not abort the whole extraction.
 pub(crate) async fn extract_vlm_regions(
@@ -129,8 +139,10 @@ pub(crate) async fn extract_vlm_regions(
     layout_hints: &[Vec<LayoutHint>],
     layout_detections: &[DetectionResult],
     llm_config: &LlmConfig,
-) -> Vec<RegionVlmResult> {
+    budget: Option<&crate::extractors::security::VlmEscalationBudget>,
+) -> RegionVlmReads {
     let mut results: Vec<RegionVlmResult> = Vec::new();
+    let mut refused_pages: Vec<usize> = Vec::new();
 
     for (page_index, ((page_image, hints), detection)) in layout_images
         .iter()
@@ -142,13 +154,26 @@ pub(crate) async fn extract_vlm_regions(
             continue;
         };
         for (hint, det) in hints.iter().zip(detections) {
-            if let Some(result) = extract_vlm_region(page_index, page_image, hint, det, llm_config).await {
+            let Some((region_kind, crop)) = region_crop(page_index, page_image, hint, det) else {
+                continue;
+            };
+            if budget.is_some_and(|budget| !budget.try_admit(page_index)) {
+                tracing::debug!(
+                    page = page_index,
+                    "VLM region extraction skipped, per-document page limit reached"
+                );
+                refused_pages.push(page_index);
+                break;
+            }
+            if let Some(result) =
+                extract_vlm_region(page_index, page_image, hint, (region_kind, crop), llm_config).await
+            {
                 results.push(result);
             }
         }
     }
 
-    results
+    RegionVlmReads { results, refused_pages }
 }
 
 /// Returns a page's layout detections only when they pair one to one with its hints.
@@ -226,11 +251,9 @@ async fn extract_vlm_region(
     page_index: usize,
     page_image: &image::RgbImage,
     hint: &LayoutHint,
-    det: &LayoutDetection,
+    (region_kind, (x_left, y_top, crop_w, crop_h)): (RegionKind, (u32, u32, u32, u32)),
     llm_config: &LlmConfig,
 ) -> Option<RegionVlmResult> {
-    let (region_kind, (x_left, y_top, crop_w, crop_h)) = region_crop(page_index, page_image, hint, det)?;
-
     let crop = image::imageops::crop_imm(page_image, x_left, y_top, crop_w, crop_h).to_image();
     let crop_bytes = encode_region_png(page_index, &crop)?;
 

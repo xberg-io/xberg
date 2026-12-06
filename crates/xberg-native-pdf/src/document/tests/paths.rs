@@ -398,6 +398,151 @@ fn bounded_page_local_paths_stop_at_a_form_xobject_or_an_unknown_name() {
     assert_eq!(page_local_path_count(&page_with_xobject("/X9 Do", IMAGE_X1)), 0);
 }
 
+const TEXT_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 26 >>\nstream\nBT /F1 9 Tf (header) Tj ET\nendstream";
+const NESTED_FORM_X1: &str = "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 6 >>\nstream\n/X2 Do\nendstream";
+const FILLING_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 12 >>\nstream\n0 0 1 1 re f\nendstream";
+const STROKING_FORM_X1: &str =
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 12 >>\nstream\n0 0 m 1 1 l S\nendstream";
+
+#[test]
+fn bounded_page_local_paths_read_past_a_form_that_paints_no_path() {
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", TEXT_FORM_X1)), 1);
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_paints_a_path_or_another_xobject() {
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", FILLING_FORM_X1)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", STROKING_FORM_X1)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", NESTED_FORM_X1)), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_charge_form_streams_to_the_byte_limit() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 2026 >>\nstream\n{}BT /F1 9 Tf (header) Tj ET\nendstream",
+        " ".repeat(2000)
+    );
+    let doc = page_with_xobject("/X1 Do", &padded);
+    assert_eq!(
+        doc.extract_bounded_page_local_paths(0, 1 << 20, 10_000).unwrap().len(),
+        1
+    );
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_share_the_byte_limit_between_forms() {
+    let padded = |text: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 713 >>\nstream\n{}{text}\nendstream",
+            " ".repeat(700)
+        )
+    };
+    let content = "/X1 Do /X2 Do 100 100 m 150 200 200 200 250 100 c S";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                /Resources << /XObject << /X1 5 0 R /X2 6 0 R >> >> >>";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let (first, second) = (padded("BT ET        "), padded("BT ET        "));
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, page.as_bytes()),
+            (4, stream.as_bytes()),
+            (5, first.as_bytes()),
+            (6, second.as_bytes()),
+        ],
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 0);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2000, 10_000).unwrap().len(), 1);
+}
+
+#[test]
+fn bounded_page_local_paths_accept_a_form_that_exactly_fills_the_byte_limit() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 2026 >>\nstream\n{}BT /F1 9 Tf (header) Tj ET\nendstream",
+        " ".repeat(2000)
+    );
+    let doc = page_with_xobject("/X1 Do", &padded);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2026, 10_000).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 2025, 10_000).unwrap().len(), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_give_each_form_stream_the_full_operator_limit() {
+    let form = form_with(&"q Q ".repeat(50));
+    let content = "/X1 Do /X2 Do 100 100 m 150 200 200 200 250 100 c S";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                /Resources << /XObject << /X1 5 0 R /X2 6 0 R >> >> >>";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, page.as_bytes()),
+            (4, stream.as_bytes()),
+            (5, form.as_bytes()),
+            (6, form.as_bytes()),
+        ],
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    // Each form holds 100 operators. A limit of 150 admits each one alone, but not the two together.
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1 << 20, 150).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1 << 20, 50).unwrap().len(), 0);
+}
+
+fn form_with(content: &str) -> String {
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_closes_fills_or_strokes_a_path() {
+    for op in ["s", "f*", "b", "B", "B*", "b*"] {
+        let form = form_with(&format!("0 0 m 1 1 l {op}"));
+        assert_eq!(
+            page_local_path_count(&page_with_xobject("/X1 Do", &form)),
+            0,
+            "a form that paints with `{op}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_form_that_paints_a_shading_or_an_inline_image() {
+    for content in ["/Sh1 sh", "q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q"] {
+        let form = form_with(content);
+        assert_eq!(
+            page_local_path_count(&page_with_xobject("/X1 Do", &form)),
+            0,
+            "a form holding `{content}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_page_local_paths_stop_at_a_stream_that_is_not_a_form() {
+    let postscript = "<< /Type /XObject /Subtype /PS /Length 6 >>\nstream\nBT ET\nendstream";
+    let untyped = "<< /Type /XObject /Length 6 >>\nstream\nBT ET\nendstream";
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", postscript)), 0);
+    assert_eq!(page_local_path_count(&page_with_xobject("/X1 Do", untyped)), 0);
+}
+
+#[test]
+fn bounded_page_local_paths_read_a_form_painted_twice_only_once() {
+    let padded = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 713 >>\nstream\n{}BT ET        \nendstream",
+        " ".repeat(700)
+    );
+    let doc = page_with_xobject("/X1 Do /X1 Do", &padded);
+    assert_eq!(doc.extract_bounded_page_local_paths(0, 1000, 10_000).unwrap().len(), 1);
+}
+
 fn pagination_separator_test_doc(contents: &str, first_stream: &[u8], filter: &str) -> PdfDocument {
     let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contents} /Resources <<>> >>");
     let mut stream = format!("<< /Length {} {filter} >>\nstream\n", first_stream.len()).into_bytes();
@@ -607,4 +752,93 @@ fn sibling_forms_with_colliding_names_visit_only_their_own_resources() {
         .extract_paths_with_form_budget(0, FormPathBudget::new(visits - 1, bytes, operators))
         .unwrap_err();
     assert!(error.to_string().contains("exceeded the page work budget"), "{error}");
+}
+
+fn filled_bboxes(paths: &[crate::elements::PathContent]) -> Vec<(f32, f32)> {
+    paths
+        .iter()
+        .filter(|p| p.has_fill())
+        .map(|p| (p.bbox.x, p.bbox.y))
+        .collect()
+}
+
+#[test]
+fn bounded_filled_paths_are_the_filled_paths_of_the_full_read() {
+    let repeat = form_with("0 0 1 1 re f");
+    for (paint, form) in [
+        ("0 0 1 1 re f 0 0 m 1 1 l S 2 2 1 1 re B", FORM_X1.to_string()),
+        ("/X1 Do 0 0 m 1 1 l S /X1 Do", repeat.clone()),
+        ("/X1 Do /X1 Do", repeat.clone()),
+        ("/X1 Do /X1 Do", form_with("0 0 m 1 1 l S 0 0 1 1 re f")),
+        ("/X1 Do", form_with("0 0 m 1 1 l S 0 0 1 1 re W n 0 0 1 1 re f")),
+    ] {
+        let doc = page_with_xobject(paint, &form);
+        let filled = doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap();
+        assert!(filled.iter().all(|p| p.has_fill()), "`{paint}` keeps fills only");
+        assert_eq!(
+            filled_bboxes(&filled),
+            filled_bboxes(&doc.extract_paths(0).unwrap()),
+            "`{paint}` keeps the fills of the full read"
+        );
+    }
+}
+
+#[test]
+fn bounded_filled_paths_stop_at_a_page_clip_an_inline_image_or_the_byte_limit() {
+    let doc = page_with_xobject("0 0 1 1 re f", IMAGE_X1);
+    assert_eq!(doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(), 1);
+    assert_eq!(doc.extract_bounded_page_filled_paths(0, 10).unwrap().len(), 0);
+    for paint in [
+        "0 0 1 1 re f 0 0 2 2 re W n",
+        "0 0 1 1 re f 0 0 2 2 re W* n",
+        "0 0 1 1 re f q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q",
+    ] {
+        let doc = page_with_xobject(paint, IMAGE_X1);
+        assert_eq!(
+            doc.extract_bounded_page_filled_paths(0, 1 << 20).unwrap().len(),
+            0,
+            "`{paint}`"
+        );
+    }
+}
+
+#[test]
+fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
+    let cases = [
+        ("", FORM_X1.to_string(), true),
+        ("/X1 Do", FORM_X1.to_string(), false),
+        ("/X1 Do", TEXT_FORM_X1.to_string(), true),
+        ("/X1 Do", form_with("0 0 1 1 re W n"), true),
+        ("0 0 1 1 re W n", TEXT_FORM_X1.to_string(), false),
+    ];
+    for (paint, form, passes) in cases {
+        let doc = page_with_xobject(paint, &form);
+        assert_eq!(
+            doc.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+            passes,
+            "`{paint}`"
+        );
+    }
+    let doc = page_with_xobject("", FORM_X1);
+    assert!(
+        !doc.bounded_page_local_read_passes(0, 10, 10_000).unwrap(),
+        "over the byte limit"
+    );
+    assert!(
+        !doc.bounded_page_local_read_passes(0, 1 << 20, 5).unwrap(),
+        "over the operator limit"
+    );
+    let content = "0 0 1 1 re f";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>";
+    let flat = PdfDocument::from_bytes(build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[(3, page.as_slice()), (4, stream.as_bytes())],
+    ))
+    .unwrap();
+    assert!(
+        !flat.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+        "a page that draws no curve"
+    );
 }

@@ -7,7 +7,8 @@
 //! fixed. Every key is now prefixed with an 8-hex build fingerprint.
 //!
 //! This test drives the public extraction API, inspects the on-disk entry, and
-//! then relabels it with a foreign fingerprint to prove it is no longer served.
+//! then relabels it with the schema from before the document-wide VLM cap to
+//! prove that the old entry is no longer served.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -25,8 +26,7 @@ fn set_env(key: &str, value: &str) {
 }
 
 const DOCUMENT_TEXT: &str = "issue 206 fingerprint payload";
-/// A fingerprint no real build can produce for a non-empty version string.
-const FOREIGN_TAG: &str = "00000000";
+const SCHEMA_BEFORE_DOCUMENT_VLM_BUDGET: u32 = 27;
 /// Width of the build fingerprint that prefixes every cache key.
 const TAG_LEN: usize = 8;
 
@@ -64,17 +64,29 @@ fn tag_of(path: &Path) -> String {
     tag.to_string()
 }
 
-/// Rename `<tag>-<key>.<ext>` to `<FOREIGN_TAG>-<key>.<ext>`, preserving bytes.
-fn relabel(path: &Path) {
+fn previous_schema_tag() -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+    hasher.update(b"\x00");
+    hasher.update(&SCHEMA_BEFORE_DOCUMENT_VLM_BUDGET.to_le_bytes());
+    hasher.update(b"\x00");
+    hasher.update(env!("XBERG_BUILD_ID").as_bytes());
+    hasher.update(b"\x00");
+    hasher.update(&[cfg!(debug_assertions) as u8]);
+    hex::encode(&hasher.finalize().as_bytes()[..TAG_LEN / 2])
+}
+
+/// Replace only the schema tag in the filename, preserving the cached bytes.
+fn relabel(path: &Path, previous_tag: &str) {
     let stem = path.file_stem().and_then(OsStr::to_str).expect("stem");
     let extension = path.extension().and_then(OsStr::to_str).expect("extension");
     let (_, key) = stem.split_once('-').expect("<tag>-<key>");
-    let renamed = path.with_file_name(format!("{FOREIGN_TAG}-{key}.{extension}"));
+    let renamed = path.with_file_name(format!("{previous_tag}-{key}.{extension}"));
     fs::rename(path, &renamed).expect("relabel cache entry");
 }
 
 #[tokio::test]
-async fn an_entry_written_by_a_different_build_must_not_be_served() {
+async fn an_entry_written_before_document_wide_vlm_budget_must_not_be_served() {
     let temp = tempdir().expect("temp dir");
     let cache_root = temp.path().join("cache-root");
     set_env("XBERG_CACHE_DIR", cache_root.to_str().expect("utf-8 cache root"));
@@ -116,22 +128,23 @@ async fn an_entry_written_by_a_different_build_must_not_be_served() {
 
     // 2. The on-disk key must carry the build fingerprint.
     let real_tag = tag_of(&blobs[0]);
-    assert_ne!(real_tag, FOREIGN_TAG, "the real fingerprint must not be all zeroes");
+    let previous_tag = previous_schema_tag();
+    assert_ne!(real_tag, previous_tag, "the pre-budget cache schema must be retired");
 
     // 3. Relabel the (still perfectly valid) entry as another build's. Bytes are
     //    untouched, so anything that ignores the fingerprint still reads it.
-    relabel(&blobs[0]);
+    relabel(&blobs[0], &previous_tag);
     for meta in fs::read_dir(&cache_dir)
         .expect("read cache dir")
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension() == Some(OsStr::new("meta")))
     {
-        relabel(&meta);
+        relabel(&meta, &previous_tag);
     }
     assert_eq!(
         blobs_in(&cache_dir).iter().map(|path| tag_of(path)).collect::<Vec<_>>(),
-        vec![FOREIGN_TAG.to_string()],
+        vec![previous_tag.clone()],
         "precondition: only the foreign-tagged entry may remain"
     );
 
@@ -149,10 +162,10 @@ async fn an_entry_written_by_a_different_build_must_not_be_served() {
 
     let mut tags: Vec<String> = blobs_in(&cache_dir).iter().map(|path| tag_of(path)).collect();
     tags.sort();
-    let mut expected = vec![FOREIGN_TAG.to_string(), real_tag];
+    let mut expected = vec![previous_tag, real_tag];
     expected.sort();
     assert_eq!(
         tags, expected,
-        "a foreign-tagged entry must be ignored and a fresh entry written under this build's fingerprint"
+        "an entry from the prior schema must miss and be written under the current fingerprint"
     );
 }

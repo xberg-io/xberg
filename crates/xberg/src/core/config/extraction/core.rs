@@ -572,6 +572,15 @@ pub struct ExtractionConfig {
     #[cfg_attr(alef, alef(skip))]
     pub archive_budget: Option<std::sync::Arc<crate::extractors::security::ArchiveBudget>>,
 
+    /// Page allowance of automatic VLM escalation for one document, installed by the PDF and
+    /// image extractors from `ocr.vlm_escalation_max_pages` and inherited through the config each
+    /// OCR pass, retry and layout-region read of the document runs with. Internal state, not
+    /// configuration.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub vlm_escalation_budget: Option<std::sync::Arc<crate::extractors::security::VlmEscalationBudget>>,
+
     /// Transient source-filename hint for extension-based language detection.
     ///
     /// Set internally during extraction (from `ExtractInput::filename` or a
@@ -697,6 +706,7 @@ impl Default for ExtractionConfig {
             cancel_token: None,
             pdf_region_ocr_calls: None,
             archive_budget: None,
+            vlm_escalation_budget: None,
             source_name: None,
         }
     }

@@ -201,6 +201,11 @@ struct FormPathKey {
 pub struct PathExtractor {
     /// Accumulated complete paths
     paths: Vec<PathContent>,
+    /// Paths painted so far, kept or not. Form repeats are judged by this count, so a read that keeps
+    /// only filled paths skips the same repeats as a read that keeps them all. ~keep
+    painted: usize,
+    /// Whether a path painted without a visible fill is dropped instead of kept.
+    fills_only: bool,
     /// Current path being constructed
     current_operations: Vec<PathOperation>,
     /// Current point (set by MoveTo, LineTo, CurveTo, etc.)
@@ -258,6 +263,8 @@ impl PathExtractor {
     pub fn new() -> Self {
         Self {
             paths: Vec::new(),
+            painted: 0,
+            fills_only: false,
             current_operations: Vec::new(),
             current_point: None,
             subpath_start: None,
@@ -560,7 +567,12 @@ impl PathExtractor {
                 .xobject_processing_stack
                 .iter()
                 .any(|key| key.object == xobject_ref)
-            && self.processed_xobjects.get(&self.form_path_key(xobject_ref)) != Some(&self.paths.len())
+            && self.processed_xobjects.get(&self.form_path_key(xobject_ref)) != Some(&self.painted)
+    }
+
+    /// Keep only the paths painted with a visible fill; every other painted path is dropped.
+    pub(crate) fn keep_fills_only(&mut self) {
+        self.fills_only = true;
     }
 
     /// Push an XObject and its inherited paint state before entering the Form.
@@ -571,7 +583,7 @@ impl PathExtractor {
     /// Remember where this Form last painted in the extracted sequence.
     pub(crate) fn pop_xobject(&mut self) {
         if let Some(key) = self.xobject_processing_stack.pop() {
-            self.processed_xobjects.insert(key, self.paths.len());
+            self.processed_xobjects.insert(key, self.painted);
         }
     }
 
@@ -822,6 +834,11 @@ impl PathExtractor {
     /// Finalize the current path and add it to the extracted paths.
     fn finalize_path(&mut self, stroke: bool, fill: bool, _rule: FillRule) {
         if self.current_operations.is_empty() {
+            return;
+        }
+        self.painted += 1;
+        if self.fills_only && !(fill && self.current_fill_alpha > 0.0 && self.current_fill_color.is_some()) {
+            self.end_path();
             return;
         }
 
