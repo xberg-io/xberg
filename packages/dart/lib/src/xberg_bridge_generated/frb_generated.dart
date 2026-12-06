@@ -23878,8 +23878,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OcrConfig dco_decode_ocr_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 22)
-      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return OcrConfig(
       enabled: dco_decode_bool(arr[0]),
       backend: dco_decode_String(arr[1]),
@@ -23896,17 +23896,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pipeline: dco_decode_opt_box_autoadd_ocr_pipeline_config(arr[10]),
       autoRotate: dco_decode_opt_box_autoadd_bool(arr[11]),
       vlmFallback: dco_decode_vlm_fallback_policy(arr[12]),
-      vlmConfig: dco_decode_opt_box_autoadd_llm_config(arr[13]),
-      vlmPrompt: dco_decode_opt_String(arr[14]),
-      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[15]),
-      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[16]),
+      vlmEscalationMaxPages: dco_decode_opt_box_autoadd_i_64(arr[13]),
+      vlmConfig: dco_decode_opt_box_autoadd_llm_config(arr[14]),
+      vlmPrompt: dco_decode_opt_String(arr[15]),
+      acceleration: dco_decode_opt_box_autoadd_acceleration_config(arr[16]),
+      securityLimits: dco_decode_opt_box_autoadd_security_limits(arr[17]),
       tessdataBytes: dco_decode_opt_Map_String_list_prim_u_8_strict_None(
-        arr[17],
+        arr[18],
       ),
-      tessdataPath: dco_decode_opt_String(arr[18]),
-      tessdataModel: dco_decode_opt_box_autoadd_tessdata_model(arr[19]),
-      numericRepair: dco_decode_bool(arr[20]),
-      imagePaddleFallback: dco_decode_bool(arr[21]),
+      tessdataPath: dco_decode_opt_String(arr[19]),
+      tessdataModel: dco_decode_opt_box_autoadd_tessdata_model(arr[20]),
+      numericRepair: dco_decode_bool(arr[21]),
+      imagePaddleFallback: dco_decode_bool(arr[22]),
     );
   }
 
@@ -34872,6 +34873,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_autoRotate = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_vlmFallback = sse_decode_vlm_fallback_policy(deserializer);
+    var var_vlmEscalationMaxPages = sse_decode_opt_box_autoadd_i_64(
+      deserializer,
+    );
     var var_vlmConfig = sse_decode_opt_box_autoadd_llm_config(deserializer);
     var var_vlmPrompt = sse_decode_opt_String(deserializer);
     var var_acceleration = sse_decode_opt_box_autoadd_acceleration_config(
@@ -34903,6 +34907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pipeline: var_pipeline,
       autoRotate: var_autoRotate,
       vlmFallback: var_vlmFallback,
+      vlmEscalationMaxPages: var_vlmEscalationMaxPages,
       vlmConfig: var_vlmConfig,
       vlmPrompt: var_vlmPrompt,
       acceleration: var_acceleration,
@@ -46440,6 +46445,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_ocr_pipeline_config(self.pipeline, serializer);
     sse_encode_opt_box_autoadd_bool(self.autoRotate, serializer);
     sse_encode_vlm_fallback_policy(self.vlmFallback, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.vlmEscalationMaxPages, serializer);
     sse_encode_opt_box_autoadd_llm_config(self.vlmConfig, serializer);
     sse_encode_opt_String(self.vlmPrompt, serializer);
     sse_encode_opt_box_autoadd_acceleration_config(

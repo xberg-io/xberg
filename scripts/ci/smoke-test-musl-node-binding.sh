@@ -25,32 +25,28 @@ STAGED_DIR="$(cd "$STAGED_DIR" && pwd -P)"
 
 REPO_ROOT="$(cd "${2:-$(dirname "${BASH_SOURCE[0]}")/../..}" && pwd -P)"
 FIXTURE="$REPO_ROOT/scripts/ci/fixtures/musl-python-smoke.pdf"
-INDEX_JS="$REPO_ROOT/crates/xberg-node/index.js"
-BINDING_CJS="$REPO_ROOT/crates/xberg-node/binding.cjs"
+PACKAGE_DIR="$REPO_ROOT/crates/xberg-node"
 SMOKE_SCRIPT="$REPO_ROOT/scripts/ci/smoke_test_node_binding.js"
 EXPECTED_TEXT="XBERG MUSL SMOKE 490"
 
 [ -f "$FIXTURE" ] || die "smoke-test fixture missing: $FIXTURE"
-[ -f "$INDEX_JS" ] || die "napi-rs index.js missing: $INDEX_JS"
-[ -f "$BINDING_CJS" ] || die "napi-rs binding.cjs missing: $BINDING_CJS"
+[ -f "$PACKAGE_DIR/index.js" ] || die "napi-rs index.js missing: $PACKAGE_DIR/index.js"
+[ -f "$PACKAGE_DIR/binding.cjs" ] || die "napi-rs binding.cjs missing: $PACKAGE_DIR/binding.cjs"
 [ -f "$SMOKE_SCRIPT" ] || die "smoke-test script missing: $SMOKE_SCRIPT"
 
 NODE_FILE="$(find "$STAGED_DIR" -maxdepth 1 -name '*.node' | head -n1)"
 [ -n "$NODE_FILE" ] || die "no .node file found under $STAGED_DIR"
-NODE_FILE_NAME="$(basename "$NODE_FILE")"
 
 # alpine:3.24.3 matches docker/Dockerfile.musl-node's build image, so this is
 # the same musl libc family the binding was cross-compiled for.
 docker run --rm \
   -v "$STAGED_DIR:/native:ro" \
   -v "$FIXTURE:/fixture.pdf:ro" \
-  -v "$INDEX_JS:/smoke/index.js:ro" \
-  -v "$BINDING_CJS:/smoke/binding.cjs:ro" \
+  -v "$PACKAGE_DIR:/package:ro" \
   -v "$SMOKE_SCRIPT:/smoke/smoke_test_node_binding.js:ro" \
-  -e NAPI_RS_NATIVE_LIBRARY_PATH="/native/${NODE_FILE_NAME}" \
   -e EXPECTED_TEXT="$EXPECTED_TEXT" \
   alpine:3.24.3 sh -euc '
-    apk add --no-cache nodejs >/dev/null
+    apk add --no-cache nodejs npm >/dev/null
     # Same libstdc++ skew the Elixir gate hits: the vendored libonnxruntime.so.1 comes
     # from Alpine edge (docker/Dockerfile.musl-node upgrades libstdc++ before compiling)
     # and relocates against symbols GCC 15 added. Node links libstdc++ itself, so the
@@ -58,5 +54,11 @@ docker run --rm \
     # dlopened and the $ORIGIN copy beside the .node is never consulted. ~keep
     apk add --no-cache --upgrade libstdc++ \
       --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main >/dev/null
-    node /smoke/smoke_test_node_binding.js /smoke/index.js /fixture.pdf "${EXPECTED_TEXT}"
+    cd /smoke
+    archive="$(npm pack /package --ignore-scripts --silent)"
+    platform_archive="$(npm pack /native --ignore-scripts --silent)"
+    npm install --offline --ignore-scripts --no-audit --no-fund --no-save "./$archive" "./$platform_archive"
+    node --input-type=module -e "import { extract } from \"@xberg-io/xberg\"; if (typeof extract !== \"function\") process.exit(1)"
+    entry="$(node -p "require.resolve(\"@xberg-io/xberg\")")"
+    node /smoke/smoke_test_node_binding.js "$entry" /fixture.pdf "${EXPECTED_TEXT}"
   '

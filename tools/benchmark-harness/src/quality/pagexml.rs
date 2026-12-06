@@ -9,7 +9,8 @@
 //! 1. A line is a `TextLine` element, in document order, wherever it sits in the region tree.
 //!    Gold lines follow document order, not the page's `ReadingOrder` element.
 //! 2. Its gold text is the `Unicode` child of its own direct `TextEquiv` child with the lowest
-//!    `index` attribute (absent or unparsable counts as 0; the first of equal indexes wins).
+//!    `index` attribute (absent or unparsable counts as 0, negatives sort lowest; the first of equal
+//!    indexes wins).
 //!    `Word`-level `TextEquiv` elements are never used, even when the line has none.
 //! 3. The text is NFC-normalized, every whitespace run (any `char::is_whitespace`) becomes one
 //!    space, and leading and trailing whitespace is removed. Case, punctuation and bidi control
@@ -122,7 +123,12 @@ pub fn parse_page_xml_lines(xml: &str) -> Result<Vec<PageXmlLine>, PageXmlError>
         else {
             continue;
         };
-        let text = normalize_line_text(unicode.text().unwrap_or(""));
+        let raw: String = unicode
+            .descendants()
+            .filter(|n| n.is_text())
+            .filter_map(|n| n.text())
+            .collect();
+        let text = normalize_line_text(&raw);
         if text.is_empty() {
             continue;
         }
@@ -141,7 +147,7 @@ pub fn parse_page_xml_lines(xml: &str) -> Result<Vec<PageXmlLine>, PageXmlError>
     Ok(lines)
 }
 
-fn text_equiv_index(equiv: &Node) -> u32 {
+fn text_equiv_index(equiv: &Node) -> i32 {
     equiv.attribute("index").and_then(|i| i.parse().ok()).unwrap_or(0)
 }
 
@@ -372,6 +378,21 @@ mod tests {
             parse_page_xml_lines(xml),
             Err(PageXmlError::InvalidCoords { .. })
         ));
+    }
+
+    #[test]
+    fn comment_inside_unicode_keeps_the_text_after_it() {
+        let body = "<TextEquiv><Unicode>ab<!-- note -->cd</Unicode></TextEquiv>";
+        let lines = parse_page_xml_lines(&single_line_doc("", body)).unwrap();
+        assert_eq!(lines[0].text, "abcd");
+    }
+
+    #[test]
+    fn negative_index_is_lower_than_an_unindexed_text_equiv() {
+        let body = r#"<TextEquiv><Unicode>none</Unicode></TextEquiv>
+            <TextEquiv index="-1"><Unicode>low</Unicode></TextEquiv>"#;
+        let lines = parse_page_xml_lines(&single_line_doc("", body)).unwrap();
+        assert_eq!(lines[0].text, "low");
     }
 
     #[test]

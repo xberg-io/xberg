@@ -12,6 +12,7 @@ mod context;
 pub(crate) mod de;
 pub(crate) mod es;
 pub(crate) mod fr;
+pub(crate) mod it;
 pub(crate) mod nl;
 pub(crate) mod pl;
 pub(crate) mod validate;
@@ -64,6 +65,7 @@ static REGISTRY: &[&[Detector]] = &[
     &de::DETECTORS,
     &fr::DETECTORS,
     &es::DETECTORS,
+    &it::DETECTORS,
     &nl::DETECTORS,
     &pl::DETECTORS,
 ];
@@ -348,6 +350,6 @@ mod tests {
 
     #[test]
     fn supported_countries_lists_every_country_with_detectors() {
-        assert_eq!(supported_countries(), vec!["DE", "ES", "FR", "NL", "PL"]);
+        assert_eq!(supported_countries(), vec!["DE", "ES", "FR", "IT", "NL", "PL"]);
     }
 }

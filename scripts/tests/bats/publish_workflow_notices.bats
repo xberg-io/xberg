@@ -74,13 +74,26 @@ PYTHON
 	[ "$count" -eq 2 ]
 }
 
-@test "NAPI declaration repack should retain canonical notices for every populated platform" {
-	extract_run node-bindings 'Ship the alef-generated index.d.ts'
+@test "NAPI repack should restore the committed loader and declarations and retain platform notices" {
+	extract_run node-bindings 'Restore the Node loader and declarations'
 	cp build-output/binding.node crates/xberg-node/npm/linux-x64-gnu/
-	xberg_stub git 'exit 0'
+	git init -q
+	for file in index.js index.d.ts; do
+		printf 'committed %s\n' "$file" >"crates/xberg-node/$file"
+	done
+	git add crates/xberg-node/index.js crates/xberg-node/index.d.ts
+	git -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false commit -qm fixture
+	for file in index.js index.d.ts; do
+		printf 'regenerated\n' >"crates/xberg-node/$file"
+	done
 	run bash -e -o pipefail "$XBERG_WORK/step.sh"
 	xberg_assert_status 0
 	verify_archive node-bindings-fixture-target.tar.gz npm/linux-x64-gnu
+	for file in index.js index.d.ts; do
+		run tar -xOzf node-bindings-fixture-target.tar.gz "$file"
+		xberg_assert_status 0
+		[ "$output" = "committed $file" ]
+	done
 }
 
 @test "C FFI workflow staging should ship exact canonical notices beside its native libraries" {
@@ -221,7 +234,7 @@ PYTHON
 }
 
 @test "NAPI workflow should reject a zero-platform sweep" {
-	extract_run node-bindings 'Ship the alef-generated index.d.ts'
+	extract_run node-bindings 'Restore the Node loader and declarations'
 	xberg_stub git 'exit 0'
 	run bash -e -o pipefail "$XBERG_WORK/step.sh"
 	xberg_assert_status 1
