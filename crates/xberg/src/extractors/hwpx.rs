@@ -1471,6 +1471,43 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_each_nested_table_header_flag_and_skip_empty_nested_tables() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+
+        let mut inner = Table::new();
+        inner.has_header = false;
+        let mut inner_row = TableRow::new();
+        inner_row.cells.push(TableCell::text("a"));
+        inner_row.cells.push(TableCell::text("b"));
+        inner.rows.push(inner_row);
+
+        let mut outer = Table::new();
+        outer.has_header = true;
+        let mut header = TableRow::new();
+        header.cells.push(TableCell::text("구분"));
+        let mut holder = TableCell::text("내역");
+        holder.nested_tables.push(Table::new()); // no rows: nothing to extract
+        holder.nested_tables.push(inner);
+        header.cells.push(holder);
+        outer.rows.push(header);
+
+        section.content.push(Block::Table(outer));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        assert_eq!(internal.tables.len(), 2, "the empty nested table is skipped");
+        assert_eq!(
+            internal.tables[0].columns,
+            Some(vec!["구분".to_string(), "내역".to_string()]),
+            "the outer table keeps its header"
+        );
+        assert_eq!(internal.tables[1].columns, None, "the nested table has none");
+        assert_eq!(internal.tables[1].cells, vec![vec!["a".to_string(), "b".to_string()]]);
+    }
+
+    #[test]
     fn test_table_cell_footnote_is_extracted_not_dropped() {
         let mut doc = Document::new();
         let mut section = Section::new(0);
