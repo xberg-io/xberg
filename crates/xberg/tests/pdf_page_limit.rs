@@ -320,6 +320,59 @@ fn shared_button_pdf() -> (lopdf::Document, lopdf::ObjectId, lopdf::ObjectId, lo
 }
 
 #[test]
+fn a_retained_child_value_does_not_select_a_different_ancestor_value() {
+    use lopdf::{Object, dictionary};
+
+    let (mut pdf, root, first, last) = shared_button_pdf();
+    let stream = pdf.add_object(lopdf::Stream::new(
+        dictionary! { "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 10.into(), 20.into()] },
+        Vec::new(),
+    ));
+    let mut children = Vec::new();
+    for (widget, name, value) in [(first, "first", "Early"), (last, "last", "Late")] {
+        let child = pdf.add_object(dictionary! {
+            "T" => Object::string_literal(name), "V" => value, "Parent" => root,
+            "Kids" => vec![Object::Reference(widget)],
+        });
+        let widget = pdf.get_dictionary_mut(widget).unwrap();
+        widget.set("Parent", child);
+        let mut states = dictionary! { "Off" => stream };
+        states.set(value, stream);
+        widget.set("AP", dictionary! { "N" => states });
+        children.push(Object::Reference(child));
+    }
+    pdf.get_dictionary_mut(last).unwrap().set("AS", "Late");
+    let group = pdf.get_dictionary_mut(root).unwrap();
+    group.set("V", "Late");
+    group.set("Kids", children);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    let mut cfg = config("native");
+    cfg.output_format = xberg::core::config::OutputFormat::Markdown;
+    for limit in [None, Some(1)] {
+        let mut request =
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        request.pdf_page_limit = limit;
+        let result = run(request, &cfg).unwrap();
+        assert!(
+            result
+                .form_fields
+                .iter()
+                .any(|field| field.value.as_deref() == Some("Early"))
+        );
+        assert_eq!(
+            result
+                .form_fields
+                .iter()
+                .any(|field| field.value.as_deref() == Some("Late")),
+            limit.is_none()
+        );
+        assert!(result.content.contains("Early"));
+        assert_eq!(result.content.contains("Late"), limit.is_none());
+    }
+}
+
+#[test]
 fn null_widget_appearance_inherits_like_an_omitted_state() {
     use lopdf::Object;
 
