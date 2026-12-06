@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "xberg",
   "version": "1.6.0",
-  "description": "Local document extraction: text, tables, metadata, images from 109 formats with optional OCR.",
+  "description": "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR.",
   "author": {
     "name": "Kreuzberg, Inc.",
     "email": "contact@xberg.io",
@@ -37,7 +37,7 @@
         "logo": "./assets/logo.png",
         "longDescription": "Extract text, tables, metadata, and images from PDFs, Office files, images, HTML, email, archives, and academic formats. Runs locally via the xberg CLI and an auto-registered MCP server. Plugin ships skills covering the CLI surface, OCR backends, table extraction, and output-format selection.",
         "privacyPolicyURL": "https://xberg.io/privacy",
-        "shortDescription": "Local document extraction for 109 formats",
+        "shortDescription": "Local document extraction for 112 formats",
         "termsOfServiceURL": "https://xberg.io/terms",
         "websiteURL": "https://xberg.io"
       }

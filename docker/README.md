@@ -67,6 +67,17 @@ docker build -f docker/Dockerfile.core --target best -t xberg:core-best .
 docker build -f docker/Dockerfile.full --target best -t xberg:full-best .
 ```
 
+To bake further `tessdata_best` languages into a `best` image, pass them in `XBERG_TESSDATA_LANGS`
+(comma or space separated). Each must be pinned in `pins.rs` (see
+`scripts/ci/tessdata/tessdata_best.all.sha256`) and is verified against its SHA-256; an unpinned name
+fails the build. `frk` is fetched from upstream `deu_latf` and stored as `frk.traineddata`. The
+default adds nothing. The `fast` target uses the Debian packages and takes no extra languages.
+
+```bash
+docker build -f docker/Dockerfile.core --target best \
+  --build-arg XBERG_TESSDATA_LANGS=deu_latf,frk -t xberg:core-best-fraktur .
+```
+
 ## Size Comparison
 
 Compressed (registry) sizes. The best figures add the ~124 MB of compressed `tessdata_best`

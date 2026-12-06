@@ -5,7 +5,9 @@
 //! across inference — keeps the lock off the decode path while still building at
 //! most `RECOGNIZER_SLOTS` recognizers.
 
-use super::{AccelerationConfig, FormulaRecognizer, LAST_INIT_FAILURE, ensure_models};
+use super::{
+    AccelerationConfig, FailureScope, FormulaRecognizer, models_for_load, record_init_failure, record_session_outcome,
+};
 
 /// Pool state: the loaded recognizer plus the acceleration it was built with,
 /// so a changed acceleration config rebuilds the sessions, like the layout
@@ -125,6 +127,12 @@ static RECOGNIZERS: std::sync::Mutex<ResourcePool<PooledRecognizer>> =
     std::sync::Mutex::new(ResourcePool::new(RECOGNIZER_SLOTS));
 static RECOGNIZER_READY: std::sync::Condvar = std::sync::Condvar::new();
 
+#[cfg(test)]
+thread_local! {
+    // ~keep Use real CPU model sessions for the Auto cache key without relying on a particular GPU.
+    static LOAD_TEST_MODELS_ON_CPU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Borrow the pooled recognizer that matches `accel`, loading (model download
 /// included) or rebuilding it when no idle slot does.
 ///
@@ -136,25 +144,23 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
         &RECOGNIZER_READY,
         |pooled| pooled.acceleration.as_ref() == accel,
         || {
-            let recognizer = ensure_models().and_then(|paths| {
-                FormulaRecognizer::load(&paths, accel).map_err(|e| format!("formula model load failed: {e}"))
-            });
-            match recognizer {
-                Ok(recognizer) => {
-                    *LAST_INIT_FAILURE
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    Ok(PooledRecognizer {
-                        recognizer,
-                        acceleration: accel.cloned(),
-                    })
-                }
-                Err(error) => {
-                    *LAST_INIT_FAILURE
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
-                    Err(error)
-                }
+            let paths = models_for_load().inspect_err(|_| record_init_failure(FailureScope::Models))?;
+            #[cfg(test)]
+            let test_cpu = LOAD_TEST_MODELS_ON_CPU
+                .get()
+                .then(crate::ort_discovery::cpu_retry_acceleration);
+            #[cfg(test)]
+            let load_acceleration = test_cpu.as_ref().or(accel);
+            #[cfg(not(test))]
+            let load_acceleration = accel;
+            let loaded = FormulaRecognizer::load(&paths, load_acceleration);
+            record_session_outcome(accel, loaded.is_ok());
+            match loaded {
+                Ok(recognizer) => Ok(PooledRecognizer {
+                    recognizer,
+                    acceleration: accel.cloned(),
+                }),
+                Err(error) => Err(format!("formula model load failed: {error}")),
             }
         },
     )?;
@@ -173,6 +179,90 @@ mod tests {
     use std::time::Duration;
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    mod cpu_retry {
+        use super::super::{LOAD_TEST_MODELS_ON_CPU, RECOGNIZERS};
+        use crate::core::config::acceleration::ExecutionProviderType;
+        use crate::formula_recognition::{
+            FormulaModelPaths, cooldown_tests::Fixture, ensure_models, formula_crop::render_test_formula,
+            recognize_crop_pooled_with, recognize_with_cpu_retry,
+        };
+        use crate::layout::error::LayoutError;
+        use std::sync::PoisonError;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static MODEL_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+        fn load_real_models() -> Result<FormulaModelPaths, String> {
+            MODEL_LOADS.fetch_add(1, Ordering::SeqCst);
+            ensure_models()
+        }
+
+        struct FreshPool;
+
+        impl FreshPool {
+            fn new() -> Self {
+                Self::clear_idle();
+                LOAD_TEST_MODELS_ON_CPU.set(true);
+                Self
+            }
+
+            fn clear_idle() {
+                RECOGNIZERS.lock().unwrap_or_else(PoisonError::into_inner).idle.clear();
+            }
+        }
+
+        impl Drop for FreshPool {
+            fn drop(&mut self) {
+                Self::clear_idle();
+                LOAD_TEST_MODELS_ON_CPU.set(false);
+            }
+        }
+
+        #[test]
+        #[ignore = "requires ONNX Runtime and the RapidLaTeXOCR model weights"]
+        #[serial_test::serial]
+        fn repeated_crops_recover_through_the_same_cpu_recognizer() {
+            let _fixture = Fixture::new(load_real_models);
+            let _pool = FreshPool::new();
+            MODEL_LOADS.store(0, Ordering::SeqCst);
+
+            let formula = render_test_formula();
+            let blank = image::RgbImage::from_pixel(96, 48, image::Rgb([255; 3]));
+            let recover = |crop: &image::RgbImage| {
+                let (latex, warning) = recognize_with_cpu_retry(None, |attempt| {
+                    recognize_crop_pooled_with(crop, attempt, |recognizer, crop| {
+                        if attempt.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu) {
+                            recognizer.recognize(crop)
+                        } else {
+                            Err(LayoutError::Ort(ort::Error::new_with_code(
+                                ort::ErrorCode::ExecutionProviderFailure,
+                                "simulated automatic provider failure after its session loads",
+                            )))
+                        }
+                    })
+                })
+                .expect("the real CPU model must recover the crop");
+                let warning = warning.expect("the provider failure must be reported");
+                assert_eq!(warning.source, "formula_recognition");
+                assert!(warning.message.contains("recovered on CPU"));
+                (latex, warning)
+            };
+
+            let (latex, first_warning) = recover(&formula);
+            let latex = latex.expect("a formula-shaped crop yields LaTeX");
+            assert!(!latex.is_empty());
+            assert!(first_warning.message.contains("simulated automatic provider failure"));
+            assert_eq!(recover(&blank).0, None);
+            assert_eq!(recover(&formula).0.as_deref(), Some(latex.as_str()));
+            assert_eq!(
+                MODEL_LOADS.load(Ordering::SeqCst),
+                2,
+                "load the automatic session once and reuse one CPU session across all crops"
+            );
+        }
+    }
 
     fn pool<T>(capacity: usize) -> Arc<(Mutex<ResourcePool<T>>, Condvar)> {
         Arc::new((Mutex::new(ResourcePool::new(capacity)), Condvar::new()))

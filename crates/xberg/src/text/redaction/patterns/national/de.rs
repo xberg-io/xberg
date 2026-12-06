@@ -10,6 +10,10 @@
 //!   check digit appended and the nine-character serial printed on the front
 //!   are matched; the serial alone has no check digit and is validated by
 //!   alphabet and issuing letter only.
+//! - `de.passport_mrz`: the document-number field of the second line of a
+//!   passport machine-readable zone (ICAO 9303 TD3 and TD2 layouts), where the
+//!   check digit and the nationality code follow the number without a word
+//!   boundary. Only the nine-character number is reported, not its check digit.
 //!
 //! Not detected:
 //! - the Steuernummer: its layout differs per Bundesland and no checksum is
@@ -52,6 +56,15 @@ static RE_PASSPORT_SERIAL: Lazy<Regex> =
 
 static RE_PASSPORT: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]\b").expect("passport regex compiles"));
+
+// Document number, its check digit, the nationality `D<<`, the birth date and its check digit,
+// the sex marker and the expiry date and its check digit, as laid out in the second line of a
+// TD3 passport zone and a TD2 zone. The date fields admit letters and filler so that OCR noise
+// there does not hide the number. ~keep
+static RE_PASSPORT_MRZ: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b[CFGHJK][CFGHJKLMNPRTVWXYZ0-9]{8}[0-9]D<<[0-9A-Z<]{7}[MFX<][0-9A-Z<]{7}")
+        .expect("passport mrz regex compiles")
+});
 
 const TAX_ID_KEYWORDS: &[&str] = &[
     "Steuer-ID",
@@ -119,13 +132,14 @@ const PASSPORT_KEYWORDS: &[&str] = &[
 /// Tiers follow the share of random strings of the candidate shape that pass the
 /// validator: a single mod-10 check digit on a letter-plus-digits shape common in
 /// order and invoice numbers passes one in ten, so those detectors need a keyword.
-pub(crate) static DETECTORS: [Detector; 8] = [
+pub(crate) static DETECTORS: [Detector; 9] = [
     Detector {
         id: "de.tax_id",
         country: "DE",
         category: PiiCategory::TaxId,
         candidate: &RE_TAX_ID_GROUPED,
         validate: validate::tax_id,
+        report: None,
         // The 2-3-3-3 grouping plus the check digit and repetition rule rarely occur by chance. ~keep
         tier: Tier::Strong,
         keywords: TAX_ID_KEYWORDS,
@@ -136,6 +150,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::TaxId,
         candidate: &RE_TAX_ID_COMPACT,
         validate: validate::tax_id,
+        report: None,
         // A bare 11-digit run is a common shape for phone, account and order numbers. ~keep
         tier: Tier::Contextual,
         keywords: TAX_ID_KEYWORDS,
@@ -146,6 +161,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::SocialSecurityId,
         candidate: &RE_PENSION_INSURANCE,
         validate: validate::pension_insurance,
+        report: None,
         // A letter between digit groups, a plausible birth date and a check digit are distinctive. ~keep
         tier: Tier::Strong,
         keywords: PENSION_INSURANCE_KEYWORDS,
@@ -156,6 +172,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::HealthInsuranceId,
         candidate: &RE_HEALTH_INSURANCE,
         validate: validate::health_insurance,
+        report: None,
         // One random letter-plus-9-digit reference in ten passes the mod-10 check digit. ~keep
         tier: Tier::Contextual,
         keywords: HEALTH_INSURANCE_KEYWORDS,
@@ -166,6 +183,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::IdentityDocument,
         candidate: &RE_ID_CARD,
         validate: validate::icao_document_number,
+        report: None,
         // One random letter-plus-digits code in ten passes the 7-3-1 check digit. ~keep
         tier: Tier::Contextual,
         keywords: ID_CARD_KEYWORDS,
@@ -176,6 +194,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::PassportNumber,
         candidate: &RE_PASSPORT,
         validate: validate::icao_document_number,
+        report: None,
         // Same check digit and shape as the identity card. ~keep
         tier: Tier::Contextual,
         keywords: PASSPORT_KEYWORDS,
@@ -186,6 +205,7 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::IdentityDocument,
         candidate: &RE_ID_CARD_SERIAL,
         validate: validate::document_serial,
+        report: None,
         // The printed serial carries no check digit. ~keep
         tier: Tier::Contextual,
         keywords: ID_CARD_KEYWORDS,
@@ -196,9 +216,22 @@ pub(crate) static DETECTORS: [Detector; 8] = [
         category: PiiCategory::PassportNumber,
         candidate: &RE_PASSPORT_SERIAL,
         validate: validate::document_serial,
+        report: None,
         // The printed serial carries no check digit. ~keep
         tier: Tier::Contextual,
         keywords: PASSPORT_KEYWORDS,
+    },
+    Detector {
+        id: "de.passport_mrz",
+        country: "DE",
+        category: PiiCategory::PassportNumber,
+        candidate: &RE_PASSPORT_MRZ,
+        validate: validate::passport_mrz_line,
+        report: Some(0..9),
+        // The check digit plus the `D<<` nationality and the date-field layout leave about one
+        // random line in a thousand. ~keep
+        tier: Tier::Strong,
+        keywords: &[],
     },
 ];
 
@@ -360,6 +393,13 @@ mod tests {
         assert_eq!(texts("Steuer-ID 65938214078", PiiCategory::TaxId), none());
         assert_eq!(texts("Steuer-ID 11123456786", PiiCategory::TaxId), none());
         assert_eq!(texts("Steuer-ID 33004567893", PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn tax_id_with_a_leading_zero_does_not_match_despite_valid_checksum() {
+        // ELSTER example number with a valid MOD 11,10 digit and exactly one repeated digit. ~keep
+        assert_eq!(texts("Steuer-ID 02476291358", PiiCategory::TaxId), none());
+        assert_eq!(texts("02 476 291 358", PiiCategory::TaxId), none());
     }
 
     #[test]
@@ -570,6 +610,134 @@ mod tests {
         assert_eq!(texts("Reisepass L01X00T471", PiiCategory::PassportNumber), none());
     }
 
+    // Second line of a TD3 zone: the PassV Anlage 2 specimen number `CZ6311T47` with check digit 2, a
+    // birth and an expiry date with our own check digits and the composite digit. No real person's. ~keep
+    const MRZ_LINE_1: &str = "P<D<<MUSTERMANN<<ERIKA<<<<<<<<<<<<<<<<<<<<<<";
+    const MRZ_LINE_2: &str = "CZ6311T472D<<6408125F2702283<<<<<<<<<<<<<<06";
+
+    fn mrz(line_2: &str) -> (String, usize) {
+        let text = format!("{MRZ_LINE_1}\n{line_2}\n");
+        let start = MRZ_LINE_1.len() + 1;
+        (text, start)
+    }
+
+    #[test]
+    fn mrz_fixture_lines_are_44_characters() {
+        assert_eq!(MRZ_LINE_1.len(), 44);
+        assert_eq!(MRZ_LINE_2.len(), 44);
+    }
+
+    #[test]
+    fn mrz_passport_number_matches_without_its_check_digit_or_a_keyword() {
+        let (text, start) = mrz(MRZ_LINE_2);
+        assert_eq!(
+            found(&text, PiiCategory::PassportNumber),
+            vec![de(start, start + 9, "CZ6311T47", "de.passport_mrz")]
+        );
+    }
+
+    #[test]
+    fn mrz_passport_number_matches_on_a_line_of_its_own_and_with_windows_line_ends() {
+        assert_eq!(
+            found(MRZ_LINE_2, PiiCategory::PassportNumber),
+            vec![de(0, 9, "CZ6311T47", "de.passport_mrz")]
+        );
+        let text = format!("{MRZ_LINE_1}\r\n{MRZ_LINE_2}\r\n");
+        assert_eq!(texts(&text, PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+    }
+
+    #[test]
+    fn mrz_td2_second_line_matches() {
+        let line = "CZ6311T472D<<6408125F2702283<<<<<<<6";
+        assert_eq!(line.len(), 36);
+        assert_eq!(texts(line, PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+    }
+
+    #[test]
+    fn mrz_passport_number_with_one_wrong_check_digit_does_not_match() {
+        let (text, _) = mrz(&MRZ_LINE_2.replacen("T472D", "T473D", 1));
+        assert_eq!(texts(&text, PiiCategory::PassportNumber), none());
+    }
+
+    #[test]
+    fn mrz_passport_number_with_a_changed_character_does_not_match() {
+        let (text, _) = mrz(&MRZ_LINE_2.replacen("CZ6311", "CZ6312", 1));
+        assert_eq!(texts(&text, PiiCategory::PassportNumber), none());
+    }
+
+    #[test]
+    fn mrz_line_cut_before_the_expiry_date_does_not_match() {
+        for length in [10, 13, 20, 27] {
+            assert_eq!(
+                texts(&MRZ_LINE_2[..length], PiiCategory::PassportNumber),
+                none(),
+                "{length}"
+            );
+        }
+        assert_eq!(texts(&MRZ_LINE_2[..28], PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+    }
+
+    #[test]
+    fn mrz_line_with_a_foreign_nationality_does_not_match() {
+        // The ICAO Doc 9303 Part 4 specimen: valid check digits, nationality UTO. ~keep
+        assert_eq!(
+            texts(
+                "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
+                PiiCategory::PassportNumber
+            ),
+            none()
+        );
+        assert_eq!(
+            texts(&MRZ_LINE_2.replacen("D<<", "UTO", 1), PiiCategory::PassportNumber),
+            none()
+        );
+    }
+
+    #[test]
+    fn mrz_date_fields_with_ocr_noise_still_match() {
+        let noisy = MRZ_LINE_2.replacen("6408125F2702283", "64O8I25F27O2283", 1);
+        assert_eq!(texts(&noisy, PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+        let filler_for_sex = MRZ_LINE_2.replacen("5F2", "5<2", 1);
+        assert_eq!(texts(&filler_for_sex, PiiCategory::PassportNumber), vec!["CZ6311T47"]);
+    }
+
+    #[test]
+    fn mrz_document_number_with_ocr_noise_does_not_match() {
+        for noisy in [
+            MRZ_LINE_2.replacen("CZ6311T472", "CZ63I1T472", 1),
+            MRZ_LINE_2.replacen("CZ6311T472", "cz6311t472", 1),
+            MRZ_LINE_2.replacen("CZ6311T472", "CZ6311T4Z2", 1),
+            MRZ_LINE_2.replacen("D<<", "D< ", 1),
+            MRZ_LINE_2.replacen("D<<", "D«<", 1),
+        ] {
+            assert_eq!(texts(&noisy, PiiCategory::PassportNumber), none(), "{noisy}");
+        }
+    }
+
+    #[test]
+    fn mrz_number_glued_to_a_preceding_word_character_does_not_match() {
+        assert_eq!(texts(&format!("X{MRZ_LINE_2}"), PiiCategory::PassportNumber), none());
+    }
+
+    #[test]
+    fn mrz_line_is_found_under_the_passport_category_only() {
+        let (text, _) = mrz(MRZ_LINE_2);
+        assert_eq!(texts(&text, PiiCategory::IdentityDocument), none());
+        assert_eq!(texts(&text, PiiCategory::TaxId), none());
+    }
+
+    #[test]
+    fn mrz_line_does_not_disturb_the_standalone_passport_number() {
+        let text = format!("Reisepass CZ6311T472\n{MRZ_LINE_2}");
+        assert_eq!(
+            found(&text, PiiCategory::PassportNumber),
+            vec![
+                de(10, 20, "CZ6311T472", "de.passport"),
+                de(21, 30, "CZ6311T47", "de.passport_mrz"),
+            ]
+        );
+    }
+
     #[test]
     fn scan_text_in_normalises_country_codes() {
         for countries in [&["de"][..], &[" De ", "DE"][..]] {
@@ -585,8 +753,8 @@ mod tests {
     fn scan_text_in_rejects_unsupported_and_malformed_country_codes() {
         for (countries, message) in [
             (
-                &["FR"][..],
-                "RedactionConfig.countries[0]: `FR` has no national identifier detectors; supported: DE",
+                &["US"][..],
+                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: DE, ES, FR, IT, NL, PL",
             ),
             (
                 &["DE", "uk"][..],

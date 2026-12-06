@@ -367,9 +367,9 @@ fn country_without_detectors_fails_validation_and_lists_supported_codes() {
     let redaction = RedactionConfig {
         strategy: RedactionStrategy::Mask,
         categories: std::iter::once(PiiCategory::TaxId).collect(),
-        countries: vec!["FR".to_string()],
+        countries: vec!["US".to_string()],
         ..RedactionConfig::default()
     };
-    let err = redaction.validate().expect_err("FR has no detectors yet");
-    assert!(err.to_string().contains("supported: DE"), "{err}");
+    let err = redaction.validate().expect_err("US has no detectors yet");
+    assert!(err.to_string().contains("supported: DE, ES, FR, IT, NL, PL"), "{err}");
 }

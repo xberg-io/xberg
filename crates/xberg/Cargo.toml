@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 109 formats and 371 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 112 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -853,13 +853,13 @@ no-ort-target = [
 # bytes-based constructors do. Table STRUCTURE recognition (TATR, SLANeXT) and PP-DocLayout-V3
 # stay ORT-only and are therefore unavailable here too (see the `layout-tract` feature doc above).
 # NOTE: tree-sitter is intentionally EXCLUDED from wasm-target. The statically
-# linked tree-sitter grammar pack (371 languages) pushed the browser wasm binary
+# linked tree-sitter grammar pack (426 languages) pushed the browser wasm binary
 # past ~100 MB, over jsDelivr's 50 MB per-file limit, which broke the live demo
 # (the CDN 403s the oversized .wasm). Code intelligence is therefore unavailable
 # in the WASM build; native targets keep `tree-sitter`. See docs (WASM limitations).
 # NOTE: the `tree-sitter-wasm` feature defined above (`tree-sitter-wasm = ["tree-sitter"]`)
 # is currently ORPHANED — it is not enabled by `wasm-target` or by anything else in this
-# manifest, and as defined it is a plain alias for the full 371-language `tree-sitter`
+# manifest, and as defined it is a plain alias for the full 426-language `tree-sitter`
 # feature (no curated/lite parser subset), so enabling it today would hit the exact
 # jsDelivr size limit and Clang OOM problems described above. It appears to be a stub
 # left over from an abandoned plan to ship a curated "lite" parser set (markdown,

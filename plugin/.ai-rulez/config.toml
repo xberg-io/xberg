@@ -1,7 +1,7 @@
 version = "5.0"
 default_layers = ["plugins"]
 name = "xberg"
-description = "Local document extraction: text, tables, metadata, images from 109 formats with optional OCR."
+description = "Local document extraction: text, tables, metadata, images from 112 formats with optional OCR."
 # Pinned by `ai-rulez migrate v5`: the 4.x default. Remove this line to take the v5 default.
 agents_md = false
 # Pinned by `ai-rulez migrate v5`: the 4.x default. Remove this line to take the v5 default.

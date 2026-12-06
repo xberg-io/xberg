@@ -299,6 +299,10 @@ pub(crate) const XML_MIME_TYPE: &str = "application/xml";
 pub(crate) const KML_MIME_TYPE: &str = "application/vnd.google-earth.kml+xml";
 pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
 pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
+pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
+pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
+pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
+const DXF_SNIFF_BYTES: usize = 4096;
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -734,6 +738,21 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["gpx"],
         mime_type: GPX_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["shp"],
+        mime_type: SHP_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["shz"],
+        mime_type: SHAPEFILE_ZIP_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["dxf"],
+        mime_type: DXF_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1501,6 +1520,27 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
     detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive)
 }
 
+/// An ASCII DXF starts with the group-code pair `0` / `SECTION`, optionally after `999`
+/// comment pairs and a UTF-8 BOM. Lines end in LF, CRLF or a bare CR.
+pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
+    let head = &content[..content.len().min(DXF_SNIFF_BYTES)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let mut lines = head
+        .split(|byte| *byte == b'\n' || *byte == b'\r')
+        .map(<[u8]>::trim_ascii)
+        .filter(|line| !line.is_empty());
+    loop {
+        let (Some(code), Some(value)) = (lines.next(), lines.next()) else {
+            return false;
+        };
+        match code {
+            b"999" => {}
+            b"0" => return value == b"SECTION",
+            _ => return false,
+        }
+    }
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -1557,6 +1597,21 @@ fn detect_mime_type_from_bytes_with_inspection(
 
     if content.len() >= 4 && content[..4] == [0x21, 0x42, 0x44, 0x4E] {
         return Ok(PST_MIME_TYPE.to_string());
+    }
+
+    // File code 9994 (big-endian) plus version 1000 (little-endian) at byte 28 and a full
+    // 100-byte header. The `.shx` index shares this header but its first word is an offset, not record number 1,
+    // so the first record header is checked too.
+    if content.len() >= 100
+        && content[..4] == [0x00, 0x00, 0x27, 0x0A]
+        && content[28..32] == [0xE8, 0x03, 0x00, 0x00]
+        && (content.len() < 104 || content[100..104] == [0x00, 0x00, 0x00, 0x01])
+    {
+        return Ok(SHP_MIME_TYPE.to_string());
+    }
+
+    if looks_like_ascii_dxf(content) {
+        return Ok(DXF_MIME_TYPE.to_string());
     }
 
     // WordPerfect (Windows/DOS variants): magic bytes `\xffWPC`. The Mac
@@ -1786,15 +1841,48 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
     if has(archive, "Index/Document.iwa") {
         return Some(IWORK_PAGES_MIME_TYPE);
     }
-    // Last, so an office package that happens to carry a stray `.kml` keeps its own type;
-    // the root-level rule matches the KMZ extractor's choice of main document.
+    // Last, so an office package that happens to carry a stray `.kml` keeps its own type.
+    // A bare ZIP is only a KMZ when every root-level entry is a `.kml` document (the KMZ
+    // extractor's main document is a root `.kml`; overlays and icons live in directories).
+    // A root `.kml` beside other root files is an ordinary archive and keeps its listing;
+    // the `.kmz` extension still selects the KMZ type directly.
     #[cfg(all(feature = "xml", feature = "archives"))]
-    if archive.file_names().any(|name| {
-        name.is_ok_and(|name| {
-            !name.contains('/') && !name.contains('\\') && name.to_ascii_lowercase().ends_with(".kml")
-        })
-    }) {
-        return Some(KMZ_MIME_TYPE);
+    {
+        let mut root_kml = false;
+        let mut root_other = false;
+        for name in archive.file_names().filter_map(|name| name.ok()) {
+            if name.ends_with('/') || name.contains('/') || name.contains('\\') {
+                continue;
+            }
+            if name.to_ascii_lowercase().ends_with(".kml") {
+                root_kml = true;
+            } else {
+                root_other = true;
+            }
+        }
+        if root_kml && !root_other {
+            return Some(KMZ_MIME_TYPE);
+        }
+    }
+    // A shapefile bundle carries a root-level `.shp` and a same-named `.dbf`.
+    #[cfg(feature = "office")]
+    {
+        let root_stems = |extension: &str| -> Vec<String> {
+            archive
+                .file_names()
+                .filter_map(|name| name.ok())
+                .filter(|name| !name.contains('/') && !name.contains('\\'))
+                .filter_map(|name| {
+                    name.rsplit_once('.')
+                        .filter(|(_, found)| found.eq_ignore_ascii_case(extension))
+                        .map(|(stem, _)| stem.to_ascii_lowercase())
+                })
+                .collect()
+        };
+        let dbf_stems = root_stems("dbf");
+        if root_stems("shp").iter().any(|stem| dbf_stems.contains(stem)) {
+            return Some(SHAPEFILE_ZIP_MIME_TYPE);
+        }
     }
     None
 }
@@ -2560,6 +2648,24 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_keep_a_zip_with_a_root_kml_and_other_root_files_as_a_zip() {
+        let archive = build_zip(&[
+            ("route.kml", b"<kml/>"),
+            ("notes.txt", b"Meeting notes"),
+            ("data.csv", b"id,item\n1,ladder\n"),
+        ]);
+        assert_eq!(detect_mime_type_from_bytes(&archive).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
+    fn should_detect_kmz_with_a_root_kml_and_nested_resources_only() {
+        let kmz = build_zip(&[("doc.kml", b"<kml/>"), ("files/icon.png", b"png")]);
+        assert_eq!(detect_mime_type_from_bytes(&kmz).unwrap(), KMZ_MIME_TYPE);
+    }
+
+    #[test]
+    #[cfg(all(feature = "xml", feature = "archives"))]
     fn should_keep_the_office_type_of_a_package_with_a_stray_doc_kml() {
         let docx = build_zip(&[("word/document.xml", b"<w:document/>"), ("doc.kml", b"<kml/>")]);
         assert_eq!(detect_mime_type_from_bytes(&docx).unwrap(), DOCX_MIME_TYPE);
@@ -2573,6 +2679,163 @@ mod tests {
         assert_eq!(detect_mime_type_from_bytes(gpx10).unwrap(), GPX_MIME_TYPE);
         let decoy = br#"<?xml version="1.0"?><gpx xmlns="http://example.com/other"/>"#;
         assert_ne!(detect_mime_type_from_bytes(decoy).unwrap(), GPX_MIME_TYPE);
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn empty_dbf() -> Vec<u8> {
+        let mut dbf = vec![0u8; 33];
+        dbf[0] = 0x03;
+        dbf[8..10].copy_from_slice(&33u16.to_le_bytes());
+        dbf[10..12].copy_from_slice(&1u16.to_le_bytes());
+        dbf[32] = 0x0D;
+        dbf
+    }
+
+    fn minimal_shp_header() -> Vec<u8> {
+        let mut header = vec![0_u8; 100];
+        header[..4].copy_from_slice(&[0x00, 0x00, 0x27, 0x0A]);
+        header[24..28].copy_from_slice(&50_u32.to_be_bytes());
+        header[28..32].copy_from_slice(&1000_u32.to_le_bytes());
+        header[32..36].copy_from_slice(&1_i32.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn should_detect_shp_from_its_file_code_and_version() {
+        assert_eq!(
+            detect_mime_type_from_bytes(&minimal_shp_header()).unwrap(),
+            SHP_MIME_TYPE
+        );
+
+        let mut wrong_version = minimal_shp_header();
+        wrong_version[28] = 0;
+        assert_ne!(
+            detect_mime_type_from_bytes(&wrong_version).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
+
+        let truncated = &minimal_shp_header()[..60];
+        assert_ne!(
+            detect_mime_type_from_bytes(truncated).ok().as_deref(),
+            Some(SHP_MIME_TYPE)
+        );
+    }
+
+    #[test]
+    fn should_not_type_a_shx_index_as_a_shp() {
+        let mut shx = minimal_shp_header();
+        shx.extend_from_slice(&50_u32.to_be_bytes());
+        shx.extend_from_slice(&10_u32.to_be_bytes());
+        assert_ne!(detect_mime_type_from_bytes(&shx).ok().as_deref(), Some(SHP_MIME_TYPE));
+    }
+
+    #[test]
+    #[cfg(feature = "office")]
+    fn should_detect_a_shapefile_bundle_from_a_root_shp_and_matching_dbf() {
+        let bundle = build_zip(&[("Roads.SHP", b"shp"), ("roads.dbf", b"dbf"), ("roads.shx", b"shx")]);
+        assert_eq!(detect_mime_type_from_bytes(&bundle).unwrap(), SHAPEFILE_ZIP_MIME_TYPE);
+
+        let no_dbf = build_zip(&[("roads.shp", b"shp")]);
+        assert_eq!(detect_mime_type_from_bytes(&no_dbf).unwrap(), ZIP_MIME_TYPE);
+        let other_stem = build_zip(&[("roads.shp", b"shp"), ("rivers.dbf", b"dbf")]);
+        assert_eq!(detect_mime_type_from_bytes(&other_stem).unwrap(), ZIP_MIME_TYPE);
+        let nested = build_zip(&[("data/roads.shp", b"shp"), ("data/roads.dbf", b"dbf")]);
+        assert_eq!(detect_mime_type_from_bytes(&nested).unwrap(), ZIP_MIME_TYPE);
+    }
+
+    #[test]
+    fn should_map_shp_and_shz_extensions() {
+        assert_eq!(EXT_TO_MIME.get("shp"), Some(&SHP_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("shz"), Some(&SHAPEFILE_ZIP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(SHP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(SHAPEFILE_ZIP_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_shp_and_zipped_shapefiles_through_the_shapefile_extractors() {
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+        let directory = tempdir().unwrap();
+
+        let shp_path = directory.path().join("points.shp");
+        std::fs::write(&shp_path, minimal_shp_header()).unwrap();
+        let result = crate::core::extractor::extract_file(&shp_path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(result.mime_type, SHP_MIME_TYPE);
+        assert!(result.content.contains("Point"), "{}", result.content);
+
+        let shz_path = directory.path().join("points.shz");
+        std::fs::write(
+            &shz_path,
+            build_zip(&[("points.shp", &minimal_shp_header()), ("points.dbf", &empty_dbf())]),
+        )
+        .unwrap();
+        let result = crate::core::extractor::extract_file(&shz_path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(result.mime_type, SHAPEFILE_ZIP_MIME_TYPE);
+        assert!(result.content.contains("Point"), "{}", result.content);
+    }
+
+    #[test]
+    fn should_detect_ascii_dxf_by_its_section_start_in_every_line_ending() {
+        for text in [
+            "0\nSECTION\n2\nHEADER\n",
+            "0\r\nSECTION\r\n2\r\nHEADER\r\n",
+            "0\rSECTION\r2\rHEADER\r",
+            "  0\n  SECTION\n",
+            "999\nwritten by a test\n0\nSECTION\n",
+        ] {
+            assert_eq!(
+                detect_mime_type_from_bytes(text.as_bytes()).unwrap(),
+                DXF_MIME_TYPE,
+                "{text:?}"
+            );
+        }
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(b"0\nSECTION\n");
+        assert_eq!(detect_mime_type_from_bytes(&with_bom).unwrap(), DXF_MIME_TYPE);
+
+        for text in ["0\nHELLO\n", "SECTION\n0\n", "0\n", "2\nSECTION\n", "hello world\n"] {
+            assert_ne!(
+                detect_mime_type_from_bytes(text.as_bytes()).ok().as_deref(),
+                Some(DXF_MIME_TYPE),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_map_the_dxf_extension() {
+        assert_eq!(EXT_TO_MIME.get("dxf"), Some(&DXF_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(DXF_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_dxf_through_the_dxf_extractor() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("plan.dxf");
+        std::fs::write(
+            &path,
+            "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n1\nGround floor plan\n0\nENDSEC\n0\nEOF\n",
+        )
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+
+        assert_eq!(result.mime_type, DXF_MIME_TYPE);
+        assert!(result.content.contains("Ground floor plan"), "{}", result.content);
     }
 
     #[test]

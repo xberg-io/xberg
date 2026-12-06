@@ -14,7 +14,7 @@
   "skills": {
     "xberg": {
       "name": "xberg",
-      "description": "Extract text, tables, metadata, and images from 109 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins."
+      "description": "Extract text, tables, metadata, and images from 112 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins."
     },
     "xberg-batch-extraction": {
       "name": "xberg-batch-extraction",
