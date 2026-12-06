@@ -20,6 +20,8 @@ use pulldown_cmark::{Event, Parser};
 use regex::Regex;
 use std::sync::LazyLock;
 
+const MDX_WARNING_SOURCE: &str = "mdx";
+
 /// Regex matching JSX component tags (capitalized tag names).
 /// Matches opening tags like `<Component prop="value">`, closing tags like `</Component>`,
 /// and self-closing tags like `<Component />`.
@@ -242,7 +244,9 @@ impl InternalDocumentExtractor for MdxExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let _ = config;
-        let text = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let decoded = crate::utils::decode_markup_source(content);
+        let decoded_lossily = decoded.replaced_characters;
+        let text = decoded.text;
 
         let (yaml, remaining_content, frontmatter_warning) = extract_frontmatter_with_warning(&text);
 
@@ -278,6 +282,13 @@ impl InternalDocumentExtractor for MdxExtractor {
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         doc.processing_warnings.extend(frontmatter_warning);
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                MDX_WARNING_SOURCE,
+                "MDX source",
+            );
+        }
 
         Ok(doc)
     }
@@ -813,5 +824,27 @@ Content here.
 
         assert!(result.content.contains("太字"), "Bold CJK content present");
         assert!(result.content.contains("これは"), "Leading CJK preserved");
+    }
+
+    #[tokio::test]
+    async fn should_keep_mdx_text_and_warn_when_one_stray_byte_is_not_utf8() {
+        use crate::plugins::InternalDocumentExtractor as _;
+        let mut content = "# 건강검진 안내\n\n".as_bytes().to_vec();
+        content.push(0xFF);
+        content.push(b'\n');
+
+        let doc = MdxExtractor::new()
+            .extract_content(&content, "text/mdx", &crate::core::config::ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        assert!(
+            doc.elements.iter().any(|e| e.text == "건강검진 안내"),
+            "valid multi-byte text must not turn into mojibake: {:?}",
+            doc.elements
+        );
+        let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "mdx").collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
     }
 }

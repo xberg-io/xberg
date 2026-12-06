@@ -14,6 +14,8 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::{ExtractedUri, classify_uri};
 use async_trait::async_trait;
 use jotdown::{Container, Event, Parser};
+
+const DJOT_WARNING_SOURCE: &str = "djot";
 #[cfg_attr(alef, alef(skip))]
 /// Djot markup extractor with metadata and table support.
 ///
@@ -828,7 +830,9 @@ impl InternalDocumentExtractor for DjotExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let _ = config;
-        let text = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let decoded = crate::utils::decode_markup_source(content);
+        let decoded_lossily = decoded.replaced_characters;
+        let text = decoded.text;
 
         let (yaml, remaining_content, frontmatter_warning) =
             crate::extractors::frontmatter_utils::extract_frontmatter_with_warning(&text);
@@ -852,6 +856,13 @@ impl InternalDocumentExtractor for DjotExtractor {
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         doc.processing_warnings.extend(frontmatter_warning);
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                DJOT_WARNING_SOURCE,
+                "Djot source",
+            );
+        }
 
         Ok(doc)
     }

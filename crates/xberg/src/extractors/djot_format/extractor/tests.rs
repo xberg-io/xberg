@@ -611,3 +611,25 @@ async fn should_keep_an_image_alt_break_out_of_the_footnote_text_djot() {
         assert_eq!(image.text, expected_alt, "got {:?}", doc.elements);
     }
 }
+
+#[tokio::test]
+async fn should_keep_djot_text_and_warn_when_one_stray_byte_is_not_utf8() {
+    use crate::plugins::InternalDocumentExtractor as _;
+    let mut content = "# 건강검진 안내\n\n".as_bytes().to_vec();
+    content.push(0xFF);
+    content.push(b'\n');
+
+    let doc = DjotExtractor::new()
+        .extract_content(&content, "text/djot", &crate::core::config::ExtractionConfig::default())
+        .await
+        .expect("extraction should succeed");
+
+    assert!(
+        doc.elements.iter().any(|e| e.text == "건강검진 안내"),
+        "valid multi-byte text must not turn into mojibake: {:?}",
+        doc.elements
+    );
+    let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "djot").collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+}
