@@ -182,3 +182,30 @@ async fn the_targeted_page_read_keeps_the_band_lines_of_the_pages_the_route_list
     let unlisted = targeted_text(&[]).await;
     assert!(!unlisted.contains(HEADER), "{unlisted:?}");
 }
+
+/// A margin-only page that either text check flags keeps the native-script rule at the route's own union of the
+/// two lists; a margin-only page that no check flags takes the band rule.
+#[test]
+#[serial_test::serial]
+fn the_route_keeps_the_script_rule_on_a_margin_only_page_that_either_check_flags() {
+    let mut flagged = metadata();
+    flagged.pdf_specific.fabricated_text_pages = Some(vec![1]);
+    flagged.pdf_specific.implausible_text_pages = Some(vec![2]);
+    let (band_kept, native_script) = on_route!(&[] as &[u32], |route| {
+        route.pdf_metadata = &flagged;
+        route.outlined_ocr_pages.margin_only = vec![1, 2, 3];
+        let mut decision = ocr::OcrFallbackDecision {
+            stats: Default::default(),
+            avg_non_whitespace: 0.0,
+            avg_alnum: 0.0,
+            fallback: true,
+            failing_pages: vec![1, 2, 3],
+            whole_doc_failure: false,
+        };
+        let mut native_script = vec![1, 2, 3];
+        union_flagged_pages(&mut route, &mut decision, &mut native_script);
+        (route.outlined_ocr_pages.band_kept.clone(), native_script)
+    });
+    assert_eq!(band_kept, vec![3], "pages 1 and 2 are flagged and keep the script rule");
+    assert_eq!(native_script, vec![1, 2]);
+}

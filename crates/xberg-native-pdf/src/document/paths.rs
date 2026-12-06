@@ -58,8 +58,6 @@ enum FormRead {
 
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
 const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
-// Each followed form gets the operator limit in full, so this count bounds the operators of a read. ~keep
-const MAX_FOLLOWED_FORMS: usize = 64;
 
 /// The bytes left to the forms of one bounded read, which every form it reads spends from, the
 /// operator limit that each form stream gets in full, and the forms a following read has entered.
@@ -94,29 +92,18 @@ impl PdfDocument {
         byte_limit: usize,
         operator_limit: usize,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        self.bounded_page_local_paths(page_index, byte_limit, operator_limit, FormRead::StopAtPainting)
+        if !self.bounded_page_local_scan(page_index, byte_limit, operator_limit, FormRead::StopAtPainting)? {
+            return Ok(Vec::new());
+        }
+        self.extract_paths(page_index)
     }
 
-    /// The bounded read of [`Self::extract_bounded_page_local_paths`], except that it follows a Form
-    /// XObject that paints a rule, a fill or an image, and the forms that form paints, up to 64 forms.
-    /// As in that read, the page stream must fit `byte_limit`, the form streams share one `byte_limit`
-    /// between them, and each stream gets the full `operator_limit`. The caller owns the claim that the
-    /// paths of such a form are not evidence, as for a running header on a page that holds no body
-    /// text. ~keep
-    #[doc(hidden)]
-    pub fn extract_bounded_page_local_paths_through_forms(
-        &self,
-        page_index: usize,
-        byte_limit: usize,
-        operator_limit: usize,
-    ) -> Result<Vec<crate::elements::PathContent>> {
-        self.bounded_page_local_paths(page_index, byte_limit, operator_limit, FormRead::FollowPainting)
-    }
-
-    /// Whether the read of [`Self::extract_bounded_page_local_paths`] (or, with `through_forms`, of
-    /// [`Self::extract_bounded_page_local_paths_through_forms`]) accepts the page: the strict scan of the
-    /// page stream and its forms under the same limits, without building a path. The outline check runs
-    /// it only on a page whose filled paths already show rows of outlined text. ~keep
+    /// Whether the read of [`Self::extract_bounded_page_local_paths`] accepts the page: the strict scan of
+    /// the page stream and its forms under the same limits, without building a path. With `through_forms`,
+    /// the scan also follows a Form XObject that paints a rule, a fill or an image, and the forms that form
+    /// paints. The caller owns the claim that the paths of such a form are not evidence, as for a running
+    /// header on a page that holds no body text. The outline check runs it only on a page whose filled
+    /// paths already show rows of outlined text. ~keep
     #[doc(hidden)]
     pub fn bounded_page_local_read_passes(
         &self,
@@ -131,19 +118,6 @@ impl PdfDocument {
             FormRead::StopAtPainting
         };
         self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read)
-    }
-
-    fn bounded_page_local_paths(
-        &self,
-        page_index: usize,
-        byte_limit: usize,
-        operator_limit: usize,
-        read: FormRead,
-    ) -> Result<Vec<crate::elements::PathContent>> {
-        if !self.bounded_page_local_scan(page_index, byte_limit, operator_limit, read)? {
-            return Ok(Vec::new());
-        }
-        self.extract_paths(page_index)
     }
 
     fn bounded_page_local_scan(
@@ -190,10 +164,10 @@ impl PdfDocument {
         Ok(matches!(supported, Ok(true)) && has_curve)
     }
 
-    /// Whether the bounded read may pass the named XObject. Under `StopAtPainting` it passes a Form whose
-    /// own stream paints no path, shading, image or nested XObject, so that painting it adds nothing to the
-    /// page's vector paths. Under `FollowPainting` it passes a Form that holds no inline image or clip and
-    /// whose nested forms pass the same test, to a fixed depth.
+    /// Whether the bounded read may pass the named XObject. Both reads pass a Form whose own stream paints
+    /// no path, shading, image or nested XObject, so that painting it adds nothing to the page's vector
+    /// paths. `FollowPainting` also passes a Form that paints, when it holds no inline image or clip and
+    /// each form it paints passes the same test, to a fixed depth.
     fn read_form(
         &self,
         resources: &crate::object::Object,
@@ -221,9 +195,6 @@ impl PdfDocument {
         if follow && !forms.seen.insert(reference) {
             return true;
         }
-        if follow && forms.seen.len() > MAX_FOLLOWED_FORMS {
-            return false;
-        }
         let Ok(form) = self.load_object(reference) else {
             return false;
         };
@@ -244,33 +215,35 @@ impl PdfDocument {
             .and_then(|own| self.deref_object(own))
             .unwrap_or_else(|| resources.clone());
         let operator_limit = forms.operator_limit;
+        let paint_free = matches!(
+            visit_complete_content_stream(&data, operator_limit, |op| !matches!(
+                op,
+                Operator::Stroke
+                    | Operator::CloseStroke
+                    | Operator::Fill
+                    | Operator::FillEvenOdd
+                    | Operator::CloseFillStroke
+                    | Operator::FillStroke
+                    | Operator::FillStrokeEvenOdd
+                    | Operator::CloseFillStrokeEvenOdd
+                    | Operator::PaintShading { .. }
+                    | Operator::InlineImage { .. }
+                    | Operator::Do { .. }
+            )),
+            Ok(true)
+        );
+        if paint_free || !follow {
+            return paint_free;
+        }
         matches!(
-            visit_complete_content_stream(&data, operator_limit, |op| {
-                if !follow {
-                    return !matches!(
-                        op,
-                        Operator::Stroke
-                            | Operator::CloseStroke
-                            | Operator::Fill
-                            | Operator::FillEvenOdd
-                            | Operator::CloseFillStroke
-                            | Operator::FillStroke
-                            | Operator::FillStrokeEvenOdd
-                            | Operator::CloseFillStrokeEvenOdd
-                            | Operator::PaintShading { .. }
-                            | Operator::InlineImage { .. }
-                            | Operator::Do { .. }
-                    );
+            visit_complete_content_stream(&data, operator_limit, |op| match op {
+                Operator::Do { name } => {
+                    self.is_image_xobject(&nested_resources, &name)
+                        || (depth < MAX_FOLLOWED_FORM_DEPTH
+                            && self.read_form(&nested_resources, &name, forms, depth + 1))
                 }
-                match op {
-                    Operator::Do { name } => {
-                        self.is_image_xobject(&nested_resources, &name)
-                            || (depth < MAX_FOLLOWED_FORM_DEPTH
-                                && self.read_form(&nested_resources, &name, forms, depth + 1))
-                    }
-                    Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
-                    _ => true,
-                }
+                Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
+                _ => true,
             }),
             Ok(true)
         )
