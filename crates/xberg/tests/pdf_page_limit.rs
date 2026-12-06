@@ -395,7 +395,7 @@ fn null_widget_appearance_inherits_like_an_omitted_state() {
 }
 
 #[test]
-fn radio_without_appearance_state_only_inherits_a_supported_value() {
+fn button_without_appearance_state_only_inherits_a_supported_value() {
     use lopdf::{Object, Stream, dictionary};
 
     let (mut pdf, parent, first, last) = shared_button_pdf();
@@ -406,8 +406,11 @@ fn radio_without_appearance_state_only_inherits_a_supported_value() {
     let mut cfg = config("native");
     cfg.output_format = xberg::core::config::OutputFormat::Markdown;
     const RADIO: i64 = 1 << 15;
+    const CHECKBOX: i64 = 0;
     const IN_UNISON: i64 = 1 << 25;
     for ([first_on, last_on], selected, flags, last_state, visible) in [
+        (["Yes", "Yes"], "Yes", CHECKBOX, Some("Yes"), true),
+        (["Early", "Yes"], "Yes", CHECKBOX, Some("Yes"), false),
         (["Early", "Late"], "Late", RADIO, None, false),
         (["Early", "Late"], "Early", RADIO, None, true),
         (["Shared", "Shared"], "Shared", RADIO, Some("Shared"), false),
@@ -436,7 +439,8 @@ fn radio_without_appearance_state_only_inherits_a_supported_value() {
                 ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
             request.pdf_page_limit = limit;
             let result = run(request, &cfg).unwrap();
-            let expected = (limit.is_none() || visible).then_some(selected);
+            let output_value = if selected == "Yes" { "true" } else { selected };
+            let expected = (limit.is_none() || visible).then_some(output_value);
             let answer = result.form_fields.iter().find(|f| f.name == "answer").unwrap();
             assert_eq!(
                 answer.value.as_deref(),
@@ -444,7 +448,7 @@ fn radio_without_appearance_state_only_inherits_a_supported_value() {
                 "limit={limit:?}, selected={selected}, flags={flags}"
             );
             assert_eq!(
-                result.content.contains(&format!("answer: {selected}")),
+                result.content.contains(&format!("answer: {output_value}")),
                 expected.is_some()
             );
             if expected.is_none() {
@@ -486,6 +490,7 @@ fn shared_button_value_respects_retained_widget_appearance_states() {
         (RADIO, None, false, "1", "1", None),
         (RADIO, None, true, "Off", "1", None),
         (CHECKBOX, None, false, "Yes", "Yes", None),
+        (CHECKBOX, None, true, "Yes", "Yes", None),
         (CHECKBOX, None, false, "Off", "Yes", Some("true")),
         (CHECKBOX, None, true, "Off", "0", Some("0")),
         (CHECKBOX, None, true, "1", "1", None),
