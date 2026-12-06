@@ -475,14 +475,8 @@ impl FormExtractor {
         {
             return ButtonSelection::IndexedWidget { widget, value };
         }
-        if flags & field_flags::RADIO == 0 {
-            return ButtonSelection::NamedAppearance {
-                value,
-                allow_unknown: true,
-            };
-        }
-        // For radio buttons an explicit matching /AS identifies the selection. Only
-        // consult sibling widget dictionaries, without opening skipped pages.
+        // An explicit matching /AS on a sibling identifies the selected widget.
+        // Consult the widget dictionaries without opening skipped pages.
         for reference in kids.iter().filter_map(Object::as_reference) {
             let Ok(widget) = doc.load_object_shared(reference) else {
                 continue;
@@ -493,7 +487,7 @@ impl FormExtractor {
                 .and_then(|state| Self::resolve_object(doc, state).ok());
             if state.as_ref().and_then(Object::as_name) == Some(value.as_str()) {
                 // With RadiosInUnison a sibling can also be on if it has the same on-state.
-                return if flags & field_flags::RADIOS_IN_UNISON != 0 {
+                return if flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON != 0 {
                     ButtonSelection::NamedAppearance {
                         value,
                         allow_unknown: false,
