@@ -261,15 +261,26 @@ fn keep_text_script_markers_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Aren
 /// ~keep #3802: with `escape_markdown = false`, a `<`, `>`, `!`, `` ` `` or `\` of Text is written as a raw node where
 /// the bare character reads back as itself, so prose keeps them as written. Where it could start HTML, an autolink, a
 /// block quote, an image, a code span or a fence, or escape the next character, comrak's escape stays. Only Text is
-/// rewritten, so code, link destinations and table cell pipes keep their own escaping.
+/// rewritten, so code, link destinations and table cell pipes keep their own escaping. Each text is scanned once and
+/// each block's backticks are counted once, so the pass stays linear.
 fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>) {
     const PUNCTUATION: [char; 5] = ['<', '>', '!', '`', '\\'];
+    let mut block_backticks = std::collections::HashMap::<*const AstNode<'a>, usize>::new();
     for node in root.descendants().collect::<Vec<_>>() {
         let text = match &node.data.borrow().value {
             NodeValue::Text(text) if text.contains(PUNCTUATION) => text.to_string(),
             _ => continue,
         };
-        let lone_ticks = lone_backtick_runs(node);
+        let backticks_in_block = node
+            .ancestors()
+            .find(|n| n.data.borrow().value.block())
+            .map_or(usize::MAX, |block| {
+                *block_backticks
+                    .entry(block as *const _)
+                    .or_insert_with(|| backticks_in(block))
+            });
+        let at_before_space = at_before_next_space(&text);
+        let mut line_has_letter = false;
         let mut plain = String::new();
         let mut i = 0;
         while i < text.len() {
@@ -280,19 +291,23 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
                 c.len_utf8()
             };
             let bare = match c {
-                '<' => opens_nothing(&text[i + 1..]),
-                '>' => text[..i]
-                    .rsplit('\n')
-                    .next()
-                    .is_some_and(|line| !line.trim_matches([' ', '\t']).is_empty()),
+                '<' => opens_nothing(&text[i + 1..], at_before_space[i]),
+                // After a letter on the same line a `>` cannot open a block quote, also not after a list marker.
+                '>' => line_has_letter,
                 '!' => text[i + 1..].chars().next().is_some_and(|next| next != '['),
-                '`' => len < 3 && lone_ticks.contains(&len),
+                // A run of one or two backticks that is the only backtick in its block has nothing to pair with.
+                '`' => len < 3 && backticks_in_block == len,
                 '\\' => text[i + 1..]
                     .chars()
                     .next()
-                    .is_some_and(|next| !next.is_ascii_punctuation() && next != '\n' && next != '\r'),
+                    .is_some_and(|next| !next.is_ascii_punctuation()),
                 _ => false,
             };
+            if c == '\n' {
+                line_has_letter = false;
+            } else if c.is_alphabetic() {
+                line_has_letter = true;
+            }
             if bare {
                 if !plain.is_empty() {
                     node.insert_before(arena.alloc(AstNode::from(NodeValue::Text(std::mem::take(&mut plain).into()))));
@@ -310,40 +325,44 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
     }
 }
 
+/// For each byte of `text`, whether an `@` follows it before the next whitespace, computed in one backward pass.
+fn at_before_next_space(text: &str) -> Vec<bool> {
+    let mut result = vec![false; text.len() + 1];
+    let mut seen_at = false;
+    for (i, byte) in text.bytes().enumerate().rev() {
+        result[i] = seen_at;
+        if byte.is_ascii_whitespace() {
+            seen_at = false;
+        } else if byte == b'@' {
+            seen_at = true;
+        }
+    }
+    result
+}
+
 /// A bare `<` before `rest` reads back as itself unless it could open HTML (a letter, `/`, `!` or `?` next) or an
 /// autolink (`<scheme:...>` starts with a letter, `<user@host>` has an `@` before the next space).
-fn opens_nothing(rest: &str) -> bool {
+fn opens_nothing(rest: &str, at_before_space: bool) -> bool {
     let Some(next) = rest.chars().next() else {
         return false;
     };
-    let word = rest.split(char::is_whitespace).next().unwrap_or_default();
-    !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?') || word.contains('@'))
+    !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?') || at_before_space)
 }
 
-/// Lengths of the backtick runs that occur once in the block holding `node`: such a run has no partner to close a
-/// code span with. A block that also holds code or raw backticks gets none.
-fn lone_backtick_runs<'a>(node: &'a AstNode<'a>) -> Vec<usize> {
-    let Some(block) = node.ancestors().find(|n| n.data.borrow().value.block()) else {
-        return Vec::new();
-    };
-    let mut counts = std::collections::BTreeMap::<usize, usize>::new();
-    for inline in block.descendants() {
-        match &inline.data.borrow().value {
-            NodeValue::Text(text) => {
-                for run in text.split(|c| c != '`').filter(|run| !run.is_empty()) {
-                    *counts.entry(run.len()).or_default() += 1;
-                }
-            }
-            NodeValue::Code(_) => return Vec::new(),
-            NodeValue::Raw(raw) | NodeValue::HtmlInline(raw) if raw.contains('`') => return Vec::new(),
-            _ => {}
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|&(_, n)| n == 1)
-        .map(|(len, _)| len)
-        .collect()
+/// Every backtick the block will hold in the output: in its text (escaped or not, each pairs alike), in code, raw
+/// and HTML, and in link and image destinations and titles.
+fn backticks_in<'a>(block: &'a AstNode<'a>) -> usize {
+    let count = |s: &str| s.bytes().filter(|&b| b == b'`').count();
+    block
+        .descendants()
+        .map(|inline| match &inline.data.borrow().value {
+            NodeValue::Text(text) => count(text),
+            NodeValue::Code(code) => count(&code.literal) + 2,
+            NodeValue::Raw(raw) | NodeValue::HtmlInline(raw) => count(raw),
+            NodeValue::Link(link) | NodeValue::Image(link) => count(&link.url) + count(&link.title),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// ~keep Only semantic annotations create HTML; their text children retain normal CommonMark escaping.

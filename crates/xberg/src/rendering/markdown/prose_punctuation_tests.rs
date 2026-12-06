@@ -75,6 +75,12 @@ fn prose_punctuation_reads_back_as_written() {
         "a\\*b\\_c",
         "x <= 5 and y >= 3",
         "1 << 2",
+        // Review round 2 of #3805.
+        "` ```",
+        "x <",
+        "x >",
+        "a > b > c",
+        "``x",
     ] {
         let markdown = render(source, vec![], false);
         assert_eq!(
@@ -97,6 +103,12 @@ fn prose_punctuation_is_bare_where_it_reads_back_as_itself() {
         ("`x`", "\\`x\\`\n"),
         ("x ![a]", "x \\![a]\n"),
         ("a\\<b", "a\\\\\\<b\n"),
+        ("x < 5", "x < 5\n"),
+        ("x > 5", "x > 5\n"),
+        ("x ``", "x ``\n"),
+        ("x ```", "x \\`\\`\\`\n"),
+        ("it`s `", "it\\`s \\`\n"),
+        ("- > x", "- \\> x\n"),
     ] {
         assert_eq!(render(source, vec![], false), expected, "{source:?}");
     }
@@ -216,4 +228,58 @@ fn escape_markdown_true_keeps_every_escape() {
         render("a < 5 !b C:\\x it`s", vec![], true),
         "a \\< 5 \\!b C:\\\\x it\\`s\n"
     );
+}
+
+/// A lone backtick is not written bare where a backtick in a link destination or in code could close it.
+#[test]
+fn backticks_pair_with_link_destinations_and_code() {
+    let source = "it`s see here";
+    let markdown = render(source, vec![link(9, 13, "https://x.example/a`b", None)], false);
+    assert!(markdown.starts_with("it\\`s"), "{markdown}");
+    let markdown = render("it`s and code", vec![code(9, 13)], false);
+    assert!(markdown.starts_with("it\\`s"), "{markdown}");
+}
+
+/// A `!` at the end of a text before a link would turn the link into an image.
+#[test]
+fn bang_before_a_link_stays_escaped() {
+    let markdown = render("see !here", vec![link(5, 9, "https://x.example", None)], false);
+    let arena = Arena::new();
+    let root = parse_document(&arena, &markdown, &comrak_options());
+    assert!(
+        !root
+            .descendants()
+            .any(|node| matches!(node.data.borrow().value, NodeValue::Image(_))),
+        "{markdown}"
+    );
+}
+
+/// Long runs of the characters stay fast: every check is linear in the text.
+#[test]
+fn the_pass_is_linear() {
+    let started = std::time::Instant::now();
+    for source in ["a>".repeat(100_000), "<".repeat(100_000), "a`".repeat(50_000)] {
+        render(&source, vec![], false);
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A list marker is written bare since #1292; a `>` after it stays escaped, so no block quote or heading appears.
+#[test]
+fn a_gt_after_a_list_marker_opens_no_block_quote() {
+    for source in ["- > x", "* >#", "+ > x", "1. > x", "- >"] {
+        let markdown = render(source, vec![], false);
+        let arena = Arena::new();
+        let root = parse_document(&arena, &markdown, &comrak_options());
+        assert!(
+            !root
+                .descendants()
+                .any(|node| matches!(node.data.borrow().value, NodeValue::BlockQuote | NodeValue::Heading(_))),
+            "{source:?} -> {markdown:?}"
+        );
+    }
 }
