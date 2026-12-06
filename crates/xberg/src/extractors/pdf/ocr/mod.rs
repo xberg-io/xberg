@@ -208,7 +208,9 @@ pub(crate) use pipeline::{
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::estimate_png_encode_page_peak_bytes;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) use vlm_escalation::VlmEscalationBudget;
+pub(crate) use vlm_escalation::with_document_vlm_escalation_budget;
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+pub(crate) use vlm_escalation::{region_budget, region_refusal_warning};
 
 #[cfg(all(test, feature = "ocr"))]
 mod cache_policy_tests;
@@ -232,6 +234,8 @@ mod proven_read_tests;
 mod recognition_noise_tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod security_limits_tests;
+#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+mod vlm_escalation_route_tests;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod vlm_escalation_tests;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]

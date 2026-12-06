@@ -6449,7 +6449,7 @@ fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     }
 }
 
-fn outline_para(text: &str) -> PdfParagraph {
+pub(super) fn outline_para(text: &str) -> PdfParagraph {
     let mut paragraph = para(vec![line(vec![seg(text, 0.0, 100.0)])]);
     paragraph.text = text.to_string();
     paragraph.word_count = text.split_whitespace().count();
@@ -9378,8 +9378,8 @@ fn finalize_paragraph_does_not_make_a_folio_or_a_table_title_a_heading() {
 }
 
 /// A statute titles its sections with the section sign and the number alone. The letter test
-/// that keeps folios out of the heading tiers demoted `§ 2.1` (13pt bold over an 11pt body)
-/// to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
+/// that keeps folios out of the heading tiers demoted `§ 2.1` (bold, in a heading tier over the
+/// body) to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
 #[test]
 fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
     let heading_map = vec![(11.0, Some(1)), (10.0, Some(2)), (9.0, None)];
@@ -9391,11 +9391,28 @@ fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
             .expect("paragraph")
             .heading_level
     };
-    for label in ["\u{a7} 2.1", "\u{a7}2", "\u{a7}\u{a7} 12\u{2013}14", "\u{b6} 3"] {
+    for label in [
+        "\u{a7} 2.1",
+        "\u{a7}2",
+        "\u{a7}\u{a7} 12\u{2013}14",
+        "\u{b6} 3",
+        "\u{a7} 12 (1)",
+        "\u{a7}\u{a7} 12\u{2014}14",
+        "\u{a7} 2:1",
+        "\u{a7} 12/14",
+        "\u{a7} 12, 13, 14",
+    ] {
         assert_eq!(level(label), Some(2), "{label:?} names a section");
     }
     assert_eq!(level("\u{c4}3"), Some(2), "control: a label holding a letter");
-    for not_a_section in ["42399", "1.204", "\u{a7}", "\u{a7} *"] {
+    for not_a_section in [
+        "42399",
+        "1.204",
+        "\u{a7}",
+        "\u{a7} *",
+        "\u{a7} 12 14 16 18",
+        "\u{a7} 2 *",
+    ] {
         assert_eq!(level(not_a_section), None, "{not_a_section:?} names no section");
     }
 }

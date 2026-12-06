@@ -208,7 +208,7 @@ fn a_read_at_99_dpi_is_suspect_at_100_dpi_it_is_not() {
 mod collected_reads {
     use super::super::rendering::MIN_LEGIBLE_PROVEN_DPI;
     use super::{CAUSE, PROSE, fragmented_text, metadata, thresholds};
-    use crate::core::config::OcrConfig;
+    use crate::core::config::{OcrConfig, OcrQualityThresholds};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -535,19 +535,93 @@ mod collected_reads {
         }
     }
 
-    /// A refused read is not kept, so no "text was retained" warning stays for the read that
-    /// shares its page.
+    /// The gate answers for the caller: a confident fragmented read is left to the page policy
+    /// even when the caller discards noise, because only low confidence refuses it here.
     #[tokio::test]
-    async fn a_refused_read_leaves_no_retained_warning() {
+    async fn a_confident_fragmented_read_is_not_refused_when_the_caller_discards_noise() {
+        for discard in [false, true] {
+            let outcome = recover_with(vec![read_at(fragmented_text(), None, 90.0)], discard, None, Some(false)).await;
+            assert!(!outcome.read_is_noise, "discard {discard}");
+            assert_eq!(outcome.text, fragmented_text());
+        }
+        let low = recover_with(vec![read_at(fragmented_text(), None, 40.0)], true, None, Some(false)).await;
+        assert!(low.read_is_noise);
+    }
+
+    /// An empty read leaves the page unread, not refused, whatever its clamp or confidence say:
+    /// the gate has no text to call noise.
+    #[tokio::test]
+    async fn an_empty_read_is_never_refused_as_noise() {
+        for discard in [false, true] {
+            let outcome = recover_with(
+                vec![read_at("", Some(Suspect::Clamped), 40.0)],
+                discard,
+                Some(300.0),
+                Some(false),
+            )
+            .await;
+            assert!(outcome.text.trim().is_empty());
+            assert!(!outcome.read_is_noise, "discard {discard}");
+        }
+    }
+
+    /// A clamped read that holds a table and a formula but no text is kept by the per-image verdict.
+    /// Thresholds that call every text fragmented still leave it unrefused: only the empty-text
+    /// guard decides this input. ~keep
+    #[tokio::test]
+    async fn a_table_only_read_is_not_refused_even_when_every_text_counts_as_fragmented() {
+        let always_fragmented = OcrQualityThresholds {
+            min_words_for_ocr_output_check: 0,
+            max_ocr_output_fragmented_word_ratio: 0.0,
+            ..thresholds(true)
+        };
+        let table_only = Read {
+            confidence: Some(40.0),
+            ..read("", Some(Suspect::Clamped), true)
+        };
+        let outcome = recover_under(vec![table_only], always_fragmented, Some(300.0), Some(false)).await;
+        assert!(outcome.text.trim().is_empty());
+        assert!(!outcome.read_is_noise);
+    }
+
+    fn retained_warning() -> crate::types::ProcessingWarning {
+        crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed(
+                "Page 1 reads as noise; its text was retained. Set discard_suspected_ocr_noise to true to discard suspected noise.",
+            ),
+        }
+    }
+
+    /// A caller that refuses the read drops the "text was retained" warnings; a caller that keeps
+    /// it keeps them, and an unrelated warning stays either way.
+    #[test]
+    fn only_a_caller_that_refuses_a_read_drops_its_retained_warnings() {
+        let other = crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed("another warning"),
+        };
+        let warnings = || vec![retained_warning(), other.clone()];
+        let refused = super::super::rendering::warnings_after_gate(true, warnings());
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].message, "another warning");
+        let kept = super::super::rendering::warnings_after_gate(false, warnings());
+        assert_eq!(kept.len(), 2, "{kept:?}");
+    }
+
+    /// The shared retry reports a refused read with the warnings of its per-image verdict; the
+    /// callers decide what to do with them.
+    #[tokio::test]
+    async fn the_shared_retry_reports_the_warning_of_a_read_it_flags_as_noise() {
         let reads = || {
             vec![
                 read_at(legible(), Some(Suspect::Clamped), 40.0),
                 read(fragmented_text(), None, false),
             ]
         };
-        let refused = recover_with(reads(), false, Some(300.0), Some(true)).await;
-        assert!(refused.read_is_noise);
-        assert!(refused.warnings.is_empty(), "{:?}", refused.warnings);
+        let flagged = recover_with(reads(), false, Some(300.0), Some(true)).await;
+        assert!(flagged.read_is_noise);
+        assert_eq!(flagged.warnings.len(), 1, "{:?}", flagged.warnings);
 
         let kept = recover_with(
             vec![read(fragmented_text(), None, false)],
@@ -577,6 +651,15 @@ mod collected_reads {
         source_dpi: Option<f64>,
         warn_when_kept: Option<bool>,
     ) -> super::super::rendering::XObjectRecoveryOutcome {
+        recover_under(reads, thresholds(discard), source_dpi, warn_when_kept).await
+    }
+
+    async fn recover_under(
+        reads: Vec<Read>,
+        thresholds: OcrQualityThresholds,
+        source_dpi: Option<f64>,
+        warn_when_kept: Option<bool>,
+    ) -> super::super::rendering::XObjectRecoveryOutcome {
         let images = (0..reads.len())
             .map(|index| {
                 let mut image = crate::pdf::native::images::PageFallbackImage::placeholder_jpeg(index);
@@ -589,7 +672,6 @@ mod collected_reads {
             next: AtomicUsize::new(0),
         });
         let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
-        let thresholds = thresholds(discard);
         let mut context = super::super::pipeline::XObjectRecoveryContext::with_budget(&mut budget, None);
         if let Some(warn_when_kept) = warn_when_kept {
             context.proven_read = Some(super::super::pipeline::ProvenReadPolicy {

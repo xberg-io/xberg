@@ -99,6 +99,15 @@ impl Engine {
     /// the caller's tokio task-locals do not cross into the extraction. It costs one task spawn and one clone
     /// of `config` per call.
     pub async fn extract(&self, input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
+        self.extract_with_input_options(ExtractInputWithOptions::new(input), config)
+            .await
+    }
+
+    pub(crate) async fn extract_with_input_options(
+        &self,
+        input: ExtractInputWithOptions,
+        config: &ExtractionConfig,
+    ) -> Result<ExtractionResult> {
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let result = {
             let work = crate::core::runtime::pin_boxed(|| {
@@ -122,7 +131,7 @@ impl Engine {
     /// directly: a hop to a new task would not inherit the task-local.
     async fn extract_on_current_stack(
         &self,
-        input: ExtractInput,
+        input: ExtractInputWithOptions,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
         #[cfg(feature = "tokio-runtime")]
@@ -288,7 +297,7 @@ impl Engine {
             let work = async move {
                 let result = crate::text::redaction::external::scope_external_redaction(
                     request.clone(),
-                    engine.extract_on_current_stack(input, &uncached_config),
+                    engine.extract_on_current_stack(ExtractInputWithOptions::new(input), &uncached_config),
                 )
                 .await;
                 if result.is_ok() && !request.was_consumed() {
@@ -537,7 +546,9 @@ mod tests {
         );
 
         runtime
-            .block_on(engine.extract_on_current_stack(input(), &ExtractionConfig::default()))
+            .block_on(
+                engine.extract_on_current_stack(ExtractInputWithOptions::new(input()), &ExtractionConfig::default()),
+            )
             .unwrap();
         let direct = sink.threads.lock().unwrap().clone();
         assert!(

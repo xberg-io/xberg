@@ -119,9 +119,10 @@ pub(crate) use xml_utils::xml_tag_name;
 /// Result of decoding raw bytes into UTF-8, reporting how the text was produced.
 ///
 /// Callers used to infer a lossy decode by checking the returned string for
-/// U+FFFD, but that check silently stops working under the `quality` feature: its
-/// mojibake cleanup strips every replacement character from the result before a
-/// caller can see it. `DecodeOutcome` records provenance at the point where a
+/// U+FFFD, but that check silently stops working under the `quality` feature: for a
+/// non-UTF-8 decode its mojibake cleanup strips every replacement character from the
+/// result before a caller can see it (valid UTF-8 is returned as written, so a
+/// U+FFFD there is real content). `DecodeOutcome` records provenance at the point where a
 /// fallback or replacement actually happens, before any such cleanup runs, so it
 /// reports the same thing regardless of which build produced it (#395).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +200,51 @@ pub(crate) fn decode_with_provenance(byte_data: &[u8], encoding: Option<&str>) -
         fell_back: false,
         replaced_characters,
     }
+}
+
+/// Lossy UTF-8 decode for input that is mostly valid UTF-8 with a few stray bytes.
+///
+/// Returns `None` unless the invalid bytes are at most 25% of the multi-byte UTF-8 content.
+/// Encoding detection on such input can read valid multi-byte text as a legacy single-byte
+/// encoding and turn it into mojibake, while a legacy-encoded file has almost no valid
+/// multi-byte sequences. The outcome reports `replaced_characters` because the stray bytes
+/// become U+FFFD.
+pub(crate) fn decode_if_mostly_utf8(content: &[u8]) -> Option<DecodeOutcome> {
+    let (mut valid_non_ascii, mut invalid) = (0usize, 0usize);
+    for chunk in content.utf8_chunks() {
+        valid_non_ascii += chunk.valid().bytes().filter(|b| !b.is_ascii()).count();
+        invalid += chunk.invalid().len();
+    }
+    if valid_non_ascii == 0 || invalid * 4 > valid_non_ascii {
+        return None;
+    }
+    Some(DecodeOutcome {
+        text: String::from_utf8_lossy(content).into_owned(),
+        fell_back: false,
+        replaced_characters: invalid > 0,
+    })
+}
+
+/// Decode the source of a plain-text markup format (Markdown, MDX, reStructuredText,
+/// Org, Djot, Typst) and strip a leading byte-order mark.
+///
+/// Valid UTF-8 is used exactly as before, and so is input that is mostly valid UTF-8
+/// (see [`decode_if_mostly_utf8`]). Other bytes go through [`decode_with_provenance`],
+/// the decoder plain text uses, so that a Markdown file saved as CP949, Shift_JIS or GBK
+/// is read in its encoding under `quality` instead of becoming replacement characters.
+/// Without `quality` the result is unchanged: a lossy UTF-8 decode. The outcome carries
+/// the provenance so the caller can warn about a lossy decode.
+pub(crate) fn decode_markup_source(content: &[u8]) -> DecodeOutcome {
+    let mut outcome = match std::str::from_utf8(content) {
+        Ok(text) => DecodeOutcome {
+            text: text.to_owned(),
+            fell_back: false,
+            replaced_characters: false,
+        },
+        Err(_) => decode_if_mostly_utf8(content).unwrap_or_else(|| decode_with_provenance(content, None)),
+    };
+    outcome.text = strip_bom(&outcome.text).to_owned();
+    outcome
 }
 
 #[cfg(any(
@@ -413,5 +459,54 @@ mod decode_provenance_tests {
             .into_iter()
             .max_by(|a, b| cmp_nan_lowest(*a, *b));
         assert_eq!(best, Some(0.5));
+    }
+}
+
+#[cfg(test)]
+mod decode_markup_source_tests {
+    use super::*;
+
+    /// A Korean Markdown file as a Windows editor saves it in the legacy code page.
+    const KOREAN_MARKDOWN: &str = "# 건강검진 안내\n\n국민건강보험공단은 올해 건강검진 대상자에게 안내문을 보냈다. \
+검진은 가까운 지정 병원에서 받을 수 있으며, 비용은 공단이 부담한다. 문의는 고객센터로 하면 된다.\n";
+
+    fn cp949(text: &str) -> Vec<u8> {
+        let (bytes, _, had_errors) = encoding_rs::EUC_KR.encode(text);
+        assert!(!had_errors);
+        bytes.into_owned()
+    }
+
+    #[test]
+    fn should_keep_valid_utf8_and_strip_a_byte_order_mark() {
+        let source = format!("\u{FEFF}{KOREAN_MARKDOWN}");
+        assert_eq!(decode_markup_source(source.as_bytes()).text, KOREAN_MARKDOWN);
+    }
+
+    #[test]
+    fn should_keep_mostly_utf8_markup_with_one_stray_byte_as_utf8() {
+        let mut bytes = KOREAN_MARKDOWN.as_bytes().to_vec();
+        bytes.push(0xFF);
+        let outcome = decode_markup_source(&bytes);
+        assert_eq!(outcome.text, format!("{KOREAN_MARKDOWN}\u{FFFD}"));
+        assert!(outcome.replaced_characters);
+        assert!(!outcome.fell_back);
+    }
+
+    #[test]
+    fn should_not_treat_cp949_as_mostly_utf8() {
+        assert!(decode_if_mostly_utf8(&cp949(KOREAN_MARKDOWN)).is_none());
+    }
+
+    #[cfg(feature = "quality")]
+    #[test]
+    fn should_read_cp949_markup_in_its_encoding() {
+        assert_eq!(decode_markup_source(&cp949(KOREAN_MARKDOWN)).text, KOREAN_MARKDOWN);
+    }
+
+    #[cfg(not(feature = "quality"))]
+    #[test]
+    fn should_decode_non_utf8_markup_lossily_without_quality() {
+        let bytes = cp949(KOREAN_MARKDOWN);
+        assert_eq!(decode_markup_source(&bytes).text, String::from_utf8_lossy(&bytes));
     }
 }

@@ -1191,7 +1191,9 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         tracing::debug!(format = "orgmode", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
         budget.account_text(content.len())?;
-        let org_text = crate::utils::strip_bom(&String::from_utf8_lossy(content)).to_owned();
+        let decoded = crate::utils::decode_markup_source(content);
+        let decoded_lossily = decoded.replaced_characters;
+        let org_text = decoded.text;
 
         let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
         let org = Org::from_vec(&lines)?;
@@ -1205,6 +1207,13 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         let mut doc = Self::build_internal_document(&org_text);
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                ORGMODE_WARNING_SOURCE,
+                "Org source",
+            );
+        }
 
         tracing::debug!(
             element_count = doc.elements.len(),
@@ -1889,5 +1898,35 @@ mod tests {
         let document = OrgModeExtractor::build_internal_document(&org);
         let texts: Vec<&str> = document.elements.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(texts, ["Visible"]);
+    }
+
+    #[tokio::test]
+    async fn should_keep_orgmode_text_and_warn_when_one_stray_byte_is_not_utf8() {
+        use crate::plugins::InternalDocumentExtractor as _;
+        let mut content = "* 건강검진 안내\n\n".as_bytes().to_vec();
+        content.push(0xFF);
+        content.push(b'\n');
+
+        let doc = OrgModeExtractor::new()
+            .extract_content(
+                &content,
+                "text/x-org",
+                &crate::core::config::ExtractionConfig::default(),
+            )
+            .await
+            .expect("extraction should succeed");
+
+        assert!(
+            doc.elements.iter().any(|e| e.text == "건강검진 안내"),
+            "valid multi-byte text must not turn into mojibake: {:?}",
+            doc.elements
+        );
+        let warnings: Vec<_> = doc
+            .processing_warnings
+            .iter()
+            .filter(|w| w.source == "orgmode")
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
     }
 }
