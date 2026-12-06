@@ -4928,6 +4928,56 @@ fn should_suppress_a_cell_word_split_by_a_kerning_pair() {
     );
 }
 
+/// An exhibit row's `Wei Ya Culture Communication Co.` is printed as `W`, `ei Y` and a run that
+/// goes on to further words. Only a run that is the rest of one word completes a kerning split;
+/// the multi-word run is matched as row text on its own and the pieces left of it stay prose.
+#[test]
+fn should_keep_the_left_piece_when_the_right_run_goes_on_to_further_words() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 16.0,
+            y0: 537.5,
+            x1: 540.5,
+            y1: 632.5,
+        },
+        [vec!["10.11", "Fujian Wei Ya Culture Communication Co."]],
+    )];
+    let segments = vec![
+        column_seg("ei Y", 77.25, 34.83, 545.0),
+        column_seg("a Culture Communication Co.", 110.45, 120.0, 545.0),
+    ];
+
+    let kept: Vec<String> = filter_segments_by_table_bboxes(segments, &coverage)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+
+    assert_eq!(kept, vec!["ei Y".to_string()]);
+}
+
+/// An identifier `10.11` printed as `10.1` and `1`: touching digits are no kerning pair, so the
+/// identifier's runs stay as they were printed.
+#[test]
+fn should_keep_the_left_run_of_touching_digit_runs() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 16.0,
+            y0: 537.5,
+            x1: 540.5,
+            y1: 632.5,
+        },
+        [vec!["10.11", "Agreement"]],
+    )];
+    let segments = vec![column_seg("10.1", 17.0, 15.7, 545.0), column_seg("1", 32.5, 4.0, 545.0)];
+
+    let kept: Vec<String> = filter_segments_by_table_bboxes(segments, &coverage)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+
+    assert_eq!(kept, vec!["10.1".to_string(), "1".to_string()]);
+}
+
 /// A form's line-item cells: every word of the printed instruction on lines 43 and 44 of IRS
 /// Form 8829 occurs in them, but no row holds the instruction, as a run or as its words.
 fn form_line_coverage() -> Vec<TableCoverage> {
