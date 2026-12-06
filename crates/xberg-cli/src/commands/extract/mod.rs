@@ -13,6 +13,7 @@
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use std::io::{IsTerminal, Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult, OutputFormat};
@@ -101,6 +102,7 @@ pub fn extract_command(
     mime_type: Option<String>,
     format: WireFormat,
     destinations: ExtractDestinations,
+    pdf_page_limit: Option<NonZeroUsize>,
     process_start: Option<Instant>,
 ) -> Result<()> {
     let ExtractDestinations { output_dir, output } = destinations;
@@ -109,7 +111,7 @@ pub fn extract_command(
     refuse_binary_output_to_terminal(&config, &format, output.is_some())?;
 
     let t0 = Instant::now();
-    let result = extract_input_sync(input, mime_type.as_deref(), &config)?;
+    let result = extract_input_sync(input, mime_type.as_deref(), &config, pdf_page_limit)?;
     let elapsed = t0.elapsed();
     let extraction_time_ms = elapsed.as_secs_f64() * 1000.0;
 
@@ -247,6 +249,7 @@ fn extract_input_sync(
     input: ExtractInputSource,
     mime_type: Option<&str>,
     config: &ExtractionConfig,
+    pdf_page_limit: Option<NonZeroUsize>,
 ) -> Result<ExtractedDocument> {
     let output = match input {
         ExtractInputSource::Uri(uri) => {
@@ -257,7 +260,8 @@ fn extract_input_sync(
             // "Caused by:"), so asserting a specific diagnosis here ("ensure the resource is
             // readable and the format is supported") would misreport failures that have nothing
             // to do with readability or format support — an OCR backend crash, for example.
-            block_on_extract(input, config).with_context(|| format!("Failed to extract input '{uri}'"))?
+            block_on_extract(input, config, pdf_page_limit)
+                .with_context(|| format!("Failed to extract input '{uri}'"))?
         }
         ExtractInputSource::Stdin => {
             let mime_type = mime_type.unwrap_or("text/plain");
@@ -270,7 +274,7 @@ fn extract_input_sync(
             }
             // See the URI branch above: describe the attempted operation only. The real cause
             // (e.g. a genuinely wrong --mime-type) still surfaces via the preserved error chain.
-            block_on_extract(ExtractInput::from_bytes(data, mime_type, None), config)
+            block_on_extract(ExtractInput::from_bytes(data, mime_type, None), config, pdf_page_limit)
                 .with_context(|| format!("Failed to extract stdin input as MIME type '{mime_type}'"))?
         }
     };
@@ -337,7 +341,7 @@ mod tests {
         let missing_path = directory.path().join("missing.txt");
         let missing_uri = missing_path.to_str().unwrap();
 
-        let err = extract_input_sync(ExtractInputSource::Uri(missing_uri.to_string()), None, &config)
+        let err = extract_input_sync(ExtractInputSource::Uri(missing_uri.to_string()), None, &config, None)
             .expect_err("extracting a nonexistent file must fail");
         let Some(xberg::XbergError::Io(source)) = err.downcast_ref::<xberg::XbergError>() else {
             panic!("expected a typed filesystem error, got {err:?}");

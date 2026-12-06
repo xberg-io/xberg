@@ -478,7 +478,14 @@ pub(super) async fn inject_vlm_region_results(
             markdown_layout_detections,
         )
     {
-        let region_results = region_vlm::extract_vlm_regions(layout_images, hints, detections, vlm_cfg).await;
+        let budget = super::ocr::region_budget(config);
+        let reads = region_vlm::extract_vlm_regions(layout_images, hints, detections, vlm_cfg, budget).await;
+        if let Some(warning) =
+            budget.and_then(|budget| super::ocr::region_refusal_warning(&reads.refused_pages, budget.limit()))
+        {
+            crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
+        }
+        let region_results = reads.results;
         if !region_results.is_empty() {
             tracing::debug!(
                 target: "xberg::extractors::pdf",

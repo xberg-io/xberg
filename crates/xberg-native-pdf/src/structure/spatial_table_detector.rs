@@ -3782,6 +3782,12 @@ fn table_groups_from_cells(
 /// Register tables (2026-14578's `PBR`) is 32pt. ~keep
 const MIN_OPEN_COLUMN_WIDTH: f32 = 20.0;
 
+/// Fewest horizontal rules in a run for its ends to close the outer columns. Two rules bound one band,
+/// which holds no row of its own to align against: a header band and the body band under it are drawn
+/// as separate rule clusters (2026-14578 table 7), and closing each yields a six-column fragment
+/// beside a four-column one where the table reads whole from its text. Two bands are three rules. ~keep
+const MIN_RULES_FOR_OPEN_COLUMNS: usize = 3;
+
 /// Fewest distinct column rules crossing a run of horizontal rules for their overhang to be read as
 /// open outer columns without further evidence. With fewer, the strips beyond the rule are two halves
 /// that may each hold unruled value columns (the IRS Publication 15-T percentage tables), and the
@@ -3895,6 +3901,9 @@ fn open_outer_column_edges(h_edges: &[Edge], v_edges: &[Edge], spans: &[TextSpan
                 let [first, .., last] = run else {
                     continue;
                 };
+                if run.len() < MIN_RULES_FOR_OPEN_COLUMNS {
+                    continue;
+                }
                 // The strip beyond every band's outermost column rule.
                 let (low, high) = if left_side {
                     let inner = run.iter().map(|open| open.outermost).fold(f32::INFINITY, f32::min);
@@ -6695,6 +6704,26 @@ mod tests {
         assert_eq!(groups[0].1.first().copied(), Some(45.));
         assert_eq!(groups[0].1.last().copied(), Some(567.));
         assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
+    }
+
+    /// 2026-14578 table 7: a header band drawn on its own rules holds no row to align against, so its
+    /// open stub and last columns stay open; closing them yields a fragment beside the body band's.
+    #[test]
+    fn a_single_ruled_band_adds_no_open_column_edge() {
+        use crate::elements::PathContent;
+        let mut lines = vec![
+            PathContent::line(45., 400., 567., 400.),
+            PathContent::line(45., 360., 567., 360.),
+        ];
+        lines.extend([389., 464., 500., 535.].map(|x| PathContent::line(x, 360., x, 400.)));
+        let spans = vec![
+            create_test_span("Stock", 150., 380., 25., 9.),
+            create_test_span("669", 420., 380., 15., 9.),
+            create_test_span("0.04", 470., 380., 18., 9.),
+            create_test_span("PBR", 545., 380., 18., 9.),
+        ];
+
+        assert!(open_edges(&lines, &spans).is_empty());
     }
 
     fn single_divider_table() -> Vec<crate::elements::PathContent> {

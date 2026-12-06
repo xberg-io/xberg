@@ -19,6 +19,15 @@ Future<ExtractionResult> extract({
   required ExtractionConfig config,
 }) => RustLib.instance.api.crateExtract(input: input, config: config);
 
+/// Extract one input with per-input options, preserving single-document diagnostics and timeouts.
+Future<ExtractionResult> extractWithInputOptions({
+  required ExtractInputWithOptions input,
+  required ExtractionConfig config,
+}) => RustLib.instance.api.crateExtractWithInputOptions(
+  input: input,
+  config: config,
+);
+
 /// Extract one bytes input and redact a JSON array or JSON Lines payload from an external inspection engine.
 ///
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
@@ -7945,13 +7954,18 @@ class ExtractInputWithOptions {
   /// Override the existing native PDF layout setting for this input.
   final bool? useLayoutForMarkdown;
 
+  /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
+  final PlatformInt64? pdfPageLimit;
+
   const ExtractInputWithOptions({
     required this.input,
     this.useLayoutForMarkdown,
+    this.pdfPageLimit,
   });
 
   @override
-  int get hashCode => input.hashCode ^ useLayoutForMarkdown.hashCode;
+  int get hashCode =>
+      input.hashCode ^ useLayoutForMarkdown.hashCode ^ pdfPageLimit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7959,7 +7973,8 @@ class ExtractInputWithOptions {
       other is ExtractInputWithOptions &&
           runtimeType == other.runtimeType &&
           input == other.input &&
-          useLayoutForMarkdown == other.useLayoutForMarkdown;
+          useLayoutForMarkdown == other.useLayoutForMarkdown &&
+          pdfPageLimit == other.pdfPageLimit;
 }
 
 /// Document extracted by the core extraction pipeline.
@@ -14087,22 +14102,23 @@ class OcrConfig {
   /// When [`OcrConfig::pipeline`] is explicitly set, this field is ignored.
   final VlmFallbackPolicy vlmFallback;
 
-  /// Upper bound on the pages of one document that automatic VLM escalation may send to the
-  /// VLM provider.
+  /// Maximum distinct source pages admitted to automatic VLM escalation in one PDF.
   ///
-  /// Applies to the VLM stage of a pipeline whose requested order puts another stage first (an
-  /// unavailable earlier stage still makes the VLM stage an escalation), so
-  /// [`VlmFallbackPolicy::OnLowQuality`] and an explicit `pipeline` whose `vlm` stage is not
-  /// first. It is enforced on the per-page PDF OCR routes and on the standalone-image pipeline
-  /// route. A [`VlmFallbackPolicy::Always`] run, a `vlm` backend selected directly, and a pipeline
-  /// run that reads the whole document in one call read every page with the VLM and are not
-  /// limited. A page takes a slot the first time it reaches the
-  /// VLM stage and keeps it, so a page re-read counts once and provider retries never use a
-  /// second slot; slots go to the pages that reach the stage first, which under parallel page
-  /// processing depends on scheduling. The budget is built per OCR pass over a document's pages,
-  /// so a second pass over the same document starts with the full limit. A page refused a slot
-  /// keeps its ordinary extraction and local OCR result and the result carries an `ocr_pipeline`
-  /// processing warning naming the page. `Some(0)` disables escalation; `None` (the default) leaves it unlimited.
+  /// An explicit [`OcrConfig::pipeline`] determines which stage is primary. The highest
+  /// priority is first, with ties resolved by declaration order. A VLM stage after an earlier
+  /// requested stage is escalation even if that earlier stage is unavailable. Enabled PDF
+  /// layout-region reads follow the same primary-stage decision.
+  ///
+  /// Without an explicit pipeline, [`VlmFallbackPolicy::OnLowQuality`] after a local backend
+  /// is escalation. [`VlmFallbackPolicy::Always`] or a directly selected `vlm` backend makes
+  /// VLM primary. The allowance applies only to escalation.
+  ///
+  /// Page OCR, whole-document OCR, retries and region reads share the allowance. A page takes
+  /// its slot when it is admitted, before the provider call, and keeps it if that call fails.
+  /// Later reads of an admitted page reuse its slot. Has no effect on wasm32, which has no VLM
+  /// route. A multi-page read proceeds only when every page fits.
+  /// On refusal, extraction retains usable local OCR or native text when available and records
+  /// an `ocr_pipeline` warning. `Some(0)` disables escalation and `None` leaves it unlimited.
   final PlatformInt64? vlmEscalationMaxPages;
 
   /// VLM (Vision Language Model) OCR configuration.

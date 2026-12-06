@@ -4928,6 +4928,56 @@ fn should_suppress_a_cell_word_split_by_a_kerning_pair() {
     );
 }
 
+/// An exhibit row's `Wei Ya Culture Communication Co.` is printed as `W`, `ei Y` and a run that
+/// goes on to further words. Only a run that is the rest of one word completes a kerning split;
+/// the multi-word run is matched as row text on its own and the pieces left of it stay prose.
+#[test]
+fn should_keep_the_left_piece_when_the_right_run_goes_on_to_further_words() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 16.0,
+            y0: 537.5,
+            x1: 540.5,
+            y1: 632.5,
+        },
+        [vec!["10.11", "Fujian Wei Ya Culture Communication Co."]],
+    )];
+    let segments = vec![
+        column_seg("ei Y", 77.25, 34.83, 545.0),
+        column_seg("a Culture Communication Co.", 110.45, 120.0, 545.0),
+    ];
+
+    let kept: Vec<String> = filter_segments_by_table_bboxes(segments, &coverage)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+
+    assert_eq!(kept, vec!["ei Y".to_string()]);
+}
+
+/// An identifier `10.11` printed as `10.1` and `1`: touching digits are no kerning pair, so the
+/// identifier's runs stay as they were printed.
+#[test]
+fn should_keep_the_left_run_of_touching_digit_runs() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 16.0,
+            y0: 537.5,
+            x1: 540.5,
+            y1: 632.5,
+        },
+        [vec!["10.11", "Agreement"]],
+    )];
+    let segments = vec![column_seg("10.1", 17.0, 15.7, 545.0), column_seg("1", 32.5, 4.0, 545.0)];
+
+    let kept: Vec<String> = filter_segments_by_table_bboxes(segments, &coverage)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+
+    assert_eq!(kept, vec!["10.1".to_string(), "1".to_string()]);
+}
+
 /// A form's line-item cells: every word of the printed instruction on lines 43 and 44 of IRS
 /// Form 8829 occurs in them, but no row holds the instruction, as a run or as its words.
 fn form_line_coverage() -> Vec<TableCoverage> {
@@ -6449,7 +6499,7 @@ fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     }
 }
 
-fn outline_para(text: &str) -> PdfParagraph {
+pub(super) fn outline_para(text: &str) -> PdfParagraph {
     let mut paragraph = para(vec![line(vec![seg(text, 0.0, 100.0)])]);
     paragraph.text = text.to_string();
     paragraph.word_count = text.split_whitespace().count();
@@ -6759,7 +6809,7 @@ fn table_dominant_page_removes_spill_but_preserves_annotations() {
     let mut pages = vec![vec![heading, spill, short_prose, side_prose, note, caption]];
     let tables = vec![table_with_body_rows(
         TABLE_DOMINANT_MIN_BODY_ROWS,
-        "long-table-value-1234567890-long-table-value-1234567890-long-table-value-1234567890",
+        "AB Carval Euro CLO Series Class D three month EURIBOR at 3.75 percent 02/15/37 2,350",
     )];
 
     suppress_table_dominant_paragraph_spill(&mut pages, &tables);
@@ -6770,6 +6820,171 @@ fn table_dominant_page_removes_spill_but_preserves_annotations() {
     assert_eq!(paragraph_text_raw(&pages[0][2]), expected_side_prose);
     assert_eq!(paragraph_text_raw(&pages[0][3]), "Note: values are unaudited");
     assert_eq!(paragraph_text_raw(&pages[0][4]), "Source: annual filing");
+}
+
+#[test]
+fn table_dominant_cleanup_keeps_a_paragraph_whose_words_no_table_holds() {
+    let header = "Single, head of household, or qualifying surviving spouse and you have \
+                  Married filing jointly and you have";
+    let mut paragraph = outline_para(header);
+    paragraph.block_bbox = Some((10.0, 640.0, 490.0, 690.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(
+        TABLE_DOMINANT_MIN_BODY_ROWS,
+        "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
+    )];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(
+        pages[0].len(),
+        1,
+        "a column header that no table cell holds was removed"
+    );
+    assert_eq!(paragraph_text_raw(&pages[0][0]), header);
+}
+
+#[test]
+fn table_dominant_cleanup_keeps_a_paragraph_when_only_some_of_its_words_are_in_a_table() {
+    let text = "44,000 44,050 808 2,473 3,343 1,914 3,931 4,801 Header";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 640.0, 490.0, 690.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(
+        TABLE_DOMINANT_MIN_BODY_ROWS,
+        "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
+    )];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(
+        pages[0].len(),
+        1,
+        "a paragraph with one word no table holds was removed"
+    );
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_same_table_spill_preserves_words_held_only_by_a_disjoint_table() {
+    let text = "2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
+    let disjoint = crate::types::Table {
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 520.0,
+            y0: 100.0,
+            x1: 700.0,
+            y1: 700.0,
+        }),
+        ..table_with_body_rows(1, text)
+    };
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, disjoint]);
+
+    assert_eq!(pages[0].len(), 1);
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_same_table_spill_preserves_words_held_only_by_an_unlocated_table() {
+    let text = "2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
+    let unlocated = crate::types::Table {
+        bounding_box: None,
+        ..table_with_body_rows(1, text)
+    };
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, unlocated]);
+
+    assert_eq!(pages[0].len(), 1);
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_same_table_spill_preserves_a_repeated_word_missing_from_the_table() {
+    let text = "2,350 2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let mut overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
+    overlapping.cells[1][0] = "2,350 3.75".to_string();
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping]);
+
+    assert_eq!(pages[0].len(), 1);
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_same_table_spill_is_removed_when_the_overlapping_table_holds_each_occurrence() {
+    let text = "2,350 2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let mut overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
+    overlapping.cells[1][0] = text.to_string();
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping]);
+
+    assert!(pages[0].is_empty(), "the overlapping table holds every occurrence");
+}
+
+#[test]
+fn table_dominant_cleanup_keeps_a_paragraph_beside_the_table_whose_words_the_table_holds() {
+    let text = "2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((520.0, 300.0, 700.0, 340.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, text)];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(pages[0].len(), 1, "a paragraph outside every table box was removed");
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_cleanup_removes_a_short_marker_with_fewer_than_five_letters() {
+    let mut paragraph = outline_para("Tot");
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Tot 12 34")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert!(pages[0].is_empty(), "a short marker that the table holds was kept");
+}
+
+#[test]
+fn table_dominant_cleanup_removes_a_short_row_with_as_many_digits_as_letters() {
+    let mut paragraph = outline_para("Lines 12345");
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Lines 12345 7")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert!(pages[0].is_empty(), "a short numeric row that the table holds was kept");
+}
+
+#[test]
+fn table_dominant_cleanup_skips_a_page_whose_tables_hold_too_small_a_share_of_the_text() {
+    let text = "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "1")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(pages[0].len(), 1, "the cleanup ran on a page that is not mostly table");
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
 }
 
 #[test]
@@ -9378,8 +9593,8 @@ fn finalize_paragraph_does_not_make_a_folio_or_a_table_title_a_heading() {
 }
 
 /// A statute titles its sections with the section sign and the number alone. The letter test
-/// that keeps folios out of the heading tiers demoted `§ 2.1` (13pt bold over an 11pt body)
-/// to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
+/// that keeps folios out of the heading tiers demoted `§ 2.1` (bold, in a heading tier over the
+/// body) to a paragraph while `Ä3`, set the same way beside it, stayed a heading.
 #[test]
 fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
     let heading_map = vec![(11.0, Some(1)), (10.0, Some(2)), (9.0, None)];
@@ -9391,11 +9606,28 @@ fn finalize_paragraph_keeps_a_section_sign_label_a_heading() {
             .expect("paragraph")
             .heading_level
     };
-    for label in ["\u{a7} 2.1", "\u{a7}2", "\u{a7}\u{a7} 12\u{2013}14", "\u{b6} 3"] {
+    for label in [
+        "\u{a7} 2.1",
+        "\u{a7}2",
+        "\u{a7}\u{a7} 12\u{2013}14",
+        "\u{b6} 3",
+        "\u{a7} 12 (1)",
+        "\u{a7}\u{a7} 12\u{2014}14",
+        "\u{a7} 2:1",
+        "\u{a7} 12/14",
+        "\u{a7} 12, 13, 14",
+    ] {
         assert_eq!(level(label), Some(2), "{label:?} names a section");
     }
     assert_eq!(level("\u{c4}3"), Some(2), "control: a label holding a letter");
-    for not_a_section in ["42399", "1.204", "\u{a7}", "\u{a7} *"] {
+    for not_a_section in [
+        "42399",
+        "1.204",
+        "\u{a7}",
+        "\u{a7} *",
+        "\u{a7} 12 14 16 18",
+        "\u{a7} 2 *",
+    ] {
         assert_eq!(level(not_a_section), None, "{not_a_section:?} names no section");
     }
 }

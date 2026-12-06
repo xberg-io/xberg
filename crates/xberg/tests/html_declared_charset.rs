@@ -156,6 +156,9 @@ async fn should_keep_first_duplicate_encoding_attributes() {
     }
 }
 
+/// Without `quality` an undeclared page is decoded lossily. With it the encoding is detected,
+/// which `should_detect_the_encoding_of_an_undeclared_page_with_quality` covers.
+#[cfg(not(feature = "quality"))]
 #[tokio::test]
 async fn should_keep_lossy_text_and_warning_without_eligible_charset() {
     let text_bytes = encoding_rs::WINDOWS_1252.encode(TEXT).0;
@@ -196,8 +199,57 @@ async fn should_finish_meta_attributes_before_the_prescan_limit() {
         html.push_str(&format!("<p>{TEXT}</p>"));
         let bytes = encoding_rs::WINDOWS_1252.encode(&html).0.into_owned();
         let (content, warnings) = extract(&bytes).await;
+        // With `quality` a page without an eligible declaration goes to the encoding detector,
+        // whose guess for this short text is not pinned here (see
+        // `should_ignore_ineligible_declarations_with_quality`).
+        if !eligible && cfg!(feature = "quality") {
+            continue;
+        }
         assert_eq!(content.trim(), if eligible { TEXT } else { &lossy }, "{prefix}{suffix}");
         let expected_warnings: &[&str] = if eligible { &[] } else { &["html"] };
         assert_eq!(warnings, expected_warnings, "{prefix}{suffix}");
+    }
+}
+
+const KOREAN: &str = "\u{AD6D}\u{BBFC}\u{AC74}\u{AC15}\u{BCF4}\u{D5D8}\u{ACF5}\u{B2E8}\u{C740} \u{C62C}\u{D574} \u{AC74}\u{AC15}\u{AC80}\u{C9C4} \u{B300}\u{C0C1}\u{C790}\u{C5D0}\u{AC8C} \u{C548}\u{B0B4}\u{BB38}\u{C744} \u{BCF4}\u{B0C8}\u{B2E4}. ";
+
+/// A UTF-8 page with one stray byte keeps its multi-byte text, in both builds, instead of being
+/// run through encoding detection that could read it as a single-byte encoding.
+#[tokio::test]
+async fn should_keep_utf8_text_when_a_page_has_one_stray_byte() {
+    let body = KOREAN.repeat(4);
+    let mut bytes = format!("<html><body><p>{body}</p><p>end").into_bytes();
+    bytes.push(0xFF);
+    bytes.extend_from_slice(b"</p></body></html>");
+
+    let (content, warnings) = extract(&bytes).await;
+
+    assert!(content.contains(body.trim()), "{content}");
+    assert_eq!(warnings, ["html"]);
+}
+
+/// With `quality`, a page that declares no usable charset is decoded in its detected encoding,
+/// as a browser does, instead of becoming U+FFFD. A Korean page saved as CP949 without its
+/// HTTP `Content-Type` header is the common case. The declarations below are all ineligible
+/// (no pragma, wrong attribute, malformed value), so each page falls through to detection; the
+/// long Korean text keeps the detector's answer unambiguous.
+#[cfg(feature = "quality")]
+#[tokio::test]
+async fn should_ignore_ineligible_declarations_with_quality() {
+    let body = KOREAN.repeat(4);
+    for head in [
+        "",
+        "<meta content='charset=shift_jis'>",
+        "<meta data-charset=shift_jis>",
+        "<meta charset='shift_jis garbage'>",
+    ] {
+        let html = format!("<html><head>{head}<title>\u{C548}\u{B0B4}</title></head><body><p>{body}</p></body></html>");
+        let bytes = encoding_rs::EUC_KR.encode(&html).0.into_owned();
+        assert!(std::str::from_utf8(&bytes).is_err(), "{head}");
+
+        let (content, warnings) = extract(&bytes).await;
+
+        assert_eq!(content.trim(), body.trim(), "{head}");
+        assert_eq!(warnings, Vec::<String>::new(), "{head}");
     }
 }

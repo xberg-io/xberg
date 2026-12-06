@@ -208,6 +208,39 @@ async fn an_ocr_read_that_loses_the_native_heading_keeps_the_native_page() {
     assert!(!automatic.metadata.ocr_used);
 }
 
+#[tokio::test]
+async fn a_hidden_heading_beside_white_margin_text_the_read_drops_keeps_the_native_page() {
+    // The heading is drawn in render mode 3. A white copy of it sits in the same margin over no painted
+    // content, so the read drops it. ~keep
+    let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
+    let page = pdf.get_pages()[&1];
+    let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).expect("one content stream");
+    let content = String::from_utf8(pdf.get_page_content(page)).expect("ASCII PDF drawing commands");
+    let edited = content.replacen("f\nBT", "f\nBT 3 Tr", 1).replace(
+        "(Page 7) Tj ET",
+        &format!("0 Tr (Page 7) Tj 1 g 1 0 0 1 72 760 Tm ({HEADER}) Tj ET"),
+    );
+    assert_ne!(content, edited);
+    pdf.get_object_mut(stream)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .set_plain_content(edited.into_bytes());
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("serialize hidden-heading control");
+    let pdf_options = Some(PdfConfig {
+        keep_white_text: false,
+        ..Default::default()
+    });
+
+    let forced = read_with(&bytes, true, None, pdf_options.clone()).await;
+    assert!(!forced.content.contains(HEADER));
+
+    let automatic = read_with(&bytes, false, None, pdf_options).await;
+    assert_eq!(automatic.content.trim(), format!("{HEADER}\n\nPage 7"));
+    assert!(!automatic.metadata.ocr_used);
+}
+
 /// The five outlined rows painted `copies` times, cycling through three heights, between the same native stubs.
 /// Three copies make fifteen drawn rows; a copy that repeats a height lies exactly over the first.
 fn outlined_rows_painted(copies: usize) -> Vec<u8> {
