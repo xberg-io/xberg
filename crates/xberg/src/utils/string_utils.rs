@@ -140,15 +140,19 @@ fn chain_replacements<'a>(mut text: Cow<'a, str>, replacements: &[(&Regex, &str)
 }
 
 fn calculate_cache_key(data: &[u8]) -> String {
-    use ahash::AHasher;
-    use std::hash::{Hash, Hasher};
+    use ahash::{AHasher, RandomState};
+    use std::hash::{BuildHasher, Hash, Hasher};
 
     // Hash every byte: two documents that share their first kilobyte and their length
     // can still be in different encodings (a long ASCII header over Korean or Japanese
-    // rows), and a sampled key handed the second one the first one's encoding. ~keep
-    let mut hasher = AHasher::default();
-    data.hash(&mut hasher);
-    format!("{:x}", hasher.finish())
+    // rows), and a sampled key handed the second one the first one's encoding. The
+    // length and a second, independently seeded hash sit beside the first so a 64-bit
+    // collision alone cannot hand one document another's encoding. ~keep
+    let mut primary = AHasher::default();
+    data.hash(&mut primary);
+    let mut check = RandomState::with_seeds(0x9E37_79B9, 0x85EB_CA6B, 0xC2B2_AE35, 0x27D4_EB2F).build_hasher();
+    data.hash(&mut check);
+    format!("{}:{:x}:{:x}", data.len(), primary.finish(), check.finish())
 }
 
 /// Decode raw bytes into UTF-8, using heuristics and fallback encodings when necessary.
@@ -473,16 +477,17 @@ mod tests {
         korean_bytes.extend_from_slice(&encoding_rs::EUC_KR.encode(&korean).0);
         let mut japanese_bytes = header.clone().into_bytes();
         japanese_bytes.extend_from_slice(&encoding_rs::SHIFT_JIS.encode(&japanese).0);
-        let shorter = korean_bytes.len().min(japanese_bytes.len());
-        korean_bytes.truncate(shorter);
-        japanese_bytes.truncate(shorter);
+        let longest = korean_bytes.len().max(japanese_bytes.len());
+        korean_bytes.resize(longest, b' ');
+        japanese_bytes.resize(longest, b' ');
+        assert_eq!(korean_bytes.len(), japanese_bytes.len());
         assert!(header.len() > 1024);
 
         let korean_text = safe_decode(&korean_bytes, None);
         let japanese_text = safe_decode(&japanese_bytes, None);
 
-        assert!(korean_text.contains("\u{D55C}\u{AD6D}\u{C5B4}"), "{korean_text}");
-        assert!(japanese_text.contains("\u{65E5}\u{672C}\u{8A9E}"), "{japanese_text}");
+        assert!(korean_text.starts_with(&format!("{header}{korean}")), "{korean_text}");
+        assert!(japanese_text.starts_with(&format!("{header}{japanese}")), "{japanese_text}");
     }
 
     #[test]
