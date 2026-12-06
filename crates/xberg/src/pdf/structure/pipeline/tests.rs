@@ -6816,6 +6816,58 @@ fn table_dominant_cleanup_keeps_a_paragraph_when_only_some_of_its_words_are_in_a
 }
 
 #[test]
+fn table_dominant_cleanup_keeps_a_paragraph_beside_the_table_whose_words_the_table_holds() {
+    let text = "2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((520.0, 300.0, 700.0, 340.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, text)];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(pages[0].len(), 1, "a paragraph outside every table box was removed");
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
+fn table_dominant_cleanup_removes_a_short_marker_with_fewer_than_five_letters() {
+    let mut paragraph = outline_para("Tot");
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Tot 12 34")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert!(pages[0].is_empty(), "a short marker that the table holds was kept");
+}
+
+#[test]
+fn table_dominant_cleanup_removes_a_short_row_with_as_many_digits_as_letters() {
+    let mut paragraph = outline_para("Lines 12345");
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Lines 12345 7")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert!(pages[0].is_empty(), "a short numeric row that the table holds was kept");
+}
+
+#[test]
+fn table_dominant_cleanup_skips_a_page_whose_tables_hold_too_small_a_share_of_the_text() {
+    let text = "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut pages = vec![vec![paragraph]];
+    let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "1")];
+
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+
+    assert_eq!(pages[0].len(), 1, "the cleanup ran on a page that is not mostly table");
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
+}
+
+#[test]
 fn table_dominant_cleanup_preserves_mixed_prose_pages() {
     let prose = "This explanatory paragraph is intentionally much longer than the compact table values. ".repeat(12);
     let mut pages = vec![vec![outline_para(&prose)]];
