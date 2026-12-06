@@ -14,7 +14,7 @@ function extractBatchWithInputOptions(inputs, config) {
       checked[i] = options;
       continue;
     }
-    const { pdfPageLimit: limit, ...otherOptions } = options;
+    const limit = options.pdfPageLimit;
     if (limit != null && (!Number.isInteger(limit) || limit < -(2 ** 63) || limit >= 2 ** 63)) {
       const error = Object.assign(
         new Error("Validation error: pdf_page_limit must be an integer in the supported range"),
@@ -26,12 +26,11 @@ function extractBatchWithInputOptions(inputs, config) {
       );
       return Promise.reject(error);
     }
-    // N-API also accepts options whose known fields are inherited or non-enumerable.
-    if (!Object.hasOwn(otherOptions, "input")) otherOptions.input = options.input;
-    if (!Object.hasOwn(otherOptions, "useLayoutForMarkdown"))
-      otherOptions.useLayoutForMarkdown = options.useLayoutForMarkdown;
-    otherOptions.pdfPageLimit = limit;
-    checked[i] = otherOptions;
+    checked[i] = {
+      input: options.input,
+      useLayoutForMarkdown: options.useLayoutForMarkdown,
+      pdfPageLimit: limit,
+    };
   }
   return binding.extractBatchWithInputOptions(checked, config);
 }

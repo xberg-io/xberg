@@ -63,6 +63,18 @@ test("typed options can retain inherited input and layout getters", async () => 
   assert.doesNotMatch(result.results[0].content, /Last page body/);
 });
 
+test("typed options ignore unrelated getters when no page limit is set", async () => {
+  const options = {
+    input: { kind: xberg.ExtractInputKind.Bytes, bytes: Buffer.from("Hello"), mimeType: "text/plain" },
+    get auxiliary() {
+      throw new Error("unexpected access to auxiliary");
+    },
+  };
+  const result = await extractBatchWithInputOptions([options], { useCache: false });
+  assert.deepEqual(result.errors ?? [], []);
+  assert.equal(result.results[0].content, "Hello");
+});
+
 test("legacy argument conversion errors are synchronous", () => {
   for (const extract of [xberg.extractBatchWithInputOptions, extractBatchWithInputOptions]) {
     assert.throws(() => extract([{ input: { kind: "invalid" } }], {}), { code: "InvalidArg" });
