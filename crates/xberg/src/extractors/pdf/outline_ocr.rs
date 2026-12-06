@@ -614,6 +614,26 @@ mod tests {
     }
 
     #[test]
+    fn a_margin_only_page_with_a_clipped_header_form_is_a_candidate() {
+        let header = "q 0 -12 468 16 re W n BT /F1 8 Tf 0 -6 Td (Running header) Tj ET Q";
+        let pages = pages_of(&outlined_rows_under_header_form(header), "Running header");
+        assert_eq!(pages.margin_only, vec![1]);
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_margin_only_page_with_66_header_forms_is_a_candidate() {
+        let names: Vec<String> = (1..66).map(|index| format!("Fm{index}")).collect();
+        let mut forms = vec![("Fm0", form(HEADER_FORMS[0].1))];
+        forms.extend(names.iter().map(|name| (name.as_str(), form("q Q"))));
+        let paint: String = names.iter().map(|name| format!("/{name} Do ")).collect();
+        let content = format!("q 1 0 0 1 72 786 cm /Fm0 Do Q\n{paint}\n{}", outlined_rows_ops());
+        let pages = pages_of(&page_with_xobjects("0 0 612 792", &content, &forms), "Running header");
+        assert_eq!(pages.margin_only, vec![1]);
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
     fn a_page_with_body_text_and_a_painting_header_form_is_no_candidate_through_the_route() {
         let body = "BT /F1 12 Tf 72 600 Td (Body line) Tj ET\n";
         for (kind, header) in HEADER_FORMS.iter().skip(1) {
