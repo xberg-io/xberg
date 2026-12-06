@@ -1017,9 +1017,72 @@ fn the_labels_of_one_row_share_one_reading_of_their_baseline() {
     );
     assert_eq!(
         (readings.row_lefts.len(), readings.readings.len()),
-        (1, 1),
-        "one list of row edges and one reading of the baseline serve all {LABELS} labels"
+        (2, 1),
+        "two lists of row edges and one reading of the baseline serve all {LABELS} labels"
     );
+}
+
+#[test]
+fn shared_row_with_distinct_opposite_rows_retains_linear_space() {
+    const LABELS: usize = 128;
+    let x = |column: usize| 40.0 * column as f32;
+    for spacing in [2.0, 0.01] {
+        let mut paragraphs: Vec<_> = (0..LABELS)
+            .map(|column| label_at_baseline("\u{a7} 12", x(column), 498.0))
+            .collect();
+        paragraphs.extend((0..LABELS).map(|column| placed_paragraph("Below", &[(x(column), 30.0, 476.0)])));
+        paragraphs.extend((0..LABELS).map(|column| {
+            let above = 520.0 + spacing * column as f32;
+            placed_paragraph("Above", &[(x(column), 30.0, above)])
+        }));
+        let mut readings = RowReadings::default();
+        demote_section_label_cells_with(&mut paragraphs, &mut readings);
+        assert!(paragraphs[..LABELS].iter().all(|label| label.heading_level.is_none()));
+        assert_eq!(readings.readings.len(), LABELS);
+        let retained: usize = readings.row_lefts.values().map(|edges| edges.len()).sum();
+        assert_eq!(retained, readings.retained_edges);
+        let overflow: usize = readings.overflow.iter().map(|(_, edges)| edges.len()).sum();
+        assert!(readings.overflow.len() <= 2);
+        assert!(retained + overflow <= 3 * paragraphs.len());
+        if spacing == 2.0 {
+            assert_eq!(retained, 2 * LABELS);
+        }
+        assert!(
+            retained <= paragraphs.len(),
+            "retained {retained} edges for {} lines at spacing {spacing}",
+            paragraphs.len()
+        );
+    }
+}
+
+#[test]
+fn saturated_cache_sorts_repeated_neighbour_windows_only_once() {
+    let mut lines = Vec::new();
+    for baseline in [10.0, 10.4, 10.8, 14.0, 16.0, 18.0, 20.0, 20.4, 20.8] {
+        let count = if (14.0..=18.0).contains(&baseline) { 3 } else { 128 };
+        for column in 0..count {
+            lines.push(CellRuleLine {
+                baseline,
+                left: (count - column) as f32 * 40.0,
+                paragraph: lines.len(),
+                is_row: true,
+                starts_paragraph: true,
+            });
+        }
+    }
+    let mut readings = RowReadings::default();
+    let first = baseline_window(&lines, 14.0);
+    readings.read(&lines, first, [Some(10.4), Some(20.4)]);
+    assert_eq!(lines.len() - readings.retained_edges, 9);
+    for baseline in [14.0, 16.0, 18.0] {
+        let window = baseline_window(&lines, baseline);
+        let label = window.start;
+        let reading = readings.read(&lines, window, [Some(10.8), Some(20.0)]);
+        assert!(reading.is_cell_beside(label));
+    }
+    assert_eq!(readings.readings.len(), 4);
+    assert_eq!(readings.overflow.len(), 2);
+    assert_eq!(readings.sorted_windows, 4, "each distinct neighbour window sorts once");
 }
 
 /// A label whose first line stands at `x` and whose later lines stand at `later`, all on `baseline`.

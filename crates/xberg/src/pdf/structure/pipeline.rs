@@ -6,6 +6,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::error::Result;
@@ -4226,14 +4227,17 @@ impl BaselineReading {
 /// The baselines of the rows beside a label, as bit patterns that can key a map.
 type RowsKey = [Option<u32>; 2];
 
-/// The left edges of the lines on the rows beside a label, sorted, and the readings of the
-/// baselines, each made once.
-///
-/// A page with many labels on one baseline reads that baseline and the rows beside it once for all
-/// the labels that share them, not once for each label.
+/// Labels share the reading of their baseline when both neighbouring rows agree. Each
+/// neighbouring window shares its sorted edges even when the opposite row differs.
 #[derive(Default)]
 struct RowReadings {
-    row_lefts: ahash::AHashMap<RowsKey, Vec<f32>>,
+    row_lefts: ahash::AHashMap<std::ops::Range<usize>, Rc<[f32]>>,
+    retained_edges: usize,
+    // ~keep Keep the two most recent overflow windows for repeated pairs. Each holds at most
+    // ~keep one page of edges, so the main cache and both slots retain at most three per input line.
+    overflow: Vec<(std::ops::Range<usize>, Rc<[f32]>)>,
+    #[cfg(test)]
+    sorted_windows: usize,
     readings: ahash::AHashMap<(usize, usize, RowsKey), BaselineReading>,
 }
 
@@ -4245,16 +4249,34 @@ impl RowReadings {
         rows: [Option<f32>; 2],
     ) -> &BaselineReading {
         let key: RowsKey = rows.map(|row| row.map(f32::to_bits));
-        let row_lefts = self.row_lefts.entry(key).or_insert_with(|| {
-            let mut lefts: Vec<f32> = rows
-                .iter()
-                .flatten()
-                .flat_map(|&row| lines[baseline_window(lines, row)].iter().map(|line| line.left))
-                .collect();
-            lefts.sort_by(f32::total_cmp);
-            lefts
-        });
         self.readings.entry((window.start, window.end, key)).or_insert_with(|| {
+            let row_lefts = rows.map(|row| {
+                row.map(|baseline| {
+                    let range = baseline_window(lines, baseline);
+                    if let Some(edges) = self.row_lefts.get(&range) {
+                        return Rc::clone(edges);
+                    }
+                    if let Some(index) = self.overflow.iter().position(|(window, _)| *window == range) {
+                        self.overflow.swap(0, index);
+                        return Rc::clone(&self.overflow[0].1);
+                    }
+                    let mut lefts: Vec<_> = lines[range.clone()].iter().map(|line| line.left).collect();
+                    #[cfg(test)]
+                    {
+                        self.sorted_windows += 1;
+                    }
+                    lefts.sort_by(f32::total_cmp);
+                    let edges: Rc<[f32]> = lefts.into();
+                    if edges.len() <= lines.len() - self.retained_edges {
+                        self.retained_edges += edges.len();
+                        self.row_lefts.insert(range, Rc::clone(&edges));
+                    } else {
+                        self.overflow.truncate(1);
+                        self.overflow.insert(0, (range, Rc::clone(&edges)));
+                    }
+                    edges
+                })
+            });
             let mut reading = BaselineReading {
                 neighbours: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS + 1),
                 aligned: Vec::with_capacity(SECTION_LABEL_CELL_NEIGHBOURS),
@@ -4266,8 +4288,15 @@ impl RowReadings {
                     reading.neighbours.push(line.paragraph);
                 }
                 if reading.aligned.len() < 2 && !reading.aligned.contains(&line.paragraph) {
-                    let start = row_lefts.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
-                    if row_lefts.get(start).is_some_and(|&x| starts_one_column(x, line.left)) {
+                    let first = row_lefts
+                        .iter()
+                        .flatten()
+                        .filter_map(|edges| {
+                            let start = edges.partition_point(|&x| x < line.left - SECTION_LABEL_COLUMN_TOLERANCE);
+                            edges.get(start).copied()
+                        })
+                        .min_by(f32::total_cmp);
+                    if first.is_some_and(|x| starts_one_column(x, line.left)) {
                         reading.aligned.push(line.paragraph);
                     }
                 }
