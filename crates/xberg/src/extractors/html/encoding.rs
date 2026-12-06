@@ -11,6 +11,41 @@ pub(super) fn declared_html_encoding(content: &[u8]) -> Option<&'static Encoding
         position: 0,
     }
     .encoding()
+    .or_else(|| xml_declaration_encoding(content))
+}
+
+/// The encoding an XML declaration at the very start of the page names, read when the prescan finds no `<meta>`
+/// declaration, so an XHTML page saved as `<?xml version="1.0" encoding="euc-kr"?>` is read in that encoding.
+/// https://html.spec.whatwg.org/multipage/parsing.html#concept-get-xml-encoding-when-sniffing ~keep
+fn xml_declaration_encoding(content: &[u8]) -> Option<&'static Encoding> {
+    if !content.starts_with(b"<?xml") {
+        return None;
+    }
+    let declaration = &content[..content.iter().position(|&byte| byte == b'>')?];
+    let after_name = &declaration[declaration
+        .windows(b"encoding".len())
+        .position(|part| part == b"encoding")?
+        + b"encoding".len()..];
+    let after_equals = xml_trim_start(after_name).strip_prefix(b"=")?;
+    let value = xml_trim_start(after_equals);
+    let quote = *value.first().filter(|&&byte| matches!(byte, b'"' | b'\''))?;
+    let label = &value[1..];
+    let label = &label[..label.iter().position(|&byte| byte == quote)?];
+    if label.iter().any(|&byte| byte <= b' ') {
+        return None;
+    }
+    let encoding = Encoding::for_label(label)?;
+    Some(
+        if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
+            encoding_rs::UTF_8
+        } else {
+            encoding
+        },
+    )
+}
+
+fn xml_trim_start(bytes: &[u8]) -> &[u8] {
+    &bytes[bytes.iter().position(|&byte| byte > b' ').unwrap_or(bytes.len())..]
 }
 
 struct Prescan<'a> {

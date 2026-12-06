@@ -64,6 +64,58 @@ async fn should_skip_commented_out_and_unsupported_charset_declarations() {
 }
 
 #[tokio::test]
+async fn should_read_a_page_in_the_encoding_its_xml_declaration_names() {
+    let body = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>똠방각하 회의 안내</p></body></html>";
+    for declaration in [
+        r#"<?xml version="1.0" encoding="euc-kr"?>"#,
+        r#"<?xml version='1.0' encoding = 'ks_c_5601-1987' ?>"#,
+        "<?xml version=\"1.0\"\n  encoding=\"EUC-KR\"\n?>",
+    ] {
+        let page = format!("{declaration}{body}");
+        let bytes = encoding_rs::EUC_KR.encode(&page).0.into_owned();
+        for mime in ["text/html", "application/xhtml+xml"] {
+            let result = extract_bytes_document(&bytes, mime, &ExtractionConfig::default())
+                .await
+                .expect("the page extracts");
+            assert!(
+                result.content.contains("똠방각하 회의 안내"),
+                "{declaration} as {mime}: {}",
+                result.content
+            );
+            assert!(
+                result.processing_warnings.is_empty(),
+                "{declaration} as {mime}: no character was lost"
+            );
+        }
+    }
+
+    // A `<meta>` declaration found by the prescan still wins over the XML declaration.
+    let page = format!(
+        r#"<?xml version="1.0" encoding="shift_jis"?><html><head><meta charset="windows-1252"></head><body><p>{TEXT}</p></body></html>"#
+    );
+    let (content, _) = extract(&encoding_rs::WINDOWS_1252.encode(&page).0).await;
+    assert_eq!(content.trim(), TEXT);
+}
+
+#[tokio::test]
+async fn should_ignore_an_xml_declaration_that_is_not_at_the_start_or_names_no_encoding() {
+    for page in [
+        format!(r#" <?xml version="1.0" encoding="shift_jis"?><p>{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0"?><p encoding="shift_jis">{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0" encoding=shift_jis?><p>{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0" encoding="shift jis"?><p>{TEXT}</p>"#),
+    ] {
+        let bytes = encoding_rs::WINDOWS_1252.encode(&page).0.into_owned();
+        let (content, _) = extract(&bytes).await;
+        let as_shift_jis = encoding_rs::SHIFT_JIS
+            .decode(&encoding_rs::WINDOWS_1252.encode(TEXT).0)
+            .0
+            .into_owned();
+        assert!(!content.contains(&as_shift_jis), "{page}: read as Shift_JIS: {content}");
+    }
+}
+
+#[tokio::test]
 async fn should_read_a_utf16_page_by_its_byte_order_mark() {
     let mut bytes = vec![0xFF, 0xFE];
     for unit in page("").encode_utf16() {
