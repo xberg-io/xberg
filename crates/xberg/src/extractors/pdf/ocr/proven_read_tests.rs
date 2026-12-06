@@ -602,11 +602,38 @@ mod collected_reads {
             message: std::borrow::Cow::Borrowed("another warning"),
         };
         let warnings = || vec![retained_warning(), other.clone()];
-        let refused = super::super::rendering::warnings_after_gate(true, warnings());
+        let refused = super::super::rendering::warnings_after_gate(true, false, warnings());
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(refused[0].message, "another warning");
-        let kept = super::super::rendering::warnings_after_gate(false, warnings());
+        let kept = super::super::rendering::warnings_after_gate(false, false, warnings());
         assert_eq!(kept.len(), 2, "{kept:?}");
+    }
+
+    /// A refused read that still adds tables keeps exactly one warning, which says its text was
+    /// discarded and its tables kept and never that text was retained; an unrelated warning stays.
+    #[test]
+    fn a_refused_read_that_adds_tables_keeps_one_warning_naming_the_discarded_text() {
+        let other = crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed("another warning"),
+        };
+        let warnings = vec![retained_warning(), retained_warning(), other];
+        let gated = super::super::rendering::warnings_after_gate(true, true, warnings);
+        assert_eq!(gated.len(), 2, "{gated:?}");
+        assert_eq!(gated[1].message, "another warning");
+        let table_warning = &gated[0].message;
+        assert!(table_warning.starts_with("Page 1 reads as noise;"), "{table_warning}");
+        assert!(
+            table_warning.ends_with("its text was discarded and its tables were kept."),
+            "{table_warning}"
+        );
+        assert!(!table_warning.contains("retained"), "{table_warning}");
+    }
+
+    /// A refused read that adds tables but carries no retained-text warning gains none.
+    #[test]
+    fn a_refused_read_with_tables_and_no_warning_gains_none() {
+        assert!(super::super::rendering::warnings_after_gate(true, true, Vec::new()).is_empty());
     }
 
     /// The shared retry reports a refused read with the warnings of its per-image verdict; the

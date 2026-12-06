@@ -35,6 +35,8 @@ fn preprocessing(scale_factor: f64, final_dpi: i32, dimension_clamped: bool) -> 
 struct ClampedThenFragmented {
     next: AtomicUsize,
     clamped: bool,
+    /// Whether the first read also returns a table.
+    table: bool,
 }
 
 impl Plugin for ClampedThenFragmented {
@@ -73,6 +75,13 @@ impl OcrBackend for ClampedThenFragmented {
                 .additional
                 .insert("mean_text_conf".into(), serde_json::json!(40.0));
             result.metadata.image_preprocessing = Some(preprocessing(0.34, 72, self.clamped));
+            if self.table {
+                result.tables = vec![crate::types::Table {
+                    cells: vec![vec!["kept".to_owned()]],
+                    markdown: "| kept |".to_owned(),
+                    ..Default::default()
+                }];
+            }
         } else {
             result.content = "ab ".repeat(20).trim().to_owned();
             result.metadata.image_preprocessing = Some(preprocessing(1.0, 300, false));
@@ -95,6 +104,7 @@ async fn the_whole_document_collection_keeps_the_retained_warning_of_the_read_it
     let backend: Arc<dyn OcrBackend> = Arc::new(ClampedThenFragmented {
         next: AtomicUsize::new(0),
         clamped: true,
+        table: false,
     });
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
     let thresholds = OcrQualityThresholds::default();
@@ -180,10 +190,12 @@ fn two_image_pdf() -> Vec<u8> {
 async fn read_two_image_page(
     first_read_clamped: bool,
     pipeline: bool,
+    table: bool,
 ) -> (Vec<crate::types::ProcessingWarning>, Vec<crate::types::OcrPageFailure>) {
     register_ocr_backend(Arc::new(ClampedThenFragmented {
         next: AtomicUsize::new(0),
         clamped: first_read_clamped,
+        table,
     }))
     .unwrap();
     let _guard = BackendGuard;
@@ -249,11 +261,11 @@ fn retained(warnings: &[crate::types::ProcessingWarning]) -> usize {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
-    let (warnings, failures) = read_two_image_page(false, true).await;
+    let (warnings, failures) = read_two_image_page(false, true, false).await;
     assert_eq!(retained(&warnings), 1, "{warnings:?}");
     assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
 
-    let (warnings, failures) = read_two_image_page(true, true).await;
+    let (warnings, failures) = read_two_image_page(true, true, false).await;
     assert_eq!(retained(&warnings), 0, "{warnings:?}");
     assert!(
         failures.iter().any(|failure| !failure.recovered),
@@ -268,14 +280,34 @@ async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_page_the_direct_route_refuses_keeps_no_retained_warning() {
-    let (warnings, failures) = read_two_image_page(false, false).await;
+    let (warnings, failures) = read_two_image_page(false, false, false).await;
     assert_eq!(retained(&warnings), 1, "{warnings:?}");
     assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
 
-    let (warnings, failures) = read_two_image_page(true, false).await;
+    let (warnings, failures) = read_two_image_page(true, false, false).await;
     assert_eq!(retained(&warnings), 0, "{warnings:?}");
     assert!(
         failures.iter().any(|failure| !failure.recovered),
         "the page stays a failure: {failures:?}"
     );
+}
+
+/// On the pipeline route a refused read that still attaches its table keeps one warning that says
+/// the page text was discarded and the table kept; it never says the text was retained. The page
+/// is recovered as table-only.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_read_that_keeps_its_table_warns_that_its_text_was_discarded() {
+    let (warnings, failures) = read_two_image_page(true, true, true).await;
+    assert_eq!(retained(&warnings), 0, "{warnings:?}");
+    let table_only = warnings
+        .iter()
+        .filter(|warning| {
+            warning
+                .message
+                .contains("its text was discarded and its tables were kept")
+        })
+        .count();
+    assert_eq!(table_only, 1, "{warnings:?}");
+    assert!(failures.iter().all(|failure| failure.recovered), "{failures:?}");
 }
