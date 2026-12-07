@@ -9793,9 +9793,8 @@ fn running_page_keys(
 
 /// Whether a paragraph reaches into a margin band, so that one of its lines can sit there.
 fn reaches_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
-    finite_paragraph_bbox(paragraph).is_some_and(|(_, bottom, _, top)| {
-        top >= frame.top_band_edge() || bottom <= frame.bottom_band_edge()
-    })
+    finite_paragraph_bbox(paragraph)
+        .is_some_and(|(_, bottom, _, top)| top >= frame.top_band_edge() || bottom <= frame.bottom_band_edge())
 }
 
 /// `line` as a paragraph of its own, so the margin key reads that line and nothing else.
