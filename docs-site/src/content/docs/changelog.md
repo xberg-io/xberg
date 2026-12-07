@@ -154,6 +154,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a full sentence ending in a period, set larger than the rest of the document, stays prose instead of becoming a heading because it opens with an article.
 - **pdf:** a ruled header band closes its open stub and last columns again, and a grid that holds only that band no longer shadows the line cluster that reads the body under it, provided the cluster stays within the column rules' extent. The Redfish Bay row keeps its table, and the HCBS measure, partb-rates, budget, SF-1449 and Form 941 tables that the single-band gate lost are read as before.
 - **pdf:** the revision list no longer reports a linearized file's first-page `/Prev` as an incremental update, finds `/Prev` in a cross-reference stream dictionary, and reads a bounded window at each xref section instead of scanning to the end of the file (#3894).
+- **pdf,security:** embedded attachments are inflated one at a time with an output limit of the smaller of `max_compression_ratio` times the compressed size and `max_embedded_file_bytes`, so a Flate bomb stops at the limit instead of being fully inflated before the caps apply, and the attachment parse and inflate run on the blocking pool. An attachment with a filter other than a plain `FlateDecode` is skipped with a warning (#3895).
 
 ## [1.5.5] - 2026-11-30
 
