@@ -10,17 +10,26 @@ The Medicare Part B monthly actuarial rates applicable for 2026 are $405.40 for 
 
 ## FULL PART B COVERAGE
 
-| Beneficiaries who file joint tax returns with modified adjusted gross income: | Income-related monthly adjustment amount |
-| --- | --- |
-| Less than or equal to $218,000 ............................................ Greater than $218,000 and less than or equal to $274,000 Greater than $274,000 and less than or equal to $342,000 Greater than $342,000 and less than or equal to $410,000 Greater than $410,000 and less than $750,000 .................. Greater than or equal to $750,000 ....................................... | $0.00 81.20 202.90 324.60 446.30 487.00 |
+| adjusted gross income: | adjusted gross income: | monthly adjustment amount |  | premium amount |
+| --- | --- | --- | --- | --- |
+| Beneficiaries who file individual tax returns with modified | Beneficiaries who file joint tax returns with modified | Income-related |  | Total monthly |
+| Less than or equal to $109,000 ............................................ | Less than or equal to $218,000 ............................................ |  | $0.00 | $202.90 |
+| Greater than $109,000 and less than or equal to $137,000 | Greater than $218,000 and less than or equal to $274,000 |  | 81.20 | 284.10 |
+| Greater than $137,000 and less than or equal to $171,000 | Greater than $274,000 and less than or equal to $342,000 |  | 202.90 | 405.80 |
+| Greater than $171,000 and less than or equal to $205,000 | Greater than $342,000 and less than or equal to $410,000 |  | 324.60 | 527.50 |
+| Greater than $205,000 and less than $500,000 ................... | Greater than $410,000 and less than $750,000 .................. |  | 446.30 | 649.20 |
+| Greater than or equal to $500,000 ........................................ | Greater than or equal to $750,000 ....................................... |  | 487.00 | 689.90 |
 
-Beneficiaries who file individual tax returns with modified Total monthly premium amount Less than or equal to $109,000 ............................................ Greater than $109,000 and less than or equal to $137,000 284.10 Greater than $137,000 and less than or equal to $171,000 405.80 Greater than $171,000 and less than or equal to $205,000 527.50 Greater than $205,000 and less than $500,000 ................... 446.30 649.20 Greater than or equal to $500,000 ........................................ 487.00 689.90
+For beneficiaries with immunosuppressive drug only Part B coverage who file either individual tax returns (and are single individuals, heads of households, qualifying widows or widowers with dependent children, or married individuals filing separately who lived apart from their spouses for the entire taxable year) or joint tax returns, the 2026 Part B monthly premium rates are as follows:
 
-| the entire of households, qualifying widows widowers with dependent children, returns, married individuals filing separately premium lived apart from their spouses for IMMUNOSUPPRESSIVE DRUG COVERAGE ONLY | taxable year) or the 2026 Part B rates are as |
-| --- | --- |
-| Beneficiaries who file joint tax returns with modified adjusted gross income: | Income-related monthly adjustment amount |
-| Less than or equal to $218,000 ............................................ Greater than $218,000 and less than or equal to $274,000 Greater than $274,000 and less than or equal to $342,000 Greater than $342,000 and less than or equal to $410,000 Greater than $410,000 and less than $750,000 .................. Greater than or equal to $750,000 ....................................... | $0.00 81.10 202.70 324.30 445.90 486.50 |
+## PART B IMMUNOSUPPRESSIVE DRUG COVERAGE ONLY
 
-For beneficiaries with coverage who file either individual tax returns (and are single individuals, heads of households, qualifying widows who lived apart from their spouses for the entire taxable year) or joint tax returns, the 2026 Part B monthly premium rates are as follows:
-
-Beneficiaries who file individual tax returns with modified Total monthly premium amount Less than or equal to $109,000 ............................................ $0.00 $121.60 Greater than $109,000 and less than or equal to $137,000 Greater than $137,000 and less than or equal to $171,000 Greater than $171,000 and less than or equal to $205,000 Greater than $205,000 and less than $500,000 ................... 445.90 567.50 Greater than or equal to $500,000 ........................................ 486.50 608.10
+| adjusted gross income: | adjusted gross income: | monthly adjustment amount |  | premium amount |
+| --- | --- | --- | --- | --- |
+| Beneficiaries who file individual tax returns with modified | Beneficiaries who file joint tax returns with modified | Income-related |  | Total monthly |
+| Less than or equal to $109,000 ............................................ | Less than or equal to $218,000 ............................................ |  | $0.00 | $121.60 |
+| Greater than $109,000 and less than or equal to $137,000 | Greater than $218,000 and less than or equal to $274,000 |  | 81.10 | 202.70 |
+| Greater than $137,000 and less than or equal to $171,000 | Greater than $274,000 and less than or equal to $342,000 |  | 202.70 | 324.30 |
+| Greater than $171,000 and less than or equal to $205,000 | Greater than $342,000 and less than or equal to $410,000 |  | 324.30 | 445.90 |
+| Greater than $205,000 and less than $500,000 ................... | Greater than $410,000 and less than $750,000 .................. |  | 445.90 | 567.50 |
+| Greater than or equal to $500,000 ........................................ | Greater than or equal to $750,000 ....................................... |  | 486.50 | 608.10 |

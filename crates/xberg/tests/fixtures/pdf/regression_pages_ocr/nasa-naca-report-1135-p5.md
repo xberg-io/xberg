@@ -133,7 +133,7 @@ The three reference speeds *at, a,,* and *V,,* are related by
 
 **[isen, perf]**
 
-$.P=\\{I+$ 3"-1 *M* &#95;) &#95;'-_ */ M_\\-i "* (44) *p,* \\
+.P={I+ 3"-1 *M* &#95;) &#95;'-_ */ M_\\-i "* (44) *p,* \\
 
 ***2***
 
