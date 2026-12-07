@@ -183,7 +183,11 @@ pub(crate) struct XlsSheetHints {
     cell_formats: HashMap<(u32, u32), u16>,
 }
 
-fn read_zip_member<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str, limit: usize) -> Option<Vec<u8>> {
+pub(super) fn read_zip_member<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: usize,
+) -> Option<Vec<u8>> {
     if let Ok(mut member) = archive.by_name(name) {
         let size = member.size();
         return read_limited_member(&mut member, size, limit);
@@ -228,7 +232,7 @@ fn part_names_match(entry: &str, name: &str) -> bool {
 ///
 /// A package may store its workbook at any path (`xl/report.xml`); reading a fixed
 /// `xl/workbook.xml` would lose the visibility hints of such a workbook.
-fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
+pub(super) fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
     let relationships = read_zip_member(archive, "_rels/.rels", limit)?;
     let relationships = std::str::from_utf8(&relationships).ok()?;
     let relationships = Document::parse(relationships).ok()?;
@@ -244,7 +248,7 @@ fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: u
 }
 
 /// Split a package part path into its directory (with trailing slash) and name.
-fn split_part_path(path: &str) -> (&str, &str) {
+pub(super) fn split_part_path(path: &str) -> (&str, &str) {
     match path.rfind('/') {
         Some(index) => path.split_at(index + 1),
         None => ("", path),
@@ -320,7 +324,11 @@ fn warn_unreadable_worksheet_visibility(warnings: &mut Vec<ProcessingWarning>, r
     );
 }
 
-fn sheet_paths(workbook: &[u8], relationships: &[u8], workbook_dir: &str) -> Option<HashMap<String, String>> {
+pub(super) fn sheet_paths(
+    workbook: &[u8],
+    relationships: &[u8],
+    workbook_dir: &str,
+) -> Option<HashMap<String, String>> {
     let workbook = std::str::from_utf8(workbook).ok()?;
     let relationships = std::str::from_utf8(relationships).ok()?;
     let workbook = Document::parse(workbook).ok()?;
