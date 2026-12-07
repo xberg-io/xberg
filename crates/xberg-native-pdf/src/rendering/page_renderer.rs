@@ -892,9 +892,10 @@ impl PageRenderer {
                 }
             }
 
+            // Borrowed, not resolved: a form without /Resources reloads the page's, once per paint. ~keep
             if let Some(xobj_obj) = res_dict.get("XObject") {
-                let xobj_dict_obj = doc.resolve_object(xobj_obj)?;
-                if let Some(xobj_dict) = xobj_dict_obj.as_dict() {
+                let shared = xobj_obj.as_reference().map(|r| doc.load_object_shared(r)).transpose()?;
+                if let Some(xobj_dict) = shared.as_deref().unwrap_or(xobj_obj).as_dict() {
                     tracing::debug!("XObject dict keys: {:?}", xobj_dict.keys());
                 }
             }
@@ -2131,8 +2132,7 @@ impl PageRenderer {
     /// as the base of an Indexed space, so that they paint spot colorants (§8.6.6).
     pub(super) fn xobject_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
-            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
-            let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
+            let (xobj, _) = Self::named_xobject(name, resources, doc).ok()??;
             Some(space_paints_spot_colours(
                 xobj.as_dict()?.get("ColorSpace")?,
                 resources,
@@ -2162,10 +2162,39 @@ impl PageRenderer {
         name: &str,
         resources: &Object,
         doc: &PdfDocument,
-    ) -> Option<(Object, Option<ObjectRef>)> {
-        let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
-        let entry = xobjects.as_dict()?.get(name)?;
-        Some((doc.resolve_object(entry).ok()?, entry.as_reference()))
+    ) -> Option<(Arc<Object>, Option<ObjectRef>)> {
+        Self::named_xobject(name, resources, doc).ok()?
+    }
+
+    /// The named XObject of `resources` and its reference. The `/XObject` dictionary is borrowed
+    /// when direct and shared from the object cache when indirect, and so is the XObject: a page
+    /// looks up each of the N XObjects it paints here, so a copy of the dictionary per paint grew
+    /// the render cost with the square of N (#3910). ~keep
+    pub(super) fn named_xobject(
+        name: &str,
+        resources: &Object,
+        doc: &PdfDocument,
+    ) -> Result<Option<(Arc<Object>, Option<ObjectRef>)>> {
+        let Some(entry) = resources.as_dict().and_then(|dict| dict.get("XObject")) else {
+            return Ok(None);
+        };
+        let shared;
+        let xobjects = match entry.as_reference() {
+            Some(reference) => {
+                shared = doc.load_object_shared(reference)?;
+                &*shared
+            }
+            None => entry,
+        };
+        let Some(raw) = xobjects.as_dict().and_then(|dict| dict.get(name)) else {
+            return Ok(None);
+        };
+        let reference = raw.as_reference();
+        let xobj = match reference {
+            Some(reference) => doc.load_object_shared(reference)?,
+            None => Arc::new(raw.clone()),
+        };
+        Ok(Some((xobj, reference)))
     }
 
     /// Write the tints of an image in a Separation or DeviceN space, directly or as an Indexed
@@ -2373,9 +2402,8 @@ impl PageRenderer {
     /// Whether the named XObject is an image mask (§8.9.6.2), which paints with the current colour.
     fn xobject_is_image_mask(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
-            let xobjects = doc.resolve_object(resources.as_dict()?.get("XObject")?).ok()?;
-            let xobj = doc.resolve_object(xobjects.as_dict()?.get(name)?).ok()?;
-            let Object::Stream { ref dict, .. } = xobj else {
+            let (xobj, _) = Self::named_xobject(name, resources, doc).ok()??;
+            let Object::Stream { ref dict, .. } = *xobj else {
                 return None;
             };
             dict.get("ImageMask").and_then(Object::as_bool)
@@ -2391,13 +2419,8 @@ impl PageRenderer {
     /// 32000-1 §11.4.7 (Image XObjects paint with outer gs; Form
     /// XObjects run their own operators with their own gs).
     fn xobject_kind(&self, name: &str, resources: &Object, doc: &PdfDocument) -> Option<(bool, bool)> {
-        let res_dict = resources.as_dict()?;
-        let xobj_entry = res_dict.get("XObject")?;
-        let xobjects_obj = doc.resolve_object(xobj_entry).ok()?;
-        let xobjects = xobjects_obj.as_dict()?;
-        let xobj_ref_obj = xobjects.get(name)?;
-        let xobj = doc.resolve_object(xobj_ref_obj).ok()?;
-        if let Object::Stream { ref dict, .. } = xobj {
+        let (xobj, _) = Self::named_xobject(name, resources, doc).ok()??;
+        if let Object::Stream { ref dict, .. } = *xobj {
             let form = dict.get("Subtype").and_then(Object::as_name) == Some("Form");
             let group = form
                 && dict
@@ -2423,124 +2446,118 @@ impl PageRenderer {
         clip_mask: Option<&tiny_skia::Mask>,
         mask_transform: Transform,
     ) -> Result<()> {
-        if let Object::Dictionary(res_dict) = resources {
-            // PDF spec uses "XObject" (singular) ~keep
-            if let Some(xobj_entry) = res_dict.get("XObject") {
-                let xobjects_obj = doc.resolve_object(xobj_entry)?;
-                if let Some(xobjects) = xobjects_obj.as_dict() {
-                    if let Some(xobj_ref_obj) = xobjects.get(name) {
-                        let xobj = doc.resolve_object(xobj_ref_obj)?;
-                        let xobj_ref = xobj_ref_obj.as_reference();
-                        tracing::trace!("Resolved XObject '{}' type: {:?}", name, xobj);
+        if !matches!(resources, Object::Dictionary(_)) {
+            return Ok(());
+        }
+        let Some((xobj, xobj_ref)) = Self::named_xobject(name, resources, doc)? else {
+            return Ok(());
+        };
+        let xobj: &Object = &xobj;
+        tracing::trace!("Resolved XObject '{}' type: {:?}", name, xobj);
 
-                        if let Object::Stream { ref dict, .. } = xobj {
-                            if let Some(smask) = dict.get("SMask") {
-                                tracing::trace!("Image has SMask: {:?}", smask);
+        if let Object::Stream { ref dict, .. } = *xobj {
+            if let Some(smask) = dict.get("SMask") {
+                tracing::trace!("Image has SMask: {:?}", smask);
+            }
+            if let Some(mask) = dict.get("Mask") {
+                tracing::trace!("Image has Mask: {:?}", mask);
+            }
+            if let Some(imask) = dict.get("ImageMask") {
+                tracing::trace!("Image is ImageMask: {:?}", imask);
+            }
+            if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
+                match subtype {
+                    "Image" => {
+                        // ImageMask XObjects (1-bit stencil painted with
+                        // the current fill colour) take their fill from
+                        // graphics state, not from the pixel data. Route
+                        // that fill through the resolution pipeline so a
+                        // Type 4 Separation fill paints the mask with the
+                        // function-evaluated tint rather than the legacy
+                        // `1 - tint` fallback.
+                        //
+                        // Standard images (`/ImageMask` absent or false)
+                        // carry their colour in the pixel data and do
+                        // not interact with the pipeline; they pass
+                        // straight through to `render_image`. ~keep
+                        let is_image_mask = dict
+                            .get("ImageMask")
+                            .map(|o| matches!(o, Object::Boolean(true)))
+                            .unwrap_or(false);
+                        if is_image_mask {
+                            let spliced = self.pipeline_resolve_paint_gs(doc, gs, PipelinePaintKind::ImageMask);
+                            let render_gs: &GraphicsState = spliced.as_ref().unwrap_or(gs);
+                            if let Err(error) = self.render_image_mask(
+                                pixmap,
+                                xobj,
+                                xobj_ref,
+                                transform,
+                                doc,
+                                clip_mask,
+                                render_gs,
+                                (mask_transform, resources),
+                            ) {
+                                tracing::warn!(
+                                    error_code = error.telemetry_code(),
+                                    error_offset = ?error.telemetry_offset(),
+                                    "skipping unrenderable ImageMask XObject"
+                                );
                             }
-                            if let Some(mask) = dict.get("Mask") {
-                                tracing::trace!("Image has Mask: {:?}", mask);
-                            }
-                            if let Some(imask) = dict.get("ImageMask") {
-                                tracing::trace!("Image is ImageMask: {:?}", imask);
-                            }
-                            if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
-                                match subtype {
-                                    "Image" => {
-                                        // ImageMask XObjects (1-bit stencil painted with
-                                        // the current fill colour) take their fill from
-                                        // graphics state, not from the pixel data. Route
-                                        // that fill through the resolution pipeline so a
-                                        // Type 4 Separation fill paints the mask with the
-                                        // function-evaluated tint rather than the legacy
-                                        // `1 - tint` fallback.
-                                        //
-                                        // Standard images (`/ImageMask` absent or false)
-                                        // carry their colour in the pixel data and do
-                                        // not interact with the pipeline; they pass
-                                        // straight through to `render_image`. ~keep
-                                        let is_image_mask = dict
-                                            .get("ImageMask")
-                                            .map(|o| matches!(o, Object::Boolean(true)))
-                                            .unwrap_or(false);
-                                        if is_image_mask {
-                                            let spliced =
-                                                self.pipeline_resolve_paint_gs(doc, gs, PipelinePaintKind::ImageMask);
-                                            let render_gs: &GraphicsState = spliced.as_ref().unwrap_or(gs);
-                                            if let Err(error) = self.render_image_mask(
-                                                pixmap,
-                                                &xobj,
-                                                xobj_ref,
-                                                transform,
-                                                doc,
-                                                clip_mask,
-                                                render_gs,
-                                                (mask_transform, resources),
-                                            ) {
-                                                tracing::warn!(
-                                                    error_code = error.telemetry_code(),
-                                                    error_offset = ?error.telemetry_offset(),
-                                                    "skipping unrenderable ImageMask XObject"
-                                                );
-                                            }
-                                        } else {
-                                            let smask = dict.get("SMask").cloned();
-                                            let mask = dict.get("Mask").cloned();
-                                            if let Err(error) = self.render_image(
-                                                pixmap, &xobj, xobj_ref, transform, doc, clip_mask, smask, mask, gs,
-                                            ) {
-                                                tracing::warn!(
-                                                    error_code = error.telemetry_code(),
-                                                    error_offset = ?error.telemetry_offset(),
-                                                    "skipping unrenderable image XObject"
-                                                );
-                                            }
-                                        }
-                                    }
-                                    "Form" => {
-                                        tracing::trace!("XObject '{}' is a Form", name);
-                                        let stream_data = if let Some(r) = xobj_ref {
-                                            doc.decode_stream_with_encryption(&xobj, r)?
-                                        } else {
-                                            xobj.decode_stream_data()?
-                                        };
-
-                                        let form_resources = dict.get("Resources").unwrap_or(resources);
-
-                                        let old_fonts = self.fonts.clone();
-                                        let old_cs = self.color_spaces.clone();
-                                        self.load_resources(doc, form_resources)?;
-
-                                        if let Err(error) = self.render_form_xobject_with_invocation(
-                                            pixmap,
-                                            &dict,
-                                            &stream_data,
-                                            transform,
-                                            doc,
-                                            page_num,
-                                            form_resources,
-                                            Some(FormInvocation {
-                                                gs,
-                                                clip: clip_mask,
-                                                mask_transform,
-                                                mask_resources: resources,
-                                            }),
-                                            true,
-                                        ) {
-                                            tracing::warn!(
-                                                error_code = error.telemetry_code(),
-                                                error_offset = ?error.telemetry_offset(),
-                                                "skipping malformed Form XObject"
-                                            );
-                                        }
-
-                                        self.fonts = old_fonts;
-                                        self.color_spaces = old_cs;
-                                    }
-                                    _ => {}
-                                }
+                        } else {
+                            let smask = dict.get("SMask").cloned();
+                            let mask = dict.get("Mask").cloned();
+                            if let Err(error) =
+                                self.render_image(pixmap, xobj, xobj_ref, transform, doc, clip_mask, smask, mask, gs)
+                            {
+                                tracing::warn!(
+                                    error_code = error.telemetry_code(),
+                                    error_offset = ?error.telemetry_offset(),
+                                    "skipping unrenderable image XObject"
+                                );
                             }
                         }
                     }
+                    "Form" => {
+                        tracing::trace!("XObject '{}' is a Form", name);
+                        let stream_data = if let Some(r) = xobj_ref {
+                            doc.decode_stream_with_encryption(xobj, r)?
+                        } else {
+                            xobj.decode_stream_data()?
+                        };
+
+                        let form_resources = dict.get("Resources").unwrap_or(resources);
+
+                        let old_fonts = self.fonts.clone();
+                        let old_cs = self.color_spaces.clone();
+                        self.load_resources(doc, form_resources)?;
+
+                        if let Err(error) = self.render_form_xobject_with_invocation(
+                            pixmap,
+                            &dict,
+                            &stream_data,
+                            transform,
+                            doc,
+                            page_num,
+                            form_resources,
+                            Some(FormInvocation {
+                                gs,
+                                clip: clip_mask,
+                                mask_transform,
+                                mask_resources: resources,
+                            }),
+                            true,
+                        ) {
+                            tracing::warn!(
+                                error_code = error.telemetry_code(),
+                                error_offset = ?error.telemetry_offset(),
+                                "skipping malformed Form XObject"
+                            );
+                        }
+
+                        self.fonts = old_fonts;
+                        self.color_spaces = old_cs;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3547,11 +3564,13 @@ impl PageRenderer {
             .map(|gd| gd.get("S").and_then(|s| s.as_name()) == Some("Transparency"))
             .unwrap_or(false);
 
-        let form_resources = if let Some(res) = dict.get("Resources") {
-            doc.resolve_object(res)?
-        } else {
-            parent_resources.clone()
+        // A form without /Resources borrows its parent's: copying them per paint grew with the page's
+        // XObject count (#3910). ~keep
+        let form_resources = match dict.get("Resources") {
+            Some(res) => std::borrow::Cow::Owned(doc.resolve_object(res)?),
+            None => std::borrow::Cow::Borrowed(parent_resources),
         };
+        let form_resources: &Object = &form_resources;
 
         let operators = match parse_content_stream(data) {
             Ok(ops) => ops,
@@ -3658,7 +3677,7 @@ impl PageRenderer {
                     &operators,
                     doc,
                     page_num,
-                    &form_resources,
+                    form_resources,
                     None,
                 )
                 .map(|fallback| {
@@ -3671,7 +3690,7 @@ impl PageRenderer {
                     &operators,
                     doc,
                     page_num,
-                    &form_resources,
+                    form_resources,
                 )
             };
             let mut group_shape = self.knockout_shape.take();
@@ -3693,7 +3712,7 @@ impl PageRenderer {
                         transform: combined_transform,
                         doc,
                         page_num,
-                        resources: &form_resources,
+                        resources: form_resources,
                         knockout: is_knockout && work_fallback.is_none(),
                         entry: &group_entry,
                     },
@@ -3754,7 +3773,7 @@ impl PageRenderer {
                     invocation.and_then(|context| context.clip),
                 ),
             });
-            self.execute_operators(pixmap, combined_transform, &operators, doc, page_num, &form_resources)?;
+            self.execute_operators(pixmap, combined_transform, &operators, doc, page_num, form_resources)?;
         }
 
         Ok(())
@@ -4817,43 +4836,26 @@ impl PageRenderer {
         // because re-running a Form Do here would invoke its own
         // nested content stream recursively — work that has nothing
         // to do with coverage extraction on the OUTER Do site. ~keep
-        let xobj_dict_resources = resources;
-        if let Object::Dictionary(res_dict) = xobj_dict_resources {
-            if let Some(xobj_entry) = res_dict.get("XObject") {
-                let xobjects_obj = doc.resolve_object(xobj_entry).ok()?;
-                if let Some(xobjects) = xobjects_obj.as_dict() {
-                    if let Some(xobj_ref_obj) = xobjects.get(name) {
-                        let xobj = doc.resolve_object(xobj_ref_obj).ok()?;
-                        let xobj_ref = xobj_ref_obj.as_reference();
-                        if let Object::Stream { ref dict, .. } = xobj {
-                            if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
-                                if subtype == "Image" {
-                                    return self.rasterise_image_object_paint(
-                                        &xobj,
-                                        (xobj_ref, xobj_ref),
-                                        transform,
-                                        gs,
-                                        doc,
-                                        clip_mask,
-                                        shape_only,
-                                    );
-                                } else {
-                                    // Form XObject (or other): no
-                                    // coverage from this site —
-                                    // returning all-zero coverage
-                                    // would over-suppress the spot
-                                    // mirror's diff fallback. Instead
-                                    // signal "no coverage produced"
-                                    // by returning None; the spot
-                                    // mirror falls back to the diff
-                                    // branch. ~keep
-                                    return None;
-                                }
-                            }
-                        }
-                    }
-                }
+        if let Object::Dictionary(_) = resources
+            && let Some((xobj, xobj_ref)) = Self::named_xobject(name, resources, doc).ok()?
+            && let Object::Stream { ref dict, .. } = *xobj
+            && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
+        {
+            if subtype == "Image" {
+                return self.rasterise_image_object_paint(
+                    &xobj,
+                    (xobj_ref, xobj_ref),
+                    transform,
+                    gs,
+                    doc,
+                    clip_mask,
+                    shape_only,
+                );
             }
+            // Form XObject (or other): no coverage from this site — returning all-zero coverage
+            // would over-suppress the spot mirror's diff fallback. Instead signal "no coverage
+            // produced" by returning None; the spot mirror falls back to the diff branch. ~keep
+            return None;
         }
         // An XObject that is neither found nor typed paints nothing here. ~keep
         let (w, h) = self.coverage_dimensions()?;
@@ -11516,6 +11518,10 @@ thread_local! {
 #[cfg(test)]
 #[path = "pipeline_work_tests.rs"]
 mod pipeline_work_tests;
+
+#[cfg(test)]
+#[path = "xobject_lookup_tests.rs"]
+mod xobject_lookup_tests;
 
 #[cfg(test)]
 #[path = "image_budget_tests.rs"]
