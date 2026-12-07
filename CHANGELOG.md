@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **reranker:** the Qwen3 reranker runs at most as many documents per ONNX call as keep its `[batch, seq, vocab]` logits tensor within 1 GiB (3 documents at the default 512-token limit, instead of the requested batch size of up to 32 that needed about 10 GB); scores are unchanged. The published graph still computes vocabulary logits at every position, so removing that cost needs a model re-export (#3820).
 - **mcp:** the text block of `extract` and `extract_batch` results is compact JSON instead of pretty-printed; the structured content is unchanged. (#3827)
 - **markdown-footnotes:** a footnote definition's `offset` is the position of its definition line. Before, it was the first occurrence of `[^label]:` anywhere in the document, which could be earlier prose, and found by scanning the whole document per definition. (#3893)
 - **chunking:** the async pipeline keeps the chunk classifications and translated chunk text that Middle and Late post-processors write, which the final chunking pass used to replace with fresh chunks. It also chunks ahead of post-processors only when one will run, and computes dense, sparse and late-interaction chunk vectors once instead of twice per extraction. (#3878)
