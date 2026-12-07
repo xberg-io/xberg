@@ -379,12 +379,18 @@ impl PdfDocument {
         &self.trailer
     }
 
-    /// Whether the cross-reference table identifies this specific object generation.
+    /// Whether the reference identifies a live entry and, for compressed objects, an actual stream member.
     pub(crate) fn has_live_reference(&self, reference: ObjectRef) -> bool {
         use crate::xref::XRefEntryType;
         self.xref.get(reference.id).is_some_and(|entry| match entry.entry_type {
             XRefEntryType::Uncompressed => entry.generation == reference.generation,
-            XRefEntryType::Compressed => reference.generation == 0,
+            XRefEntryType::Compressed => {
+                reference.generation == 0
+                    && u32::try_from(entry.offset)
+                        .ok()
+                        .and_then(|stream| self.load_object_stream_objects(stream).ok().flatten())
+                        .is_some_and(|(members, _)| members.get_shared(&reference.id).is_some())
+            }
             XRefEntryType::Free => false,
         })
     }

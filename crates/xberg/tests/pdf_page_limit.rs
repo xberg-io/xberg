@@ -445,6 +445,8 @@ fn button_without_appearance_state_only_inherits_a_supported_value() {
         (["Early", "Yes"], "Yes", CHECKBOX, Some("Yes"), false),
         (["Early", "Late"], "Late", RADIO, None, false),
         (["Early", "Late"], "Early", RADIO, None, true),
+        (["Shared", "Shared"], "Shared", RADIO, None, false),
+        (["Shared", "Shared"], "Shared", RADIO | IN_UNISON, None, true),
         (["Shared", "Shared"], "Shared", RADIO, Some("Shared"), false),
         (["Shared", "Shared"], "Shared", RADIO | IN_UNISON, Some("Shared"), true),
         (["Early", "Late"], "Late", RADIO | IN_UNISON, Some("Late"), false),
