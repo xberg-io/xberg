@@ -910,12 +910,17 @@ impl PdfDocument {
             if !Self::leading_glyph_overprints_next(span, anchors) {
                 continue;
             }
+            let in_step = Self::glyph_advances(span).is_some();
             let rest_start = d.len_utf8() + base.len_utf8();
-            let mut composed = String::with_capacity(span.text.len() + 2);
-            composed.push(base);
-            composed.push(combining);
-            composed.push_str(&span.text[rest_start..]);
-            span.text = composed.nfc().collect();
+            let letter: String = [base, combining].into_iter().nfc().collect();
+            if in_step {
+                span.char_widths.remove(0);
+                if letter.chars().count() == 2 {
+                    span.char_widths.insert(1, 0.0);
+                }
+            }
+            span.text = letter + &span.text[rest_start..];
+            span.char_x_offsets.clear();
         }
 
         // Walk spans pairwise. The diacritic is on its own one-
@@ -974,22 +979,39 @@ impl PdfDocument {
     }
 
     /// Page-char origins of the leading accent of every run that opens with one, and of the
-    /// letters it may be drawn over: the run's next letter and the previous run's last letter.
-    /// Each glyph is looked up by its character on the run's baseline, nearest where the run
-    /// places it, whatever order the producer drew them in. A glyph the page's chars do not
-    /// place stays `None`.
+    /// letters it may be drawn over (see [`Self::accent_anchors_from_chars`]). A 180° page's
+    /// spans are mirrored into the displayed frame while its chars stay in page space, so
+    /// nothing there is anchored.
     fn leading_accent_anchors(
         &self,
         page_index: usize,
         spans: &[crate::layout::TextSpan],
     ) -> HashMap<usize, AccentAnchors> {
-        let mut anchors = HashMap::new();
-        if !spans.iter().any(Self::opens_with_spacing_accent) {
-            return anchors;
+        if !spans.iter().any(Self::opens_with_spacing_accent)
+            || self.get_page_rotation(page_index).unwrap_or(0).rem_euclid(360) == 180
+        {
+            return HashMap::new();
         }
-        let Ok(chars) = self.cached_page_chars(page_index) else {
-            return anchors;
-        };
+        match self.cached_page_chars(page_index) {
+            Ok(chars) => Self::accent_anchors_from_chars(&chars, spans),
+            Err(_) => HashMap::new(),
+        }
+    }
+
+    /// Anchors for every horizontal run that opens with a spacing accent: the accent, the
+    /// run's next letter and the previous run's last letter, each looked up by its character
+    /// among `chars` on the run's baseline, nearest where the run places it, whatever order
+    /// the producer drew them in. The next letter is sought where the accent's advance puts
+    /// the pen, so the previous run's copy of the same letter is not taken for it. A glyph
+    /// the chars do not place stays `None`.
+    pub(super) fn accent_anchors_from_chars(
+        chars: &[crate::layout::TextChar],
+        spans: &[crate::layout::TextSpan],
+    ) -> HashMap<usize, AccentAnchors> {
+        let mut anchors = HashMap::new();
+        let mut by_y: Vec<usize> = (0..chars.len()).collect();
+        by_y.sort_by(|&a, &b| chars[a].origin_y.total_cmp(&chars[b].origin_y));
+        let ys: Vec<f32> = by_y.iter().map(|&index| chars[index].origin_y).collect();
         for (index, span) in spans.iter().enumerate() {
             if !Self::opens_with_spacing_accent(span) || !Self::is_horizontal(span) {
                 continue;
@@ -999,18 +1021,22 @@ impl PdfDocument {
                 continue;
             };
             let reach = span.font_size.max(1.0);
+            let baseline_tolerance = 0.6 * reach;
+            let low = ys.partition_point(|&y| y < span.bbox.y - baseline_tolerance);
+            let high = ys.partition_point(|&y| y <= span.bbox.y + baseline_tolerance);
+            let line = &by_y[low..high];
             let origin_of = |glyph: char, near: f32| {
-                chars
-                    .iter()
+                line.iter()
+                    .map(|&candidate| &chars[candidate])
                     .filter(|candidate| {
                         candidate.char == glyph
                             && candidate.rotation_degrees == 0.0
-                            && (candidate.origin_y - span.bbox.y).abs() <= 0.6 * reach
                             && (candidate.origin_x - near).abs() <= reach
                     })
                     .map(|candidate| (candidate.origin_x, candidate.bbox.width))
                     .min_by(|a, b| (a.0 - near).abs().total_cmp(&(b.0 - near).abs()))
             };
+            let mark_advance = Self::glyph_advances(span).and_then(<[f32]>::first).copied();
             let previous_letter = index
                 .checked_sub(1)
                 .map(|previous| &spans[previous])
@@ -1023,7 +1049,7 @@ impl PdfDocument {
                 index,
                 AccentAnchors {
                     mark: origin_of(mark, span.bbox.x),
-                    next_letter: origin_of(letter, span.bbox.x),
+                    next_letter: origin_of(letter, span.bbox.x + mark_advance.unwrap_or(0.0)),
                     previous_letter,
                 },
             );
@@ -1067,7 +1093,8 @@ impl PdfDocument {
     /// decides: an accent drawn over the next letter takes back its advance, so the run's
     /// advances exceed its box by at least half the accent's or the accent's advance is not
     /// positive, while `~half` advances the pen and its advances fit its box. A run without
-    /// one advance per glyph cannot be measured and folds, as it always did. A rotated or
+    /// one advance per glyph cannot be measured: a dedicated accent (`´`, `¨`) folds as it
+    /// always did, while ASCII `~`, `^` and `` ` `` also open words and stay. A rotated or
     /// vertical run keeps the accent.
     fn leading_glyph_overprints_next(span: &crate::layout::TextSpan, anchors: AccentAnchors) -> bool {
         if !Self::is_horizontal(span) {
@@ -1077,7 +1104,7 @@ impl PdfDocument {
             return Self::accent_centred_over(mark_x, mark_width, letter_x, letter_width, span.font_size);
         }
         let Some(advances) = Self::glyph_advances(span) else {
-            return true;
+            return span.text.chars().next().is_some_and(|mark| !mark.is_ascii());
         };
         let Some(&mark_advance) = advances.first() else {
             return false;
@@ -1139,7 +1166,11 @@ impl PdfDocument {
         span.text.drain(..mark_len);
         span.char_x_offsets.clear();
         let right = span.bbox.x + span.bbox.width;
-        let next_letter_x = anchors.next_letter.map(|(origin, _)| origin);
+        let previous_right = previous.bbox.x + previous.bbox.width - 0.02 * span.font_size.max(1.0);
+        let next_letter_x = anchors
+            .next_letter
+            .map(|(origin, _)| origin)
+            .filter(|&origin| origin >= previous_right);
         span.bbox.x = next_letter_x.unwrap_or(span.bbox.x + mark_advance).min(right);
         span.bbox.width = right - span.bbox.x;
     }

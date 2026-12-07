@@ -404,6 +404,22 @@ fn diaeresis_starting_inside_a_wider_letter_composes() {
     assert_eq!(text, "\u{fc}ber");
 }
 
+/// `(Fro)(¨hlich)` as two text objects, the diaeresis drawn back over the `o`: the page's
+/// chars place the accent over the previous run's last letter, which takes it.
+#[test]
+fn diaeresis_drawn_back_over_the_previous_run_composes_with_its_letter() {
+    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+    let content = "BT\n/F1 10 Tf 1 0 0 1 100 700 Tm (Fro) Tj\nET\n\
+        BT\n/F1 10 Tf 1 0 0 1 110.55 700 Tm (\\250hlich) Tj\nET";
+    let bytes = build_pdf_with_tj_gap(content);
+    let doc = xberg_native_pdf::document::PdfDocument::from_bytes(bytes).expect("synthetic PDF must parse");
+    let spans = doc.extract_spans(0).expect("extract_spans");
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["Fr\u{f6}", "hlich"]);
+}
+
 /// Subscript symmetry: "H" at body, "2" at smaller font lowered.
 ///
 /// `#[ignore]`: same caveat as the superscript test — see comment

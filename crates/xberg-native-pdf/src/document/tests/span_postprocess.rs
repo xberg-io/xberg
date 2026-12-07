@@ -762,3 +762,98 @@ fn rotated_and_vertical_runs_keep_a_leading_accent() {
     assert_eq!(composed(vec![rotated], &HashMap::new()), ["\u{b4}Ecole"]);
     assert_eq!(composed(vec![vertical], &HashMap::new()), ["\u{b4}Ecole"]);
 }
+
+/// Folding an accent into the next letter drops the accent's advance, and keeps a zero
+/// advance for the combining mark when the pair has no precomposed form.
+#[test]
+fn accent_folded_into_the_next_letter_keeps_one_advance_per_character() {
+    let mut spans = vec![merged_acute_ecole()];
+    PdfDocument::apply_combining_mark_composition(&mut spans, &HashMap::new());
+    assert_eq!(spans[0].text, "\u{c9}cole");
+    assert_eq!(spans[0].char_widths, [6.67, 5.0, 5.56, 2.22, 5.56]);
+
+    let mut spans = vec![measured_span("\u{b4}qa", &[100.0, 100.0, 105.56], &[3.33, 5.56, 5.56])];
+    PdfDocument::apply_combining_mark_composition(&mut spans, &HashMap::new());
+    assert_eq!(spans[0].text, "q\u{301}a");
+    assert_eq!(spans[0].char_widths, [5.56, 0.0, 5.56]);
+}
+
+/// A run whose advances are out of step with its text cannot be measured; a tilde that
+/// opens a word stays, a dedicated spacing accent still folds.
+#[test]
+fn unmeasurable_word_opening_tilde_stays_a_character() {
+    let mut tilde = measured_span("~half", &[0.0, 5.0, 10.0, 14.5, 16.5], &[5.0, 5.0, 4.5, 2.0, 4.5]);
+    tilde.char_widths.truncate(3);
+    let mut acute = merged_acute_ecole();
+    acute.char_widths.truncate(3);
+
+    assert_eq!(composed(vec![tilde], &HashMap::new()), ["~half"]);
+    assert_eq!(composed(vec![acute], &HashMap::new()), ["\u{c9}cole"]);
+}
+
+/// The next run keeps its left edge right of the run it gave its accent to, even when the
+/// page's chars place its letter inside that run.
+#[test]
+fn folded_run_does_not_move_left_over_the_previous_run() {
+    let mut spans = plos_fro_hlich();
+
+    PdfDocument::apply_combining_mark_composition(
+        &mut spans,
+        &anchored(1, (43.71, 3.16), (40.25, 3.0), Some((43.25, 4.08))),
+    );
+
+    assert_eq!(spans[1].text, "hlich");
+    assert!((spans[1].bbox.x - (43.71 + 3.16)).abs() < 1e-4, "{}", spans[1].bbox.x);
+}
+
+fn page_char(glyph: char, origin_x: f32, origin_y: f32, width: f32, rotation_degrees: f32) -> crate::layout::TextChar {
+    crate::layout::TextChar {
+        char: glyph,
+        bbox: crate::geometry::Rect::new(origin_x, origin_y, width, 8.5),
+        font_name: "F1".into(),
+        font_size: 10.0,
+        font_weight: crate::layout::FontWeight::Normal,
+        color: crate::layout::Color::black(),
+        mcid: None,
+        is_italic: false,
+        is_monospace: false,
+        origin_x,
+        origin_y,
+        rotation_degrees,
+        advance_width: width,
+        rendered_advance: width,
+        ascent: 7.2,
+        descent: -2.1,
+        matrix: None,
+    }
+}
+
+/// The accent and its letters are matched by character on the run's baseline, upright,
+/// nearest where the run places them: the next letter where the accent's advance puts the
+/// pen, so an `h` ending the previous run is not taken for it.
+#[test]
+fn accent_anchors_pick_the_nearest_upright_glyph_on_the_baseline() {
+    let spans = vec![
+        measured_span("Fah", &[30.0, 36.11, 40.0], &[6.11, 3.89, 3.71]),
+        measured_span(
+            "\u{a8}hlich",
+            &[43.71, 47.65, 51.9, 53.9, 56.06, 59.48],
+            &[3.94, 4.25, 2.0, 2.16, 3.42, 4.25],
+        ),
+    ];
+    let chars = vec![
+        page_char('h', 40.0, 98.93, 3.71, 0.0),
+        page_char('\u{a8}', 43.7, 98.93, 3.16, 90.0),
+        page_char('\u{a8}', 43.71, 108.0, 3.16, 0.0),
+        page_char('\u{a8}', 43.9, 98.93, 3.16, 0.0),
+        page_char('h', 47.65, 98.93, 4.25, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors.keys().collect::<Vec<_>>(), [&1]);
+    let run = anchors[&1];
+    assert_eq!(run.mark, Some((43.9, 3.16)));
+    assert_eq!(run.next_letter, Some((47.65, 4.25)));
+    assert_eq!(run.previous_letter, Some((40.0, 3.71)));
+}
