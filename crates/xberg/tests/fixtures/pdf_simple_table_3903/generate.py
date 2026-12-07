@@ -2,18 +2,23 @@
 
 The reported files hold a short German table under a heading and an intro paragraph, with a
 closing paragraph right below it. Three of its cells start with a lowercase word ("ca. 6
-Wochen", "bei vollständigen Unterlagen"). Two variants reproduce what the extractor got wrong:
+Wochen", "bei vollständigen Unterlagen").
 
 - `tagged.pdf.gz`: the LibreOffice layout (no rules), tagged with `Table`/`THead`/`TBody`/
   `TR`/`TH`/`TD` and a nested block element in every cell. Only the structure tree shows it is a
   table.
 - `ruled.pdf.gz`: the WeasyPrint layout, untagged, with each cell's four sides drawn as
   separate 0.75 pt segments that overlap at the corners.
+- `tagged-suspects.pdf.gz`: `tagged.pdf.gz` with `/MarkInfo << /Suspects true >>`.
+- `tagged-layout.pdf.gz`: a tagged two-by-two `Table` that only lays out four paragraphs.
+- `tagged-and-untagged.pdf.gz`: the tagged table, and below it an untagged, unruled numeric
+  table in Courier, a shape the heuristic table pass detects.
 """
 
 from __future__ import annotations
 
 import gzip
+from dataclasses import dataclass
 from pathlib import Path
 
 PAGE_WIDTH = 595.276
@@ -28,6 +33,52 @@ BODY = (
     ("2\u20133 Personen", "ca. 7 Wochen", "\u2013"),
     ("4 Personen und mehr", "ca. 8 Wochen", "Nachweise für jedes Mitglied"),
 )
+LAYOUT = (
+    (
+        ("The office opens at nine.", "Applications are read in order."),
+        ("Bring every certificate.", "Copies are not accepted."),
+    ),
+    (
+        ("A decision is sent by post.", "It names the officer in charge."),
+        ("Appeals go to the regional board.", "They must be written."),
+    ),
+)
+NUMERIC = (
+    ("Region", "2021", "2022", "2023"),
+    ("North", "1,204", "1,318", "1,422"),
+    ("East", "984", "1,051", "1,107"),
+    ("South", "1,530", "1,612", "1,744"),
+    ("West", "872", "915", "968"),
+    ("Central", "2,310", "2,452", "2,601"),
+    ("Coast", "655", "702", "748"),
+)
+
+
+@dataclass
+class Text:
+    """One text run: font resource, size, baseline origin and text."""
+
+    font: str
+    size: float
+    x: float
+    y: float
+    value: str
+
+
+@dataclass
+class Leaf:
+    """A structure element holding the runs of one marked-content sequence."""
+
+    role: str
+    runs: tuple[Text, ...]
+
+
+@dataclass
+class Grid:
+    """A `Table` element: `header_rows` rows under `THead`, the rest under `TBody`."""
+
+    rows: tuple[tuple[Leaf, ...], ...]
+    header_rows: int
 
 
 def literal(value: str) -> str:
@@ -36,29 +87,49 @@ def literal(value: str) -> str:
     return f"({escaped})"
 
 
-def run(font: str, size: float, x: float, y: float, value: str, *, mcid: int | None = None) -> str:
-    text = f"BT /{font} {size} Tf 1 0 0 1 {x:.3f} {y:.3f} Tm {literal(value)} Tj ET"
-    if mcid is None:
-        return text
-    return f"/P <</MCID {mcid}>> BDC {text} EMC"
+def show(run: Text) -> str:
+    return f"BT /{run.font} {run.size} Tf 1 0 0 1 {run.x:.3f} {run.y:.3f} Tm {literal(run.value)} Tj ET"
 
 
-def tagged_page() -> str:
+def issue_blocks() -> list[Leaf | Grid]:
     """LibreOffice's geometry: columns at 58.2, 195.1 and 315.5 pt, 16.8 pt row pitch."""
     columns = (58.2, 195.1, 315.5)
-    commands = [
-        "0 g",
-        run("F2", 24, 56.8, 778.989, HEADING, mcid=0),
-        run("F1", 12, 56.8, 756.189, INTRO, mcid=1),
-    ]
-    mcid = 2
+    rows = []
     for row, cells in enumerate((HEADER, *BODY)):
         baseline = 731.589 - row * 16.8
-        for x, cell in zip(columns, cells, strict=True):
-            commands.append(run("F2" if row == 0 else "F1", 12, x, baseline, cell, mcid=mcid))
-            mcid += 1
-    commands.append(run("F1", 12, 56.8, 665.789, CLOSING, mcid=mcid))
-    return "\n".join(commands)
+        font = "F2" if row == 0 else "F1"
+        rows.append(
+            tuple(Leaf("P", (Text(font, 12, x, baseline, cell),)) for x, cell in zip(columns, cells, strict=True))
+        )
+    return [
+        Leaf("H1", (Text("F2", 24, 56.8, 778.989, HEADING),)),
+        Leaf("P", (Text("F1", 12, 56.8, 756.189, INTRO),)),
+        Grid(tuple(rows), header_rows=1),
+        Leaf("P", (Text("F1", 12, 56.8, 665.789, CLOSING),)),
+    ]
+
+
+def layout_blocks() -> list[Leaf | Grid]:
+    rows = []
+    for row, cells in enumerate(LAYOUT):
+        top = 740.0 - row * 60.0
+        rows.append(
+            tuple(
+                Leaf("P", tuple(Text("F1", 11, x, top - line * 14.0, sentence) for line, sentence in enumerate(cell)))
+                for x, cell in zip((56.8, 310.0), cells, strict=True)
+            )
+        )
+    return [Leaf("H1", (Text("F2", 24, 56.8, 778.989, "Opening hours"),)), Grid(tuple(rows), header_rows=0)]
+
+
+def numeric_commands() -> str:
+    """Unmarked runs: 8 pt Courier, 12 pt row pitch, columns 70 pt apart."""
+    columns = (60.0, 130.0, 200.0, 270.0)
+    return "\n".join(
+        show(Text("F3", 8, x, 560.0 - row * 12.0, cell))
+        for row, cells in enumerate(NUMERIC)
+        for x, cell in zip(columns, cells, strict=True)
+    )
 
 
 def ruled_page() -> str:
@@ -78,106 +149,120 @@ def ruled_page() -> str:
             if column == len(rules_x) - 2:
                 commands.append(f"{right:.3f} {top + half:.3f} m {right:.3f} {bottom - half:.3f} l S")
     commands.append("0 g")
-    commands.append(run("F2", 24, 62.25, 747.025, HEADING))
-    commands.append(run("F1", 12, 62.25, 714.146, INTRO))
+    commands.append(show(Text("F2", 24, 62.25, 747.025, HEADING)))
+    commands.append(show(Text("F1", 12, 62.25, 714.146, INTRO)))
     columns = (69.0, 212.227, 340.125)
     for row, cells in enumerate((HEADER, *BODY)):
         baseline = 684.298 - row * 20.719
         for x, cell in zip(columns, cells, strict=True):
-            commands.append(run("F2" if row == 0 else "F1", 12, x, baseline, cell))
-    commands.append(run("F1", 12, 62.25, 592.423, CLOSING))
+            commands.append(show(Text("F2" if row == 0 else "F1", 12, x, baseline, cell)))
+    commands.append(show(Text("F1", 12, 62.25, 592.423, CLOSING)))
     return "\n".join(commands)
 
 
-def struct_tree(page: int, first: int) -> list[bytes]:
-    """Objects `first`.. of a `Document` tree whose leaves name MCIDs on page object `page`."""
-    objects: list[bytes] = []
+class Objects:
+    """PDF objects numbered from `first`; a number can be reserved before its body is known."""
 
-    def add(body: str) -> int:
-        objects.append(body.encode("ascii"))
-        return first + len(objects) - 1
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.bodies: list[bytes] = []
 
-    def elem(role: str, parent: int, kids: str) -> int:
-        return add(f"<< /Type /StructElem /S /{role} /P {parent} 0 R /Pg {page} 0 R /K {kids} >>")
+    def reserve(self) -> int:
+        """Take the next object number; its body is set later."""
+        self.bodies.append(b"")
+        return self.first + len(self.bodies) - 1
 
-    root = first
-    document = first + 1
-    add(f"<< /Type /StructTreeRoot /K {document} 0 R /ParentTree {first + 2} 0 R /ParentTreeNextKey 1 >>")
-    # Children are added after their parents, so their numbers are reserved up front. ~keep
-    objects.append(b"")
-    objects.append(b"")
-    leaves: list[int] = []
-    heading = elem("H1", document, "0")
-    intro = elem("P", document, "1")
-    table = first + len(objects)
-    objects.append(b"")
-    groups = []
-    mcid = 2
-    for group, rows in (("THead", (HEADER,)), ("TBody", BODY)):
-        group_number = first + len(objects)
-        objects.append(b"")
-        row_numbers = []
-        for cells in rows:
-            row_number = first + len(objects)
-            objects.append(b"")
-            cell_numbers = []
-            for _ in cells:
-                cell_number = first + len(objects)
-                objects.append(b"")
-                block = elem("P", cell_number, str(mcid))
-                leaves.append(block)
-                objects[cell_number - first] = (
-                    f"<< /Type /StructElem /S /{'TH' if group == 'THead' else 'TD'} /P {row_number} 0 R "
-                    f"/Pg {page} 0 R /K [{block} 0 R] >>"
-                ).encode("ascii")
-                cell_numbers.append(cell_number)
-                mcid += 1
-            kids = " ".join(f"{number} 0 R" for number in cell_numbers)
-            objects[row_number - first] = (
-                f"<< /Type /StructElem /S /TR /P {group_number} 0 R /Pg {page} 0 R /K [{kids}] >>"
-            ).encode("ascii")
-            row_numbers.append(row_number)
-        kids = " ".join(f"{number} 0 R" for number in row_numbers)
-        objects[group_number - first] = (
-            f"<< /Type /StructElem /S /{group} /P {table} 0 R /Pg {page} 0 R /K [{kids}] >>"
-        ).encode("ascii")
-        groups.append(group_number)
-    kids = " ".join(f"{number} 0 R" for number in groups)
-    objects[table - first] = (f"<< /Type /StructElem /S /Table /P {document} 0 R /Pg {page} 0 R /K [{kids}] >>").encode(
-        "ascii"
+    def set(self, number: int, body: str) -> None:
+        """Fill a reserved object."""
+        self.bodies[number - self.first] = body.encode("ascii")
+
+    def add(self, body: str) -> int:
+        """Append an object whose body is known."""
+        number = self.reserve()
+        self.set(number, body)
+        return number
+
+
+def tagged_document(blocks: list[Leaf | Grid], page: int, first: int) -> tuple[str, list[bytes]]:
+    """The content stream for `blocks` and the structure tree objects numbered from `first`."""
+    objects = Objects(first)
+    root = objects.reserve()
+    document = objects.reserve()
+    parent_tree = objects.reserve()
+    commands = ["0 g"]
+    owners: list[int] = []
+
+    def elem(role: str, parent: int, kids: str) -> str:
+        return f"<< /Type /StructElem /S /{role} /P {parent} 0 R /Pg {page} 0 R /K {kids} >>"
+
+    def leaf(block: Leaf, parent: int) -> int:
+        mcid = len(owners)
+        commands.append(f"/P <</MCID {mcid}>> BDC " + " ".join(show(run) for run in block.runs) + " EMC")
+        number = objects.add(elem(block.role, parent, str(mcid)))
+        owners.append(number)
+        return number
+
+    def refs(numbers: list[int]) -> str:
+        return "[" + " ".join(f"{number} 0 R" for number in numbers) + "]"
+
+    def grid(block: Grid, parent: int) -> int:
+        table = objects.reserve()
+        groups = []
+        sections = (("THead", block.rows[: block.header_rows]), ("TBody", block.rows[block.header_rows :]))
+        for group_role, rows in sections:
+            if not rows:
+                continue
+            group = objects.reserve()
+            row_numbers = []
+            for row in rows:
+                row_number = objects.reserve()
+                cells = []
+                for cell in row:
+                    cell_number = objects.reserve()
+                    child = leaf(cell, cell_number)
+                    objects.set(cell_number, elem("TH" if group_role == "THead" else "TD", row_number, refs([child])))
+                    cells.append(cell_number)
+                objects.set(row_number, elem("TR", group, refs(cells)))
+                row_numbers.append(row_number)
+            objects.set(group, elem(group_role, table, refs(row_numbers)))
+            groups.append(group)
+        objects.set(table, elem("Table", parent, refs(groups)))
+        return table
+
+    kids = [grid(block, document) if isinstance(block, Grid) else leaf(block, document) for block in blocks]
+    objects.set(
+        root, f"<< /Type /StructTreeRoot /K {document} 0 R /ParentTree {parent_tree} 0 R /ParentTreeNextKey 1 >>"
     )
-    closing = elem("P", document, str(mcid))
-    objects[document - first] = (
-        f"<< /Type /StructElem /S /Document /P {root} 0 R /K [{heading} 0 R {intro} 0 R {table} 0 R {closing} 0 R] >>"
-    ).encode("ascii")
-    owners = [heading, intro, *leaves, closing]
-    marks = " ".join(f"{number} 0 R" for number in owners)
-    objects[first + 2 - first] = f"<< /Nums [0 [{marks}]] >>".encode("ascii")
-    return objects
+    objects.set(document, f"<< /Type /StructElem /S /Document /P {root} 0 R /K {refs(kids)} >>")
+    objects.set(parent_tree, f"<< /Nums [0 {refs(owners)}] >>")
+    return "\n".join(commands), objects.bodies
 
 
-def pdf(commands: str, tagged: bool) -> bytes:
+def pdf(commands: str, structure: list[bytes] | None = None, *, suspects: bool = False) -> bytes:
     stream = commands.encode("latin-1")
+    tagged = structure is not None
     page_extra = b" /StructParents 0" if tagged else b""
     catalog = b"<< /Type /Catalog /Pages 2 0 R"
     if tagged:
-        catalog += b" /MarkInfo << /Marked true >> /StructTreeRoot 7 0 R"
+        mark_info = b"/Marked true /Suspects true" if suspects else b"/Marked true"
+        catalog += b" /MarkInfo << " + mark_info + b" >> /StructTreeRoot 8 0 R"
     catalog += b" >>"
     objects = [
         catalog,
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] /Resources "
-            "<< /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R"
+            "<< /Font << /F1 4 0 R /F2 5 0 R /F3 7 0 R >> >> /Contents 6 0 R"
         ).encode("ascii")
         + page_extra
         + b" >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
         f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
     ]
-    if tagged:
-        objects.extend(struct_tree(3, 7))
+    if structure is not None:
+        objects.extend(structure)
     raw = bytearray(b"%PDF-1.7\n")
     offsets = []
     for index, obj in enumerate(objects, 1):
@@ -191,6 +276,13 @@ def pdf(commands: str, tagged: bool) -> bytes:
     return bytes(raw)
 
 
+def tagged_pdf(blocks: list[Leaf | Grid], *, untagged: str = "", suspects: bool = False) -> bytes:
+    commands, structure = tagged_document(blocks, page=3, first=8)
+    if untagged:
+        commands += "\n" + untagged
+    return pdf(commands, structure, suspects=suspects)
+
+
 def write(folder: Path, name: str, data: bytes) -> None:
     compressed = bytearray(gzip.compress(data, compresslevel=6, mtime=0))
     # Python writes OS 255; `gzip -n` writes OS 3. ~keep
@@ -200,8 +292,11 @@ def write(folder: Path, name: str, data: bytes) -> None:
 
 def main() -> None:
     folder = Path(__file__).resolve().parent
-    write(folder, "tagged.pdf.gz", pdf(tagged_page(), tagged=True))
-    write(folder, "ruled.pdf.gz", pdf(ruled_page(), tagged=False))
+    write(folder, "tagged.pdf.gz", tagged_pdf(issue_blocks()))
+    write(folder, "ruled.pdf.gz", pdf(ruled_page()))
+    write(folder, "tagged-suspects.pdf.gz", tagged_pdf(issue_blocks(), suspects=True))
+    write(folder, "tagged-layout.pdf.gz", tagged_pdf(layout_blocks()))
+    write(folder, "tagged-and-untagged.pdf.gz", tagged_pdf(issue_blocks(), untagged=numeric_commands()))
 
 
 if __name__ == "__main__":
