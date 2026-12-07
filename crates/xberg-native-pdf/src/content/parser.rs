@@ -6703,6 +6703,11 @@ mod tests {
             find_preceding_marked_content(unclosed, unclosed.len() - 2),
             unclosed.len() - 2
         );
+        let stray_close = b"4 4.29 cm /P << /MCID 1 ) >> BDC BT";
+        assert_eq!(
+            find_preceding_marked_content(stray_close, stray_close.len() - 2),
+            stray_close.len() - 2
+        );
         for tag_not_a_name in [
             &b"4 4.29 cm << /A 1 >> BMC BT"[..],
             b"4 4.29 cm << /A 1 >> << /B 2 >> BDC BT",
