@@ -1580,7 +1580,7 @@ fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanRes
 /// executed and its text is lost (xberg-io/xberg#3384). Returns `pos` when no
 /// name precedes the operator.
 fn do_operand_start(data: &[u8], pos: usize) -> usize {
-    name_start(data, whitespace_start(data, pos, 0), 0).unwrap_or(pos)
+    name_start(data, whitespace_start(data, pos)).unwrap_or(pos)
 }
 
 fn find_region_start(data: &[u8], pos: usize) -> (usize, bool) {
@@ -1690,7 +1690,8 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
                 // mid-operand-list. A BDC takes a tag name and a properties name
                 // or dictionary, a BMC takes a tag name. ~keep
                 let operands = if data[i - 1] == b'D' { 2 } else { 1 };
-                return marked_content_operands_start(data, op_start, scan_start, operands).unwrap_or(pos);
+                return marked_content_operands_start(&data[scan_start..], op_start - scan_start, operands)
+                    .map_or(pos, |start| scan_start + start);
             }
         }
     }
@@ -1698,54 +1699,55 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
 }
 
 /// Start of the `operands` operands that end just before `op_start`, found by
-/// walking back over whitespace, names and balanced `<< >>` dictionaries, with
-/// `floor` as the lowest offset the walk may reach. Only the operand walked
-/// first may be a dictionary: it is the properties of a BDC, and the tag before
-/// it is a name. `None` when an operand is not of its kind or lies below `floor`.
-fn marked_content_operands_start(data: &[u8], op_start: usize, floor: usize, operands: usize) -> Option<usize> {
+/// walking back over whitespace, names and balanced `<< >>` dictionaries. Only
+/// the operand walked first may be a dictionary: it is the properties of a BDC,
+/// and the tag before it is a name. `None` when an operand is not of its kind or
+/// does not start inside `data`.
+fn marked_content_operands_start(data: &[u8], op_start: usize, operands: usize) -> Option<usize> {
     let mut start = op_start;
     for operand in 0..operands {
-        let end = whitespace_start(data, start, floor);
+        let end = whitespace_start(data, start);
         let is_properties = operand + 1 < operands;
-        start = if is_properties && data[floor..end].ends_with(b">>") {
-            dictionary_start(data, end, floor)?
+        start = if is_properties && data[..end].ends_with(b">>") {
+            dictionary_start(data, end)?
         } else {
-            name_start(data, end, floor)?
+            name_start(data, end)?
         };
     }
     Some(start)
 }
 
-/// Start of the whitespace run that ends at `end`, no lower than `floor`.
-fn whitespace_start(data: &[u8], end: usize, floor: usize) -> usize {
+/// Start of the whitespace run that ends at `end`.
+fn whitespace_start(data: &[u8], end: usize) -> usize {
     let mut start = end;
-    while start > floor && data[start - 1].is_ascii_whitespace() {
+    while start > 0 && data[start - 1].is_ascii_whitespace() {
         start -= 1;
     }
     start
 }
 
 /// Offset of the `/` that opens the name ending at `end`.
-fn name_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+fn name_start(data: &[u8], end: usize) -> Option<usize> {
     let mut start = end;
-    while start > floor && !is_boundary(data[start - 1]) {
+    while start > 0 && !is_boundary(data[start - 1]) {
         start -= 1;
     }
-    (start > floor && data[start - 1] == b'/').then(|| start - 1)
+    (start > 0 && data[start - 1] == b'/').then(|| start - 1)
 }
 
-/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`: the lowest `<<` at or
-/// above `floor` from which one dictionary, read forward, closes exactly at `end`. The forward read skips
-/// literal strings, hex strings and comments, so a delimiter inside a property value such as
-/// `/ActualText (a >> b)` is not counted.
-fn dictionary_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
-    (floor..end.saturating_sub(1))
+/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`: the lowest `<<` from
+/// which one dictionary, read forward, closes exactly at `end`. The forward read skips literal strings,
+/// hex strings and comments, so a delimiter inside a property value such as `/ActualText (a >> b)` is
+/// not counted.
+fn dictionary_start(data: &[u8], end: usize) -> Option<usize> {
+    (0..end.saturating_sub(1))
         .filter(|&start| data[start..].starts_with(b"<<"))
         .find(|&start| dictionary_end(&data[..end], start) == Some(end))
 }
 
 /// Offset just past the `>>` that closes the dictionary opened by the `<<` at `start`. `None` when the
-/// dictionary is not closed within `data`, or when a `)` closes no string.
+/// dictionary is not closed within `data`, or when a `)` closes no string. The read returns as the
+/// depth comes back to zero, so a `>>` never finds the depth at zero.
 fn dictionary_end(data: &[u8], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = start;
@@ -1756,7 +1758,7 @@ fn dictionary_end(data: &[u8], start: usize) -> Option<usize> {
                 i += 2;
             }
             b'>' if data.get(i + 1) == Some(&b'>') => {
-                depth = depth.checked_sub(1)?;
+                depth -= 1;
                 i += 2;
                 if depth == 0 {
                     return Some(i);
@@ -6659,6 +6661,11 @@ mod tests {
     }
 
     #[test]
+    fn test_prescan_keeps_a_cm_whose_operator_opens_the_bdc_line() {
+        assert_wrapped_cm_survives(b"1 0 0 1 4 4.29\ncm /P << /MCID 1 >> BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+    }
+
+    #[test]
     fn test_prescan_keeps_a_cm_before_a_bdc_with_a_property_name() {
         assert_wrapped_cm_survives(b"1 0 0 1\n4 4.29 cm /P /MC0 BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
     }
@@ -6748,6 +6755,7 @@ mod tests {
         assert_eq!(do_operand_start(b"/Fm0 Do", 5), 0);
         assert_eq!(do_operand_start(b"q /Fm0\nDo", 7), 2);
         assert_eq!(do_operand_start(b"7 Do", 2), 2);
+        assert_eq!(do_operand_start(b" Do", 1), 1);
     }
 
     #[test]
