@@ -34,6 +34,10 @@ pub enum TemporalPipelineError {
     #[error("object not found in storage: {0}")]
     ObjectNotFound(String),
 
+    /// The execution does not exist or is not an Xberg extraction job.
+    #[error("extraction job not found: {0}")]
+    JobNotFound(String),
+
     /// Transient or transport-level S3/MinIO error (retryable).
     #[error("object storage error: {0}")]
     Storage(String),
@@ -55,9 +59,11 @@ impl TemporalPipelineError {
     /// Classify whether Temporal should retry this error.
     pub fn retryability(&self) -> Retryability {
         match self {
-            Self::Config(_) | Self::InvalidInput(_) | Self::ObjectNotFound(_) | Self::Codec(_) => {
-                Retryability::NonRetryable
-            }
+            Self::Config(_)
+            | Self::InvalidInput(_)
+            | Self::ObjectNotFound(_)
+            | Self::JobNotFound(_)
+            | Self::Codec(_) => Retryability::NonRetryable,
             Self::Storage(_) | Self::Temporal(_) => Retryability::Retryable,
             Self::Xberg(err) => classify_xberg_error(err),
         }
@@ -69,6 +75,7 @@ impl TemporalPipelineError {
             Self::Config(_) => "XbergConfigError",
             Self::InvalidInput(_) => "XbergInvalidInput",
             Self::ObjectNotFound(_) => "XbergObjectNotFound",
+            Self::JobNotFound(_) => "XbergJobNotFound",
             Self::Storage(_) => "XbergStorageError",
             Self::Codec(_) => "XbergCodecError",
             Self::Temporal(_) => "XbergTemporalError",

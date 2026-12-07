@@ -193,8 +193,8 @@ pub struct ApiState {
     /// while `ApiState` must be `Clone + Sync` for Axum's state requirement.
     /// The lock is held only long enough to clone the service.
     pub extraction_service: Arc<Mutex<BoxCloneService<ExtractionRequest, ExtractedDocument, XbergError>>>,
-    /// In-memory job store for async extraction polling.
-    #[cfg(feature = "api")]
+    /// In-memory job store for API unit tests.
+    #[cfg(all(test, feature = "api"))]
     pub job_store: Arc<super::jobs::JobStore>,
     /// Fallback timeout, in seconds, applied to a `POST /extract-async` job whose effective
     /// config does not pin down `extraction_timeout_secs` — copied from

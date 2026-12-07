@@ -786,7 +786,8 @@ pub struct ArchiveBudget {
 impl ArchiveBudget {
     /// A budget for one extraction: `max_archive_size` decompressed bytes and
     /// `max_content_size` bytes of nested child output across all nesting levels.
-    pub(crate) fn new(limits: &SecurityLimits) -> Self {
+    #[doc(hidden)]
+    pub fn new(limits: &SecurityLimits) -> Self {
         Self {
             max_decompressed: limits.max_archive_size,
             decompressed: std::sync::atomic::AtomicUsize::new(0),

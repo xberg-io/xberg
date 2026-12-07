@@ -146,10 +146,11 @@ pub fn create_router_with_auth(config: ExtractionConfig, limits: ApiSizeLimits, 
 /// `server_config` into `ApiState` — in particular `job_timeout_secs` — is unit-testable
 /// without building a full router.
 ///
-/// Async jobs extract under their own limit of `max_concurrent_requests` slots (`0` leaves it
-/// unbounded, like the request limit). It is separate from the request limiter so a queued job
-/// never blocks a submission or a synchronous request.
-fn build_api_state(config: ExtractionConfig, server_config: &ServerConfig, max_concurrent_requests: usize) -> ApiState {
+fn build_api_state(
+    config: ExtractionConfig,
+    server_config: &ServerConfig,
+    _max_concurrent_requests: usize,
+) -> ApiState {
     // Fallback for embedders that only ever use this built-in router: install the
     // Prometheus-backed meter provider before the extraction service (and therefore the
     // `telemetry::metrics::get_metrics()` `OnceLock`) is built below. Callers who construct
@@ -170,9 +171,9 @@ fn build_api_state(config: ExtractionConfig, server_config: &ServerConfig, max_c
     ApiState {
         default_config: Arc::new(config),
         extraction_service: Arc::new(std::sync::Mutex::new(extraction_service)),
-        #[cfg(feature = "api")]
+        #[cfg(all(test, feature = "api"))]
         job_store: Arc::new(super::jobs::JobStore::with_execution_slots(
-            (max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests))),
+            (_max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(_max_concurrent_requests))),
         )),
         #[cfg(feature = "api")]
         job_timeout_secs: server_config.job_timeout_secs,

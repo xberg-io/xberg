@@ -45,12 +45,12 @@ impl ObjectRef {
 
     /// Parse an `s3://bucket/key` URI.
     pub fn parse_s3_uri(uri: &str) -> TemporalResult<Self> {
-        let rest = uri.strip_prefix("s3://").ok_or_else(|| {
-            TemporalPipelineError::InvalidInput(format!("expected s3:// URI, got '{uri}'"))
-        })?;
-        let (bucket, key) = rest.split_once('/').ok_or_else(|| {
-            TemporalPipelineError::InvalidInput(format!("s3:// URI missing object key: '{uri}'"))
-        })?;
+        let rest = uri
+            .strip_prefix("s3://")
+            .ok_or_else(|| TemporalPipelineError::InvalidInput(format!("expected s3:// URI, got '{uri}'")))?;
+        let (bucket, key) = rest
+            .split_once('/')
+            .ok_or_else(|| TemporalPipelineError::InvalidInput(format!("s3:// URI missing object key: '{uri}'")))?;
         let bucket = bucket.trim();
         let key = key.trim_start_matches('/');
         if bucket.is_empty() || key.is_empty() {
@@ -73,6 +73,11 @@ pub trait BlobStore: Send + Sync + 'static {
 
     /// Upload `data` under `key` (overwriting if present).
     async fn put_bytes(&self, key: &str, data: Bytes) -> TemporalResult<ObjectRef>;
+
+    /// Canonical reference for a managed object key.
+    fn object_ref(&self, key: &str) -> TemporalResult<ObjectRef> {
+        Ok(ObjectRef::new(self.bucket(), key))
+    }
 
     /// Download all bytes stored at `key`.
     async fn get_bytes(&self, key: &str) -> TemporalResult<Bytes>;
@@ -108,7 +113,7 @@ pub trait BlobStore: Send + Sync + 'static {
         let hash = blake3::hash(&data).to_hex().to_string();
         let key = format!("inputs/{hash}");
         if self.exists(&key).await? {
-            return Ok((ObjectRef::new(self.bucket(), key), hash));
+            return Ok((self.object_ref(&key)?, hash));
         }
         let obj_ref = self.put_bytes(&key, data).await?;
         Ok((obj_ref, hash))
@@ -213,6 +218,10 @@ impl BlobStore for ObjectStoreBlobStore {
         &self.bucket
     }
 
+    fn object_ref(&self, key: &str) -> TemporalResult<ObjectRef> {
+        Ok(ObjectRef::new(&self.bucket, self.full_path(key)?.as_ref()))
+    }
+
     async fn put_bytes(&self, key: &str, data: Bytes) -> TemporalResult<ObjectRef> {
         let path = self.full_path(key)?;
         self.store
@@ -257,7 +266,9 @@ impl BlobStore for ObjectStoreBlobStore {
         let path = self.full_path(key)?;
         match self.store.delete(&path).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
-            Err(other) => Err(TemporalPipelineError::Storage(format!("delete '{key}' failed: {other}"))),
+            Err(other) => Err(TemporalPipelineError::Storage(format!(
+                "delete '{key}' failed: {other}"
+            ))),
         }
     }
 
@@ -269,10 +280,7 @@ impl BlobStore for ObjectStoreBlobStore {
             .try_collect()
             .await
             .map_err(|e| TemporalPipelineError::Storage(format!("list '{prefix}' failed: {e}")))?;
-        Ok(metas
-            .into_iter()
-            .map(|m| (m.location.to_string(), m.size))
-            .collect())
+        Ok(metas.into_iter().map(|m| (m.location.to_string(), m.size)).collect())
     }
 }
 
@@ -377,11 +385,11 @@ mod tests {
 
     #[tokio::test]
     async fn in_memory_store_round_trip_and_staging() {
-        let store = Arc::new(ObjectStoreBlobStore::in_memory("xberg-test"));
+        let store = Arc::new(ObjectStoreBlobStore::in_memory_with_prefix("xberg-test", "test-run"));
         let payload = Bytes::from_static(b"hello xberg temporal");
         let (obj_ref, hash) = store.stage_input_bytes(payload.clone()).await.unwrap();
         assert_eq!(obj_ref.bucket, "xberg-test");
-        assert_eq!(obj_ref.key, format!("inputs/{hash}"));
+        assert_eq!(obj_ref.key, format!("test-run/inputs/{hash}"));
         assert_eq!(store.get_bytes(&obj_ref.key).await.unwrap(), payload);
 
         // Staging identical bytes is idempotent.

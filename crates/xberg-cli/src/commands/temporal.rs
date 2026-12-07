@@ -4,8 +4,8 @@ use std::io::Read;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use bytes::Bytes;
 use xberg::ExtractionConfig;
+use xberg::engine::seams::{ExternalCancelOutcome, PipelineExecutor};
 use xberg_temporal::{RuntimeConfig, WorkerRunOptions, XbergTemporalClient, run_worker};
 
 use crate::WireFormat;
@@ -60,43 +60,31 @@ pub fn extract_async_command(
     format: WireFormat,
 ) -> Result<()> {
     let client = init_temporal_executor(&config)?;
-    let workflow_id = xberg::core::runtime::block_on_shared_runtime(
-        async move {
-            match input {
-                ExtractInputSource::Stdin => {
-                    let mut buf = Vec::new();
-                    std::io::stdin()
-                        .read_to_end(&mut buf)
-                        .context("Failed to read document bytes from stdin")?;
-                    client
-                        .stage_and_start_extraction(Bytes::from(buf), None, mime_type, config, None)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e}"))
-                }
-                ExtractInputSource::Uri(uri) => {
-                    if uri.starts_with("s3://") {
-                        let filename = uri.rsplit('/').next().map(ToString::to_string);
-                        client
-                            .start_extraction_from_s3(uri, filename, mime_type, config, None)
-                            .await
-                            .map_err(|e| anyhow::anyhow!("{e}"))
-                    } else {
-                        let local = crate::commands::extract::uri_to_local_path(&uri)?;
-                        let raw = tokio::fs::read(&local)
-                            .await
-                            .with_context(|| format!("Failed to read '{}'", local.display()))?;
-                        let filename = local.file_name().and_then(|n| n.to_str()).map(ToString::to_string);
-                        client
-                            .stage_and_start_extraction(Bytes::from(raw), filename, mime_type, config, None)
-                            .await
-                            .map_err(|e| anyhow::anyhow!("{e}"))
-                    }
-                }
+    let mut input = match input {
+        ExtractInputSource::Stdin => {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut bytes)
+                .context("Failed to read document bytes from stdin")?;
+            if bytes.is_empty() {
+                anyhow::bail!("No input received from stdin.");
             }
-        },
-        None,
+            xberg::ExtractInput::from_bytes(bytes, "application/octet-stream", None)
+        }
+        ExtractInputSource::Uri(uri) => xberg::ExtractInput::from_uri(uri),
+    };
+    if mime_type.is_some() {
+        input.mime_type = mime_type;
+    }
+    let workflow_id = xberg::core::runtime::block_on_shared_runtime(
+        xberg::engine::seams::PipelineExecutor::submit_async(
+            &*client,
+            vec![xberg::ExtractInputWithOptions::new(input)],
+            &config,
+        ),
+        config.concurrency.as_ref(),
     )
-    .map_err(|e| anyhow::anyhow!("{e}"))??;
+    .map_err(|error| anyhow::anyhow!("{error}"))??;
 
     match format {
         WireFormat::Text => println!("{workflow_id}"),
@@ -107,17 +95,17 @@ pub fn extract_async_command(
             );
         }
         WireFormat::Toon => {
-            println!("{}", serde_toon::to_string(&serde_json::json!({ "job_id": workflow_id }))?);
+            println!(
+                "{}",
+                serde_toon::to_string(&serde_json::json!({ "job_id": workflow_id }))?
+            );
         }
     }
     Ok(())
 }
 
 /// Query status (and optionally download the completed result) for a Temporal workflow job.
-#[expect(
-    clippy::print_stdout,
-    reason = "job status output is written to stdout"
-)]
+#[expect(clippy::print_stdout, reason = "job status output is written to stdout")]
 pub fn job_status_command(job_id: String, include_result: bool, format: WireFormat) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let status = rt.block_on(async {
@@ -162,18 +150,16 @@ pub fn job_status_command(job_id: String, include_result: bool, format: WireForm
 }
 
 /// Request cooperative cancellation of a Temporal workflow job.
-#[expect(
-    clippy::print_stdout,
-    reason = "cancellation acknowledgement is written to stdout"
-)]
+#[expect(clippy::print_stdout, reason = "cancellation acknowledgement is written to stdout")]
 pub fn job_cancel_command(job_id: String) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async {
         let client = init_temporal_executor_async().await?;
-        client
-            .cancel_job(&job_id)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))
+        match PipelineExecutor::cancel_job(client.as_ref(), &job_id).await? {
+            ExternalCancelOutcome::Cancelled(_) => Ok(()),
+            ExternalCancelOutcome::NotFound => anyhow::bail!("Job '{job_id}' was not found"),
+            ExternalCancelOutcome::Conflict(status) => anyhow::bail!("Job '{job_id}' is already {}", status.state),
+        }
     })?;
     println!("Cancellation requested for job '{job_id}'");
     Ok(())

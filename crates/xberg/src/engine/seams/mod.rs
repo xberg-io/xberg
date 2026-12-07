@@ -27,7 +27,7 @@ mod model_provider;
 
 pub use cache::{CacheBackend, NoopCache};
 pub use executor::{
-    ExternalCancelOutcome, ExternalJobStatus, PipelineExecutor, clear_global_pipeline_executor,
+    AsyncExtractionOptions, ExternalCancelOutcome, ExternalJobStatus, PipelineExecutor, clear_global_pipeline_executor,
     global_pipeline_executor, set_global_pipeline_executor,
 };
 // ~keep Liveness is configuration-dependent: the only consumers are compiled out on

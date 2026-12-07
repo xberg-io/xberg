@@ -89,7 +89,7 @@ pub(crate) mod auth;
 mod config;
 mod error;
 mod handlers;
-#[cfg(feature = "api")]
+#[cfg(all(test, feature = "api"))]
 pub(crate) mod jobs;
 #[cfg(feature = "api")]
 pub mod openapi;

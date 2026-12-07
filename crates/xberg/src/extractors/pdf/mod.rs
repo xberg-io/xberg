@@ -26,6 +26,8 @@ mod native_finalize;
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
+#[cfg(all(feature = "layout-detection", feature = "tokio-runtime"))]
+pub(crate) mod temporal_layout;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod unreadable_script;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
@@ -3375,7 +3377,19 @@ impl PdfExtractor {
             mut markdown_layout_acceleration_override,
             markdown_layout_glyph_drop_warnings,
             mut markdown_rendered_pages,
-        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
+        ) = {
+            #[cfg(feature = "tokio-runtime")]
+            let prepared = temporal_layout::take_prepared_layout();
+            #[cfg(not(feature = "tokio-runtime"))]
+            let prepared = None;
+            match prepared {
+                Some(prepared) => prepared,
+                None => {
+                    layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages)
+                        .await
+                }
+            }
+        };
 
         let (blocking_content, borrowed_content) = content.into_parts();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.

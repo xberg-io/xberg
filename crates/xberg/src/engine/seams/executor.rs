@@ -12,6 +12,15 @@ use parking_lot::RwLock;
 use crate::Result;
 use crate::core::config::{ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult};
 
+/// Delivery options for an asynchronous extraction job.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AsyncExtractionOptions {
+    /// Whole-job deadline, including time waiting for a worker.
+    pub timeout_secs: Option<u64>,
+    /// Whether job results should include raw image bytes.
+    pub include_image_data: bool,
+}
+
 /// Status of an externally orchestrated extraction job (e.g. Temporal workflow).
 #[derive(Debug, Clone)]
 pub struct ExternalJobStatus {
@@ -29,6 +38,8 @@ pub struct ExternalJobStatus {
     pub result: Option<ExtractionResult>,
     /// Error message when `state == "failed"`.
     pub error: Option<String>,
+    /// Requested image byte delivery policy for this job.
+    pub include_image_data: bool,
 }
 
 /// Outcome of a cooperative cancellation request on an external job.
@@ -59,11 +70,19 @@ pub trait PipelineExecutor: Send + Sync + 'static {
     ) -> Result<ExtractionResult>;
 
     /// Submit one or more inputs asynchronously and return the durable workflow/job ID.
-    async fn submit_async(
+    async fn submit_async(&self, inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig) -> Result<String>;
+
+    /// Submit with transport-specific delivery options and a whole-job deadline.
+    async fn submit_async_with_options(
         &self,
         inputs: Vec<ExtractInputWithOptions>,
         config: &ExtractionConfig,
-    ) -> Result<String>;
+        options: AsyncExtractionOptions,
+    ) -> Result<String> {
+        let mut config = config.clone();
+        config.extraction_timeout_secs = options.timeout_secs.or(config.extraction_timeout_secs);
+        self.submit_async(inputs, &config).await
+    }
 
     /// Extract a single input with explicit 1-based PDF layout page selection.
     async fn extract_with_layout_pages(
@@ -72,6 +91,34 @@ pub trait PipelineExecutor: Send + Sync + 'static {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<ExtractionResult>;
+
+    /// Extract a PDF and return source-proven layout-region text.
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    async fn extract_with_layout_region_text(
+        &self,
+        _input: ExtractInput,
+        _config: &ExtractionConfig,
+        _pages: Vec<u32>,
+    ) -> Result<crate::engine::LayoutRegionTextExtraction> {
+        Err(crate::XbergError::validation(
+            "the pipeline executor does not support layout-region text",
+        ))
+    }
+
+    /// Extract bytes with request-scoped redaction findings.
+    #[cfg(feature = "redaction")]
+    async fn extract_with_external_redaction(
+        &self,
+        _input: ExtractInput,
+        _config: &ExtractionConfig,
+        _findings: Vec<crate::core::config::ExternalRedactionFinding>,
+        _offset_encoding: crate::core::config::RedactionOffsetEncoding,
+        _max_findings: Option<u32>,
+    ) -> Result<ExtractionResult> {
+        Err(crate::XbergError::validation(
+            "the pipeline executor does not support external redaction findings",
+        ))
+    }
 
     /// Query the durable status of an async job (optionally downloading the result).
     async fn get_job_status(&self, job_id: &str, include_result: bool) -> Result<Option<ExternalJobStatus>>;

@@ -3,16 +3,20 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
+use temporalio_client::errors::WorkflowInteractionError;
 use temporalio_client::{
     Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url, WorkflowCancelOptions,
     WorkflowDescribeOptions, WorkflowExecutionStatus, WorkflowGetResultOptions, WorkflowQueryOptions,
     WorkflowStartOptions,
 };
+use temporalio_common::MemoValues;
 use uuid::Uuid;
 use xberg::core::config::{ExtractionConfig, ExtractionResult};
+use xberg::engine::seams::AsyncExtractionOptions;
 
 use crate::config::{RuntimeConfig, TaskQueueConfig, TemporalConfig};
 use crate::error::{TemporalPipelineError, TemporalResult};
@@ -27,6 +31,14 @@ use crate::workflows::{
     BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow, UrlIngestionWorkflow,
 };
 
+const IMAGE_DATA_MEMO: &str = "xberg_include_image_data";
+
+fn rfc3339(time: SystemTime) -> String {
+    jiff::Timestamp::try_from(time)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_string()
+}
+
 /// Normalized status of a Temporal extraction workflow job (for REST `GET /jobs/{id}`,
 /// CLI polling, and MCP status tools).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,6 +47,11 @@ pub struct TemporalJobStatus {
     pub job_id: String,
     /// High-level execution state (`pending`, `running`, `completed`, `failed`, `cancelled`).
     pub state: String,
+    /// Creation and last known state-change times from Temporal.
+    pub created_at: String,
+    pub updated_at: String,
+    /// Requested image byte delivery policy.
+    pub include_image_data: bool,
     /// Granular pipeline stage from the `get_progress` workflow query, if available.
     pub stage: Option<WorkflowStage>,
     /// Detected MIME type once known.
@@ -53,9 +70,22 @@ pub struct TemporalJobStatus {
 
 /// Build a raw Temporal [`Client`] from [`TemporalConfig`].
 pub async fn connect_temporal_client(cfg: &TemporalConfig) -> TemporalResult<Client> {
-    let url = Url::from_str(&cfg.address).map_err(|e| {
-        TemporalPipelineError::Config(format!("invalid TEMPORAL_ADDRESS '{}': {e}", cfg.address))
-    })?;
+    connect_temporal_client_with_options(cfg, ClientOptions::new(&cfg.namespace).build()).await
+}
+
+pub(crate) async fn connect_temporal_client_with_store(
+    cfg: &TemporalConfig,
+    store: Arc<dyn BlobStore>,
+) -> TemporalResult<Client> {
+    let options = ClientOptions::new(&cfg.namespace)
+        .data_converter(crate::payload_codec::data_converter(store))
+        .build();
+    connect_temporal_client_with_options(cfg, options).await
+}
+
+async fn connect_temporal_client_with_options(cfg: &TemporalConfig, options: ClientOptions) -> TemporalResult<Client> {
+    let url = Url::from_str(&cfg.address)
+        .map_err(|e| TemporalPipelineError::Config(format!("invalid TEMPORAL_ADDRESS '{}': {e}", cfg.address)))?;
 
     let conn_opts = ConnectionOptions::new(url)
         .maybe_tls_options(cfg.tls_enabled.then(TlsOptions::default))
@@ -66,7 +96,7 @@ pub async fn connect_temporal_client(cfg: &TemporalConfig) -> TemporalResult<Cli
         .await
         .map_err(|e| TemporalPipelineError::Temporal(format!("failed to connect to Temporal: {e}")))?;
 
-    let client = Client::new(connection, ClientOptions::new(&cfg.namespace).build())
+    let client = Client::new(connection, options)
         .map_err(|e| TemporalPipelineError::Temporal(format!("failed to create Temporal client: {e}")))?;
 
     Ok(client)
@@ -84,7 +114,7 @@ impl XbergTemporalClient {
     /// Connect to both Temporal and S3/MinIO using [`RuntimeConfig`].
     pub async fn connect(cfg: &RuntimeConfig) -> TemporalResult<Self> {
         let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::from_s3_config(&cfg.storage)?);
-        let client = connect_temporal_client(&cfg.temporal).await?;
+        let client = connect_temporal_client_with_store(&cfg.temporal, Arc::clone(&store)).await?;
         Ok(Self {
             client,
             store,
@@ -98,8 +128,9 @@ impl XbergTemporalClient {
         Self::connect(&cfg).await
     }
 
-    /// Construct from already-initialized components.
-    pub fn from_parts(client: Client, store: Arc<dyn BlobStore>, queues: TaskQueueConfig) -> Self {
+    /// Construct from already-initialized components and install the Xberg payload converter.
+    pub fn from_parts(mut client: Client, store: Arc<dyn BlobStore>, queues: TaskQueueConfig) -> Self {
+        client.options_mut().data_converter = crate::payload_codec::data_converter(Arc::clone(&store));
         Self { client, store, queues }
     }
 
@@ -116,6 +147,15 @@ impl XbergTemporalClient {
     /// Access the configured task queues.
     pub fn queues(&self) -> &TaskQueueConfig {
         &self.queues
+    }
+
+    pub(crate) fn workflow_start_options(&self, id: &str, options: AsyncExtractionOptions) -> WorkflowStartOptions {
+        let mut memo = MemoValues::new();
+        memo.insert(IMAGE_DATA_MEMO, options.include_image_data);
+        WorkflowStartOptions::new(self.queues.cpu.clone(), id.to_owned())
+            .maybe_execution_timeout(options.timeout_secs.map(|secs| Duration::from_secs(secs.max(1))))
+            .memo(memo)
+            .build()
     }
 
     /// Stage raw uploaded bytes into S3/MinIO (`inputs/{blake3}`) and start a
@@ -142,22 +182,42 @@ impl XbergTemporalClient {
         config: ExtractionConfig,
         layout_pages: Option<Vec<u32>>,
     ) -> TemporalResult<String> {
-        // Validate S3 URI / bucket eagerly before scheduling a workflow.
-        let _ = self.store.resolve_key(&input_s3_uri)?;
-
-        let workflow_id = format!("xberg-extract-{}", Uuid::new_v4());
-        let wf_input = ExtractionWorkflowInput {
-            input_s3_uri,
-            declared_mime,
-            filename,
-            config,
-            layout_pages,
-            queues: self.queues.clone(),
+        let options = AsyncExtractionOptions {
+            timeout_secs: config.extraction_timeout_secs,
+            include_image_data: true,
         };
+        self.start_document(
+            ExtractionWorkflowInput {
+                input_s3_uri,
+                filename,
+                declared_mime,
+                config,
+                layout_pages,
+                archive_plan_s3_key: None,
+                queues: self.queues.clone(),
+            },
+            options,
+        )
+        .await
+    }
 
-        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), workflow_id.clone()).build();
+    pub(crate) async fn start_document(
+        &self,
+        mut input: ExtractionWorkflowInput,
+        options: AsyncExtractionOptions,
+    ) -> TemporalResult<String> {
+        // Validate S3 URI / bucket eagerly before scheduling a workflow.
+        let key = self.store.resolve_key(&input.input_s3_uri)?;
+        if input.filename.is_none()
+            && let Some(name) = key.rsplit('/').next()
+            && name.contains('.')
+        {
+            input.filename = Some(name.to_owned());
+        }
+        let workflow_id = format!("xberg-extract-{}", Uuid::new_v4());
+        let opts = self.workflow_start_options(&workflow_id, options);
         self.client
-            .start_workflow(DocumentExtractionWorkflow::run, wf_input, opts)
+            .start_workflow(DocumentExtractionWorkflow::run, input, opts)
             .await
             .map_err(|e| TemporalPipelineError::Temporal(format!("failed to start extraction workflow: {e}")))?;
 
@@ -174,10 +234,13 @@ impl XbergTemporalClient {
         config: ExtractionConfig,
         layout_pages: Option<Vec<u32>>,
     ) -> TemporalResult<(String, ExtractionResult)> {
+        let cancellation = config.cancel_token.clone();
         let wf_id = self
             .stage_and_start_extraction(bytes, filename, declared_mime, config, layout_pages)
             .await?;
-        let result = self.await_extraction_result(&wf_id).await?;
+        let result = self
+            .await_with_cancellation(&wf_id, cancellation.as_ref(), self.await_extraction_result(&wf_id))
+            .await?;
         Ok((wf_id, result))
     }
 
@@ -191,10 +254,13 @@ impl XbergTemporalClient {
         config: ExtractionConfig,
         layout_pages: Option<Vec<u32>>,
     ) -> TemporalResult<(String, ExtractionResult)> {
+        let cancellation = config.cancel_token.clone();
         let wf_id = self
             .start_extraction_from_s3(input_s3_uri, filename, declared_mime, config, layout_pages)
             .await?;
-        let result = self.await_extraction_result(&wf_id).await?;
+        let result = self
+            .await_with_cancellation(&wf_id, cancellation.as_ref(), self.await_extraction_result(&wf_id))
+            .await?;
         Ok((wf_id, result))
     }
 
@@ -218,8 +284,21 @@ impl XbergTemporalClient {
         config: ExtractionConfig,
         max_concurrency: usize,
     ) -> TemporalResult<String> {
+        self.start_batch_with_options(items, config, max_concurrency, AsyncExtractionOptions::default())
+            .await
+    }
+
+    pub(crate) async fn start_batch_with_options(
+        &self,
+        items: Vec<BatchDocumentItem>,
+        config: ExtractionConfig,
+        max_concurrency: usize,
+        options: AsyncExtractionOptions,
+    ) -> TemporalResult<String> {
         for item in &items {
-            let _ = self.store.resolve_key(&item.input_s3_uri)?;
+            if item.preparation_error.is_none() && !crate::types::is_http_url(&item.input_s3_uri) {
+                self.store.resolve_key(&item.input_s3_uri)?;
+            }
         }
 
         let workflow_id = format!("xberg-batch-{}", Uuid::new_v4());
@@ -230,7 +309,7 @@ impl XbergTemporalClient {
             queues: self.queues.clone(),
         };
 
-        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), workflow_id.clone()).build();
+        let opts = self.workflow_start_options(&workflow_id, options);
         self.client
             .start_workflow(BatchExtractionWorkflow::run, wf_input, opts)
             .await
@@ -250,6 +329,17 @@ impl XbergTemporalClient {
             .map_err(|e| TemporalPipelineError::Temporal(format!("batch workflow '{workflow_id}' failed: {e}")))
     }
 
+    pub(crate) async fn load_batch_result(
+        &self,
+        output: BatchExtractionWorkflowOutput,
+    ) -> TemporalResult<ExtractionResult> {
+        if let Some(uri) = output.result_s3_uri {
+            self.load_result_from_s3(&uri).await
+        } else {
+            crate::activities::assemble_batch_results(&self.store, output.items).await
+        }
+    }
+
     /// Start a [`UrlIngestionWorkflow`] for an `http://` or `https://` URL.
     pub async fn start_url_extraction(
         &self,
@@ -257,7 +347,21 @@ impl XbergTemporalClient {
         config: ExtractionConfig,
         max_concurrency: usize,
     ) -> TemporalResult<String> {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        let options = AsyncExtractionOptions {
+            timeout_secs: config.extraction_timeout_secs,
+            include_image_data: true,
+        };
+        self.start_url_with_options(url, config, max_concurrency, options).await
+    }
+
+    pub(crate) async fn start_url_with_options(
+        &self,
+        url: String,
+        config: ExtractionConfig,
+        max_concurrency: usize,
+        options: AsyncExtractionOptions,
+    ) -> TemporalResult<String> {
+        if !crate::types::is_http_url(&url) {
             return Err(TemporalPipelineError::InvalidInput(format!(
                 "expected http:// or https:// URL, got '{url}'"
             )));
@@ -269,7 +373,7 @@ impl XbergTemporalClient {
             max_concurrency: max_concurrency.max(1),
             queues: self.queues.clone(),
         };
-        let opts = WorkflowStartOptions::new(self.queues.cpu.clone(), workflow_id.clone()).build();
+        let opts = self.workflow_start_options(&workflow_id, options);
         self.client
             .start_workflow(UrlIngestionWorkflow::run, wf_input, opts)
             .await
@@ -283,14 +387,18 @@ impl XbergTemporalClient {
         url: String,
         config: ExtractionConfig,
     ) -> TemporalResult<(String, ExtractionResult)> {
-        let wf_id = self.start_url_extraction(url, config, 16).await?;
-        let handle = self
-            .client
-            .get_workflow_handle::<UrlIngestionWorkflow>(wf_id.clone());
-        let out: UrlIngestionWorkflowOutput = handle
-            .get_result(WorkflowGetResultOptions::default())
-            .await
-            .map_err(|e| TemporalPipelineError::Temporal(format!("URL workflow '{wf_id}' failed: {e}")))?;
+        let cancellation = config.cancel_token.clone();
+        let concurrency = config.max_concurrent_extractions.unwrap_or(16);
+        let wf_id = self.start_url_extraction(url, config, concurrency).await?;
+        let handle = self.client.get_workflow_handle::<UrlIngestionWorkflow>(wf_id.clone());
+        let out: UrlIngestionWorkflowOutput = self
+            .await_with_cancellation(&wf_id, cancellation.as_ref(), async {
+                handle
+                    .get_result(WorkflowGetResultOptions::default())
+                    .await
+                    .map_err(|e| TemporalPipelineError::Temporal(format!("URL workflow '{wf_id}' failed: {e}")))
+            })
+            .await?;
         let res = self.load_result_from_s3(&out.result_s3_uri).await?;
         Ok((wf_id, res))
     }
@@ -375,80 +483,158 @@ impl XbergTemporalClient {
         Ok((removed, freed_bytes as f64 / (1024.0 * 1024.0)))
     }
 
-    /// Query live status of a [`DocumentExtractionWorkflow`], optionally downloading the
-    /// [`ExtractionResult`] from S3/MinIO once completed.
-    pub async fn get_job_status(
-        &self,
-        workflow_id: &str,
-        include_result: bool,
-    ) -> TemporalResult<TemporalJobStatus> {
+    /// Describe an Xberg extraction job and optionally retrieve its typed result.
+    pub async fn get_job_status(&self, workflow_id: &str, include_result: bool) -> TemporalResult<TemporalJobStatus> {
         let handle = self
             .client
-            .get_workflow_handle::<DocumentExtractionWorkflow>(workflow_id.to_string());
-
+            .get_workflow_handle::<DocumentExtractionWorkflow>(workflow_id.to_owned());
         let desc = handle
             .describe(WorkflowDescribeOptions::default())
             .await
-            .map_err(|e| TemporalPipelineError::Temporal(format!("describe '{workflow_id}' failed: {e}")))?;
+            .map_err(|error| match error {
+                WorkflowInteractionError::NotFound(_) => TemporalPipelineError::JobNotFound(workflow_id.to_owned()),
+                error => TemporalPipelineError::Temporal(format!("describe '{workflow_id}' failed: {error}")),
+            })?;
+        let workflow_type = desc.workflow_type();
+        if !matches!(
+            workflow_type,
+            "xberg.DocumentExtractionWorkflow" | "xberg.BatchExtractionWorkflow" | "xberg.UrlIngestionWorkflow"
+        ) {
+            return Err(TemporalPipelineError::JobNotFound(workflow_id.to_owned()));
+        }
 
-        let progress: Option<WorkflowProgressState> = handle
-            .query(
-                DocumentExtractionWorkflow::get_progress,
-                (),
-                WorkflowQueryOptions::default(),
-            )
-            .await
-            .ok();
-
-        let status = desc.status();
-        let state = match status {
-            WorkflowExecutionStatus::Running => {
-                if progress.as_ref().is_some_and(|p| p.stage == WorkflowStage::Queued) {
-                    "pending"
-                } else {
-                    "running"
+        let execution_status = desc.status();
+        let created = desc.start_time().unwrap_or_else(SystemTime::now);
+        let mut status = TemporalJobStatus {
+            job_id: workflow_id.to_owned(),
+            state: match execution_status {
+                WorkflowExecutionStatus::Completed => "completed",
+                WorkflowExecutionStatus::Failed | WorkflowExecutionStatus::TimedOut => "failed",
+                WorkflowExecutionStatus::Canceled | WorkflowExecutionStatus::Terminated => "cancelled",
+                _ => "running",
+            }
+            .to_owned(),
+            created_at: rfc3339(created),
+            updated_at: rfc3339(desc.close_time().unwrap_or(created)),
+            include_image_data: desc.memo().get::<bool>(IMAGE_DATA_MEMO).ok().flatten().unwrap_or(false),
+            stage: None,
+            mime_type: None,
+            content_hash: None,
+            cache_hit: false,
+            result_s3_uri: None,
+            result: None,
+            error: None,
+        };
+        match execution_status {
+            WorkflowExecutionStatus::Completed => {
+                status.stage = Some(WorkflowStage::Completed);
+                match workflow_type {
+                    "xberg.BatchExtractionWorkflow" => {
+                        let output = self.await_batch_output(workflow_id).await?;
+                        status.result_s3_uri.clone_from(&output.result_s3_uri);
+                        if include_result {
+                            status.result = Some(self.load_batch_result(output).await?);
+                        }
+                    }
+                    "xberg.UrlIngestionWorkflow" => {
+                        let handle = self
+                            .client
+                            .get_workflow_handle::<UrlIngestionWorkflow>(workflow_id.to_owned());
+                        let output = handle
+                            .get_result(WorkflowGetResultOptions::default())
+                            .await
+                            .map_err(|err| {
+                                TemporalPipelineError::Temporal(format!("read URL result '{workflow_id}': {err}"))
+                            })?;
+                        status.result_s3_uri = Some(output.result_s3_uri);
+                    }
+                    _ => {
+                        let output = handle
+                            .get_result(WorkflowGetResultOptions::default())
+                            .await
+                            .map_err(|err| {
+                                TemporalPipelineError::Temporal(format!("read document result '{workflow_id}': {err}"))
+                            })?;
+                        status.mime_type = Some(output.mime_type);
+                        status.content_hash = Some(output.content_hash);
+                        status.cache_hit = output.cache_hit;
+                        status.result_s3_uri = Some(output.result_s3_uri);
+                    }
+                }
+                if include_result
+                    && status.result.is_none()
+                    && let Some(uri) = status.result_s3_uri.as_deref()
+                {
+                    status.result = Some(self.load_result_from_s3(uri).await?);
                 }
             }
-            WorkflowExecutionStatus::Completed => "completed",
-            WorkflowExecutionStatus::Failed | WorkflowExecutionStatus::TimedOut => "failed",
-            WorkflowExecutionStatus::Canceled | WorkflowExecutionStatus::Terminated => "cancelled",
-            _ => "running",
-        }
-        .to_string();
-
-        let mut result_s3_uri = progress.as_ref().and_then(|p| p.result_s3_uri.clone());
-        let mut error = progress.as_ref().and_then(|p| p.message.clone());
-        let mut result = None;
-
-        if status == WorkflowExecutionStatus::Completed {
-            if result_s3_uri.is_none()
-                && let Ok(out) = handle.get_result(WorkflowGetResultOptions::default()).await
-            {
-                result_s3_uri = Some(out.result_s3_uri);
+            WorkflowExecutionStatus::Failed | WorkflowExecutionStatus::TimedOut => {
+                status.stage = Some(WorkflowStage::Failed);
+                status.error = handle
+                    .get_result(WorkflowGetResultOptions::default())
+                    .await
+                    .err()
+                    .map(|err| err.to_string());
             }
-            if include_result
-                && let Some(ref uri) = result_s3_uri
-            {
-                result = Some(self.load_result_from_s3(uri).await?);
+            WorkflowExecutionStatus::Canceled | WorkflowExecutionStatus::Terminated => {
+                status.stage = Some(WorkflowStage::Cancelled);
             }
-        } else if matches!(status, WorkflowExecutionStatus::Failed | WorkflowExecutionStatus::TimedOut)
-            && error.is_none()
-            && let Err(e) = handle.get_result(WorkflowGetResultOptions::default()).await
-        {
-            error = Some(e.to_string());
+            WorkflowExecutionStatus::Running => {
+                let query = async {
+                    match workflow_type {
+                        "xberg.BatchExtractionWorkflow" => {
+                            let handle = self
+                                .client
+                                .get_workflow_handle::<BatchExtractionWorkflow>(workflow_id.to_owned());
+                            let batch = handle
+                                .query(
+                                    BatchExtractionWorkflow::get_progress,
+                                    (),
+                                    WorkflowQueryOptions::default(),
+                                )
+                                .await
+                                .ok()?;
+                            Some(WorkflowProgressState {
+                                stage: if batch.completed == batch.total {
+                                    WorkflowStage::MergingResults
+                                } else {
+                                    WorkflowStage::Extracting
+                                },
+                                ..Default::default()
+                            })
+                        }
+                        "xberg.UrlIngestionWorkflow" => {
+                            let handle = self
+                                .client
+                                .get_workflow_handle::<UrlIngestionWorkflow>(workflow_id.to_owned());
+                            handle
+                                .query(UrlIngestionWorkflow::get_progress, (), WorkflowQueryOptions::default())
+                                .await
+                                .ok()
+                        }
+                        _ => handle
+                            .query(
+                                DocumentExtractionWorkflow::get_progress,
+                                (),
+                                WorkflowQueryOptions::default(),
+                            )
+                            .await
+                            .ok(),
+                    }
+                };
+                if let Ok(Some(progress)) = tokio::time::timeout(Duration::from_secs(2), query).await {
+                    status.stage = Some(progress.stage);
+                    if progress.stage == WorkflowStage::Queued {
+                        status.state = "pending".to_owned();
+                    }
+                    status.mime_type = progress.mime_type;
+                    status.content_hash = progress.content_hash;
+                    status.cache_hit = progress.cache_hit;
+                }
+            }
+            _ => {}
         }
-
-        Ok(TemporalJobStatus {
-            job_id: workflow_id.to_string(),
-            state,
-            stage: progress.as_ref().map(|p| p.stage),
-            mime_type: progress.as_ref().and_then(|p| p.mime_type.clone()),
-            content_hash: progress.as_ref().and_then(|p| p.content_hash.clone()),
-            cache_hit: progress.as_ref().is_some_and(|p| p.cache_hit),
-            result_s3_uri,
-            result,
-            error,
-        })
+        Ok(status)
     }
 
     /// Request cooperative cancellation of a running workflow.
@@ -460,6 +646,26 @@ impl XbergTemporalClient {
             .cancel(WorkflowCancelOptions::default())
             .await
             .map_err(|e| TemporalPipelineError::Temporal(format!("cancel '{workflow_id}' failed: {e}")))
+    }
+
+    pub(crate) async fn await_with_cancellation<T>(
+        &self,
+        workflow_id: &str,
+        token: Option<&xberg::cancellation::CancellationToken>,
+        wait: impl std::future::Future<Output = TemporalResult<T>>,
+    ) -> TemporalResult<T> {
+        let Some(token) = token else { return wait.await };
+        tokio::select! {
+            result = wait => result,
+            () = async {
+                while !token.is_cancelled() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            } => {
+                self.cancel_job(workflow_id).await?;
+                Err(xberg::XbergError::Cancelled.into())
+            }
+        }
     }
 
     /// Load and deserialize an [`ExtractionResult`] persisted in S3/MinIO.

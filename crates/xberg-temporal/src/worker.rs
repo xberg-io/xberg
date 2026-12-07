@@ -10,12 +10,13 @@ use futures::future::try_join_all;
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
 
 use crate::activities::XbergActivities;
-use crate::client::connect_temporal_client;
+use crate::client::connect_temporal_client_with_store;
 use crate::config::RuntimeConfig;
 use crate::error::{TemporalPipelineError, TemporalResult};
 use crate::storage::{BlobStore, ObjectStoreBlobStore};
 use crate::workflows::{
-    BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow, UrlIngestionWorkflow,
+    BatchExtractionWorkflow, ChunkTextWorkflow, DocumentExtractionWorkflow, EmbedTextWorkflow,
+    SpecializedExtractionWorkflow, UrlIngestionWorkflow,
 };
 
 /// Options controlling worker queue subscriptions and concurrency.
@@ -36,7 +37,7 @@ impl Default for WorkerRunOptions {
 /// Start and run Temporal worker(s) until Ctrl-C / SIGTERM or a fatal error.
 pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> TemporalResult<()> {
     let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::from_s3_config(&cfg.storage)?);
-    let client = connect_temporal_client(&cfg.temporal).await?;
+    let client = connect_temporal_client_with_store(&cfg.temporal, Arc::clone(&store)).await?;
     let runtime = Runtime::from_current_tokio(Default::default())
         .map_err(|e| TemporalPipelineError::Temporal(format!("failed to init Temporal runtime: {e}")))?;
 
@@ -63,6 +64,8 @@ pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> Temporal
             builder = builder
                 .register_workflow::<DocumentExtractionWorkflow>()
                 .map_err(|e| TemporalPipelineError::Temporal(format!("register DocumentExtractionWorkflow: {e}")))?
+                .register_workflow::<SpecializedExtractionWorkflow>()
+                .map_err(|e| TemporalPipelineError::Temporal(format!("register SpecializedExtractionWorkflow: {e}")))?
                 .register_workflow::<BatchExtractionWorkflow>()
                 .map_err(|e| TemporalPipelineError::Temporal(format!("register BatchExtractionWorkflow: {e}")))?
                 .register_workflow::<UrlIngestionWorkflow>()
@@ -74,8 +77,9 @@ pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> Temporal
         }
         let worker_opts = builder.build();
 
-        let worker = Worker::new(&runtime, client.clone(), worker_opts)
-            .map_err(|e| TemporalPipelineError::Temporal(format!("failed to create worker for queue '{queue}': {e}")))?;
+        let worker = Worker::new(&runtime, client.clone(), worker_opts).map_err(|e| {
+            TemporalPipelineError::Temporal(format!("failed to create worker for queue '{queue}': {e}"))
+        })?;
 
         shutdown_handles.push((queue.clone(), worker.shutdown_handle()));
         workers.push((queue, is_workflow_queue, worker));
@@ -92,13 +96,17 @@ pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> Temporal
 
     // `Worker::run` is `!Send` (workflows execute on a local task set); `try_join_all`
     // polls all queue workers concurrently while activities still execute across Tokio threads.
-    let res = try_join_all(workers.into_iter().map(|(queue, is_workflow_queue, mut worker)| async move {
-        tracing::info!(queue = %queue, workflow_host = is_workflow_queue, "Temporal worker polling");
-        worker
-            .run()
-            .await
-            .map_err(|e| TemporalPipelineError::Temporal(format!("worker '{queue}' exited with error: {e}")))
-    }))
+    let res = try_join_all(
+        workers
+            .into_iter()
+            .map(|(queue, is_workflow_queue, mut worker)| async move {
+                tracing::info!(queue = %queue, workflow_host = is_workflow_queue, "Temporal worker polling");
+                worker
+                    .run()
+                    .await
+                    .map_err(|e| TemporalPipelineError::Temporal(format!("worker '{queue}' exited with error: {e}")))
+            }),
+    )
     .await;
 
     signal_task.abort();

@@ -8,17 +8,18 @@ All workflows are started on the `xberg-cpu` task queue and dynamically dispatch
 
 | Task Queue (env override) | Responsibilities |
 |---|---|
-| `xberg-cpu` (`XBERG_QUEUE_CPU`) | Ingest/plan, native document extraction, archive unpack/merge, URL fetch/merge, atomic post-processing/redaction/rendering, standalone chunking |
-| `xberg-ocr` (`XBERG_QUEUE_OCR`) | PDF/image OCR (Tesseract, PaddleOCR, Sceptre, Candle VLM, remote VLM), layout detection, embedded-image OCR, audio transcription |
-| `xberg-llm` (`XBERG_QUEUE_LLM`) | `liter-llm` schema-driven structured extraction (independent rate-limit/5xx retry policy) |
-| `xberg-embed` (`XBERG_QUEUE_EMBED`) | Finalization with ONNX/API embeddings, reranking, and standalone `EmbedTextWorkflow` |
+| `xberg-cpu` (`XBERG_TEMPORAL_CPU_QUEUE`) | Ingest/plan, native document extraction, archive unpack/merge, URL fetch/merge, atomic post-processing/redaction/rendering, standalone chunking |
+| `xberg-ocr` (`XBERG_TEMPORAL_OCR_QUEUE`) | PDF/image OCR (Tesseract, PaddleOCR, Sceptre, Candle VLM, remote VLM), layout detection, embedded-image OCR, audio transcription |
+| `xberg-llm` (`XBERG_TEMPORAL_LLM_QUEUE`) | `liter-llm` schema-driven structured extraction (independent rate-limit/5xx retry policy) |
+| `xberg-embed` (`XBERG_TEMPORAL_EMBED_QUEUE`) | Finalization with ONNX/API embeddings, reranking, and standalone `EmbedTextWorkflow` |
 
 ### Registered Workflows
 - **`xberg.DocumentExtractionWorkflow`** (`ExtractionWorkflowInput` → `ExtractionWorkflowOutput`)
   - 6-stage pipeline: `ingest_and_plan` → `extract_format` (or recursive archive fan-out via `unpack_archive` + child `DocumentExtractionWorkflow`s + `merge_archive_children`) → conditional `process_embedded_images` → atomic `postprocess_redact_render` → conditional `structured_llm_extract` → `chunk_embed_finalize`.
   - Exposes live Temporal Query **`get_progress`** (`WorkflowProgressState`).
 - **`xberg.BatchExtractionWorkflow`** (`BatchExtractionWorkflowInput` → `BatchExtractionWorkflowOutput`)
-  - Bounded-concurrency child-workflow fan-out over `DocumentExtractionWorkflow`.
+  - Runs document and URL child workflows with bounded concurrency and materializes a combined result in S3/MinIO.
+- **`xberg.SpecializedExtractionWorkflow`** runs request-scoped external redaction and PDF layout-region text inside worker activities so request-local evidence and redaction verification stay together.
 - **`xberg.UrlIngestionWorkflow`** (`UrlIngestionWorkflowInput` → `UrlIngestionWorkflowOutput`)
   - Fetches/crawls `http://`/`https://` URLs via `crawlberg`, stages responses to S3/MinIO, runs child `DocumentExtractionWorkflow`s, and merges results with `source_url` & HTTP status metadata.
 - **`xberg.ChunkTextWorkflow`** (`ChunkTextWorkflowInput` → `ChunkTextWorkflowOutput`)
@@ -30,6 +31,9 @@ All workflows are started on the `xberg-cpu` task queue and dynamically dispatch
 - `runs/{workflow_id}/{run_id}/images/{index}.bin` — Offloaded binary `ExtractedImage.data` blobs
 - `results/{workflow_id}/result.json` — Final serialized `ExtractionResult`
 - `cache/v1/{cache_key}.zst` — Shared content-addressed extraction cache across all workers
+- `payloads/v1/{uuid}` — Configuration-bearing and large Temporal payloads. Temporal keeps opaque object references. Keep these objects readable to the API and workers while the corresponding history can still be queried or replayed. Deploy workers with the Xberg payload converter before clients start sending these references. Apply the same `S3_PREFIX` across the deployment and limit access to this prefix to service identities.
+
+Eligible large native PDFs distribute their layout prepass by page range and assemble the document once in original page order. Embedded raster OCR groups duplicate image bytes and runs each group on the OCR queue. Metafile processing stays in a shared worker activity so the existing document-wide security budget applies.
 
 ### Error Classification & Durability
 Defined in [src/error.rs](src/error.rs):
@@ -121,6 +125,6 @@ Select it from any client via `{"ocr": {"backend": "surya-ocr", "language": ["en
 # Unit tests (uses InMemory BlobStore, no external Temporal/MinIO needed)
 cargo test -p xberg-temporal --lib
 
-# Live end-to-end tests (requires running Temporal + S3/MinIO configured in .env)
-cargo test -p xberg-temporal --test live_temporal_e2e -- --ignored --nocapture
+# Live end-to-end tests require Temporal, S3/MinIO, and a local worker with these features.
+cargo test -p xberg-temporal --features html,redaction,url-ingestion --test live_temporal_e2e -- --ignored --nocapture
 ```

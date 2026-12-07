@@ -72,6 +72,9 @@ pub struct ExtractionWorkflowInput {
     pub config: ExtractionConfig,
     /// Optional explicit PDF layout page selection (1-based).
     pub layout_pages: Option<Vec<u32>>,
+    /// Archive preparation created by the parent under the shared decompression budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_plan_s3_key: Option<String>,
     /// Task queue names for routing stages across worker pools.
     #[serde(default)]
     pub queues: TaskQueueConfig,
@@ -94,10 +97,36 @@ pub struct ExtractionWorkflowOutput {
     pub warnings_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[doc(hidden)]
+pub enum SpecializedExtraction {
+    ExternalRedaction {
+        findings: Vec<xberg::core::config::ExternalRedactionFinding>,
+        offset_encoding: xberg::core::config::RedactionOffsetEncoding,
+        max_findings: Option<u32>,
+    },
+    LayoutRegionText {
+        pages: Vec<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[doc(hidden)]
+pub struct SpecializedWorkflowInput {
+    pub document: ExtractionWorkflowInput,
+    pub extraction: SpecializedExtraction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SpecializedActivityInput {
+    pub workflow_id: String,
+    pub request: SpecializedWorkflowInput,
+}
+
 /// One item in a [`BatchExtractionWorkflowInput`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchDocumentItem {
-    /// S3 URI (`s3://bucket/key`) or bucket-relative key for this document.
+    /// S3 URI, bucket-relative key, or an HTTP(S) URL to ingest.
     pub input_s3_uri: String,
     /// Optional declared MIME type.
     pub declared_mime: Option<String>,
@@ -107,6 +136,9 @@ pub struct BatchDocumentItem {
     pub config_override: Option<ExtractionConfig>,
     /// Optional per-item PDF layout pages.
     pub layout_pages: Option<Vec<u32>>,
+    /// A staging error for an input at this position. Other items still run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_error: Option<String>,
 }
 
 /// Input to [`crate::workflows::BatchExtractionWorkflow`].
@@ -128,6 +160,10 @@ const fn default_batch_concurrency() -> usize {
     16
 }
 
+pub(crate) fn is_http_url(uri: &str) -> bool {
+    uri.starts_with("https://") || uri.starts_with("http://")
+}
+
 /// Outcome of one item inside a batch workflow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchItemOutcome {
@@ -137,8 +173,20 @@ pub struct BatchItemOutcome {
     pub workflow_id: String,
     /// Result metadata on success.
     pub output: Option<ExtractionWorkflowOutput>,
+    /// Result metadata for an HTTP(S) item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_output: Option<UrlIngestionWorkflowOutput>,
     /// Error message on failure (a single item failure does not abort the whole batch).
     pub error: Option<String>,
+}
+
+impl BatchItemOutcome {
+    pub(crate) fn result_uri(&self) -> Option<&str> {
+        self.output
+            .as_ref()
+            .map(|output| output.result_s3_uri.as_str())
+            .or_else(|| self.url_output.as_ref().map(|output| output.result_s3_uri.as_str()))
+    }
 }
 
 /// Live progress snapshot returned by `BatchExtractionWorkflow::get_progress`.
@@ -165,6 +213,16 @@ pub struct BatchExtractionWorkflowOutput {
     pub succeeded: usize,
     /// Total items failed.
     pub failed: usize,
+    /// Aggregated result written by the batch workflow, absent on older runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_s3_uri: Option<String>,
+}
+
+/// Inputs for persisting a batch's aggregated extraction result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MergeBatchActivityInput {
+    pub workflow_id: String,
+    pub items: Vec<BatchItemOutcome>,
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +235,10 @@ pub struct IngestPlanActivityInput {
     pub workflow_id: String,
     pub input_s3_uri: String,
     pub declared_mime: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub layout_pages: Option<Vec<u32>>,
     pub config: ExtractionConfig,
 }
 
@@ -200,6 +262,23 @@ pub struct ExtractFormatActivityInput {
     pub mime_type: String,
     pub config: ExtractionConfig,
     pub layout_pages: Option<Vec<u32>>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub expected_content_hash: Option<String>,
+    #[serde(default)]
+    pub pdf_layout_s3_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PdfLayoutRangeActivityInput {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub input_s3_uri: String,
+    pub expected_content_hash: String,
+    pub config: ExtractionConfig,
+    pub first_page: u32,
+    pub last_page: u32,
 }
 
 /// Output of Activity 2: `extract_format`.
@@ -213,6 +292,41 @@ pub struct ExtractFormatActivityOutput {
     pub offloaded_images: Vec<OffloadedImageRef>,
     /// Element count extracted (for diagnostics/telemetry).
     pub element_count: usize,
+    #[serde(default)]
+    pub image_jobs: Vec<EmbeddedRasterJob>,
+}
+
+/// One unique embedded raster and the positions where its OCR result is used.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddedRasterJob {
+    pub positions: Vec<usize>,
+    pub image_s3_key: String,
+    pub format: String,
+    pub source_is_pdf: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct EmbeddedRasterActivityInput {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub job: EmbeddedRasterJob,
+    pub config: ExtractionConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct EmbeddedRasterOutcome {
+    pub positions: Vec<usize>,
+    pub patch_s3_key: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MergeEmbeddedRastersInput {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub snapshot_s3_key: String,
+    pub rasters: Vec<EmbeddedRasterOutcome>,
+    pub config: ExtractionConfig,
 }
 
 /// Input to Activity 3: `process_embedded_images`.
@@ -401,6 +515,10 @@ pub struct StagedArchiveEntry {
     pub mime_type: String,
     /// S3 URI (`s3://bucket/inputs/{blake3}`) holding the decompressed bytes.
     pub input_s3_uri: String,
+    #[serde(default)]
+    pub archive_plan_s3_key: Option<String>,
+    #[serde(default)]
+    pub preparation_error: Option<String>,
 }
 
 /// Input to Activity `xberg.unpack_archive`.
@@ -411,6 +529,12 @@ pub struct UnpackArchiveActivityInput {
     pub input_s3_uri: String,
     pub mime_type: String,
     pub config: ExtractionConfig,
+    #[serde(default)]
+    pub expected_content_hash: Option<String>,
+    #[serde(default)]
+    pub prepared_archive_s3_key: Option<String>,
+    #[serde(default)]
+    pub prepare_archive_tree: bool,
 }
 
 /// Output of Activity `xberg.unpack_archive`.
@@ -438,6 +562,8 @@ pub struct MergeArchiveChildrenActivityInput {
     pub run_id: String,
     pub skeleton_snapshot_s3_key: String,
     pub children: Vec<ArchiveChildOutcome>,
+    #[serde(default)]
+    pub max_child_output_bytes: Option<usize>,
 }
 
 /// Output of Activity `xberg.merge_archive_children`.

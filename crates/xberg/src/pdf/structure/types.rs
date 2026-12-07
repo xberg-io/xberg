@@ -89,7 +89,7 @@ impl PdfParagraph {
 ///
 /// Decoupled from `crate::layout::LayoutClass` so the markdown module
 /// compiles without the `layout-detection` feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 pub(crate) enum LayoutHintClass {
     Title,
@@ -165,7 +165,7 @@ impl LayoutRegionPath {
 ///
 /// Contains a simplified layout class with confidence and bounding box
 /// in PDF coordinate space (points, y=0 at bottom of page).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LayoutHint {
     pub class_name: LayoutHintClass,
     pub confidence: f32,
@@ -181,7 +181,7 @@ pub(crate) struct LayoutHint {
 /// segments live in. Used by region validation and table recognition to map
 /// pixel predictions back to PDF coordinates.
 #[cfg(feature = "layout-detection")]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PageLayoutResult {
     pub page_width_pts: f32,
     pub page_height_pts: f32,

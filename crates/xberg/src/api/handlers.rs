@@ -1390,7 +1390,7 @@ fn resolve_cache_base() -> std::path::PathBuf {
     crate::cache_dir::resolve_cache_base()
 }
 
-/// Resolve the timeout applied to an async extraction job's `tokio::time::timeout` wrapper.
+/// Resolve the deadline for an async extraction job.
 ///
 /// A per-request `extraction_timeout_secs: Some(n)` always wins over the server default. When
 /// the effective config's field is `None` — whether the request omitted it (serde already
@@ -1398,7 +1398,7 @@ fn resolve_cache_base() -> std::path::PathBuf {
 /// `null` — `server_default_secs` (`ApiState::job_timeout_secs`) applies. An explicit `null`
 /// deliberately does NOT mean "run unbounded": an unbounded job on a shared server is a
 /// denial-of-service risk.
-#[cfg(all(test, feature = "api"))]
+#[cfg(feature = "api")]
 fn resolve_job_timeout_secs(request_timeout_secs: Option<u64>, server_default_secs: u64) -> u64 {
     request_timeout_secs.unwrap_or(server_default_secs)
 }
@@ -1494,7 +1494,17 @@ pub(crate) async fn extract_async_handler(
             .map(ResolvedApiExtractInput::into_core_input)
             .collect();
         let job_id = executor
-            .submit_async(core_inputs, &effective_config)
+            .submit_async_with_options(
+                core_inputs,
+                &effective_config,
+                crate::engine::seams::AsyncExtractionOptions {
+                    timeout_secs: Some(resolve_job_timeout_secs(
+                        effective_config.extraction_timeout_secs,
+                        state.job_timeout_secs,
+                    )),
+                    include_image_data: request.include_image_data,
+                },
+            )
             .await
             .map_err(ApiError::from)?;
         return Ok((
@@ -1616,7 +1626,7 @@ impl Drop for JobAbortGuard {
 ///
 /// Returns the current `JobStatus`. Once `state == completed` the `result`
 /// field is populated; once `state == failed` the `error` field is populated.
-/// Jobs expire 5 minutes after they finish and return 404 once evicted.
+/// Completed jobs remain queryable through the Temporal namespace's retention window.
 #[cfg(feature = "api")]
 #[utoipa::path(
     get,
@@ -1635,10 +1645,7 @@ pub(crate) async fn job_status_handler(
     axum::extract::Path(job_id): axum::extract::Path<String>,
 ) -> Result<axum::Json<JobStatusResponse>, ApiError> {
     if let Some(executor) = crate::engine::seams::global_pipeline_executor() {
-        let maybe_status = executor
-            .get_job_status(&job_id, true)
-            .await
-            .map_err(ApiError::from)?;
+        let maybe_status = executor.get_job_status(&job_id, true).await.map_err(ApiError::from)?;
         return match maybe_status {
             Some(ext) => Ok(axum::Json(external_status_to_job_status(ext)?)),
             None => Err(ApiError {
@@ -1680,12 +1687,10 @@ pub(crate) async fn job_status_handler(
 ///
 /// DELETE /jobs/{job_id}
 ///
-/// A pending job is removed from the queue; a running job's extraction is
-/// signalled to stop cooperatively at its next checkpoint. Both transition to
-/// `cancelled` and return the updated `JobStatus`. A job that already reached
-/// `completed`, `failed`, or `cancelled` cannot be cancelled again and returns
-/// 409. Jobs expire 5 minutes after they finish and return 404 once evicted,
-/// as with `GET /jobs/{job_id}`.
+/// Request cooperative cancellation in Temporal and return a `JobStatus`
+/// acknowledging the request. A job that already reached `completed`,
+/// `failed`, or `cancelled` returns 409. A job outside the retention window
+/// returns 404.
 #[cfg(feature = "api")]
 #[utoipa::path(
     delete,
@@ -1803,11 +1808,13 @@ fn external_status_to_job_status(
         _ => super::types::JobState::Running,
     };
     let result = match ext.result {
-        Some(res) => Some(super::response::serialize_results(res, false).map_err(|e| {
-            ApiError::internal(crate::error::XbergError::Other(format!(
-                "Failed to serialize Temporal job result: {e}"
-            )))
-        })?),
+        Some(res) => Some(
+            super::response::serialize_results(res, ext.include_image_data).map_err(|e| {
+                ApiError::internal(crate::error::XbergError::Other(format!(
+                    "Failed to serialize Temporal job result: {e}"
+                )))
+            })?,
+        ),
         None => None,
     };
     Ok(super::types::JobStatus {
@@ -1834,7 +1841,7 @@ pub(crate) struct ExtractS3Request {
     pub filename: Option<String>,
     /// Optional per-request extraction config override.
     #[serde(default)]
-    pub config: Option<crate::core::config::ExtractionConfig>,
+    pub config: Option<serde_json::Value>,
     /// When true, submit asynchronously and return `202 Accepted` with `{ job_id }`.
     #[serde(default)]
     pub async_mode: bool,
@@ -1856,7 +1863,12 @@ pub(crate) async fn extract_s3_handler(
             "s3_uri must start with 's3://'",
         )));
     }
-    let config = req.config.unwrap_or_else(|| (*state.default_config).clone());
+    let config = crate::core::config::request_security::resolve_remote_caller_extraction_config(
+        &state.default_config,
+        req.config.as_ref(),
+        crate::core::config::request_security::caller_llm_env_credentials_allowed(),
+    )
+    .map_err(ApiError::caller_config)?;
     let mut input = crate::core::config::ExtractInput::from_uri(req.s3_uri);
     input.mime_type = req.mime_type;
     input.filename = req.filename;
@@ -1868,9 +1880,16 @@ pub(crate) async fn extract_s3_handler(
             ))
         })?;
         let job_id = executor
-            .submit_async(
+            .submit_async_with_options(
                 vec![crate::core::config::ExtractInputWithOptions::new(input)],
                 &config,
+                crate::engine::seams::AsyncExtractionOptions {
+                    timeout_secs: Some(resolve_job_timeout_secs(
+                        config.extraction_timeout_secs,
+                        state.job_timeout_secs,
+                    )),
+                    include_image_data: req.include_image_data,
+                },
             )
             .await
             .map_err(ApiError::from)?;

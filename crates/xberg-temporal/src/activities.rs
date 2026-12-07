@@ -8,6 +8,7 @@
 //! 4. Converts errors through [`TemporalPipelineError::into_activity_error`] so permanent
 //!    failures fail fast and transient failures retry cleanly.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,9 +18,10 @@ use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use xberg::cancellation::CancellationToken;
 use xberg::core::config::{ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionSummary};
 use xberg::core::pipeline::stages::{
-    PostProcessStageOutput, StructuredLlmStageOutput, stage_chunk_embed_finalize, stage_extract_format,
-    stage_fetch_url, stage_ingest_and_plan, stage_postprocess_redact_render, stage_process_embedded_images,
-    stage_structured_llm_extract,
+    EmbeddedImageOcrPatch, PostProcessStageOutput, StructuredLlmStageOutput, embedded_raster_groups,
+    stage_chunk_embed_finalize, stage_extract_format, stage_fetch_url, stage_ingest_and_plan_with_filename,
+    stage_merge_embedded_rasters, stage_ocr_embedded_raster, stage_postprocess_redact_render,
+    stage_process_embedded_images, stage_structured_llm_extract,
 };
 use xberg::types::{ArchiveEntry, ProcessingWarning};
 
@@ -29,13 +31,17 @@ use crate::storage::{BlobStore, keys};
 #[cfg(feature = "archives")]
 use crate::types::StagedArchiveEntry;
 use crate::types::{
-    ChunkTextWorkflowInput, ChunkTextWorkflowOutput, EmbedTextWorkflowInput, EmbedTextWorkflowOutput,
+    BatchItemOutcome, ChunkTextWorkflowInput, ChunkTextWorkflowOutput, EmbedTextWorkflowInput, EmbedTextWorkflowOutput,
     EmbeddedImageOcrActivityInput, EmbeddedImageOcrActivityOutput, ExtractFormatActivityInput,
     ExtractFormatActivityOutput, FetchUrlActivityInput, FetchUrlActivityOutput, FinalizeActivityInput,
     FinalizeActivityOutput, IngestPlanActivityInput, IngestPlanActivityOutput, MergeArchiveChildrenActivityInput,
-    MergeArchiveChildrenActivityOutput, MergeUrlResultsActivityInput, MergeUrlResultsActivityOutput,
-    PostProcessActivityInput, PostProcessActivityOutput, StagedUrlItem, StructuredLlmActivityInput,
-    StructuredLlmActivityOutput, UnpackArchiveActivityInput, UnpackArchiveActivityOutput,
+    MergeArchiveChildrenActivityOutput, MergeBatchActivityInput, MergeUrlResultsActivityInput,
+    MergeUrlResultsActivityOutput, PostProcessActivityInput, PostProcessActivityOutput, SpecializedActivityInput,
+    SpecializedExtraction, StagedUrlItem, StructuredLlmActivityInput, StructuredLlmActivityOutput,
+    UnpackArchiveActivityInput, UnpackArchiveActivityOutput,
+};
+use crate::types::{
+    EmbeddedRasterActivityInput, EmbeddedRasterJob, MergeEmbeddedRastersInput, PdfLayoutRangeActivityInput,
 };
 
 /// Interval between automatic activity heartbeats during long-running stages.
@@ -115,14 +121,97 @@ fn encode_zstd_msgpack<T: serde::Serialize>(value: &T) -> TemporalResult<Bytes> 
 }
 
 fn decode_zstd_msgpack<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> TemporalResult<T> {
-    let raw = zstd::decode_all(bytes)
-        .map_err(|e| TemporalPipelineError::Codec(format!("zstd decompress failed: {e}")))?;
-    rmp_serde::from_slice(&raw)
-        .map_err(|e| TemporalPipelineError::Codec(format!("MessagePack decode failed: {e}")))
+    let raw =
+        zstd::decode_all(bytes).map_err(|e| TemporalPipelineError::Codec(format!("zstd decompress failed: {e}")))?;
+    rmp_serde::from_slice(&raw).map_err(|e| TemporalPipelineError::Codec(format!("MessagePack decode failed: {e}")))
+}
+
+fn check_input_hash(raw: &[u8], expected: Option<&str>) -> TemporalResult<()> {
+    if let Some(expected) = expected
+        && blake3::hash(raw).to_hex().as_str() != expected
+    {
+        return Err(TemporalPipelineError::InvalidInput(
+            "input object changed after ingestion".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "redaction", feature = "layout-detection"))]
+fn serialize_specialized_result(result: &impl serde::Serialize) -> TemporalResult<Vec<u8>> {
+    serde_json::to_vec(result).map_err(|error| {
+        TemporalPipelineError::Codec(format!("specialized extraction result JSON encode failed: {error}"))
+    })
 }
 
 #[activities]
 impl XbergActivities {
+    #[activity(name = "xberg.scan_pdf_layout_range")]
+    pub(crate) async fn scan_pdf_layout_range(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        mut input: PdfLayoutRangeActivityInput,
+    ) -> Result<Option<String>, ActivityError> {
+        let _lifecycle = attach_lifecycle(&ctx, "scan_pdf_layout_range", &mut input.config);
+        self.scan_pdf_layout_range_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    #[activity(name = "xberg.ocr_embedded_raster")]
+    pub(crate) async fn ocr_embedded_raster(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        mut input: EmbeddedRasterActivityInput,
+    ) -> Result<String, ActivityError> {
+        let _lifecycle = attach_lifecycle(&ctx, "ocr_embedded_raster", &mut input.config);
+        self.ocr_embedded_raster_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    #[activity(name = "xberg.merge_embedded_rasters")]
+    pub(crate) async fn merge_embedded_rasters(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: MergeEmbeddedRastersInput,
+    ) -> Result<String, ActivityError> {
+        self.merge_embedded_rasters_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    #[activity(name = "xberg.extract_specialized")]
+    pub(crate) async fn extract_specialized(
+        self: Arc<Self>,
+        ctx: ActivityContext,
+        mut input: SpecializedActivityInput,
+    ) -> Result<String, ActivityError> {
+        let _lifecycle = attach_lifecycle(&ctx, "extract_specialized", &mut input.request.document.config);
+        self.extract_specialized_inner(input)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
+    #[activity(name = "xberg.merge_batch_results")]
+    pub(crate) async fn merge_batch_results(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: MergeBatchActivityInput,
+    ) -> Result<String, ActivityError> {
+        let result = assemble_batch_results(&self.store, input.items)
+            .await
+            .map_err(TemporalPipelineError::into_activity_error)?;
+        let json = serde_json::to_vec(&result).map_err(|err| {
+            TemporalPipelineError::Codec(format!("batch result JSON encode failed: {err}")).into_activity_error()
+        })?;
+        self.store
+            .put_bytes(&keys::final_result(&input.workflow_id), Bytes::from(json))
+            .await
+            .map(|object| object.to_s3_uri())
+            .map_err(TemporalPipelineError::into_activity_error)
+    }
+
     /// **Activity 1 (`xberg-cpu`):** Validate config, detect MIME, compute cache key,
     /// and short-circuit on S3 content-addressed cache hit.
     #[activity(name = "xberg.ingest_and_plan")]
@@ -295,15 +384,219 @@ impl XbergActivities {
     }
 }
 
+fn archive_output_bytes(document: &xberg::ExtractedDocument) -> usize {
+    document
+        .children
+        .iter()
+        .flatten()
+        .fold(document.content.len(), |size, child| {
+            size.saturating_add(archive_output_bytes(&child.result))
+        })
+}
+
+pub(crate) async fn assemble_batch_results(
+    store: &Arc<dyn BlobStore>,
+    items: Vec<BatchItemOutcome>,
+) -> TemporalResult<ExtractionResult> {
+    let mut combined = ExtractionResult::default();
+    combined.summary.inputs = items.len();
+    for item in items {
+        if let Some(uri) = item.result_uri() {
+            let bytes = store.get_bytes(&store.resolve_key(uri)?).await?;
+            let mut child: ExtractionResult = serde_json::from_slice(&bytes)
+                .map_err(|err| TemporalPipelineError::Codec(format!("batch item result JSON decode failed: {err}")))?;
+            for doc in &mut child.results {
+                doc.metadata
+                    .additional
+                    .insert(Cow::Borrowed("source_index"), serde_json::json!(item.index));
+            }
+            for error in &mut child.errors {
+                error.index = item.index;
+            }
+            combined.results.append(&mut child.results);
+            combined.errors.append(&mut child.errors);
+            combined.summary.remote_urls += child.summary.remote_urls;
+            combined.summary.pages_crawled += child.summary.pages_crawled;
+            combined.summary.documents_downloaded += child.summary.documents_downloaded;
+            combined.crawl_final_urls.extend(child.crawl_final_urls);
+            combined.crawl_redirect_count += child.crawl_redirect_count;
+            combined
+                .crawl_unique_normalized_urls
+                .extend(child.crawl_unique_normalized_urls);
+        } else {
+            combined.errors.push(ExtractionErrorItem {
+                index: item.index,
+                code: 1017,
+                error_type: "workflow_error".to_string(),
+                source: item.workflow_id,
+                message: item
+                    .error
+                    .unwrap_or_else(|| "child extraction workflow failed".to_string()),
+            });
+        }
+    }
+    combined.summary.results = combined.results.len();
+    combined.summary.errors = combined.errors.len();
+    Ok(combined)
+}
+
 // Pure, directly unit-testable inner stage runners (no Temporal runtime needed in unit tests).
 impl XbergActivities {
+    async fn scan_pdf_layout_range_inner(&self, input: PdfLayoutRangeActivityInput) -> TemporalResult<Option<String>> {
+        #[cfg(feature = "layout-detection")]
+        {
+            let key = self.store.resolve_key(&input.input_s3_uri)?;
+            let raw = self.store.get_bytes(&key).await?;
+            check_input_hash(&raw, Some(&input.expected_content_hash))?;
+            let Some(range) = xberg::core::pipeline::stages::stage_scan_pdf_layout_range(
+                raw,
+                &input.config,
+                input.first_page..=input.last_page,
+            )
+            .await?
+            else {
+                return Ok(None);
+            };
+            let key = keys::stage_snapshot(
+                &input.workflow_id,
+                &input.run_id,
+                &format!("pdf_layout_{}", input.first_page),
+            );
+            let object = self.store.put_bytes(&key, encode_zstd_msgpack(&range)?).await?;
+            Ok(Some(object.key))
+        }
+        #[cfg(not(feature = "layout-detection"))]
+        {
+            let _ = input;
+            Err(xberg::XbergError::MissingDependency("worker needs the layout-detection feature".to_owned()).into())
+        }
+    }
+
+    async fn ocr_embedded_raster_inner(&self, input: EmbeddedRasterActivityInput) -> TemporalResult<String> {
+        let position = input
+            .job
+            .positions
+            .first()
+            .ok_or_else(|| TemporalPipelineError::InvalidInput("embedded image OCR job is empty".to_owned()))?;
+        let data = self.store.get_bytes(&input.job.image_s3_key).await?;
+        let image = xberg::types::ExtractedImage {
+            data,
+            format: input.job.format.into(),
+            ..Default::default()
+        };
+        let patch = stage_ocr_embedded_raster(image, input.job.source_is_pdf, &input.config).await?;
+        let key = keys::stage_snapshot(&input.workflow_id, &input.run_id, &format!("raster_ocr_{position}"));
+        self.store
+            .put_bytes(&key, encode_zstd_msgpack(&patch)?)
+            .await
+            .map(|object| object.key)
+    }
+
+    async fn merge_embedded_rasters_inner(&self, input: MergeEmbeddedRastersInput) -> TemporalResult<String> {
+        let mut snapshot = PipelineSnapshot::load_from_store(&self.store, &input.snapshot_s3_key).await?;
+        let mut patches = Vec::with_capacity(input.rasters.len());
+        for raster in input.rasters {
+            if let Some(key) = raster.patch_s3_key {
+                let bytes = self.store.get_bytes(&key).await?;
+                patches.push((raster.positions, decode_zstd_msgpack::<EmbeddedImageOcrPatch>(&bytes)?));
+            } else if let Some(error) = raster.error {
+                snapshot.document.document.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("image_ocr"),
+                    message: Cow::Owned(format!(
+                        "Image OCR failed for positions {:?}: {error}",
+                        raster.positions
+                    )),
+                });
+            }
+        }
+        stage_merge_embedded_rasters(&mut snapshot.document.document, patches, &input.config);
+        let key = keys::stage_snapshot(&input.workflow_id, &input.run_id, "images_ocr");
+        snapshot.save_to_store(&self.store, &key).await
+    }
+
+    async fn extract_specialized_inner(&self, input: SpecializedActivityInput) -> TemporalResult<String> {
+        let request = input.request.document;
+        let key = self.store.resolve_key(&request.input_s3_uri)?;
+        let bytes = self.store.get_bytes(&key).await?;
+        let doc = xberg::ExtractInput::from_bytes(
+            bytes.to_vec(),
+            request
+                .declared_mime
+                .unwrap_or_else(|| "application/octet-stream".to_owned()),
+            request.filename,
+        );
+        let result: Vec<u8> = match input.request.extraction {
+            SpecializedExtraction::ExternalRedaction {
+                findings,
+                offset_encoding,
+                max_findings,
+            } => {
+                #[cfg(feature = "redaction")]
+                {
+                    let result = xberg::core::pipeline::stages::extract_external_redaction_in_activity(
+                        doc,
+                        &request.config,
+                        findings,
+                        offset_encoding,
+                        max_findings,
+                    )
+                    .await?;
+                    serialize_specialized_result(&result)
+                }
+                #[cfg(not(feature = "redaction"))]
+                {
+                    let _ = (doc, findings, offset_encoding, max_findings);
+                    Err(TemporalPipelineError::Xberg(xberg::XbergError::MissingDependency(
+                        "worker needs the redaction feature".to_owned(),
+                    )))
+                }
+            }
+            SpecializedExtraction::LayoutRegionText { pages } => {
+                #[cfg(feature = "layout-detection")]
+                {
+                    let result = xberg::core::pipeline::stages::extract_layout_region_text_in_activity(
+                        doc,
+                        &request.config,
+                        pages,
+                    )
+                    .await?;
+                    serialize_specialized_result(&result)
+                }
+                #[cfg(not(feature = "layout-detection"))]
+                {
+                    let _ = (doc, pages);
+                    Err(TemporalPipelineError::Xberg(xberg::XbergError::MissingDependency(
+                        "worker needs the layout-detection feature".to_owned(),
+                    )))
+                }
+            }
+        }?;
+        let result = self
+            .store
+            .put_bytes(&keys::final_result(&input.workflow_id), Bytes::from(result))
+            .await?;
+        Ok(result.to_s3_uri())
+    }
+
     pub async fn ingest_and_plan_inner(
         &self,
-        input: IngestPlanActivityInput,
+        mut input: IngestPlanActivityInput,
     ) -> TemporalResult<IngestPlanActivityOutput> {
         let key = self.store.resolve_key(&input.input_s3_uri)?;
         let raw = self.store.get_bytes(&key).await?;
-        let plan = stage_ingest_and_plan(&raw, input.declared_mime.as_deref(), &input.config)?;
+        input.config.source_name.clone_from(&input.filename);
+        if input.layout_pages.is_some() {
+            input.config.use_cache = false;
+        }
+        let mut plan = stage_ingest_and_plan_with_filename(
+            &raw,
+            input.declared_mime.as_deref(),
+            input.filename.as_deref(),
+            &input.config,
+        )?;
+        if input.layout_pages.is_some() && plan.mime_type == "application/pdf" {
+            plan.route_extract_to_ocr_queue = true;
+        }
 
         if plan.cacheable {
             let cache_obj_key = keys::result_cache(&plan.cache_key);
@@ -313,11 +606,7 @@ impl XbergActivities {
             {
                 let result_key = keys::final_result(&input.workflow_id);
                 let obj_ref = self.store.put_bytes(&result_key, Bytes::from(raw_json)).await?;
-                let warnings_count = cached_result
-                    .results
-                    .iter()
-                    .map(|d| d.processing_warnings.len())
-                    .sum();
+                let warnings_count = cached_result.results.iter().map(|d| d.processing_warnings.len()).sum();
                 return Ok(IngestPlanActivityOutput {
                     plan,
                     cached_result_s3_uri: Some(obj_ref.to_s3_uri()),
@@ -326,6 +615,11 @@ impl XbergActivities {
             }
         }
 
+        #[cfg(feature = "layout-detection")]
+        if plan.mime_type == "application/pdf" && input.layout_pages.is_none() {
+            plan.pdf_layout_page_count =
+                xberg::core::pipeline::stages::distributed_pdf_layout_page_count(&raw, &input.config)?;
+        }
         Ok(IngestPlanActivityOutput {
             plan,
             cached_result_s3_uri: None,
@@ -335,13 +629,32 @@ impl XbergActivities {
 
     pub async fn extract_format_inner(
         &self,
-        input: ExtractFormatActivityInput,
+        mut input: ExtractFormatActivityInput,
     ) -> TemporalResult<ExtractFormatActivityOutput> {
         let key = self.store.resolve_key(&input.input_s3_uri)?;
         let raw = self.store.get_bytes(&key).await?;
+        check_input_hash(&raw, input.expected_content_hash.as_deref())?;
+        input.config.source_name = input.filename;
 
-        let extracted = stage_extract_format(&raw, &input.mime_type, &input.config, input.layout_pages).await?;
+        let extracted = if input.pdf_layout_s3_keys.is_empty() {
+            stage_extract_format(&raw, &input.mime_type, &input.config, input.layout_pages).await?
+        } else {
+            #[cfg(feature = "layout-detection")]
+            {
+                let mut ranges = Vec::with_capacity(input.pdf_layout_s3_keys.len());
+                for key in input.pdf_layout_s3_keys {
+                    let bytes = self.store.get_bytes(&key).await?;
+                    ranges.push(decode_zstd_msgpack(&bytes)?);
+                }
+                xberg::core::pipeline::stages::stage_extract_pdf_with_layout_ranges(&raw, &input.config, ranges).await?
+            }
+            #[cfg(not(feature = "layout-detection"))]
+            return Err(
+                xberg::XbergError::MissingDependency("worker needs the layout-detection feature".to_owned()).into(),
+            );
+        };
         let element_count = extracted.document.elements.len();
+        let raster_groups = embedded_raster_groups(&extracted.document, &extracted.embedded_image_positions);
         let mut snapshot = PipelineSnapshot::from_document(extracted.document, extracted.builtin_html_origin);
         let offloaded_images = snapshot
             .offload_images(&self.store, &input.workflow_id, &input.run_id)
@@ -349,12 +662,28 @@ impl XbergActivities {
 
         let snap_key = keys::stage_snapshot(&input.workflow_id, &input.run_id, "extract");
         let saved_key = snapshot.save_to_store(&self.store, &snap_key).await?;
+        let source_is_pdf = snapshot.document.document.source_format == "pdf";
+        let image_jobs = raster_groups
+            .into_iter()
+            .flatten()
+            .filter_map(|positions| {
+                let representative = *positions.first()?;
+                let offloaded = offloaded_images.iter().find(|image| image.index == representative)?;
+                Some(EmbeddedRasterJob {
+                    positions,
+                    image_s3_key: offloaded.s3_key.clone(),
+                    source_is_pdf,
+                    format: snapshot.document.document.images[representative].format.to_string(),
+                })
+            })
+            .collect();
 
         Ok(ExtractFormatActivityOutput {
             snapshot_s3_key: saved_key,
             needs_embedded_image_ocr: extracted.needs_embedded_image_ocr,
             offloaded_images,
             element_count,
+            image_jobs,
         })
     }
 
@@ -387,8 +716,8 @@ impl XbergActivities {
     ) -> TemporalResult<PostProcessActivityOutput> {
         let mut snapshot = PipelineSnapshot::load_from_store(&self.store, &input.snapshot_s3_key).await?;
         // Only hydrate raw image bytes if the caller requested image retention or image re-encoding.
-        let needs_image_bytes = input.config.images.as_ref().is_some_and(|i| i.extract_images)
-            || input.config.captioning.is_some();
+        let needs_image_bytes =
+            input.config.images.as_ref().is_some_and(|i| i.extract_images) || input.config.captioning.is_some();
         if needs_image_bytes {
             snapshot.hydrate_images(&self.store).await?;
         }
@@ -459,11 +788,7 @@ impl XbergActivities {
         if input.cacheable {
             if let Ok(compressed) = zstd::encode_all(result_json.as_slice(), 3) {
                 let cache_obj_key = keys::result_cache(&input.cache_key);
-                if let Err(err) = self
-                    .store
-                    .put_bytes(&cache_obj_key, Bytes::from(compressed))
-                    .await
-                {
+                if let Err(err) = self.store.put_bytes(&cache_obj_key, Bytes::from(compressed)).await {
                     tracing::warn!(key = %cache_obj_key, error = %err, "failed to populate S3 result cache");
                 }
             }
@@ -520,10 +845,9 @@ impl XbergActivities {
                         serde_json::json!(child.source_url),
                     );
                     if let Some(code) = child.status_code {
-                        doc.metadata.additional.insert(
-                            std::borrow::Cow::Borrowed("status_code"),
-                            serde_json::json!(code),
-                        );
+                        doc.metadata
+                            .additional
+                            .insert(std::borrow::Cow::Borrowed("status_code"), serde_json::json!(code));
                     }
                     doc.metadata.additional.insert(
                         std::borrow::Cow::Borrowed("source_kind"),
@@ -595,28 +919,22 @@ impl XbergActivities {
     ) -> TemporalResult<UnpackArchiveActivityOutput> {
         #[cfg(feature = "archives")]
         {
+            if let Some(key) = input.prepared_archive_s3_key {
+                let bytes = self.store.get_bytes(&key).await?;
+                return decode_zstd_msgpack(&bytes);
+            }
             let key = self.store.resolve_key(&input.input_s3_uri)?;
             let raw = self.store.get_bytes(&key).await?;
-            let unpacked = xberg::core::pipeline::stages::stage_unpack_archive(&raw, &input.mime_type, &input.config)?;
-
-            let mut entries = Vec::with_capacity(unpacked.entries.len());
-            for entry in unpacked.entries {
-                let (obj_ref, _) = self.store.stage_input_bytes(Bytes::from(entry.bytes)).await?;
-                entries.push(StagedArchiveEntry {
-                    path: entry.path,
-                    mime_type: entry.mime_type,
-                    input_s3_uri: obj_ref.to_s3_uri(),
-                });
+            check_input_hash(&raw, input.expected_content_hash.as_deref())?;
+            let mut config = input.config;
+            if input.prepare_archive_tree {
+                use xberg::extractors::security::ArchiveBudget;
+                config.archive_budget = Some(Arc::new(ArchiveBudget::new(
+                    &config.security_limits.clone().unwrap_or_default(),
+                )));
             }
-
-            let snapshot = PipelineSnapshot::from_document(unpacked.skeleton_doc, false);
-            let snap_key = keys::stage_snapshot(&input.workflow_id, &input.run_id, "archive_skeleton");
-            let saved_key = snapshot.save_to_store(&self.store, &snap_key).await?;
-
-            Ok(UnpackArchiveActivityOutput {
-                skeleton_snapshot_s3_key: saved_key,
-                entries,
-            })
+            let prefix = format!("{}/archives/root", keys::run_prefix(&input.workflow_id, &input.run_id));
+            self.prepare_archive_node(raw, input.mime_type, config, prefix).await
         }
         #[cfg(not(feature = "archives"))]
         {
@@ -627,6 +945,78 @@ impl XbergActivities {
         }
     }
 
+    /// Prepare nested containers under one budget, with object references for their child workflows.
+    #[cfg(feature = "archives")]
+    fn prepare_archive_node(
+        &self,
+        raw: Bytes,
+        mime_type: String,
+        config: ExtractionConfig,
+        prefix: String,
+    ) -> futures::future::BoxFuture<'_, TemporalResult<UnpackArchiveActivityOutput>> {
+        Box::pin(async move {
+            if config
+                .cancel_token
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                return Err(xberg::XbergError::Cancelled.into());
+            }
+            let unpacked = xberg::core::pipeline::stages::stage_unpack_archive(&raw, &mime_type, &config)?;
+            drop(raw);
+            let snapshot = PipelineSnapshot::from_document(unpacked.skeleton_doc, false);
+            let skeleton_snapshot_s3_key = snapshot
+                .save_to_store(&self.store, &format!("{prefix}/skeleton.snap.zst"))
+                .await?;
+            let mut child_config = config;
+            child_config.max_archive_depth = child_config.max_archive_depth.saturating_sub(1);
+
+            let mut entries = Vec::with_capacity(unpacked.entries.len());
+            for (index, entry) in unpacked.entries.into_iter().enumerate() {
+                let bytes = Bytes::from(entry.bytes);
+                let (object, _) = self.store.stage_input_bytes(bytes.clone()).await?;
+                let mut staged = StagedArchiveEntry {
+                    path: entry.path,
+                    mime_type: entry.mime_type,
+                    input_s3_uri: object.to_s3_uri(),
+                    archive_plan_s3_key: None,
+                    preparation_error: None,
+                };
+                if child_config.archive_budget.is_some()
+                    && xberg::extractors::archive::is_archive_mime(&staged.mime_type)
+                {
+                    let child_prefix = format!("{prefix}/{index}");
+                    match self
+                        .prepare_archive_node(
+                            bytes,
+                            staged.mime_type.clone(),
+                            child_config.clone(),
+                            child_prefix.clone(),
+                        )
+                        .await
+                    {
+                        Ok(child) => {
+                            let key = format!("{child_prefix}/plan.msgpack.zst");
+                            let object = self.store.put_bytes(&key, encode_zstd_msgpack(&child)?).await?;
+                            staged.archive_plan_s3_key = Some(object.key);
+                        }
+                        Err(TemporalPipelineError::Xberg(error))
+                            if crate::error::classify_xberg_error(&error) == crate::Retryability::NonRetryable =>
+                        {
+                            staged.preparation_error = Some(error.to_string());
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                entries.push(staged);
+            }
+            Ok(UnpackArchiveActivityOutput {
+                skeleton_snapshot_s3_key,
+                entries,
+            })
+        })
+    }
+
     pub async fn merge_archive_children_inner(
         &self,
         input: MergeArchiveChildrenActivityInput,
@@ -635,6 +1025,7 @@ impl XbergActivities {
         let (mut doc, builtin_html) = snapshot.into_document();
 
         let mut merged = Vec::new();
+        let mut remaining = input.max_child_output_bytes;
         for child in input.children {
             if let Some(ref uri) = child.result_s3_uri {
                 let key = self.store.resolve_key(uri)?;
@@ -642,6 +1033,21 @@ impl XbergActivities {
                 match serde_json::from_slice::<ExtractionResult>(&raw) {
                     Ok(res) => {
                         if let Some(extracted_doc) = res.results.into_iter().next() {
+                            if let Some(available) = remaining.as_mut() {
+                                let used = archive_output_bytes(&extracted_doc);
+                                if let Some(left) = available.checked_sub(used) {
+                                    *available = left;
+                                } else {
+                                    doc.processing_warnings.push(ProcessingWarning {
+                                        source: Cow::Borrowed("archive"),
+                                        message: Cow::Owned(format!(
+                                            "Skipped '{}' and remaining archive entries: aggregate extracted output exceeds the max_content_size budget",
+                                            child.path,
+                                        )),
+                                    });
+                                    break;
+                                }
+                            }
                             merged.push(ArchiveEntry {
                                 path: child.path,
                                 mime_type: child.mime_type,
@@ -662,7 +1068,10 @@ impl XbergActivities {
             } else if let Some(err) = child.error {
                 doc.processing_warnings.push(ProcessingWarning {
                     source: std::borrow::Cow::Borrowed("archive"),
-                    message: std::borrow::Cow::Owned(format!("Failed to extract archive entry '{}': {err}", child.path)),
+                    message: std::borrow::Cow::Owned(format!(
+                        "Failed to extract archive entry '{}': {err}",
+                        child.path
+                    )),
                 });
             }
         }
@@ -723,11 +1132,10 @@ impl XbergActivities {
                 .map_err(|e| TemporalPipelineError::InvalidInput(format!("invalid texts JSON: {e}")))?;
             let cfg: xberg::EmbeddingConfig = serde_json::from_value(input.embedding_config_json)
                 .map_err(|e| TemporalPipelineError::InvalidInput(format!("invalid embedding config: {e}")))?;
-            let embeddings = tokio::task::spawn_blocking(move || {
-                xberg::core::pipeline::stages::stage_embed_texts(texts, &cfg)
-            })
-            .await
-            .map_err(|e| TemporalPipelineError::Temporal(format!("embed task join failed: {e}")))??;
+            let embeddings =
+                tokio::task::spawn_blocking(move || xberg::core::pipeline::stages::stage_embed_texts(texts, &cfg))
+                    .await
+                    .map_err(|e| TemporalPipelineError::Temporal(format!("embed task join failed: {e}")))??;
             let count = embeddings.len();
             let dimensions = embeddings.first().map_or(0, Vec::len);
             let out_bytes = serde_json::to_vec(&embeddings)
@@ -758,6 +1166,148 @@ mod tests {
     use super::*;
     use crate::storage::ObjectStoreBlobStore;
 
+    #[cfg(feature = "archives")]
+    #[tokio::test]
+    async fn nested_archive_preparation_shares_the_decompression_budget() {
+        use xberg::extractors::security::SecurityLimits;
+
+        let make_tar = |items: &[(&str, &[u8])]| {
+            let mut tar = tar::Builder::new(Vec::new());
+            for &(path, bytes) in items {
+                let mut header = tar::Header::new_gnu();
+                header.set_mode(0o644);
+                header.set_size(bytes.len() as u64);
+                tar.append_data(&mut header, path, bytes).unwrap();
+            }
+            tar.into_inner().unwrap()
+        };
+        let leaf = vec![b'a'; 4096];
+        let inner = make_tar(&[("leaf.txt", &leaf)]);
+        let outer = make_tar(&[("a.tar", &inner), ("b.tar", &inner)]);
+        let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::in_memory("test"));
+        let (object, _) = store.stage_input_bytes(outer.into()).await.unwrap();
+        let activities = XbergActivities::new(store.clone());
+        let output = activities
+            .unpack_archive_inner(UnpackArchiveActivityInput {
+                workflow_id: "archive".to_owned(),
+                run_id: "run".to_owned(),
+                input_s3_uri: object.to_s3_uri(),
+                mime_type: "application/x-tar".to_owned(),
+                config: ExtractionConfig {
+                    security_limits: Some(SecurityLimits {
+                        max_archive_size: inner.len() * 2 + leaf.len() + 1024,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                expected_content_hash: None,
+                prepared_archive_s3_key: None,
+                prepare_archive_tree: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(output.entries.len(), 2);
+        let first = &output.entries[0];
+        let loaded = store
+            .get_bytes(first.archive_plan_s3_key.as_deref().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            decode_zstd_msgpack::<UnpackArchiveActivityOutput>(&loaded)
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
+        let second = &output.entries[1];
+        if let Some(plan) = &second.archive_plan_s3_key {
+            let loaded = store.get_bytes(plan).await.unwrap();
+            assert!(
+                decode_zstd_msgpack::<UnpackArchiveActivityOutput>(&loaded)
+                    .unwrap()
+                    .entries
+                    .is_empty()
+            );
+        } else {
+            assert!(second.preparation_error.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn ingest_uses_the_filename_and_skips_cache_for_explicit_layout_pages() {
+        let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::in_memory("test"));
+        let (object, _) = store
+            .stage_input_bytes(Bytes::from_static(b"A plain-looking line of Markdown.\n"))
+            .await
+            .unwrap();
+        let activities = XbergActivities::new(store);
+        let request = IngestPlanActivityInput {
+            workflow_id: "default".to_owned(),
+            input_s3_uri: object.to_s3_uri(),
+            declared_mime: None,
+            filename: Some("test.md".to_owned()),
+            layout_pages: None,
+            config: ExtractionConfig::default(),
+        };
+        let standard = activities.ingest_and_plan_inner(request.clone()).await.unwrap();
+        let selected = activities
+            .ingest_and_plan_inner(IngestPlanActivityInput {
+                layout_pages: Some(vec![2]),
+                ..request
+            })
+            .await
+            .unwrap();
+        assert_eq!(standard.plan.mime_type, "text/markdown");
+        assert!(standard.plan.cacheable);
+        assert!(!selected.plan.cacheable);
+    }
+
+    #[tokio::test]
+    async fn batch_activity_merges_url_results_and_preserves_input_indices() {
+        use crate::types::UrlIngestionWorkflowOutput;
+
+        let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::in_memory("test"));
+        let mut document = xberg::ExtractedDocument::default();
+        document.content = "URL result".to_owned();
+        let mut child = ExtractionResult::single(document);
+        child.summary.remote_urls = 1;
+        child.summary.pages_crawled = 1;
+        let object = store
+            .put_bytes("results/url.json", serde_json::to_vec(&child).unwrap().into())
+            .await
+            .unwrap();
+        let batch = assemble_batch_results(
+            &store,
+            vec![
+                BatchItemOutcome {
+                    index: 0,
+                    workflow_id: "first".to_owned(),
+                    output: None,
+                    url_output: None,
+                    error: Some("document failed".to_owned()),
+                },
+                BatchItemOutcome {
+                    index: 1,
+                    workflow_id: "second".to_owned(),
+                    output: None,
+                    error: None,
+                    url_output: Some(UrlIngestionWorkflowOutput {
+                        workflow_id: "second".to_owned(),
+                        result_s3_uri: object.to_s3_uri(),
+                        succeeded: 1,
+                        failed: 0,
+                    }),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(batch.summary.inputs, 2);
+        assert_eq!(batch.summary.remote_urls, 1);
+        assert_eq!(batch.errors[0].index, 0);
+        assert_eq!(batch.results[0].metadata.additional["source_index"], 1);
+    }
+
     #[tokio::test]
     async fn full_six_stage_pipeline_runs_end_to_end_via_in_memory_blob_store() {
         let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::in_memory("xberg-test"));
@@ -773,6 +1323,8 @@ mod tests {
                 workflow_id: "wf-test-1".to_string(),
                 input_s3_uri: input_ref.to_s3_uri(),
                 declared_mime: Some("text/plain".to_string()),
+                filename: None,
+                layout_pages: None,
                 config: config.clone(),
             })
             .await
@@ -790,6 +1342,9 @@ mod tests {
                 mime_type: s1.plan.mime_type.clone(),
                 config: config.clone(),
                 layout_pages: None,
+                filename: None,
+                expected_content_hash: None,
+                pdf_layout_s3_keys: Vec::new(),
             })
             .await
             .unwrap();
@@ -833,6 +1388,8 @@ mod tests {
                 workflow_id: "wf-test-2".to_string(),
                 input_s3_uri: input_ref.to_s3_uri(),
                 declared_mime: Some("text/plain".to_string()),
+                filename: None,
+                layout_pages: None,
                 config,
             })
             .await

@@ -134,7 +134,7 @@ candle-cuda = ["legacy-base", "xberg/candle-cuda"]
 candle-metal = ["legacy-base", "xberg/candle-metal"]
 candle-accelerate = ["legacy-base", "xberg/candle-accelerate"]
 candle-mkl = ["legacy-base", "xberg/candle-mkl"]
-layout-detection = ["legacy-base", "xberg/layout-detection"]
+layout-detection = ["legacy-base", "xberg-temporal/layout-detection"]
 chunking-tokenizers = ["legacy-base", "xberg/chunking-tokenizers"]
 html = ["legacy-base", "xberg/html"]
 url-ingestion = ["legacy-base", "url-surface", "xberg/url-ingestion", "xberg-temporal/url-ingestion"]
@@ -165,7 +165,7 @@ summarization = ["legacy-base", "xberg/summarization"]
 # Redaction was absent from every CLI build, so a `redaction` block in a CLI config was
 # silently dropped, the same failure #1336 describes for NER. Pure Rust, so it also ships
 # in `binstall`. ~keep
-redaction = ["legacy-base", "xberg/redaction"]
+redaction = ["legacy-base", "xberg-temporal/redaction"]
 summarization-llm = ["legacy-base", "xberg/summarization-llm"]
 # Audio transcription is intentionally opt-in because it adds the Whisper/ORT
 # inference stack. The `all` release and container profile enables it so the CLI

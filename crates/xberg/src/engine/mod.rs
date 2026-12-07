@@ -87,18 +87,7 @@ impl Engine {
 
     /// Extract content from a single bytes or URI input.
     ///
-    /// Honours the injected [`CacheBackend`] and [`ProgressSink`] seams: a bytes
-    /// input whose content-hash cache key already has an entry short-circuits
-    /// straight to the cached [`ExtractionResult`], and every call emits coarse
-    /// `ProgressEvent`s (start, then either completion or error, plus a
-    /// cache-hit event when one occurs). Both seams default to no-ops
-    /// ([`NoopCache`], [`NoopProgressSink`]), so callers who inject nothing see
-    /// byte-identical behavior to before this wiring existed.
-    ///
-    /// The work runs as a task on the shared 16 MiB-stack runtime, so a caller on a small host thread (an FFI
-    /// caller of 1 to 2 MB) cannot overflow it. The task keeps the caller's tracing span and subscriber, but
-    /// the caller's tokio task-locals do not cross into the extraction. It costs one task spawn and one clone
-    /// of `config` per call.
+    /// The configured pipeline executor handles extraction, caching, and progress reporting.
     pub async fn extract(&self, input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
         if let Some(executor) = seams::global_pipeline_executor() {
             return executor.extract_single(input, config).await;
@@ -192,6 +181,27 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<LayoutRegionTextExtraction> {
+        if let Some(executor) = seams::global_pipeline_executor() {
+            return executor.extract_with_layout_region_text(input, config, pages).await;
+        }
+        #[cfg(test)]
+        return self.extract_layout_region_text_in_activity(input, config, pages).await;
+        #[cfg(not(test))]
+        {
+            let _ = (input, config, pages);
+            Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized",
+            ))
+        }
+    }
+
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    pub(crate) async fn extract_layout_region_text_in_activity(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+    ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
         let pending: layout_region_text::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
@@ -261,6 +271,33 @@ impl Engine {
     /// of [`ExtractionConfig`]. `max_findings` defaults to 10,000 when omitted.
     #[cfg(feature = "redaction")]
     pub async fn extract_with_external_redaction(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        findings: Vec<ExternalRedactionFinding>,
+        offset_encoding: RedactionOffsetEncoding,
+        max_findings: Option<u32>,
+    ) -> Result<ExtractionResult> {
+        if let Some(executor) = seams::global_pipeline_executor() {
+            return executor
+                .extract_with_external_redaction(input, config, findings, offset_encoding, max_findings)
+                .await;
+        }
+        #[cfg(test)]
+        return self
+            .extract_external_redaction_in_activity(input, config, findings, offset_encoding, max_findings)
+            .await;
+        #[cfg(not(test))]
+        {
+            let _ = (input, config, findings, offset_encoding, max_findings);
+            Err(crate::XbergError::validation(
+                "Temporal pipeline executor is not initialized",
+            ))
+        }
+    }
+
+    #[cfg(feature = "redaction")]
+    pub(crate) async fn extract_external_redaction_in_activity(
         &self,
         input: ExtractInput,
         config: &ExtractionConfig,

@@ -13,17 +13,67 @@ use crate::types::internal::InternalDocument;
 use crate::types::{ExtractedDocument, LlmUsage, ProcessingWarning};
 use crate::{Result, XbergError};
 
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+pub use crate::extractors::pdf::temporal_layout::{PdfLayoutRange, scan_range as stage_scan_pdf_layout_range};
+
+/// Use precomputed page-local layout in the standard document assembly path.
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+pub async fn stage_extract_pdf_with_layout_ranges(
+    content: &[u8],
+    config: &ExtractionConfig,
+    ranges: Vec<PdfLayoutRange>,
+) -> Result<ExtractStageOutput> {
+    crate::extractors::pdf::temporal_layout::with_precomputed_ranges(
+        ranges,
+        stage_extract_format(content, "application/pdf", config, None),
+    )
+    .await
+}
+
+/// Count pages for the distributed native PDF layout prepass, when applicable.
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+pub fn distributed_pdf_layout_page_count(content: &[u8], config: &ExtractionConfig) -> Result<Option<u32>> {
+    crate::extractors::pdf::temporal_layout::distributed_page_count(content, config)
+}
+
+/// Run request-scoped redaction in a Temporal worker while preserving the redaction witness.
+#[doc(hidden)]
+#[cfg(feature = "redaction")]
+pub async fn extract_external_redaction_in_activity(
+    input: crate::ExtractInput,
+    config: &ExtractionConfig,
+    findings: Vec<crate::core::config::ExternalRedactionFinding>,
+    offset_encoding: crate::core::config::RedactionOffsetEncoding,
+    max_findings: Option<u32>,
+) -> Result<crate::ExtractionResult> {
+    crate::engine::Engine::new_default()
+        .extract_external_redaction_in_activity(input, config, findings, offset_encoding, max_findings)
+        .await
+}
+
+/// Run PDF region extraction in a Temporal worker while retaining native layout evidence.
+#[doc(hidden)]
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub async fn extract_layout_region_text_in_activity(
+    input: crate::ExtractInput,
+    config: &ExtractionConfig,
+    pages: Vec<u32>,
+) -> Result<crate::engine::LayoutRegionTextExtraction> {
+    crate::engine::Engine::new_default()
+        .extract_layout_region_text_in_activity(input, config, pages)
+        .await
+}
+
 use super::execution::{execute_processor_stages, execute_validators};
 use super::features::{execute_chunking, execute_language_detection, execute_token_reduction};
 use super::initialization::{builtin_registration_error, initialize_processor_cache_for_async_pipeline};
 use super::{
-    CaptioningCarryOver, apply_data_base64_pass, apply_element_transform, apply_output_format,
-    config_without_chunk_vectors_after_time_limit, discard_diverged_formatted_content,
+    CaptioningCarryOver, append_embedded_image_ocr_text, apply_data_base64_pass, apply_element_transform,
+    apply_output_format, config_without_chunk_vectors_after_time_limit, discard_diverged_formatted_content,
     discard_diverged_internal_document, drop_ocr_only_images, format, image_ocr_text_rendering,
-    images_without_an_element, normalize_nfc, page_markers, populate_document_counts,
-    processors_without_captioning, push_builtin_registration_warning,
-    replace_embedded_image_markdown_with_ocr, append_embedded_image_ocr_text,
-    run_captioning_prepass, should_retain_images_after_ocr,
+    images_without_an_element, normalize_nfc, page_markers, populate_document_counts, processors_without_captioning,
+    push_builtin_registration_warning, replace_embedded_image_markdown_with_ocr, run_captioning_prepass,
+    should_retain_images_after_ocr,
 };
 
 /// Routing hint produced by Stage 1 (`stage_ingest_and_plan`) telling the Temporal
@@ -49,6 +99,9 @@ pub struct IngestPlan {
     pub is_archive_fanout: bool,
     /// Whether this extraction result is eligible for content-addressed S3 caching.
     pub cacheable: bool,
+    /// Page count when the native layout prepass can be split across Temporal workers.
+    #[serde(default)]
+    pub pdf_layout_page_count: Option<u32>,
 }
 
 /// Output of Stage 2 (`stage_extract_format`).
@@ -71,6 +124,119 @@ pub struct EmbeddedImageOcrSummary {
     pub images_processed: usize,
     /// Number of embedded images that failed OCR (recorded as processing warnings).
     pub images_failed: usize,
+}
+
+/// Result of reading one unique embedded raster. Workers apply it to every matching position.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddedImageOcrPatch {
+    pub result: Option<Box<ExtractedDocument>>,
+    pub warnings: Vec<ProcessingWarning>,
+    pub repaired_rows: bool,
+}
+
+/// Group raster images with identical bytes. Metafiles share a document-wide budget and
+/// must run together through the existing embedded-image stage.
+pub fn embedded_raster_groups(doc: &InternalDocument, positions: &[usize]) -> Option<Vec<Vec<usize>>> {
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    {
+        let mut by_content = std::collections::HashMap::new();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for &index in positions {
+            let image = doc.images.get(index)?;
+            if image.data.is_empty() || crate::extraction::metafile::kind(&image.data, &image.format).is_some() {
+                return None;
+            }
+            let group = *by_content.entry(blake3::hash(&image.data)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[group].push(index);
+        }
+        return Some(groups);
+    }
+    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+    {
+        let _ = (doc, positions);
+        None
+    }
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn repair_embedded_rows(source_is_pdf: bool, config: &ExtractionConfig) -> bool {
+    source_is_pdf
+        && matches!(
+            config.output_format,
+            crate::core::config::OutputFormat::Markdown
+                | crate::core::config::OutputFormat::Plain
+                | crate::core::config::OutputFormat::Html
+        )
+}
+
+/// Process a raster on a worker, using the same backend and row assembly as document OCR.
+pub async fn stage_ocr_embedded_raster(
+    image: crate::types::ExtractedImage,
+    source_is_pdf: bool,
+    config: &ExtractionConfig,
+) -> Result<EmbeddedImageOcrPatch> {
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    {
+        crate::extractors::ensure_initialized()?;
+        let mut warnings = Vec::new();
+        let mut repaired = Vec::new();
+        let mut images = crate::extraction::image_ocr::process_images_with_ocr(
+            vec![image],
+            config,
+            &mut warnings,
+            repair_embedded_rows(source_is_pdf, config).then_some(&mut repaired),
+        )
+        .await?;
+        let result = images.pop().and_then(|image| image.ocr_result);
+        Ok(EmbeddedImageOcrPatch {
+            result,
+            warnings,
+            repaired_rows: !repaired.is_empty(),
+        })
+    }
+    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+    {
+        let _ = (image, source_is_pdf, config);
+        Err(XbergError::MissingDependency("worker needs the ocr feature".to_owned()))
+    }
+}
+
+/// Fold distributed OCR results back into the source document before redaction and rendering.
+pub fn stage_merge_embedded_rasters(
+    document: &mut InternalDocument,
+    patches: Vec<(Vec<usize>, EmbeddedImageOcrPatch)>,
+    config: &ExtractionConfig,
+) {
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let mut repaired = Vec::new();
+    for (positions, patch) in patches {
+        for position in positions {
+            if let Some(image) = document.images.get_mut(position) {
+                if patch.result.is_some() || !patch.warnings.is_empty() {
+                    image.ocr_result.clone_from(&patch.result);
+                }
+                for warning in &patch.warnings {
+                    let mut warning = warning.clone();
+                    if let Some(message) = warning.message.strip_prefix("Image 0 OCR failed: ") {
+                        warning.message = format!("Image {position} OCR failed: {message}").into();
+                    }
+                    document.processing_warnings.push(warning);
+                }
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+                if patch.repaired_rows {
+                    repaired.push(position);
+                }
+            }
+        }
+    }
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if config.output_format != crate::core::config::OutputFormat::Plain && !repaired.is_empty() {
+        super::mark_embedded_image_rows(document, &repaired, &(0..repaired.len()).collect::<Vec<_>>());
+    }
+    let _ = config;
 }
 
 /// Output of Stage 4 (`stage_postprocess_redact_render`), captured right before
@@ -106,6 +272,16 @@ pub fn stage_ingest_and_plan(
     declared_mime: Option<&str>,
     config: &ExtractionConfig,
 ) -> Result<IngestPlan> {
+    stage_ingest_and_plan_with_filename(content, declared_mime, None, config)
+}
+
+/// Resolve the worker's input using the original filename and MIME policy.
+pub fn stage_ingest_and_plan_with_filename(
+    content: &[u8],
+    declared_mime: Option<&str>,
+    filename: Option<&str>,
+    config: &ExtractionConfig,
+) -> Result<IngestPlan> {
     config.validate()?;
 
     if config.force_ocr && config.effective_disable_ocr() {
@@ -130,7 +306,11 @@ pub fn stage_ingest_and_plan(
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .unwrap_or("application/octet-stream");
-    let mime_type = resolve_validated_mime(content, raw_mime, config)?;
+    let mime_type = if filename.is_some() {
+        crate::core::mime::detect_or_validate_bytes(content, filename, Some(raw_mime), config.mime_detection_policy)?
+    } else {
+        resolve_validated_mime(content, raw_mime, config)?
+    };
 
     #[cfg(not(feature = "office"))]
     match mime_type.as_str() {
@@ -150,7 +330,7 @@ pub fn stage_ingest_and_plan(
     let content_hash = blake3::hash(content).to_hex().to_string();
     let config_hash = file::hash_extraction_config(config, &mime_type);
     let mut cache_hasher = blake3::Hasher::new();
-    cache_hasher.update(b"xberg-temporal-v1\0");
+    cache_hasher.update(b"xberg-temporal-v2\0");
     cache_hasher.update(content_hash.as_bytes());
     cache_hasher.update(b"\0");
     cache_hasher.update(mime_type.as_bytes());
@@ -158,24 +338,23 @@ pub fn stage_ingest_and_plan(
     cache_hasher.update(config_hash.as_bytes());
     let cache_key = cache_hasher.finalize().to_hex().to_string();
 
-    let is_media_or_image = mime_type.starts_with("image/")
-        || mime_type.starts_with("audio/")
-        || mime_type.starts_with("video/");
+    let is_media_or_image =
+        mime_type.starts_with("image/") || mime_type.starts_with("audio/") || mime_type.starts_with("video/");
     #[cfg(feature = "layout-types")]
     let pdf_has_layout = config.layout.is_some();
     #[cfg(not(feature = "layout-types"))]
     let pdf_has_layout = false;
-    let is_heavy_pdf = mime_type == "application/pdf"
-        && (config.force_ocr || !config.effective_disable_ocr() || pdf_has_layout);
+    let is_heavy_pdf =
+        mime_type == "application/pdf" && (config.force_ocr || !config.effective_disable_ocr() || pdf_has_layout);
     let route_extract_to_ocr_queue = is_media_or_image || is_heavy_pdf;
 
     let needs_structured_llm = config.structured_extraction.is_some();
-    let route_finalize_to_embed_queue = config.chunking.as_ref().is_some_and(|c| {
-        c.embedding.is_some() || c.sparse_embedding.is_some() || c.late_interaction.is_some()
-    });
+    let route_finalize_to_embed_queue = config
+        .chunking
+        .as_ref()
+        .is_some_and(|c| c.embedding.is_some() || c.sparse_embedding.is_some() || c.late_interaction.is_some());
     #[cfg(feature = "archives")]
-    let is_archive_fanout =
-        crate::extractors::archive::is_archive_mime(&mime_type) && config.max_archive_depth > 0;
+    let is_archive_fanout = crate::extractors::archive::is_archive_mime(&mime_type) && config.max_archive_depth > 0;
     #[cfg(not(feature = "archives"))]
     let is_archive_fanout = false;
 
@@ -191,6 +370,7 @@ pub fn stage_ingest_and_plan(
         route_finalize_to_embed_queue,
         is_archive_fanout,
         cacheable,
+        pdf_layout_page_count: None,
     })
 }
 
@@ -202,6 +382,16 @@ pub async fn stage_extract_format(
     config: &ExtractionConfig,
     layout_pages: Option<Vec<u32>>,
 ) -> Result<ExtractStageOutput> {
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    let layout_config = layout_pages.as_ref().map(|_| {
+        let mut config = config.clone();
+        config.use_layout_for_markdown = true;
+        config.layout.get_or_insert_with(Default::default);
+        config.use_cache = false;
+        config
+    });
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    let config = layout_config.as_ref().unwrap_or(config);
     let config_with_tessdata = config.resolved_for_extraction();
     let config = config_with_tessdata.as_deref().unwrap_or(config);
     let config = config.normalized();
@@ -302,13 +492,7 @@ pub async fn stage_process_embedded_images(
                 .map(|&position| doc.images[position].clone())
                 .collect();
             let mut repaired_rows = Vec::new();
-            let repair_rows = doc.source_format == "pdf"
-                && matches!(
-                    config.output_format,
-                    crate::core::config::OutputFormat::Markdown
-                        | crate::core::config::OutputFormat::Plain
-                        | crate::core::config::OutputFormat::Html
-                );
+            let repair_rows = repair_embedded_rows(doc.source_format == "pdf", config);
             summary.images_processed = image_positions.len();
             match crate::extraction::image_ocr::process_images_with_ocr(
                 images_to_process,
@@ -448,10 +632,7 @@ pub async fn stage_postprocess_redact_render(
         && (config.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped());
 
     #[cfg(feature = "redaction")]
-    if replace_html_djot
-        && capture_redaction
-        && super::execution::should_processor_run(&pp_config, "redaction")
-    {
+    if replace_html_djot && capture_redaction && super::execution::should_processor_run(&pp_config, "redaction") {
         doc.pre_rendered_content = None;
     }
 
@@ -529,11 +710,7 @@ pub async fn stage_postprocess_redact_render(
 
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
-        super::apply_output_format_pass_with_security_limits(
-            &mut result,
-            image_cfg,
-            config.security_limits.as_ref(),
-        );
+        super::apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
     }
 
     if let Some(ref image_cfg) = config.images {
@@ -559,9 +736,11 @@ pub async fn stage_postprocess_redact_render(
     // Provisional chunking before Middle/Late processors (recomputed in Stage 6).
     // Omit vector generation here so embeddings only execute once on the embed queue in Stage 6.
     let provisional_config;
-    let chunk_cfg = if config.chunking.as_ref().is_some_and(|c| {
-        c.embedding.is_some() || c.sparse_embedding.is_some() || c.late_interaction.is_some()
-    }) {
+    let chunk_cfg = if config
+        .chunking
+        .as_ref()
+        .is_some_and(|c| c.embedding.is_some() || c.sparse_embedding.is_some() || c.late_interaction.is_some())
+    {
         let mut trimmed = config.clone();
         if let Some(chunking) = trimmed.chunking.as_mut() {
             chunking.embedding = None;

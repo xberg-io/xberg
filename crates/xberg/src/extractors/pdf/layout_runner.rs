@@ -1270,7 +1270,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
 /// `ProcessingWarning` when the caller merges it via `push_warning_deduped`.
 /// The ninth value records which page rasters rendered successfully.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-type LayoutForMarkdownOptional = (
+pub(super) type LayoutForMarkdownOptional = (
     Option<Vec<image::RgbImage>>,
     Option<Vec<PageLayoutResult>>,
     Option<Vec<Vec<LayoutHint>>>,

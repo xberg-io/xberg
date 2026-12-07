@@ -334,6 +334,62 @@ impl XbergMcp {
         Ok(())
     }
 
+    fn prepare_extract(
+        &self,
+        params: super::params::ExtractParams,
+    ) -> Result<(crate::ExtractInput, ExtractionConfig, bool), rmcp::ErrorData> {
+        let use_toon = params
+            .response_format
+            .as_deref()
+            .is_some_and(|format| format.eq_ignore_ascii_case("toon"));
+        let mut config = self.request_config(params.config)?;
+        apply_pdf_password(&mut config, params.pdf_password)?;
+        self.apply_local_path_policy(&mut config);
+        let input = parse_extract_input(params.input, &config)?;
+        self.reject_remote_input_llm_stage(&input, &config)?;
+        self.reject_local_input(&input)?;
+        Ok((input, config, use_toon))
+    }
+
+    fn prepare_batch(
+        &self,
+        params: super::params::ExtractBatchParams,
+    ) -> Result<
+        (
+            Vec<crate::core::config::ExtractInputWithOptions>,
+            ExtractionConfig,
+            bool,
+        ),
+        rmcp::ErrorData,
+    > {
+        let use_toon = params
+            .response_format
+            .as_deref()
+            .is_some_and(|format| format.eq_ignore_ascii_case("toon"));
+        let mut config = self.request_config(params.config)?;
+        apply_pdf_password(&mut config, params.pdf_password)?;
+        self.apply_local_path_policy(&mut config);
+        let inputs = params
+            .inputs
+            .into_iter()
+            .map(|input| {
+                let options = parse_batch_extract_input(input, &config)?;
+                self.reject_remote_input_llm_stage(&options.input, &config)?;
+                self.reject_local_input(&options.input)?;
+                Ok(options)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((inputs, config, use_toon))
+    }
+
+    fn extraction_response(&self, mut output: crate::ExtractionResult, use_toon: bool) -> CallToolResult {
+        self.redact_result_errors(&mut output);
+        let response = format_extraction_result_for_wire(&output, use_toon);
+        let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
+        tool_result.structured_content = serde_json::to_value(&output).ok();
+        tool_result
+    }
+
     /// Extract content from bytes or a URI.
     #[tool(
         description = "Extract content from bytes, a local path, file:// URI, remote document URL, or website URL.",
@@ -344,26 +400,11 @@ impl XbergMcp {
         &self,
         Parameters(params): Parameters<super::params::ExtractParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let use_toon = params
-            .response_format
-            .as_deref()
-            .is_some_and(|f| f.eq_ignore_ascii_case("toon"));
-
-        let mut config = self.request_config(params.config)?;
-        apply_pdf_password(&mut config, params.pdf_password)?;
-        self.apply_local_path_policy(&mut config);
-        let input = parse_extract_input(params.input, &config)?;
-        self.reject_remote_input_llm_stage(&input, &config)?;
-        self.reject_local_input(&input)?;
-
-        let mut output = crate::extract(input, &config)
+        let (input, config, use_toon) = self.prepare_extract(params)?;
+        let output = crate::extract(input, &config)
             .await
             .map_err(|error| self.xberg_error(error))?;
-        self.redact_result_errors(&mut output);
-        let response = format_extraction_result_for_wire(&output, use_toon);
-        let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
-        tool_result.structured_content = serde_json::to_value(&output).ok();
-        Ok(tool_result)
+        Ok(self.extraction_response(output, use_toon))
     }
 
     /// Extract content from multiple bytes or URI inputs.
@@ -376,35 +417,11 @@ impl XbergMcp {
         &self,
         Parameters(params): Parameters<super::params::ExtractBatchParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let use_toon = params
-            .response_format
-            .as_deref()
-            .is_some_and(|f| f.eq_ignore_ascii_case("toon"));
-
-        let mut config = self.request_config(params.config)?;
-        apply_pdf_password(&mut config, params.pdf_password)?;
-        self.apply_local_path_policy(&mut config);
-        let inputs = params
-            .inputs
-            .into_iter()
-            .map(|input| {
-                let options = parse_batch_extract_input(input, &config)?;
-                self.reject_remote_input_llm_stage(&options.input, &config)?;
-                Ok(options)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        for options in &inputs {
-            self.reject_local_input(&options.input)?;
-        }
-
-        let mut output = crate::extract_batch_with_input_options(inputs, &config)
+        let (inputs, config, use_toon) = self.prepare_batch(params)?;
+        let output = crate::extract_batch_with_input_options(inputs, &config)
             .await
             .map_err(|error| self.xberg_error(error))?;
-        self.redact_result_errors(&mut output);
-        let response = format_extraction_result_for_wire(&output, use_toon);
-        let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
-        tool_result.structured_content = serde_json::to_value(&output).ok();
-        Ok(tool_result)
+        Ok(self.extraction_response(output, use_toon))
     }
 
     /// Detect the MIME type of a file.
@@ -862,23 +879,103 @@ impl XbergMcp {
 }
 
 impl XbergMcp {
-    /// Materialize a SEP-2663 task for `request` and return its
-    /// `CreateTaskResult` handle. Only called for tool names in
-    /// [`TASK_ELIGIBLE_TOOLS`] once the caller has confirmed the client
-    /// declared the tasks extension capability; unknown names are rejected
-    /// rather than silently falling back to synchronous execution, since a
-    /// caller reaching this method already committed to the task path.
-    ///
-    /// Cancellation is cooperative (SEP-2663): a `tasks/cancel` unblocks
-    /// [`rmcp::task_manager::TaskContext::cancelled`] and the task settles as
-    /// `cancelled` immediately, but the underlying extraction/download may
-    /// keep running in the background to completion since the core
-    /// extraction APIs do not accept a cancellation token today.
+    async fn submit_extraction_task(
+        &self,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        use crate::engine::seams::AsyncExtractionOptions;
+        let Some(executor) = crate::engine::seams::global_pipeline_executor() else {
+            #[cfg(test)]
+            return self.spawn_task_for_tool(request);
+            #[cfg(not(test))]
+            return Err(rmcp::ErrorData::internal_error(
+                "Temporal pipeline executor is not initialized",
+                None,
+            ));
+        };
+        let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+        let (inputs, config, use_toon) = if request.name == "extract" {
+            let params = serde_json::from_value(arguments)
+                .map_err(|error| rmcp::ErrorData::invalid_params(format!("Invalid extract params: {error}"), None))?;
+            let (input, config, use_toon) = self.prepare_extract(params)?;
+            (
+                vec![crate::core::config::ExtractInputWithOptions::new(input)],
+                config,
+                use_toon,
+            )
+        } else {
+            let params = serde_json::from_value(arguments).map_err(|error| {
+                rmcp::ErrorData::invalid_params(format!("Invalid extract_batch params: {error}"), None)
+            })?;
+            self.prepare_batch(params)?
+        };
+        let task_timeout = EXTRACTION_TASK_TTL_MS / 1000;
+        let id = executor
+            .submit_async_with_options(
+                inputs,
+                &config,
+                AsyncExtractionOptions {
+                    timeout_secs: Some(config.extraction_timeout_secs.unwrap_or(task_timeout).min(task_timeout)),
+                    include_image_data: true,
+                },
+            )
+            .await
+            .map_err(|error| self.xberg_error(error))?;
+
+        let name = if use_toon { "xberg-task-toon" } else { "xberg-task-json" };
+        let now = jiff::Timestamp::now().to_string();
+        let task = extraction_task(format!("{name}:{id}"), now.clone(), now);
+        Ok(CallToolResponse::Task(CreateTaskResult::new(task)))
+    }
+
+    async fn get_extraction_task(
+        &self,
+        task_id: String,
+        workflow_id: &str,
+        use_toon: bool,
+    ) -> Result<GetTaskResult, rmcp::ErrorData> {
+        let executor = crate::engine::seams::global_pipeline_executor()
+            .ok_or_else(|| rmcp::ErrorData::internal_error("Temporal pipeline executor is not initialized", None))?;
+        let status = executor
+            .get_job_status(workflow_id, true)
+            .await
+            .map_err(|error| self.xberg_error(error))?
+            .ok_or_else(|| rmcp::ErrorData::invalid_params("Unknown extraction task", None))?;
+        let task = extraction_task(task_id, status.created_at, status.updated_at);
+        let payload = match status.state.as_str() {
+            "completed" => {
+                let result = status
+                    .result
+                    .ok_or_else(|| rmcp::ErrorData::internal_error("Completed extraction has no result", None))?;
+                let response = self.extraction_response(result, use_toon);
+                let result = serde_json::to_value(response)
+                    .ok()
+                    .and_then(|value| value.as_object().cloned())
+                    .ok_or_else(|| {
+                        rmcp::ErrorData::internal_error("Could not serialize extraction task result", None)
+                    })?;
+                TaskPayload::Completed { result }
+            }
+            "failed" => {
+                let message = self.client_message(status.error.unwrap_or_else(|| "Extraction failed".to_owned()));
+                let error = serde_json::Map::from_iter([
+                    ("code".to_owned(), serde_json::json!(-32603)),
+                    ("message".to_owned(), serde_json::Value::String(message)),
+                ]);
+                TaskPayload::Failed { error }
+            }
+            "cancelled" => TaskPayload::Cancelled,
+            _ => TaskPayload::Working,
+        };
+        Ok(GetTaskResult::new(DetailedTask::new(task, payload)))
+    }
+
     fn spawn_task_for_tool(&self, request: CallToolRequestParams) -> Result<CallToolResponse, rmcp::ErrorData> {
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
         let server = self.clone();
 
         let task = match request.name.as_ref() {
+            #[cfg(test)]
             "extract" => {
                 let params: super::params::ExtractParams = serde_json::from_value(arguments)
                     .map_err(|e| rmcp::ErrorData::invalid_params(format!("Invalid extract params: {e}"), None))?;
@@ -892,6 +989,7 @@ impl XbergMcp {
                         })
                     })
             }
+            #[cfg(test)]
             "extract_batch" => {
                 let params: super::params::ExtractBatchParams = serde_json::from_value(arguments)
                     .map_err(|e| rmcp::ErrorData::invalid_params(format!("Invalid extract_batch params: {e}"), None))?;
@@ -936,6 +1034,21 @@ impl XbergMcp {
         };
 
         Ok(CallToolResponse::Task(CreateTaskResult::new(task)))
+    }
+}
+
+fn extraction_task(task_id: String, created_at: String, updated_at: String) -> Task {
+    Task::new(task_id, TaskStatus::Working, created_at, updated_at)
+        .with_ttl_ms(EXTRACTION_TASK_TTL_MS)
+        .with_poll_interval_ms(1000)
+}
+
+fn extraction_task_id(task_id: &str) -> Option<(&str, bool)> {
+    let (prefix, id) = task_id.split_once(':')?;
+    match prefix {
+        "xberg-task-json" => Some((id, false)),
+        "xberg-task-toon" => Some((id, true)),
+        _ => None,
     }
 }
 
@@ -1155,7 +1268,11 @@ impl ServerHandler for XbergMcp {
         let client_supports_tasks = context.client_capabilities().is_some_and(|caps| caps.supports_tasks());
 
         if client_supports_tasks && TASK_ELIGIBLE_TOOLS.contains(&request.name.as_ref()) {
-            return self.spawn_task_for_tool(request);
+            return if request.name == "cache_warm" {
+                self.spawn_task_for_tool(request)
+            } else {
+                self.submit_extraction_task(request).await
+            };
         }
 
         let tcc = ToolCallContext::new(self, request, context);
@@ -1168,6 +1285,9 @@ impl ServerHandler for XbergMcp {
         request: GetTaskParams,
         _context: rmcp::service::RequestContext<rmcp::service::RoleServer>,
     ) -> Result<GetTaskResult, rmcp::ErrorData> {
+        if let Some((id, use_toon)) = extraction_task_id(&request.task_id) {
+            return self.get_extraction_task(request.task_id.clone(), id, use_toon).await;
+        }
         Ok(GetTaskResult::new(self.tasks.get_task(&request.task_id)?))
     }
 
@@ -1180,16 +1300,38 @@ impl ServerHandler for XbergMcp {
         request: UpdateTaskParams,
         _context: rmcp::service::RequestContext<rmcp::service::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
+        if let Some((id, _)) = extraction_task_id(&request.task_id) {
+            let executor = crate::engine::seams::global_pipeline_executor().ok_or_else(|| {
+                rmcp::ErrorData::internal_error("Temporal pipeline executor is not initialized", None)
+            })?;
+            return executor
+                .get_job_status(id, false)
+                .await
+                .map_err(|error| self.xberg_error(error))?
+                .map(|_| ())
+                .ok_or_else(|| rmcp::ErrorData::invalid_params("Unknown extraction task", None));
+        }
         self.tasks.update_task(&request.task_id, request.input_responses)
     }
 
-    /// SEP-2663 `tasks/cancel`: cooperative cancellation, see
-    /// [`XbergMcp::spawn_task_for_tool`] for what "cooperative" means here.
+    /// Send extraction cancellation to Temporal or cancel a model-cache task.
     async fn cancel_task(
         &self,
         request: CancelTaskParams,
         _context: rmcp::service::RequestContext<rmcp::service::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
+        if let Some((id, _)) = extraction_task_id(&request.task_id) {
+            use crate::engine::seams::ExternalCancelOutcome;
+            let executor = crate::engine::seams::global_pipeline_executor().ok_or_else(|| {
+                rmcp::ErrorData::internal_error("Temporal pipeline executor is not initialized", None)
+            })?;
+            return match executor.cancel_job(id).await.map_err(|error| self.xberg_error(error))? {
+                ExternalCancelOutcome::Cancelled(_) | ExternalCancelOutcome::Conflict(_) => Ok(()),
+                ExternalCancelOutcome::NotFound => {
+                    Err(rmcp::ErrorData::invalid_params("Unknown extraction task", None))
+                }
+            };
+        }
         self.tasks.cancel_task(&request.task_id)
     }
 

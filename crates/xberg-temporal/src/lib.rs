@@ -12,6 +12,7 @@ pub mod client;
 pub mod config;
 pub mod error;
 pub mod executor;
+mod payload_codec;
 pub mod snapshot;
 pub mod storage;
 pub mod types;

@@ -5,7 +5,7 @@
 Xberg Temporal takes the full [Xberg](https://xberg.io) Rust document-intelligence core — **112+ formats**, **426 Tree-Sitter code languages**, PDF (native + optional PDFium), Office, HTML, Archives, URL crawling, OCR (Tesseract, PaddleOCR, Sceptre, Candle VLM / DeepSeek-OCR / GLM-OCR, remote VLM), Layout & Tables, ONNX/LLM Embeddings, Reranking, `liter-llm` structured extraction, PII Redaction, and Transcription — and replaces its monolithic in-process execution with **Temporal Workflows & Activities** backed by **S3/MinIO** object storage.
 
 > **How this fork differs from upstream Xberg**
-> - **Temporal-only core pipeline:** All document, batch, archive, URL crawl, chunking, embedding, async job, and cache operations run through Temporal + S3/MinIO (no silent local fallback or ephemeral in-memory job store).
+> - **Temporal extraction pipeline.** Document, batch, archive, and URL extraction run on Temporal workers, including configured chunking and embeddings. Async jobs use Temporal for lifecycle management and S3/MinIO for results and shared caching.
 > - **Pure Rust server/worker/CLI/MCP repository:** Polyglot language bindings (`py`, `node`, `php`, `wasm`, `ffi`, `jni`, `packages/*`, `cli-proxy/`, `alef.toml`, non-Rust `e2e/`) are stripped. Other languages interact cleanly via the **REST API**, **MCP server**, or **directly via Temporal workflows** in any Temporal SDK.
 > - **Both raw uploads and `s3://` URIs:** API, CLI, and MCP accept raw file uploads (auto-staged to `inputs/{blake3}`) and direct `s3://bucket/key` URIs.
 
@@ -164,6 +164,8 @@ Services already running Temporal can invoke Xberg workflows directly on task qu
 - `xberg.UrlIngestionWorkflow`
 - `xberg.ChunkTextWorkflow`
 - `xberg.EmbedTextWorkflow`
+
+Use `XbergTemporalClient` or the REST, CLI, and MCP entrypoints for requests containing inline credentials. Those clients place configuration-bearing payloads in the configured object store. Direct invocations using the standard Temporal converter place the submitted arguments in workflow history.
 
 ```python
 result = await temporal_client.execute_workflow(
