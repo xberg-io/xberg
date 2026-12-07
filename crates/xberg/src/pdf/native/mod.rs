@@ -14,7 +14,6 @@ pub(crate) mod metadata;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) mod proven_dpi;
 pub(crate) mod span_geometry;
-pub(crate) mod symbol_brackets;
 pub(crate) mod table;
 pub(crate) mod text;
 

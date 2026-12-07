@@ -147,7 +147,7 @@ use crate::fonts::FontInfo;
 use crate::object::Object;
 
 use super::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
-use super::page_renderer::MAX_FORM_DEPTH;
+use super::page_renderer::{MAX_FORM_DEPTH, PageRenderer};
 use super::resolution::{
     InkName, PaintBackend, PaintIntent, PaintKind, PaintSide, ResolutionContext, ResolutionPipeline, SeparationBackend,
     SeparationSurface,
@@ -1526,11 +1526,6 @@ fn execute_separation_operators(
     let ext_g_states: Option<&HashMap<String, Object>> = ext_g_state_resolved.as_ref().and_then(|o| o.as_dict());
     let mut ext_g_state_cache: HashMap<String, ParsedExtGState> = HashMap::new();
 
-    let xobjects_resolved: Option<Object> = match resources {
-        Object::Dictionary(rd) => rd.get("XObject").and_then(|o| ctx.doc.resolve_object(o).ok()),
-        _ => None,
-    };
-
     // Pixmap extent — every plate shares the same dimensions because they
     // all originate from a single allocation in `render_plates_for_inks`.
     // If `pixmaps` is empty (no inks to render), use a zero extent; the
@@ -2241,14 +2236,13 @@ fn execute_separation_operators(
             // Image XObjects route per-channel samples to the matching ink
             // plates (§8.9, §11.7.4 default routing). ~keep
             Operator::Do { name } => {
-                if let Some(xobjects) = xobjects_resolved.as_ref().and_then(|o| o.as_dict())
-                    && let Some(xobj_ref_obj) = xobjects.get(name)
-                    && let Ok(xobj) = ctx.doc.resolve_object(xobj_ref_obj)
-                    && let Object::Stream { ref dict, .. } = xobj
+                // Shared, not copied: a copy of the /XObject dictionary per paint grew with its size (#3910). ~keep
+                if let Object::Dictionary(_) = resources
+                    && let Ok(Some((xobj, xobj_ref))) = PageRenderer::named_xobject(name, resources, ctx.doc)
+                    && let Object::Stream { ref dict, .. } = *xobj
                     && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
                 {
                     if subtype == "Image" {
-                        let xobj_ref = xobj_ref_obj.as_reference();
                         paint_image_to_plates(
                             pixmaps,
                             name,
@@ -2264,20 +2258,25 @@ fn execute_separation_operators(
                             target_inks,
                         )?;
                     } else if subtype == "Form" && ctx.form_depth < MAX_FORM_DEPTH {
-                        let xobj_ref = xobj_ref_obj.as_reference();
                         let stream_data = if let Some(r) = xobj_ref {
                             ctx.doc.decode_stream_with_encryption(&xobj, r)?
                         } else {
                             xobj.decode_stream_data()?
                         };
 
-                        let form_resources = if let Some(res) = dict.get("Resources") {
-                            ctx.doc.resolve_object(res)?
-                        } else {
-                            resources.clone()
+                        let shared_resources;
+                        let form_resources: &Object = match dict.get("Resources") {
+                            Some(res) => match res.as_reference() {
+                                Some(reference) => {
+                                    shared_resources = ctx.doc.load_object_shared(reference)?;
+                                    &shared_resources
+                                }
+                                None => res,
+                            },
+                            None => resources,
                         };
 
-                        let form_cs = load_color_spaces(ctx.doc, &form_resources)?;
+                        let form_cs = load_color_spaces(ctx.doc, form_resources)?;
                         let mut merged_cs = color_spaces.clone();
                         merged_cs.extend(form_cs);
 
@@ -2308,7 +2307,7 @@ fn execute_separation_operators(
                             combined,
                             &form_ops,
                             ctx,
-                            &form_resources,
+                            form_resources,
                             &merged_cs,
                             Some(&inherited),
                             target_inks,

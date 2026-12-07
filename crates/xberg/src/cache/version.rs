@@ -121,7 +121,23 @@
 /// Invalidate cached PDFs whose lone sentences set above body size were promoted to headings. ~keep
 /// Invalidate cached extraction results whose chunks lost the classifications and translated text that post-processors wrote to them (#3878). ~keep
 /// Invalidate cached PDFs whose ruled header bands lost their open columns or their body cluster to the single-band gate. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 35;
+/// Invalidate cached PDFs that reported a linearized file's first-page /Prev as an incremental-update revision (#3894). ~keep
+/// Invalidate page-limited PDF results cached before shared button selection was scoped to retained widgets (#3798). ~keep
+/// Invalidate cached markdown output of `escape_markdown = false` that kept the escapes of `<`, `>`, `!`, a backtick and `\` (#3805). ~keep
+/// Invalidate cached emails with raw 8-bit headers read in the wrong charset (#3897). ~keep
+/// Invalidate cached HTML pages with an XML encoding declaration that were read in the wrong encoding (#3817). ~keep
+/// Invalidate cached HWP images that were raw deflate data with MIME-type formats (#3806). ~keep
+/// Invalidate cached PDFs whose running margin lines and cropped-page frames were misjudged (#3757, #3689). ~keep
+/// Invalidate cached PDFs with unruled header-over-one-row tables, list continuations, formulas and underscores read differently (#3652, #3682). ~keep
+/// Invalidate cached PDFs whose Symbol bracket pieces and math spans were decoded differently (#3685, #3686, #3687). ~keep
+/// Invalidate cached multi-frame TIFFs whose frames each took a fresh VLM escalation allowance (#3781). ~keep
+/// Invalidate cached markdown whose bullet items starting with a number and a period lost that number (#3904). ~keep
+/// Invalidate cached OCR PDFs whose repeated short body lines were dropped as running margin text (#3898). ~keep
+/// Invalidate cached Markdown, DOCX, ODT, PPTX and XLSX tables whose declared header row was not marked as header (#3909). ~keep
+/// Invalidate cached PDFs whose middle-dot separated lines were read as list items (#3905). ~keep
+/// Invalidate cached PDFs whose middle-dot separated lines and German date lines were read as lists (#3905, #3904). ~keep
+/// Invalidate cached HTML, EPUB and email results that lacked the HTML conversion's warnings, such as nodes skipped past the depth limit (#3919). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

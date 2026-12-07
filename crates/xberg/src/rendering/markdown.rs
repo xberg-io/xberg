@@ -134,6 +134,7 @@ pub(crate) fn render_markdown_observed(
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
     if !doc.escape_markdown {
         keep_text_script_markers_unescaped(root, &arena);
+        keep_prose_punctuation_unescaped(root, &arena);
     }
     keep_emphasis_asterisks(root, &arena);
 
@@ -255,6 +256,114 @@ fn keep_text_script_markers_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Aren
         }
         node.detach();
     }
+}
+
+/// ~keep #3802: with `escape_markdown = false`, a `<`, `>`, `!`, `` ` `` or `\` of Text is written as a raw node where
+/// the bare character reads back as itself, so prose keeps them as written. Where it could start HTML, an autolink, a
+/// block quote, an image, a code span or a fence, or escape the next character, comrak's escape stays. Only Text is
+/// rewritten, so code, link destinations and table cell pipes keep their own escaping. Each text is scanned once and
+/// each block's backticks are counted once, so the pass stays linear.
+fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>) {
+    const PUNCTUATION: [char; 5] = ['<', '>', '!', '`', '\\'];
+    let mut block_backticks = std::collections::HashMap::<*const AstNode<'a>, usize>::new();
+    for node in root.descendants().collect::<Vec<_>>() {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) if text.contains(PUNCTUATION) => text.to_string(),
+            _ => continue,
+        };
+        let backticks_in_block = node
+            .ancestors()
+            .find(|n| n.data.borrow().value.block())
+            .map_or(usize::MAX, |block| {
+                *block_backticks
+                    .entry(block as *const _)
+                    .or_insert_with(|| backticks_in(block))
+            });
+        let at_before_space = at_before_next_space(&text);
+        let mut after_letter = false;
+        let mut plain = String::new();
+        let mut i = 0;
+        while i < text.len() {
+            let c = text[i..].chars().next().expect("valid UTF-8");
+            let len = if c == '`' {
+                text[i..].bytes().take_while(|&b| b == b'`').count()
+            } else {
+                c.len_utf8()
+            };
+            let bare = match c {
+                '<' => opens_nothing(&text[i + 1..], at_before_space[i]),
+                // After a letter of the same text a `>` cannot open a block quote, also not after a list marker
+                // (`- ` and `1)` are written bare, so a digit does not count). Text holds no line break here.
+                '>' => after_letter,
+                '!' => text[i + 1..].chars().next().is_some_and(|next| next != '['),
+                // A run of one or two backticks that is the only backtick in its block has nothing to pair with.
+                '`' => len < 3 && backticks_in_block == len,
+                '\\' => text[i + 1..]
+                    .chars()
+                    .next()
+                    .is_some_and(|next| !next.is_ascii_punctuation()),
+                _ => false,
+            };
+            if c.is_alphabetic() {
+                after_letter = true;
+            }
+            if bare {
+                if !plain.is_empty() {
+                    node.insert_before(arena.alloc(AstNode::from(NodeValue::Text(std::mem::take(&mut plain).into()))));
+                }
+                node.insert_before(arena.alloc(AstNode::from(NodeValue::Raw(text[i..i + len].to_string()))));
+            } else {
+                plain.push_str(&text[i..i + len]);
+            }
+            i += len;
+        }
+        if !plain.is_empty() {
+            node.insert_before(arena.alloc(AstNode::from(NodeValue::Text(plain.into()))));
+        }
+        node.detach();
+    }
+}
+
+/// For each byte of `text`, whether an `@` may follow it before the next whitespace, computed in one backward pass.
+/// The end of the text counts as one: the next node (after a script marker split, for example) is not seen here.
+fn at_before_next_space(text: &str) -> Vec<bool> {
+    let mut result = vec![false; text.len() + 1];
+    let mut seen_at = true;
+    for (i, byte) in text.bytes().enumerate().rev() {
+        result[i] = seen_at;
+        if byte.is_ascii_whitespace() {
+            seen_at = false;
+        } else if byte == b'@' {
+            seen_at = true;
+        }
+    }
+    result
+}
+
+/// A bare `<` before `rest` reads back as itself unless it could open HTML (a letter, `/`, `!` or `?` next) or an
+/// autolink (`<scheme:...>` starts with a letter, `<user@host>` has an `@` before the next space, or the text ends
+/// before a space).
+fn opens_nothing(rest: &str, at_before_space: bool) -> bool {
+    let Some(next) = rest.chars().next() else {
+        return false;
+    };
+    !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?') || at_before_space)
+}
+
+/// Every backtick the block will hold in the output: in its text (escaped or not, each pairs alike), in code, and in
+/// link and image destinations and titles. Raw and inline HTML nodes at this point (script markers, `<sup>`-style tags,
+/// `<br>`) never hold one.
+fn backticks_in<'a>(block: &'a AstNode<'a>) -> usize {
+    let count = |s: &str| s.bytes().filter(|&b| b == b'`').count();
+    block
+        .descendants()
+        .map(|inline| match &inline.data.borrow().value {
+            NodeValue::Text(text) => count(text),
+            NodeValue::Code(code) => count(&code.literal) + 2,
+            NodeValue::Link(link) | NodeValue::Image(link) => count(&link.url) + count(&link.title),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// ~keep Only semantic annotations create HTML; their text children retain normal CommonMark escaping.
@@ -443,6 +552,9 @@ mod flat_alpha_clause_tests;
 mod parenthesis_roundtrip_tests;
 
 #[cfg(test)]
+mod prose_punctuation_tests;
+
+#[cfg(test)]
 mod source_ordinal_limits_tests;
 
 #[cfg(test)]
@@ -561,7 +673,8 @@ mod tests {
         }
         assert_eq!(raw_tokens, 2);
         let markdown = render_markdown(&doc);
-        assert_eq!(markdown, "\\<img src=x\\>~x~\n");
+        // ~keep the escaped `<` is what keeps the text from being HTML; the bare `>` closes nothing (#3802)
+        assert_eq!(markdown, "\\<img src=x>~x~\n");
         let parsed = comrak::parse_document(&arena, &markdown, &comrak_options());
         assert_eq!(
             parsed
@@ -678,6 +791,22 @@ mod tests {
             "expected clean, unescaped dash: {rendered}"
         );
         assert!(!rendered.contains("\\- clause"), "escape must be stripped: {rendered}");
+    }
+
+    /// Issue #3802: `escape_markdown = false` also strips the escapes of `<`, `>`, `!`,
+    /// `` ` `` and `\\`, so prose comes through as written.
+    #[test]
+    fn render_markdown_escape_markdown_false_keeps_angle_brackets_bang_backtick_and_backslash() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_paragraph("Price < 5 EUR, quantity > 10 units", vec![], None, None);
+        b.push_paragraph("Build 6.1 !beta, path C:\\reports, it`s", vec![], None, None);
+        let mut doc = b.build();
+        doc.escape_markdown = false;
+
+        assert_eq!(
+            render_markdown(&doc),
+            "Price < 5 EUR, quantity > 10 units\n\nBuild 6.1 !beta, path C:\\reports, it`s\n"
+        );
     }
 
     /// Issue #1292: with `escape_markdown = false`, the same literal text rendered

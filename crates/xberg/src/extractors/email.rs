@@ -381,8 +381,10 @@ impl Plugin for EmailExtractor {
 impl SyncExtractor for EmailExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let fallback_codepage = config.email.as_ref().and_then(|e| e.msg_fallback_codepage);
-        let email_result = crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage)?;
-        Self::build_extracted_document(&email_result, mime_type, config, &[])
+        let parsed = crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage)?;
+        let mut doc = Self::build_extracted_document(&parsed.result, mime_type, config, &[])?;
+        doc.processing_warnings.extend(parsed.warnings);
+        Ok(doc)
     }
 }
 
@@ -407,12 +409,7 @@ impl InternalDocumentExtractor for EmailExtractor {
                 &security_limits,
             )?
         } else {
-            crate::extraction::email::ParsedEmailContent {
-                result: crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage)?,
-                nested_messages: Vec::new(),
-                nested_embedded_messages: Vec::new(),
-                warnings: Vec::new(),
-            }
+            crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage)?
         };
         let mut children = Vec::new();
         let mut warnings = parsed.warnings;

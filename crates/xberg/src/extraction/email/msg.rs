@@ -14,6 +14,7 @@ use super::*;
 /// the FAT and retry – the real streams are still within the original
 /// data range and parse correctly.
 ///
+#[cfg(test)]
 pub(crate) fn parse_msg_content(data: &[u8], fallback_codepage: Option<u32>) -> Result<EmailExtractionResult> {
     parse_msg_content_with_nested(data, fallback_codepage, &SecurityLimits::default()).map(|(result, _, _)| result)
 }
@@ -318,6 +319,7 @@ pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
     message_root: &str,
     fallback_codepage: Option<u32>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> MsgCoreFields {
     let message_codepage = read_msg_int_prop(comp, message_root, PID_TAG_MESSAGE_CODEPAGE);
     let internet_codepage = read_msg_int_prop(comp, message_root, PID_TAG_INTERNET_CODEPAGE);
@@ -357,7 +359,7 @@ pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
     let content = if let Some(ref plain) = plain_text {
         plain.clone()
     } else if let Some(ref html) = html_content {
-        clean_html_content(html)
+        clean_html_content(html, warnings)
     } else if let Some(ref rtf) = rtf_body {
         rtf.clone()
     } else {
@@ -400,7 +402,7 @@ pub(super) fn extract_msg_from_cfb_at<F: std::io::Read + std::io::Seek>(
     budget: &mut SecurityBudget,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<(EmailExtractionResult, Vec<EmailExtractionResult>)> {
-    let core = read_msg_core_fields(comp, message_root, fallback_codepage);
+    let core = read_msg_core_fields(comp, message_root, fallback_codepage, warnings);
 
     let attach_paths = direct_child_storage_paths(comp, message_root, "__attach_");
     let mut attachments = Vec::with_capacity(attach_paths.len());

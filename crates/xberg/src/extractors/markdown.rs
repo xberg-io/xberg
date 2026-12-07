@@ -169,6 +169,7 @@ impl MarkdownExtractor {
         let mut code_lang: Option<String> = None;
         let mut in_code_block = false;
         let mut table_rows: Vec<Vec<String>> = Vec::new();
+        let mut table_columns: Option<Vec<String>> = None;
         let mut current_row: Vec<String> = Vec::new();
         let mut current_cell = String::new();
         let mut in_table_cell = false;
@@ -625,6 +626,7 @@ impl MarkdownExtractor {
                 Event::Start(Tag::Table(_)) => {
                     flush_list_item_text!(block);
                     table_rows.clear();
+                    table_columns = None;
                 }
                 Event::End(TagEnd::Table) => {
                     if !table_rows.is_empty() {
@@ -632,6 +634,7 @@ impl MarkdownExtractor {
                         let table = Table {
                             cells: std::mem::take(&mut table_rows),
                             markdown,
+                            columns: table_columns.take(),
                             page_number: 1,
                             bounding_box: None,
                             ..Default::default()
@@ -645,7 +648,12 @@ impl MarkdownExtractor {
                 Event::Start(Tag::TableHead | Tag::TableRow) => {
                     current_row.clear();
                 }
-                Event::End(TagEnd::TableHead | TagEnd::TableRow) if !current_row.is_empty() => {
+                Event::End(TagEnd::TableHead) if !current_row.is_empty() => {
+                    // The delimiter row declares the row above it the header row. ~keep
+                    table_columns = Some(current_row.clone());
+                    table_rows.push(std::mem::take(&mut current_row));
+                }
+                Event::End(TagEnd::TableRow) if !current_row.is_empty() => {
                     table_rows.push(std::mem::take(&mut current_row));
                 }
                 Event::Start(Tag::TableCell) => {
@@ -1296,6 +1304,37 @@ mod tests {
         assert!(!table.cells.is_empty());
         assert_eq!(table.cells[0].len(), 2);
         assert!(!table.markdown.is_empty());
+    }
+
+    #[tokio::test]
+    async fn gfm_delimiter_row_declares_the_header_row() {
+        let content = b"| Name | Ort |\n| --- | --- |\n| Anna | Bonn |\n";
+
+        let result = MarkdownExtractor::new()
+            .extract_content(content, "text/markdown", &ExtractionConfig::default())
+            .await
+            .expect("Should extract markdown with a table");
+        let result =
+            crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
+
+        assert_eq!(
+            result.tables[0].columns,
+            Some(vec!["Name".to_string(), "Ort".to_string()])
+        );
+        let grid = result
+            .document
+            .expect("document structure")
+            .nodes
+            .into_iter()
+            .find_map(|node| match node.content {
+                crate::types::NodeContent::Table { grid } => Some(grid),
+                _ => None,
+            })
+            .expect("table node");
+        assert_eq!(
+            grid.cells.iter().map(|cell| cell.is_header).collect::<Vec<_>>(),
+            [true, true, false, false]
+        );
     }
 
     #[test]

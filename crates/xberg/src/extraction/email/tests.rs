@@ -4,14 +4,14 @@ use super::*;
 #[test]
 fn test_clean_html_content() {
     let html = "<p>Hello <b>World</b></p>";
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert_eq!(cleaned, "Hello World");
 }
 
 #[test]
 fn test_clean_html_with_whitespace() {
     let html = "<div>  Multiple   \n  spaces  </div>";
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert!(
         cleaned.contains("Multiple") && cleaned.contains("spaces"),
         "Should contain text: {}",
@@ -35,7 +35,7 @@ fn test_clean_html_with_script_and_style() {
             </body>
         </html>
     "#;
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert!(!cleaned.contains("<script>"));
     assert!(!cleaned.contains("<style>"));
     assert!(cleaned.contains("Hello World"));
@@ -61,14 +61,14 @@ fn test_parse_content_type() {
 fn test_extract_email_content_empty_data() {
     let result = extract_email_content(b"", "message/rfc822", None);
     assert!(result.is_err());
-    assert!(matches!(result.unwrap_err(), XbergError::Validation { .. }));
+    assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
 
 #[test]
 fn test_extract_email_content_invalid_mime_type() {
     let result = extract_email_content(b"test", "application/pdf", None);
     assert!(result.is_err());
-    assert!(matches!(result.unwrap_err(), XbergError::Validation { .. }));
+    assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
 
 #[test]
@@ -228,23 +228,39 @@ fn test_build_metadata_with_attachments() {
     assert_eq!(metadata.get("attachments"), Some(&"file1.pdf, image.png".to_string()));
 }
 
+#[cfg(feature = "html")]
+#[test]
+fn should_warn_when_an_html_body_exceeds_the_conversion_depth_limit_gh3919() {
+    let html = format!("{}deep text{}<p>after</p>", "<div>".repeat(2000), "</div>".repeat(2000));
+    let mut warnings = Vec::new();
+    let cleaned = clean_html_content(&html, &mut warnings);
+    assert!(cleaned.contains("after"), "{cleaned}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].source, "email");
+    assert!(
+        warnings[0].message.starts_with("HTML body conversion: ") && warnings[0].message.contains("depth limit"),
+        "{}",
+        warnings[0].message
+    );
+}
+
 #[test]
 fn test_clean_html_content_empty() {
-    let cleaned = clean_html_content("");
+    let cleaned = clean_html_content("", &mut Vec::new());
     assert_eq!(cleaned, "");
 }
 
 #[test]
 fn test_clean_html_content_only_tags() {
     let html = "<div><span><p></p></span></div>";
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert_eq!(cleaned, "");
 }
 
 #[test]
 fn test_clean_html_content_nested_tags() {
     let html = "<div><p>Outer <span>Inner <b>Bold</b></span> Text</p></div>";
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert_eq!(cleaned, "Outer Inner Bold Text");
 }
 
@@ -255,7 +271,7 @@ fn test_clean_html_content_multiple_scripts() {
         <p>Content</p>
         <script>function b() {}</script>
     "#;
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert!(!cleaned.contains("function"));
     assert!(cleaned.contains("Content"));
 }
@@ -407,7 +423,7 @@ fn test_build_metadata_partial_fields() {
 #[test]
 fn test_clean_html_content_case_insensitive_tags() {
     let html = "<SCRIPT>code</SCRIPT><STYLE>css</STYLE><P>Text</P>";
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert!(!cleaned.contains("code"));
     assert!(!cleaned.contains("css"));
     assert!(cleaned.contains("Text"));
@@ -490,7 +506,7 @@ fn test_clean_html_content_multiline_script() {
 </footer>
 </body>
 </html>"#;
-    let cleaned = clean_html_content(html);
+    let cleaned = clean_html_content(html, &mut Vec::new());
     assert!(
         !cleaned.contains("script should be removed"),
         "Script content leaked into output: {}",

@@ -391,7 +391,7 @@ pub(super) fn reads_as_math_fragment(text: &str) -> bool {
 
 /// An arithmetic, relation or n-ary operator: ASCII `+ < = >`, `± × ÷` and the Mathematical
 /// Operators blocks (`∑ − ≤ ∫` and the rest).
-fn is_math_operator(c: char) -> bool {
+pub(crate) fn is_math_operator(c: char) -> bool {
     matches!(
         c,
         '+' | '<'
@@ -2472,6 +2472,18 @@ fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: 
         .is_some_and(|(_, bottom, _, top)| top > top_margin_y || bottom < bottom_margin_y)
 }
 
+/// The frame of page `page_idx`, or a page that starts at zero with the fallback height when
+/// `page_frames` has no entry for it.
+fn page_frame_or_fallback(
+    page_frames: &[super::pipeline::PageBandFrame],
+    page_idx: usize,
+) -> super::pipeline::PageBandFrame {
+    page_frames
+        .get(page_idx)
+        .copied()
+        .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(super::pipeline::FALLBACK_PAGE_HEIGHT_PTS))
+}
+
 /// Detect paragraphs in page margins that repeat across pages.
 ///
 /// Only considers paragraphs whose bounding box falls in the page margins
@@ -2495,19 +2507,12 @@ pub(super) fn mark_cross_page_repeating_text(
         return;
     }
 
-    let margin_frac = super::constants::RUNNING_MARGIN_BAND_FRACTION;
-
     let mut key_page_count: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
-        let frame = page_frames
-            .get(page_idx)
-            .copied()
-            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
-        let page_h = frame.height();
-        let top_margin_y = frame.top - page_h * margin_frac;
-        let bottom_margin_y = frame.bottom + page_h * margin_frac;
+        let frame = page_frame_or_fallback(page_frames, page_idx);
+        let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
         for para in page {
@@ -2547,13 +2552,8 @@ pub(super) fn mark_cross_page_repeating_text(
     );
 
     for (page_idx, page) in all_pages.iter_mut().enumerate() {
-        let frame = page_frames
-            .get(page_idx)
-            .copied()
-            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(792.0));
-        let page_h = frame.height();
-        let top_margin_y = frame.top - page_h * margin_frac;
-        let bottom_margin_y = frame.bottom + page_h * margin_frac;
+        let frame = page_frame_or_fallback(page_frames, page_idx);
+        let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         for para in page.iter_mut() {
             if !is_margin_candidate(para, top_margin_y, bottom_margin_y) {
@@ -3958,6 +3958,42 @@ mod tests {
         p.lines[0].segments[0].text = text.to_string();
         p.block_bbox = Some((50.0, 30.0, 300.0, 50.0));
         p
+    }
+
+    fn margin_line_at(text: &str, bottom: f32, top: f32) -> PdfParagraph {
+        let mut p = make_paragraph(12.0, 1);
+        p.lines[0].segments[0].text = text.to_string();
+        p.block_bbox = Some((50.0, bottom, 300.0, top));
+        p
+    }
+
+    /// A box that starts below zero: the header sits at y 460, nowhere near the top of a
+    /// page that a zero origin would put at 792. Only the counting pass reads the frame
+    /// here, because the pages hold no body text for the running-margin classifier.
+    #[test]
+    fn cross_page_counting_reads_the_frame_of_a_box_below_zero() {
+        let frames = vec![crate::pdf::structure::pipeline::PageBandFrame::new(492.0, -300.0); 5];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..5)
+            .map(|_| vec![margin_line_at("Quarterly Digest", 460.0, 480.0)])
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &frames, false, false);
+        let furniture: Vec<bool> = pages.iter().map(|page| page[0].is_page_furniture).collect();
+        assert_eq!(furniture, vec![false, true, true, true, true]);
+    }
+
+    /// A box that starts above zero: a body mention at y 800 repeats a header's words. Zero
+    /// origin would put it in the top band; the frame puts it 190pt below the band.
+    #[test]
+    fn cross_page_marking_reads_the_frame_of_a_box_above_zero() {
+        let frames = vec![crate::pdf::structure::pipeline::PageBandFrame::new(992.0, 200.0); 5];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..5)
+            .map(|_| vec![margin_line_at("Quarterly Digest", 950.0, 970.0)])
+            .collect();
+        pages[2].push(margin_line_at("Quarterly Digest", 800.0, 820.0));
+        mark_cross_page_repeating_text(&mut pages, &frames, false, false);
+        let headers: Vec<bool> = pages.iter().map(|page| page[0].is_page_furniture).collect();
+        assert_eq!(headers, vec![false, true, true, true, true]);
+        assert!(!pages[2][1].is_page_furniture, "the body mention stays body text");
     }
 
     #[test]

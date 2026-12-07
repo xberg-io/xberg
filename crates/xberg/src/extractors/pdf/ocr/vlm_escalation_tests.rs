@@ -257,3 +257,81 @@ fn explicit_region_allowance_uses_priority_order_and_first_stage_on_ties() {
         );
     }
 }
+
+#[test]
+fn views_of_one_budget_share_the_limit_and_the_admitted_pages() {
+    let budget = VlmEscalationBudget::new(2);
+    let first = budget.starting_at(0);
+    let second = budget.starting_at(1);
+    let third = budget.starting_at(2);
+    assert!(admitted(Some(&first), false, "vlm", 0));
+    assert!(admitted(Some(&second), false, "vlm", 0));
+    assert!(
+        !admitted(Some(&third), false, "vlm", 0),
+        "the third frame finds both slots taken"
+    );
+    assert_eq!(budget.admitted_pages(), 2, "the views add no counter of their own");
+    assert!(
+        admitted(Some(&second), false, "vlm", 0),
+        "a frame read again keeps its slot"
+    );
+    assert_eq!(budget.admitted_pages(), 2);
+}
+
+#[test]
+fn a_view_names_the_document_pages_of_its_frame() {
+    let budget = VlmEscalationBudget::new(8);
+    assert_eq!(budget.document_pages(0..1), 0..1);
+    let view = budget.starting_at(2);
+    assert_eq!(view.document_pages(0..1), 2..3);
+    assert_eq!(view.document_pages(1..3), 3..5);
+    assert_eq!(view.starting_at(1).document_pages(0..1), 3..4, "shifts add up");
+    assert_eq!(view.limit(), 8);
+}
+
+#[test]
+fn a_view_admits_and_refuses_by_the_document_page_of_its_frame() {
+    let budget = VlmEscalationBudget::new(1);
+    let frame_one = budget.starting_at(1);
+    assert!(admitted(Some(&frame_one), false, "vlm", 0));
+    assert!(
+        !admitted(Some(&budget), false, "vlm", 2),
+        "document page 3 needs a second slot"
+    );
+    assert!(
+        admitted(Some(&budget), false, "vlm", 1),
+        "document page 2 is the page frame one already holds"
+    );
+    let refusal = admit_stage(Some(&budget.starting_at(3)), false, "vlm", page(0)).unwrap_err();
+    assert!(refusal.contains("page 4:"), "the warning names the frame: {refusal}");
+}
+
+#[test]
+fn a_frame_without_a_budget_keeps_the_config_it_was_given() {
+    use super::vlm_escalation::for_frame;
+    use crate::core::config::ExtractionConfig;
+    use std::borrow::Cow;
+
+    assert!(matches!(for_frame(&ExtractionConfig::default(), 3), Cow::Borrowed(_)));
+}
+
+#[test]
+fn a_frame_config_shares_the_budget_of_its_document() {
+    use super::vlm_escalation::for_frame;
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            vlm_escalation_max_pages: Some(1),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let document = with_document_vlm_escalation_budget(&config).into_owned();
+    let frame_two = for_frame(&document, 1);
+    let frame_three = for_frame(&document, 2);
+    let budget = |config: &crate::core::config::ExtractionConfig| config.vlm_escalation_budget.clone().unwrap();
+    assert!(admitted(Some(&budget(&frame_two)), false, "vlm", 0));
+    assert!(!admitted(Some(&budget(&frame_three)), false, "vlm", 0));
+    assert_eq!(budget(&document).admitted_pages(), 1);
+}
