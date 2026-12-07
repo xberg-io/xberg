@@ -41,29 +41,24 @@ pub(super) struct EmailAddressFields {
 }
 
 /// The header section of `data` with each line that is not UTF-8 decoded from the charset the message declares,
-/// followed by an empty body, when such a line exists.
+/// when such a line exists.
 ///
 /// RFC 2047 asks for encoded-words in headers, but legacy mail clients (Korean `ks_c_5601-1987` and `euc-kr` mail
 /// in particular) write the subject and display names as raw bytes in the charset of the body. A parser that reads
-/// such bytes as UTF-8 turns them into U+FFFD and mojibake; mail clients read them in the message's charset. The
-/// first `charset` the message or any of its parts declares is used when it is ASCII-compatible (so the header
-/// syntax survives) and not UTF-8. Each header line is converted on its own and only when it is not UTF-8 and the
-/// charset decodes it without a replacement, so UTF-8 lines (RFC 6532) next to legacy ones are kept as written. The
-/// header section ends at its first empty line, whether the message uses CRLF or LF.
+/// such bytes as UTF-8 turns them into U+FFFD and mojibake; mail clients read them in the message's charset.
+///
+/// The charset is one the message's parts declare, see [`header_charset`]. Each header line is converted on its own
+/// and only when it is not UTF-8 and the charset decodes it without a replacement, so UTF-8 lines (RFC 6532) next to
+/// legacy ones are kept as written. The header section is the whole run of lines before the first empty line (CRLF
+/// or LF), so every header the message has is in the re-parsed section.
 fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> Option<Vec<u8>> {
     let headers = header_section(data);
-    if headers.is_ascii() || std::str::from_utf8(headers).is_ok() {
-        return None;
-    }
-    let charset = message.parts().find_map(|part| {
-        part.content_type()
-            .and_then(|content_type| content_type.attribute("charset"))
-            .and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes()))
-    })?;
-    if charset == encoding_rs::UTF_8 || !charset.is_ascii_compatible() {
-        return None;
-    }
-    let mut transcoded = Vec::with_capacity(headers.len() + 4);
+    let legacy_lines: Vec<&[u8]> = headers
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| std::str::from_utf8(line).is_err())
+        .collect();
+    let charset = header_charset(message, &legacy_lines)?;
+    let mut transcoded = Vec::with_capacity(headers.len());
     let mut changed = false;
     for line in headers.split_inclusive(|&byte| byte == b'\n') {
         match std::str::from_utf8(line) {
@@ -77,16 +72,51 @@ fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]
             },
         }
     }
-    if !changed {
-        return None;
-    }
-    transcoded.extend_from_slice(b"\r\n\r\n");
-    Some(transcoded)
+    // A message without a legacy header line keeps its first parse.
+    changed.then_some(transcoded)
 }
 
-/// The header lines of `data`, up to the first empty line (CRLF or LF) or `RAW_HEADER_SCAN_CAP` bytes.
+/// The charset for the raw 8-bit header lines `legacy_lines`: of the ASCII-compatible charsets the message's parts
+/// declare, the first that decodes every such line, trying windows-1252 last.
+///
+/// `us-ascii` and `iso-8859-1` labels map to windows-1252, which decodes any byte, and an ASCII part that declares
+/// them says nothing about the legacy text elsewhere in the message; a `utf-8` part decodes none of these lines.
+/// When no declared charset decodes them all, the first declared one is used line by line.
+fn header_charset(
+    message: &mail_parser::MessageRef<'_>,
+    legacy_lines: &[&[u8]],
+) -> Option<&'static encoding_rs::Encoding> {
+    let mut declared: Vec<&'static encoding_rs::Encoding> = Vec::new();
+    for part in message.parts() {
+        let Some(charset) = part
+            .content_type()
+            .and_then(|content_type| content_type.attribute("charset"))
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        else {
+            continue;
+        };
+        if charset.is_ascii_compatible() {
+            declared.push(charset);
+        }
+    }
+    let decodes_all = |charset: &'static encoding_rs::Encoding| {
+        legacy_lines.iter().all(|line| {
+            charset
+                .decode_without_bom_handling_and_without_replacement(line)
+                .is_some()
+        })
+    };
+    declared
+        .iter()
+        .filter(|charset| **charset != encoding_rs::WINDOWS_1252)
+        .chain(declared.iter().filter(|charset| **charset == encoding_rs::WINDOWS_1252))
+        .copied()
+        .find(|charset| decodes_all(charset))
+        .or_else(|| declared.first().copied())
+}
+
+/// The header lines of `data`, up to the first empty line (CRLF or LF), or all of `data` when it has none.
 fn header_section(data: &[u8]) -> &[u8] {
-    let data = &data[..data.len().min(RAW_HEADER_SCAN_CAP)];
     let mut start = 0;
     for line in data.split_inclusive(|&byte| byte == b'\n') {
         if line == b"\n" || line == b"\r\n" {
