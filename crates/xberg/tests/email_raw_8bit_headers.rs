@@ -199,3 +199,106 @@ fn should_prefer_a_charset_that_reads_the_headers() {
     let result = extract(&eml);
     assert_eq!(result.metadata.subject.as_deref(), Some("café"));
 }
+
+fn decodes(charset: &'static encoding_rs::Encoding, bytes: &[u8]) -> bool {
+    charset
+        .decode_without_bom_handling_and_without_replacement(bytes)
+        .is_some()
+}
+
+fn text_part(charset: &str, body: &[u8]) -> Vec<u8> {
+    let mut part = format!("--XX\r\nContent-Type: text/plain; charset={charset}\r\n\r\n").into_bytes();
+    part.extend_from_slice(body);
+    part.extend_from_slice(b"\r\n");
+    part
+}
+
+/// The first declared charset decodes one legacy header line and not the other, so it does not read the headers:
+/// the charset that decodes every line is chosen, not the first one that decodes some.
+#[test]
+fn should_choose_a_charset_that_decodes_every_legacy_line() {
+    let from_line = cp949(&format!("{NAME} <sender@example.com>"));
+    let subject_line = cp949(SUBJECT);
+    let partial = encoding_rs::EUC_JP;
+    assert!(
+        decodes(partial, &from_line) && !decodes(partial, &subject_line),
+        "euc-jp must decode the From line and not the Subject line for this test to pin anything"
+    );
+
+    let mut body = text_part("euc-jp", b"hello");
+    body.extend(text_part("euc-kr", &cp949(BODY)));
+    body.extend_from_slice(b"--XX--\r\n");
+    let result = extract(&message(b"Content-Type: multipart/mixed; boundary=XX", &body));
+    assert_eq!(result.metadata.subject.as_deref(), Some(SUBJECT));
+    assert_eq!(result.metadata.authors.as_deref(), Some(&[NAME.to_string()][..]));
+}
+
+/// windows-1252 is tried after every other declared charset, and it still reads Latin-1 headers when the first
+/// declared charset (euc-kr) cannot.
+#[test]
+fn should_fall_back_to_windows_1252_for_latin1_headers() {
+    let mut body = text_part("euc-kr", &cp949(BODY));
+    body.extend(text_part("iso-8859-1", b"caf\xE9"));
+    body.extend_from_slice(b"--XX--\r\n");
+    let mut eml = b"From: Ren\xE9 <rene@example.com>\r\nSubject: caf\xE9\r\nMIME-Version: 1.0\r\n".to_vec();
+    eml.extend_from_slice(b"Content-Type: multipart/mixed; boundary=XX\r\n\r\n");
+    eml.extend(body);
+    let result = extract(&eml);
+    assert_eq!(result.metadata.subject.as_deref(), Some("café"));
+    assert_eq!(result.metadata.authors.as_deref(), Some(&["René".to_string()][..]));
+}
+
+/// No declared charset decodes every legacy line, so the first declared one (euc-kr) is used line by line: the
+/// subject it decodes is read, and the line it cannot decode is left as it was.
+#[test]
+fn should_use_the_first_declared_charset_when_none_decodes_every_line() {
+    let subject_line = cp949(SUBJECT);
+    assert!(
+        !decodes(encoding_rs::EUC_JP, &subject_line),
+        "euc-jp must not decode the Subject line for this test to pin anything"
+    );
+    assert!(!decodes(encoding_rs::EUC_KR, b"\xFF\xFF") && !decodes(encoding_rs::EUC_JP, b"\xFF\xFF"));
+
+    let mut body = text_part("euc-kr", &cp949(BODY));
+    body.extend(text_part("euc-jp", b"hello"));
+    body.extend_from_slice(b"--XX--\r\n");
+    let mut eml = b"Subject: ".to_vec();
+    eml.extend(&subject_line);
+    eml.extend_from_slice(b"\r\nX-Junk: \xFF\xFF\r\nMIME-Version: 1.0\r\n");
+    eml.extend_from_slice(b"Content-Type: multipart/mixed; boundary=XX\r\n\r\n");
+    eml.extend(body);
+    let result = extract(&eml);
+    assert_eq!(result.metadata.subject.as_deref(), Some(SUBJECT));
+}
+
+/// A part that declares a double-byte charset which also decodes these bytes, but is not part of the message body
+/// (an attachment), does not decide the headers' charset ahead of the body's.
+#[test]
+fn should_prefer_the_body_charset_over_an_attachment_charset() {
+    for attachment_charset in ["gbk", "shift_jis"] {
+        let charset = encoding_rs::Encoding::for_label(attachment_charset.as_bytes()).expect("a known charset");
+        assert!(
+            decodes(charset, &cp949(SUBJECT)) && decodes(charset, &cp949(&format!("{NAME} <sender@example.com>"))),
+            "{attachment_charset} must decode both header lines for this test to pin anything"
+        );
+
+        let mut body = format!(
+            "--XX\r\nContent-Type: text/plain; charset={attachment_charset}\r\n\
+             Content-Disposition: attachment; filename=notes.txt\r\n\r\nattached\r\n"
+        )
+        .into_bytes();
+        body.extend(text_part("euc-kr", &cp949(BODY)));
+        body.extend_from_slice(b"--XX--\r\n");
+        let result = extract(&message(b"Content-Type: multipart/mixed; boundary=XX", &body));
+        assert_eq!(
+            result.metadata.subject.as_deref(),
+            Some(SUBJECT),
+            "{attachment_charset}"
+        );
+        assert_eq!(
+            result.metadata.authors.as_deref(),
+            Some(&[NAME.to_string()][..]),
+            "{attachment_charset}"
+        );
+    }
+}

@@ -82,12 +82,16 @@ fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]
 /// `us-ascii` and `iso-8859-1` labels map to windows-1252, which decodes any byte, and an ASCII part that declares
 /// them says nothing about the legacy text elsewhere in the message; a `utf-8` part decodes none of these lines.
 /// When no declared charset decodes them all, the first declared one is used line by line.
+///
+/// Double-byte charsets decode each other's bytes into valid but wrong text, so the order of the declared charsets
+/// decides between them: the parts that make up the message body come first (the charset the sender wrote the
+/// message in), then every other part, such as an attachment.
 fn header_charset(
     message: &mail_parser::MessageRef<'_>,
     legacy_lines: &[&[u8]],
 ) -> Option<&'static encoding_rs::Encoding> {
     let mut declared: Vec<&'static encoding_rs::Encoding> = Vec::new();
-    for part in message.parts() {
+    for part in message.text_body().chain(message.html_body()).chain(message.parts()) {
         let Some(charset) = part
             .content_type()
             .and_then(|content_type| content_type.attribute("charset"))
