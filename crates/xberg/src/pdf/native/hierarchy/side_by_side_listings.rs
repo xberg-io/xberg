@@ -3,12 +3,13 @@
 //! by line and neither listing can be read. A band of rows that an empty corridor splits, with
 //! code on both sides of it, is read side by side: the left side top to bottom, then the right.
 //!
-//! The code test is what keeps tables and prose out: the cells of a table and the lines of a
-//! paragraph do not end in `{`, `}` or `;`, so a table whose columns leave a corridor keeps its
-//! row order.
+//! The code test is what keeps tables, prose and one listing's aligned columns out: the cells of
+//! a table and the lines of a paragraph do not end in `{`, `}` or `;`, and the second column of
+//! one listing (`case 1: a = 1;   break;`) opens and closes no block of its own.
 
 use xberg_native_pdf::layout::TextSpan;
 
+use super::super::span_geometry::is_unrotated;
 use super::super::text::span_has_ink;
 
 /// Baseline difference, as a fraction of the glyph height, within which consecutive spans share a row.
@@ -19,6 +20,11 @@ const SAME_ROW_FRACTION: f32 = 0.2;
 const MIN_CORRIDOR_HEIGHTS: f32 = 2.0;
 /// Fewest lines that open or close a block or end a statement on each side of the corridor.
 const MIN_LISTING_ROWS: usize = 3;
+/// Most rows one band scan reads, so a page whose every row fails to open a band costs a bounded
+/// scan per row rather than one to the page's end.
+const MAX_BAND_ROWS: usize = 128;
+/// Most words in each label of the row of labels under two listings (`Java`, `C++`).
+const MAX_LABEL_WORDS: usize = 3;
 
 /// Read every band of `spans` that sets two code listings side by side one listing after the
 /// other, leaving all other spans in place. `spans` come top to bottom, then left to right, and
@@ -37,7 +43,8 @@ pub(super) fn read_side_by_side_listings(spans: &mut [TextSpan]) {
     let min_corridor = median(&heights) * MIN_CORRIDOR_HEIGHTS;
     let mut first = 0;
     while first < rows.len() {
-        let Some((start, end, corridor)) = listing_band(spans, &rows[first..], min_corridor) else {
+        let window = &rows[first..rows.len().min(first + MAX_BAND_ROWS)];
+        let Some((start, end, corridor)) = listing_band(spans, window, min_corridor) else {
             first += 1;
             continue;
         };
@@ -84,7 +91,7 @@ fn sequence_rows(spans: &[TextSpan]) -> Vec<Row> {
 }
 
 fn is_upright(span: &TextSpan) -> bool {
-    span.rotation_degrees == 0.0
+    is_unrotated(span)
         && span.bbox.x.is_finite()
         && span.bbox.y.is_finite()
         && span.bbox.width.is_finite()
@@ -122,11 +129,12 @@ fn listing_band(spans: &[TextSpan], rows: &[Row], min_corridor: f32) -> Option<(
 
 /// The first `count` rows trimmed to the listings, when they read as two: from the first row with
 /// text on both sides of the corridor to the last such row that holds code, on through the code
-/// lines the taller listing runs on alone, and one row of labels under the listings. Each side must hold at least `MIN_LISTING_ROWS` lines that open or close
-/// a block or end a statement, and those lines with its comment lines must be at least half of
-/// its lines: a listing's label (`Java`) and its access specifiers (`private:`) are not code by
+/// lines the taller listing runs on alone, and one row of short labels under the listings. Each
+/// side must hold at least `MIN_LISTING_ROWS` lines that open or close a block or end a statement,
+/// those lines with its comment lines must be at least half of its lines, and it must open a block
+/// and close one: a listing's label (`Java`) and its access specifiers (`private:`) are not code by
 /// the test, a table cell or a line of prose never is, and a column of aligned trailing comments
-/// alone does not make a listing.
+/// or of `break;` statements beside one listing does not make a second listing.
 fn accept(spans: &[TextSpan], rows: &[Row], band: Option<(usize, (f32, f32))>) -> Option<(usize, usize, (f32, f32))> {
     let (count, corridor) = band?;
     let side_line = |row: &Row, left: bool| {
@@ -148,7 +156,10 @@ fn accept(spans: &[TextSpan], rows: &[Row], band: Option<(usize, (f32, f32))>) -
     while lines.get(end + 1).is_some_and(holds_code) {
         end += 1;
     }
-    if lines.get(end + 1).is_some_and(two_sided) {
+    if lines
+        .get(end + 1)
+        .is_some_and(|line| two_sided(line) && line.iter().all(|side| is_label(side)))
+    {
         end += 1;
     }
     let side_reads_as_code = |side: usize| {
@@ -159,7 +170,9 @@ fn accept(spans: &[TextSpan], rows: &[Row], band: Option<(usize, (f32, f32))>) -
             .collect();
         let statements = side_lines.iter().filter(|line| is_statement(line)).count();
         let comments = side_lines.iter().filter(|line| is_comment(line)).count();
-        statements >= MIN_LISTING_ROWS && (statements + comments) * 2 >= side_lines.len()
+        let opens = side_lines.iter().any(|line| line.ends_with('{'));
+        let closes = side_lines.iter().any(|line| line.starts_with('}'));
+        statements >= MIN_LISTING_ROWS && (statements + comments) * 2 >= side_lines.len() && opens && closes
     };
     (side_reads_as_code(0) && side_reads_as_code(1)).then_some((start, end, corridor))
 }
@@ -171,6 +184,11 @@ fn is_statement(line: &str) -> bool {
 
 fn is_comment(line: &str) -> bool {
     line.starts_with("//")
+}
+
+/// Whether a line reads as a listing's label: a few words that are neither code nor a comment.
+fn is_label(line: &str) -> bool {
+    line.split_whitespace().count() <= MAX_LABEL_WORDS && !is_statement(line) && !is_comment(line)
 }
 
 fn median(values: &[f32]) -> f32 {
@@ -273,19 +291,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_table_whose_columns_leave_a_corridor_keeps_its_row_order() {
-        let table = vec![
-            span("Region", 100.0, 500.0, 30.0),
-            span("Revenue", 200.0, 500.0, 35.0),
-            span("North", 100.0, 490.0, 25.0),
-            span("1200", 200.0, 490.0, 20.0),
-            span("South", 100.0, 480.0, 25.0),
-            span("1350", 200.0, 480.0, 20.0),
-            span("East", 100.0, 470.0, 20.0),
-            span("990", 200.0, 470.0, 15.0),
-        ];
-        let mut spans = rows(table);
+    /// Read `page` and assert it keeps its row order. Each page holds the `2 * MIN_LISTING_ROWS`
+    /// statements that let the pass look at it, and a band the code test alone turns away.
+    fn assert_keeps_row_order(page: Vec<TextSpan>) {
+        let mut spans = rows(page);
+        let statements = spans.iter().filter(|span| is_statement(span.text.trim())).count();
+        assert!(statements >= 2 * MIN_LISTING_ROWS, "{statements} statements");
         let before: Vec<String> = texts(&spans).into_iter().map(str::to_owned).collect();
 
         read_side_by_side_listings(&mut spans);
@@ -293,24 +304,60 @@ mod tests {
         assert_eq!(texts(&spans), before);
     }
 
+    /// One row per pair, `left` at x 100 and `right` at x 220, 10 apart from y 500 down.
+    fn two_columns(pairs: &[(&str, &str)]) -> Vec<TextSpan> {
+        pairs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (left, right))| {
+                let y = 500.0 - 10.0 * index as f32;
+                [
+                    span(left, 100.0, y, 5.0 * left.len() as f32 / 2.0),
+                    span(right, 220.0, y, 5.0 * right.len() as f32 / 2.0),
+                ]
+            })
+            .filter(|span| !span.text.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn a_cheat_sheet_table_whose_columns_leave_a_corridor_keeps_its_row_order() {
+        assert_keeps_row_order(two_columns(&[
+            ("Statement", "Meaning"),
+            ("int x = 1;", "declares x"),
+            ("x += 2;", "adds two"),
+            ("x--;", "subtracts one"),
+            ("return x;", "hands x back"),
+            ("break;", "leaves the loop"),
+            ("continue;", "starts the next pass"),
+        ]));
+    }
+
     #[test]
     fn a_listing_with_aligned_trailing_comments_keeps_its_row_order() {
-        let listing = vec![
-            span("int x = 1;", 100.0, 500.0, 25.0),
-            span("// the first value", 200.0, 500.0, 45.0),
-            span("int y = 2;", 100.0, 490.0, 25.0),
-            span("// the second value", 200.0, 490.0, 48.0),
-            span("int z = x + y;", 100.0, 480.0, 35.0),
-            span("// their sum", 200.0, 480.0, 30.0),
-            span("print(z);", 100.0, 470.0, 22.0),
-            span("// shows 3", 200.0, 470.0, 25.0),
-        ];
-        let mut spans = rows(listing);
-        let before: Vec<String> = texts(&spans).into_iter().map(str::to_owned).collect();
+        assert_keeps_row_order(two_columns(&[
+            ("int sum(int x, int y) {", ""),
+            ("int a = x;", "// the first value"),
+            ("int b = y;", "// the second value"),
+            ("int c = a + b;", "// their sum"),
+            ("log(c);", "// shows it"),
+            ("check(c);", "// tests it"),
+            ("return c;", "// hands it back"),
+            ("}", ""),
+        ]));
+    }
 
-        read_side_by_side_listings(&mut spans);
-
-        assert_eq!(texts(&spans), before);
+    #[test]
+    fn a_switch_whose_breaks_align_in_a_column_keeps_its_row_order() {
+        assert_keeps_row_order(two_columns(&[
+            ("switch (k) {", ""),
+            ("case 1: a = 1;", "break;"),
+            ("case 2: a = 4;", "break;"),
+            ("case 3: a = 9;", "break;"),
+            ("case 4: a = 16;", "break;"),
+            ("default: a = 0;", "break;"),
+            ("}", ""),
+        ]));
     }
 
     #[test]
@@ -330,22 +377,33 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_beside_prose_keeps_its_row_order() {
-        let page = vec![
-            span("public class Person {", 100.0, 500.0, 48.0),
-            span("The class keeps", 200.0, 500.0, 40.0),
-            span("private String mName;", 102.0, 490.0, 50.0),
-            span("one field and", 200.0, 490.0, 35.0),
-            span("public Person() {", 102.0, 480.0, 40.0),
-            span("one constructor", 200.0, 480.0, 40.0),
-            span("}", 100.0, 470.0, 5.0),
-            span("for the name.", 200.0, 470.0, 35.0),
-        ];
+    fn a_table_header_under_the_listings_is_not_read_as_their_labels() {
+        let mut page = java_beside_cpp();
+        page.truncate(page.len() - 3);
+        page.push(span("Field kept by the class", 530.0, 380.0, 60.0));
+        page.push(span("Field kept by the struct", 645.0, 380.0, 60.0));
         let mut spans = rows(page);
-        let before: Vec<String> = texts(&spans).into_iter().map(str::to_owned).collect();
 
         read_side_by_side_listings(&mut spans);
 
-        assert_eq!(texts(&spans), before);
+        let order = texts(&spans);
+        assert_eq!(
+            order[order.len() - 3..],
+            ["};", "Field kept by the class", "Field kept by the struct"]
+        );
+    }
+
+    #[test]
+    fn a_listing_beside_prose_keeps_its_row_order() {
+        assert_keeps_row_order(two_columns(&[
+            ("public class Person {", "The class keeps"),
+            ("private String mName;", "one field"),
+            ("private int mAge;", "for the name,"),
+            ("public Person() {", "one for the age"),
+            ("mName = null;", "and a constructor"),
+            ("mAge = 0;", "that clears"),
+            ("}", "them both."),
+            ("}", ""),
+        ]));
     }
 }
