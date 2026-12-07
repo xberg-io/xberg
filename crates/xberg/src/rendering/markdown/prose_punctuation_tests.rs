@@ -2,7 +2,7 @@
 //! output still parses back to the same text.
 
 use super::{comrak_options, render_markdown};
-use crate::types::builder::{code, link};
+use crate::types::builder::{bold, code, link};
 use crate::types::document_structure::TextAnnotation;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use comrak::nodes::{AstNode, NodeValue};
@@ -81,6 +81,13 @@ fn prose_punctuation_reads_back_as_written() {
         "x >",
         "a > b > c",
         "``x",
+        // Review round 3 of #3805: the `/`, `?` and `!` clauses of the `<` check, and a `<` at the end of its text
+        // before a `~` that is written as its own node.
+        "</p> x",
+        "<?x y",
+        "<!a b",
+        "<~x@example.com>",
+        "10 > 5",
     ] {
         let markdown = render(source, vec![], false);
         assert_eq!(
@@ -109,6 +116,8 @@ fn prose_punctuation_is_bare_where_it_reads_back_as_itself() {
         ("x ```", "x \\`\\`\\`\n"),
         ("it`s `", "it\\`s \\`\n"),
         ("- > x", "- \\> x\n"),
+        ("</p> x", "\\</p> x\n"),
+        ("<?x y", "\\<?x y\n"),
     ] {
         assert_eq!(render(source, vec![], false), expected, "{source:?}");
     }
@@ -238,6 +247,46 @@ fn backticks_pair_with_link_destinations_and_code() {
     assert!(markdown.starts_with("it\\`s"), "{markdown}");
     let markdown = render("it`s and code", vec![code(9, 13)], false);
     assert!(markdown.starts_with("it\\`s"), "{markdown}");
+    // A backtick in a link title pairs the same way.
+    let markdown = render(source, vec![link(9, 13, "https://x.example/", Some("a`b"))], false);
+    assert!(markdown.starts_with("it\\`s"), "{markdown}");
+}
+
+/// The backtick in an image's alt text would pair with one in its destination and swallow the `](`.
+#[test]
+fn backticks_pair_with_an_image_destination() {
+    let url = "https://x.example/a`b.png";
+    let mut builder = InternalDocumentBuilder::new("test");
+    let image = crate::types::ExtractedImage {
+        description: Some("it`s".into()),
+        source_path: Some(url.into()),
+        ..Default::default()
+    };
+    builder.push_image(Some("it`s"), image, None, None);
+    let mut doc = builder.build();
+    doc.escape_markdown = false;
+    let markdown = render_markdown(&doc);
+    let arena = Arena::new();
+    let root = parse_document(&arena, &markdown, &comrak_options());
+    let urls: Vec<String> = root
+        .descendants()
+        .filter_map(|node| match &node.data.borrow().value {
+            NodeValue::Image(image) => Some(image.url.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(urls, [url], "{markdown}");
+}
+
+/// Backticks are counted per block: a lone backtick in one paragraph is bare though the next paragraph has one too.
+#[test]
+fn backticks_are_counted_per_block() {
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_paragraph("it`s", vec![], None, None);
+    builder.push_paragraph("that`s", vec![], None, None);
+    let mut doc = builder.build();
+    doc.escape_markdown = false;
+    assert_eq!(render_markdown(&doc), "it`s\n\nthat`s\n");
 }
 
 /// A `!` at the end of a text before a link would turn the link into an image.
@@ -266,12 +315,31 @@ fn the_pass_is_linear() {
         "{:?}",
         started.elapsed()
     );
+
+    // 16,000 bold words split the paragraph into 32,000 text nodes that each hold a backtick: the block's backticks
+    // are counted once, not once per node (counted per node, this input takes about a minute in a debug build).
+    let source = "a` b ".repeat(16_000);
+    let annotations = (0..16_000u32).map(|i| bold(i * 5 + 3, i * 5 + 4)).collect();
+    let started = std::time::Instant::now();
+    let markdown = render(&source, annotations, false);
+    assert!(markdown.contains("a\\` **b**"), "{}", &markdown[..60]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// Markdown cached before #3802 kept these escapes, so the cache schema was bumped past 32.
+#[test]
+fn the_cache_schema_was_bumped_for_this_change() {
+    const { assert!(crate::cache::version::CACHE_SCHEMA_VERSION > 32) };
 }
 
 /// A list marker is written bare since #1292; a `>` after it stays escaped, so no block quote or heading appears.
 #[test]
 fn a_gt_after_a_list_marker_opens_no_block_quote() {
-    for source in ["- > x", "* >#", "+ > x", "1. > x", "- >"] {
+    for source in ["- > x", "* >#", "+ > x", "1. > x", "1) > x", "- >"] {
         let markdown = render(source, vec![], false);
         let arena = Arena::new();
         let root = parse_document(&arena, &markdown, &comrak_options());

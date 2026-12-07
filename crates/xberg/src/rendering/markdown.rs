@@ -280,7 +280,7 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
                     .or_insert_with(|| backticks_in(block))
             });
         let at_before_space = at_before_next_space(&text);
-        let mut line_has_letter = false;
+        let mut after_letter = false;
         let mut plain = String::new();
         let mut i = 0;
         while i < text.len() {
@@ -292,8 +292,9 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
             };
             let bare = match c {
                 '<' => opens_nothing(&text[i + 1..], at_before_space[i]),
-                // After a letter on the same line a `>` cannot open a block quote, also not after a list marker.
-                '>' => line_has_letter,
+                // After a letter of the same text a `>` cannot open a block quote, also not after a list marker
+                // (`- ` and `1)` are written bare, so a digit does not count). Text holds no line break here.
+                '>' => after_letter,
                 '!' => text[i + 1..].chars().next().is_some_and(|next| next != '['),
                 // A run of one or two backticks that is the only backtick in its block has nothing to pair with.
                 '`' => len < 3 && backticks_in_block == len,
@@ -303,10 +304,8 @@ fn keep_prose_punctuation_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
                     .is_some_and(|next| !next.is_ascii_punctuation()),
                 _ => false,
             };
-            if c == '\n' {
-                line_has_letter = false;
-            } else if c.is_alphabetic() {
-                line_has_letter = true;
+            if c.is_alphabetic() {
+                after_letter = true;
             }
             if bare {
                 if !plain.is_empty() {
