@@ -102,11 +102,11 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PreRenderedPageGeometry, XObjectRecoveryOutcome,
-    clone_rgb_for_png_encode, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
+    fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited, page_dimensions_pt,
+    page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
     recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
-    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, share_rendered_page_images,
-    single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
+    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
+    share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
     whole_page_raster_for_ocr_page,
 };
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -3434,11 +3434,11 @@ impl MixedOcrContext<'_> {
         // bounded by `batch_size` above, which free memory decides. ~keep
         validate_png_encode_pages_individually(page_images.iter().map(|(_, image)| image.as_ref()), security_limits)?;
         for (page_idx, image) in page_images {
-            let rgb = clone_rgb_for_png_encode(image, security_limits)?;
+            let rgb = rgb_for_png_encode(image, security_limits)?;
             let (w, h) = rgb.dimensions();
             let mut buf = Cursor::new(Vec::new());
             PngEncoder::new(&mut buf)
-                .write_image(&rgb, w, h, image::ColorType::Rgb8.into())
+                .write_image(rgb.as_raw(), w, h, image::ColorType::Rgb8.into())
                 .map_err(|e| crate::XbergError::Parsing {
                     message: format!("Failed to encode page {} raster: {}", page_idx + 1, e),
                     source: None,
@@ -4693,11 +4693,11 @@ fn encode_one_page(
     image: &image::DynamicImage,
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
-    let rgb = clone_rgb_for_png_encode(image, security_limits)?;
+    let rgb = rgb_for_png_encode(image, security_limits)?;
     let (w, h) = rgb.dimensions();
     let mut buf = Cursor::new(Vec::new());
     PngEncoder::new(&mut buf)
-        .write_image(&rgb, w, h, image::ColorType::Rgb8.into())
+        .write_image(rgb.as_raw(), w, h, image::ColorType::Rgb8.into())
         .map_err(|e| crate::XbergError::Parsing {
             message: format!("Failed to encode page {} for OCR: {}", page_idx + 1, e),
             source: None,
