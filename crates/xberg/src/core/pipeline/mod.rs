@@ -1503,9 +1503,19 @@ fn discard_diverged_internal_document(result: &mut ExtractedDocument, source_con
     let Some(source_content) = source_content else {
         return;
     };
-    if result.content != source_content {
-        result.internal_document = None;
+    if result.content == source_content {
+        return;
     }
+    #[cfg(feature = "quality")]
+    {
+        use unicode_normalization::UnicodeNormalization;
+        // Terminal NFC changes how `content` encodes the text, not what the tree stands for:
+        // dropping the tree there rebuilt the elements from pages and lost their structure (#3924). ~keep
+        if source_content.nfc().eq(result.content.chars()) {
+            return;
+        }
+    }
+    result.internal_document = None;
 }
 
 /// `ProcessingWarning::source` for the output-format downgrade below.

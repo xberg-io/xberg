@@ -835,7 +835,7 @@ impl PdfDocument {
     /// `unicode_normalization::nfc` precompose where it can
     /// ("E\u{0301}" → "É"). The diacritic span is left empty so
     /// downstream rendering skips it.
-    fn apply_combining_mark_composition(spans: &mut Vec<crate::layout::TextSpan>) {
+    pub(super) fn apply_combining_mark_composition(spans: &mut Vec<crate::layout::TextSpan>) {
         use unicode_normalization::UnicodeNormalization;
 
         fn combining_for(spacing: char) -> Option<char> {
@@ -859,8 +859,12 @@ impl PdfDocument {
         // (when the LaTeX `(´)(Ecole)` pair both sit at the same
         // text-matrix origin the upstream merge_adjacent_spans pulls
         // them into a single "´Ecole" span). Fold the leading
-        // diacritic + base letter into the precomposed form. ~keep
-        for span in spans.iter_mut() {
+        // diacritic + base letter into the precomposed form. A
+        // diacritic drawn back over the previous span's last letter
+        // (`(Fro)(¨hlich)`) belongs to that letter instead. ~keep
+        for index in 0..spans.len() {
+            let (before, rest) = spans.split_at_mut(index);
+            let span = &mut rest[0];
             let mut iter = span.text.chars();
             let Some(d) = iter.next() else { continue };
             let Some(base) = iter.next() else { continue };
@@ -868,6 +872,15 @@ impl PdfDocument {
                 continue;
             };
             if !base.is_alphabetic() {
+                continue;
+            }
+            if let Some(previous) = before.last_mut()
+                && Self::leading_glyph_overprints_previous(previous, span)
+            {
+                Self::fold_leading_mark_into_previous(previous, span, combining);
+                continue;
+            }
+            if !Self::leading_glyph_overprints_next(span) {
                 continue;
             }
             let rest_start = d.len_utf8() + base.len_utf8();
@@ -931,6 +944,75 @@ impl PdfDocument {
         }
 
         spans.retain(|s| !s.text.is_empty());
+    }
+
+    /// Whether `span`'s first glyph is drawn over the glyph after it rather than beside it.
+    ///
+    /// A merged `(´)(Ecole)` pair puts the base letter back at the accent's origin, so the
+    /// glyph advances add up to more than the box the span covers by about the accent's own
+    /// advance; an accent with no advance overprints by construction. A spacing character
+    /// that opens a word (`~half`, `^2`) advances the pen and the advances add up to the
+    /// box. Without one width per glyph there is no evidence that the glyphs overlap, and
+    /// the character is kept as it was drawn.
+    fn leading_glyph_overprints_next(span: &crate::layout::TextSpan) -> bool {
+        if span.char_widths.len() != span.text.chars().count() {
+            return false;
+        }
+        let Some(&leading_advance) = span.char_widths.first() else {
+            return false;
+        };
+        let advances: f32 = span.char_widths.iter().sum();
+        leading_advance <= 0.0 || advances - span.bbox.width >= 0.5 * leading_advance
+    }
+
+    /// Whether `span`'s first glyph is drawn inside the last glyph of `previous`, the shape
+    /// of an accent a producer placed back over the letter before it (`(Fro)(¨hlich)`).
+    /// At least half of the accent's advance must fall within that letter's box.
+    fn leading_glyph_overprints_previous(previous: &crate::layout::TextSpan, span: &crate::layout::TextSpan) -> bool {
+        if span.char_widths.len() != span.text.chars().count()
+            || previous.char_widths.len() != previous.text.chars().count()
+            || !previous.text.chars().next_back().is_some_and(char::is_alphabetic)
+        {
+            return false;
+        }
+        let (Some(&mark_advance), Some(&letter_advance)) = (span.char_widths.first(), previous.char_widths.last())
+        else {
+            return false;
+        };
+        let same_line = (previous.bbox.y - span.bbox.y).abs() < previous.font_size.max(span.font_size) * 0.6;
+        let letter_end = previous.bbox.x + previous.bbox.width;
+        let letter_start = letter_end - letter_advance;
+        let mark_start = span.bbox.x;
+        same_line
+            && mark_advance > 0.0
+            && mark_start >= letter_start - 0.5
+            && letter_end - mark_start >= 0.5 * mark_advance
+    }
+
+    /// Move `span`'s leading spacing accent onto the last letter of `previous` as
+    /// `combining`, keeping both spans' per-glyph widths in step with their text.
+    fn fold_leading_mark_into_previous(
+        previous: &mut crate::layout::TextSpan,
+        span: &mut crate::layout::TextSpan,
+        combining: char,
+    ) {
+        use unicode_normalization::UnicodeNormalization;
+
+        let letters_before = previous.text.chars().count();
+        let mut composed = std::mem::take(&mut previous.text);
+        composed.push(combining);
+        previous.text = composed.nfc().collect();
+        match previous.text.chars().count() {
+            count if count == letters_before => {}
+            count if count == letters_before + 1 => previous.char_widths.push(0.0),
+            _ => previous.char_widths.clear(),
+        }
+
+        let mark_advance = span.char_widths.remove(0);
+        let mark_len = span.text.chars().next().map_or(0, char::len_utf8);
+        span.text.drain(..mark_len);
+        span.bbox.x += mark_advance;
+        span.bbox.width = (span.bbox.width - mark_advance).max(0.0);
     }
 
     /// Substitute ASCII digits and a few punctuation characters in

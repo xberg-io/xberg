@@ -372,6 +372,21 @@ fn spacing_acute_folds_into_following_base_letter() {
     );
 }
 
+/// A spacing tilde that opens a word advances the pen, so it is a character of its own and
+/// not an accent over the next letter (xberg-io/xberg#3925).
+#[test]
+fn spacing_tilde_opening_a_word_stays_a_character() {
+    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+    let content = "BT\n/F1 10 Tf 1 0 0 1 100 700 Tm (~half full) Tj\nET";
+    let bytes = build_pdf_with_tj_gap(content);
+    let doc = xberg_native_pdf::document::PdfDocument::from_bytes(bytes).expect("synthetic PDF must parse");
+    let spans = doc.extract_spans(0).expect("extract_spans");
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["~half full"]);
+}
+
 /// Subscript symmetry: "H" at body, "2" at smaller font lowered.
 ///
 /// `#[ignore]`: same caveat as the superscript test — see comment

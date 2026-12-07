@@ -559,3 +559,61 @@ fn stamp_with_shared_baseline_rows_matches_per_span_selection() {
         "the oracle stamped too few spans: {stamped:?}"
     );
 }
+
+fn measured_span(text: &str, x: f32, width: f32, char_widths: &[f32]) -> crate::layout::TextSpan {
+    crate::layout::TextSpan {
+        text: text.to_owned(),
+        bbox: crate::geometry::Rect::new(x, 98.93, width, 8.5),
+        font_size: 8.5,
+        char_widths: char_widths.to_vec(),
+        ..Default::default()
+    }
+}
+
+/// `plos-journal.pcbi.1010783` p11 draws `Fröhlich` as `(Fro)(¨hlich)`, the diaeresis back
+/// inside the `o`; these are its measured runs.
+#[test]
+fn spacing_accent_over_the_previous_letter_folds_into_that_letter() {
+    let mut spans = vec![
+        measured_span("Fro", 36.0, 11.33, &[4.25, 3.0, 4.08]),
+        measured_span("\u{a8}hlich", 43.71, 19.64, &[3.16, 4.25, 2.0, 2.16, 3.42, 4.25]),
+    ];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans);
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["Fr\u{f6}", "hlich"]);
+    assert_eq!(spans[0].char_widths.len(), 3);
+    assert_eq!(spans[1].char_widths, [4.25, 2.0, 2.16, 3.42, 4.25]);
+}
+
+/// A tilde that opens a word, after a word that ends well before it, advances the pen like
+/// any character and stays one (#3925).
+#[test]
+fn spacing_tilde_after_a_gap_is_not_an_accent() {
+    let mut spans = vec![
+        measured_span("when", 36.0, 20.0, &[6.0, 5.0, 4.5, 4.5]),
+        measured_span("~half", 58.5, 21.0, &[5.0, 5.0, 4.5, 2.0, 4.5]),
+    ];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans);
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["when", "~half"]);
+}
+
+/// A merged `(´)(Ecole)` run puts `E` back at the accent's origin, so its advances exceed
+/// its box by the accent's advance and the accent belongs to `E`.
+#[test]
+fn spacing_accent_drawn_under_the_next_letter_folds_into_it() {
+    let mut spans = vec![measured_span(
+        "\u{b4}Ecole",
+        100.0,
+        25.01,
+        &[3.33, 6.67, 5.0, 5.56, 2.22, 5.56],
+    )];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans);
+
+    assert_eq!(spans[0].text, "\u{c9}cole");
+}

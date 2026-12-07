@@ -203,3 +203,25 @@ fn compatibility_characters_are_not_treated_as_canonical_equivalents() {
     assert_eq!(result.processing_warnings.len(), 1);
     assert_eq!(result.processing_warnings[0].source, "output_format");
 }
+
+#[test]
+fn terminal_nfc_keeps_the_internal_document() {
+    let mut result = ExtractedDocument {
+        content: "h\u{e3}lf".into(),
+        internal_document: Some(document()),
+        ..Default::default()
+    };
+    discard_diverged_internal_document(&mut result, Some("ha\u{303}lf"));
+    assert!(result.internal_document.is_some());
+}
+
+#[test]
+fn a_rewrite_beside_terminal_nfc_still_discards_the_internal_document() {
+    let mut result = ExtractedDocument {
+        content: "[REDACTED] h\u{e3}lf".into(),
+        internal_document: Some(document()),
+        ..Default::default()
+    };
+    discard_diverged_internal_document(&mut result, Some("ACCOUNT-1234 ha\u{303}lf"));
+    assert!(result.internal_document.is_none());
+}
