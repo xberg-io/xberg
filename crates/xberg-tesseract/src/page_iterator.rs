@@ -320,7 +320,9 @@ impl<'api> PageIterator<'api> {
         // The lock guard proves the handle is live and its recognition result current. ~keep
         unsafe { TessPageIteratorBegin(*handle) };
 
-        loop {
+        // A page that recognised nothing has no paragraph to decline. ~keep
+        let mut has_element = !handle.past_last_block();
+        while has_element {
             let paragraph = read_paragraph_info(*handle);
 
             let mut left: c_int = 0;
@@ -353,10 +355,7 @@ impl<'api> PageIterator<'api> {
 
             // SAFETY: The guard serializes advancement, and the level is a native iterator enum value.
             // The lock guard proves the handle is live and its recognition result current. ~keep
-            let has_next = unsafe { TessPageIteratorNext(*handle, level) };
-            if has_next == 0 {
-                break;
-            }
+            has_element = unsafe { TessPageIteratorNext(*handle, level) } != 0;
         }
 
         Ok(ParagraphExtractionOutcome {
