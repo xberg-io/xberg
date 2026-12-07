@@ -122,6 +122,14 @@
 /// Invalidate cached extraction results whose chunks lost the classifications and translated text that post-processors wrote to them (#3878). ~keep
 /// Invalidate cached PDFs whose ruled header bands lost their open columns or their body cluster to the single-band gate. ~keep
 /// Invalidate cached PDFs that reported a linearized file's first-page /Prev as an incremental-update revision (#3894). ~keep
+/// Invalidate page-limited PDF results cached before shared button selection was scoped to retained widgets (#3798). ~keep
+/// Invalidate cached markdown output of `escape_markdown = false` that kept the escapes of `<`, `>`, `!`, a backtick and `\` (#3805). ~keep
+/// Invalidate cached emails with raw 8-bit headers read in the wrong charset (#3897). ~keep
+/// Invalidate cached HTML pages with an XML encoding declaration that were read in the wrong encoding (#3817). ~keep
+/// Invalidate cached HWP images that were raw deflate data with MIME-type formats (#3806). ~keep
+/// Invalidate cached PDFs whose running margin lines and cropped-page frames were misjudged (#3757, #3689). ~keep
+/// Invalidate cached PDFs with unruled header-over-one-row tables, list continuations, formulas and underscores read differently (#3652, #3682). ~keep
+/// Invalidate cached PDFs whose Symbol bracket pieces and math spans were decoded differently (#3685, #3686, #3687). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 36;
 
 /// Number of hex characters in the cache version tag.
