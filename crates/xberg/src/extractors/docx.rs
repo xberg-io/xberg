@@ -5327,6 +5327,17 @@ mod tests {
         <w:tc><w:p><w:r><w:t>Jena</w:t></w:r></w:p></w:tc>
       </w:tr>
     </w:tbl>
+    <w:p><w:r><w:t>Between.</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:trPr><w:tblHeader w:val="false"/></w:trPr>
+        <w:tc><w:p><w:r><w:t>Dora</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Ulm</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Emil</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Hof</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
   </w:body>
 </w:document>"#;
 
@@ -5349,12 +5360,14 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        assert_eq!(result.tables.len(), 2);
         assert_eq!(
-            result.tables[0].columns,
-            Some(vec!["Name".to_string(), "Ort".to_string()])
+            result
+                .tables
+                .iter()
+                .map(|table| table.columns.clone())
+                .collect::<Vec<_>>(),
+            [Some(vec!["Name".to_string(), "Ort".to_string()]), None, None]
         );
-        assert_eq!(result.tables[1].columns, None);
         let header_flags: Vec<Vec<bool>> = result
             .document
             .expect("DocumentStructure should be present")
@@ -5367,8 +5380,64 @@ mod tests {
             .collect();
         assert_eq!(
             header_flags,
-            [vec![true, true, false, false], vec![false, false, false, false]]
+            [
+                vec![true, true, false, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false]
+            ]
         );
+    }
+
+    #[tokio::test]
+    async fn tbl_header_row_in_a_page_header_declares_the_header_row() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>Body.</w:t></w:r></w:p></w:body>
+</w:document>"#;
+        let header_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:tbl>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>
+      <w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Ort</w:t></w:r></w:p></w:tc>
+    </w:tr>
+    <w:tr>
+      <w:tc><w:p><w:r><w:t>Anna</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Bonn</w:t></w:r></w:p></w:tc>
+    </w:tr>
+  </w:tbl>
+</w:hdr>"#;
+
+        let data = build_test_docx_with_parts(document_xml, None, None, None, Some(header_xml), None, None);
+        let config = ExtractionConfig {
+            include_document_structure: true,
+            ..Default::default()
+        };
+        let internal_doc = DocxExtractor::new()
+            .extract_content(
+                &data,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                &config,
+            )
+            .await
+            .expect("extraction should succeed");
+        let result = crate::extraction::derive::derive_extraction_result(
+            internal_doc,
+            true,
+            crate::core::config::OutputFormat::Plain,
+        );
+        let header_flags: Vec<Vec<bool>> = result
+            .document
+            .expect("DocumentStructure should be present")
+            .nodes
+            .into_iter()
+            .filter(|node| node.content_layer == crate::types::ContentLayer::Header)
+            .filter_map(|node| match node.content {
+                NodeContent::Table { grid } => Some(grid.cells.iter().map(|cell| cell.is_header).collect()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(header_flags, [vec![true, true, false, false]]);
     }
 
     #[tokio::test]

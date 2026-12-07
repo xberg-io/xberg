@@ -1494,13 +1494,15 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-    <p:cSld><p:spTree>{}{}</p:spTree></p:cSld>
+    <p:cSld><p:spTree>{}{}{}{}</p:spTree></p:cSld>
 </p:sld>"#,
             table(
                 r#"<a:tblPr firstRow="1" bandRow="1"/>"#,
                 [["Name", "Ort"], ["Anna", "Bonn"]]
             ),
             table(r#"<a:tblPr bandRow="1"/>"#, [["Ben", "Kiel"], ["Cleo", "Jena"]]),
+            table(r#"<a:tblPr firstRow="0"/>"#, [["Dora", "Ulm"], ["Emil", "Hof"]]),
+            table(r#"<a:tblPr firstRow="false"/>"#, [["Finn", "Gera"], ["Gina", "Bad"]]),
         );
         let pptx = crate::extraction::pptx::tests::build_single_slide_pptx(&slide_xml, None, &[]);
         let config = ExtractionConfig {
@@ -1518,12 +1520,14 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        assert_eq!(result.tables.len(), 2);
         assert_eq!(
-            result.tables[0].columns,
-            Some(vec!["Name".to_string(), "Ort".to_string()])
+            result
+                .tables
+                .iter()
+                .map(|table| table.columns.clone())
+                .collect::<Vec<_>>(),
+            [Some(vec!["Name".to_string(), "Ort".to_string()]), None, None, None]
         );
-        assert_eq!(result.tables[1].columns, None);
         let header_flags: Vec<Vec<bool>> = result
             .document
             .expect("document structure")
@@ -1536,9 +1540,15 @@ mod tests {
                 _ => None,
             })
             .collect();
+        let headerless = vec![false; 4];
         assert_eq!(
             header_flags,
-            [vec![true, true, false, false], vec![false, false, false, false]]
+            [
+                vec![true, true, false, false],
+                headerless.clone(),
+                headerless.clone(),
+                headerless
+            ]
         );
     }
 
