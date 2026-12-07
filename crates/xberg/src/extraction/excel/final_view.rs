@@ -215,7 +215,7 @@ fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Opti
 }
 
 /// Whether a ZIP entry name is the package part path, ignoring ASCII case and separator style.
-fn part_names_match(entry: &str, name: &str) -> bool {
+pub(super) fn part_names_match(entry: &str, name: &str) -> bool {
     entry.len() == name.len()
         && entry.bytes().zip(name.bytes()).all(|(entry, part)| {
             let entry = if entry == b'\\' {
@@ -352,17 +352,31 @@ pub(super) fn sheet_paths(
         let Some(target) = relationship_id.and_then(|id| targets.get(id)) else {
             continue;
         };
-        paths.insert(name.to_string(), worksheet_path(workbook_dir, target));
+        paths.insert(name.to_string(), resolve_part(workbook_dir, target));
     }
     Some(paths)
 }
 
-fn worksheet_path(workbook_dir: &str, target: &str) -> String {
-    if let Some(path) = target.strip_prefix('/') {
-        path.to_string()
-    } else {
-        format!("{workbook_dir}{}", target.trim_start_matches("./"))
+/// A relationship target as a package part path: absolute from the package root, or
+/// relative to `base_dir` (`../tables/table1.xml` from `xl/worksheets/`).
+pub(super) fn resolve_part(base_dir: &str, target: &str) -> String {
+    let (mut segments, target) = match target.strip_prefix('/') {
+        Some(target) => (Vec::new(), target),
+        None => (
+            base_dir.split('/').filter(|segment| !segment.is_empty()).collect(),
+            target,
+        ),
+    };
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            segment => segments.push(segment),
+        }
     }
+    segments.join("/")
 }
 
 /// Hide columns `first..=last` (1-based XML values), clamped to Excel's column range.
@@ -443,7 +457,7 @@ fn parse_sheet_visibility(xml: &str) -> Option<SheetVisibilityHints> {
     Some(hints)
 }
 
-fn element_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
+pub(super) fn element_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
     for attribute in element.attributes().with_checks(false) {
         let Ok(attribute) = attribute else {
             return None;

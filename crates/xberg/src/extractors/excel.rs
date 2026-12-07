@@ -117,7 +117,6 @@ fn validate_workbook_budget(workbook: &crate::types::ExcelWorkbook, budget: &mut
 /// formats that may carry embedded objects under `xl/embeddings/`
 /// (xberg-io/xberg#78). `.xls`/`.xla` (legacy binary, not a ZIP) and `.ods`
 /// (OpenDocument, different embedding convention) are excluded.
-#[cfg(feature = "office")]
 pub(crate) fn is_ooxml_zip_mime(mime_type: &str) -> bool {
     [
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -442,28 +441,33 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 .is_some_and(|options| options.final_view),
         };
 
-        let max_archive_size = security_limits.max_archive_size;
+        let ooxml = is_ooxml_zip_mime(mime_type);
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
-        let (workbook, read_warnings) = {
+        let read = move |content: &[u8]| {
+            let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
+            let table_headers = if ooxml {
+                read_xlsx_table_headers(std::io::Cursor::new(content), security_limits.max_archive_size)
+            } else {
+                DeclaredTableHeaders::default()
+            };
+            Ok::<_, crate::XbergError>((result, table_headers))
+        };
+        let ((workbook, read_warnings), table_headers) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let content = content.to_vec();
-                run_excel_read(&runtime, cancel, move || {
-                    read_excel_bytes_with_options(&content, extension, &security_limits, options)
-                })
-                .await?
+                run_excel_read(&runtime, cancel, move || read(&content)).await?
             } else {
-                read_excel_bytes_with_options(content, extension, &security_limits, options)?
+                read(content)?
             }
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            read_excel_bytes_with_options(content, extension, &security_limits, options)?
+            read(content)?
         };
 
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let table_headers = read_xlsx_table_headers(std::io::Cursor::new(content), max_archive_size);
         let mut doc = Self::workbook_to_internal_document(&workbook, &table_headers);
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
@@ -501,7 +505,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
         use std::io::BufReader;
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
-        let max_archive_size = security_limits.max_archive_size;
+        let ooxml = is_ooxml_zip_mime(mime_type);
         let options = SpreadsheetOptions {
             final_view: config
                 .spreadsheet_options
@@ -521,9 +525,23 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 Some(reader) => read_xlsx_family_file_with_options(reader, &security_limits, options)?,
                 None => read_excel_file_with_options(&path_str, &security_limits, options)?,
             };
-            Ok::<_, crate::XbergError>((result, reader))
+            // Best effort: a package whose tables cannot be read declares no header rows.
+            let table_headers = match (ooxml, &mut reader) {
+                (false, _) => None,
+                (true, Some(reader)) => {
+                    use std::io::Seek;
+                    reader
+                        .rewind()
+                        .ok()
+                        .map(|()| read_xlsx_table_headers(&mut *reader, security_limits.max_archive_size))
+                }
+                (true, None) => File::open(&path_str)
+                    .ok()
+                    .map(|file| read_xlsx_table_headers(BufReader::new(file), security_limits.max_archive_size)),
+            };
+            Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader))
         };
-        let ((workbook, read_warnings), mut reader) = {
+        let ((workbook, read_warnings), table_headers, reader) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 run_excel_read(&runtime, cancel, read).await?
@@ -533,14 +551,6 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
             read()?
-        };
-        let table_headers = match reader.as_mut() {
-            Some(reader) => {
-                use std::io::{Seek, SeekFrom};
-                reader.seek(SeekFrom::Start(0))?;
-                read_xlsx_table_headers(&mut *reader, max_archive_size)
-            }
-            None => DeclaredTableHeaders::default(),
         };
         #[cfg(not(feature = "office"))]
         drop(reader);
@@ -1228,79 +1238,68 @@ mod tests {
         }
     }
 
-    /// Two sheets with the same cells; only the first formats them as an Excel table.
+    /// One sheet per case, as `(name, rows, table)`: the rows' `sheetData` XML and, for a sheet
+    /// with an Excel table, the table part.
     #[cfg(feature = "excel")]
-    fn build_listobject_xlsx() -> Vec<u8> {
+    fn build_table_part_xlsx(sheets: &[(&str, &str, Option<String>)]) -> Vec<u8> {
         use std::io::{Cursor, Write};
         use zip::write::SimpleFileOptions;
 
-        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>
-<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Ort</t></is></c></row>
-<row r="2"><c r="A2" t="inlineStr"><is><t>Anna</t></is></c><c r="B2" t="inlineStr"><is><t>Bonn</t></is></c></row>
-</sheetData>{}</worksheet>"#;
-        let parts: [(&str, String); 8] = [
+        const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const TYPES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let mut parts: Vec<(String, String)> = vec![
             (
-                "[Content_Types].xml",
-                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>
-</Types>"#
-                    .to_owned(),
+                "[Content_Types].xml".to_owned(),
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#.to_owned(),
             ),
             (
-                "_rels/.rels",
-                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>"#
-                    .to_owned(),
+                "_rels/.rels".to_owned(),
+                format!(r#"<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="{TYPES}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#),
             ),
-            (
-                "xl/workbook.xml",
-                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="Liste" sheetId="1" r:id="rId1"/><sheet name="Plain" sheetId="2" r:id="rId2"/></sheets>
-</workbook>"#
-                    .to_owned(),
-            ),
-            (
-                "xl/_rels/workbook.xml.rels",
-                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-</Relationships>"#
-                    .to_owned(),
-            ),
-            (
-                "xl/worksheets/sheet1.xml",
-                sheet.replace("{}", r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#),
-            ),
-            (
-                "xl/worksheets/_rels/sheet1.xml.rels",
-                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>
-</Relationships>"#
-                    .to_owned(),
-            ),
-            (
-                "xl/tables/table1.xml",
-                r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Liste" displayName="Liste" ref="A1:B2" headerRowCount="1">
-  <autoFilter ref="A1:B2"/><tableColumns count="2"><tableColumn id="1" name="Name"/><tableColumn id="2" name="Ort"/></tableColumns>
-</table>"#
-                    .to_owned(),
-            ),
-            ("xl/worksheets/sheet2.xml", sheet.replace("{}", "")),
         ];
+        let mut workbook_sheets = String::new();
+        let mut workbook_rels = String::new();
+        for (index, (name, rows, table)) in sheets.iter().enumerate() {
+            let number = index + 1;
+            workbook_sheets.push_str(&format!(
+                r#"<sheet name="{name}" sheetId="{number}" r:id="rId{number}"/>"#
+            ));
+            workbook_rels.push_str(&format!(
+                r#"<Relationship Id="rId{number}" Type="{TYPES}/worksheet" Target="worksheets/sheet{number}.xml"/>"#
+            ));
+            let table_parts = match table {
+                Some(table) => {
+                    parts.push((
+                        format!("xl/worksheets/_rels/sheet{number}.xml.rels"),
+                        format!(
+                            r#"<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="{TYPES}/table" Target="../tables/table{number}.xml"/></Relationships>"#
+                        ),
+                    ));
+                    parts.push((format!("xl/tables/table{number}.xml"), table.clone()));
+                    r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#
+                }
+                None => "",
+            };
+            parts.push((
+                format!("xl/worksheets/sheet{number}.xml"),
+                format!(r#"<worksheet xmlns="{MAIN}" xmlns:r="{TYPES}"><sheetData>{rows}</sheetData>{table_parts}</worksheet>"#),
+            ));
+        }
+        parts.push((
+            "xl/workbook.xml".to_owned(),
+            format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{TYPES}"><sheets>{workbook_sheets}</sheets></workbook>"#),
+        ));
+        parts.push((
+            "xl/_rels/workbook.xml.rels".to_owned(),
+            format!(r#"<Relationships xmlns="{RELS}">{workbook_rels}</Relationships>"#),
+        ));
 
         let mut buffer = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
             for (name, data) in &parts {
-                zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+                zip.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
                 zip.write_all(data.as_bytes()).unwrap();
             }
             zip.finish().unwrap();
@@ -1308,62 +1307,115 @@ mod tests {
         buffer
     }
 
+    /// An Excel table part over `range` naming the columns `names`, with `attributes` on `<table>`.
+    #[cfg(feature = "excel")]
+    fn table_part(range: &str, names: [&str; 2], attributes: &str) -> String {
+        let [first, second] = names;
+        format!(
+            r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="{range}"{attributes}><autoFilter ref="{range}"/><tableColumns count="2"><tableColumn id="1" name="{first}"/><tableColumn id="2" name="{second}"/></tableColumns></table>"#
+        )
+    }
+
+    #[cfg(feature = "excel")]
+    fn inline_row(number: u32, cells: [&str; 2]) -> String {
+        let [a, b] = cells;
+        format!(
+            r#"<row r="{number}"><c r="A{number}" t="inlineStr"><is><t>{a}</t></is></c><c r="B{number}" t="inlineStr"><is><t>{b}</t></is></c></row>"#
+        )
+    }
+
     #[cfg(feature = "excel")]
     #[tokio::test]
     async fn excel_table_header_row_declares_the_header_row() {
-        let data = build_listobject_xlsx();
-        let path = tempfile::Builder::new().suffix(".xlsx").tempfile().unwrap();
-        std::fs::write(path.path(), &data).unwrap();
+        let header_then_data = format!("{}{}", inline_row(1, ["Name", "Ort"]), inline_row(2, ["Anna", "Bonn"]));
+        let data_only = format!("{}{}", inline_row(1, ["Anna", "Bonn"]), inline_row(2, ["Ben", "Kiel"]));
+        let labels_above_table = format!(
+            "{}{}{}",
+            inline_row(1, ["Name", "Ort"]),
+            inline_row(5, ["Name", "Ort"]),
+            inline_row(6, ["Anna", "Bonn"])
+        );
+        let data = build_table_part_xlsx(&[
+            (
+                "Liste",
+                &header_then_data,
+                Some(table_part("A1:B2", ["Name", "Ort"], r#" headerRowCount="1""#)),
+            ),
+            ("Plain", &header_then_data, None),
+            (
+                "NoHeader",
+                &data_only,
+                Some(table_part("A1:B2", ["Anna", "Bonn"], r#" headerRowCount="0""#)),
+            ),
+            (
+                "Labels",
+                &labels_above_table,
+                Some(table_part("A5:B6", ["Name", "Ort"], "")),
+            ),
+        ]);
         let config = ExtractionConfig {
             include_document_structure: true,
             max_archive_depth: 0,
             ..Default::default()
         };
-        let mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         let extractor = ExcelExtractor::new();
+        let header = Some(vec!["Name".to_string(), "Ort".to_string()]);
 
-        for doc in [
-            extractor.extract_content(&data, mime, &config).await.unwrap(),
-            extractor.extract_path(path.path(), mime, &config).await.unwrap(),
+        // `.xltx` is read by path through the generic reader, not the XLSX-family one, and
+        // must declare the same header rows as the bytes.
+        for (suffix, mime) in [
+            (
+                ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                ".xltx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+            ),
         ] {
-            let result = crate::extraction::derive::derive_extraction_result(
-                doc,
-                true,
-                crate::core::config::OutputFormat::Plain,
-            );
-            let header = Some(vec!["Name".to_string(), "Ort".to_string()]);
-            assert_eq!(
-                result
-                    .tables
-                    .iter()
-                    .map(|table| table.columns.clone())
-                    .collect::<Vec<_>>(),
-                [header.clone(), None]
-            );
-            let pages = result.pages.as_ref().expect("Excel always has pages");
-            assert_eq!(
-                pages
-                    .iter()
-                    .map(|page| page.tables[0].columns.clone())
-                    .collect::<Vec<_>>(),
-                [header, None]
-            );
-            let header_flags: Vec<Vec<bool>> = result
-                .document
-                .expect("document structure")
-                .nodes
-                .into_iter()
-                .filter_map(|node| match node.content {
-                    crate::types::NodeContent::Table { grid } => {
-                        Some(grid.cells.iter().map(|cell| cell.is_header).collect())
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                header_flags,
-                [vec![true, true, false, false], vec![false, false, false, false]]
-            );
+            let path = tempfile::Builder::new().suffix(suffix).tempfile().unwrap();
+            std::fs::write(path.path(), &data).unwrap();
+            for doc in [
+                extractor.extract_content(&data, mime, &config).await.unwrap(),
+                extractor.extract_path(path.path(), mime, &config).await.unwrap(),
+            ] {
+                let result = crate::extraction::derive::derive_extraction_result(
+                    doc,
+                    true,
+                    crate::core::config::OutputFormat::Plain,
+                );
+                assert_eq!(
+                    result
+                        .tables
+                        .iter()
+                        .map(|table| table.columns.clone())
+                        .collect::<Vec<_>>(),
+                    [header.clone(), None, None, None],
+                    "{suffix}"
+                );
+                let pages = result.pages.as_ref().expect("Excel always has pages");
+                assert_eq!(
+                    pages
+                        .iter()
+                        .map(|page| page.tables[0].columns.clone())
+                        .collect::<Vec<_>>(),
+                    [header.clone(), None, None, None],
+                    "{suffix}"
+                );
+                let header_cells: Vec<usize> = result
+                    .document
+                    .expect("document structure")
+                    .nodes
+                    .into_iter()
+                    .filter_map(|node| match node.content {
+                        crate::types::NodeContent::Table { grid } => {
+                            Some(grid.cells.iter().filter(|cell| cell.is_header).count())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(header_cells, [2, 0, 0, 0], "{suffix}");
+            }
         }
     }
 
