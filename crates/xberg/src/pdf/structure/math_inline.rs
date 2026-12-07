@@ -131,6 +131,7 @@ fn ends_statement(text: &str, piece: &[Token]) -> bool {
     assignment
         && (has_unspaced_equals(body)
             || follows_declaration(&text[..first.start])
+            || opens_with_declaration(body)
             || beside_statement(&text[..first.start], &text[last.end + 1..]))
 }
 
@@ -149,6 +150,13 @@ fn follows_declaration(before: &str) -> bool {
         .next_back()
         .map(|word| word.trim_start_matches(['(', '{', '[']))
         .is_some_and(is_declaration_word)
+}
+
+/// Whether the piece itself opens with a declaration: a type that reads as an operand (`uint32_t`,
+/// `int64`) joins the run, so `uint32_t n = 0;` arrives as one piece.
+fn opens_with_declaration(body: &str) -> bool {
+    let mut words = body.split_whitespace();
+    words.next().is_some_and(is_declaration_word) && words.next().is_some_and(|word| !word.starts_with('='))
 }
 
 fn is_declaration_word(word: &str) -> bool {
