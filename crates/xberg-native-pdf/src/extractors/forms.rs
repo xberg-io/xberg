@@ -308,16 +308,10 @@ impl FormExtractor {
     }
 
     fn resolve_button_state(doc: &PdfDocument, state: &Object) -> Result<Object> {
-        let resolved = Self::resolve_object(doc, state)?;
-        // The PDF reader represents missing references as null. Only a real null
-        // appearance state can be treated like an omitted one.
-        if matches!(resolved, Object::Null)
-            && let Some(reference) = state.as_reference()
-            && !doc.has_live_reference(reference)
-        {
-            return Err(Error::ObjectNotFound(reference.id, reference.generation));
+        match state.as_reference() {
+            Some(reference) => doc.load_parsed_object(reference),
+            None => Ok(state.clone()),
         }
-        Ok(resolved)
     }
 
     /// Decode a PDF string that may be UTF-16BE (with BOM) or PDFDocEncoding.

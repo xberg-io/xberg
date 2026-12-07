@@ -106,6 +106,8 @@ pub(super) enum LoadedObject {
     /// Parsed by this read and handed to the cache alongside this handle.
     Fresh(Arc<Object>),
     Owned(Object),
+    /// A placeholder for an absent or unreadable indirect object.
+    RecoveryNull,
 }
 
 impl LoadedObject {
@@ -116,6 +118,14 @@ impl LoadedObject {
                 Arc::try_unwrap(object).unwrap_or_else(|shared| Object::clone(&shared))
             }
             Self::Owned(object) => object,
+            Self::RecoveryNull => Object::Null,
+        }
+    }
+
+    pub(super) fn into_shared(self) -> Arc<Object> {
+        match self {
+            Self::Cached(object) | Self::Fresh(object) => object,
+            other => Arc::new(other.into_object()),
         }
     }
 }
@@ -125,6 +135,7 @@ impl AsRef<Object> for LoadedObject {
         match self {
             Self::Cached(object) | Self::Fresh(object) => object.as_ref(),
             Self::Owned(object) => object,
+            Self::RecoveryNull => &Object::Null,
         }
     }
 }
@@ -377,22 +388,6 @@ impl PdfDocument {
     /// ```
     pub fn trailer(&self) -> &Object {
         &self.trailer
-    }
-
-    /// Whether the reference identifies a live entry and, for compressed objects, an actual stream member.
-    pub(crate) fn has_live_reference(&self, reference: ObjectRef) -> bool {
-        use crate::xref::XRefEntryType;
-        self.xref.get(reference.id).is_some_and(|entry| match entry.entry_type {
-            XRefEntryType::Uncompressed => entry.generation == reference.generation,
-            XRefEntryType::Compressed => {
-                reference.generation == 0
-                    && u32::try_from(entry.offset)
-                        .ok()
-                        .and_then(|stream| self.load_object_stream_objects(stream).ok().flatten())
-                        .is_some_and(|(members, _)| members.get_shared(&reference.id).is_some())
-            }
-            XRefEntryType::Free => false,
-        })
     }
 
     /// Return every object ID known to this document.
@@ -729,12 +724,10 @@ impl PdfDocument {
                 // Only overwrite entries we'd otherwise have resolved to
                 // Null (the free-entry short-circuit caches Null). Never
                 // clobber a real object loaded through the normal path. ~keep
-                match cache.get(&cache_ref) {
-                    Some(Object::Null) | None => {
+                match cache.get_for_read(&cache_ref) {
+                    Some(LoadedObject::RecoveryNull) | None => {
                         cache.insert_shared(cache_ref, Arc::clone(object));
-                        published |= cache
-                            .get(&cache_ref)
-                            .is_some_and(|value| !matches!(value, Object::Null));
+                        published |= matches!(cache.get_for_read(&cache_ref), Some(LoadedObject::Cached(_)));
                         recovered += 1;
                     }
                     _ => {}
@@ -812,7 +805,7 @@ impl PdfDocument {
                 self.cached_object_clone_count.fetch_add(1, Ordering::Relaxed);
                 Object::clone(&object)
             }
-            fresh @ (LoadedObject::Fresh(_) | LoadedObject::Owned(_)) => fresh.into_object(),
+            other => other.into_object(),
         })
     }
 
@@ -827,10 +820,22 @@ impl PdfDocument {
 
     /// Like [`Self::load_object`] but shares a cached object instead of deep-copying it.
     pub(crate) fn load_object_shared(&self, obj_ref: ObjectRef) -> Result<Arc<Object>> {
-        self.load_object_for_read(obj_ref).map(|loaded| match loaded {
-            LoadedObject::Cached(object) | LoadedObject::Fresh(object) => object,
-            LoadedObject::Owned(object) => Arc::new(object),
-        })
+        self.load_object_for_read(obj_ref).map(LoadedObject::into_shared)
+    }
+
+    /// Read a value whose caller needs to distinguish an explicit null from recovery.
+    pub(crate) fn load_parsed_object(&self, obj_ref: ObjectRef) -> Result<Object> {
+        match self.load_object_for_read(obj_ref)? {
+            LoadedObject::RecoveryNull => Err(Error::ObjectNotFound(obj_ref.id, obj_ref.generation)),
+            object => Ok(object.into_object()),
+        }
+    }
+
+    fn cache_recovery_null(&self, obj_ref: ObjectRef) -> LoadedObject {
+        self.object_cache
+            .lock_or_recover()
+            .insert_entry(obj_ref, CachedObject::RecoveryNull);
+        LoadedObject::RecoveryNull
     }
 
     #[cfg(test)]
@@ -872,9 +877,9 @@ impl PdfDocument {
         }
 
         // Check cache first (warm path: fully parallel, no serialization). ~keep
-        let cached_opt = self.object_cache.lock_or_recover().get_shared(&obj_ref);
+        let cached_opt = self.object_cache.lock_or_recover().get_for_read(&obj_ref);
         if let Some(cached) = cached_opt {
-            return Ok(LoadedObject::Cached(cached));
+            return Ok(cached);
         }
 
         let entry = match self.xref.get(obj_ref.id) {
@@ -957,8 +962,7 @@ impl PdfDocument {
                                 spec_section: Some("7.3.10"),
                             });
                         }
-                        self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
-                        return Ok(LoadedObject::Owned(Object::Null));
+                        return Ok(self.cache_recovery_null(obj_ref));
                     }
                 }
             }
@@ -1009,12 +1013,10 @@ impl PdfDocument {
             // to object 0 still runs the sweep: it republishes every compressed
             // object, which repairs later lookups of objects the xref omits. ~keep
             self.recover_from_object_streams();
-            let recovered = self.object_cache.lock_or_recover().get_shared(&obj_ref);
-            if let Some(obj) = recovered
-                && !matches!(*obj, Object::Null)
-            {
+            let recovered = self.object_cache.lock_or_recover().get_for_read(&obj_ref);
+            if let Some(obj @ LoadedObject::Cached(_)) = recovered {
                 tracing::warn!(target: LOG_TARGET, "Object {} recovered from object-stream sweep", obj_ref.id);
-                return Ok(LoadedObject::Cached(obj));
+                return Ok(obj);
             }
 
             // PDF Spec §7.3.10: free object treated as null ~keep
@@ -1023,8 +1025,7 @@ impl PdfDocument {
                 obj_ref.id,
                 obj_ref.generation
             );
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
-            return Ok(LoadedObject::Owned(Object::Null));
+            return Ok(self.cache_recovery_null(obj_ref));
         }
 
         let _resolving = ResolvingGuard::enter(obj_ref);
@@ -1054,8 +1055,7 @@ impl PdfDocument {
                     "Object {} has type Free despite in_use=true, treating as Null",
                     obj_ref.id
                 );
-                self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
-                Ok(LoadedObject::Owned(Object::Null))
+                Ok(self.cache_recovery_null(obj_ref))
             }
         }
     }
@@ -1646,7 +1646,11 @@ impl PdfDocument {
                     offset,
                     error_kind
                 );
-                Object::Null
+                return Ok(if cache {
+                    self.cache_recovery_null(obj_ref)
+                } else {
+                    LoadedObject::RecoveryNull
+                });
             }
         };
 
@@ -1695,11 +1699,13 @@ impl PdfDocument {
         }
 
         let Some((objects_map, newly_parsed)) = self.load_object_stream_objects(stream_obj_num)? else {
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
-            return Ok(LoadedObject::Owned(Object::Null));
+            return Ok(self.cache_recovery_null(obj_ref));
         };
 
         let obj = match objects_map.get_shared(&obj_ref.id) {
+            // Compressed members belong to generation zero. A null from another
+            // generation cannot establish a literal null for the requested reference.
+            Some(shared) if obj_ref.generation != 0 && matches!(**shared, Object::Null) => LoadedObject::RecoveryNull,
             Some(shared) => LoadedObject::Fresh(Arc::clone(shared)),
             None => {
                 tracing::warn!(
@@ -1710,7 +1716,7 @@ impl PdfDocument {
                     stream_object_id = stream_obj_num,
                     "treating missing compressed object as null"
                 );
-                LoadedObject::Owned(Object::Null)
+                LoadedObject::RecoveryNull
             }
         };
 
@@ -1795,12 +1801,11 @@ impl PdfDocument {
                 true
             };
             if should_cache {
-                let previously_missing = cache.get(&cache_ref).is_none_or(|value| matches!(value, Object::Null));
+                let previously_missing =
+                    matches!(cache.get_for_read(&cache_ref), None | Some(LoadedObject::RecoveryNull));
                 cache.insert_shared(cache_ref, Arc::clone(object));
-                published |= previously_missing
-                    && cache
-                        .get(&cache_ref)
-                        .is_some_and(|value| !matches!(value, Object::Null));
+                published |=
+                    previously_missing && matches!(cache.get_for_read(&cache_ref), Some(LoadedObject::Cached(_)));
             } else {
                 tracing::trace!(target: LOG_TARGET,
                     object_id = obj_num,

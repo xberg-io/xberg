@@ -341,7 +341,7 @@ impl CachedFormSpans {
 /// insert-once-read-once — higher-level caches (font caches, xobject stream
 /// cache) serve repeated lookups, so recency is not a useful signal here.
 struct BoundedObjectCache {
-    map: HashMap<ObjectRef, Arc<Object>>,
+    map: HashMap<ObjectRef, CachedObject>,
     insertion_order: std::collections::VecDeque<ObjectRef>,
     current_bytes: usize,
     max_bytes: usize,
@@ -352,6 +352,21 @@ struct BoundedObjectCache {
     /// cache nothing, since the document holds those bytes anyway; charging it let large images
     /// evict the dictionaries and fonts the cache exists to keep.
     shared_source: std::ops::Range<usize>,
+}
+
+/// Recovery nulls have the ordinary PDF value null, but were not read from the file.
+enum CachedObject {
+    Parsed(Arc<Object>),
+    RecoveryNull,
+}
+
+impl AsRef<Object> for CachedObject {
+    fn as_ref(&self) -> &Object {
+        match self {
+            Self::Parsed(object) => object,
+            Self::RecoveryNull => &Object::Null,
+        }
+    }
 }
 
 /// Members of one decoded object stream by object number. Each member is shared with the
@@ -537,11 +552,18 @@ impl BoundedObjectCache {
     }
 
     fn get(&self, key: &ObjectRef) -> Option<&Object> {
-        self.map.get(key).map(|value| &**value)
+        self.map.get(key).map(AsRef::as_ref)
+    }
+
+    fn get_for_read(&self, key: &ObjectRef) -> Option<objects::LoadedObject> {
+        self.map.get(key).map(|entry| match entry {
+            CachedObject::Parsed(object) => objects::LoadedObject::Cached(Arc::clone(object)),
+            CachedObject::RecoveryNull => objects::LoadedObject::RecoveryNull,
+        })
     }
 
     fn get_shared(&self, key: &ObjectRef) -> Option<Arc<Object>> {
-        self.map.get(key).map(Arc::clone)
+        self.get_for_read(key).map(objects::LoadedObject::into_shared)
     }
 
     fn insert(&mut self, key: ObjectRef, value: Object) {
@@ -550,14 +572,18 @@ impl BoundedObjectCache {
 
     /// Cache `value` without copying it, so the caller and the cache share one allocation.
     fn insert_shared(&mut self, key: ObjectRef, value: Arc<Object>) {
-        let entry_size = self.estimate_size(&value);
+        self.insert_entry(key, CachedObject::Parsed(value));
+    }
+
+    fn insert_entry(&mut self, key: ObjectRef, value: CachedObject) {
+        let entry_size = self.estimate_size(value.as_ref());
 
         if entry_size > self.max_bytes {
             return;
         }
 
         if let Some(old_val) = self.map.get(&key) {
-            self.current_bytes = self.current_bytes.saturating_sub(self.estimate_size(old_val));
+            self.current_bytes = self.current_bytes.saturating_sub(self.estimate_size(old_val.as_ref()));
         }
 
         // Evict oldest entries until under budget. If the front of the
@@ -586,7 +612,7 @@ impl BoundedObjectCache {
                         continue;
                     }
                     if let Some(old_val) = self.map.remove(&old_key) {
-                        self.current_bytes = self.current_bytes.saturating_sub(self.estimate_size(&old_val));
+                        self.current_bytes = self.current_bytes.saturating_sub(self.estimate_size(old_val.as_ref()));
                     }
                 }
                 None => break,
@@ -611,7 +637,7 @@ impl BoundedObjectCache {
         let pinned = std::mem::take(&mut self.pinned);
         self.map.retain(|k, _| pinned.contains(k));
         self.insertion_order.clear();
-        self.current_bytes = self.map.values().map(|v| self.estimate_size(v)).sum();
+        self.current_bytes = self.map.values().map(|v| self.estimate_size(v.as_ref())).sum();
         self.pinned = pinned;
     }
 

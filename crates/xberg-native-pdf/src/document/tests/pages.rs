@@ -47,6 +47,10 @@ fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u3
 }
 
 fn button_document(field: &str, appearance: &str, sibling: &str) -> PdfDocument {
+    button_document_with_state(field, appearance, sibling, "null")
+}
+
+fn button_document_with_state(field: &str, appearance: &str, sibling: &str, state: &str) -> PdfDocument {
     let pdf = super::common::pdf_from_objects(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>",
@@ -57,6 +61,7 @@ fn button_document(field: &str, appearance: &str, sibling: &str) -> PdfDocument 
         sibling,
         "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream",
         "<< /Type /ObjStm /N 1 /First 5 /Length 9 >>\nstream\n20 0 null\nendstream",
+        state,
     ]);
     PdfDocument::from_bytes(pdf).unwrap()
 }
@@ -138,10 +143,37 @@ fn button_evidence_named_appearance_requires_stream() {
 }
 
 #[test]
+fn corrupt_indirect_appearance_cannot_inherit() {
+    assert_recovered_appearance("?", false, crate::extractors::FieldValue::None);
+}
+
+#[test]
+fn scanned_literal_null_appearance_can_inherit() {
+    assert_recovered_appearance("null", true, crate::extractors::FieldValue::Boolean(true));
+}
+
+fn assert_recovered_appearance(body: &str, omit_xref: bool, expected: crate::extractors::FieldValue) {
+    for warm_cache in [false, true] {
+        let mut doc = button_document_with_state("/V /Yes /Kids [6 0 R 7 0 R]", "/AS 10 0 R", "<< /AS /Off >>", body);
+        if omit_xref {
+            doc.xref.entries.remove(&10);
+        }
+        if warm_cache {
+            assert!(matches!(doc.load_object(ObjectRef::new(10, 0)).unwrap(), Object::Null));
+        }
+        assert_eq!(limited_button_value(doc), expected, "warm_cache={warm_cache}");
+    }
+}
+
+#[test]
 fn button_evidence_compressed_null_must_exist_in_object_stream() {
     use crate::{extractors::FieldValue, xref::XRefEntry};
-    for (id, expected) in [(20, FieldValue::Boolean(true)), (21, FieldValue::None)] {
-        let sibling = format!("<< /AS {id} 0 R >>");
+    for (id, generation, expected) in [
+        (20, 0, FieldValue::Boolean(true)),
+        (21, 0, FieldValue::None),
+        (20, 1, FieldValue::None),
+    ] {
+        let sibling = format!("<< /AS {id} {generation} R >>");
         let mut doc = button_document("/Kids [6 0 R 7 0 R] /V /Yes", "", &sibling);
         doc.xref.add_entry(id, XRefEntry::compressed(9, 0));
         let value = limited_button_value(doc);
