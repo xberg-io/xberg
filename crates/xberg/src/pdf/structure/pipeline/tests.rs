@@ -7986,6 +7986,63 @@ fn test_structure_tree_page_runs_text_repair_before_assembly() {
     assert_eq!(paragraph_text(&output[2]), "second item");
 }
 
+fn process_structure_tree_page(paragraphs: Vec<PdfParagraph>) -> Vec<PdfParagraph> {
+    process_single_page(
+        PageInput {
+            page_index: 0,
+            struct_paragraphs: Some(paragraphs),
+            heuristic_segments: Vec::new(),
+            page_hints: None,
+            table_bboxes: Vec::new(),
+            preserve_native_semantics: false,
+            use_layout_reading_order: false,
+            #[cfg(feature = "layout-detection")]
+            hint_validations: Vec::new(),
+            #[cfg(feature = "layout-detection")]
+            page_width_pts: None,
+            isolated_folio_frame: None,
+            needs_classify: false,
+            paragraph_gap_ys: Vec::new(),
+            include_headers: true,
+            include_footers: true,
+            include_footnotes: false,
+        },
+        &[],
+        None,
+        &TextRepairWitnesses::default(),
+    )
+}
+
+/// GH#3905: the split reads which glyph the source drew before text repair maps `•` to `·`.
+/// Middle dots between the fields of a return-address line keep it whole; bullets in the
+/// same place still open items.
+#[test]
+fn structure_tree_page_keeps_source_middle_dot_rows_and_splits_bullet_rows() {
+    let row = "Stadt Musterstadt \u{b7} Marktplatz 1 \u{b7} 12345 Musterstadt";
+    let output = process_structure_tree_page(vec![para(vec![line(vec![seg(row, 10.0, 320.0)])])]);
+    assert_eq!(output.len(), 1);
+    assert!(!output[0].is_list_item);
+    assert_eq!(paragraph_text(&output[0]), row);
+
+    let output = process_structure_tree_page(vec![para(vec![line(vec![seg(
+        "Stadt Musterstadt \u{2022} Marktplatz 1 \u{2022} 12345 Musterstadt",
+        10.0,
+        320.0,
+    )])])]);
+    let texts: Vec<_> = output
+        .iter()
+        .map(|paragraph| (paragraph.is_list_item, paragraph_text(paragraph)))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (false, "Stadt Musterstadt".to_string()),
+            (true, "Marktplatz 1".to_string()),
+            (true, "12345 Musterstadt".to_string()),
+        ]
+    );
+}
+
 #[test]
 fn assigned_sal_heading_survives_merge_when_layout_confirms_it() {
     let mut body = role_seg("unterminated body", 12.0, false, None);

@@ -33,7 +33,7 @@ use super::constants::{
 use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
 use super::paragraphs::{
     accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
-    split_embedded_list_items,
+    source_bullet_glyphs, split_embedded_list_items_with_sources,
 };
 use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
@@ -11032,9 +11032,10 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     has_positions: bool,
     witnesses: &TextRepairWitnesses,
 ) {
+    let bullet_glyphs = source_bullet_glyphs(paragraphs);
     apply_to_all_segments(paragraphs, |text| fused_text_repairs(text, witnesses));
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
-    split_embedded_list_items(paragraphs);
+    split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);
     synchronize_paragraph_text_metadata(paragraphs);
 }
 

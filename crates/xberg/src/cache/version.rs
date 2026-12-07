@@ -134,6 +134,7 @@
 /// Invalidate cached markdown whose bullet items starting with a number and a period lost that number (#3904). ~keep
 /// Invalidate cached OCR PDFs whose repeated short body lines were dropped as running margin text (#3898). ~keep
 /// Invalidate cached Markdown, DOCX, ODT, PPTX and XLSX tables whose declared header row was not marked as header (#3909). ~keep
+/// Invalidate cached PDFs whose middle-dot separated lines were read as list items (#3905). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// Number of hex characters in the cache version tag.
