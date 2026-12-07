@@ -4477,12 +4477,36 @@ pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::struct
 ///   structure from bare segments would discard that classification, not add to it.
 /// - The heuristic itself returns no elements, or errors (logged, not propagated: the
 ///   caller's existing unstructured assembly is always a safe fallback here).
+///
+/// `page_heights` must be in the same frame as each page's paragraph boxes.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn heuristically_restructured_ocr_pages(
     pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
     page_heights: &[f32],
     collected_tables: &[crate::types::Table],
     config: &ExtractionConfig,
+) -> Option<crate::types::internal::InternalDocument> {
+    heuristically_restructured_ocr_pages_with_furniture_strip(pages, collected_tables, config, |pages, filter| {
+        crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+            pages,
+            page_heights,
+            filter.include_headers,
+            filter.include_footers,
+        );
+    })
+}
+
+/// [`heuristically_restructured_ocr_pages`] with the cross-page furniture pass supplied by the
+/// caller, for pages whose paragraph boxes are not all in one frame (#3898).
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
+    pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
+    collected_tables: &[crate::types::Table],
+    config: &ExtractionConfig,
+    strip_furniture: impl Fn(
+        &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
+        &crate::core::config::ContentFilterConfig,
+    ),
 ) -> Option<crate::types::internal::InternalDocument> {
     if config.output_format == crate::core::config::OutputFormat::Plain && config.content_filter.is_none() {
         return None;
@@ -4499,12 +4523,7 @@ pub(super) fn heuristically_restructured_ocr_pages(
             return None;
         }
         let mut filtered_pages = pages.to_vec();
-        crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
-            &mut filtered_pages,
-            page_heights,
-            filter.include_headers,
-            filter.include_footers,
-        );
+        strip_furniture(&mut filtered_pages, &filter);
         for page in &mut filtered_pages {
             apply_ocr_text_list_fallback(page);
         }
@@ -4523,12 +4542,7 @@ pub(super) fn heuristically_restructured_ocr_pages(
     let stripped_pages;
     let pages = if filter.strip_repeating_text {
         let mut stripped = pages.to_vec();
-        crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
-            &mut stripped,
-            page_heights,
-            filter.include_headers,
-            filter.include_footers,
-        );
+        strip_furniture(&mut stripped, &filter);
         stripped_pages = stripped;
         stripped_pages.as_slice()
     } else {
