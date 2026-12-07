@@ -137,7 +137,7 @@
 /// Invalidate cached PDFs whose middle-dot separated lines were read as list items (#3905). ~keep
 /// Invalidate cached PDFs whose middle-dot separated lines and German date lines were read as lists (#3905, #3904). ~keep
 /// Invalidate cached HTML, EPUB and email results that lacked the HTML conversion's warnings, such as nodes skipped past the depth limit (#3919). ~keep
-/// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose TeX pages without math fonts got inline math (#3928, #3929). ~keep
+/// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// Number of hex characters in the cache version tag.

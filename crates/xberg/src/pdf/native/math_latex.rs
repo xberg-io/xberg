@@ -15,7 +15,6 @@ mod binding;
 mod evidence;
 mod glyphs;
 mod layout;
-mod page_fonts;
 #[cfg(test)]
 mod refusal_tests;
 mod reliability;
@@ -33,7 +32,6 @@ use glyphs::{
     is_tall_radical_slot, is_unmapped, math_font,
 };
 use layout::{group_tex, split_stray_rows};
-pub(crate) use page_fonts::tex_page_without_math;
 use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
 
