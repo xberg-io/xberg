@@ -7,9 +7,16 @@ Each page shows one grey picture of prose over the whole page. The text layer of
 header framed by asterisks in the top margin, a line of words and the page number in the bottom margin.
 The picture is the prose rendered by pdftoppm at 150 dpi, so the script needs pdftoppm.
 """
-import os, re, subprocess, sys, tempfile, zlib
 
-HEADER = "%s Running header of a sample page %s" % ("*" * 25, "*" * 25)
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zlib
+
+HEADER = f"{'*' * 25} Running header of a sample page {'*' * 25}"
 FOOTER = "kestrelquorum amberlynx harborfinch copperwren tidewater"
 PROSE = [
     "The committee reviewed the quarterly figures and agreed to publish the summary tables",
@@ -27,43 +34,52 @@ def prose_ops():
     lines, y = [], 700
     for _ in range(6):
         for line in PROSE:
-            lines.append("BT /F1 11 Tf 72 %d Td (%s) Tj ET" % (y, escape(line)))
+            lines.append(f"BT /F1 11 Tf 72 {y} Td ({escape(line)}) Tj ET")
             y -= 16
         y -= 8
     return "\n".join(lines)
 
 
 def band_ops(page):
-    return "\n".join([
-        "BT /F1 8 Tf 72 780 Td (%s) Tj ET" % escape(HEADER),
-        "BT /F1 9 Tf 72 66 Td (%s) Tj ET" % escape(FOOTER),
-        "BT /F1 10 Tf 300 28 Td (%d) Tj ET" % page,
-    ])
+    return "\n".join(
+        [
+            f"BT /F1 8 Tf 72 780 Td ({escape(HEADER)}) Tj ET",
+            f"BT /F1 9 Tf 72 66 Td ({escape(FOOTER)}) Tj ET",
+            f"BT /F1 10 Tf 300 28 Td ({page}) Tj ET",
+        ]
+    )
 
 
 def write_pdf(path, contents, image=None):
     """One page per content stream; with `image` (w, h, grey bytes), each page first paints it over the page."""
-    objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
-            3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"}
+    objs = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    }
     xobject = ""
     if image:
         w, h, raw = image
         data = zlib.compress(raw, 9)
-        objs[4] = (b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
-                   b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % (w, h, len(data))
-                   + data + b"\nendstream")
+        objs[4] = (
+            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+            b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
+            % (w, h, len(data))
+            + data
+            + b"\nendstream"
+        )
         xobject = " /XObject << /Im0 4 0 R >>"
     kids, nxt = [], 5
-    for content in contents:
+    for ops in contents:
         page, stream = nxt, nxt + 1
         nxt += 2
         kids.append(page)
-        if image:
-            content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n" + content
+        content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n" + ops if image else ops
         data = zlib.compress(content.encode("latin-1"), 9)
         objs[stream] = b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"
-        objs[page] = ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << "
-                      "/Font << /F1 3 0 R >>%s >> >>" % (stream, xobject)).encode()
+        objs[page] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {stream} 0 R /Resources << "
+            f"/Font << /F1 3 0 R >>{xobject} >> >>"
+        ).encode()
     objs[2] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % k for k in kids))
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
@@ -82,13 +98,15 @@ def write_pdf(path, contents, image=None):
 def render_prose(tmp):
     pdf = os.path.join(tmp, "prose.pdf")
     write_pdf(pdf, [prose_ops()])
-    subprocess.run(["pdftoppm", "-r", "150", "-gray", "-f", "1", "-l", "1", pdf, os.path.join(tmp, "prose")],
-                   check=True)
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm is None:
+        sys.exit("scan_only.py needs pdftoppm from Poppler")
+    subprocess.run([pdftoppm, "-r", "150", "-gray", "-f", "1", "-l", "1", pdf, os.path.join(tmp, "prose")], check=True)
     pgm = next(name for name in sorted(os.listdir(tmp)) if name.endswith(".pgm"))
     with open(os.path.join(tmp, pgm), "rb") as f:
         data = f.read()
     header = re.match(rb"P5\s+(\d+)\s+(\d+)\s+(\d+)\s", data)
-    return int(header.group(1)), int(header.group(2)), data[header.end():]
+    return int(header.group(1)), int(header.group(2)), data[header.end() :]
 
 
 def main():
