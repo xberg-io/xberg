@@ -137,6 +137,7 @@
 /// Invalidate cached PDFs whose middle-dot separated lines were read as list items (#3905). ~keep
 /// Invalidate cached PDFs whose middle-dot separated lines and German date lines were read as lists (#3905, #3904). ~keep
 /// Invalidate cached HTML, EPUB and email results that lacked the HTML conversion's warnings, such as nodes skipped past the depth limit (#3919). ~keep
+/// Invalidate cached PDFs whose paragraphs set apart by space-after at a loose line pitch were merged (#3906). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// Number of hex characters in the cache version tag.

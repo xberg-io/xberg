@@ -2115,6 +2115,20 @@ const PARAGRAPH_GAP_HEIGHT_FACTOR: f32 = 1.5;
 /// happens to be. The two rules are OR-ed, so no break the band rule already
 /// finds is lost.
 const PARAGRAPH_BREAK_LEADING_MULTIPLE: f32 = 1.5;
+
+/// Multiple of the median line height by which a baseline advance must exceed the
+/// body leading to count as a paragraph break, whatever that leading is.
+///
+/// Word processors separate paragraphs with a fixed space-after in points, not a
+/// blank line, and that space does not grow with the line spacing. Scaling the
+/// required extra space with the leading, as [`PARAGRAPH_BREAK_LEADING_MULTIPLE`]
+/// alone does, misses it once the leading is loose: LibreOffice's "Text body" sets
+/// 12pt text at a 16.1pt pitch with 23.1pt between paragraphs, 7pt of extra space
+/// against the 8.05pt that 1.5× the leading demands (#3906). The threshold is the
+/// smaller of the two, so this only adds breaks, and only on pages whose tightest
+/// advance exceeds the line height: where the leading is floored at the line height
+/// both thresholds are equal. ~keep
+const PARAGRAPH_SPACING_HEIGHT_FACTOR: f32 = 0.5;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2255,7 +2269,9 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
     heights.sort_by(|a, b| a.total_cmp(b));
     let median_height = heights[heights.len() / 2];
     let gap_threshold = median_height * PARAGRAPH_GAP_HEIGHT_FACTOR;
-    let advance_threshold = body_leading(&lines, median_height) * PARAGRAPH_BREAK_LEADING_MULTIPLE;
+    let leading = body_leading(&lines, median_height);
+    let advance_threshold =
+        (leading * PARAGRAPH_BREAK_LEADING_MULTIPLE).min(leading + median_height * PARAGRAPH_SPACING_HEIGHT_FACTOR);
 
     let mut gap_ys = Vec::new();
     for pair in lines.windows(2) {

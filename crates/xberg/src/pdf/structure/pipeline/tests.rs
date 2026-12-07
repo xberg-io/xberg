@@ -9543,6 +9543,71 @@ fn test_compute_paragraph_gap_ys_immune_to_column_major_stream_order() {
     assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
 }
 
+/// The body geometry of GH#3906's LibreOffice export: 12pt text at a 16.1pt line pitch,
+/// one wrapped paragraph followed by one-line paragraphs 23.1pt apart.
+fn libreoffice_text_body_segments() -> Vec<SegmentData> {
+    vec![
+        seg_at("Appointments can be booked online", 56.8, 693.889, 12.0, false),
+        seg_at("or by phone, please bring a", 56.8, 677.789, 12.0, false),
+        seg_at("valid identity card.", 56.8, 661.689, 12.0, false),
+        seg_at("Wartezeiten sind am Montag am längsten.", 56.8, 638.589, 12.0, false),
+        seg_at(
+            "An Feiertagen bleibt das Bürgerbüro geschlossen.",
+            56.8,
+            615.489,
+            12.0,
+            false,
+        ),
+    ]
+}
+
+#[test]
+fn compute_paragraph_gap_ys_breaks_on_space_after_below_half_the_leading() {
+    let gaps = compute_paragraph_gap_ys(&libreoffice_text_body_segments());
+
+    assert_eq!(
+        gaps.len(),
+        2,
+        "one gap per 23.1pt paragraph advance, none at the 16.1pt pitch: {gaps:?}"
+    );
+    assert!(
+        gaps[0] > 650.589 && gaps[0] < 661.689,
+        "first gap below the wrapped paragraph: {gaps:?}"
+    );
+    assert!(
+        gaps[1] > 627.489 && gaps[1] < 638.589,
+        "second gap between the one-line paragraphs: {gaps:?}"
+    );
+}
+
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_line_pushed_less_than_half_a_line_height() {
+    let segments = vec![
+        seg_at("first line", 56.8, 700.0, 12.0, false),
+        seg_at("second line", 56.8, 683.9, 12.0, false),
+        seg_at("third line, set a little lower", 56.8, 662.4, 12.0, false),
+    ];
+
+    assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
+}
+
+#[test]
+fn space_after_paragraphs_at_a_loose_pitch_are_not_merged() {
+    let segments = libreoffice_text_body_segments();
+    let gap_ys = compute_paragraph_gap_ys(&segments);
+    let paragraphs = segments_to_paragraphs(segments, &[(12.0, None)], &gap_ys, &TextRepairWitnesses::default());
+
+    let texts: Vec<String> = paragraphs.iter().map(paragraph_segment_text).collect();
+    assert_eq!(
+        texts,
+        [
+            "Appointments can be booked online or by phone, please bring a valid identity card.",
+            "Wartezeiten sind am Montag am längsten.",
+            "An Feiertagen bleibt das Bürgerbüro geschlossen.",
+        ]
+    );
+}
+
 #[test]
 fn test_finalize_paragraph_page_number_is_not_heading_and_not_yet_furniture() {
     // GH#1411: classification suppresses heading promotion for page-number
