@@ -371,6 +371,13 @@ pub(super) fn parse_diagram_text(xml_data: &[u8]) -> Result<Option<String>> {
 
 fn parse_table(tbl_node: &Node) -> Result<TableElement> {
     let mut rows = Vec::new();
+    let first_row_is_header = tbl_node
+        .children()
+        .find(|n| {
+            n.is_element() && n.tag_name().name() == "tblPr" && n.tag_name().namespace() == Some(DRAWINGML_NAMESPACE)
+        })
+        .and_then(|tbl_pr| tbl_pr.attribute("firstRow"))
+        .is_some_and(|value| matches!(value, "1" | "true"));
 
     for tr_node in tbl_node.children().filter(|n| {
         n.is_element() && n.tag_name().name() == "tr" && n.tag_name().namespace() == Some(DRAWINGML_NAMESPACE)
@@ -379,7 +386,10 @@ fn parse_table(tbl_node: &Node) -> Result<TableElement> {
         rows.push(row);
     }
 
-    Ok(TableElement { rows })
+    Ok(TableElement {
+        rows,
+        first_row_is_header,
+    })
 }
 
 fn parse_table_row(tr_node: &Node) -> Result<TableRow> {

@@ -41,6 +41,8 @@ mod mixed_plain;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+use super::document::heuristically_restructured_ocr_pages_with_furniture_strip;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::document::{
     accepted_ocr_page_replacements, apply_ocr_page_replacements, apply_ocr_text_list_fallback,
@@ -1483,15 +1485,15 @@ struct MixedOcrRouting {
     allow_khmer_hint: bool,
 }
 
-/// Run the cross-page furniture pass over the mixed route's fallback paragraphs in one
-/// frame: page points.
+/// Run the cross-page furniture pass over the mixed route's OCR paragraphs in one frame:
+/// page points.
 ///
 /// `ocr_page_paragraphs` still carries raster-pixel geometry for every page recognition
 /// read from a raster (`ocr_raster_by_page`), while `page_heights` and the horizontal
 /// normalizer that `strip_repeating_text_from_pages` derives from the boxes are in points.
 /// Each such page is scaled into points before the strip and back afterwards, so the
 /// caller's rebuild keeps the frame it already expects.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn strip_fallback_furniture_in_page_points(
     pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
     page_numbers: &[u32],
@@ -5303,11 +5305,28 @@ impl MixedOcrContext<'_> {
         let page_heights_for_heuristic = (0..self.page_count)
             .map(|page_index| page_dimensions_pt(&self.render_doc, page_index).1)
             .collect::<Vec<_>>();
-        let mut split_pages = heuristically_restructured_ocr_pages(
+        // Raster-read pages hold pixel boxes against these point heights, so the furniture pass
+        // runs in page points; the heuristic's output keeps the raster frame the rebuild expects
+        // (#3898).
+        let mut split_pages = heuristically_restructured_ocr_pages_with_furniture_strip(
             &pages_for_heuristic,
-            &page_heights_for_heuristic,
             &tables_for_heuristic,
             self.config,
+            |pages, filter| {
+                strip_fallback_furniture_in_page_points(
+                    pages,
+                    &ocr_page_numbers,
+                    &self.ocr_raster_by_page,
+                    |page_number| {
+                        self.structured_ocr_pages
+                            .get(&page_number)
+                            .is_some_and(|existing| detached_mixed_frame::read_sideways(&existing.metadata))
+                    },
+                    |page_number| page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize),
+                    &page_heights_for_heuristic,
+                    filter,
+                );
+            },
         )
         .map(|combined_doc| split_document_global_ocr_structure_by_page(combined_doc, &ocr_page_numbers))
         .unwrap_or_default();
@@ -10835,6 +10854,53 @@ mod mixed_fallback_furniture_tests {
             pages[0][0].block_bbox, header_bbox,
             "the surviving header geometry must be back in the raster frame"
         );
+    }
+
+    /// #3898: the mixed route hands the document-global heuristic raster-pixel paragraphs
+    /// (300 dpi, 2550x3300 for a 612x792pt page) with page heights in points. Read against
+    /// 792pt, a form line at pixel y 1600 sits in the top band, so repeating on every page
+    /// it was dropped as running furniture from all but the first.
+    #[test]
+    fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
+        let page_numbers = [1u32, 2, 3, 4];
+        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (2550, 3300))).collect();
+        let pages: Vec<Vec<PdfParagraph>> = page_numbers
+            .iter()
+            .map(|&page_number| {
+                let mut heading = paragraph(
+                    &format!("Intake Section {page_number}"),
+                    (300.0, 2700.0, 1500.0, 2760.0),
+                );
+                heading.heading_level = Some(2);
+                vec![
+                    heading,
+                    paragraph(body_text(page_number as usize - 1), (300.0, 2400.0, 2250.0, 2600.0)),
+                    paragraph("Field 4:", (300.0, 1600.0, 600.0, 1640.0)),
+                ]
+            })
+            .collect();
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            content_filter: Some(ContentFilterConfig::default()),
+            ..ExtractionConfig::default()
+        };
+
+        let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |pages, filter| {
+            strip_fallback_furniture_in_page_points(
+                pages,
+                &page_numbers,
+                &raster,
+                |_| false,
+                |_| (612.0, 792.0),
+                &[792.0; 4],
+                filter,
+            );
+        })
+        .expect("pages that already carry headings are assembled once the furniture pass ran");
+
+        let plain = crate::rendering::render_plain(&doc);
+        assert_eq!(plain.matches("Field 4:").count(), 4, "{plain}");
+        assert_eq!(plain.matches("Intake Section").count(), 4, "{plain}");
     }
 }
 

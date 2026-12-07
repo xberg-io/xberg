@@ -554,6 +554,7 @@ auto-rotate-types = []
 transcription-types = []
 transcription = [
     "transcription-types",
+    "dep:lru",
     "dep:mel_spec",
     "dep:ndarray",
     "dep:ort",
@@ -579,6 +580,7 @@ chunking = [
 ]
 chunking-tokenizers = [
     "chunking",
+    "dep:lru",
     "tokio-runtime",
     "dep:tokenizers",
     "dep:hf-hub",
@@ -672,7 +674,7 @@ diff = ["dep:similar"]
 # post-processor under `crates/xberg/src/plugins/processor/builtin/`.
 # The candle GLiNER2 backend (`crate::text::ner::candle`), runtime-neutral. Enable one
 # of the two siblings below rather than this directly; they differ only in tokio.
-ner-candle-backend = ["ner", "dep:xberg-gliner", "xberg-gliner/candle"]
+ner-candle-backend = ["ner", "dep:xberg-gliner", "dep:lru", "xberg-gliner/candle"]
 # Needs the multi-threaded runtime: `CandleBackend::detect` uses `block_in_place`.
 ner-candle = ["ner-candle-backend", "tokio-runtime"]
 # The sibling that does not pull `tokio-runtime` in, mirroring `layout-tract` /
@@ -685,6 +687,7 @@ ner-llm = ["ner", "liter-llm"] # LLM-driven zero-shot NER (no ORT).
 ner-onnx = [
     # xberg-gliner ONNX backend with Hugging Face model download.
     "ner",
+    "dep:lru",
     "dep:xberg-gliner",
     "dep:ort",
     "dep:hf-hub",

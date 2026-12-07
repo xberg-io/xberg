@@ -1912,6 +1912,14 @@ impl Table {
         Self::default()
     }
 
+    /// The first row carries `w:trPr/w:tblHeader`, so the document declares it the header row.
+    pub(crate) fn declares_header_row(&self) -> bool {
+        self.rows
+            .first()
+            .and_then(|row| row.properties.as_ref())
+            .is_some_and(|props| props.is_header)
+    }
+
     /// Build this table's cell grid, writing each `gridSpan`/`vMerge`-spanned cell once at
     /// its origin and leaving the columns and rows it covers blank.
     ///

@@ -361,7 +361,12 @@ enerqnco mc)
             OutputFormat::Markdown => EXPECTED_MARKDOWN,
             _ => unreachable!("the regression covers only Plain and Markdown"),
         };
-        assert_eq!(result.content, expected);
+        // Tesseract 5.5.5 reads one noise glyph in front of "Catv" on macOS and not on Linux; the
+        // regression is about the table text surviving, not that glyph.
+        assert_eq!(
+            result.content.replace("(Catv", "Catv"),
+            expected.replace("(Catv", "Catv")
+        );
     }
 }
 

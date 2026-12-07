@@ -183,7 +183,11 @@ pub(crate) struct XlsSheetHints {
     cell_formats: HashMap<(u32, u32), u16>,
 }
 
-fn read_zip_member<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str, limit: usize) -> Option<Vec<u8>> {
+pub(super) fn read_zip_member<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: usize,
+) -> Option<Vec<u8>> {
     if let Ok(mut member) = archive.by_name(name) {
         let size = member.size();
         return read_limited_member(&mut member, size, limit);
@@ -206,12 +210,12 @@ fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Opti
         return None;
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    member.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    member.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes).ok()?;
     (bytes.len() <= limit).then_some(bytes)
 }
 
 /// Whether a ZIP entry name is the package part path, ignoring ASCII case and separator style.
-fn part_names_match(entry: &str, name: &str) -> bool {
+pub(super) fn part_names_match(entry: &str, name: &str) -> bool {
     entry.len() == name.len()
         && entry.bytes().zip(name.bytes()).all(|(entry, part)| {
             let entry = if entry == b'\\' {
@@ -228,7 +232,7 @@ fn part_names_match(entry: &str, name: &str) -> bool {
 ///
 /// A package may store its workbook at any path (`xl/report.xml`); reading a fixed
 /// `xl/workbook.xml` would lose the visibility hints of such a workbook.
-fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
+pub(super) fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
     let relationships = read_zip_member(archive, "_rels/.rels", limit)?;
     let relationships = std::str::from_utf8(&relationships).ok()?;
     let relationships = Document::parse(relationships).ok()?;
@@ -244,7 +248,7 @@ fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: u
 }
 
 /// Split a package part path into its directory (with trailing slash) and name.
-fn split_part_path(path: &str) -> (&str, &str) {
+pub(super) fn split_part_path(path: &str) -> (&str, &str) {
     match path.rfind('/') {
         Some(index) => path.split_at(index + 1),
         None => ("", path),
@@ -320,7 +324,11 @@ fn warn_unreadable_worksheet_visibility(warnings: &mut Vec<ProcessingWarning>, r
     );
 }
 
-fn sheet_paths(workbook: &[u8], relationships: &[u8], workbook_dir: &str) -> Option<HashMap<String, String>> {
+pub(super) fn sheet_paths(
+    workbook: &[u8],
+    relationships: &[u8],
+    workbook_dir: &str,
+) -> Option<HashMap<String, String>> {
     let workbook = std::str::from_utf8(workbook).ok()?;
     let relationships = std::str::from_utf8(relationships).ok()?;
     let workbook = Document::parse(workbook).ok()?;
@@ -344,17 +352,31 @@ fn sheet_paths(workbook: &[u8], relationships: &[u8], workbook_dir: &str) -> Opt
         let Some(target) = relationship_id.and_then(|id| targets.get(id)) else {
             continue;
         };
-        paths.insert(name.to_string(), worksheet_path(workbook_dir, target));
+        paths.insert(name.to_string(), resolve_part(workbook_dir, target));
     }
     Some(paths)
 }
 
-fn worksheet_path(workbook_dir: &str, target: &str) -> String {
-    if let Some(path) = target.strip_prefix('/') {
-        path.to_string()
-    } else {
-        format!("{workbook_dir}{}", target.trim_start_matches("./"))
+/// A relationship target as a package part path: absolute from the package root, or
+/// relative to `base_dir` (`../tables/table1.xml` from `xl/worksheets/`).
+pub(super) fn resolve_part(base_dir: &str, target: &str) -> String {
+    let (mut segments, target) = match target.strip_prefix('/') {
+        Some(target) => (Vec::new(), target),
+        None => (
+            base_dir.split('/').filter(|segment| !segment.is_empty()).collect(),
+            target,
+        ),
+    };
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            segment => segments.push(segment),
+        }
     }
+    segments.join("/")
 }
 
 /// Hide columns `first..=last` (1-based XML values), clamped to Excel's column range.
@@ -435,7 +457,7 @@ fn parse_sheet_visibility(xml: &str) -> Option<SheetVisibilityHints> {
     Some(hints)
 }
 
-fn element_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
+pub(super) fn element_attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
     for attribute in element.attributes().with_checks(false) {
         let Ok(attribute) = attribute else {
             return None;

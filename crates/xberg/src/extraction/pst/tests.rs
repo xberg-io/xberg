@@ -12,31 +12,41 @@ use std::io;
 /// must clean raw HTML rather than dumping markup when only HTML is present.
 #[test]
 fn test_resolve_pst_body_prefers_plain_text_issue_152() {
-    let result = resolve_pst_body(Some("plain body"), Some("<p>html body</p>"), Some("rtf body"));
+    let result = resolve_pst_body(
+        Some("plain body"),
+        Some("<p>html body</p>"),
+        Some("rtf body"),
+        &mut Vec::new(),
+    );
     assert_eq!(result, "plain body");
 }
 
 #[test]
 fn test_resolve_pst_body_cleans_html_when_plain_absent_issue_152() {
-    let result = resolve_pst_body(None, Some("<p>Hello <b>World</b></p>"), Some("rtf body"));
+    let result = resolve_pst_body(
+        None,
+        Some("<p>Hello <b>World</b></p>"),
+        Some("rtf body"),
+        &mut Vec::new(),
+    );
     assert_eq!(result, "Hello World");
 }
 
 #[test]
 fn test_resolve_pst_body_falls_back_to_rtf_when_only_rtf_present_issue_152() {
-    let result = resolve_pst_body(None, None, Some("rtf-derived plain text"));
+    let result = resolve_pst_body(None, None, Some("rtf-derived plain text"), &mut Vec::new());
     assert_eq!(result, "rtf-derived plain text");
 }
 
 #[test]
 fn test_resolve_pst_body_empty_when_all_absent_issue_152() {
-    let result = resolve_pst_body(None, None, None);
+    let result = resolve_pst_body(None, None, None, &mut Vec::new());
     assert_eq!(result, "");
 }
 
 #[test]
 fn test_resolve_pst_body_treats_empty_strings_as_absent_issue_152() {
-    let result = resolve_pst_body(Some(""), Some(""), Some("rtf fallback"));
+    let result = resolve_pst_body(Some(""), Some(""), Some("rtf fallback"), &mut Vec::new());
     assert_eq!(result, "rtf fallback");
 }
 

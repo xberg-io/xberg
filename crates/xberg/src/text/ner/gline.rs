@@ -10,12 +10,11 @@ use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
-use ahash::AHashMap;
 use async_trait::async_trait;
-use parking_lot::RwLock;
 use xberg_gliner::{Gliner, Parameters, RuntimeConfig, TextInput};
 
 use crate::Result;
+use crate::engine_cache::EngineCache;
 use crate::types::entity::{Entity, EntityCategory};
 
 use super::backend::NerBackend;
@@ -54,9 +53,7 @@ const DEFAULT_LABELS: &[&str] = &["person", "organization", "location", "date", 
 /// of one enormous padded batch.
 const WINDOW_BATCH_SIZE: usize = 8;
 
-type BackendCache = AHashMap<GlineBackendCacheKey, Arc<GlineBackend>>;
-
-static BACKEND_CACHE: LazyLock<RwLock<BackendCache>> = LazyLock::new(|| RwLock::new(AHashMap::default()));
+static BACKEND_CACHE: LazyLock<EngineCache<GlineBackendCacheKey, GlineBackend>> = LazyLock::new(EngineCache::unbounded);
 
 #[derive(Debug, Clone, Copy)]
 struct GlinerModelDefinition {
@@ -358,32 +355,6 @@ fn prepare_labels(categories: &[EntityCategory], custom_labels: &[String]) -> Ve
     if labels.is_empty() { default_labels() } else { labels }
 }
 
-fn get_or_insert_arc<K, V, F>(cache: &RwLock<AHashMap<K, Arc<V>>>, key: K, build: F) -> Result<Arc<V>>
-where
-    K: Clone + Eq + Hash,
-    F: FnOnce() -> Result<V>,
-{
-    if let Some(value) = cached_arc(cache, &key) {
-        return Ok(value);
-    }
-
-    let mut cache = cache.write();
-    if let Some(value) = cache.get(&key) {
-        return Ok(Arc::clone(value));
-    }
-
-    let value = Arc::new(build()?);
-    cache.insert(key, Arc::clone(&value));
-    Ok(value)
-}
-
-fn cached_arc<K, V>(cache: &RwLock<AHashMap<K, Arc<V>>>, key: &K) -> Option<Arc<V>>
-where
-    K: Eq + Hash,
-{
-    cache.read().get(key).cloned()
-}
-
 /// `xberg-gliner` ONNX backend wrapper.
 ///
 /// Holds an initialised GLiNER span-mode model. Inference is synchronous and
@@ -449,7 +420,7 @@ pub(crate) fn get_or_init_backend_blocking(model_name: Option<&str>) -> Result<A
     let key = backend_cache_key(model_name, thread_budget)?;
     let model_id = key.model_id.clone();
 
-    get_or_insert_arc(&BACKEND_CACHE, key, || {
+    BACKEND_CACHE.get_or_try_init(key, || {
         GlineBackend::new_with_thread_budget(Some(&model_id), thread_budget)
     })
 }
@@ -470,7 +441,7 @@ pub(crate) fn get_or_init_backend_blocking(model_name: Option<&str>) -> Result<A
 pub async fn get_or_init_backend(model_name: Option<&str>) -> Result<Arc<GlineBackend>> {
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
     let key = backend_cache_key(model_name, thread_budget)?;
-    if let Some(backend) = cached_arc(&BACKEND_CACHE, &key) {
+    if let Some(backend) = BACKEND_CACHE.get(&key) {
         return Ok(backend);
     }
 
@@ -836,20 +807,22 @@ mod tests {
     fn backend_cache_helper_reuses_arc_without_rebuilding() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let cache = RwLock::new(AHashMap::default());
+        let cache = EngineCache::unbounded();
         let key = backend_cache_key(Some("balanced"), 4).expect("key");
         let build_count = AtomicUsize::new(0);
 
-        let first = get_or_insert_arc(&cache, key.clone(), || {
-            build_count.fetch_add(1, Ordering::Relaxed);
-            Ok(7usize)
-        })
-        .expect("first build");
-        let second = get_or_insert_arc(&cache, key, || {
-            build_count.fetch_add(1, Ordering::Relaxed);
-            Ok(9usize)
-        })
-        .expect("cache hit");
+        let first = cache
+            .get_or_try_init(key.clone(), || {
+                build_count.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, crate::XbergError>(7usize)
+            })
+            .expect("first build");
+        let second = cache
+            .get_or_try_init(key, || {
+                build_count.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, crate::XbergError>(9usize)
+            })
+            .expect("cache hit");
 
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(*second, 7);
@@ -857,24 +830,72 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_backend_build_does_not_block_another_model() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let cache = Arc::new(EngineCache::<GlineBackendCacheKey, usize>::unbounded());
+        let slow_key = backend_cache_key(Some("fast"), 4).expect("key");
+        let fast_key = backend_cache_key(Some("balanced"), 4).expect("key");
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let slow = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                cache
+                    .get_or_try_init(slow_key, || {
+                        started_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        Ok::<_, crate::XbergError>(1)
+                    })
+                    .unwrap()
+            })
+        };
+        started_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("slow build started");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let fast = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                let value = cache
+                    .get_or_try_init(fast_key, || Ok::<_, crate::XbergError>(2))
+                    .unwrap();
+                done_tx.send(()).unwrap();
+                value
+            })
+        };
+        let finished_while_slow_builds = done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        release_tx.send(()).unwrap();
+        slow.join().unwrap();
+        fast.join().unwrap();
+        assert!(
+            finished_while_slow_builds,
+            "a build of another model waited on the slow one"
+        );
+    }
+
+    #[test]
     fn backend_cache_helper_retries_after_initialization_error() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let cache = RwLock::new(AHashMap::default());
+        let cache = EngineCache::unbounded();
         let key = backend_cache_key(Some("balanced"), 4).expect("key");
         let build_count = AtomicUsize::new(0);
 
-        let first = get_or_insert_arc(&cache, key.clone(), || {
+        let first = cache.get_or_try_init(key.clone(), || {
             build_count.fetch_add(1, Ordering::Relaxed);
             Err(crate::XbergError::validation("transient initialization failure"))
         });
         assert!(first.is_err());
 
-        let second = get_or_insert_arc(&cache, key, || {
-            build_count.fetch_add(1, Ordering::Relaxed);
-            Ok(7usize)
-        })
-        .expect("retry succeeds");
+        let second = cache
+            .get_or_try_init(key, || {
+                build_count.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, crate::XbergError>(7usize)
+            })
+            .expect("retry succeeds");
 
         assert_eq!(*second, 7);
         assert_eq!(build_count.load(Ordering::Relaxed), 2);

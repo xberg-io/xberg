@@ -114,14 +114,20 @@ impl StreamReader {
 /// the file declares, so a deflate bomb is rejected after at most `max_output + 1`
 /// bytes have been allocated.
 pub(crate) fn decompress_stream(data: &[u8], max_output: usize) -> Result<Vec<u8>> {
+    decompress_stream_counted(data, max_output, &mut 0)
+}
+
+/// [`decompress_stream`], adding to `inflated` every byte the decoders produced, also when the result is an error
+/// or the data is handed back unchanged, so a caller can charge that work to a total budget.
+pub(crate) fn decompress_stream_counted(data: &[u8], max_output: usize, inflated: &mut usize) -> Result<Vec<u8>> {
     if data.is_empty() {
         return Ok(Vec::new());
     }
 
-    if let Some(out) = inflate_bounded(DeflateDecoder::new(data), max_output)? {
+    if let Some(out) = inflate_bounded(DeflateDecoder::new(data), max_output, inflated)? {
         return Ok(out);
     }
-    if let Some(out) = inflate_bounded(ZlibDecoder::new(data), max_output)? {
+    if let Some(out) = inflate_bounded(ZlibDecoder::new(data), max_output, inflated)? {
         return Ok(out);
     }
 
@@ -134,11 +140,14 @@ pub(crate) fn decompress_stream(data: &[u8], max_output: usize) -> Result<Vec<u8
     Ok(data.to_vec())
 }
 
-/// Read `decoder` to the end, `Ok(None)` if it fails, `Err` if it yields more than `max_output` bytes.
-fn inflate_bounded<R: Read>(decoder: R, max_output: usize) -> Result<Option<Vec<u8>>> {
+/// Read `decoder` to the end, `Ok(None)` if it fails, `Err` if it yields more than `max_output` bytes. The bytes it
+/// yielded, kept or not, are added to `inflated`.
+fn inflate_bounded<R: Read>(decoder: R, max_output: usize, inflated: &mut usize) -> Result<Option<Vec<u8>>> {
     let mut out = Vec::new();
     let cap = (max_output as u64).saturating_add(1);
-    if decoder.take(cap).read_to_end(&mut out).is_err() {
+    let read = decoder.take(cap).read_to_end(&mut out);
+    *inflated = inflated.saturating_add(out.len());
+    if read.is_err() {
         return Ok(None);
     }
     if out.len() > max_output {

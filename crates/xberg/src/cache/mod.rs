@@ -352,6 +352,44 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_never_sees_a_torn_metadata_sidecar_while_it_is_rewritten() {
+        const SIDECAR_LEN: usize = 24;
+
+        let temp_dir = tempdir().unwrap();
+        let cache = Arc::new(cache_at(temp_dir.path()));
+        cache.set_default("shared", vec![1u8; 16], None).unwrap();
+        let sidecar = std::fs::read_dir(cache.cache_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "meta"))
+            .expect("set writes a metadata sidecar");
+
+        let writer = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                for round in 0..5000usize {
+                    cache
+                        .set("shared", vec![1u8; 16], None, None, Some(60 + round as u64))
+                        .unwrap();
+                }
+            })
+        };
+        let mut torn = 0;
+        let mut reads = 0;
+        while !writer.is_finished() {
+            if let Ok(bytes) = std::fs::read(&sidecar) {
+                reads += 1;
+                if bytes.len() != SIDECAR_LEN {
+                    torn += 1;
+                }
+            }
+        }
+        writer.join().unwrap();
+        assert!(reads > 0, "the reader never observed the sidecar");
+        assert_eq!(torn, 0, "readers observed partially written sidecars");
+    }
+
+    #[test]
     fn set_leaves_no_temp_file_behind() {
         let temp_dir = tempdir().unwrap();
         let cache = cache_at(temp_dir.path());

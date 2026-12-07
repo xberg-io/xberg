@@ -63,6 +63,112 @@ async fn should_skip_commented_out_and_unsupported_charset_declarations() {
     }
 }
 
+const KOREAN_BODY: &str = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>똠방각하 회의 안내</p></body></html>";
+
+/// Without `quality` the page below is decoded as UTF-8 and every Hangul syllable became U+FFFD. With `quality` the
+/// detecting decoder already reads it, and the declaration is not consulted.
+#[tokio::test]
+async fn should_read_a_page_in_the_encoding_its_xml_declaration_names() {
+    for declaration in [
+        r#"<?xml version="1.0" encoding="euc-kr"?>"#,
+        r#"<?xml version='1.0' encoding = 'ks_c_5601-1987' ?>"#,
+        "<?xml version=\"1.0\"\n  encoding=\"EUC-KR\"\n?>",
+    ] {
+        let bytes = encoding_rs::EUC_KR
+            .encode(&format!("{declaration}{KOREAN_BODY}"))
+            .0
+            .into_owned();
+        let (content, warnings) = extract(&bytes).await;
+        assert!(content.contains("똠방각하 회의 안내"), "{declaration}: {content}");
+        assert!(
+            warnings.is_empty(),
+            "{declaration}: no character was lost, got {warnings:?}"
+        );
+    }
+
+    // A `<meta>` declaration found by the prescan still wins over the XML declaration.
+    let page = format!(
+        r#"<?xml version="1.0" encoding="shift_jis"?><html><head><meta charset="windows-1252"></head><body><p>{TEXT}</p></body></html>"#
+    );
+    let (content, _) = extract(&encoding_rs::WINDOWS_1252.encode(&page).0).await;
+    assert_eq!(content.trim(), TEXT);
+}
+
+/// A declaration whose decode loses characters never replaces what the page reads as without it, and one over a
+/// page the decoder already reads without loss changes nothing.
+#[tokio::test]
+async fn should_not_let_a_wrong_xml_declaration_change_a_page() {
+    let euc_kr = |label: &str| {
+        encoding_rs::EUC_KR
+            .encode(&format!(r#"<?xml version="1.0" encoding="{label}"?>{KOREAN_BODY}"#))
+            .0
+            .into_owned()
+    };
+    let mut stray_byte = br#"<?xml version="1.0" encoding="utf-8"?><p>caf"#.to_vec();
+    stray_byte.extend_from_slice(b"\xE9 \xE2\x80\x93 na\xC3\xAFve \xE2\x80\x99</p>");
+    // `true`: the declared decode loses characters, so the declaration is never used.
+    let pages = [
+        (euc_kr("utf-8"), true),
+        (euc_kr("utf-16"), true),
+        (euc_kr("iso-2022-kr"), true),
+        (stray_byte, true),
+        (euc_kr("iso-8859-1"), false),
+        (euc_kr("x-user-defined"), false),
+    ];
+    for (page, declared_decode_is_lossy) in pages {
+        let end = page.iter().position(|&byte| byte == b'>').unwrap() + 1;
+        let label = String::from_utf8_lossy(&page[..end]).into_owned();
+        let (with, with_warnings) = extract(&page).await;
+        let (without, without_warnings) = extract(&page[end..]).await;
+        if declared_decode_is_lossy || without_warnings.is_empty() {
+            assert_eq!(with, without, "{label}");
+            assert_eq!(with_warnings, without_warnings, "{label}");
+        }
+    }
+
+    // `x-user-defined` is read as windows-1252, as for `<meta>`.
+    let page = format!(r#"<?xml version="1.0" encoding="x-user-defined"?><p>{TEXT}</p>"#);
+    let (content, warnings) = extract(&encoding_rs::WINDOWS_1252.encode(&page).0).await;
+    assert_eq!(content.trim(), TEXT);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// A page that is mostly UTF-8 with a stray byte is read as UTF-8 with one warning, as it is without a declaration;
+/// a declaration of a single-byte encoding never turns it into mojibake.
+#[tokio::test]
+async fn should_keep_a_mostly_utf8_page_with_a_stray_byte_whatever_its_xml_declaration_names() {
+    for label in ["windows-1252", "iso-8859-1"] {
+        let mut declared = format!(r#"<?xml version="1.0" encoding="{label}"?>"#).into_bytes();
+        let mut body = br#"<p>caf"#.to_vec();
+        body.extend_from_slice(b"\xE9 \xE2\x80\x93 na\xC3\xAFve \xE2\x80\x99</p>");
+        declared.extend_from_slice(&body);
+        let (with, with_warnings) = extract(&declared).await;
+        let (without, without_warnings) = extract(&body).await;
+        assert_eq!(with, without, "{label}");
+        assert!(with.contains("na\u{ef}ve \u{2019}"), "{label}: {with}");
+        assert_eq!(with_warnings.len(), 1, "{label}: {with_warnings:?}");
+        assert_eq!(with_warnings, without_warnings, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn should_ignore_an_xml_declaration_that_is_not_at_the_start_or_names_no_encoding() {
+    for page in [
+        format!(r#" <?xml version="1.0" encoding="shift_jis"?><p>{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0"?><p encoding="shift_jis">{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0" encoding=shift_jis?><p>{TEXT}</p>"#),
+        format!(r#"<?xml version="1.0" encoding="shift jis"?><p>{TEXT}</p>"#),
+    ] {
+        let bytes = encoding_rs::WINDOWS_1252.encode(&page).0.into_owned();
+        let (content, _) = extract(&bytes).await;
+        let as_shift_jis = encoding_rs::SHIFT_JIS
+            .decode(&encoding_rs::WINDOWS_1252.encode(TEXT).0)
+            .0
+            .into_owned();
+        assert!(!content.contains(&as_shift_jis), "{page}: read as Shift_JIS: {content}");
+    }
+}
+
 #[tokio::test]
 async fn should_read_a_utf16_page_by_its_byte_order_mark() {
     let mut bytes = vec![0xFF, 0xFE];
