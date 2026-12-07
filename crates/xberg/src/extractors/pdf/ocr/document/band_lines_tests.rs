@@ -25,18 +25,17 @@ fn a_band_line_the_ocr_text_holds_is_not_put_first_again() {
     assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every()).is_none());
 }
 
-/// Pairs of a native row and an OCR row that read the same words but differ as lines.
-const TWINS: [(&str, &str); 6] = [
+/// Pairs of a native row and an OCR row that differ as lines only in Markdown formatting markers.
+const TWINS: [(&str, &str); 5] = [
     ("**Quarterly Review 2025**", "Quarterly Review 2025"),
     ("* Quarterly Review 2025 *", "Quarterly Review 2025"),
     ("Quarterly Review 2025 **", "Quarterly Review 2025"),
-    ("Quarterly Review 2025", "Quarterly Review, 2025."),
     ("Quarterly Review 2025", "QUARTERLY REVIEW 2025 |||"),
-    ("Quarterly Review 2025", "- Quarterly - Review - 2025 -"),
+    ("Quarterly Review __2025__", "# Quarterly Review 2025"),
 ];
 
 #[test]
-fn an_ocr_row_with_the_same_words_as_a_band_line_leaves_the_ocr_text() {
+fn an_ocr_row_equal_to_a_band_line_but_for_formatting_markers_leaves_the_ocr_text() {
     let mut decided_by_the_words = 0;
     for (layer, twin) in TWINS {
         let read = format!("{twin}\n{BODY}");
@@ -92,10 +91,44 @@ fn the_band_layer_of_a_page_is_its_trimmed_text_and_a_blank_page_has_none() {
 #[test]
 fn two_band_lines_that_differ_as_lines_take_two_ocr_rows_and_not_one() {
     let layer = "Page 7\n**Page 7**";
-    let read = format!("Page: 7\nPage: 7\n{BODY}");
+    let read = format!("_Page 7_\n_Page 7_\n{BODY}");
     let text = page_text(layer, &read);
     assert_eq!(text.matches("Page").count(), 2, "{text:?}");
-    assert!(!text.contains("Page: 7"), "both OCR twins left: {text:?}");
+    assert!(!text.contains("_Page 7_"), "both OCR twins left: {text:?}");
+}
+
+#[test]
+fn an_ocr_row_an_equal_band_line_took_is_not_taken_again_by_a_formatted_band_line() {
+    use crate::types::internal::ElementKind;
+    let layer = "Page 7\n**Page 7**";
+    let read = format!("Page 7\n{BODY}");
+    let plain = page_text(layer, &read);
+    assert_eq!(plain.matches("Page 7").count(), 2, "plain: {plain:?}");
+    let doc = structured_read(&[
+        (ElementKind::Heading { level: 1 }, "Page 7"),
+        (ElementKind::Paragraph, BODY),
+    ]);
+    let structured = page_text_of(layer, &read, &doc);
+    assert_eq!(structured.matches("Page 7").count(), 2, "structured: {structured:?}");
+}
+
+#[test]
+fn an_ocr_heading_that_differs_from_a_band_line_in_a_sign_punctuation_or_mark_stays_beside_it() {
+    use crate::types::internal::ElementKind;
+    for (layer, heading) in [
+        ("Budget -500", "Budget +500"),
+        ("Quarterly Review 2025", "Quarterly Review, 2025."),
+        ("Cafe\u{301} 2025", "Cafe 2025"),
+    ] {
+        let read = format!("{heading}\n{BODY}");
+        let doc = structured_read(&[
+            (ElementKind::Heading { level: 1 }, heading),
+            (ElementKind::Paragraph, BODY),
+        ]);
+        let text = page_text_of(layer, &read, &doc);
+        assert!(text.contains(layer), "the native line stays: {text:?}");
+        assert!(text.contains(heading), "the heading stays: {text:?}");
+    }
 }
 
 #[test]
@@ -126,7 +159,7 @@ fn page_text_of(layer: &str, read: &str, doc: &crate::types::internal::InternalD
 #[test]
 fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_once() {
     use crate::types::internal::ElementKind;
-    let twin = "- Quarterly - Review - 2025 -";
+    let twin = "**Quarterly Review 2025**";
     let read = format!("{twin}\n{BODY}");
     let doc = structured_read(&[
         (ElementKind::Heading { level: 1 }, twin),
@@ -142,7 +175,7 @@ fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_o
 #[test]
 fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_line() {
     use crate::types::internal::ElementKind;
-    let twin = "- Quarterly - Review - 2025 -";
+    let twin = "**Quarterly Review 2025**";
     let read = format!("{twin}\n{BODY}");
     let doc = structured_read(&[(ElementKind::Paragraph, twin), (ElementKind::Paragraph, BODY)]);
     let text = page_text_of(HEADER, &read, &doc);
@@ -155,7 +188,7 @@ fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_li
 fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its_own_twin() {
     use crate::types::internal::ElementKind;
     let layer = format!("{HEADER}\nFootnote words of the page");
-    let (heading, note) = ("- Quarterly - Review - 2025 -", ": Footnote words of the page :");
+    let (heading, note) = ("**Quarterly Review 2025**", "_Footnote words of the page_");
     let read = format!("{heading}\n{note}\n{BODY}");
     let doc = structured_read(&[
         (ElementKind::Heading { level: 1 }, heading),

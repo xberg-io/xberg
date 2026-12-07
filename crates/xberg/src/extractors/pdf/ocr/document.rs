@@ -233,6 +233,13 @@ mod marker_native_ink_layers_tests;
 /// length, so that row is not printed (`MisreadCandidates::take_best`). ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) -> Option<RowsToRestore<'a>> {
+    let (restore, _) = layer_lines_absent_and_ocr_lines_used(layer, ocr_text);
+    (!restore.rows.is_empty()).then_some(restore)
+}
+/// `layer_lines_absent_from_ocr` with every native row kept, and the index in `ocr_text` of each OCR
+/// line that an equal or marked native row took. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn layer_lines_absent_and_ocr_lines_used<'a>(layer: &'a str, ocr_text: &str) -> (RowsToRestore<'a>, Vec<usize>) {
     // Each OCR row key with the index of its line in `ocr_text`. ~keep
     let (lines, ocr): (Vec<usize>, Vec<String>) = ocr_text
         .lines()
@@ -270,6 +277,7 @@ pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) ->
             covered[row] = true;
         }
     }
+    let used_lines: Vec<usize> = (0..ocr.len()).filter(|at| used[*at]).map(|at| lines[at]).collect();
     let candidates = MisreadCandidates::new(ocr.iter().map(String::as_str));
     let mut pool = candidates.pool(&used);
     let mut misread = Vec::new();
@@ -287,7 +295,7 @@ pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) ->
         .filter(|(_, covered)| !**covered)
         .map(|(row, _)| *row)
         .collect();
-    (!rows.is_empty()).then_some(RowsToRestore { rows, misread })
+    (RowsToRestore { rows, misread }, used_lines)
 }
 /// The native rows to put first on a page, and the OCR rows that misread one of them, which are
 /// not printed beside it. ~keep
@@ -1766,23 +1774,32 @@ pub(crate) fn band_layers(
         })
         .collect()
 }
-/// The alphanumeric words of a row, folded to lower case: two rows that differ only in markup,
-/// punctuation or spacing have equal words. ~keep
+/// The key of a row without its Markdown formatting markers: a heading's leading `#` run, and the `*`
+/// and `_` runs of emphasis at each edge of a word (`line_key` already drops the cell delimiter).
+/// Punctuation, signs and combining marks stay, so `Budget -500` and `Budget +500` differ. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn alphanumeric_words(row: &str) -> Vec<String> {
-    row.split(|c: char| !c.is_alphanumeric())
+fn unformatted_key(row: &str) -> String {
+    let key = line_key(row);
+    let mut words = key.split(' ').peekable();
+    words.next_if(|word| (1..=6).contains(&word.len()) && word.chars().all(|c| c == '#'));
+    words
+        .map(|word| word.trim_matches(|c| c == '*' || c == '_'))
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
-/// confirms the layer: the page holds only band text, so no body text can confirm it. An OCR row whose
-/// alphanumeric words equal those of a restored row is that row read again and leaves the OCR text, so
-/// the band prints once. When the equal OCR row sits in a block of its own (a heading, a table cell),
-/// the block stays and the native row is not restored: the block already holds every word. ~keep
+/// confirms the layer: the page holds only band text, so no body text can confirm it. An OCR row that
+/// equals a restored row once formatting markers leave both (`unformatted_key`) is that row read
+/// again and leaves the OCR text, so the band prints once. When that OCR row sits in a block of its own
+/// (a heading, a table cell), the block stays and the native row is not restored: the block already
+/// holds the row. An OCR line that an equal native row took is that row's, and no other row takes it. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
-    let mut restore = layer_lines_absent_from_ocr(layer, ocr_text)?;
+    let (mut restore, used_lines) = layer_lines_absent_and_ocr_lines_used(layer, ocr_text);
+    if restore.rows.is_empty() {
+        return None;
+    }
     let ocr_rows: Vec<(usize, String)> = ocr_text
         .lines()
         .enumerate()
@@ -1791,16 +1808,17 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_row
         .collect();
     let misread_is_plain: Vec<bool> = restore.misread.iter().map(|row| plain_rows.take(&row.key)).collect();
     let mut twins: Vec<MisreadOcrRow> = Vec::new();
-    let mut held: Vec<usize> = Vec::new();
+    // The OCR lines that equal native rows took are held already. ~keep
+    let mut held: Vec<usize> = used_lines;
     let mut claimed: Vec<usize> = Vec::new();
     let mut covered = vec![false; restore.rows.len()];
     for (index, row) in restore.rows.iter().enumerate() {
         let native_key = line_key(row);
-        let words = alphanumeric_words(row);
-        if words.is_empty() {
+        let unformatted = unformatted_key(row);
+        if unformatted.is_empty() {
             continue;
         }
-        // A misread block of its own that holds every word of the row holds the row. ~keep
+        // A misread block of its own that equals the row but for formatting holds the row. ~keep
         if let Some(read) = restore
             .misread
             .iter()
@@ -1808,7 +1826,7 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_row
             .position(|(at, read)| read.native_key == native_key && !misread_is_plain[at] && !claimed.contains(&at))
         {
             claimed.push(read);
-            covered[index] = alphanumeric_words(&restore.misread[read].key) == words;
+            covered[index] = unformatted_key(&restore.misread[read].key) == unformatted;
             continue;
         }
         if restore.misread.iter().any(|read| read.native_key == native_key)
@@ -1820,7 +1838,7 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_row
             |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
         if let Some((at, key)) = ocr_rows
             .iter()
-            .find(|(at, key)| !taken(*at) && alphanumeric_words(key) == words)
+            .find(|(at, key)| !taken(*at) && unformatted_key(key) == unformatted)
         {
             if plain_rows.take(key) {
                 twins.push(MisreadOcrRow::at_line(*at, key, native_key));
