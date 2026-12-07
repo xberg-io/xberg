@@ -48,10 +48,29 @@ pub(super) fn read_side_by_side_listings(spans: &mut [TextSpan]) {
             first += 1;
             continue;
         };
-        let band = &mut spans[rows[first + start].start..rows[first + end].end];
-        // A stable sort keeps each side top to bottom. ~keep
-        band.sort_by_key(|span| !is_left_of(span, corridor));
+        read_band_side_by_side(&mut spans[rows[first + start].start..rows[first + end].end], corridor);
         first += end + 1;
+    }
+}
+
+/// Move the spans left of `corridor` ahead of the ones right of it. A whitespace span keeps to the
+/// side of the ink span it follows, as it joins that span's row: its own box can reach across
+/// the corridor.
+fn read_band_side_by_side(band: &mut [TextSpan], corridor: (f32, f32)) {
+    let mut right = false;
+    let mut keyed: Vec<(bool, TextSpan)> = band
+        .iter_mut()
+        .map(|span| {
+            if span_has_ink(span) {
+                right = !is_left_of(span, corridor);
+            }
+            (right, std::mem::take(span))
+        })
+        .collect();
+    // A stable sort keeps each side top to bottom. ~keep
+    keyed.sort_by_key(|(right, _)| *right);
+    for (slot, (_, span)) in band.iter_mut().zip(keyed) {
+        *slot = span;
     }
 }
 
@@ -374,6 +393,22 @@ mod tests {
         let order = texts(&spans);
         assert_eq!(order[..3], ["3/12", "Comparison", "public class Person {"]);
         assert_eq!(order[order.len() - 2..], ["Author", "Lecture 3"]);
+    }
+
+    #[test]
+    fn a_blank_span_reaching_across_the_corridor_stays_with_the_span_it_follows() {
+        let mut page = java_beside_cpp();
+        // The corridor runs from the `Java` label's right edge (616) to the C++ listing (645); the
+        // blank's centre (635) lies right of its middle, its row's ink span left of it.
+        page.push(span(" ", 600.0, 427.0, 70.0));
+        let mut spans = rows(page);
+
+        read_side_by_side_listings(&mut spans);
+
+        let order = texts(&spans);
+        let line = order.iter().position(|text| *text == "private String mName;").unwrap();
+        assert_eq!(order[line + 1], " ");
+        assert_eq!(order.iter().position(|text| *text == "Java"), Some(9));
     }
 
     #[test]
