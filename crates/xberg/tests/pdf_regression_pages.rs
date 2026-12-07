@@ -1071,6 +1071,8 @@ mod route_witnesses {
     /// A page whose third table exists only when the staged layout model loads and finds it.
     const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
     const TABLE_PAGE_TABLES: usize = 3;
+    /// The two backend names that the Tesseract conversion writes on an OCR element.
+    const TESSERACT_BACKENDS: [&str; 2] = ["tesseract", "tesseract-iterator"];
 
     /// The page's path once its hash matches the committed list, or `None` for a local opt-out.
     pub(super) fn listed_page(name: &str) -> Option<PathBuf> {
@@ -1120,7 +1122,7 @@ mod route_witnesses {
             .filter(|backend| {
                 !backend
                     .and_then(|name| name.as_str())
-                    .is_some_and(|name| name.starts_with("tesseract"))
+                    .is_some_and(|name| TESSERACT_BACKENDS.contains(&name))
             })
             .map(|backend| format!("{backend:?}"))
             .collect();
@@ -1169,8 +1171,8 @@ mod route_witnesses {
     }
 
     /// One element read by Tesseract must not vouch for another: the read cut to two elements
-    /// fails when the second carries no backend, a backend that is not a string, or another engine,
-    /// also one whose name holds "tesseract" after a prefix.
+    /// fails when the second carries no backend, a backend that is not a string, or another name,
+    /// also one that holds "tesseract" before or after other text. Each exact Tesseract name passes.
     #[test]
     fn scan_witness_refuses_an_untagged_ocr_element() {
         let Some(page) = listed_page(SCAN) else { return };
@@ -1180,7 +1182,19 @@ mod route_witnesses {
         elements.truncate(2);
         let problems = scan_problems(&two);
         assert!(problems.is_empty(), "two Tesseract elements must pass: {problems:?}");
-        let others = ["paddleocr", "paddleocr-tesseract"].map(|name| Some(serde_json::json!(name)));
+        for name in ["tesseract", "tesseract-iterator"] {
+            let mut tagged = two.clone();
+            tagged.ocr_elements.as_mut().expect("two elements")[1]
+                .backend_metadata
+                .insert("backend".to_string(), serde_json::json!(name));
+            let problems = scan_problems(&tagged);
+            assert!(
+                problems.is_empty(),
+                "an element tagged {name:?} must pass: {problems:?}"
+            );
+        }
+        let others =
+            ["paddleocr", "paddleocr-tesseract", "tesseract-impostor"].map(|name| Some(serde_json::json!(name)));
         for backend in [None, Some(serde_json::json!(7))].into_iter().chain(others) {
             let mut cut = two.clone();
             let metadata = &mut cut.ocr_elements.as_mut().expect("two elements")[1].backend_metadata;
