@@ -1067,6 +1067,18 @@ mod tests {
         assert_eq!(spans("then ] 0, 1 [ = y is true."), ["] 0, 1 [ = y"]);
     }
 
+    #[test]
+    fn should_keep_a_leading_half_open_interval_in_its_span() {
+        assert_eq!(spans("then [ 0, 1) = y is true."), ["[ 0, 1) = y"]);
+        assert_eq!(spans("then [ 0, 1 ) = y is true."), ["[ 0, 1 ) = y"]);
+    }
+
+    #[test]
+    fn should_keep_an_opener_nested_after_a_comma_whole() {
+        assert_eq!(spans("then y = f(a, (b + c)) is true."), ["y = f(a, (b + c))"]);
+        assert_eq!(spans("then y = [a, [b]] is true."), ["y = [a, [b]]"]);
+    }
+
     /// Assert the span of each input; an empty expected span means no span.
     fn assert_each_span(cases: &[(&str, &str)]) {
         for &(input, expected) in cases {
