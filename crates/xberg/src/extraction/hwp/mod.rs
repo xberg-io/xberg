@@ -57,12 +57,11 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
         let doc_info_data = cfb.read_stream("DocInfo")?;
         // ~keep DocInfo is compressed like the sections; its BIN_DATA records say which BinData items differ from the
         // document's default.
+        // DocInfo is one stream, capped at `max_content_size`; it is not charged to the sections' total budget, so a
+        // document whose sections fit `max_archive_size` still reads as it did before DocInfo was inflated.
         let doc_info = if header.is_compressed() {
-            match reader::decompress_stream(&doc_info_data, limits.max_content_size.min(decompressed_budget)) {
-                Ok(out) => {
-                    decompressed_budget -= out.len();
-                    Some(out)
-                }
+            match reader::decompress_stream(&doc_info_data, limits.max_content_size) {
+                Ok(out) => Some(out),
                 Err(e) => {
                     doc.warnings.push(format!(
                         "HWP DocInfo stream could not be inflated, so every BinData item follows the document's \
@@ -114,32 +113,44 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
         }
     }
 
-    for path in cfb.list_streams() {
-        let Some(stream_name) = path.strip_prefix("BinData/") else {
-            continue;
-        };
+    let mut bin_data_streams: Vec<String> = cfb
+        .list_streams()
+        .into_iter()
+        .filter(|path| path.starts_with("BinData/"))
+        .collect();
+    bin_data_streams.sort();
+    for path in bin_data_streams {
         let stored = cfb.read_stream(&path)?;
-        // ~keep An item is compressed when its BIN_DATA record says so, or, when the record follows the default,
-        // when the document is. A picture that cannot be inflated within the limits is skipped with a warning, so
-        // the text and the other pictures still come out.
-        let compressed = parser::bin_data_id(stream_name)
+        // ~keep An item is compressed when its BIN_DATA record says so, or, when the record follows the default or
+        // there is none, when the document is. A picture that cannot be inflated within the limits is skipped with a
+        // warning, so the text and the other pictures still come out.
+        let compressed = parser::bin_data_id(&path["BinData/".len()..])
             .and_then(|id| bin_data_compression.get(&id).copied())
             .unwrap_or(header.is_compressed());
         let data = if compressed {
-            match reader::decompress_stream(&stored, limits.max_content_size.min(decompressed_budget)) {
+            let mut inflated = 0;
+            let result = reader::decompress_stream_counted(
+                &stored,
+                limits.max_content_size.min(decompressed_budget),
+                &mut inflated,
+            );
+            // ~keep Every byte an inflate produced is charged, also when it failed or went over the limit, so pictures
+            // that each blow up past `max_content_size` cannot repeat that work without bound.
+            decompressed_budget = decompressed_budget.saturating_sub(inflated);
+            match result {
                 // `decompress_stream` hands back data that is neither raw deflate nor zlib, a truncated stream
-                // included, unchanged; an empty stream holds no picture either.
-                Ok(out) if out == stored => {
+                // included, unchanged. Such an item is kept as stored only when it already is a picture (a stored
+                // `Thumb.png`, or any stored picture when DocInfo could not be read), never as raw deflate bytes.
+                Ok(out)
+                    if out == stored && crate::extraction::image_format::detect_image_format(&stored) == "unknown" =>
+                {
                     doc.warnings.push(format!(
                         "HWP picture stream '{path}' is marked compressed but holds no complete deflate data and was \
                          skipped"
                     ));
                     continue;
                 }
-                Ok(out) => {
-                    decompressed_budget -= out.len();
-                    out
-                }
+                Ok(out) => out,
                 Err(e) => {
                     doc.warnings
                         .push(format!("HWP picture stream '{path}' was skipped: {e}"));
@@ -149,10 +160,12 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
         } else {
             stored
         };
-        doc.images.push(model::HwpImage {
-            name: path.clone(),
-            data,
-        });
+        if data.is_empty() {
+            doc.warnings
+                .push(format!("HWP picture stream '{path}' holds no data and was skipped"));
+            continue;
+        }
+        doc.images.push(model::HwpImage { name: path, data });
     }
 
     Ok(doc)
@@ -323,6 +336,16 @@ mod tests {
     /// A document with one empty section, a DocInfo stream with one BIN_DATA record per `(properties, id)`, and the
     /// given BinData streams, each written as given.
     fn hwp_with_bin_data(compressed: bool, records: &[(u16, u16)], streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        hwp_with_bin_data_and_section(compressed, records, streams, &[])
+    }
+
+    /// [`hwp_with_bin_data`] with `section` as the body of its one section.
+    fn hwp_with_bin_data_and_section(
+        compressed: bool,
+        records: &[(u16, u16)],
+        streams: &[(&str, Vec<u8>)],
+        section: &[u8],
+    ) -> Vec<u8> {
         use std::io::Write;
 
         let mut header = vec![0u8; 256];
@@ -353,7 +376,7 @@ mod tests {
         cfb.create_storage("BodyText").expect("BodyText storage");
         cfb.create_stream("BodyText/Section0")
             .expect("section")
-            .write_all(&encode(&[]))
+            .write_all(&encode(section))
             .expect("write section");
         cfb.create_storage("BinData").expect("BinData storage");
         for (name, data) in streams {
@@ -485,14 +508,112 @@ mod tests {
     }
 
     #[test]
-    fn should_warn_when_doc_info_cannot_be_inflated() {
-        let bytes = hwp_with_bin_data(true, &[(STORE, 1)], &[]);
+    fn should_warn_when_doc_info_cannot_be_inflated_and_keep_stored_pictures() {
+        // Twelve records inflate past the 64-byte limit, so DocInfo cannot be read and every item follows the
+        // document's compression setting. The stored PNG is not deflate data but is a picture, so it is kept.
+        let records: Vec<(u16, u16)> = (1..=12).map(|id| (STORE, id)).collect();
+        let bytes = hwp_with_bin_data(true, &records, &[("BIN0001.png", PNG.to_vec())]);
         let limits = SecurityLimits {
-            max_content_size: 8,
+            max_content_size: 64,
             ..SecurityLimits::default()
         };
         let doc = extract_hwp_document(&bytes, &limits).expect("extract");
         assert!(doc.warnings.iter().any(|w| w.contains("DocInfo")), "{:?}", doc.warnings);
+        assert_eq!(images(&doc), [("BinData/BIN0001.png", PNG)]);
+    }
+
+    /// A stored picture that has no BIN_DATA record (a thumbnail, for example) follows the document's default, cannot
+    /// be inflated, and is kept as stored because it already is a picture.
+    #[test]
+    fn should_keep_a_stored_picture_without_a_record_in_a_compressed_document() {
+        let bytes = hwp_with_bin_data(true, &[], &[("Thumb.png", PNG.to_vec()), ("BIN0001.png", deflate(PNG))]);
+        let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
+        assert_eq!(images(&doc), [("BinData/BIN0001.png", PNG), ("BinData/Thumb.png", PNG)]);
+    }
+
+    /// A deflate stream that inflates to nothing holds no picture.
+    #[test]
+    fn should_skip_a_picture_that_inflates_to_nothing() {
+        let bytes = hwp_with_bin_data(true, &[], &[("BIN0001.png", deflate(b""))]);
+        let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
+        assert!(doc.images.is_empty(), "{:?}", images(&doc));
+        assert!(doc.warnings.iter().any(|w| w.contains("BIN0001")), "{:?}", doc.warnings);
+    }
+
+    /// Each picture that goes over `max_content_size` is charged what it inflated, so the total budget bounds the
+    /// work: after four such pictures it is spent, and a small valid picture after them is skipped too.
+    #[test]
+    fn should_charge_pictures_that_go_over_the_limit_to_the_total_budget() {
+        const MIB: usize = 1024 * 1024;
+        let bomb = deflate(&vec![0u8; 2 * MIB]);
+        let mut streams: Vec<(String, Vec<u8>)> =
+            (1..=5).map(|id| (format!("BIN{id:04X}.bmp"), bomb.clone())).collect();
+        streams.push(("BIN0006.png".to_string(), deflate(PNG)));
+        let streams: Vec<(&str, Vec<u8>)> = streams
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.clone()))
+            .collect();
+        let bytes = hwp_with_bin_data(true, &[], &streams);
+        let limits = SecurityLimits {
+            max_content_size: MIB,
+            max_archive_size: 4 * MIB,
+            ..SecurityLimits::default()
+        };
+        let doc = extract_hwp_document(&bytes, &limits).expect("extract");
+        assert!(doc.images.is_empty(), "{:?}", images(&doc));
+        assert_eq!(
+            doc.warnings.iter().filter(|w| w.contains("HWP picture stream")).count(),
+            6,
+            "{:?}",
+            doc.warnings
+        );
+
+        // With room for the five failed inflates the PNG is still read.
+        let roomy = SecurityLimits {
+            max_content_size: MIB,
+            max_archive_size: 6 * MIB,
+            ..SecurityLimits::default()
+        };
+        let doc = extract_hwp_document(&bytes, &roomy).expect("extract");
+        assert_eq!(images(&doc), [("BinData/BIN0006.png", PNG)]);
+    }
+
+    /// DocInfo is not charged to the sections' budget: a section that inflates to exactly `max_archive_size` reads
+    /// as it did before DocInfo was inflated.
+    #[test]
+    fn should_not_charge_doc_info_to_the_sections_budget() {
+        let bytes = hwp_with_bin_data_and_section(true, &[(DEFAULT, 1)], &[], &vec![0u8; 40 * 1024]);
+        let limits = SecurityLimits {
+            max_archive_size: 40 * 1024,
+            ..SecurityLimits::default()
+        };
+        let doc = extract_hwp_document(&bytes, &limits).expect("the section alone fits the budget");
+        assert_eq!(doc.sections.len(), 1);
+    }
+
+    /// Only BIN_DATA records of an embedded or storage item set a compression; other records and links do not.
+    #[test]
+    fn should_read_compression_only_from_bin_data_records_of_embedded_or_storage_items() {
+        let record = |tag: u16, properties: u16, id: u16| {
+            let mut data = properties.to_le_bytes().to_vec();
+            data.extend_from_slice(&id.to_le_bytes());
+            let mut out = (u32::from(tag) | ((data.len() as u32) << 20)).to_le_bytes().to_vec();
+            out.extend_from_slice(&data);
+            out
+        };
+        let doc_info = [
+            record(parser::TAG_BIN_DATA, 0x11, 1),     // embedded, compressed
+            record(parser::TAG_BIN_DATA, 0x22, 2),     // storage, stored
+            record(parser::TAG_BIN_DATA, 0x10, 3),     // link: no stream
+            record(parser::TAG_BIN_DATA + 1, 0x11, 4), // another record type
+        ]
+        .concat();
+        let settings = parser::parse_bin_data_compression(doc_info);
+        assert_eq!(settings.get(&1), Some(&true));
+        assert_eq!(settings.get(&2), Some(&false));
+        assert_eq!(settings.get(&3), None);
+        assert_eq!(settings.get(&4), None);
+        assert_eq!(settings.len(), 2);
     }
 
     #[test]
