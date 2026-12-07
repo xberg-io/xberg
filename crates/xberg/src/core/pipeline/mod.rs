@@ -1964,23 +1964,95 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 }
             }
         }
+        for table in &mut result.tables {
+            nfc_table(table);
+        }
+        for page in result.pages.iter_mut().flatten() {
+            for table in &mut page.tables {
+                if !table_is_nfc(table) {
+                    nfc_table(std::sync::Arc::make_mut(table));
+                }
+            }
+        }
         // The kept element tree is what element-based output and element IDs are built
         // from, so it carries the same normalized text as `content` (#3924). ~keep
         if let Some(document) = result.internal_document.as_mut() {
-            let texts = document.elements.iter_mut().map(|element| &mut element.text).chain(
-                document
-                    .tables
+            for element in &mut document.elements {
+                nfc_annotated_text(&mut element.text, &mut element.annotations);
+                for value in element
+                    .attributes
                     .iter_mut()
-                    .flat_map(|table| table.cells.iter_mut().flatten()),
-            );
-            for text in texts {
-                if !unicode_normalization::is_nfc(text) {
-                    *text = text.nfc().collect();
+                    .flat_map(|attributes| attributes.values_mut())
+                {
+                    nfc_in_place(value);
                 }
+            }
+            for table in &mut document.tables {
+                nfc_table(table);
             }
         }
     }
     let _ = result;
+}
+
+/// Replace `text` with its NFC form unless it already is NFC.
+#[cfg(feature = "quality")]
+fn nfc_in_place(text: &mut String) {
+    use unicode_normalization::UnicodeNormalization;
+    if !unicode_normalization::is_nfc(text) {
+        *text = text.nfc().collect();
+    }
+}
+
+#[cfg(feature = "quality")]
+fn table_is_nfc(table: &crate::types::Table) -> bool {
+    unicode_normalization::is_nfc(&table.markdown)
+        && table
+            .cells
+            .iter()
+            .flatten()
+            .all(|cell| unicode_normalization::is_nfc(cell))
+}
+
+#[cfg(feature = "quality")]
+fn nfc_table(table: &mut crate::types::Table) {
+    nfc_in_place(&mut table.markdown);
+    for cell in table.cells.iter_mut().flatten() {
+        nfc_in_place(cell);
+    }
+}
+
+/// NFC `text` and move its annotations' byte ranges with it, as `remap_entity_spans_after_nfc`
+/// moves entity spans: a range off a character boundary stays as it was, and a range that cuts a
+/// letter from its combining accent first grows to hold both.
+#[cfg(feature = "quality")]
+fn nfc_annotated_text(text: &mut String, annotations: &mut [crate::types::TextAnnotation]) {
+    use unicode_normalization::UnicodeNormalization;
+    if unicode_normalization::is_nfc(text) {
+        return;
+    }
+    let unnormalized = std::mem::take(text);
+    let on_boundary = |offset: u32| unnormalized.is_char_boundary(offset as usize);
+    let mut movable: Vec<_> = annotations
+        .iter_mut()
+        .filter(|annotation| on_boundary(annotation.start) && on_boundary(annotation.end))
+        .collect();
+    let grown: Vec<(usize, usize)> = movable
+        .iter()
+        .map(|annotation| {
+            (
+                nfc_stable_offset(&unnormalized, annotation.start as usize, false),
+                nfc_stable_offset(&unnormalized, annotation.end as usize, true),
+            )
+        })
+        .collect();
+    if let Some(moved) = nfc_offsets(&unnormalized, grown.iter().flat_map(|&(start, end)| [start, end])) {
+        for (annotation, (start, end)) in movable.iter_mut().zip(grown) {
+            annotation.start = moved[&start] as u32;
+            annotation.end = moved[&end] as u32;
+        }
+    }
+    *text = unnormalized.nfc().collect();
 }
 
 /// Move each page range from `unnormalized` (the content before NFC) to the same text in

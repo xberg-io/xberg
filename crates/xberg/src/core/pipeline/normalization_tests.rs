@@ -245,3 +245,61 @@ fn normalize_nfc_composes_the_kept_internal_document() {
     assert_eq!(document.elements[0].text, "Caf\u{e9}");
     assert_eq!(document.tables[0].cells, [["h\u{e3}lf"]]);
 }
+
+#[test]
+fn normalize_nfc_moves_annotations_with_the_composed_element_text() {
+    let text = format!("e\u{301}{BODY}");
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_paragraph(&text, vec![superscript(4, 5)], Some(1), None);
+    let mut result = ExtractedDocument {
+        content: "\u{e9}".into(),
+        internal_document: Some(builder.build()),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let document = result.internal_document.unwrap();
+    let paragraph = &document.elements[0];
+    assert_eq!(paragraph.text, format!("\u{e9}{BODY}"));
+    let [annotation] = paragraph.annotations.as_slice() else {
+        panic!("{:?}", paragraph.annotations);
+    };
+    assert_eq!((annotation.start, annotation.end), (3, 4));
+    assert_eq!(&paragraph.text[3..4], "2");
+}
+
+#[test]
+fn normalize_nfc_composes_public_tables_and_element_attributes() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["ha\u{303}lf".to_owned()]],
+        markdown: "| ha\u{303}lf |".to_owned(),
+        ..Default::default()
+    };
+    let mut page = nfc_page("Caf\u{e9}", None);
+    page.tables.push(std::sync::Arc::new(table.clone()));
+    let mut document = document();
+    document.elements[0]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert("title".to_owned(), "Cafe\u{301}".to_owned());
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        tables: vec![table],
+        pages: Some(vec![page]),
+        internal_document: Some(document),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
+        assert_eq!(table.cells, [["h\u{e3}lf"]]);
+        assert_eq!(table.markdown, "| h\u{e3}lf |");
+    }
+    let attributes = result.internal_document.unwrap().elements[0]
+        .attributes
+        .clone()
+        .unwrap();
+    assert_eq!(attributes["title"], "Caf\u{e9}");
+}
