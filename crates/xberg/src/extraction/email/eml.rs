@@ -18,6 +18,7 @@ pub(crate) struct NestedMessagePayload {
 }
 
 /// Parse .eml file content (RFC822 format)
+#[cfg(test)]
 pub(crate) fn parse_eml_content(data: &[u8]) -> Result<EmailExtractionResult> {
     Ok(parse_eml_content_internal(data, false, None)?.result)
 }
@@ -484,6 +485,7 @@ pub(super) fn resolve_email_content(
     plain_text: &Option<String>,
     html_content: Option<String>,
     should_treat_as_html: bool,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> (Option<String>, String) {
     let html_content = if should_treat_as_html && html_content.is_none() && plain_text.is_some() {
         plain_text.clone()
@@ -492,7 +494,7 @@ pub(super) fn resolve_email_content(
     };
 
     let content = if let Some(html) = &html_content {
-        clean_html_content(html)
+        clean_html_content(html, warnings)
     } else if let Some(plain) = plain_text {
         plain.clone()
     } else {
@@ -562,7 +564,8 @@ pub(super) fn parse_eml_content_internal(
         .unwrap_or(false);
 
     let (plain_text, html_content) = extract_email_bodies(&message, should_treat_as_html);
-    let (html_content, content) = resolve_email_content(&plain_text, html_content, should_treat_as_html);
+    let mut warnings = Vec::new();
+    let (html_content, content) = resolve_email_content(&plain_text, html_content, should_treat_as_html, &mut warnings);
 
     let nested_messages = if include_nested_messages {
         collect_nested_message_payloads(&message, max_nested_message_bytes)
@@ -612,7 +615,7 @@ pub(super) fn parse_eml_content_internal(
         },
         nested_messages,
         nested_embedded_messages: Vec::new(),
-        warnings: Vec::new(),
+        warnings,
     })
 }
 
