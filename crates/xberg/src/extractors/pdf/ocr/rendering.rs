@@ -302,18 +302,10 @@ mod render_dpi_tests;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 mod rgb_retention_tests;
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-pub(super) fn clone_rgb_for_png_encode(
-    image: &image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
-) -> crate::Result<image::RgbImage> {
-    rgb_for_png_encode(image, security_limits).map(std::borrow::Cow::into_owned)
-}
-
 /// The RGB8 pixels to PNG-encode for `image`, borrowed when it already holds RGB8.
 ///
-/// The budget check charges the RGB copy either way, so a page is admitted or refused exactly as
-/// [`clone_rgb_for_png_encode`] decides. ~keep
+/// The budget check charges the RGB copy either way, so a page is admitted or refused exactly as an
+/// owned copy would be. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn rgb_for_png_encode<'a>(
     image: &'a image::DynamicImage,

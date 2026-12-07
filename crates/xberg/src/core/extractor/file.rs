@@ -747,6 +747,33 @@ mod tests {
     }
 
     #[test]
+    fn a_torn_extraction_cache_entry_decodes_to_a_miss() {
+        let directory = tempdir().unwrap();
+        let cache = GenericCache::new(
+            "extraction-torn".to_string(),
+            Some(directory.path().to_string_lossy().into_owned()),
+            1.0,
+            10.0,
+            0.0,
+        )
+        .unwrap();
+        let encoded =
+            serialize_extraction_cache_entry(&structured_table_document(), lifecycle_registry_generations()).unwrap();
+        assert!(deserialize_extraction_cache_entry(&encoded).is_ok());
+        for keep in [0, 1, encoded.len() / 2, encoded.len() - 1] {
+            cache.set_default("torn", encoded[..keep].to_vec(), None).unwrap();
+            let stored = cache
+                .get_default("torn", None)
+                .unwrap()
+                .expect("the torn file is present");
+            assert!(
+                deserialize_extraction_cache_entry(&stored).is_err(),
+                "a {keep}-byte prefix decoded as a cache hit"
+            );
+        }
+    }
+
+    #[test]
     fn should_reject_compact_entry_and_read_named_replacement() {
         let directory = tempdir().unwrap();
         let cache = GenericCache::new(
