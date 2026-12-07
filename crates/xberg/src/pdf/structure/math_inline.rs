@@ -156,22 +156,29 @@ fn follows_declaration(before: &str) -> bool {
 /// `int64`) joins the run, so `uint32_t n = 0;` arrives as one piece.
 fn opens_with_declaration(body: &str) -> bool {
     let mut words = body.split_whitespace();
-    words.next().is_some_and(is_declaration_word) && words.next().is_some_and(|word| !word.starts_with('='))
+    words.next().is_some_and(is_declaration_word)
+        && words
+            .next()
+            .and_then(|word| word.chars().next())
+            .is_some_and(|ch| ch.is_alphabetic() || matches!(ch, '_' | '*' | '&'))
 }
 
 fn is_declaration_word(word: &str) -> bool {
     word.contains("::")
         || DECLARATION_WORDS.contains(&word)
-        || word.strip_suffix("_t").is_some_and(|name| !name.is_empty())
+        || word.strip_suffix("_t").is_some_and(|name| {
+            name.len() >= 2 && name.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+        })
         || is_sized_integer(word)
 }
 
-/// `int8` to `uint64`, with or without `_t`, and Rust's `i8` to `u128`.
+/// `int8` to `uint64`, with or without `_t`, and Rust's `i8` to `u128`. Only the type widths count,
+/// so a subscripted variable whose subscript the text layer flattened (`u1`, `i2`) is not a type.
 fn is_sized_integer(word: &str) -> bool {
     let word = word.strip_suffix("_t").unwrap_or(word);
     ["uint", "int", "u", "i"].iter().any(|prefix| {
         word.strip_prefix(prefix)
-            .is_some_and(|bits| !bits.is_empty() && bits.chars().all(|ch| ch.is_ascii_digit()))
+            .is_some_and(|bits| matches!(bits, "8" | "16" | "32" | "64" | "128"))
     })
 }
 
@@ -190,9 +197,10 @@ fn beside_statement(before: &str, after: &str) -> bool {
 }
 
 /// Whether `clause` is an assignment without a word of prose: every word of two letters or more is a
-/// declaration.
+/// declaration. A clause holding a citation bracket (`x = 1 [4]`) is prose.
 fn reads_as_statement(clause: &str) -> bool {
     clause.contains('=')
+        && !clause.contains('[')
         && clause
             .split_whitespace()
             .all(|word| word.chars().count() < 2 || !word.chars().all(char::is_alphabetic) || is_declaration_word(word))
@@ -1582,6 +1590,12 @@ mod tests {
         assert_eq!(spans("int l1 = 50;"), Vec::<&str>::new());
         assert_eq!(spans("so x = 1, then y = 2."), ["x = 1", "y = 2"]);
         assert_eq!(spans("when x < y + 1; and"), ["x < y + 1"]);
+    }
+
+    #[test]
+    fn should_keep_a_flattened_subscript_equation_a_semicolon_closes_as_math() {
+        assert_eq!(spans("where u1 + u2 = 1; hence"), ["u1 + u2 = 1"]);
+        assert_eq!(spans("where i1 = 0; and"), ["i1 = 0"]);
     }
 
     #[test]
