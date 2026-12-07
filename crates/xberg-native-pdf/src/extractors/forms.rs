@@ -489,21 +489,26 @@ impl FormExtractor {
         if value == "Off" {
             return ButtonSelection::NoInheritance;
         }
-        let Some(kids) = dict.get("Kids") else {
-            return ButtonSelection::NamedAppearance {
-                value,
-                allow_unknown: true,
-            };
-        };
-        let Ok(Object::Array(kids)) = Self::resolve_object(doc, kids) else {
-            return ButtonSelection::NoInheritance;
+        let kids = match dict.get("Kids").map(|kids| Self::resolve_object(doc, kids)) {
+            Some(Ok(Object::Array(kids))) => kids,
+            None => Vec::new(),
+            _ => return ButtonSelection::NoInheritance,
         };
         // With /Opt, a numeric on-state identifies the corresponding widget in /Kids.
-        if let Ok(index) = value.parse::<usize>()
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(&value);
+        if !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
             && let Some(Object::Array(options)) = Self::inherited_attr(doc, dict, "Opt")
-            && index < options.len()
-            && let Some(widget) = kids.get(index).and_then(Object::as_reference)
         {
+            let Some(widget) = value
+                .parse::<usize>()
+                .ok()
+                .filter(|&index| index < options.len())
+                .and_then(|index| kids.get(index))
+                .and_then(Object::as_reference)
+            else {
+                return ButtonSelection::NoInheritance;
+            };
             return ButtonSelection::IndexedWidget { widget, value };
         }
         // An explicit matching /AS on a sibling identifies the selected widget.
@@ -520,10 +525,12 @@ impl FormExtractor {
                 return ButtonSelection::NoInheritance;
             };
             if let Some(state) = widget.get("AS") {
-                let Ok(state) = Self::resolve_button_state(doc, state) else {
-                    return ButtonSelection::NoInheritance;
+                let name = match Self::resolve_button_state(doc, state) {
+                    Ok(Object::Null) => continue,
+                    Ok(Object::Name(name)) => name,
+                    _ => return ButtonSelection::NoInheritance,
                 };
-                if state.as_name() == Some(value.as_str()) {
+                if name == value {
                     if flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON == 0 {
                         return ButtonSelection::NoInheritance;
                     }
