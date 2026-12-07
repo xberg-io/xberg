@@ -1162,3 +1162,34 @@ fn a_followed_read_reads_a_form_without_resources_in_each_scope_that_paints_it()
         "F painted on the page first"
     );
 }
+
+#[test]
+fn a_followed_read_keeps_a_resources_dictionary_apart_from_the_same_object_read_as_xobject_names() {
+    // Object 7 is P's Resources, where `/A` is the fill 5, and Q's XObject dictionary, where `/A` is the
+    // clipped fill 6. ~keep
+    let with_resources = |resources: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources {resources} /Length 5 >>\n\
+             stream\n/A Do\nendstream"
+        )
+    };
+    let objects = [
+        ("A", form_with("0 0 1 1 re f")),
+        ("B", form_with("0 0 1 1 re W n 0 0 1 1 re f")),
+        ("R", "<< /XObject << /A 5 0 R >> /A 6 0 R >>".to_string()),
+        ("P", with_resources("7 0 R")),
+        ("Q", with_resources("<< /XObject 7 0 R >>")),
+    ];
+    assert!(
+        followed(&page_with_forms("/P Do", &objects)),
+        "the fill through P's Resources"
+    );
+    assert!(
+        !followed(&page_with_forms("/Q Do", &objects)),
+        "the clipped fill through Q's names"
+    );
+    assert!(
+        !followed(&page_with_forms("/P Do /Q Do", &objects)),
+        "Q painted after P"
+    );
+}
