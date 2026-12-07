@@ -2472,6 +2472,18 @@ fn is_margin_candidate(para: &PdfParagraph, top_margin_y: f32, bottom_margin_y: 
         .is_some_and(|(_, bottom, _, top)| top > top_margin_y || bottom < bottom_margin_y)
 }
 
+/// The frame of page `page_idx`, or a page that starts at zero with the fallback height when
+/// `page_frames` has no entry for it.
+fn page_frame_or_fallback(
+    page_frames: &[super::pipeline::PageBandFrame],
+    page_idx: usize,
+) -> super::pipeline::PageBandFrame {
+    page_frames
+        .get(page_idx)
+        .copied()
+        .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(super::pipeline::FALLBACK_PAGE_HEIGHT_PTS))
+}
+
 /// Detect paragraphs in page margins that repeat across pages.
 ///
 /// Only considers paragraphs whose bounding box falls in the page margins
@@ -2499,10 +2511,7 @@ pub(super) fn mark_cross_page_repeating_text(
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
-        let frame = page_frames
-            .get(page_idx)
-            .copied()
-            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(super::pipeline::FALLBACK_PAGE_HEIGHT_PTS));
+        let frame = page_frame_or_fallback(page_frames, page_idx);
         let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
@@ -2543,10 +2552,7 @@ pub(super) fn mark_cross_page_repeating_text(
     );
 
     for (page_idx, page) in all_pages.iter_mut().enumerate() {
-        let frame = page_frames
-            .get(page_idx)
-            .copied()
-            .unwrap_or_else(|| super::pipeline::PageBandFrame::from_height(super::pipeline::FALLBACK_PAGE_HEIGHT_PTS));
+        let frame = page_frame_or_fallback(page_frames, page_idx);
         let (top_margin_y, bottom_margin_y) = (frame.top_band_edge(), frame.bottom_band_edge());
 
         for para in page.iter_mut() {
