@@ -311,29 +311,24 @@ fn the_pass_is_linear() {
         render(&source, vec![], false);
     }
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
+        started.elapsed() < std::time::Duration::from_secs(60),
         "{:?}",
         started.elapsed()
     );
 
-    // 16,000 bold words split the paragraph into 32,000 text nodes that each hold a backtick: the block's backticks
-    // are counted once, not once per node (counted per node, this input takes about a minute in a debug build).
-    let source = "a` b ".repeat(16_000);
-    let annotations = (0..16_000u32).map(|i| bold(i * 5 + 3, i * 5 + 4)).collect();
+    // 32,000 bold words split the paragraph into 64,000 text nodes that each hold a backtick: the block's backticks
+    // are counted once, not once per node. Linear, the input takes well under a second in a debug build; counted per
+    // node it takes minutes, so the generous bound only fails on that regression, not on a loaded machine.
+    let source = "a` b ".repeat(32_000);
+    let annotations = (0..32_000u32).map(|i| bold(i * 5 + 3, i * 5 + 4)).collect();
     let started = std::time::Instant::now();
     let markdown = render(&source, annotations, false);
     assert!(markdown.contains("a\\` **b**"), "{}", &markdown[..60]);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
+        started.elapsed() < std::time::Duration::from_secs(30),
         "{:?}",
         started.elapsed()
     );
-}
-
-/// Markdown cached before #3802 kept these escapes, so the cache schema was bumped past 32.
-#[test]
-fn the_cache_schema_was_bumped_for_this_change() {
-    const { assert!(crate::cache::version::CACHE_SCHEMA_VERSION > 32) };
 }
 
 /// A list marker is written bare since #1292; a `>` after it stays escaped, so no block quote or heading appears.

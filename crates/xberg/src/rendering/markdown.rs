@@ -350,8 +350,9 @@ fn opens_nothing(rest: &str, at_before_space: bool) -> bool {
     !(next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?') || at_before_space)
 }
 
-/// Every backtick the block will hold in the output: in its text (escaped or not, each pairs alike), in code, raw
-/// and HTML, and in link and image destinations and titles.
+/// Every backtick the block will hold in the output: in its text (escaped or not, each pairs alike), in code, and in
+/// link and image destinations and titles. Raw and inline HTML nodes at this point (script markers, `<sup>`-style tags,
+/// `<br>`) never hold one.
 fn backticks_in<'a>(block: &'a AstNode<'a>) -> usize {
     let count = |s: &str| s.bytes().filter(|&b| b == b'`').count();
     block
@@ -359,7 +360,6 @@ fn backticks_in<'a>(block: &'a AstNode<'a>) -> usize {
         .map(|inline| match &inline.data.borrow().value {
             NodeValue::Text(text) => count(text),
             NodeValue::Code(code) => count(&code.literal) + 2,
-            NodeValue::Raw(raw) | NodeValue::HtmlInline(raw) => count(raw),
             NodeValue::Link(link) | NodeValue::Image(link) => count(&link.url) + count(&link.title),
             _ => 0,
         })
