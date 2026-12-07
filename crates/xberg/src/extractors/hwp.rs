@@ -155,10 +155,7 @@ fn push_hwp_paragraph(builder: &mut InternalDocumentBuilder, para: &Paragraph, c
 /// Push every parsed HWP image into `builder` as an `ExtractedImage`.
 fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
     for (idx, image) in images.iter().enumerate() {
-        let format = match infer::get(&image.data) {
-            Some(info) => Cow::Owned(info.mime_type().to_string()),
-            None => Cow::Borrowed("application/octet-stream"),
-        };
+        let format = crate::extraction::image_format::detect_image_format(&image.data);
 
         let extracted = ExtractedImage {
             data: Bytes::from(image.data.clone()),
@@ -532,6 +529,27 @@ mod tests {
     }
 
     #[test]
+    fn should_name_image_formats_with_the_shared_helper() {
+        let image = |name: &str, data: &[u8]| HwpImage {
+            name: name.to_string(),
+            data: data.to_vec(),
+        };
+        let images = [
+            image("BinData/BIN0001.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+            image("BinData/BIN0002.jpg", b"\xff\xd8\xff\xe0\0\x10JFIF\0"),
+            image("BinData/BIN0003.bmp", b"BM\x96j\0\0\0\0\0\0\x36\0\0\0"),
+            image("BinData/BIN0004.WMF", b"\xd7\xcd\xc6\x9a\0\0"),
+            image("BinData/BIN0005.tif", b"II\x2A\0\x08\0"),
+            image("BinData/BIN0006.exe", b"MZ\x90\0"),
+        ];
+        let mut builder = InternalDocumentBuilder::new("hwp");
+        push_hwp_images(&mut builder, &images);
+        let doc = builder.build();
+        let formats: Vec<&str> = doc.images.iter().map(|image| image.format.as_ref()).collect();
+        assert_eq!(formats, ["png", "jpeg", "bmp", "wmf", "tiff", "unknown"]);
+    }
+
+    #[test]
     fn test_hwp_extractor_plugin_interface() {
         let extractor = HwpExtractor::new();
         assert_eq!(extractor.name(), "hwp-extractor");
@@ -627,7 +645,7 @@ mod tests {
             crate::types::internal::ElementKind::Image { image_index } => {
                 let i = &internal_doc.images[image_index as usize];
                 assert_eq!(i.source_path.as_deref(), Some("image1.png"));
-                assert_eq!(i.format, Cow::Borrowed("image/png"));
+                assert_eq!(i.format, Cow::Borrowed("png"));
             }
             _ => panic!("Expected Image"),
         }

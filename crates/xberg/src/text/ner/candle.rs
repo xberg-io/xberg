@@ -8,14 +8,12 @@ use std::sync::Mutex;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
 use std::sync::{Arc, LazyLock};
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-use ahash::AHashMap;
 use async_trait::async_trait;
-#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-use parking_lot::RwLock;
 use xberg_gliner::candle::Gliner2Candle;
 
 use crate::Result;
+#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+use crate::engine_cache::EngineCache;
 use crate::text::ner::NerBackend;
 use crate::types::entity::{Entity, EntityCategory};
 
@@ -30,32 +28,8 @@ const DEFAULT_THRESHOLD: f32 = 0.5;
 type CandleBackendCacheKey = (PathBuf, Option<PathBuf>);
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-static CANDLE_BACKEND_CACHE: LazyLock<RwLock<AHashMap<CandleBackendCacheKey, Arc<CandleBackend>>>> =
-    LazyLock::new(|| RwLock::new(AHashMap::default()));
-
-/// Return the cached backend for `key`, or build and cache one via `build`.
-#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-fn get_or_insert_arc(
-    key: CandleBackendCacheKey,
-    build: impl FnOnce() -> crate::Result<CandleBackend>,
-) -> crate::Result<Arc<CandleBackend>> {
-    {
-        let cache = CANDLE_BACKEND_CACHE.read();
-        if let Some(value) = cache.get(&key) {
-            tracing::debug!(model_dir = %key.0.display(), "Candle GLiNER2 backend found in cache");
-            return Ok(Arc::clone(value));
-        }
-    }
-
-    let mut cache = CANDLE_BACKEND_CACHE.write();
-    if let Some(value) = cache.get(&key) {
-        return Ok(Arc::clone(value));
-    }
-
-    let value = Arc::new(build()?);
-    cache.insert(key, Arc::clone(&value));
-    Ok(value)
-}
+static CANDLE_BACKEND_CACHE: LazyLock<EngineCache<CandleBackendCacheKey, CandleBackend>> =
+    LazyLock::new(EngineCache::unbounded);
 
 /// Wraps [`Gliner2Candle`] behind the [`NerBackend`] trait.
 ///
@@ -110,7 +84,7 @@ impl CandleBackend {
     #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
     pub fn get_or_init(model_dir: &Path, lora_adapter_dir: Option<&Path>) -> crate::Result<Arc<Self>> {
         let key: CandleBackendCacheKey = (model_dir.to_path_buf(), lora_adapter_dir.map(Path::to_path_buf));
-        get_or_insert_arc(key, || Self::from_local(model_dir, lora_adapter_dir))
+        CANDLE_BACKEND_CACHE.get_or_try_init(key, || Self::from_local(model_dir, lora_adapter_dir))
     }
 
     /// Load from in-memory model bytes (no filesystem access; required on `wasm32`,

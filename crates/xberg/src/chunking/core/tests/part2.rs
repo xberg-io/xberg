@@ -957,3 +957,49 @@ fn test_chunk_reclassified_after_heading_context_resolved() {
         body_chunk.chunk_type
     );
 }
+
+/// #3818: the cached `Arc<Tokenizer>` is passed to the sizer instead of deep-cloned per call;
+/// chunk boundaries must be identical to those produced with an owned clone of the tokenizer.
+#[cfg(feature = "chunking-tokenizers")]
+#[test]
+fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
+    use crate::chunking::tokenizer_cache::{
+        TokenizerSource, get_or_init_tokenizer_from_source, seed_pretrained_for_test,
+    };
+    use std::sync::Arc;
+
+    const BERT: &[u8] = include_bytes!("../../testdata/bert-base-uncased.tokenizer.json");
+    let model = "offline-bert-3818";
+    let tokenizer = get_or_init_tokenizer_from_source(&TokenizerSource::Bytes(BERT)).unwrap();
+    seed_pretrained_for_test(model, Arc::clone(&tokenizer));
+    let strong_before = Arc::strong_count(&tokenizer);
+
+    let text = "The quick brown fox jumps over the lazy dog. ".repeat(40);
+    let config = ChunkingConfig {
+        max_characters: 25,
+        overlap: 3,
+        trim: true,
+        chunker_type: ChunkerType::Text,
+        sizing: crate::core::config::ChunkSizing::Tokenizer {
+            model: model.to_string(),
+            cache_dir: None,
+        },
+        ..Default::default()
+    };
+    let result = chunk_text(&text, &config, None).unwrap();
+    assert!(result.chunks.len() > 3, "text must split into several chunks");
+
+    let owned_config = ChunkConfig::new(ChunkCapacity::new(config.max_characters))
+        .with_sizer((*tokenizer).clone())
+        .with_overlap(config.overlap)
+        .unwrap()
+        .with_trim(config.trim);
+    let expected = split_with_config(&text, &config.chunker_type, owned_config);
+    let actual: Vec<&str> = result.chunks.iter().map(|c| c.content.as_str()).collect();
+    assert_eq!(actual, expected);
+    assert_eq!(
+        Arc::strong_count(&tokenizer),
+        strong_before,
+        "sizer must not retain the Arc"
+    );
+}

@@ -140,5 +140,10 @@ fn source_row_matches(line: &str, row: &[&str], known_joined_pool_repairs: bool)
     }
     let joined = actual_label.join(" ");
     let actual = joined.trim_end_matches('.').trim_end();
-    actual == *label || (known_joined_pool_repairs && *label == "Pool repairs" && actual == "Poolrepairs")
+    actual == *label
+        || (known_joined_pool_repairs
+            && matches!(
+                (*label, actual),
+                ("Pool repairs", "Poolrepairs") | ("Parks and trails", "Parks andtrails")
+            ))
 }

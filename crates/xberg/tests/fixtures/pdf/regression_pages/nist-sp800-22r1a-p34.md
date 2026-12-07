@@ -6,7 +6,7 @@ Note that large values of χ<sup>*2*</sup>*( obs )* (and hence, small *P-values*
 
 ## 2.5.7 Input Size Recommendation
 
-The probabilities for $M = Q = 32$ have been calculated and inserted into the test code. Other choices of *M* and *Q* may be selected, but the probabilities would need to be calculated. The minimum number of bits to be tested must be such that $n ≥ 38MQ (i.e$., at least 38 matrices are created). For $M = Q = 32$, each sequence to be tested should consist of a minimum of 38,912 bits.
+The probabilities for $M = Q = 32$ have been calculated and inserted into the test code. Other choices of *M* and *Q* may be selected, but the probabilities would need to be calculated. The minimum number of bits to be tested must be such that $n ≥ 38MQ$ (i.e., at least 38 matrices are created). For $M = Q = 32$, each sequence to be tested should consist of a minimum of 38,912 bits.
 
 ## 2.5.8 Example
 

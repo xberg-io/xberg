@@ -212,6 +212,9 @@ impl TrocrEngine {
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to parse config.json: {}", e)))?;
 
         #[allow(unsafe_code)]
+        // SAFETY: maps the SHA-256 verified safetensors file read-only. Nothing in xberg modifies
+        // the cache file while the model is alive; a concurrent truncation by another process would
+        // fault with SIGBUS on a later read, which is the contract of memory-mapped weights. ~keep
         let vb = unsafe {
             VarBuilder::from_mmaped_safetensors(&[model_file], DType::F32, &device)
                 .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to load safetensors: {}", e)))?

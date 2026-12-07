@@ -7120,6 +7120,37 @@ mod tests {
         ));
     }
 
+    /// A strip label beside one body line at the strip's margin is a column of one line, which a
+    /// cut leaves alone; the second margin line makes it the body's hanging margin.
+    #[test]
+    fn hanging_label_strip_needs_two_body_lines_at_its_margin() {
+        let body = |y: f32| {
+            make_span_text(
+                72.0,
+                y,
+                374.57,
+                10.92,
+                "The input parameter to the QCG-II is fixed in code, but may be modified by the user.",
+                10.92,
+            )
+        };
+        let label = make_span_text(72.0, 187.44, 17.07, 10.92, "D.3", 10.92);
+        let split_x = 89.5;
+
+        let one_line = vec![label.clone(), body(162.96)];
+        let (lines, left, right) = strip_sides(&one_line, split_x);
+        assert_eq!(left, [0]);
+        assert!(!XYCutStrategy::cuts_hanging_label_strip(
+            &one_line, &lines, &left, &right, split_x
+        ));
+
+        let two_lines = vec![label, body(162.96), body(140.0)];
+        let (lines, left, right) = strip_sides(&two_lines, split_x);
+        assert!(XYCutStrategy::cuts_hanging_label_strip(
+            &two_lines, &lines, &left, &right, split_x
+        ));
+    }
+
     #[test]
     fn decimal_values_dense_numeric_lines_and_formula_operators_are_recognized() {
         for value in ["9.35", "9, 39", "9. 51", "0,5", "9.35 9.36 9.37", ".3683"] {

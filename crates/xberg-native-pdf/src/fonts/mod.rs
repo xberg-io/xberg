@@ -44,6 +44,7 @@ pub mod non_text_detection;
 pub mod predefined_cidfont;
 pub mod provenance;
 mod radical_forms;
+mod symbol_brackets;
 /// TrueType font CMap parsing for glyph-to-character mapping.
 pub mod truetype_cmap;
 /// TrueType/OpenType font parser for PDF embedding.

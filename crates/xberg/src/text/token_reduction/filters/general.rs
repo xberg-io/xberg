@@ -4,6 +4,36 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::borrow::Cow;
 
+/// Membership test over a stopword collection.
+pub(crate) trait StopwordLookup {
+    fn is_stopword(&self, word: &str) -> bool;
+}
+
+impl StopwordLookup for AHashSet<String> {
+    fn is_stopword(&self, word: &str) -> bool {
+        self.contains(word)
+    }
+}
+
+/// A borrowed language stopword set plus the (usually empty) per-call custom additions,
+/// so building a filter never copies the shared set.
+pub(crate) struct StopwordSet {
+    base: &'static AHashSet<String>,
+    custom: AHashSet<String>,
+}
+
+impl StopwordSet {
+    pub(crate) fn new(base: &'static AHashSet<String>, custom: AHashSet<String>) -> Self {
+        Self { base, custom }
+    }
+}
+
+impl StopwordLookup for StopwordSet {
+    fn is_stopword(&self, word: &str) -> bool {
+        self.base.contains(word) || self.custom.contains(word)
+    }
+}
+
 /// Regular expression for matching excessive newlines (3 or more consecutive newlines).
 static EXCESSIVE_NEWLINES_REGEX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\n{3,}").expect("Excessive newlines regex pattern is valid and should compile"));
@@ -58,7 +88,11 @@ pub(crate) fn normalize_newlines(text: &str) -> Cow<'_, str> {
 ///
 /// # Returns
 /// A new `String` with stopwords removed
-pub(crate) fn remove_stopwords(text: &str, stopwords: &AHashSet<String>, preserve_patterns: &[Regex]) -> String {
+pub(crate) fn remove_stopwords<S: StopwordLookup + ?Sized>(
+    text: &str,
+    stopwords: &S,
+    preserve_patterns: &[Regex],
+) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut filtered_words = Vec::with_capacity((words.len() as f32 * 0.7).ceil() as usize);
 
@@ -111,7 +145,7 @@ pub(crate) fn remove_stopwords(text: &str, stopwords: &AHashSet<String>, preserv
             continue;
         }
 
-        if !stopwords.contains(&clean_word) {
+        if !stopwords.is_stopword(&clean_word) {
             filtered_words.push(word);
         }
     }

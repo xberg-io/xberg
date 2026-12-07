@@ -206,6 +206,8 @@ pub(crate) use pipeline::{
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::estimate_png_encode_page_peak_bytes;
+#[cfg(feature = "ocr")]
+pub(crate) use vlm_escalation::for_frame;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use vlm_escalation::with_document_vlm_escalation_budget;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]

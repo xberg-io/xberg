@@ -237,6 +237,8 @@ extern "C" fn exit_cleanup() {
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(unsafe_code)] // ~keep: C `atexit` is the only process-exit hook safe to use here
 fn ensure_exit_cleanup_registered() {
+    // SAFETY: `exit_cleanup` is a plain `extern "C" fn()` that takes no arguments and stays valid
+    // for the whole process; `get_or_init` registers it at most once.
     let _ = EXIT_CLEANUP.get_or_init(|| unsafe {
         atexit(exit_cleanup);
     });

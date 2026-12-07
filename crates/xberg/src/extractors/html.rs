@@ -18,7 +18,7 @@ use crate::types::uri::{ExtractedUri, classify_uri};
 use crate::types::{HtmlMetadata, Metadata, TableGrid};
 use async_trait::async_trait;
 use bytes::Bytes;
-use encoding::declared_html_encoding;
+use encoding::{declared_html_encoding, xml_declared_encoding};
 use html_to_markdown_rs::InlineImageFormat;
 use std::borrow::Cow;
 #[cfg(feature = "tokio-runtime")]
@@ -1360,9 +1360,23 @@ impl SyncExtractor for HtmlExtractor {
                     (text.into_owned(), had_errors)
                 }
                 None => {
-                    let outcome = crate::utils::decode_if_mostly_utf8(content)
-                        .unwrap_or_else(|| crate::utils::decode_with_provenance(content, None));
-                    (outcome.text, outcome.replaced_characters)
+                    if let Some(outcome) = crate::utils::decode_if_mostly_utf8(content) {
+                        (outcome.text, outcome.replaced_characters)
+                    } else {
+                        let outcome = crate::utils::decode_with_provenance(content, None);
+                        // Where that loses characters, an XML declaration naming an encoding that reads the page
+                        // without loss is used instead. A page that is mostly UTF-8 with a stray byte never
+                        // reaches this branch, and one the decoder reads cleanly is never changed by it. ~keep
+                        let declared = outcome
+                            .replaced_characters
+                            .then(|| xml_declared_encoding(content))
+                            .flatten()
+                            .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
+                        match declared {
+                            Some(text) => (text.into_owned(), false),
+                            None => (outcome.text, outcome.replaced_characters),
+                        }
+                    }
                 }
             },
         };
@@ -1378,7 +1392,7 @@ impl SyncExtractor for HtmlExtractor {
         // their `doc.tables` entries. Converting it a second time only added duplicate,
         // unreferenced entries to `doc.tables` (and double-counted cells against the security
         // budget) without adding anything to rendered output.
-        let (content_text, mut html_metadata, _table_data, doc_structure) =
+        let (content_text, mut html_metadata, _table_data, doc_structure, conversion_warnings) =
             crate::extraction::html::convert_html_to_markdown_with_tables(
                 &html,
                 html_options,
@@ -1449,6 +1463,13 @@ impl SyncExtractor for HtmlExtractor {
             InternalDocumentBuilder::new("html").build()
         };
 
+        crate::extraction::html::push_conversion_warnings(
+            &mut doc.processing_warnings,
+            HTML_WARNING_SOURCE,
+            "HTML conversion",
+            &conversion_warnings,
+        );
+
         if decoded_lossily {
             crate::core::diagnostics::push_lossy_decode_warning(
                 &mut doc.processing_warnings,
@@ -1484,7 +1505,15 @@ impl SyncExtractor for HtmlExtractor {
         if should_extract_images {
             let image_html_options =
                 apply_content_filter_to_html_options(config.html_options.clone(), config.content_filter.as_ref());
-            let inline_images = crate::extraction::html::extract_html_inline_images(&html, image_html_options)?;
+            let (inline_images, image_warnings) =
+                crate::extraction::html::extract_html_inline_images(&html, image_html_options)?;
+            // The image pass parses the same page, so a warning both passes raise collapses to one. ~keep
+            crate::extraction::html::push_conversion_warnings(
+                &mut doc.processing_warnings,
+                HTML_WARNING_SOURCE,
+                "HTML conversion",
+                &image_warnings,
+            );
 
             for (i, img) in inline_images.into_iter().enumerate() {
                 let (width, height) = img.dimensions.map_or((None, None), |d| (Some(d.width), Some(d.height)));
@@ -1593,7 +1622,7 @@ mod tests {
     #[test]
     fn redaction_heading_source_requires_matching_identity_and_exact_markup() {
         let html = "<h2 id='owned'>Jane <sup>Doe</sup></h2>";
-        let (_, metadata, _, structure) =
+        let (_, metadata, _, structure, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let metadata = metadata.unwrap();
         let structure = structure.unwrap();
@@ -1622,7 +1651,7 @@ mod tests {
 
     /// Helper to extract tables from HTML using the unified converter.
     fn extract_tables(html: &str) -> Vec<Table> {
-        let (_, _, table_data, _): (String, _, Vec<html_to_markdown_rs::types::TableData>, _) =
+        let (_, _, table_data, _, _): (String, _, Vec<html_to_markdown_rs::types::TableData>, _, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let roles = if declares_header_cells(html) {
             source_table_roles(html)
@@ -2351,7 +2380,7 @@ mod tests {
     #[test]
     fn test_map_document_structure_basic() {
         let html = "<h1>Title</h1><p>Hello world.</p>";
-        let (_, _, _, doc_structure) =
+        let (_, _, _, doc_structure, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
@@ -2398,7 +2427,7 @@ mod tests {
         "#;
 
         let doc_structure = {
-            let (_, _, _, ds) =
+            let (_, _, _, ds, _) =
                 crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
             ds.expect("should have document structure")
         };
@@ -2428,7 +2457,7 @@ mod tests {
     #[test]
     fn test_html_inject_placeholders_true() {
         let html = r#"<html><body><img src="test.png" alt="test image"></body></html>"#;
-        let (_, _, _, doc_structure) =
+        let (_, _, _, doc_structure, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
@@ -2444,7 +2473,7 @@ mod tests {
     #[test]
     fn test_html_inject_placeholders_false() {
         let html = r#"<html><body><img src="test.png" alt="test image"></body></html>"#;
-        let (_, _, _, doc_structure) =
+        let (_, _, _, doc_structure, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
@@ -2688,7 +2717,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (content, metadata, _, _) =
+        let (content, metadata, _, _, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
 
         assert!(content.contains("Content Heading"));
@@ -2721,7 +2750,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (content, metadata, _, _) =
+        let (content, metadata, _, _, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
 
         assert!(content.contains("Content Heading"));

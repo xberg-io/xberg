@@ -182,7 +182,7 @@ fn explicit_psm6_scan_publishes_each_owned_leader_row_once() {
     for content in [&result.content, &page.content] {
         for (label, literal) in [
             ("Tree planting", "Tree planting .......... 97 623,093 (8,538)"),
-            ("Parks and trails", "Parks and trails ........ 83 994,034 67,217"),
+            ("Parks and trails", "Parks and trails........ 83 994,034 67,217"),
         ] {
             let rows: Vec<_> = content.lines().filter(|line| line.starts_with(label)).collect();
             assert_eq!(rows, [literal], "{content}");

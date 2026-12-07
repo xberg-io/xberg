@@ -24,6 +24,7 @@ use xberg::core::config::ExtractionConfig;
 
 /// Substring identifying the shared lossy-decode message built by
 /// `core::diagnostics::push_lossy_decode_warning`.
+#[cfg(any(feature = "office", feature = "xml", all(feature = "html", not(feature = "quality"))))]
 const LOSSY_DECODE_FRAGMENT: &str =
     "is not valid UTF-8; the undecodable bytes were replaced with the Unicode replacement character";
 
@@ -38,6 +39,7 @@ fn messages_from(document: &xberg::ExtractedDocument, source: &str) -> Vec<Strin
 }
 
 /// Assert exactly one warning from `source` whose message contains `fragment`.
+#[cfg(any(feature = "office", feature = "xml", all(feature = "html", not(feature = "quality"))))]
 fn assert_single_warning(document: &xberg::ExtractedDocument, source: &str, fragment: &str) {
     let messages = messages_from(document, source);
     assert_eq!(

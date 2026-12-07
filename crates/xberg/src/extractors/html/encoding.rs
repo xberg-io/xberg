@@ -13,6 +13,52 @@ pub(super) fn declared_html_encoding(content: &[u8]) -> Option<&'static Encoding
     .encoding()
 }
 
+/// The encoding an XML declaration at the very start of the page names, as the HTML standard's sniffing reads it
+/// after the prescan: a UTF-16 label stands for UTF-8 and `x-user-defined` for windows-1252, as for `<meta>`, and the
+/// declaration must end within the first 1024 bytes. A page whose first bytes are `<?x` in UTF-16 is UTF-16.
+/// The caller uses it only where the page cannot be read without it, see `HtmlExtractor::extract_sync`.
+/// https://html.spec.whatwg.org/multipage/parsing.html#concept-get-xml-encoding-when-sniffing ~keep
+pub(super) fn xml_declared_encoding(content: &[u8]) -> Option<&'static Encoding> {
+    if content.starts_with(b"<\0?\0x\0") {
+        return Some(encoding_rs::UTF_16LE);
+    }
+    if content.starts_with(b"\0<\0?\0x") {
+        return Some(encoding_rs::UTF_16BE);
+    }
+    let content = &content[..content.len().min(PRESCAN_BYTES)];
+    if !content.starts_with(b"<?xml") {
+        return None;
+    }
+    let declaration = &content[..content.iter().position(|&byte| byte == b'>')?];
+    let after_name = &declaration[declaration
+        .windows(b"encoding".len())
+        .position(|part| part == b"encoding")?
+        + b"encoding".len()..];
+    let after_equals = xml_trim_start(after_name).strip_prefix(b"=")?;
+    let value = xml_trim_start(after_equals);
+    let quote = *value.first().filter(|&&byte| matches!(byte, b'"' | b'\''))?;
+    let label = &value[1..];
+    let label = &label[..label.iter().position(|&byte| byte == quote)?];
+    // `Encoding::for_label` trims spaces itself; the standard rejects a label that holds one.
+    if label.iter().any(|&byte| byte <= b' ') {
+        return None;
+    }
+    let encoding = Encoding::for_label(label)?;
+    Some(
+        if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
+            encoding_rs::UTF_8
+        } else if encoding == encoding_rs::X_USER_DEFINED {
+            encoding_rs::WINDOWS_1252
+        } else {
+            encoding
+        },
+    )
+}
+
+fn xml_trim_start(bytes: &[u8]) -> &[u8] {
+    &bytes[bytes.iter().position(|&byte| byte > b' ').unwrap_or(bytes.len())..]
+}
+
 struct Prescan<'a> {
     bytes: &'a [u8],
     position: usize,
@@ -248,4 +294,66 @@ fn trim_html_spaces(bytes: &[u8]) -> &[u8] {
 
 fn html_space(byte: u8) -> bool {
     matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_declaration_labels() {
+        let cases: [(&[u8], Option<&'static Encoding>); 18] = [
+            (
+                b"<?xml version=\"1.0\" encoding=\"euc-kr\"?><p>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (
+                b"<?xml version='1.0' encoding = 'ks_c_5601-1987' ?>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (b"<?xml version=\"1.0\" encoding=\"utf-16\"?>", Some(encoding_rs::UTF_8)),
+            (
+                b"<?xml version=\"1.0\" encoding=\"UTF-16BE\"?>",
+                Some(encoding_rs::UTF_8),
+            ),
+            (
+                b"<?xml version=\"1.0\" encoding=\"x-user-defined\"?>",
+                Some(encoding_rs::WINDOWS_1252),
+            ),
+            (b"<?xml version=\"1.0\" encoding=euc-kr?>", None),
+            (b"<?xml version=\"1.0\" encoding=xeuc-krx?>", None),
+            (b"<?xml version=\"1.0\" encoding \"euc-kr\"?>", None),
+            (b"<?xml version=\"1.0\" encoding=\"euc-kr'?>", None),
+            (
+                b"<?xml version=\"1.0\" encoding =\"euc-kr\"?>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (
+                b"<?xml version=\"1.0\" encoding= \"euc-kr\"?>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (b"<?xml version=\"1.0\" ENCODING=\"euc-kr\"?>", None),
+            (b"<?xml version=\"1.0\" encoding=\" euc-kr\"?>", None),
+            (b"<?xml version=\"1.0\" encoding=\"euc-kr\t\"?>", None),
+            (b" <?xml version=\"1.0\" encoding=\"euc-kr\"?>", None),
+            (b"<?xml version=\"1.0\"?><p encoding=\"euc-kr\">", None),
+            (b"<\0?\0x\0m\0l\0", Some(encoding_rs::UTF_16LE)),
+            (b"\0<\0?\0x\0m\0l", Some(encoding_rs::UTF_16BE)),
+        ];
+        for (bytes, expected) in cases {
+            assert_eq!(
+                xml_declared_encoding(bytes),
+                expected,
+                "{}",
+                String::from_utf8_lossy(bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn xml_declaration_must_end_within_the_first_1024_bytes() {
+        let mut page = format!("<?xml version=\"1.0\" encoding=\"euc-kr\"{}", " ".repeat(PRESCAN_BYTES)).into_bytes();
+        page.extend_from_slice(b"?><p>");
+        assert_eq!(xml_declared_encoding(&page), None);
+    }
 }

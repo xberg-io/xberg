@@ -117,6 +117,9 @@ impl PaddleOcrVlEngine {
                 .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Load pth: {}", e)))?
         } else {
             #[allow(unsafe_code)]
+            // SAFETY: maps the downloaded safetensors file read-only. Nothing in xberg modifies the
+            // cache file while the model is alive; a concurrent truncation by another process would
+            // fault with SIGBUS on a later read, the contract of memory-mapped weights. ~keep
             unsafe {
                 candle_nn::VarBuilder::from_mmaped_safetensors(&[&model_file], dtype, &device)
                     .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Load safetensors: {}", e)))?

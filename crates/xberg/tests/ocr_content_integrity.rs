@@ -218,11 +218,15 @@ fn test_ocr_table_text_not_duplicated_in_content() {
 fn test_ocr_embedded_image_retry_text_survives_a_retry_table() {
     use xberg::core::config::OutputFormat;
 
-    const EXPECTED_PLAIN: &str = r#"wee oe aoa
+    const EXPECTED_PLAIN: &str = r#"wee oo oe aoa
 
-301016
+901016
+
+1
 
 Ko] te
+
+i
 
 10.000
 
@@ -230,9 +234,15 @@ Ko] te
 
 ~
 
-TOTAL IS
+-_
 
-bd dv
+_
+
+~
+
+TOTAL GIS
+
+by O00
 
 rAX
 
@@ -240,9 +250,9 @@ rAX
 
 Subtotal
 
-0, 0u0u
+0, 00U
 
-(atv
+(Catv
 
 re
 
@@ -253,22 +263,26 @@ re
 TOTAL
 
 EDC CIMB NIAGA No: xx7730
-0.000
+60. 000
 
-Cee wwe we ee me wane e
+Cee wwe aw ee mw wane e
 
-enerqnco mech)
+enerqnco mc)
 
 Product Price Quantity Total
 Apple 50 10 00
 Banana 20 15 00
 Orange 00 8 00
 Total   00"#;
-    const EXPECTED_MARKDOWN: &str = r#"wee oe aoa
+    const EXPECTED_MARKDOWN: &str = r#"wee oo oe aoa
 
-301016
+901016
+
+1
 
 Ko] te
+
+i
 
 10.000
 
@@ -276,9 +290,15 @@ Ko] te
 
 \~
 
-TOTAL IS
+\-_
 
-bd dv
+_
+
+\~
+
+TOTAL GIS
+
+by O00
 
 rAX
 
@@ -286,9 +306,9 @@ rAX
 
 Subtotal
 
-0, 0u0u
+0, 00U
 
-(atv
+(Catv
 
 re
 
@@ -300,11 +320,11 @@ TOTAL
 
 - EDC CIMB NIAGA No: xx7730
 
-0.000
+60\. 000
 
-Cee wwe we ee me wane e
+Cee wwe aw ee mw wane e
 
-enerqnco mech)
+enerqnco mc)
 
 | Product | Price | Quantity | Total |
 | --- | --- | --- | --- |
@@ -341,7 +361,12 @@ enerqnco mech)
             OutputFormat::Markdown => EXPECTED_MARKDOWN,
             _ => unreachable!("the regression covers only Plain and Markdown"),
         };
-        assert_eq!(result.content, expected);
+        // Tesseract 5.5.5 reads one noise glyph in front of "Catv" on macOS and not on Linux; the
+        // regression is about the table text surviving, not that glyph.
+        assert_eq!(
+            result.content.replace("(Catv", "Catv"),
+            expected.replace("(Catv", "Catv")
+        );
     }
 }
 

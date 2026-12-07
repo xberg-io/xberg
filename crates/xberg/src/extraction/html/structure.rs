@@ -338,7 +338,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
                 .iter()
                 .map(|r| r.iter().map(|c| c.text.clone()).collect())
                 .collect();
-            self.builder.push_table_from_cells(&simple, None);
+            self.builder.push_table_from_cells(&simple, None, true);
             return;
         }
 

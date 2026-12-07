@@ -312,7 +312,7 @@ async fn should_keep_issue_3505_source_typed_script_tags_in_cells_as_text() {
     assert_eq!(result.tables[0].cells[1], ["<sub>x</sub> H2"]);
     assert_eq!(
         result.content.trim(),
-        "| Value |\n| --- |\n| \\<sub\\>x\\</sub\\> H<sub>2</sub> |"
+        "| Value |\n| --- |\n| \\<sub>x\\</sub> H<sub>2</sub> |"
     );
 }
 

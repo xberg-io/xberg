@@ -865,6 +865,20 @@ pub(crate) fn multi_cell_token_rows(
         .collect()
 }
 
+/// How many rows of `words` hold a cell token, under the row model of [`multi_cell_token_rows`]:
+/// every line of the region, not only its multi-cell lines. ~keep
+#[cfg(feature = "pdf")]
+pub(crate) fn text_row_count(words: &[HocrWord], row_threshold_ratio: f64) -> usize {
+    if words.is_empty() {
+        return 0;
+    }
+    let row_positions = table_row_positions(words, row_threshold_ratio, median_word_height(words));
+    cell_token_rows(words, &row_positions)
+        .iter()
+        .filter(|row| !row.is_empty())
+        .count()
+}
+
 /// Minimum number of rows whose non-leading words share a left edge before that edge counts as
 /// a column boundary the cell merge must not cross (xberg-io/xberg#2140).
 const COLUMN_EDGE_MIN_ROWS: usize = 8;

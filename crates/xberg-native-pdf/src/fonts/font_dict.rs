@@ -4656,7 +4656,16 @@ impl FontInfo {
         let result = self
             .char_to_unicode_uncached(char_code)
             .map(|s| expand_ligature_forms(&normalize_cjk_radical_forms(&s)))
-            .map(|s| s.replace(crate::LOST_SYMBOL_GLYPH_MARKER, "\u{FFFD}"));
+            .map(|s| s.replace(crate::LOST_SYMBOL_GLYPH_MARKER, "\u{FFFD}"))
+            // A symbol font's bracket pieces read as the Unicode pieces they draw, for every
+            // reader of the decode (span text, the byte table, the rasterizer). ~keep
+            .map(|s| {
+                if self.is_symbol_font() {
+                    super::symbol_brackets::normalize_brackets(&s)
+                } else {
+                    s
+                }
+            });
         let output = f(result.as_deref());
         if let Ok(mut memo) = self.type0_unicode_memo.write() {
             memo.insert(char_code, result);

@@ -41,6 +41,8 @@ mod mixed_plain;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+use super::document::heuristically_restructured_ocr_pages_with_furniture_strip;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::document::{
     accepted_ocr_page_replacements, apply_ocr_page_replacements, apply_ocr_text_list_fallback,
@@ -102,11 +104,11 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PreRenderedPageGeometry, XObjectRecoveryOutcome,
-    clone_rgb_for_png_encode, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
+    fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited, page_dimensions_pt,
+    page_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
     recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
-    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, share_rendered_page_images,
-    single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
+    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
+    share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
     whole_page_raster_for_ocr_page,
 };
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1432,15 +1434,15 @@ struct MixedOcrRouting {
     allow_khmer_hint: bool,
 }
 
-/// Run the cross-page furniture pass over the mixed route's fallback paragraphs in one
-/// frame: page points.
+/// Run the cross-page furniture pass over the mixed route's OCR paragraphs in one frame:
+/// page points.
 ///
 /// `ocr_page_paragraphs` still carries raster-pixel geometry for every page recognition
 /// read from a raster (`ocr_raster_by_page`), while `page_heights` and the horizontal
 /// normalizer that `strip_repeating_text_from_pages` derives from the boxes are in points.
 /// Each such page is scaled into points before the strip and back afterwards, so the
 /// caller's rebuild keeps the frame it already expects.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn strip_fallback_furniture_in_page_points(
     pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
     page_numbers: &[u32],
@@ -3383,11 +3385,11 @@ impl MixedOcrContext<'_> {
         // bounded by `batch_size` above, which free memory decides. ~keep
         validate_png_encode_pages_individually(page_images.iter().map(|(_, image)| image.as_ref()), security_limits)?;
         for (page_idx, image) in page_images {
-            let rgb = clone_rgb_for_png_encode(image, security_limits)?;
+            let rgb = rgb_for_png_encode(image, security_limits)?;
             let (w, h) = rgb.dimensions();
             let mut buf = Cursor::new(Vec::new());
             PngEncoder::new(&mut buf)
-                .write_image(&rgb, w, h, image::ColorType::Rgb8.into())
+                .write_image(rgb.as_raw(), w, h, image::ColorType::Rgb8.into())
                 .map_err(|e| crate::XbergError::Parsing {
                     message: format!("Failed to encode page {} raster: {}", page_idx + 1, e),
                     source: None,
@@ -4642,11 +4644,11 @@ fn encode_one_page(
     image: &image::DynamicImage,
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
-    let rgb = clone_rgb_for_png_encode(image, security_limits)?;
+    let rgb = rgb_for_png_encode(image, security_limits)?;
     let (w, h) = rgb.dimensions();
     let mut buf = Cursor::new(Vec::new());
     PngEncoder::new(&mut buf)
-        .write_image(&rgb, w, h, image::ColorType::Rgb8.into())
+        .write_image(rgb.as_raw(), w, h, image::ColorType::Rgb8.into())
         .map_err(|e| crate::XbergError::Parsing {
             message: format!("Failed to encode page {} for OCR: {}", page_idx + 1, e),
             source: None,
@@ -5232,11 +5234,28 @@ impl MixedOcrContext<'_> {
         let page_heights_for_heuristic = (0..self.page_count)
             .map(|page_index| page_dimensions_pt(&self.render_doc, page_index).1)
             .collect::<Vec<_>>();
-        let mut split_pages = heuristically_restructured_ocr_pages(
+        // Raster-read pages hold pixel boxes against these point heights, so the furniture pass
+        // runs in page points; the heuristic's output keeps the raster frame the rebuild expects
+        // (#3898).
+        let mut split_pages = heuristically_restructured_ocr_pages_with_furniture_strip(
             &pages_for_heuristic,
-            &page_heights_for_heuristic,
             &tables_for_heuristic,
             self.config,
+            |pages, filter| {
+                strip_fallback_furniture_in_page_points(
+                    pages,
+                    &ocr_page_numbers,
+                    &self.ocr_raster_by_page,
+                    |page_number| {
+                        self.structured_ocr_pages
+                            .get(&page_number)
+                            .is_some_and(|existing| detached_mixed_frame::read_sideways(&existing.metadata))
+                    },
+                    |page_number| page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize),
+                    &page_heights_for_heuristic,
+                    filter,
+                );
+            },
         )
         .map(|combined_doc| split_document_global_ocr_structure_by_page(combined_doc, &ocr_page_numbers))
         .unwrap_or_default();
@@ -10739,6 +10758,53 @@ mod mixed_fallback_furniture_tests {
             pages[0][0].block_bbox, header_bbox,
             "the surviving header geometry must be back in the raster frame"
         );
+    }
+
+    /// #3898: the mixed route hands the document-global heuristic raster-pixel paragraphs
+    /// (300 dpi, 2550x3300 for a 612x792pt page) with page heights in points. Read against
+    /// 792pt, a form line at pixel y 1600 sits in the top band, so repeating on every page
+    /// it was dropped as running furniture from all but the first.
+    #[test]
+    fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
+        let page_numbers = [1u32, 2, 3, 4];
+        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (2550, 3300))).collect();
+        let pages: Vec<Vec<PdfParagraph>> = page_numbers
+            .iter()
+            .map(|&page_number| {
+                let mut heading = paragraph(
+                    &format!("Intake Section {page_number}"),
+                    (300.0, 2700.0, 1500.0, 2760.0),
+                );
+                heading.heading_level = Some(2);
+                vec![
+                    heading,
+                    paragraph(body_text(page_number as usize - 1), (300.0, 2400.0, 2250.0, 2600.0)),
+                    paragraph("Field 4:", (300.0, 1600.0, 600.0, 1640.0)),
+                ]
+            })
+            .collect();
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            content_filter: Some(ContentFilterConfig::default()),
+            ..ExtractionConfig::default()
+        };
+
+        let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |pages, filter| {
+            strip_fallback_furniture_in_page_points(
+                pages,
+                &page_numbers,
+                &raster,
+                |_| false,
+                |_| (612.0, 792.0),
+                &[792.0; 4],
+                filter,
+            );
+        })
+        .expect("pages that already carry headings are assembled once the furniture pass ran");
+
+        let plain = crate::rendering::render_plain(&doc);
+        assert_eq!(plain.matches("Field 4:").count(), 4, "{plain}");
+        assert_eq!(plain.matches("Intake Section").count(), 4, "{plain}");
     }
 }
 

@@ -286,13 +286,39 @@ fn ends_with_sentence_terminator(para: &PdfParagraph) -> bool {
     )
 }
 
+/// The `•` and `·` glyphs of each paragraph in reading order, as the source drew them.
+///
+/// Text repair maps `•` to `·`, so this is read before it and handed to
+/// [`split_embedded_list_items_with_sources`]. ~keep
+pub(super) fn source_bullet_glyphs(paragraphs: &[PdfParagraph]) -> Vec<Vec<char>> {
+    paragraphs
+        .iter()
+        .map(|para| {
+            para.lines
+                .iter()
+                .flat_map(|line| line.segments.iter())
+                .flat_map(|segment| segment.text.chars())
+                .filter(|character| matches!(character, '\u{2022}' | '\u{00B7}'))
+                .collect()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(super) fn split_embedded_list_items(paragraphs: &mut Vec<PdfParagraph>) {
+    split_embedded_list_items_with_sources(paragraphs, &[]);
+}
+
 /// Split paragraphs that contain embedded bullet characters (e.g. `•`) into separate list items.
 ///
 /// Structure tree pages sometimes merge all text into one block with inline bullets.
 /// This splits "text before • item1 • item2" into separate paragraphs.
-pub(super) fn split_embedded_list_items(paragraphs: &mut Vec<PdfParagraph>) {
+///
+/// `source_glyphs` holds each paragraph's [`source_bullet_glyphs`]; a paragraph without them
+/// treats every glyph as a possible marker.
+pub(super) fn split_embedded_list_items_with_sources(paragraphs: &mut Vec<PdfParagraph>, source_glyphs: &[Vec<char>]) {
     let old = std::mem::take(paragraphs);
-    for para in old {
+    for (index, para) in old.into_iter().enumerate() {
         if para.heading_level.is_some() || para.is_list_item || para.is_code_block || para.is_formula {
             paragraphs.push(para);
             continue;
@@ -307,6 +333,9 @@ pub(super) fn split_embedded_list_items(paragraphs: &mut Vec<PdfParagraph>) {
             .join(" ");
 
         let mut separators = embedded_bullet_positions(&full_text);
+        if let Some(glyphs) = source_glyphs.get(index) {
+            drop_middle_dots_inside_rows(&mut separators, &full_text, &para, glyphs);
+        }
         if let Some(row_markers) = numeric_list_row_markers(&para, &full_text) {
             separators.extend(row_markers);
             separators.sort_unstable();
@@ -343,6 +372,48 @@ pub(super) fn split_embedded_list_items(paragraphs: &mut Vec<PdfParagraph>) {
             }
         }
     }
+}
+
+/// Drop the separators the source drew as a middle dot after text on the same row.
+///
+/// A middle dot between the fields of one row separates them: the `Stadt Musterstadt ·
+/// Marktplatz 1 · 12345 Musterstadt` return address of a German letter, a footer or a
+/// breadcrumb was split into list items (GH#3905). A middle dot that opens a row still marks an
+/// item, and so does a `•` anywhere. When the glyph count no longer matches the source, the
+/// positions cannot be matched up and every separator is kept. ~keep
+fn drop_middle_dots_inside_rows(separators: &mut Vec<usize>, text: &str, para: &PdfParagraph, source_glyphs: &[char]) {
+    let glyph_positions: Vec<usize> = text
+        .match_indices(['\u{2022}', '\u{00B7}'])
+        .map(|(position, _)| position)
+        .collect();
+    if glyph_positions.len() != source_glyphs.len() {
+        return;
+    }
+    let row_openings = line_opening_positions(para);
+    separators.retain(|position| {
+        let drawn_as_middle_dot = glyph_positions
+            .binary_search(position)
+            .is_ok_and(|ordinal| source_glyphs[ordinal] == '\u{00B7}');
+        !drawn_as_middle_dot || row_openings.contains(position)
+    });
+}
+
+/// Byte offsets, in the paragraph's space-joined segment text, of each line's first visible
+/// character.
+fn line_opening_positions(para: &PdfParagraph) -> Vec<usize> {
+    let mut positions = Vec::with_capacity(para.lines.len());
+    let mut line_start = 0;
+    for line in para.lines.iter().filter(|line| !line.segments.is_empty()) {
+        let row = line
+            .segments
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        positions.push(line_start + row.len() - row.trim_start().len());
+        line_start += row.len() + 1;
+    }
+    positions
 }
 
 /// Byte offsets of the bullet glyphs in `text` that separate list items.
@@ -1619,5 +1690,58 @@ mod tests {
             );
             assert_eq!(segments[0].text, expected);
         }
+    }
+
+    /// GH#3905: a middle dot the source drew between the fields of one row separates them; a
+    /// bullet the source drew there, which text repair also turned into a middle dot, still
+    /// opens items.
+    #[test]
+    fn source_middle_dots_inside_a_row_do_not_split_it() {
+        let row = "Stadt Musterstadt \u{b7} Marktplatz 1 \u{b7} 12345 Musterstadt";
+        let mut paragraphs = vec![make_body_paragraph(row, 10.0)];
+        split_embedded_list_items_with_sources(&mut paragraphs, &[vec!['\u{b7}', '\u{b7}']]);
+        assert_eq!(paragraphs.len(), 1);
+        assert!(!paragraphs[0].is_list_item);
+        assert_eq!(paragraphs[0].lines[0].segments[0].text, row);
+
+        let mut paragraphs = vec![make_body_paragraph(row, 10.0)];
+        split_embedded_list_items_with_sources(&mut paragraphs, &[vec!['\u{2022}', '\u{2022}']]);
+        let texts: Vec<_> = paragraphs
+            .iter()
+            .map(|paragraph| (paragraph.is_list_item, paragraph.lines[0].segments[0].text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (false, "Stadt Musterstadt"),
+                (true, "Marktplatz 1"),
+                (true, "12345 Musterstadt")
+            ]
+        );
+    }
+
+    #[test]
+    fn source_middle_dots_that_open_rows_still_split_items() {
+        let mut paragraph = make_body_paragraph("Options", 10.0);
+        paragraph
+            .lines
+            .extend(make_body_paragraph_at("\u{b7} Static analysis", 10.0, 688.0).lines);
+        paragraph
+            .lines
+            .extend(make_body_paragraph_at("\u{b7} Dynamic analysis", 10.0, 676.0).lines);
+        let mut paragraphs = vec![paragraph];
+        split_embedded_list_items_with_sources(&mut paragraphs, &[vec!['\u{b7}', '\u{b7}']]);
+        let texts: Vec<_> = paragraphs
+            .iter()
+            .map(|paragraph| (paragraph.is_list_item, paragraph.lines[0].segments[0].text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (false, "Options"),
+                (true, "Static analysis"),
+                (true, "Dynamic analysis")
+            ]
+        );
     }
 }

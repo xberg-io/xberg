@@ -135,6 +135,8 @@ impl RerankerEngine {
         }
 
         let batch_size = if batch_size == 0 { 32 } else { batch_size };
+        let max_length = self.tokenizer.get_truncation().map(|t| t.max_length);
+        let batch_size = effective_batch_size(self.head, batch_size, max_length);
 
         let mut all_scores = Vec::with_capacity(documents.len());
 
@@ -279,6 +281,26 @@ impl RerankerEngine {
     }
 }
 
+/// Vocabulary width of the Qwen3 ONNX graph, which emits logits at every position.
+const QWEN3_VOCAB_SIZE: usize = 151_669;
+
+/// Upper bound on the `[batch, seq, vocab]` f32 logits tensor of one Qwen3 batch (1 GiB).
+const QWEN3_LOGIT_BUDGET_BYTES: usize = 1 << 30;
+
+/// Sequence length assumed when the tokenizer carries no truncation limit.
+const QWEN3_DEFAULT_MAX_LENGTH: usize = 512;
+
+/// Rows per ONNX run: the requested size, lowered for the Qwen3 head so its logits tensor stays
+/// within [`QWEN3_LOGIT_BUDGET_BYTES`]. The published graph computes vocabulary logits at every
+/// position, so memory scales with `batch * seq * vocab`. Always at least one row.
+fn effective_batch_size(head: RerankerHead, requested: usize, max_length: Option<usize>) -> usize {
+    if head != RerankerHead::Qwen3Generative {
+        return requested;
+    }
+    let row_bytes = max_length.unwrap_or(QWEN3_DEFAULT_MAX_LENGTH).max(1) * QWEN3_VOCAB_SIZE * size_of::<f32>();
+    requested.min((QWEN3_LOGIT_BUDGET_BYTES / row_bytes).max(1))
+}
+
 /// Output names a reranker may expose its scores under, best first. A model with a single output
 /// uses it regardless of name; otherwise the first output is the fallback.
 const RERANK_OUTPUT_PRECEDENCE: &[&str] = &["logits"];
@@ -375,6 +397,25 @@ fn qwen3_scores(
 mod tests {
     use super::super::sigmoid_f32 as sigmoid;
     use super::*;
+
+    #[test]
+    fn qwen3_batch_cap_bounds_logit_memory_at_default_max_length() {
+        let cap = effective_batch_size(RerankerHead::Qwen3Generative, 32, Some(512));
+        assert_eq!(cap, 3);
+        assert!(cap * 512 * QWEN3_VOCAB_SIZE * 4 <= QWEN3_LOGIT_BUDGET_BYTES);
+    }
+
+    #[test]
+    fn qwen3_batch_cap_never_exceeds_the_request_and_never_reaches_zero() {
+        assert_eq!(effective_batch_size(RerankerHead::Qwen3Generative, 2, Some(512)), 2);
+        assert_eq!(effective_batch_size(RerankerHead::Qwen3Generative, 32, Some(8192)), 1);
+        assert_eq!(effective_batch_size(RerankerHead::Qwen3Generative, 32, None), 3);
+    }
+
+    #[test]
+    fn cross_encoder_batch_size_is_not_capped() {
+        assert_eq!(effective_batch_size(RerankerHead::CrossEncoder, 32, Some(512)), 32);
+    }
 
     #[test]
     fn reranker_engine_is_send_and_sync() {

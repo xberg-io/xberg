@@ -988,6 +988,26 @@ mod tests {
         );
     }
 
+    /// A symbol font's bracket pieces decode to the Unicode pieces they draw, for the code lookup and
+    /// for a whole string; a text font keeps the code points its map gives.
+    #[test]
+    fn a_symbol_font_decodes_its_private_use_bracket_pieces_to_unicode_pieces() {
+        let map = b"beginbfchar\n<41> <F8EB>\n<42> <F8EC>\n<43> <F8ED>\nendbfchar";
+        let font = |name: &str| FontInfo {
+            base_font: name.to_string(),
+            subtype: "Type1".to_string(),
+            encoding: Encoding::Standard("WinAnsiEncoding".to_string()),
+            to_unicode: Some(crate::fonts::cmap::LazyCMap::new(map.to_vec())),
+            ..symbol_font(name)
+        };
+        let decode = |name: &str| decode_text_to_unicode(b"ABC", Some(&font(name)), DecodePolicy::default(), None);
+        assert_eq!(font("FDXEPR+Symbol").char_to_unicode(0x41).as_deref(), Some("\u{239B}"));
+        assert_eq!(decode("FDXEPR+Symbol"), "\u{239B}\u{239C}\u{239D}");
+        assert_eq!(decode("SymbolMT"), "\u{239B}\u{239C}\u{239D}");
+        assert_eq!(decode("ABCDEF+SymbolicMath"), "\u{239B}\u{239C}\u{239D}");
+        assert_eq!(decode("HIOWEK+TimesNewRomanPSMT"), "\u{F8EB}\u{F8EC}\u{F8ED}");
+    }
+
     /// A tally with no drops has no warning to report.
     #[test]
     fn empty_tally_builds_no_warning() {

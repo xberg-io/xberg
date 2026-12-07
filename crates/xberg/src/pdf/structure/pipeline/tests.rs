@@ -5569,6 +5569,110 @@ fn an_oversized_lone_bracket_does_not_base_a_body_size_script() {
     );
 }
 
+/// A delimiter drawn at most 5% above the body size is the body's own bracket; a larger one is
+/// Word's stretchy delimiter. The bracket at 1.04 times the body keeps its script and the one at
+/// 1.06 times does not.
+#[test]
+fn a_bracket_decides_oversized_by_the_five_percent_margin_over_the_body() {
+    let run = |text: &str, font_size: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: 700.0 - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: 700.0,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("when ", 12.0);
+    let script = run("M", 12.0);
+    let near = run("(", 12.48);
+    let segments = [&body, &near, &script];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket 1.04 times the body is the body's own"
+    );
+    let over = run("(", 12.72);
+    let segments = [&body, &over, &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket 1.06 times the body is a stretchy delimiter"
+    );
+    let smaller = run("(", 10.0);
+    let segments = [&body, &smaller, &script];
+    assert!(
+        !is_oversized_bracket_base(&segments, 1, 2),
+        "a bracket smaller than its row's body is never oversized"
+    );
+}
+
+/// The body size counts only the text on the bracket's own row: a larger run set rows away does
+/// not stand in for the body.
+#[test]
+fn text_on_a_far_row_does_not_set_the_body_size_of_a_bracket() {
+    let run = |text: &str, font_size: f32, baseline_y: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: baseline_y - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("when ", 12.0, 700.0);
+    let oversized = run("(", 15.0, 700.0);
+    let script = run("M", 12.0, 700.0);
+    let far_heading = run("Appendix headings set large", 20.0, 600.0);
+    let segments = [&far_heading, &body, &oversized, &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 2, 3),
+        "a heading 100 pt away must not outvote the row's body"
+    );
+}
+
+/// Lone brackets set beside the text are not body text: three of them at the delimiter's size must
+/// not outvote the one-letter body and make the delimiter its own body size.
+#[test]
+fn lone_brackets_on_a_row_do_not_set_its_body_size() {
+    let run = |text: &str, font_size: f32| SegmentData {
+        text: text.to_string(),
+        x: 0.0,
+        y: 700.0 - font_size,
+        width: 10.0,
+        height: font_size,
+        font_size,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: 700.0,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let body = run("a", 12.0);
+    let brackets = [run("(", 15.0), run("(", 15.0), run("(", 15.0)];
+    let script = run("M", 12.0);
+    let segments = [&body, &brackets[0], &brackets[1], &brackets[2], &script];
+    assert!(
+        is_oversized_bracket_base(&segments, 1, 4),
+        "bracket glyphs must not count as the row's body text"
+    );
+}
+
 /// The run nearest a body-size delimiter can be a subscript; the body size is the size that sets
 /// most of the row's non-bracket text, so `(a_{i})^{2}` keeps its exponent.
 #[test]
@@ -6467,7 +6571,7 @@ fn monospace_style_transition_remains_a_boundary() {
     assert_eq!(blocks_to_paragraphs(vec![plain, bold], &[], &[]).len(), 2);
 }
 
-fn line(segments: Vec<SegmentData>) -> PdfLine {
+pub(super) fn line(segments: Vec<SegmentData>) -> PdfLine {
     PdfLine {
         native_scripts: Vec::new(),
         segments,
@@ -6478,7 +6582,7 @@ fn line(segments: Vec<SegmentData>) -> PdfLine {
     }
 }
 
-fn para(lines: Vec<PdfLine>) -> PdfParagraph {
+pub(super) fn para(lines: Vec<PdfLine>) -> PdfParagraph {
     let word_count = PdfParagraph::compute_word_count("", &lines);
     PdfParagraph {
         text: String::new(),
@@ -7470,7 +7574,7 @@ fn process_heuristic_segments(segments: Vec<SegmentData>) -> Vec<PdfParagraph> {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7503,7 +7607,7 @@ fn empty_or_ineligible_layout_hints_use_legacy_page_processing() {
                 use_layout_reading_order: false,
                 hint_validations: Vec::new(),
                 page_width_pts: None,
-                isolated_folio_page_height: None,
+                isolated_folio_frame: None,
                 needs_classify: false,
                 paragraph_gap_ys: paragraph_gap_ys.clone(),
                 include_headers: true,
@@ -7585,7 +7689,7 @@ fn page_width_reaches_layout_reading_order_graph() {
                 use_layout_reading_order: true,
                 hint_validations: Vec::new(),
                 page_width_pts,
-                isolated_folio_page_height: None,
+                isolated_folio_frame: None,
                 needs_classify: false,
                 paragraph_gap_ys: Vec::new(),
                 include_headers: true,
@@ -7664,7 +7768,7 @@ fn stacked_layout_groups_preserve_native_paragraph_assembly() {
             use_layout_reading_order: false,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7703,7 +7807,7 @@ fn bboxless_emitted_table_page_preserves_native_semantics_and_layout_class() {
             use_layout_reading_order: true,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys,
             include_headers: true,
@@ -7743,7 +7847,7 @@ fn emitted_table_page_annotates_caption_without_overriding_native_semantics() {
             use_layout_reading_order: true,
             hint_validations: Vec::new(),
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7862,7 +7966,7 @@ fn test_structure_tree_page_runs_text_repair_before_assembly() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -7880,6 +7984,63 @@ fn test_structure_tree_page_runs_text_repair_before_assembly() {
     assert_eq!(paragraph_text(&output[1]), "first item");
     assert!(output[2].is_list_item);
     assert_eq!(paragraph_text(&output[2]), "second item");
+}
+
+fn process_structure_tree_page(paragraphs: Vec<PdfParagraph>) -> Vec<PdfParagraph> {
+    process_single_page(
+        PageInput {
+            page_index: 0,
+            struct_paragraphs: Some(paragraphs),
+            heuristic_segments: Vec::new(),
+            page_hints: None,
+            table_bboxes: Vec::new(),
+            preserve_native_semantics: false,
+            use_layout_reading_order: false,
+            #[cfg(feature = "layout-detection")]
+            hint_validations: Vec::new(),
+            #[cfg(feature = "layout-detection")]
+            page_width_pts: None,
+            isolated_folio_frame: None,
+            needs_classify: false,
+            paragraph_gap_ys: Vec::new(),
+            include_headers: true,
+            include_footers: true,
+            include_footnotes: false,
+        },
+        &[],
+        None,
+        &TextRepairWitnesses::default(),
+    )
+}
+
+/// GH#3905: the split reads which glyph the source drew before text repair maps `•` to `·`.
+/// Middle dots between the fields of a return-address line keep it whole; bullets in the
+/// same place still open items.
+#[test]
+fn structure_tree_page_keeps_source_middle_dot_rows_and_splits_bullet_rows() {
+    let row = "Stadt Musterstadt \u{b7} Marktplatz 1 \u{b7} 12345 Musterstadt";
+    let output = process_structure_tree_page(vec![para(vec![line(vec![seg(row, 10.0, 320.0)])])]);
+    assert_eq!(output.len(), 1);
+    assert!(!output[0].is_list_item);
+    assert_eq!(paragraph_text(&output[0]), row);
+
+    let output = process_structure_tree_page(vec![para(vec![line(vec![seg(
+        "Stadt Musterstadt \u{2022} Marktplatz 1 \u{2022} 12345 Musterstadt",
+        10.0,
+        320.0,
+    )])])]);
+    let texts: Vec<_> = output
+        .iter()
+        .map(|paragraph| (paragraph.is_list_item, paragraph_text(paragraph)))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (false, "Stadt Musterstadt".to_string()),
+            (true, "Marktplatz 1".to_string()),
+            (true, "12345 Musterstadt".to_string()),
+        ]
+    );
 }
 
 #[test]
@@ -7911,7 +8072,7 @@ fn assigned_sal_heading_survives_merge_when_layout_confirms_it() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: Some(612.0),
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -9645,6 +9806,24 @@ fn finalize_paragraph_keeps_a_letterless_structure_tree_heading() {
     }
 }
 
+/// A full sentence ending in a period is prose even at display scale: the title-scale exemption
+/// from the continuation-word guard must not turn a page's lone 12pt sentence into a heading when
+/// the rest of the document is set smaller.
+#[test]
+fn finalize_paragraph_keeps_a_display_scale_sentence_as_prose() {
+    let heading_map = vec![(12.0, Some(1)), (8.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let sentence = seg_at(
+        "The second page contains a separate native paragraph about the town library.",
+        40.0,
+        720.0,
+        12.0,
+        false,
+    );
+    let para = finalize_paragraph(&[&sentence], &heading_map, &gap_info).expect("paragraph");
+    assert_eq!(para.heading_level, None);
+}
+
 /// 2212.11694 sets each word of its 14pt bold title as its own run on one baseline; the
 /// bold-title test counted runs, not visual lines, and the title stayed bold prose.
 #[test]
@@ -9790,7 +9969,7 @@ fn non_bold_numbered_line_above_body_size_stays_a_list_item() {
 
 /// Paragraph carrying real geometry, for the page-number validation tests.
 /// `y` is a PDF-space bottom coordinate on a 792pt page.
-fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
+pub(super) fn positioned_para(text: &str, x: f32, y: f32) -> PdfParagraph {
     let segment = seg_at(text, x, y, 12.0, false);
     let mut paragraph = para(vec![line(vec![segment])]);
     paragraph.text = text.to_string();
@@ -10077,7 +10256,7 @@ fn should_classify_untagged_bold_body_size_paragraphs_on_tagged_pages() {
             hint_validations: Vec::new(),
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: true,
             paragraph_gap_ys: Vec::new(),
             include_headers: true,
@@ -11268,7 +11447,7 @@ fn test_heuristic_path_merges_font_split_continuation() {
             hint_validations: vec![],
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: vec![],
             include_headers: true,
@@ -11325,7 +11504,7 @@ fn test_heuristic_path_does_not_merge_terminated_sentences() {
             hint_validations: vec![],
             #[cfg(feature = "layout-detection")]
             page_width_pts: None,
-            isolated_folio_page_height: None,
+            isolated_folio_frame: None,
             needs_classify: false,
             paragraph_gap_ys: vec![],
             include_headers: true,
@@ -11853,6 +12032,21 @@ fn should_honor_header_and_footer_flags_independently_for_geometric_page_numbers
 fn content_loss_should_still_recognize_a_line_leading_middle_dot_marker() {
     assert!(looks_like_list_item("· first substantial item"));
     assert!(looks_like_list_item("• another substantial item"));
+}
+
+/// GH#3904: lines opening with a German date are text; numbered lines stay list items.
+#[test]
+fn a_line_opening_with_a_german_date_is_not_a_list_item() {
+    for date_line in [
+        "14. März: Tag der offenen Tür",
+        "21. März: Bürgerversammlung",
+        "4. April: Frühjahrsputz im Stadtpark",
+    ] {
+        assert!(!looks_like_list_item(date_line), "{date_line}");
+    }
+    for item in ["1. Item", "2. Item", "32. März und April"] {
+        assert!(looks_like_list_item(item), "{item}");
+    }
 }
 
 #[test]
@@ -12468,18 +12662,18 @@ fn isolated_folio_header_preserves_heading_and_adjacent_prose() {
 
     let mut title_page = page.clone();
     title_page[0].heading_level = Some(1);
-    classify_isolated_folio_header(&mut title_page, 738.0);
+    classify_isolated_folio_header(&mut title_page, PageBandFrame::from_height(738.0));
     assert_eq!(title_page[0].layout_class, None);
     assert_eq!(title_page[0].heading_level, Some(1));
 
     let mut ordinary_page = page.clone();
     ordinary_page[0].lines[1].segments[0].is_italic = false;
-    classify_isolated_folio_header(&mut ordinary_page, 738.0);
+    classify_isolated_folio_header(&mut ordinary_page, PageBandFrame::from_height(738.0));
     assert_eq!(ordinary_page[0].layout_class, None);
 
     let mut numbered_entry = page.clone();
     numbered_entry[0].lines[1].segments[0].text = "The Nature of Dynamic Capabilities".into();
-    classify_isolated_folio_header(&mut numbered_entry, 738.0);
+    classify_isolated_folio_header(&mut numbered_entry, PageBandFrame::from_height(738.0));
     assert_eq!(numbered_entry[0].layout_class, None);
     assert_eq!(numbered_entry[0].heading_level, None);
     assert_eq!(numbered_entry[0].lines[0].segments[0].text, "1116");
@@ -12493,7 +12687,7 @@ fn isolated_folio_header_preserves_heading_and_adjacent_prose() {
     assert_eq!(without_page_geometry.len(), 2);
     assert_eq!(without_page_geometry[0].lines.len(), 3);
 
-    merge_native_continuations(&mut page, &[], Some(738.0));
+    merge_native_continuations(&mut page, &[], Some(PageBandFrame::from_height(738.0)));
     assert_eq!(page.len(), 3);
     assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader));
     assert_eq!(page[1].text, title_page[1].text);
@@ -12579,7 +12773,7 @@ fn isolated_folio_header_does_not_exempt_model_classified_first_paragraph() {
     super::super::layout_classify::annotate_layout_classes(&mut page, std::slice::from_ref(&hint), 0.5, 0.2);
     assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader));
 
-    let accepted = merge_native_continuations(&mut page, &[], Some(738.0));
+    let accepted = merge_native_continuations(&mut page, &[], Some(PageBandFrame::from_height(738.0)));
     assert_eq!(accepted, None);
     hint.class_name = LayoutHintClass::Text;
     annotate_native_layout_classes(&mut page, &[hint], accepted);
@@ -13135,7 +13329,7 @@ fn issue_3650_page_box_pdf(width: f32, height: f32) -> xberg_native_pdf::PdfDocu
 
 /// Page boxes whose CropBox starts at `bottom`, so the visible region is
 /// `(0, bottom, width, top)` while `top` stays the MediaBox height.
-fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
+pub(super) fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_native_pdf::PdfDocument {
     use lopdf::{Document, Object, dictionary};
 
     let mut document = Document::with_version("1.4");
@@ -13172,7 +13366,7 @@ fn issue_3650_page_box_with_crop(width: f32, bottom: f32, top: f32) -> xberg_nat
     xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("open synthetic page boxes")
 }
 
-fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
+pub(super) fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStructureConfig<'static> {
     SegmentStructureConfig {
         k_clusters: 4,
         tables: &[],
@@ -13205,7 +13399,7 @@ fn issue_3650_config(include_headers: bool, include_footers: bool) -> SegmentStr
     }
 }
 
-fn issue_3650_document(
+pub(super) fn issue_3650_document(
     pdf: &xberg_native_pdf::PdfDocument,
     pages: Vec<Vec<SegmentData>>,
     include_headers: bool,
