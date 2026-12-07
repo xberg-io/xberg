@@ -5,10 +5,13 @@ use super::stack_management::check_wasm_size_limit;
 use super::stack_management::{html_requires_large_stack, run_on_dedicated_stack};
 use crate::core::config::OutputFormat as XbergOutputFormat;
 use crate::error::{Result, XbergError};
-use crate::types::HtmlMetadata;
+use crate::types::{HtmlMetadata, ProcessingWarning};
 use html_to_markdown_rs::options::NewlineStyle;
 use html_to_markdown_rs::types::TableData;
-use html_to_markdown_rs::{ConversionOptions, InlineImage, OutputFormat as LibOutputFormat, convert as convert_html};
+use html_to_markdown_rs::{
+    ConversionOptions, InlineImage, OutputFormat as LibOutputFormat, ProcessingWarning as ConversionWarning,
+    convert as convert_html,
+};
 
 /// Map Xberg OutputFormat to html-to-markdown-rs OutputFormat.
 pub(crate) fn map_output_format(format: XbergOutputFormat) -> LibOutputFormat {
@@ -66,6 +69,22 @@ pub(crate) fn resolve_conversion_options(
     opts
 }
 
+/// Record every non-fatal diagnostic the conversion library returned as a `ProcessingWarning`.
+///
+/// The library still returns `Ok` when it skips content, for example the nodes below its DOM
+/// depth limit, and reports the loss only in `ConversionResult::warnings` (#3919). `context` names
+/// the conversion in the message, such as `"HTML conversion"` or the spine item it came from.
+pub(crate) fn push_conversion_warnings(
+    accumulated: &mut Vec<ProcessingWarning>,
+    source: &'static str,
+    context: &str,
+    warnings: &[ConversionWarning],
+) {
+    for warning in warnings {
+        crate::core::diagnostics::push_warning(accumulated, source, format!("{context}: {}", warning.message));
+    }
+}
+
 /// Convert HTML with optional configuration and output format.
 ///
 /// Uses sensible defaults if no configuration is provided:
@@ -96,7 +115,7 @@ pub fn convert_html_to_markdown(
     options: Option<ConversionOptions>,
     output_format: Option<XbergOutputFormat>,
 ) -> Result<String> {
-    let (content, _, _, _) = convert_html_to_markdown_with_tables(html, options, output_format)?;
+    let (content, _, _, _, _) = convert_html_to_markdown_with_tables(html, options, output_format)?;
     Ok(content)
 }
 
@@ -122,15 +141,16 @@ pub fn convert_html_to_markdown(
 ///
 /// # Returns
 ///
-/// A tuple of (markdown/djot content, optional metadata), or an error if conversion fails
+/// A tuple of (markdown/djot content, optional metadata, conversion warnings), or an error if
+/// conversion fails
 #[cfg(any(feature = "office", test))]
 pub(crate) fn convert_html_to_markdown_with_metadata(
     html: &str,
     options: Option<ConversionOptions>,
     output_format: Option<XbergOutputFormat>,
-) -> Result<(String, Option<HtmlMetadata>)> {
-    let (content, metadata, _, _) = convert_html_to_markdown_with_tables(html, options, output_format)?;
-    Ok((content, metadata))
+) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
+    let (content, metadata, _, _, warnings) = convert_html_to_markdown_with_tables(html, options, output_format)?;
+    Ok((content, metadata, warnings))
 }
 
 /// Convert HTML to markdown/djot/plain with metadata, structured tables, and document structure.
@@ -139,7 +159,8 @@ pub(crate) fn convert_html_to_markdown_with_metadata(
 /// `extract_metadata: true`, and `extract_images: true` to capture content, metadata,
 /// structured table data, and the full semantic document tree in one pass.
 ///
-/// Returns `(content, optional_metadata, tables, optional_document_structure)`.
+/// Returns `(content, optional_metadata, tables, optional_document_structure, warnings)`; the
+/// warnings name content the conversion skipped or degraded (see [`push_conversion_warnings`]).
 #[allow(clippy::type_complexity)]
 pub(crate) fn convert_html_to_markdown_with_tables(
     html: &str,
@@ -150,6 +171,7 @@ pub(crate) fn convert_html_to_markdown_with_tables(
     Option<HtmlMetadata>,
     Vec<TableData>,
     Option<html_to_markdown_rs::types::DocumentStructure>,
+    Vec<ConversionWarning>,
 )> {
     check_wasm_size_limit(html)?;
 
@@ -177,6 +199,7 @@ fn convert_single_pass(
     Option<HtmlMetadata>,
     Vec<TableData>,
     Option<html_to_markdown_rs::types::DocumentStructure>,
+    Vec<ConversionWarning>,
 )> {
     let result =
         convert_html(html, Some(options)).map_err(|e| XbergError::parsing(format!("HTML conversion failed: {}", e)))?;
@@ -189,7 +212,7 @@ fn convert_single_pass(
     let tables = extract_tables_from_document(&result);
     let content = result.content.unwrap_or_default();
 
-    Ok((content, metadata, tables, result.document))
+    Ok((content, metadata, tables, result.document, result.warnings))
 }
 
 /// Extract `TableData` entries from the document structure's Table nodes.
@@ -228,8 +251,11 @@ fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionR
 /// Uses a single `convert()` call with `extract_images = true` to collect
 /// inline images embedded in the HTML document. Uses plain text output format
 /// for minimal conversion overhead since only images are needed.
-/// Returns an empty vector when no images are found.
-pub(crate) fn extract_html_inline_images(html: &str, options: Option<ConversionOptions>) -> Result<Vec<InlineImage>> {
+/// Returns an empty vector when no images are found, plus the conversion's warnings.
+pub(crate) fn extract_html_inline_images(
+    html: &str,
+    options: Option<ConversionOptions>,
+) -> Result<(Vec<InlineImage>, Vec<ConversionWarning>)> {
     check_wasm_size_limit(html)?;
 
     let mut opts = options.unwrap_or_default();
@@ -247,13 +273,13 @@ pub(crate) fn extract_html_inline_images(html: &str, options: Option<ConversionO
         return run_on_dedicated_stack(move || {
             let result = convert_html(&html_owned, Some(opts))
                 .map_err(|e| XbergError::parsing(format!("HTML image extraction failed: {}", e)))?;
-            Ok(result.images)
+            Ok((result.images, result.warnings))
         });
     }
 
     let result = convert_html(html, Some(opts))
         .map_err(|e| XbergError::parsing(format!("HTML image extraction failed: {}", e)))?;
-    Ok(result.images)
+    Ok((result.images, result.warnings))
 }
 
 /// Extract only the `<head>` / `<meta>` metadata from an HTML document.
@@ -408,7 +434,8 @@ mod tests {
     #[test]
     fn test_html_with_table_colspan() {
         let html = "<table><tr><th colspan=\"2\">Header</th></tr><tr><td>Data 1</td><td>Data 2</td></tr></table>";
-        let (_markdown, _metadata, tables, _doc) = convert_html_to_markdown_with_tables(html, None, None).unwrap();
+        let (_markdown, _metadata, tables, _doc, _warnings) =
+            convert_html_to_markdown_with_tables(html, None, None).unwrap();
         assert_eq!(tables.len(), 1);
         let table = &tables[0];
         assert_eq!(table.grid.rows, 2);
@@ -471,7 +498,7 @@ mod tests {
   </body>
 </html>"#;
 
-        let (_, metadata) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
+        let (_, metadata, _) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
         let metadata = metadata.expect("metadata should be present");
 
         assert_eq!(
@@ -510,7 +537,7 @@ mod tests {
     fn test_metadata_empty_html() {
         let html = "";
 
-        let (_, metadata) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
+        let (_, metadata, _) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
 
         assert!(
             metadata.is_none() || metadata.as_ref().unwrap().is_empty(),
@@ -529,7 +556,7 @@ mod tests {
   </body>
 </html>"#;
 
-        let (_, metadata) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
+        let (_, metadata, _) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
 
         if let Some(meta) = metadata {
             assert!(
@@ -566,7 +593,7 @@ mod tests {
             "Malformed HTML should be handled gracefully without error"
         );
 
-        let (_, metadata) = result.unwrap();
+        let (_, metadata, _) = result.unwrap();
         assert!(
             metadata.is_some(),
             "An unclosed <title> still yields title metadata from the recovered document"
@@ -589,7 +616,7 @@ mod tests {
   </body>
 </html>"#;
 
-        let (_, metadata) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
+        let (_, metadata, _) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
         let metadata = metadata.expect("metadata should be present");
 
         if let Some(title) = &metadata.title {
@@ -625,7 +652,7 @@ mod tests {
   </body>
 </html>"#;
 
-        let (_, metadata) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
+        let (_, metadata, _) = convert_html_to_markdown_with_metadata(html, None, None).unwrap();
         let metadata = metadata.expect("metadata should be present");
 
         if let Some(title) = &metadata.title {
@@ -678,7 +705,7 @@ mod tests {
             result.err()
         );
 
-        let (markdown, metadata) = result.unwrap();
+        let (markdown, metadata, _) = result.unwrap();
 
         assert!(
             !markdown.is_empty(),
@@ -723,7 +750,7 @@ mod tests {
             result.err()
         );
 
-        let (markdown, metadata) = result.unwrap();
+        let (markdown, metadata, _) = result.unwrap();
 
         assert!(!markdown.is_empty(), "Markdown should be generated");
 
@@ -788,7 +815,8 @@ mod tests {
   </body>
 </html>"#;
 
-        let (content, metadata) = convert_html_to_markdown_with_metadata(html, None, Some(OutputFormat::Djot)).unwrap();
+        let (content, metadata, _) =
+            convert_html_to_markdown_with_metadata(html, None, Some(OutputFormat::Djot)).unwrap();
 
         assert!(content.contains("# Content"));
         assert!(content.contains("*content*"));
@@ -802,7 +830,8 @@ mod tests {
     #[test]
     fn test_document_structure_extraction() {
         let html = r#"<h1>Title</h1><p>Paragraph text.</p><ul><li>Item 1</li><li>Item 2</li></ul>"#;
-        let (_content, _metadata, _tables, doc) = convert_html_to_markdown_with_tables(html, None, None).unwrap();
+        let (_content, _metadata, _tables, doc, _warnings) =
+            convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc = doc.expect("document structure should be present");
         assert!(!doc.nodes.is_empty(), "Should have document nodes");
 
@@ -822,7 +851,7 @@ mod tests {
     fn test_document_structure_with_plain_text() {
         use crate::core::config::OutputFormat;
         let html = r#"<h1>Title</h1><p>Hello world</p>"#;
-        let (content, _metadata, _tables, doc) =
+        let (content, _metadata, _tables, doc, _warnings) =
             convert_html_to_markdown_with_tables(html, None, Some(OutputFormat::Plain)).unwrap();
         assert!(
             !content.is_empty(),
@@ -850,7 +879,8 @@ mod tests {
                 <tr><td>Row1Col1</td><td>Row1Col2</td></tr>
             </table>
         "#;
-        let (_content, _metadata, tables, _doc) = convert_html_to_markdown_with_tables(html, None, None).unwrap();
+        let (_content, _metadata, tables, _doc, _warnings) =
+            convert_html_to_markdown_with_tables(html, None, None).unwrap();
         assert_eq!(tables.len(), 1);
         let table = &tables[0];
         assert_eq!(table.grid.rows, 2);
@@ -880,7 +910,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (content, metadata, _, _) = convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
+        let (content, metadata, _, _, _) = convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
 
         assert!(content.contains("Content Heading"));
 
@@ -912,7 +942,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (content, metadata, _, _) = convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
+        let (content, metadata, _, _, _) = convert_html_to_markdown_with_tables(html, Some(options), None).unwrap();
 
         assert!(content.contains("Content Heading"));
 

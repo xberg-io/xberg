@@ -124,19 +124,28 @@ fn maybe_transcode_utf16(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Extract email content from either .eml or .msg format
+/// Extract email content from either .eml or .msg format, without nested messages.
 pub(crate) fn extract_email_content(
     data: &[u8],
     mime_type: &str,
     fallback_codepage: Option<u32>,
-) -> Result<EmailExtractionResult> {
+) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
     }
 
     match mime_type {
-        "message/rfc822" | "text/plain" => parse_eml_content(data),
-        "application/vnd.ms-outlook" => parse_msg_content(data, fallback_codepage),
+        "message/rfc822" | "text/plain" => parse_eml_content_internal(data, false, None),
+        "application/vnd.ms-outlook" => {
+            let (result, _, warnings) =
+                parse_msg_content_with_nested(data, fallback_codepage, &SecurityLimits::default())?;
+            Ok(ParsedEmailContent {
+                result,
+                nested_messages: Vec::new(),
+                nested_embedded_messages: Vec::new(),
+                warnings,
+            })
+        }
         _ => Err(XbergError::validation(format!(
             "Unsupported email MIME type: {}",
             mime_type
@@ -235,20 +244,31 @@ pub(crate) fn build_email_text_output(result: &EmailExtractionResult) -> String 
     text_parts.join("\n")
 }
 
-pub(crate) fn clean_html_content(html: &str) -> String {
+/// Plain text of an HTML body. Warnings from the HTML conversion go to `warnings` when its
+/// output is the text returned.
+pub(crate) fn clean_html_content(
+    html: &str,
+    #[cfg_attr(not(feature = "html"), allow(unused_variables))] warnings: &mut Vec<ProcessingWarning>,
+) -> String {
     if html.is_empty() {
         return String::new();
     }
 
     #[cfg(feature = "html")]
     {
-        if let Ok(text) = crate::extraction::html::convert_html_to_markdown(
+        if let Ok((text, _, _, _, conversion_warnings)) = crate::extraction::html::convert_html_to_markdown_with_tables(
             html,
             None,
             Some(crate::core::config::OutputFormat::Plain),
         ) {
             let trimmed = text.trim().to_string();
             if !trimmed.is_empty() {
+                crate::extraction::html::push_conversion_warnings(
+                    warnings,
+                    "email",
+                    "HTML body conversion",
+                    &conversion_warnings,
+                );
                 return trimmed;
             }
         }
@@ -342,9 +362,13 @@ mod rtf;
 // private submodules, so a `pub(crate)` item declared inside one is otherwise unreachable
 // from outside `extraction::email` (module-tree privacy gates the path, not just the leaf
 // item). `extractors/email.rs` and `extractors/pst.rs` depend on these names. ~keep
+#[cfg(test)]
+pub(crate) use eml::parse_eml_content;
 use eml::parse_eml_content_internal;
-pub(crate) use eml::{NestedMessagePayload, ParsedEmailContent, parse_eml_content};
-use msg::{parse_msg_content, parse_msg_content_with_nested};
+pub(crate) use eml::{NestedMessagePayload, ParsedEmailContent};
+#[cfg(test)]
+use msg::parse_msg_content;
+use msg::parse_msg_content_with_nested;
 pub(crate) use rtf::{decompress_rtf_compressed, strip_rtf_to_plain_text};
 
 #[cfg(test)]
