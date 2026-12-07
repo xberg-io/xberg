@@ -119,7 +119,7 @@ impl<'doc> TextExtractor<'doc> {
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();
         self.invisible_spans.clear();
-        self.placed_pdf_keep = Self::placed_pdf_text_dominates(content_stream);
+        self.open_placed_page_verdict(content_stream);
 
         extract_log_debug!("Parsing content stream for text extraction");
         self.run_content_stream(content_stream)?;
