@@ -6,6 +6,15 @@
 
 use super::*;
 
+/// Where the page's chars place a run's leading accent and the letters it may sit over, as
+/// `(origin x, glyph width)`; `None` for a glyph they do not place.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct AccentAnchors {
+    pub(super) mark: Option<(f32, f32)>,
+    pub(super) next_letter: Option<(f32, f32)>,
+    pub(super) previous_letter: Option<(f32, f32)>,
+}
+
 impl PdfDocument {
     /// Map a span rectangle (already translated so the page origin is at
     /// `(0, 0)`) through a clockwise page `/Rotate` of `rot` degrees, returning
@@ -547,14 +556,10 @@ impl PdfDocument {
         // the marks as separate `Tj` ops at the base glyph's X
         // coordinate. Without this pass extract_text returns the
         // raw two-glyph order "´Ecole" instead of "École". Whether
-        // an accent sits over a letter is measured on the glyph
-        // origins the page's chars give, so they are stamped first
-        // when a run opens with an accent; the stamp below replaces
-        // them for the final text. ~keep
-        if spans.iter().any(Self::opens_with_spacing_accent) {
-            self.stamp_char_x_offsets(page_index, &mut spans, false);
-        }
-        Self::apply_combining_mark_composition(&mut spans);
+        // an accent sits over a letter is measured on the page's
+        // chars where they place both glyphs. ~keep
+        let anchors = self.leading_accent_anchors(page_index, &spans);
+        Self::apply_combining_mark_composition(&mut spans, &anchors);
 
         // Stamp accurate per-glyph x-origins onto the finalized spans so that
         // `to_chars()` (and thus extract_words / extract_spans /
@@ -868,7 +873,10 @@ impl PdfDocument {
     /// `unicode_normalization::nfc` precompose where it can
     /// ("E\u{0301}" → "É"). The diacritic span is left empty so
     /// downstream rendering skips it.
-    pub(super) fn apply_combining_mark_composition(spans: &mut Vec<crate::layout::TextSpan>) {
+    pub(super) fn apply_combining_mark_composition(
+        spans: &mut Vec<crate::layout::TextSpan>,
+        anchors: &HashMap<usize, AccentAnchors>,
+    ) {
         use unicode_normalization::UnicodeNormalization;
 
         let combining_for = Self::spacing_accent_combining_mark;
@@ -892,13 +900,14 @@ impl PdfDocument {
             if !base.is_alphabetic() {
                 continue;
             }
+            let anchors = anchors.get(&index).copied().unwrap_or_default();
             if let Some(previous) = before.last_mut()
-                && Self::leading_glyph_overprints_previous(previous, span)
+                && Self::leading_glyph_overprints_previous(previous, span, anchors)
             {
-                Self::fold_leading_mark_into_previous(previous, span, combining);
+                Self::fold_leading_mark_into_previous(previous, span, combining, anchors);
                 continue;
             }
-            if !Self::leading_glyph_overprints_next(span) {
+            if !Self::leading_glyph_overprints_next(span, anchors) {
                 continue;
             }
             let rest_start = d.len_utf8() + base.len_utf8();
@@ -964,11 +973,83 @@ impl PdfDocument {
         spans.retain(|s| !s.text.is_empty());
     }
 
+    /// Page-char origins of the leading accent of every run that opens with one, and of the
+    /// letters it may be drawn over: the run's next letter and the previous run's last letter.
+    /// Each glyph is looked up by its character on the run's baseline, nearest where the run
+    /// places it, whatever order the producer drew them in. A glyph the page's chars do not
+    /// place stays `None`.
+    fn leading_accent_anchors(
+        &self,
+        page_index: usize,
+        spans: &[crate::layout::TextSpan],
+    ) -> HashMap<usize, AccentAnchors> {
+        let mut anchors = HashMap::new();
+        if !spans.iter().any(Self::opens_with_spacing_accent) {
+            return anchors;
+        }
+        let Ok(chars) = self.cached_page_chars(page_index) else {
+            return anchors;
+        };
+        for (index, span) in spans.iter().enumerate() {
+            if !Self::opens_with_spacing_accent(span) || !Self::is_horizontal(span) {
+                continue;
+            }
+            let mut glyphs = span.text.chars();
+            let (Some(mark), Some(letter)) = (glyphs.next(), glyphs.next()) else {
+                continue;
+            };
+            let reach = span.font_size.max(1.0);
+            let origin_of = |glyph: char, near: f32| {
+                chars
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.char == glyph
+                            && candidate.rotation_degrees == 0.0
+                            && (candidate.origin_y - span.bbox.y).abs() <= 0.6 * reach
+                            && (candidate.origin_x - near).abs() <= reach
+                    })
+                    .map(|candidate| (candidate.origin_x, candidate.bbox.width))
+                    .min_by(|a, b| (a.0 - near).abs().total_cmp(&(b.0 - near).abs()))
+            };
+            let previous_letter = index
+                .checked_sub(1)
+                .map(|previous| &spans[previous])
+                .and_then(|previous| {
+                    let last = previous.text.chars().next_back()?;
+                    let advance = Self::last_advance(previous)?;
+                    origin_of(last, previous.bbox.x + previous.bbox.width - advance)
+                });
+            anchors.insert(
+                index,
+                AccentAnchors {
+                    mark: origin_of(mark, span.bbox.x),
+                    next_letter: origin_of(letter, span.bbox.x),
+                    previous_letter,
+                },
+            );
+        }
+        anchors
+    }
+
+    fn is_horizontal(span: &crate::layout::TextSpan) -> bool {
+        span.rotation_degrees == 0.0 && span.wmode == 0
+    }
+
+    /// `span`'s per-glyph advances when there is one per character.
+    fn glyph_advances(span: &crate::layout::TextSpan) -> Option<&[f32]> {
+        (span.char_widths.len() == span.text.chars().count()).then_some(span.char_widths.as_slice())
+    }
+
+    fn last_advance(span: &crate::layout::TextSpan) -> Option<f32> {
+        Self::glyph_advances(span)?.last().copied()
+    }
+
     /// Whether an accent whose glyph starts at `mark_x` and advances `mark_advance` is drawn
     /// over the letter glyph at `letter_x` advancing `letter_advance`: the accent's centre
     /// falls inside the letter's box. Centring is how producers place an accent, also over
-    /// a letter narrower than the accent (dotless `ı` under an acute), while a character
-    /// that opens a word (`~half`, `^2`) ends where the next letter starts.
+    /// a letter narrower than the accent (dotless `ı` under an acute) or wider than it
+    /// (TeX's `\"u`, whose accent starts right of the `u`), while a character that opens a
+    /// word (`~half`, `^2`) ends where the next letter starts.
     fn accent_centred_over(mark_x: f32, mark_advance: f32, letter_x: f32, letter_advance: f32, font_size: f32) -> bool {
         let tolerance = 0.02 * font_size.max(1.0);
         let centre = mark_x + 0.5 * mark_advance;
@@ -978,83 +1059,89 @@ impl PdfDocument {
             && centre <= letter_x + letter_advance + tolerance
     }
 
-    /// Glyph origins and advances of `span`, one per character, or `None` without both.
-    fn measured_glyphs(span: &crate::layout::TextSpan) -> Option<(&[f32], &[f32])> {
-        let count = span.text.chars().count();
-        let horizontal = span.rotation_degrees == 0.0 && span.wmode == 0;
-        (horizontal && span.char_x_offsets.len() == count && span.char_widths.len() == count)
-            .then_some((span.char_x_offsets.as_slice(), span.char_widths.as_slice()))
-    }
-
     /// Whether `span`'s first glyph, a spacing accent, is drawn over its second glyph.
     ///
-    /// Measured on the two glyphs' own origins (from the page's chars, see
-    /// `postprocess_spans`), so kerning or tracking elsewhere in the run cannot decide it.
-    /// Without measured origins, or on a rotated or vertical run, nothing is folded.
-    fn leading_glyph_overprints_next(span: &crate::layout::TextSpan) -> bool {
-        let Some((origins, advances)) = Self::measured_glyphs(span) else {
+    /// With both glyphs placed by the page's chars, the accent must be centred over the
+    /// letter, measured on the chars' own glyph widths (a run's advances include the `TJ`
+    /// kern that takes the pen back to the letter). Otherwise the run's own geometry
+    /// decides: an accent drawn over the next letter takes back its advance, so the run's
+    /// advances exceed its box by at least half the accent's or the accent's advance is not
+    /// positive, while `~half` advances the pen and its advances fit its box. A run without
+    /// one advance per glyph cannot be measured and folds, as it always did. A rotated or
+    /// vertical run keeps the accent.
+    fn leading_glyph_overprints_next(span: &crate::layout::TextSpan, anchors: AccentAnchors) -> bool {
+        if !Self::is_horizontal(span) {
+            return false;
+        }
+        if let (Some((mark_x, mark_width)), Some((letter_x, letter_width))) = (anchors.mark, anchors.next_letter) {
+            return Self::accent_centred_over(mark_x, mark_width, letter_x, letter_width, span.font_size);
+        }
+        let Some(advances) = Self::glyph_advances(span) else {
+            return true;
+        };
+        let Some(&mark_advance) = advances.first() else {
             return false;
         };
-        origins.len() >= 2
-            && Self::accent_centred_over(origins[0], advances[0], origins[1], advances[1], span.font_size)
+        let total: f32 = advances.iter().sum();
+        mark_advance <= 0.0 || total - span.bbox.width >= 0.5 * mark_advance
     }
 
     /// Whether `span`'s first glyph, a spacing accent, is drawn over the last letter of
     /// `previous` on the same line: the producer placed it back over the letter before it
-    /// (`(Fro)(¨hlich)`).
-    fn leading_glyph_overprints_previous(previous: &crate::layout::TextSpan, span: &crate::layout::TextSpan) -> bool {
-        let (Some((mark_origins, mark_advances)), Some((letter_origins, letter_advances))) =
-            (Self::measured_glyphs(span), Self::measured_glyphs(previous))
-        else {
+    /// (`(Fro)(¨hlich)`). Glyphs the page's chars do not place are taken where the runs'
+    /// boxes and advances put them.
+    fn leading_glyph_overprints_previous(
+        previous: &crate::layout::TextSpan,
+        span: &crate::layout::TextSpan,
+        anchors: AccentAnchors,
+    ) -> bool {
+        if !Self::is_horizontal(previous) || !Self::is_horizontal(span) {
             return false;
-        };
-        let (Some(&letter_x), Some(&letter_advance)) = (letter_origins.last(), letter_advances.last()) else {
+        }
+        let (Some(&mark_advance), Some(letter_advance)) = (
+            Self::glyph_advances(span).and_then(<[f32]>::first),
+            Self::last_advance(previous),
+        ) else {
             return false;
         };
         let same_line = (previous.bbox.y - span.bbox.y).abs() < previous.font_size.max(span.font_size) * 0.6;
+        let (mark_x, mark_width) = anchors.mark.unwrap_or((span.bbox.x, mark_advance));
+        let (letter_x, letter_width) = anchors
+            .previous_letter
+            .unwrap_or((previous.bbox.x + previous.bbox.width - letter_advance, letter_advance));
         same_line
             && previous.text.chars().next_back().is_some_and(char::is_alphabetic)
-            && Self::accent_centred_over(
-                mark_origins[0],
-                mark_advances[0],
-                letter_x,
-                letter_advance,
-                span.font_size,
-            )
+            && Self::accent_centred_over(mark_x, mark_width, letter_x, letter_width, span.font_size)
     }
 
     /// Move `span`'s leading spacing accent onto the last letter of `previous` as
-    /// `combining`, keeping both spans' per-glyph widths in step with their text.
+    /// `combining`. Only that letter is recomposed, so `previous` keeps one advance per
+    /// character; `span` starts at its next letter and keeps its right edge.
     fn fold_leading_mark_into_previous(
         previous: &mut crate::layout::TextSpan,
         span: &mut crate::layout::TextSpan,
         combining: char,
+        anchors: AccentAnchors,
     ) {
         use unicode_normalization::UnicodeNormalization;
 
-        let letters_before = previous.text.chars().count();
-        let mut composed = std::mem::take(&mut previous.text);
-        composed.push(combining);
-        previous.text = composed.nfc().collect();
-        match previous.text.chars().count() {
-            count if count == letters_before => {}
-            count if count == letters_before + 1 => {
+        if let Some(letter) = previous.text.pop() {
+            let composed: String = [letter, combining].into_iter().nfc().collect();
+            if composed.chars().count() == 2 {
                 previous.char_widths.push(0.0);
-                let last_origin = previous.char_x_offsets.last().copied();
-                previous.char_x_offsets.extend(last_origin);
             }
-            _ => {
-                previous.char_widths.clear();
-                previous.char_x_offsets.clear();
-            }
+            previous.text.push_str(&composed);
         }
+        previous.char_x_offsets.clear();
 
         let mark_advance = span.char_widths.remove(0);
-        span.char_x_offsets.remove(0);
         let mark_len = span.text.chars().next().map_or(0, char::len_utf8);
         span.text.drain(..mark_len);
-        span.bbox.x += mark_advance;
-        span.bbox.width = (span.bbox.width - mark_advance).max(0.0);
+        span.char_x_offsets.clear();
+        let right = span.bbox.x + span.bbox.width;
+        let next_letter_x = anchors.next_letter.map(|(origin, _)| origin);
+        span.bbox.x = next_letter_x.unwrap_or(span.bbox.x + mark_advance).min(right);
+        span.bbox.width = right - span.bbox.x;
     }
 
     /// Substitute ASCII digits and a few punctuation characters in

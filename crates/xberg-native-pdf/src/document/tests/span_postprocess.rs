@@ -560,6 +560,8 @@ fn stamp_with_shared_baseline_rows_matches_per_span_selection() {
     );
 }
 
+use super::super::span_postprocess::AccentAnchors;
+
 fn measured_span(text: &str, origins: &[f32], advances: &[f32]) -> crate::layout::TextSpan {
     let left = origins.iter().copied().fold(f32::INFINITY, f32::min);
     let right = origins
@@ -572,47 +574,87 @@ fn measured_span(text: &str, origins: &[f32], advances: &[f32]) -> crate::layout
         bbox: crate::geometry::Rect::new(left, 98.93, right - left, 8.5),
         font_size: 10.0,
         char_widths: advances.to_vec(),
-        char_x_offsets: origins.to_vec(),
         ..Default::default()
     }
 }
 
-fn composed(mut spans: Vec<crate::layout::TextSpan>) -> Vec<String> {
-    PdfDocument::apply_combining_mark_composition(&mut spans);
+/// Anchors for the run at `index` as `(origin x, glyph width)`: its accent, its next letter
+/// and the previous run's last letter.
+fn anchored(
+    index: usize,
+    mark: (f32, f32),
+    next_letter: (f32, f32),
+    previous_letter: Option<(f32, f32)>,
+) -> HashMap<usize, AccentAnchors> {
+    HashMap::from([(
+        index,
+        AccentAnchors {
+            mark: Some(mark),
+            next_letter: Some(next_letter),
+            previous_letter,
+        },
+    )])
+}
+
+fn composed(mut spans: Vec<crate::layout::TextSpan>, anchors: &HashMap<usize, AccentAnchors>) -> Vec<String> {
+    PdfDocument::apply_combining_mark_composition(&mut spans, anchors);
     spans.into_iter().map(|span| span.text).collect()
 }
 
-/// `plos-journal.pcbi.1010783` p11 draws `Fröhlich` as `(Fro)(¨hlich)`, the diaeresis back
-/// inside the `o`; these are its measured runs.
-#[test]
-fn spacing_accent_over_the_previous_letter_folds_into_that_letter() {
-    let mut spans = vec![
+fn plos_fro_hlich() -> Vec<crate::layout::TextSpan> {
+    vec![
         measured_span("Fro", &[36.0, 40.25, 43.25], &[4.25, 3.0, 4.08]),
         measured_span(
             "\u{a8}hlich",
             &[43.71, 47.65, 51.9, 53.9, 56.06, 59.48],
             &[3.16, 4.25, 2.0, 2.16, 3.42, 4.25],
         ),
-    ];
+    ]
+}
 
-    PdfDocument::apply_combining_mark_composition(&mut spans);
+/// `plos-journal.pcbi.1010783` p11 draws `Fröhlich` as `(Fro)(¨hlich)`, the diaeresis back
+/// inside the `o`; these are its measured runs.
+#[test]
+fn spacing_accent_over_the_previous_letter_folds_into_that_letter() {
+    let mut spans = plos_fro_hlich();
+    let right = spans[1].bbox.x + spans[1].bbox.width;
+
+    PdfDocument::apply_combining_mark_composition(
+        &mut spans,
+        &anchored(1, (43.71, 3.16), (47.65, 4.25), Some((43.25, 4.08))),
+    );
 
     let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
     assert_eq!(texts, ["Fr\u{f6}", "hlich"]);
-    assert_eq!(spans[0].char_widths.len(), 3);
+    assert_eq!(spans[0].char_widths, [4.25, 3.0, 4.08]);
     assert_eq!(spans[1].char_widths, [4.25, 2.0, 2.16, 3.42, 4.25]);
-    assert_eq!(spans[1].char_x_offsets, [47.65, 51.9, 53.9, 56.06, 59.48]);
+    assert_eq!(spans[1].bbox.x, 47.65);
+    assert!((spans[1].bbox.x + spans[1].bbox.width - right).abs() < 1e-4);
 }
 
-/// An acute centred over a dotless `ı` overhangs the narrow letter on both sides.
+/// Without the page's chars, the runs' boxes and advances place the same glyphs.
+#[test]
+fn unmeasured_accent_over_the_previous_letter_still_folds() {
+    assert_eq!(composed(plos_fro_hlich(), &HashMap::new()), ["Fr\u{f6}", "hlich"]);
+}
+
+/// An acute centred over a dotless `ı` overhangs the narrow letter on both sides; the
+/// letter has no precomposed form, so the mark stays combining with no advance of its own.
 #[test]
 fn accent_centred_over_a_narrow_previous_letter_folds_into_it() {
-    let spans = vec![
+    let mut spans = vec![
         measured_span("d\u{131}", &[0.0, 5.56], &[5.56, 2.78]),
         measured_span("\u{b4}r", &[4.45, 8.34], &[5.0, 3.33]),
     ];
 
-    assert_eq!(composed(spans), ["d\u{131}\u{301}", "r"]);
+    PdfDocument::apply_combining_mark_composition(
+        &mut spans,
+        &anchored(1, (4.45, 5.0), (8.34, 3.33), Some((5.56, 2.78))),
+    );
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["d\u{131}\u{301}", "r"]);
+    assert_eq!(spans[0].char_widths, [5.56, 2.78, 0.0]);
 }
 
 /// A tilde that opens a word, after a word that ends well before it, advances the pen like
@@ -624,11 +666,15 @@ fn spacing_tilde_after_a_gap_is_not_an_accent() {
         measured_span("~half", &[58.5, 63.5, 68.5, 73.0, 75.0], &[5.0, 5.0, 4.5, 2.0, 4.5]),
     ];
 
-    assert_eq!(composed(spans), ["when", "~half"]);
+    assert_eq!(
+        composed(spans.clone(), &anchored(1, (58.5, 5.0), (63.5, 5.0), None)),
+        ["when", "~half"]
+    );
+    assert_eq!(composed(spans, &HashMap::new()), ["when", "~half"]);
 }
 
 /// Kerning that tightens the end of the run makes its advances exceed its box, but the
-/// tilde still ends where `h` starts.
+/// page's chars put the tilde before `h`.
 #[test]
 fn kerning_later_in_the_run_does_not_make_a_tilde_an_accent() {
     let spans = vec![measured_span(
@@ -637,19 +683,47 @@ fn kerning_later_in_the_run_does_not_make_a_tilde_an_accent() {
         &[5.84, 5.56, 5.56, 2.22, 2.78, 2.78, 2.78, 5.56, 2.22, 2.22],
     )];
 
-    assert_eq!(composed(spans), ["~half full"]);
+    assert_eq!(
+        composed(spans, &anchored(0, (0.0, 5.84), (5.84, 5.56), None)),
+        ["~half full"]
+    );
 }
 
-/// A merged `(´)(Ecole)` run puts `E` back at the accent's origin.
-#[test]
-fn spacing_accent_drawn_over_the_next_letter_folds_into_it() {
-    let spans = vec![measured_span(
+fn merged_acute_ecole() -> crate::layout::TextSpan {
+    measured_span(
         "\u{b4}Ecole",
         &[100.0, 100.0, 106.67, 111.67, 117.23, 119.45],
         &[3.33, 6.67, 5.0, 5.56, 2.22, 5.56],
+    )
+}
+
+/// A merged `(´)(Ecole)` run puts `E` back at the accent's origin; its advances exceed its
+/// box, so it folds with or without the page's chars.
+#[test]
+fn spacing_accent_drawn_over_the_next_letter_folds_into_it() {
+    assert_eq!(
+        composed(
+            vec![merged_acute_ecole()],
+            &anchored(0, (100.0, 3.33), (100.0, 6.67), None)
+        ),
+        ["\u{c9}cole"]
+    );
+    assert_eq!(composed(vec![merged_acute_ecole()], &HashMap::new()), ["\u{c9}cole"]);
+}
+
+/// TeX's `\"u` centres a narrower accent over the `u`, so the accent starts right of it.
+#[test]
+fn accent_starting_inside_a_wider_letter_folds_into_it() {
+    let spans = vec![measured_span(
+        "\u{a8}uber",
+        &[100.3, 100.0, 105.56, 111.12, 116.68],
+        &[5.0, 5.56, 5.56, 5.56, 3.33],
     )];
 
-    assert_eq!(composed(spans), ["\u{c9}cole"]);
+    assert_eq!(
+        composed(spans, &anchored(0, (100.3, 5.0), (100.0, 5.56), None)),
+        ["\u{fc}ber"]
+    );
 }
 
 /// Tracking widens the run past its advances, but the acute is still centred over `e`.
@@ -661,22 +735,30 @@ fn tracking_does_not_hide_an_accent_over_the_next_letter() {
         &[3.33, 5.56, 5.0, 5.56, 2.22, 5.56],
     )];
 
-    assert_eq!(composed(spans), ["\u{e9}cole"]);
+    assert_eq!(
+        composed(spans, &anchored(0, (1.1, 3.33), (0.0, 5.56), None)),
+        ["\u{e9}cole"]
+    );
 }
 
-/// Origins measured along a rotated or vertical run do not say whether an accent sits
-/// over a letter, so the accent is kept as drawn.
+/// A run without one advance per glyph cannot be measured and folds as before.
+#[test]
+fn unmeasurable_run_keeps_folding_its_accent() {
+    let mut span = merged_acute_ecole();
+    span.char_widths.clear();
+
+    assert_eq!(composed(vec![span], &HashMap::new()), ["\u{c9}cole"]);
+}
+
+/// Origins along a rotated or vertical run do not say whether an accent sits over a
+/// letter, so the accent is kept as drawn.
 #[test]
 fn rotated_and_vertical_runs_keep_a_leading_accent() {
-    let mut rotated = measured_span(
-        "\u{b4}Ecole",
-        &[100.0, 100.0, 106.67, 111.67, 117.23, 119.45],
-        &[3.33, 6.67, 5.0, 5.56, 2.22, 5.56],
-    );
+    let mut rotated = merged_acute_ecole();
     let mut vertical = rotated.clone();
     rotated.rotation_degrees = 90.0;
     vertical.wmode = 1;
 
-    assert_eq!(composed(vec![rotated]), ["\u{b4}Ecole"]);
-    assert_eq!(composed(vec![vertical]), ["\u{b4}Ecole"]);
+    assert_eq!(composed(vec![rotated], &HashMap::new()), ["\u{b4}Ecole"]);
+    assert_eq!(composed(vec![vertical], &HashMap::new()), ["\u{b4}Ecole"]);
 }

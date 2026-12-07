@@ -387,6 +387,23 @@ fn spacing_tilde_opening_a_word_stays_a_character() {
     assert_eq!(texts, ["~half full"]);
 }
 
+/// TeX's `\\"u` draws a diaeresis narrower than the `u`, centred over it, so the accent's
+/// origin is right of the letter's; the page's chars place both and the pair composes.
+#[test]
+fn diaeresis_starting_inside_a_wider_letter_composes() {
+    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+    // TeX's `\\accent` output: the accent at the letter's origin plus 0.3, then a kern back
+    // past the letter's origin, in one `TJ`. ~keep
+    let content = "BT\n/F1 10 Tf 1 0 0 1 100.3 700 Tm [(\\250) 580 (uber)] TJ\nET";
+    let bytes = build_pdf_with_tj_gap(content);
+    let doc = xberg_native_pdf::document::PdfDocument::from_bytes(bytes).expect("synthetic PDF must parse");
+    let spans = doc.extract_spans(0).expect("extract_spans");
+
+    let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(text, "\u{fc}ber");
+}
+
 /// Subscript symmetry: "H" at body, "2" at smaller font lowered.
 ///
 /// `#[ignore]`: same caveat as the superscript test — see comment
