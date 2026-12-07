@@ -300,6 +300,70 @@ fn dense_decimal_baseline_leaves_unsearched_words_without_offsets() {
     assert_eq!(spans.iter().filter(|span| !span.char_x_offsets.is_empty()).count(), 32);
 }
 
+fn row_glyph(char: char, origin_x: f32, width: f32) -> crate::layout::TextChar {
+    crate::layout::TextChar {
+        char,
+        bbox: crate::geometry::Rect::new(origin_x, 440.0, width, 8.0),
+        font_name: "F1".into(),
+        font_size: 8.0,
+        font_weight: crate::layout::FontWeight::Normal,
+        color: crate::layout::Color::black(),
+        mcid: None,
+        is_italic: false,
+        is_monospace: false,
+        origin_x,
+        origin_y: 440.0,
+        rotation_degrees: 0.0,
+        advance_width: width,
+        rendered_advance: width,
+        ascent: 7.0,
+        descent: -2.0,
+        matrix: None,
+    }
+}
+
+/// #3927: a bullet drawn in its own text object joins the item text with a space the char stream
+/// does not hold. That space must not claim the real space after `AU`, which left `A` and `U`
+/// unmatched and stamped them over `Ll`, so the word clusterer read `LAlU`.
+#[test]
+fn inserted_space_after_a_bullet_does_not_claim_a_later_space() {
+    let glyphs = [
+        ('•', 282.93, 2.43),
+        ('A', 290.36, 4.35),
+        ('U', 294.71, 5.16),
+        (' ', 299.87, 1.6),
+        ('L', 301.47, 3.7),
+        ('l', 305.17, 1.93),
+        ('z', 307.1, 3.4),
+        ('z', 310.5, 3.4),
+        ('h', 313.9, 4.35),
+    ];
+    let chars: Vec<_> = glyphs.iter().map(|&(c, x, w)| row_glyph(c, x, w)).collect();
+    let mut span = crate::layout::TextSpan {
+        text: "• AU Llzzh".to_owned(),
+        bbox: crate::geometry::Rect::new(282.93, 440.0, 35.32, 8.0),
+        font_size: 8.0,
+        char_widths: vec![2.43, 4.996, 4.35, 5.16, 1.6, 3.7, 1.93, 3.4, 3.4, 4.35],
+        ..Default::default()
+    };
+    PdfDocument::stamp_char_x_offsets_from_chars(&chars, std::slice::from_mut(&mut span), false);
+    assert_eq!(
+        span.char_x_offsets,
+        [
+            282.93,
+            282.93 + 2.43,
+            290.36,
+            294.71,
+            299.87,
+            301.47,
+            305.17,
+            307.1,
+            310.5,
+            313.9
+        ]
+    );
+}
+
 /// `stamp_char_x_offsets`'s span loop before its baseline rows were shared across spans.
 fn stamp_char_x_offsets_oracle(
     accurate: &[crate::layout::TextChar],
@@ -385,6 +449,9 @@ fn stamp_char_x_offsets_oracle(
             let mut j = li;
             let mut steps = 0;
             while j < line.len() && steps < 6 {
+                if g.is_whitespace() && !line[j].char.is_whitespace() {
+                    break;
+                }
                 if line[j].char == g {
                     assigned[k] = Some(line[j].origin_x);
                     li = j + 1;
