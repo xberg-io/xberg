@@ -53,17 +53,22 @@ pub(super) fn read_side_by_side_listings(spans: &mut [TextSpan]) {
     }
 }
 
-/// Move the spans left of `corridor` ahead of the ones right of it. A whitespace span keeps to the
-/// side of the ink span it follows, as it joins that span's row: its own box can reach across
-/// the corridor.
+/// Move the spans left of `corridor` ahead of the ones right of it. A whitespace span whose box
+/// reaches into the corridor keeps to the side of the ink span it follows, as it joins that span's
+/// row; one wholly on a side, such as the indentation before a line, goes by its position.
 fn read_band_side_by_side(band: &mut [TextSpan], corridor: (f32, f32)) {
-    let mut right = false;
+    let mut ink_right = false;
     let mut keyed: Vec<(bool, TextSpan)> = band
         .iter_mut()
         .map(|span| {
-            if span_has_ink(span) {
-                right = !is_left_of(span, corridor);
-            }
+            let right = if span_has_ink(span) {
+                ink_right = !is_left_of(span, corridor);
+                ink_right
+            } else if span.bbox.x < corridor.1 && span.bbox.x + span.bbox.width > corridor.0 {
+                ink_right
+            } else {
+                !is_left_of(span, corridor)
+            };
             (right, std::mem::take(span))
         })
         .collect();
@@ -409,6 +414,21 @@ mod tests {
         let line = order.iter().position(|text| *text == "private String mName;").unwrap();
         assert_eq!(order[line + 1], " ");
         assert_eq!(order.iter().position(|text| *text == "Java"), Some(9));
+    }
+
+    #[test]
+    fn an_indentation_blank_right_of_the_corridor_stays_with_the_line_it_indents() {
+        let mut page = java_beside_cpp();
+        // After the Java listing's `}` on its row, wholly right of the corridor (616 to 645).
+        page.push(span(" ", 646.0, 401.0, 8.0));
+        let mut spans = rows(page);
+
+        read_side_by_side_listings(&mut spans);
+
+        let order = texts(&spans);
+        let line = order.iter().rposition(|text| *text == "mName=name;").unwrap();
+        assert_eq!(order[line - 1], " ");
+        assert_eq!(order.iter().position(|text| *text == "Java"), Some(8));
     }
 
     #[test]
