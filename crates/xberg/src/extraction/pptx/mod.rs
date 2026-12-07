@@ -113,7 +113,11 @@ pub(crate) struct PptxInternalSlide {
 
 pub(crate) enum PptxInternalSlideElement {
     Markdown(String),
-    Table(Vec<Vec<String>>),
+    Table {
+        cells: Vec<Vec<String>>,
+        /// The source declares the first row the header row.
+        first_row_is_header: bool,
+    },
     Image {
         alt_text: String,
         target: String,

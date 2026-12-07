@@ -181,8 +181,17 @@ impl PptxExtractor {
         for slide in slide_contents {
             for element in &slide.elements {
                 match element {
-                    crate::extraction::pptx::PptxInternalSlideElement::Table(cells) => {
-                        Self::push_table_content(&mut builder, cells, slide.slide_number, budget)?;
+                    crate::extraction::pptx::PptxInternalSlideElement::Table {
+                        cells,
+                        first_row_is_header,
+                    } => {
+                        Self::push_table_content(
+                            &mut builder,
+                            cells,
+                            *first_row_is_header,
+                            slide.slide_number,
+                            budget,
+                        )?;
                     }
                     crate::extraction::pptx::PptxInternalSlideElement::Markdown(content) => {
                         Self::push_markdown_content(
@@ -243,6 +252,7 @@ impl PptxExtractor {
     fn push_table_content(
         builder: &mut InternalDocumentBuilder,
         cells: &[Vec<String>],
+        first_row_is_header: bool,
         slide_num: u32,
         budget: &mut SecurityBudget,
     ) -> Result<()> {
@@ -253,7 +263,8 @@ impl PptxExtractor {
                 budget.account_text(cell.len())?;
             }
         }
-        builder.push_table_from_cells(cells, Some(slide_num), None);
+        let columns = first_row_is_header.then(|| cells.first().cloned()).flatten();
+        builder.push_table_from_cells_with_columns(cells, columns, Some(slide_num), None);
         Ok(())
     }
 
@@ -1455,6 +1466,79 @@ mod tests {
                 .elements
                 .iter()
                 .any(|element| { matches!(element.kind, ElementKind::Slide { number: 1 }) && element.page == Some(1) })
+        );
+    }
+
+    #[tokio::test]
+    async fn tbl_pr_first_row_declares_the_header_row() {
+        use crate::plugins::InternalDocumentExtractor;
+
+        let table = |tbl_pr: &str, rows: [[&str; 2]; 2]| {
+            let rows: String = rows
+                .iter()
+                .map(|row| {
+                    let cells: String = row
+                        .iter()
+                        .map(|cell| {
+                            format!("<a:tc><a:txBody><a:p><a:r><a:t>{cell}</a:t></a:r></a:p></a:txBody></a:tc>")
+                        })
+                        .collect();
+                    format!("<a:tr>{cells}</a:tr>")
+                })
+                .collect();
+            format!(
+                r#"<p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{tbl_pr}{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+            )
+        };
+        let slide_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+       xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+    <p:cSld><p:spTree>{}{}</p:spTree></p:cSld>
+</p:sld>"#,
+            table(
+                r#"<a:tblPr firstRow="1" bandRow="1"/>"#,
+                [["Name", "Ort"], ["Anna", "Bonn"]]
+            ),
+            table(r#"<a:tblPr bandRow="1"/>"#, [["Ben", "Kiel"], ["Cleo", "Jena"]]),
+        );
+        let pptx = crate::extraction::pptx::tests::build_single_slide_pptx(&slide_xml, None, &[]);
+        let config = ExtractionConfig {
+            include_document_structure: true,
+            ..Default::default()
+        };
+        let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+        let document = PptxExtractor::new()
+            .extract_content(&pptx, mime, &config)
+            .await
+            .expect("real PPTX extraction should succeed");
+        let result = crate::extraction::derive::derive_extraction_result(
+            document,
+            true,
+            crate::core::config::OutputFormat::Plain,
+        );
+
+        assert_eq!(result.tables.len(), 2);
+        assert_eq!(
+            result.tables[0].columns,
+            Some(vec!["Name".to_string(), "Ort".to_string()])
+        );
+        assert_eq!(result.tables[1].columns, None);
+        let header_flags: Vec<Vec<bool>> = result
+            .document
+            .expect("document structure")
+            .nodes
+            .into_iter()
+            .filter_map(|node| match node.content {
+                crate::types::NodeContent::Table { grid } => {
+                    Some(grid.cells.iter().map(|cell| cell.is_header).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            header_flags,
+            [vec![true, true, false, false], vec![false, false, false, false]]
         );
     }
 

@@ -4,8 +4,8 @@ use crate::Result;
 use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::excel::{
-    SpreadsheetOptions, is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
-    read_xlsx_family_file_with_options,
+    DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_excel_bytes_with_options,
+    read_excel_file_with_options, read_xlsx_family_file_with_options, read_xlsx_table_headers,
 };
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -201,7 +201,13 @@ impl ExcelExtractor {
     /// Empty sheets still produce a `PageContent` entry so the page index aligns with the
     /// sheet index. The top-level `content` remains the concatenation of all per-sheet
     /// content, preserving backward compat for callers that do not read `pages`.
-    fn build_internal_document(workbook: &crate::types::ExcelWorkbook) -> InternalDocument {
+    ///
+    /// A sheet's first row is its table's header row only when an Excel table on the sheet
+    /// declares a header row reading the same (`table_headers`).
+    fn build_internal_document(
+        workbook: &crate::types::ExcelWorkbook,
+        table_headers: &DeclaredTableHeaders,
+    ) -> InternalDocument {
         let mut builder = InternalDocumentBuilder::new("excel");
         let mut pages: Vec<PageContent> = Vec::with_capacity(workbook.sheets.len());
         let hidden_sheets = Self::hidden_sheet_names(workbook);
@@ -222,7 +228,8 @@ impl ExcelExtractor {
                 if !sheet.name.is_empty() {
                     builder.push_heading(2, &format!("{}{hidden_suffix}", sheet.name), Some(page_number), None);
                 }
-                builder.push_table_from_cells(cells, Some(page_number), None);
+                let columns = table_headers.declares(&sheet.name, &cells[0]).then(|| cells[0].clone());
+                builder.push_table_from_cells_with_columns(cells, columns.clone(), Some(page_number), None);
 
                 let page_content = if sheet.name.is_empty() {
                     sheet.markdown.clone()
@@ -239,6 +246,7 @@ impl ExcelExtractor {
                     markdown: sheet.markdown.clone(),
                     page_number,
                     bounding_box: None,
+                    columns,
                     ..Default::default()
                 });
 
@@ -311,8 +319,11 @@ impl Plugin for ExcelExtractor {
 
 impl ExcelExtractor {
     /// Build an InternalDocument from a workbook with metadata.
-    fn workbook_to_internal_document(workbook: &crate::types::ExcelWorkbook) -> InternalDocument {
-        let mut doc = Self::build_internal_document(workbook);
+    fn workbook_to_internal_document(
+        workbook: &crate::types::ExcelWorkbook,
+        table_headers: &DeclaredTableHeaders,
+    ) -> InternalDocument {
+        let mut doc = Self::build_internal_document(workbook, table_headers);
 
         let sheet_names: Vec<String> = workbook.sheets.iter().map(|s| s.name.clone()).collect();
         let sheet_count = workbook.sheets.len() as u32;
@@ -431,6 +442,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 .is_some_and(|options| options.final_view),
         };
 
+        let max_archive_size = security_limits.max_archive_size;
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let (workbook, read_warnings) = {
@@ -451,7 +463,8 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(&workbook);
+        let table_headers = read_xlsx_table_headers(std::io::Cursor::new(content), max_archive_size);
+        let mut doc = Self::workbook_to_internal_document(&workbook, &table_headers);
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -488,6 +501,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
         use std::io::BufReader;
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
+        let max_archive_size = security_limits.max_archive_size;
         let options = SpreadsheetOptions {
             final_view: config
                 .spreadsheet_options
@@ -509,7 +523,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
             };
             Ok::<_, crate::XbergError>((result, reader))
         };
-        let ((workbook, read_warnings), reader) = {
+        let ((workbook, read_warnings), mut reader) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 run_excel_read(&runtime, cancel, read).await?
@@ -520,11 +534,19 @@ impl InternalDocumentExtractor for ExcelExtractor {
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
             read()?
         };
+        let table_headers = match reader.as_mut() {
+            Some(reader) => {
+                use std::io::{Seek, SeekFrom};
+                reader.seek(SeekFrom::Start(0))?;
+                read_xlsx_table_headers(&mut *reader, max_archive_size)
+            }
+            None => DeclaredTableHeaders::default(),
+        };
         #[cfg(not(feature = "office"))]
         drop(reader);
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(&workbook);
+        let mut doc = Self::workbook_to_internal_document(&workbook, &table_headers);
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -642,7 +664,7 @@ mod tests {
     #[test]
     fn test_prebuilt_pages_always_some() {
         let workbook = make_workbook(vec![]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
         assert!(doc.prebuilt_pages.is_some());
         assert_eq!(doc.prebuilt_pages.unwrap().len(), 0);
     }
@@ -654,7 +676,7 @@ mod tests {
             vec!["A".to_string(), "1".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("Sheet1", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -673,7 +695,7 @@ mod tests {
             make_sheet("Budget", cells("10")),
             make_sheet("Notes", cells("20")),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
         let pages = result.pages.expect("one page per sheet");
@@ -690,7 +712,7 @@ mod tests {
             vec!["r1".to_string(), "r2".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("Data", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -712,7 +734,7 @@ mod tests {
             make_sheet("Second", Some(sheet2_cells)),
             make_sheet("Third", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 3);
@@ -756,7 +778,7 @@ mod tests {
             make_sheet("Beta", Some(sheet2_cells)),
             make_sheet("Gamma", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         assert_eq!(
             doc.tables.len(),
@@ -782,7 +804,7 @@ mod tests {
             make_sheet("Empty", None),
             make_sheet("Third", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 3);
@@ -811,7 +833,7 @@ mod tests {
             make_sheet("HasData", Some(vec![vec!["x".to_string()]])),
             make_sheet("EmptyCells", Some(vec![])),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 2);
@@ -828,7 +850,7 @@ mod tests {
             make_sheet("A", Some(vec![vec!["a".to_string()]])),
             make_sheet("M", Some(vec![vec!["m".to_string()]])),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages[0].sheet_name.as_deref(), Some("Z"));
@@ -933,7 +955,7 @@ mod tests {
                 vec!["normal".to_string()],
             ]),
         )]);
-        let doc = ExcelExtractor::workbook_to_internal_document(&workbook);
+        let doc = ExcelExtractor::workbook_to_internal_document(&workbook, &DeclaredTableHeaders::default());
         let dde_warnings: Vec<_> = doc
             .processing_warnings
             .iter()
@@ -950,7 +972,7 @@ mod tests {
             vec!["100".to_string(), "80".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("## Profit (2025) [Q1]", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -985,7 +1007,7 @@ mod tests {
             .metadata
             .insert("hidden_sheets".to_string(), "Hidden".to_string());
 
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
         let pages = doc.prebuilt_pages.as_ref().unwrap();
 
         assert!(pages[0].content.starts_with("## Visible\n"), "{:?}", pages[0].content);
@@ -1000,7 +1022,7 @@ mod tests {
     #[test]
     fn should_treat_no_sheets_as_hidden_when_metadata_key_is_absent() {
         let workbook = make_workbook(vec![make_sheet("Sheet1", Some(vec![vec!["A".to_string()]]))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook);
+        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert!(pages[0].content.starts_with("## Sheet1\n"), "{:?}", pages[0].content);
     }
@@ -1203,6 +1225,145 @@ mod tests {
             assert!(queued, "file input {file}");
             assert!(worker_entered, "file input {file}");
             assert_hello_workbook(result.unwrap());
+        }
+    }
+
+    /// Two sheets with the same cells; only the first formats them as an Excel table.
+    #[cfg(feature = "excel")]
+    fn build_listobject_xlsx() -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Ort</t></is></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>Anna</t></is></c><c r="B2" t="inlineStr"><is><t>Bonn</t></is></c></row>
+</sheetData>{}</worksheet>"#;
+        let parts: [(&str, String); 8] = [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>
+</Types>"#
+                    .to_owned(),
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#
+                    .to_owned(),
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Liste" sheetId="1" r:id="rId1"/><sheet name="Plain" sheetId="2" r:id="rId2"/></sheets>
+</workbook>"#
+                    .to_owned(),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>"#
+                    .to_owned(),
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                sheet.replace("{}", r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#),
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>
+</Relationships>"#
+                    .to_owned(),
+            ),
+            (
+                "xl/tables/table1.xml",
+                r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Liste" displayName="Liste" ref="A1:B2" headerRowCount="1">
+  <autoFilter ref="A1:B2"/><tableColumns count="2"><tableColumn id="1" name="Name"/><tableColumn id="2" name="Ort"/></tableColumns>
+</table>"#
+                    .to_owned(),
+            ),
+            ("xl/worksheets/sheet2.xml", sheet.replace("{}", "")),
+        ];
+
+        let mut buffer = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
+            for (name, data) in &parts {
+                zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+                zip.write_all(data.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buffer
+    }
+
+    #[cfg(feature = "excel")]
+    #[tokio::test]
+    async fn excel_table_header_row_declares_the_header_row() {
+        let data = build_listobject_xlsx();
+        let path = tempfile::Builder::new().suffix(".xlsx").tempfile().unwrap();
+        std::fs::write(path.path(), &data).unwrap();
+        let config = ExtractionConfig {
+            include_document_structure: true,
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        let mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        let extractor = ExcelExtractor::new();
+
+        for doc in [
+            extractor.extract_content(&data, mime, &config).await.unwrap(),
+            extractor.extract_path(path.path(), mime, &config).await.unwrap(),
+        ] {
+            let result = crate::extraction::derive::derive_extraction_result(
+                doc,
+                true,
+                crate::core::config::OutputFormat::Plain,
+            );
+            let header = Some(vec!["Name".to_string(), "Ort".to_string()]);
+            assert_eq!(
+                result
+                    .tables
+                    .iter()
+                    .map(|table| table.columns.clone())
+                    .collect::<Vec<_>>(),
+                [header.clone(), None]
+            );
+            let pages = result.pages.as_ref().expect("Excel always has pages");
+            assert_eq!(
+                pages
+                    .iter()
+                    .map(|page| page.tables[0].columns.clone())
+                    .collect::<Vec<_>>(),
+                [header, None]
+            );
+            let header_flags: Vec<Vec<bool>> = result
+                .document
+                .expect("document structure")
+                .nodes
+                .into_iter()
+                .filter_map(|node| match node.content {
+                    crate::types::NodeContent::Table { grid } => {
+                        Some(grid.cells.iter().map(|cell| cell.is_header).collect())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                header_flags,
+                [vec![true, true, false, false], vec![false, false, false, false]]
+            );
         }
     }
 

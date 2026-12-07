@@ -1090,7 +1090,7 @@ pub(crate) fn build_internal_elements(
                 paragraph_index += 1;
             }
             "table" => {
-                let cells = extract_table_cells(node);
+                let (cells, first_row_is_header) = extract_table_rows(node);
                 if !cells.is_empty() {
                     let cell_count: usize = cells.iter().map(|r| r.len()).sum();
                     budget.add_cells(cell_count)?;
@@ -1102,7 +1102,8 @@ pub(crate) fn build_internal_elements(
                              table and following columns may be misaligned",
                         ));
                     }
-                    builder.push_table_from_cells(&cells, None, None);
+                    let columns = first_row_is_header.then(|| cells[0].clone());
+                    builder.push_table_from_cells_with_columns(&cells, columns, None, None);
                 }
             }
             "list" => {
@@ -1603,7 +1604,14 @@ fn is_odf_dropped_field(tag_name: &str) -> bool {
 /// Handles both direct `table:table-row` children and rows nested inside
 /// `table:table-header-rows` containers, which ODT uses for header rows.
 pub(crate) fn extract_table_cells(table_node: roxmltree::Node) -> Vec<Vec<String>> {
+    extract_table_rows(table_node).0
+}
+
+/// [`extract_table_cells`], and whether the first row lies inside `table:table-header-rows`,
+/// i.e. the document declares it a header row.
+fn extract_table_rows(table_node: roxmltree::Node) -> (Vec<Vec<String>>, bool) {
     let mut rows = Vec::new();
+    let mut first_row_is_header = false;
     for child in table_node.children() {
         match child.tag_name().name() {
             "table-row" => {
@@ -1616,6 +1624,7 @@ pub(crate) fn extract_table_cells(table_node: roxmltree::Node) -> Vec<Vec<String
                     if row_node.tag_name().name() == "table-row"
                         && let Some(row) = extract_row_cells(row_node)
                     {
+                        first_row_is_header |= rows.is_empty();
                         rows.push(row);
                     }
                 }
@@ -1623,7 +1632,7 @@ pub(crate) fn extract_table_cells(table_node: roxmltree::Node) -> Vec<Vec<String
             _ => {}
         }
     }
-    rows
+    (rows, first_row_is_header)
 }
 
 /// Detect whether `table_node` has a `table:table-cell` whose
@@ -2836,6 +2845,69 @@ mod tests {
             odt_warnings(&doc).is_empty(),
             "a document with no styles.xml at all must not warn, got {:?}",
             odt_warnings(&doc)
+        );
+    }
+
+    #[test]
+    fn table_header_rows_declare_the_header_row() {
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body>
+    <office:text>
+      <table:table>
+        <table:table-header-rows>
+          <table:table-row>
+            <table:table-cell><text:p>Name</text:p></table:table-cell>
+            <table:table-cell><text:p>Ort</text:p></table:table-cell>
+          </table:table-row>
+        </table:table-header-rows>
+        <table:table-row>
+          <table:table-cell><text:p>Anna</text:p></table:table-cell>
+          <table:table-cell><text:p>Bonn</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table>
+        <table:table-row>
+          <table:table-cell><text:p>Ben</text:p></table:table-cell>
+          <table:table-cell><text:p>Kiel</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell><text:p>Cleo</text:p></table:table-cell>
+          <table:table-cell><text:p>Jena</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+    </office:text>
+  </office:body>
+</office:document-content>"#
+        );
+        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let result =
+            crate::extraction::derive::derive_extraction_result(doc, true, crate::core::config::OutputFormat::Plain);
+
+        assert_eq!(result.tables.len(), 2);
+        assert_eq!(
+            result.tables[0].columns,
+            Some(vec!["Name".to_string(), "Ort".to_string()])
+        );
+        assert_eq!(result.tables[1].columns, None);
+        let header_flags: Vec<Vec<bool>> = result
+            .document
+            .expect("document structure")
+            .nodes
+            .into_iter()
+            .filter_map(|node| match node.content {
+                crate::types::NodeContent::Table { grid } => {
+                    Some(grid.cells.iter().map(|cell| cell.is_header).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            header_flags,
+            [vec![true, true, false, false], vec![false, false, false, false]]
         );
     }
 
