@@ -7699,7 +7699,8 @@ fn table_coverage(table: &crate::types::Table) -> Option<TableCoverage> {
 /// grid's own whitespace instead suppressed almost nothing and re-emitted whole tables
 /// as prose (GH#1616 again, from the other side).
 ///
-/// Segments with zero area or empty text are always kept. ~keep
+/// Segments with empty text are always kept. A run with no width has no area to overlap, so the table covers
+/// it when its position lies inside the table's box, and it is carried like any other run. ~keep
 fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCoverage]) -> Vec<SegmentData> {
     if tables.is_empty() {
         return segments;
@@ -7805,6 +7806,30 @@ fn segment_is_carried<'t>(seg: &SegmentData, tables: impl IntoIterator<Item = &'
     tables.into_iter().any(|table| covers_and_carries(seg, table))
 }
 
+/// The share of a segment's area inside `bb`. A run with no width has no area: its share is the share of its
+/// height inside the box when its position lies between the box's left and right edges. ~keep
+fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox) -> f32 {
+    let inter_bottom = seg.y.max(bb.y0 as f32);
+    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
+    if seg.height <= 0.0 || inter_bottom >= inter_top {
+        return 0.0;
+    }
+    let height_share = (inter_top - inter_bottom) / seg.height;
+    if seg.width == 0.0 {
+        return if (bb.x0 as f32..=bb.x1 as f32).contains(&seg.x) {
+            height_share
+        } else {
+            0.0
+        };
+    }
+    let inter_left = seg.x.max(bb.x0 as f32);
+    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
+    if seg.width < 0.0 || inter_left >= inter_right {
+        return 0.0;
+    }
+    (inter_right - inter_left) / seg.width * height_share
+}
+
 /// Whether a table covers at least half of a segment and carries its text.
 fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
     covers_and_carries_with(seg, table, |normalized| {
@@ -7814,21 +7839,8 @@ fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
 
 /// [`covers_and_carries`], with `row_holds` answering [`TableCoverage::carries_with`].
 fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: impl FnOnce(&str) -> bool) -> bool {
-    let seg_area = seg.width * seg.height;
     let seg_text = seg.text.trim();
-    if seg_area <= 0.0 || seg_text.is_empty() {
-        return false;
-    }
-    let bb = &table.bbox;
-    let inter_left = seg.x.max(bb.x0 as f32);
-    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
-    let inter_bottom = seg.y.max(bb.y0 as f32);
-    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
-    if inter_left >= inter_right || inter_bottom >= inter_top {
-        return false;
-    }
-    let inter_area = (inter_right - inter_left) * (inter_top - inter_bottom);
-    if inter_area / seg_area < 0.5 {
+    if seg_text.is_empty() || covered_fraction(seg, &table.bbox) < 0.5 {
         return false;
     }
     #[cfg(test)]
@@ -11124,6 +11136,9 @@ mod section_sign_label_tests;
 
 #[cfg(test)]
 mod running_margin_tests;
+
+#[cfg(test)]
+mod table_box_claim_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {
