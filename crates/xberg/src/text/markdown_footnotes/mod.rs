@@ -263,6 +263,18 @@ mod tests {
     }
 
     #[test]
+    fn test_definition_offset_is_the_definition_line_not_an_earlier_occurrence() {
+        let text = "Prose quoting [^a]: inline syntax first.\n\n[^a]: the real definition\n[^b]: second\n";
+        let defs = parse_footnote_definitions(text);
+        assert_eq!(defs.len(), 2);
+        assert_eq!(defs[0].offset, text.find("\n[^a]:").unwrap() + 1);
+        assert_eq!(defs[1].offset, text.find("[^b]:").unwrap());
+        for def in &defs {
+            assert!(text[def.offset..].starts_with(&format!("[^{}]:", def.label)));
+        }
+    }
+
+    #[test]
     fn test_parse_footnote_definitions_multiple() {
         let text = r#"[^1]: First footnote.
 [^2]: Second footnote."#;

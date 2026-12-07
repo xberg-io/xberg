@@ -81,8 +81,8 @@ fn should_preserve_existing_gutenberg_denominator_script_and_word_joining() {
         "4d7fe54cedd4daf177144e6b8a7d863b7e071e637d259b4bb4006835c07cf2d3",
     );
     assert!(
-        result.content.contains("dx<sup>2</sup>"),
-        "retain the existing denominator superscript"
+        result.content.contains("$dx^{2}$"),
+        "retain the existing denominator superscript as native math TeX"
     );
     assert!(
         result.content.contains("following way."),

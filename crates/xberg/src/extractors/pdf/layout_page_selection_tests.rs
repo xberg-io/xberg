@@ -49,9 +49,7 @@ fn config() -> ExtractionConfig {
     ExtractionConfig {
         disable_ocr: true,
         use_cache: true,
-        output_format: OutputFormat::Markdown,
         use_layout_for_markdown: true,
-        layout: Some(LayoutDetectionConfig::default()),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -163,8 +161,12 @@ async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255()
         layout: Some(LayoutDetectionConfig::default()),
         ..Default::default()
     });
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..config()
+    };
     let output = engine
-        .extract_with_layout_pages(request, &config(), Vec::new())
+        .extract_with_layout_pages(request, &config, Vec::new())
         .await
         .unwrap();
     assert_eq!(output.results.len(), 1);
@@ -264,7 +266,6 @@ fn should_reject_unsupported_selection_on_the_highest_priority_extractor_gh2255(
 async fn should_accept_default_native_settings_for_explicit_layout_pages_gh2255() {
     let config = ExtractionConfig {
         disable_ocr: true,
-        output_format: OutputFormat::Markdown,
         ..Default::default()
     };
     assert!(!config.use_layout_for_markdown);
