@@ -372,6 +372,38 @@ fn a_retained_child_value_does_not_select_a_different_ancestor_value() {
     }
 }
 
+fn assert_page_limited_button_unset(mut pdf: lopdf::Document) {
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+    request.pdf_page_limit = Some(1);
+    let result = run(request, &config("native")).unwrap();
+    let answer = result.form_fields.iter().find(|field| field.name == "answer").unwrap();
+    assert_eq!(answer.value, None);
+}
+
+#[test]
+fn invalid_button_option_index_does_not_fall_back_to_a_name() {
+    use lopdf::Object;
+
+    for index in ["2", "-1", "9999999999999999999999999999999999999999"] {
+        let (mut pdf, group, _, _) = shared_button_pdf();
+        let field = pdf.get_dictionary_mut(group).unwrap();
+        field.set("Ff", 1 << 15);
+        field.set("V", Object::Name(index.as_bytes().to_vec()));
+        field.set("Opt", vec![Object::string_literal("A"), Object::string_literal("B")]);
+        assert_page_limited_button_unset(pdf);
+    }
+}
+
+#[test]
+fn invalid_sibling_appearance_state_does_not_select_the_retained_checkbox() {
+    let (mut pdf, group, _, skipped) = shared_button_pdf();
+    pdf.get_dictionary_mut(group).unwrap().set("V", "Yes");
+    pdf.get_dictionary_mut(skipped).unwrap().set("AS", 17);
+    assert_page_limited_button_unset(pdf);
+}
+
 #[test]
 fn null_widget_appearance_inherits_like_an_omitted_state() {
     use lopdf::Object;
