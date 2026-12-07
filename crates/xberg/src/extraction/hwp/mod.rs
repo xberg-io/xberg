@@ -124,10 +124,14 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
         // ~keep An item is compressed when its BIN_DATA record says so, or, when the record follows the default or
         // there is none, when the document is. A picture that cannot be inflated within the limits is skipped with a
         // warning, so the text and the other pictures still come out.
-        let compressed = parser::bin_data_id(&path["BinData/".len()..])
-            .and_then(|id| bin_data_compression.get(&id).copied())
-            .unwrap_or(header.is_compressed());
-        let data = if compressed {
+        let record =
+            parser::bin_data_id(&path["BinData/".len()..]).and_then(|id| bin_data_compression.get(&id).copied());
+        let compressed = record.unwrap_or(header.is_compressed());
+        // Without a record nothing says the item is compressed, so one that already is a picture is kept as stored
+        // whatever its size, as it is when its record says stored, instead of being inflated or limit-checked.
+        let stored_picture =
+            record.is_none() && crate::extraction::image_format::detect_image_format(&stored) != "unknown";
+        let data = if compressed && !stored_picture {
             let mut inflated = 0;
             let result = reader::decompress_stream_counted(
                 &stored,
@@ -529,6 +533,105 @@ mod tests {
         let bytes = hwp_with_bin_data(true, &[], &[("Thumb.png", PNG.to_vec()), ("BIN0001.png", deflate(PNG))]);
         let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
         assert_eq!(images(&doc), [("BinData/BIN0001.png", PNG), ("BinData/Thumb.png", PNG)]);
+    }
+
+    /// Without a record nothing says the item is compressed, so a stored picture is kept whatever its size and
+    /// whatever budget is left, as it is when a record says stored.
+    #[test]
+    fn should_keep_a_stored_picture_without_a_record_over_the_limits() {
+        let png = [PNG, &vec![0u8; 64 * 1024]].concat();
+        let bytes = hwp_with_bin_data(true, &[], &[("BIN0001.png", png.clone()), ("Thumb.jpg", JPEG.to_vec())]);
+        let limits = SecurityLimits {
+            max_content_size: 32 * 1024,
+            max_archive_size: 1024,
+            ..SecurityLimits::default()
+        };
+        let doc = extract_hwp_document(&bytes, &limits).expect("extract");
+        assert_eq!(
+            images(&doc),
+            [("BinData/BIN0001.png", png.as_slice()), ("BinData/Thumb.jpg", JPEG)]
+        );
+        assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    }
+
+    fn zlib(data: &[u8]) -> Vec<u8> {
+        use flate2::Compression;
+        use flate2::write::ZlibEncoder;
+        use std::io::Write;
+
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(data).expect("zlib");
+        enc.finish().expect("finish zlib")
+    }
+
+    /// `streams` as BinData items without records, then a small valid picture, in a compressed document whose
+    /// budget is `max_archive_size`; the picture comes out only if the items before it left budget for it.
+    fn picture_after(streams: &[Vec<u8>], limits: &SecurityLimits) -> (Vec<String>, bool) {
+        let mut items: Vec<(String, Vec<u8>)> = streams
+            .iter()
+            .enumerate()
+            .map(|(i, data)| (format!("BIN{:04X}.bmp", i + 1), data.clone()))
+            .collect();
+        items.push(("BIN00FF.png".to_string(), deflate(PNG)));
+        let items: Vec<(&str, Vec<u8>)> = items.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+        let doc = extract_hwp_document(&hwp_with_bin_data(true, &[], &items), limits).expect("extract");
+        (doc.warnings.clone(), doc.images.iter().any(|i| i.data == PNG))
+    }
+
+    /// A zlib-wrapped picture is charged what it inflated, as a raw deflate one is: after four over the limit the
+    /// budget is spent and the small picture after them is skipped.
+    #[test]
+    fn should_charge_zlib_pictures_that_go_over_the_limit_to_the_total_budget() {
+        const MIB: usize = 1024 * 1024;
+        let bomb = zlib(&vec![0u8; 2 * MIB]);
+        let limits = SecurityLimits {
+            max_content_size: MIB,
+            max_archive_size: 4 * MIB,
+            ..SecurityLimits::default()
+        };
+        let (warnings, read) = picture_after(&vec![bomb.clone(); 5], &limits);
+        assert!(!read, "the budget is spent: {warnings:?}");
+        assert_eq!(warnings.iter().filter(|w| w.contains("HWP picture stream")).count(), 6);
+
+        let roomy = SecurityLimits {
+            max_archive_size: 6 * MIB,
+            ..limits
+        };
+        assert!(picture_after(&vec![bomb; 5], &roomy).1);
+    }
+
+    /// A truncated stream yields output before it fails; that output is charged too.
+    #[test]
+    fn should_charge_truncated_pictures_to_the_total_budget() {
+        use std::io::Read;
+
+        const KIB: usize = 1024;
+        let full = deflate(&vec![0u8; 900 * KIB]);
+        let truncated = full[..full.len() - 3].to_vec();
+        let mut yielded = Vec::new();
+        flate2::read::DeflateDecoder::new(truncated.as_slice())
+            .read_to_end(&mut yielded)
+            .expect_err("the stream is cut short");
+        assert!(
+            yielded.len() > 800 * KIB,
+            "fixture must yield output: {}",
+            yielded.len()
+        );
+
+        let limits = SecurityLimits {
+            max_content_size: 1024 * KIB,
+            max_archive_size: 3 * 1024 * KIB,
+            ..SecurityLimits::default()
+        };
+        let (warnings, read) = picture_after(&vec![truncated.clone(); 5], &limits);
+        assert!(!read, "the budget is spent: {warnings:?}");
+
+        let roomy = SecurityLimits {
+            max_archive_size: 8 * 1024 * KIB,
+            ..limits
+        };
+        let (warnings, read) = picture_after(&vec![truncated; 5], &roomy);
+        assert!(read, "{warnings:?}");
     }
 
     /// A deflate stream that inflates to nothing holds no picture.
