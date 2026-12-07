@@ -832,7 +832,7 @@ impl PageRenderer {
         // loaded and its text is drawn without font metrics. ~keep
         // A direct dictionary is read in place; only a reference is loaded. ~keep
         let loaded = resources.as_reference().and_then(|reference| {
-            doc.load_object(reference)
+            doc.load_object_shared(reference)
                 .inspect_err(|error| {
                     tracing::warn!(
                         target: crate::LOG_TARGET_ROOT,
@@ -845,7 +845,7 @@ impl PageRenderer {
                 })
                 .ok()
         });
-        let resources = loaded.as_ref().unwrap_or(resources);
+        let resources = loaded.as_deref().unwrap_or(resources);
         if let Object::Dictionary(res_dict) = resources {
             tracing::debug!("Loading resources, keys: {:?}", res_dict.keys());
             if let Some(font_obj) = res_dict.get("Font") {
@@ -3564,13 +3564,19 @@ impl PageRenderer {
             .map(|gd| gd.get("S").and_then(|s| s.as_name()) == Some("Transparency"))
             .unwrap_or(false);
 
-        // A form without /Resources borrows its parent's: copying them per paint grew with the page's
-        // XObject count (#3910). ~keep
-        let form_resources = match dict.get("Resources") {
-            Some(res) => std::borrow::Cow::Owned(doc.resolve_object(res)?),
-            None => std::borrow::Cow::Borrowed(parent_resources),
+        // Borrowed or shared, never copied: forms that inherit or share one /Resources would otherwise
+        // copy it, /XObject dictionary included, once per paint (#3910). ~keep
+        let shared_resources;
+        let form_resources: &Object = match dict.get("Resources") {
+            Some(res) => match res.as_reference() {
+                Some(reference) => {
+                    shared_resources = doc.load_object_shared(reference)?;
+                    &shared_resources
+                }
+                None => res,
+            },
+            None => parent_resources,
         };
-        let form_resources: &Object = &form_resources;
 
         let operators = match parse_content_stream(data) {
             Ok(ops) => ops,

@@ -2,6 +2,8 @@
 //! XObject (#3910). A copy per paint of an N-entry `/XObject` dictionary made a page that paints N
 //! XObjects cost N² to render.
 
+use std::sync::Arc;
+
 use super::PageRenderer;
 use crate::document::PdfDocument;
 use crate::object::{Object, ObjectRef};
@@ -19,20 +21,36 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     object
 }
 
-/// One page whose `/XObject` dictionary is object 5, naming forms `/X0`..`/X{FORMS-1}` as objects
-/// 6 onward, each holding `form`. The page paints `paints` forms, cycling through the names.
-fn document(paints: usize, form: &[u8]) -> PdfDocument {
+/// Where the forms find the names they are painted under.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// Object 5 is the page's `/XObject` dictionary; the forms have no `/Resources` and inherit
+    /// the page's.
+    Inherited,
+    /// Object 5 is a `/Resources` dictionary holding the `/XObject` names; the page and every form
+    /// point at it.
+    Shared,
+}
+
+/// One page that names forms `/X0`..`/X{FORMS-1}`, objects 6 onward, each holding `form`, through
+/// object 5 as `scope` says. The page paints `paints` forms, cycling through the names.
+fn document(paints: usize, form: &[u8], scope: Scope) -> PdfDocument {
     let content: String = (0..paints).map(|i| format!("/X{} Do\n", i % FORMS)).collect();
     let names: String = (0..FORMS).map(|i| format!("/X{i} {} 0 R ", 6 + i)).collect();
+    let (page_resources, object_5, form_dict) = match scope {
+        Scope::Inherited => ("<< /XObject 5 0 R >>", format!("<< {names}>>"), ""),
+        Scope::Shared => ("5 0 R", format!("<< /XObject << {names}>> >>"), " /Resources 5 0 R"),
+    };
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject 5 0 R >> /Contents 4 0 R >>"
-            .to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources {page_resources} /Contents 4 0 R >>")
+            .into_bytes(),
         stream("", content.as_bytes()),
-        format!("<< {names}>>").into_bytes(),
+        object_5.into_bytes(),
     ];
-    objects.extend((0..FORMS).map(|_| stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100]", form)));
+    let form_dict = format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100]{form_dict}");
+    objects.extend((0..FORMS).map(|_| stream(&form_dict, form)));
     let mut bytes = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -56,7 +74,8 @@ fn document(paints: usize, form: &[u8]) -> PdfDocument {
     PdfDocument::from_bytes(bytes).expect("valid synthetic PDF")
 }
 
-/// Cached objects the render of page 0 deep-copied.
+/// Cached objects the render of page 0 deep-copied. The counter sees copies of indirect objects
+/// only; a direct dictionary is borrowed in place, which no counter can observe.
 fn render_copies(doc: &PdfDocument) -> usize {
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let before = doc.cached_object_clone_count();
@@ -64,13 +83,12 @@ fn render_copies(doc: &PdfDocument) -> usize {
     doc.cached_object_clone_count() - before
 }
 
-/// The two pages name the same dictionary and forms, so a render's fixed work copies the same
-/// objects on both; only per-paint copies differ. Before #3910 each `Do` copied the `/XObject`
-/// dictionary three times and the form twice.
-#[test]
-fn painting_a_form_copies_neither_the_xobject_dictionary_nor_the_form() {
-    let short = render_copies(&document(PAINTS, b"q Q"));
-    let long = render_copies(&document(2 * PAINTS, b"q Q"));
+/// Asserts that painting twice as many forms deep-copies no more cached objects. The two pages name
+/// the same dictionaries and forms, so a render's fixed work copies the same objects on both; only
+/// per-paint copies differ.
+fn assert_paints_copy_nothing(scope: Scope) {
+    let short = render_copies(&document(PAINTS, b"q Q", scope));
+    let long = render_copies(&document(2 * PAINTS, b"q Q", scope));
 
     assert_eq!(
         long, short,
@@ -78,9 +96,21 @@ fn painting_a_form_copies_neither_the_xobject_dictionary_nor_the_form() {
     );
 }
 
+/// Before #3910 each `Do` copied the `/XObject` dictionary three times and the form twice.
+#[test]
+fn painting_a_form_copies_neither_the_xobject_dictionary_nor_the_form() {
+    assert_paints_copy_nothing(Scope::Inherited);
+}
+
+/// Before #3910 each `Do` of a form with `/Resources 5 0 R` copied that dictionary twice.
+#[test]
+fn painting_forms_that_share_resources_copies_neither_the_resources_nor_the_form() {
+    assert_paints_copy_nothing(Scope::Shared);
+}
+
 #[test]
 fn named_xobject_shares_the_cached_dictionary_and_form() {
-    let doc = document(1, b"q Q");
+    let doc = document(1, b"q Q", Scope::Inherited);
     let resources = Object::Dictionary(
         [("XObject".to_string(), Object::Reference(ObjectRef::new(5, 0)))]
             .into_iter()
@@ -97,11 +127,17 @@ fn named_xobject_shares_the_cached_dictionary_and_form() {
         Some("Form")
     );
     assert!(lookup("Missing").is_none());
+    let (again, _) = lookup("X3").expect("X3 is named");
+    assert!(Arc::ptr_eq(&form, &again), "two lookups must share one cached form");
 
+    let lookup_all = || {
+        for index in 0..FORMS {
+            assert!(lookup(&format!("X{index}")).is_some());
+        }
+    };
+    lookup_all();
     let copies_before = doc.cached_object_clone_count();
-    for index in 0..FORMS {
-        assert!(lookup(&format!("X{index}")).is_some());
-    }
+    lookup_all();
     assert_eq!(
         doc.cached_object_clone_count(),
         copies_before,
@@ -111,7 +147,7 @@ fn named_xobject_shares_the_cached_dictionary_and_form() {
 
 #[test]
 fn forms_still_paint_through_the_shared_lookup() {
-    let doc = document(FORMS, b"0 0 1 rg 10 10 80 80 re f");
+    let doc = document(FORMS, b"0 0 1 rg 10 10 80 80 re f", Scope::Shared);
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let image = renderer.render_page(&doc, 0).expect("render succeeds");
     let centre = (50 * image.width as usize + 50) * 4;
