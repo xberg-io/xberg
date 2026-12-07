@@ -35,8 +35,15 @@ pub(crate) fn assemble_internal_document(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document =
-        assemble_internal_document_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
+    let mut document = assemble_internal_document_with_inline_math(
+        pages,
+        tables,
+        images,
+        image_positions,
+        hyphen_witnesses,
+        false,
+        &[],
+    );
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -48,7 +55,8 @@ pub(crate) fn assemble_internal_document(
 ///
 /// OCR text is excluded: recognition output is checked against the native ink it
 /// replaces (`did not recover the N glyphs`), and rewriting it would break that
-/// accounting.
+/// accounting. A page flagged in `tex_pages_without_math` gets no inline math read from
+/// its text: TeX set it and set no formula on it.
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
     tables: &[crate::types::Table],
@@ -56,6 +64,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
+    tex_pages_without_math: &[bool],
 ) -> InternalDocument {
     tracing::debug!(
         page_count = pages.len(),
@@ -80,6 +89,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
 
     let mut has_emitted_content = false;
     for (page_idx, paragraphs) in pages.iter().enumerate() {
+        builder.set_text_math(!tex_pages_without_math.get(page_idx).copied().unwrap_or(false));
         let page_num = Some((page_idx + 1) as u32);
         let page_tables = tables_by_page.remove(&((page_idx + 1) as u32));
 
@@ -1779,6 +1789,7 @@ fn push_text_with_inline_math(
         return push_text_with_native_math(builder, text, annotations, page, bbox);
     }
     let spans = if !builder.inline_math()
+        || !builder.text_math()
         || text.contains('$')
         || annotations
             .iter()

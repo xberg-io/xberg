@@ -35,6 +35,13 @@ const EXTENSION_FAMILIES: &[&str] = &[
     "LMMATHEXTENSION",
 ];
 
+/// TeX text font families (Computer Modern, its EC/cm-super and Latin Modern cuts), matched like the
+/// math families.
+const TEXT_FAMILIES: &[&str] = &[
+    "CMR", "CMBX", "CMTI", "CMSL", "CMSS", "CMTT", "CMCSC", "SFRM", "SFBX", "SFTI", "SFSL", "SFSS", "SFTT", "SFCC",
+    "LMROMAN", "LMSANS", "LMMONO",
+];
+
 /// Length of a PDF subset tag (`ABCDEF+`), ISO 32000-1 §9.6.4.
 const SUBSET_TAG_LEN: usize = 6;
 
@@ -90,6 +97,33 @@ pub(crate) fn math_font(font_name: &str) -> Option<MathFont> {
     } else {
         None
     }
+}
+
+/// Whether `font_name` is a TeX text font. TeX sets a formula's letter variables in a math font,
+/// never in one of these.
+pub(crate) fn is_tex_text_font(font_name: &str) -> bool {
+    has_family(font_family(font_name), TEXT_FAMILIES)
+}
+
+/// Math font families the formula rebuild does not read, which still mark a page that sets math:
+/// Euler (`eulervm`), blackboard and symbol fonts.
+const OTHER_MATH_FAMILIES: &[&str] = &[
+    "ZEURM",
+    "ZEURB",
+    "ZEUEX",
+    "ZEUSM",
+    "ZEUFM",
+    "BBM",
+    "DSROM",
+    "MNSYMBOL",
+    "WASY",
+    "STIXMATH",
+    "STIXTWOMATH",
+];
+
+/// Whether `font_name` is a math font, including the families [`math_font`] does not rebuild.
+pub(crate) fn is_any_math_font(font_name: &str) -> bool {
+    math_font(font_name).is_some() || has_family(font_family(font_name), OTHER_MATH_FAMILIES)
 }
 
 /// Whether `font_name` is a TeX extension font, which draws big delimiters, radicals, sums and

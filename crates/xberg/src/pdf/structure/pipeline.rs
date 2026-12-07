@@ -6023,6 +6023,11 @@ fn build_document_structure_with_native(
             .map(|page| page.inline_math_glyphs.clone())
             .collect::<Vec<_>>()
     };
+    let tex_pages_without_math: Vec<bool> = native_pages
+        .iter()
+        .flatten()
+        .map(|page| page.tex_without_math)
+        .collect();
     if let Some(native_pages) = native_pages {
         let preserve_prose_rows = page_count == 1
             && !used_structure_tree
@@ -6123,6 +6128,7 @@ fn build_document_structure_with_native(
         effective_image_positions,
         &witnesses.hyphens,
         !ocr_text,
+        &tex_pages_without_math,
     );
     crate::pdf::native::math_latex::sentinels::strip_document(&mut doc);
     #[cfg(feature = "formula-recognition")]
