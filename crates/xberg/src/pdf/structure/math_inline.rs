@@ -104,19 +104,22 @@ fn emit_piece(text: &str, mut piece: Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     }
 }
 
-/// Words that declare the variable an assignment of source code sets (`int x = 512;`). `let` is
-/// left out: prose opens an equation with it (`let x = 1;`).
+/// Words that declare the variable an assignment of source code sets (`int x = 512;`,
+/// `let mut x = 5;`), matched case-sensitively. `let` is left out, since prose opens an equation
+/// with it (`let x = 1;`), and so is `string`, since a formal-language paper writes `the string
+/// w = a^n b^n;`.
 const DECLARATION_WORDS: &[&str] = &[
     "int", "long", "short", "char", "float", "double", "bool", "boolean", "byte", "auto", "const", "var", "val",
-    "unsigned", "signed", "string", "size_t",
+    "unsigned", "signed", "mut", "String",
 ];
 
 /// Whether the piece is an assignment of source code that a semicolon closes. A semicolon closes an
 /// equation of prose as well (`we set x = 2k; then`), so the piece also needs a cue of code: an
 /// equals sign with no space around it (`a=w+v;`, `mName=name;`), a declaration before it
-/// (`int x = 512;`, `std::size_t n = 0;`), or a second statement a semicolon closes in `text`. A
-/// semicolon inside the piece separates the clauses of one equation (`a = 1; b = 2`), and an
-/// inequality it closes (`ξ < x < ξ + δ;`) is prose math (#3929).
+/// (`int x = 512;`, `std::size_t n = 0;`), or another such statement right before or after it
+/// on its line, with no word of prose between. A semicolon inside the piece separates the clauses
+/// of one equation (`a = 1; b = 2;`), and an inequality it closes (`ξ < x < ξ + δ;`) is prose
+/// math (#3929).
 fn ends_statement(text: &str, piece: &[Token]) -> bool {
     let (Some(first), Some(last)) = (piece.first(), piece.last()) else {
         return false;
@@ -126,7 +129,9 @@ fn ends_statement(text: &str, piece: &[Token]) -> bool {
         && body.contains('=')
         && body.chars().all(|ch| ch == '=' || !is_math_relation(ch));
     assignment
-        && (has_unspaced_equals(body) || follows_declaration(&text[..first.start]) || closed_statements(text) >= 2)
+        && (has_unspaced_equals(body)
+            || follows_declaration(&text[..first.start])
+            || beside_statement(&text[..first.start], &text[last.end + 1..]))
 }
 
 /// Whether a word of `body` holds an equals sign between two other characters (`a=w+v`).
@@ -135,20 +140,54 @@ fn has_unspaced_equals(body: &str) -> bool {
         .any(|word| word.contains('=') && !word.starts_with('=') && !word.ends_with('='))
 }
 
-/// Whether the last word of `before` declares a variable: a [`DECLARATION_WORDS`] type or a
-/// qualified name (`std::string`).
+/// Whether the last word of `before` declares a variable: one of [`DECLARATION_WORDS`], a type
+/// named `*_t` or a sized integer (`uint32_t`, `int64`, `u8`), or a qualified name (`std::string`).
+/// A bracket the word opens with is skipped, so `for (int i = 0;` declares `i`.
 fn follows_declaration(before: &str) -> bool {
     before
         .split_whitespace()
         .next_back()
-        .is_some_and(|word| word.contains("::") || DECLARATION_WORDS.contains(&word.to_ascii_lowercase().as_str()))
+        .map(|word| word.trim_start_matches(['(', '{', '[']))
+        .is_some_and(is_declaration_word)
 }
 
-/// Clauses of `text` that hold an equals sign and that a semicolon closes.
-fn closed_statements(text: &str) -> usize {
-    let mut clauses: Vec<&str> = text.split(';').collect();
-    clauses.pop();
-    clauses.iter().filter(|clause| clause.contains('=')).count()
+fn is_declaration_word(word: &str) -> bool {
+    word.contains("::")
+        || DECLARATION_WORDS.contains(&word)
+        || word.strip_suffix("_t").is_some_and(|name| !name.is_empty())
+        || is_sized_integer(word)
+}
+
+/// `int8` to `uint64`, with or without `_t`, and Rust's `i8` to `u128`.
+fn is_sized_integer(word: &str) -> bool {
+    let word = word.strip_suffix("_t").unwrap_or(word);
+    ["uint", "int", "u", "i"].iter().any(|prefix| {
+        word.strip_prefix(prefix)
+            .is_some_and(|bits| !bits.is_empty() && bits.chars().all(|ch| ch.is_ascii_digit()))
+    })
+}
+
+/// Whether a statement closed by a semicolon sits right before `before` ends or right after
+/// `after` starts, on the same line: `x = 1; y = 2;` read as two pieces.
+fn beside_statement(before: &str, after: &str) -> bool {
+    let previous = before
+        .trim_end_matches([' ', '\t'])
+        .strip_suffix(';')
+        .map(|rest| rest.rsplit([';', '\n']).next().unwrap_or(rest));
+    let next = after
+        .split_once(';')
+        .map(|(clause, _)| clause)
+        .filter(|clause| !clause.contains('\n'));
+    previous.is_some_and(reads_as_statement) || next.is_some_and(reads_as_statement)
+}
+
+/// Whether `clause` is an assignment without a word of prose: every word of two letters or more is a
+/// declaration.
+fn reads_as_statement(clause: &str) -> bool {
+    clause.contains('=')
+        && clause
+            .split_whitespace()
+            .all(|word| word.chars().count() < 2 || !word.chars().all(char::is_alphabetic) || is_declaration_word(word))
 }
 
 /// A bracket that the scan has read and not yet paired.
@@ -1527,7 +1566,9 @@ mod tests {
         assert_eq!(spans("int x = 512; int y = 200;"), Vec::<&str>::new());
         assert_eq!(spans("when we say a=w+v; we really mean"), Vec::<&str>::new());
         assert_eq!(spans("std::size_t n = 0;"), Vec::<&str>::new());
-        assert_eq!(spans("x = 1; y = 2; z = 3;"), Vec::<&str>::new());
+        assert_eq!(spans("uint32_t n = 0;"), Vec::<&str>::new());
+        assert_eq!(spans("for (int i = 0;"), Vec::<&str>::new());
+        assert_eq!(spans("let mut x = 5;"), Vec::<&str>::new());
         // `l1 = 50` reads as math on its own; only the declaration and the semicolon make it code.
         assert_eq!(spans("int l1 = 50 here"), ["l1 = 50"]);
         assert_eq!(spans("int l1 = 50;"), Vec::<&str>::new());
@@ -1540,6 +1581,15 @@ mod tests {
         assert_eq!(spans("we set x = 2k; then"), ["x = 2k"]);
         assert_eq!(spans("where n = m + 1; hence"), ["n = m + 1"]);
         assert_eq!(spans("let x = 1; then"), ["x = 1"]);
+        assert_eq!(
+            spans("Fix \u{03B1} = 0.05; this is standard. We set x = 2k; then"),
+            ["\u{03B1} = 0.05", "x = 2k"]
+        );
+        // Clauses a semicolon separates are one equation, whether or not one closes the last.
+        assert_eq!(spans("set a = 1; b = 2; now"), ["a = 1; b = 2"]);
+        assert_eq!(spans("x = 1; y = 2; z = 3;"), ["x = 1; y = 2; z = 3"]);
+        let string = spans("the string w = a^n b^n; hence");
+        assert!(string.iter().any(|span| span.starts_with("w = ")), "{string:?}");
     }
 
     #[test]
