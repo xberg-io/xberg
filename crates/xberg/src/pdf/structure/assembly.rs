@@ -35,15 +35,8 @@ pub(crate) fn assemble_internal_document(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document = assemble_internal_document_with_inline_math(
-        pages,
-        tables,
-        images,
-        image_positions,
-        hyphen_witnesses,
-        false,
-        &[],
-    );
+    let mut document =
+        assemble_internal_document_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -55,8 +48,7 @@ pub(crate) fn assemble_internal_document(
 ///
 /// OCR text is excluded: recognition output is checked against the native ink it
 /// replaces (`did not recover the N glyphs`), and rewriting it would break that
-/// accounting. A page flagged in `tex_pages_without_math` gets no inline math read from
-/// its text: TeX set it and set no formula on it.
+/// accounting.
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
     tables: &[crate::types::Table],
@@ -64,7 +56,6 @@ pub(crate) fn assemble_internal_document_with_inline_math(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
-    tex_pages_without_math: &[bool],
 ) -> InternalDocument {
     tracing::debug!(
         page_count = pages.len(),
@@ -89,7 +80,6 @@ pub(crate) fn assemble_internal_document_with_inline_math(
 
     let mut has_emitted_content = false;
     for (page_idx, paragraphs) in pages.iter().enumerate() {
-        builder.set_text_math(!tex_pages_without_math.get(page_idx).copied().unwrap_or(false));
         let page_num = Some((page_idx + 1) as u32);
         let page_tables = tables_by_page.remove(&((page_idx + 1) as u32));
 
@@ -1765,11 +1755,39 @@ fn push_paragraph_element_by_kind(
             end: text.len() as u32,
             kind: AnnotationKind::Bold,
         });
-        push_text_with_inline_math(builder, text, annotations.into_iter().collect(), page, bbox)
+        push_paragraph_text(builder, para, text, annotations.into_iter().collect(), page, bbox)
     } else {
         let (text, annotations) = get_annotated_text(para);
-        push_text_with_inline_math(builder, &text, annotations, page, bbox)
+        push_paragraph_text(builder, para, &text, annotations, page, bbox)
     }
+}
+
+/// Push a paragraph's text, reading inline math in it unless a typewriter font sets the whole
+/// paragraph. TeX sets a formula's letters in a math font and code in a typewriter face, so
+/// `int x = 512;` in CMTT is code whatever its relations read as (#3929).
+fn push_paragraph_text(
+    builder: &mut InternalDocumentBuilder,
+    para: &PdfParagraph,
+    text: &str,
+    annotations: Vec<TextAnnotation>,
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
+    if is_typewriter_paragraph(para) && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
+        return builder.push_paragraph(text, annotations, page, bbox);
+    }
+    push_text_with_inline_math(builder, text, annotations, page, bbox)
+}
+
+/// Whether a monospace font sets every segment of `para` that carries text.
+fn is_typewriter_paragraph(para: &PdfParagraph) -> bool {
+    let mut segments = para
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .filter(|segment| !segment.text.trim().is_empty())
+        .peekable();
+    segments.peek().is_some() && segments.all(|segment| segment.is_monospace)
 }
 
 /// Push a paragraph, writing `$..$` around each inline math run in `text`.
@@ -1789,7 +1807,6 @@ fn push_text_with_inline_math(
         return push_text_with_native_math(builder, text, annotations, page, bbox);
     }
     let spans = if !builder.inline_math()
-        || !builder.text_math()
         || text.contains('$')
         || annotations
             .iter()

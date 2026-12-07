@@ -87,7 +87,8 @@ fn emit_piece(text: &str, mut piece: Vec<Token>, spans: &mut Vec<(u32, u32)>) {
         .rposition(|token| token.role != Role::Operator || text[token.start..token.end].ends_with([')', ']', '}', '[']))
         .map_or(0, |last| last + 1);
     piece.truncate(keep);
-    let qualifies = !run_has_stray_number(text, &piece)
+    let qualifies = !ends_statement(text, &piece)
+        && !run_has_stray_number(text, &piece)
         && !run_juxtaposes_relations(&piece)
         && match piece.len() {
             0 => false,
@@ -101,6 +102,17 @@ fn emit_piece(text: &str, mut piece: Vec<Token>, spans: &mut Vec<(u32, u32)>) {
     if qualifies && let (Some(first), Some(last)) = (piece.first(), piece.last()) {
         spans.push((first.start as u32, last.end as u32));
     }
+}
+
+/// Whether the piece is an assignment a semicolon closes (`int x = 512;`, `a=w+v;`): a statement
+/// of source code. A semicolon inside the piece separates the clauses of one equation
+/// (`a = 1; b = 2`), and an inequality it closes (`ξ < x < ξ + δ;`) is prose math (#3929).
+fn ends_statement(text: &str, piece: &[Token]) -> bool {
+    let (Some(first), Some(last)) = (piece.first(), piece.last()) else {
+        return false;
+    };
+    let body = &text[first.start..last.end];
+    text[last.end..].starts_with(';') && body.contains('=') && body.chars().all(|ch| ch == '=' || !is_math_relation(ch))
 }
 
 /// A bracket that the scan has read and not yet paired.
@@ -1472,6 +1484,15 @@ mod tests {
             ["\u{03B1}=0.5, \u{03B2}=1"]
         );
         assert_eq!(spans("set a = 1; b = 2 now"), ["a = 1; b = 2"]);
+    }
+
+    #[test]
+    fn should_not_read_a_statement_closed_by_a_semicolon_as_math() {
+        assert_eq!(spans("int x = 512; int y = 200;"), Vec::<&str>::new());
+        assert_eq!(spans("when we say a=w+v; we really mean"), Vec::<&str>::new());
+        assert_eq!(spans("R1 (50) l2 = 73;"), Vec::<&str>::new());
+        assert_eq!(spans("so x = 1, then y = 2."), ["x = 1", "y = 2"]);
+        assert_eq!(spans("when x < y + 1; and"), ["x < y + 1"]);
     }
 
     #[test]

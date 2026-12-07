@@ -47,8 +47,6 @@ pub struct InternalDocumentBuilder {
     node_count: u32,
     /// Write inline math delimiters into native paragraph text.
     inline_math: bool,
-    /// Read inline math from the plain characters of the current page's text.
-    text_math: bool,
 }
 
 impl InternalDocumentBuilder {
@@ -59,7 +57,6 @@ impl InternalDocumentBuilder {
             depth: 0,
             node_count: 0,
             inline_math: false,
-            text_math: true,
         }
     }
 
@@ -73,16 +70,6 @@ impl InternalDocumentBuilder {
 
     pub(crate) fn inline_math(&self) -> bool {
         self.inline_math
-    }
-
-    /// Allow or refuse reading inline math from plain characters for the pages that follow.
-    /// Formulas the native route rebuilt from math fonts are written either way.
-    pub(crate) fn set_text_math(&mut self, enabled: bool) {
-        self.text_math = enabled;
-    }
-
-    pub(crate) fn text_math(&self) -> bool {
-        self.text_math
     }
 
     /// Set the source format identifier (e.g. "docx", "html", "pptx").

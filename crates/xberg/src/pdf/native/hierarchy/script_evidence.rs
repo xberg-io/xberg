@@ -110,9 +110,6 @@ pub(crate) struct NativePageSegments {
     pub(crate) segments: Vec<SegmentData>,
     owners: Vec<ScriptOwner>,
     prose_rows: Vec<Vec<SegmentKey>>,
-    /// TeX set the page without a formula (`math_latex::tex_page_without_math`), so none of its
-    /// text is inline math. `false` for a page built from spans alone.
-    pub(crate) tex_without_math: bool,
     #[cfg(feature = "formula-recognition")]
     pub(crate) inline_math_glyphs: Vec<SegmentKey>,
 }
@@ -167,7 +164,6 @@ impl NativePageSegments {
             segments,
             owners,
             prose_rows,
-            tex_without_math: false,
         }
     }
 
@@ -705,7 +701,6 @@ fn extract_page(
     {
         captured.inline_math_glyphs = inline_math_glyphs;
     }
-    captured.tex_without_math = super::super::math_latex::tex_page_without_math(&doc.doc, page);
     if !captured.prose_rows.is_empty()
         && (!doc
             .doc

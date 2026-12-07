@@ -1,4 +1,6 @@
-# Changelog
+---
+title: "Changelog"
+---
 
 All notable changes to this project will be documented in this file.
 
@@ -9,70 +11,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Archived releases
 
-[Versions 1.0-1.2](CHANGELOG-1.0-1.2.md).
+[Versions 1.0-1.2](/changelog-1.0-1.2/).
 
 <details>
 <summary>Links to archived releases</summary>
 
-### [1.2.9](CHANGELOG-1.0-1.2.md#129---2026-09-24) - 2026-09-24
+### [1.2.9](/changelog-1.0-1.2/#129---2026-09-24) - 2026-09-24
 
-### [1.2.8](CHANGELOG-1.0-1.2.md#128---2026-09-23) - 2026-09-23
+### [1.2.8](/changelog-1.0-1.2/#128---2026-09-23) - 2026-09-23
 
-### [1.2.7](CHANGELOG-1.0-1.2.md#127---2026-09-22) - 2026-09-22
+### [1.2.7](/changelog-1.0-1.2/#127---2026-09-22) - 2026-09-22
 
-### [1.2.6](CHANGELOG-1.0-1.2.md#126---2026-09-20) - 2026-09-20
+### [1.2.6](/changelog-1.0-1.2/#126---2026-09-20) - 2026-09-20
 
-### [1.2.5](CHANGELOG-1.0-1.2.md#125---2026-09-18) - 2026-09-18
+### [1.2.5](/changelog-1.0-1.2/#125---2026-09-18) - 2026-09-18
 
-### [1.2.4](CHANGELOG-1.0-1.2.md#124---2026-09-18) - 2026-09-18
+### [1.2.4](/changelog-1.0-1.2/#124---2026-09-18) - 2026-09-18
 
-### [1.2.3](CHANGELOG-1.0-1.2.md#123---2026-09-16) - 2026-09-16
+### [1.2.3](/changelog-1.0-1.2/#123---2026-09-16) - 2026-09-16
 
-### [1.2.2](CHANGELOG-1.0-1.2.md#122---2026-09-15) - 2026-09-15
+### [1.2.2](/changelog-1.0-1.2/#122---2026-09-15) - 2026-09-15
 
-### [1.2.1](CHANGELOG-1.0-1.2.md#121---2026-09-14) - 2026-09-14
+### [1.2.1](/changelog-1.0-1.2/#121---2026-09-14) - 2026-09-14
 
-### [1.2.0](CHANGELOG-1.0-1.2.md#120---2026-09-13) - 2026-09-13
+### [1.2.0](/changelog-1.0-1.2/#120---2026-09-13) - 2026-09-13
 
-### [1.1.5](CHANGELOG-1.0-1.2.md#115---2026-09-10) - 2026-09-10
+### [1.1.5](/changelog-1.0-1.2/#115---2026-09-10) - 2026-09-10
 
-### [1.1.4](CHANGELOG-1.0-1.2.md#114---2026-09-09) - 2026-09-09
+### [1.1.4](/changelog-1.0-1.2/#114---2026-09-09) - 2026-09-09
 
-### [1.1.3](CHANGELOG-1.0-1.2.md#113---2026-09-08) - 2026-09-08
+### [1.1.3](/changelog-1.0-1.2/#113---2026-09-08) - 2026-09-08
 
-### [1.1.2](CHANGELOG-1.0-1.2.md#112---2026-09-07) - 2026-09-07
+### [1.1.2](/changelog-1.0-1.2/#112---2026-09-07) - 2026-09-07
 
-### [1.1.1](CHANGELOG-1.0-1.2.md#111---2026-09-07) - 2026-09-07
+### [1.1.1](/changelog-1.0-1.2/#111---2026-09-07) - 2026-09-07
 
-### [1.1.0](CHANGELOG-1.0-1.2.md#110---2026-09-06) - 2026-09-06
+### [1.1.0](/changelog-1.0-1.2/#110---2026-09-06) - 2026-09-06
 
-### [1.0.14](CHANGELOG-1.0-1.2.md#1014---2026-08-04) - 2026-08-04
+### [1.0.14](/changelog-1.0-1.2/#1014---2026-08-04) - 2026-08-04
 
-### [1.0.13](CHANGELOG-1.0-1.2.md#1013---2026-08-04) - 2026-08-04
+### [1.0.13](/changelog-1.0-1.2/#1013---2026-08-04) - 2026-08-04
 
-### [1.0.12](CHANGELOG-1.0-1.2.md#1012---2026-08-03) - 2026-08-03
+### [1.0.12](/changelog-1.0-1.2/#1012---2026-08-03) - 2026-08-03
 
-### [1.0.11](CHANGELOG-1.0-1.2.md#1011---2026-08-03) - 2026-08-03
+### [1.0.11](/changelog-1.0-1.2/#1011---2026-08-03) - 2026-08-03
 
-### [1.0.10](CHANGELOG-1.0-1.2.md#1010---2026-08-02) - 2026-08-02
+### [1.0.10](/changelog-1.0-1.2/#1010---2026-08-02) - 2026-08-02
 
-### [1.0.9](CHANGELOG-1.0-1.2.md#109---2026-08-02) - 2026-08-02
+### [1.0.9](/changelog-1.0-1.2/#109---2026-08-02) - 2026-08-02
 
-### [1.0.7](CHANGELOG-1.0-1.2.md#107---2026-07-31) - 2026-07-31
+### [1.0.7](/changelog-1.0-1.2/#107---2026-07-31) - 2026-07-31
 
-### [1.0.6](CHANGELOG-1.0-1.2.md#106---2026-07-31) - 2026-07-31
+### [1.0.6](/changelog-1.0-1.2/#106---2026-07-31) - 2026-07-31
 
-### [1.0.5](CHANGELOG-1.0-1.2.md#105---2026-07-30) - 2026-07-30
+### [1.0.5](/changelog-1.0-1.2/#105---2026-07-30) - 2026-07-30
 
-### [1.0.4](CHANGELOG-1.0-1.2.md#104---2026-07-30) - 2026-07-30
+### [1.0.4](/changelog-1.0-1.2/#104---2026-07-30) - 2026-07-30
 
-### [1.0.3](CHANGELOG-1.0-1.2.md#103---2026-07-29) - 2026-07-29
+### [1.0.3](/changelog-1.0-1.2/#103---2026-07-29) - 2026-07-29
 
-### [1.0.2](CHANGELOG-1.0-1.2.md#102---2026-07-28) - 2026-07-28
+### [1.0.2](/changelog-1.0-1.2/#102---2026-07-28) - 2026-07-28
 
-### [1.0.1](CHANGELOG-1.0-1.2.md#101---2026-07-28) - 2026-07-28
+### [1.0.1](/changelog-1.0-1.2/#101---2026-07-28) - 2026-07-28
 
-### [1.0.0](CHANGELOG-1.0-1.2.md#100---2026-07-27) - 2026-07-27
+### [1.0.0](/changelog-1.0-1.2/#100---2026-07-27) - 2026-07-27
 
 </details>
 
@@ -191,7 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a line that opens with a German date (`14. März: Tag der offenen Tür`, also `Jänner` and the usual month abbreviations) is text, not a one-item ordered list numbered from the day with `<!-- end list -->` between such lines. A number above 31 or a word other than a month still opens a numbered item, as in `1. Item`. (#3904)
 - **html:** warnings that html-to-markdown returns with a conversion, such as the depth-limit warning for nodes nested deeper than its DOM depth limit, are added to `processing_warnings` of HTML, EPUB, EML, MSG and PST results. Before, a page nested past that limit lost its deeper text with no warning, so a truncated extraction looked like a short page (#3919).
 - **pdf:** two code listings set side by side, as a slide comparing a Java class with its C++ twin, are read one listing after the other instead of line by line across both. A band of lines that an empty corridor splits is read side by side when each side opens and closes a block and has at least three lines ending in `{`, `}` or `;`, and those lines with its `//` comment lines make up at least half of the side, so tables, prose beside code, aligned trailing comments and a column of `break;` statements beside one listing keep their row order. Lines above and below the listings stay in place, except one row of short labels under them. Pages whose columns another reading-order pass already split are not changed (#3928).
-- **pdf:** a page typeset with TeX text fonts (Computer Modern, Latin Modern) and no TeX math font gets no `$...$` inline math from its plain text, so code on lecture slides (`int x = 512;`) and code-like prose (`n=32`) stay as written. The fonts are read from the page's resources and those of the forms it draws, so pages that embed other PDF pages, such as `pdfpages` handouts, are judged by the fonts they show. Pages with a math font, and pages without TeX fonts, keep their inline math (#3929).
+- **pdf:** code on lecture slides is no longer written as `$...$` inline math: a paragraph set entirely in a monospace font (CMTT, Latin Modern Mono, Courier) gets no inline math, and neither does a relation closed by a semicolon (`int x = 512;`, `a=w+v;`), which ends a code statement rather than an equation. A formula set in a slide's sans text font, as Beamer does without a math font, keeps its `$...$` (#3929).
 
 ## [1.5.5] - 2026-11-30
 
