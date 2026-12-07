@@ -167,6 +167,15 @@ impl<'a> ClassifyContext<'a> {
             schema_name,
         }
     }
+
+    fn render_prompt(&self, text: &str, multi_label: bool) -> crate::Result<String> {
+        let context = minijinja::context! {
+            labels => &self.labels_joined,
+            page_text => text,
+            multi_label,
+        };
+        crate::llm::prompts::render_template(self.template, &context)
+    }
 }
 
 /// Classify a single text snippet (one page or a standalone document body)
@@ -177,18 +186,21 @@ pub async fn classify_one(
     ctx: &ClassifyContext<'_>,
     config: &PageClassificationConfig,
 ) -> crate::Result<(Vec<ClassificationLabel>, Option<LlmUsage>)> {
-    let render_ctx = minijinja::context! {
-        labels => &ctx.labels_joined,
-        page_text => text,
-        multi_label => config.multi_label,
-    };
-    let prompt = crate::llm::prompts::render_template(ctx.template, &render_ctx)?;
+    let prompt = ctx.render_prompt(text, config.multi_label)?;
+    complete_classification(&prompt, ctx.schema_name, &ctx.schema, config).await
+}
 
+async fn complete_classification(
+    prompt: &str,
+    schema_name: &str,
+    schema: &Value,
+    config: &PageClassificationConfig,
+) -> crate::Result<(Vec<ClassificationLabel>, Option<LlmUsage>)> {
     let (value, usage) = crate::llm::structured::complete_with_json_schema(
         &config.llm,
-        &prompt,
-        ctx.schema_name,
-        &ctx.schema,
+        prompt,
+        schema_name,
+        schema,
         "page_classification",
     )
     .await?;
@@ -241,6 +253,62 @@ pub async fn classify_pages(result: &mut ExtractedDocument, config: &PageClassif
     Ok(())
 }
 
+/// The rendered prompt and response schema for a single classification call.
+#[cfg_attr(alef, alef(skip))]
+pub struct PreparedTextClassification {
+    prompt: String,
+    schema_name: &'static str,
+    response_schema: Value,
+}
+
+impl PreparedTextClassification {
+    /// Prompt to send to the caller's provider.
+    pub fn prompt(&self) -> &str {
+        &self.prompt
+    }
+
+    /// Stable identifier for the selected response schema.
+    pub const fn schema_name(&self) -> &'static str {
+        self.schema_name
+    }
+
+    /// JSON schema for validating the provider's structured reply.
+    pub const fn response_schema(&self) -> &Value {
+        &self.response_schema
+    }
+}
+
+/// Prepare a whole-document classification request without creating an LLM client.
+///
+/// The caller owns provider selection, the exchange, and validation of the reply.
+/// Empty input with a valid label list produces no request.
+///
+/// # Errors
+///
+/// Returns an error when the label list is empty or the prompt template cannot be rendered.
+#[cfg_attr(alef, alef(skip))]
+pub fn prepare_text_classification(
+    text: &str,
+    config: &PageClassificationConfig,
+) -> crate::Result<Option<PreparedTextClassification>> {
+    if config.labels.is_empty() {
+        return Err(crate::XbergError::validation(
+            "PageClassificationConfig.labels must contain at least one entry",
+        ));
+    }
+    if text.is_empty() {
+        return Ok(None);
+    }
+
+    let context = ClassifyContext::new(config);
+    let prompt = context.render_prompt(text, config.multi_label)?;
+    Ok(Some(PreparedTextClassification {
+        prompt,
+        schema_name: context.schema_name,
+        response_schema: context.schema,
+    }))
+}
+
 /// Classify a single piece of text without requiring an `ExtractedDocument`.
 ///
 /// Use this when the caller already has plain text (e.g. a RAG ingest pipeline
@@ -252,23 +320,144 @@ pub async fn classify_pages(result: &mut ExtractedDocument, config: &PageClassif
 /// Same as [`classify_pages`]: a validation error when `config.labels` is empty,
 /// or any error returned by prompt rendering or the underlying LLM call.
 pub async fn classify_text(text: &str, config: &PageClassificationConfig) -> crate::Result<Vec<ClassificationLabel>> {
-    if config.labels.is_empty() {
-        return Err(crate::XbergError::validation(
-            "PageClassificationConfig.labels must contain at least one entry",
-        ));
-    }
-    if text.is_empty() {
+    let Some(prepared) = prepare_text_classification(text, config)? else {
         return Ok(Vec::new());
-    }
-
-    let ctx = ClassifyContext::new(config);
-    let (labels, _usage) = classify_one(text, &ctx, config).await?;
+    };
+    let (labels, _usage) = complete_classification(
+        prepared.prompt(),
+        prepared.schema_name(),
+        prepared.response_schema(),
+        config,
+    )
+    .await?;
     Ok(labels)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifying_text_prepares_exact_prompt_and_schema_without_provider_config() {
+        let single = PageClassificationConfig {
+            labels: vec!["invoice".to_owned(), "メモ".to_owned()],
+            multi_label: false,
+            prompt_template: None,
+            llm: crate::LlmConfig {
+                model: String::new(),
+                base_url: Some("invalid provider URL".to_owned()),
+                ..Default::default()
+            },
+        };
+        let single_schema = json!({
+            "type": "object",
+            "properties": {
+                "label": { "type": "string", "enum": ["invoice", "メモ"] },
+                "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+            },
+            "required": ["label"],
+            "additionalProperties": false,
+        });
+        let prepared = prepare_text_classification("Invoice {{ text }}.", &single)
+            .expect("preparation has no provider requirements")
+            .expect("nonempty classification text");
+        assert_eq!(prepared.schema_name(), "page_classification_single");
+        assert_eq!(prepared.response_schema(), &single_schema);
+        assert_eq!(
+            prepared.prompt(),
+            concat!(
+                "You are a precise document classification system. Classify the page text below ",
+                "using ONLY labels from this list: invoice, メモ.\n\n",
+                "Return exactly one label — the single best fit.\n\n",
+                "Page text:\nInvoice {{ text }}.\n\n",
+                "Respond as JSON that matches the provided schema. Do not invent labels not in ",
+                "the list. If no label fits, return an empty array or omit `label`.",
+            )
+        );
+
+        let multi = PageClassificationConfig {
+            multi_label: true,
+            prompt_template: Some("{{ multi_label }}|{{ labels }}|{{ page_text }}".to_owned()),
+            ..single
+        };
+        let prepared = prepare_text_classification("text", &multi).unwrap().unwrap();
+        assert_eq!(prepared.prompt(), "true|invoice, メモ|text");
+        assert_eq!(prepared.schema_name(), "page_classification_multi");
+        assert_eq!(
+            prepared.response_schema(),
+            &json!({
+                "type": "object",
+                "properties": { "labels": { "type": "array", "items": single_schema } },
+                "required": ["labels"],
+                "additionalProperties": false,
+            }),
+        );
+    }
+
+    #[test]
+    fn preparing_text_classification_preserves_empty_input_and_template_errors() {
+        let mut config = PageClassificationConfig {
+            labels: Vec::new(),
+            multi_label: false,
+            prompt_template: Some("{{ broken".to_owned()),
+            llm: crate::LlmConfig::default(),
+        };
+        assert!(prepare_text_classification("", &config).is_err());
+        config.labels.push("invoice".to_owned());
+        assert!(prepare_text_classification("", &config).unwrap().is_none());
+        assert!(prepare_text_classification("document", &config).is_err());
+    }
+
+    #[tokio::test]
+    async fn default_text_classifier_sends_the_prepared_prompt_and_schema() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-classification-fixture",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": r#"{"label":"invoice","confidence":0.75}"# },
+                    "finish_reason": "stop",
+                }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let config = PageClassificationConfig {
+            labels: vec!["invoice".to_owned(), "memo".to_owned()],
+            multi_label: false,
+            prompt_template: None,
+            llm: crate::LlmConfig {
+                model: "openai/gpt-4o-mini".to_owned(),
+                api_key: Some("test-key".to_owned()),
+                base_url: Some(server.uri()),
+                timeout_secs: Some(5),
+                max_retries: Some(0),
+                ..Default::default()
+            },
+        };
+        let text = "Invoice 42.";
+        let prepared = prepare_text_classification(text, &config).unwrap().unwrap();
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        let labels = classify_text(text, &config).await.unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].label, "invoice");
+        assert_eq!(labels[0].confidence, Some(0.75));
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let wire: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(wire["messages"][0]["content"].as_str(), Some(prepared.prompt()));
+        let schema = &wire["response_format"]["json_schema"];
+        assert_eq!(schema["name"].as_str(), Some(prepared.schema_name()));
+        assert_eq!(&schema["schema"], prepared.response_schema());
+    }
 
     #[test]
     fn build_schema_single_label_uses_label_field() {
