@@ -67,6 +67,31 @@ fn row_only_dimension(event: &quick_xml::events::BytesStart<'_>) -> Result<bool>
     Ok(false)
 }
 
+/// Whether the worksheet declares a row-only `<dimension>`. `<dimension>` precedes `<sheetData>` in the
+/// worksheet schema, so the scan stops at whichever comes first instead of walking the cell data.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn has_row_only_dimension(xml: &[u8]) -> Result<bool> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader
+            .read_event_into(&mut buffer)
+            .map_err(|error| XbergError::parsing(format!("Invalid worksheet XML: {error}")))?
+        {
+            Event::Start(ref start) | Event::Empty(ref start) => match start.local_name().as_ref() {
+                "dimension" => return row_only_dimension(start),
+                "sheetData" => return Ok(false),
+                _ => {}
+            },
+            Event::Eof => return Ok(false),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
 fn remove_row_only_xlsx_dimensions(xml: &[u8]) -> Result<(Vec<u8>, bool)> {
     use quick_xml::events::Event;
@@ -92,7 +117,7 @@ fn remove_row_only_xlsx_dimensions(xml: &[u8]) -> Result<(Vec<u8>, bool)> {
             }
             Event::Eof => break,
             event => writer
-                .write_event(event.into_owned())
+                .write_event(event)
                 .map_err(|error| XbergError::parsing(format!("Failed to normalize worksheet XML: {error}")))?,
         }
     }
@@ -174,11 +199,15 @@ fn read_zip_member_bounded<R: Read + Seek>(
     Ok(bytes)
 }
 
+/// Rewrite a spreadsheet ZIP, replacing the entries `transform` returns `Some` for.
+///
+/// Every entry is still read through the bounded reader so the size limits and CRC checks apply to the
+/// whole archive, but only changed parts are kept; the rest are copied compressed from the source.
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
 fn rewrite_spreadsheet_zip(
     data: &[u8],
     limits: &SecurityLimits,
-    mut transform: impl FnMut(&str, &[u8]) -> Result<(Vec<u8>, bool)>,
+    mut transform: impl FnMut(&str, &[u8]) -> Result<Option<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>> {
     let archive = zip::ZipArchive::new(Cursor::new(data))
         .map_err(|error| XbergError::parsing(format!("Invalid spreadsheet ZIP: {error}")))?;
@@ -200,21 +229,21 @@ fn rewrite_spreadsheet_zip(
         ));
     }
     let mut reader = archive.into_inner();
-    let mut entries = Vec::with_capacity(entry_metadata.len());
+    let mut replacements: Vec<Option<Vec<u8>>> = Vec::with_capacity(entry_metadata.len());
     let mut actual_contents_size = 0usize;
     let mut changed = false;
-    for (name, is_dir, header_start, compressed_size, crc32) in entry_metadata {
-        if is_dir {
-            entries.push((name, None));
+    for (name, is_dir, header_start, compressed_size, crc32) in &entry_metadata {
+        if *is_dir {
+            replacements.push(None);
             continue;
         }
         let contents = read_zip_member_bounded(
             &mut reader,
-            header_start,
-            compressed_size,
-            crc32,
+            *header_start,
+            *compressed_size,
+            *crc32,
             limits.max_archive_size,
-            &name,
+            name,
         )?;
         actual_contents_size = actual_contents_size
             .checked_add(contents.len())
@@ -226,40 +255,48 @@ fn rewrite_spreadsheet_zip(
                 limits.max_archive_size
             )));
         }
-        let (contents, entry_changed) = transform(&name, &contents)?;
-        changed |= entry_changed;
-        entries.push((name, Some(contents)));
+        let replacement = transform(name, &contents)?;
+        changed |= replacement.is_some();
+        replacements.push(replacement);
     }
     if !changed {
         return Ok(None);
     }
 
-    write_spreadsheet_zip(entries, data.len()).map(Some)
+    write_spreadsheet_zip(data, entry_metadata.iter().map(|entry| entry.0.as_str()), replacements).map(Some)
 }
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-fn write_spreadsheet_zip(entries: Vec<(String, Option<Vec<u8>>)>, capacity: usize) -> Result<Vec<u8>> {
+fn write_spreadsheet_zip<'a>(
+    data: &[u8],
+    names: impl Iterator<Item = &'a str>,
+    replacements: Vec<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
     use std::io::Write as _;
 
-    let mut rewritten = Vec::with_capacity(capacity);
+    let mut source = zip::ZipArchive::new(Cursor::new(data))
+        .map_err(|error| XbergError::parsing(format!("Invalid spreadsheet ZIP: {error}")))?;
+    let mut rewritten = Vec::with_capacity(data.len());
     {
         let mut writer = zip::ZipWriter::new(Cursor::new(&mut rewritten));
-        for (name, contents) in entries {
-            let options = zip::write::SimpleFileOptions::default().compression_method(if name == "mimetype" {
-                zip::CompressionMethod::Stored
-            } else {
-                zip::CompressionMethod::Deflated
-            });
-            match contents {
+        for (index, (name, replacement)) in names.zip(replacements).enumerate() {
+            match replacement {
                 Some(contents) => {
+                    let options =
+                        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
                     writer.start_file(name, options).map_err(|error| {
                         XbergError::parsing(format!("Failed to rewrite spreadsheet ZIP entry: {error}"))
                     })?;
                     writer.write_all(&contents)?;
                 }
-                None => writer.add_directory(name, options).map_err(|error| {
-                    XbergError::parsing(format!("Failed to rewrite spreadsheet ZIP directory: {error}"))
-                })?,
+                None => {
+                    let entry = source
+                        .by_index_raw(index)
+                        .map_err(|error| XbergError::parsing(format!("Invalid spreadsheet ZIP entry: {error}")))?;
+                    writer.raw_copy_file(entry).map_err(|error| {
+                        XbergError::parsing(format!("Failed to copy spreadsheet ZIP entry: {error}"))
+                    })?;
+                }
             }
         }
         writer
@@ -270,14 +307,19 @@ fn write_spreadsheet_zip(entries: Vec<(String, Option<Vec<u8>>)>, capacity: usiz
 }
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn changed_only((contents, changed): (Vec<u8>, bool)) -> Option<Vec<u8>> {
+    changed.then_some(contents)
+}
+
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
 fn normalize_xlsx_dimensions(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
     rewrite_spreadsheet_zip(data, limits, |name, contents| {
         if name.starts_with("xl/worksheets/") && name.ends_with(".xml") {
-            remove_row_only_xlsx_dimensions(contents)
+            remove_row_only_xlsx_dimensions(contents).map(changed_only)
         } else if super::table_budget::is_shared_strings_part(name) {
-            super::table_budget::remove_unique_count(contents)
+            super::table_budget::remove_unique_count(contents).map(changed_only)
         } else {
-            Ok((contents.to_vec(), false))
+            Ok(None)
         }
     })
 }
@@ -317,7 +359,7 @@ fn has_row_only_xlsx_dimensions<R: Read + Seek>(archive: zip::ZipArchive<R>, lim
             limits.max_archive_size,
             &name,
         )?;
-        if remove_row_only_xlsx_dimensions(&contents)?.1 {
+        if has_row_only_dimension(&contents)? {
             return Ok(true);
         }
     }
@@ -331,9 +373,9 @@ fn drop_skipped_ods_sheets(data: &[u8], limits: &SecurityLimits, skipped: &Skipp
     }
     rewrite_spreadsheet_zip(data, limits, |name, contents| {
         if name == "content.xml" {
-            super::table_budget::drop_skipped_ods_sheets(contents, skipped, limits)
+            super::table_budget::drop_skipped_ods_sheets(contents, skipped, limits).map(changed_only)
         } else {
-            Ok((contents.to_vec(), false))
+            Ok(None)
         }
     })
 }
@@ -342,9 +384,9 @@ fn drop_skipped_ods_sheets(data: &[u8], limits: &SecurityLimits, skipped: &Skipp
 fn normalize_ods_row_whitespace(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
     rewrite_spreadsheet_zip(data, limits, |name, contents| {
         if name == "content.xml" {
-            remove_ods_row_whitespace(contents)
+            remove_ods_row_whitespace(contents).map(changed_only)
         } else {
-            Ok((contents.to_vec(), false))
+            Ok(None)
         }
     })
 }
@@ -1361,5 +1403,68 @@ mod zip_header_consistency_tests {
                 "expected {expected:?}, received {error}"
             );
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "excel", feature = "excel-wasm")))]
+mod dimension_detection_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn detects_a_row_only_dimension_before_sheet_data() {
+        let xml = br#"<worksheet><dimension ref="1:2"/><sheetData/></worksheet>"#;
+        assert!(has_row_only_dimension(xml).unwrap());
+    }
+
+    #[test]
+    fn ignores_a_cell_range_dimension() {
+        let xml = br#"<worksheet><dimension ref="A1:B2"/><sheetData/></worksheet>"#;
+        assert!(!has_row_only_dimension(xml).unwrap());
+    }
+
+    #[test]
+    fn stops_at_sheet_data_without_reading_the_cells() {
+        let xml = br#"<worksheet><sheetData><row><c></row></worksheet"#;
+        assert!(!has_row_only_dimension(xml).unwrap());
+    }
+
+    #[test]
+    fn rewrite_copies_unchanged_entries_compressed_and_stores_changed_ones() {
+        let filler = "unchanged ".repeat(500);
+        let mut buffer = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+            let deflated =
+                zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("xl/other.xml", deflated).unwrap();
+            writer.write_all(filler.as_bytes()).unwrap();
+            writer.start_file("xl/worksheets/sheet1.xml", deflated).unwrap();
+            writer
+                .write_all(br#"<worksheet><dimension ref="1:2"/><sheetData/></worksheet>"#)
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let limits = SecurityLimits::default();
+        let rewritten = normalize_xlsx_dimensions(&buffer, &limits)
+            .unwrap()
+            .expect("dimension removed");
+
+        let mut before = zip::ZipArchive::new(Cursor::new(&buffer)).unwrap();
+        let mut after = zip::ZipArchive::new(Cursor::new(&rewritten)).unwrap();
+        let (other_before, other_after) = (
+            before.by_name("xl/other.xml").unwrap().compressed_size(),
+            after.by_name("xl/other.xml").unwrap().compressed_size(),
+        );
+        assert_eq!(other_after, other_before);
+        assert_eq!(
+            after.by_name("xl/other.xml").unwrap().compression(),
+            zip::CompressionMethod::Deflated
+        );
+        let mut sheet = after.by_name("xl/worksheets/sheet1.xml").unwrap();
+        assert_eq!(sheet.compression(), zip::CompressionMethod::Stored);
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut sheet, &mut text).unwrap();
+        assert!(!text.contains("dimension"), "{text}");
     }
 }

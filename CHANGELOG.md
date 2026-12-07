@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **xlsx:** the check for row-only worksheet `<dimension>` elements stops at the first `<dimension>` or `<sheetData>` instead of parsing and rewriting every worksheet, and a workbook that does need normalizing is rewritten by copying unchanged ZIP entries compressed as they are, so large workbooks load with less CPU and memory. Extracted content is unchanged (#3833).
 - **reranker:** the Qwen3 reranker runs at most as many documents per ONNX call as keep its `[batch, seq, vocab]` logits tensor within 1 GiB (3 documents at the default 512-token limit, instead of the requested batch size of up to 32 that needed about 10 GB); scores are unchanged. The published graph still computes vocabulary logits at every position, so removing that cost needs a model re-export (#3820).
 - **mcp:** the text block of `extract` and `extract_batch` results is compact JSON instead of pretty-printed; the structured content is unchanged. (#3827)
 - **markdown-footnotes:** a footnote definition's `offset` is the position of its definition line. Before, it was the first occurrence of `[^label]:` anywhere in the document, which could be earlier prose, and found by scanning the whole document per definition. (#3893)
