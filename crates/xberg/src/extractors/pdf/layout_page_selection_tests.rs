@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ExtractInput;
-use crate::core::config::{ExtractionConfig, FileExtractionConfig, LayoutDetectionConfig, PageConfig};
+use crate::core::config::{ExtractionConfig, FileExtractionConfig, LayoutDetectionConfig, OutputFormat, PageConfig};
 use crate::engine::Engine;
 use crate::engine::seams::CacheBackend;
 
@@ -50,7 +50,6 @@ fn config() -> ExtractionConfig {
         disable_ocr: true,
         use_cache: true,
         use_layout_for_markdown: true,
-        layout: Some(LayoutDetectionConfig::default()),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -162,8 +161,12 @@ async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255()
         layout: Some(LayoutDetectionConfig::default()),
         ..Default::default()
     });
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..config()
+    };
     let output = engine
-        .extract_with_layout_pages(request, &config(), Vec::new())
+        .extract_with_layout_pages(request, &config, Vec::new())
         .await
         .unwrap();
     assert_eq!(output.results.len(), 1);

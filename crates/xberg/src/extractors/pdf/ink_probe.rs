@@ -259,7 +259,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()) {
+    let document = match crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");

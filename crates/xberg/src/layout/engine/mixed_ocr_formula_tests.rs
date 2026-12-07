@@ -278,6 +278,7 @@ enum Route {
 fn config(route: Route, layout: LayoutDetectionConfig, ocr_backend: &str) -> ExtractionConfig {
     let mut config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Markdown,
         layout: Some(layout),
         ocr: Some(OcrConfig {
             backend: ocr_backend.to_string(),
@@ -416,8 +417,8 @@ async fn mixed_ocr_formula_recognition_survives_dropped_markdown_layout_on_rotat
 
     let doc = extract(&native_then_scanned_pdf(90), &config).await;
 
-    assert_eq!(recognised_pages(&doc), BTreeSet::from([2]));
-    assert_eq!(RECOGNITIONS.load(Ordering::SeqCst), 1);
+    assert_eq!(recognised_pages(&doc), BTreeSet::from([1, 2]));
+    assert_eq!(RECOGNITIONS.load(Ordering::SeqCst), 2);
     assert_formula_on_dark_quarter(&doc);
 }
 

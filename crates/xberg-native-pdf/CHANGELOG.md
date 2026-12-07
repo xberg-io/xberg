@@ -17,6 +17,8 @@ and in the upstream project itself.
 - **(pdf): White text over unpainted page area can be kept, and its drop is counted.**
   `PdfDocument::set_keep_white_text(true)` keeps white text that sits on no painted content in spans and characters;
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
+- **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
+  The text reader and the painted-region check use the same threshold.
 
 ### Changed
 

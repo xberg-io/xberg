@@ -1,6 +1,13 @@
 use super::*;
 use image::ImageEncoder;
 
+fn clone_rgb_for_png_encode(
+    image: &image::DynamicImage,
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> crate::Result<image::RgbImage> {
+    rgb_for_png_encode(image, security_limits).map(std::borrow::Cow::into_owned)
+}
+
 #[test]
 fn selected_page_retains_only_the_rgb_pixels_consumed_by_ocr() {
     let document = xberg_native_pdf::PdfDocument::from_bytes(

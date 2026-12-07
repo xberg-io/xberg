@@ -5809,9 +5809,24 @@ fn detect_with_unmodified_paths(
     }
     if line_only {
         let mut tables = detect_intersections(spans, lines, config, shared, recovery);
-        if tables.is_empty() {
+        // A grid of header rows alone is no table (`is_real_grid`), yet it would shadow the line
+        // cluster that reads the body under it: closing the open columns of a ruled header band
+        // left 2026-14578 table 7 as a one-row grid. The cluster read replaces it only where it
+        // stays within the column rules the band hangs from, so rules of the page's furniture
+        // beside a band whose body another reader recovers (the 2028 HCBS measure tables) are not
+        // read in with it. ~keep
+        if tables.iter().all(|table| table.rows.len() < 2) {
+            let mut clustered = Vec::new();
             for cluster in group_lines_into_clusters(lines, config) {
-                tables.append(&mut detect_tables_in_cluster(spans, lines, &cluster, config));
+                clustered.append(&mut detect_tables_in_cluster(spans, lines, &cluster, config));
+            }
+            let body_bounds = header_only_body_bounds(&tables, &shared.edges(lines).1);
+            let within_body = |table: &Table| match (table.bbox, body_bounds) {
+                (Some(bbox), Some((low, high))) => bbox.y >= low && bbox.y + bbox.height <= high,
+                _ => tables.is_empty(),
+            };
+            if tables.is_empty() || (!clustered.is_empty() && clustered.iter().all(within_body)) {
+                tables = clustered;
             }
         }
         tables.retain(is_valid_table);
@@ -5881,6 +5896,45 @@ fn detect_with_unmodified_paths(
         }
     }
     final_tables
+}
+
+/// The vertical span, in points, within which a line cluster may replace header-only `tables`:
+/// the extent of the column rules under them, widened by `MIN_OPEN_COLUMN_WIDTH` for a body rule
+/// drawn just past where the column rules stop. `None` when no column rule runs under a table.
+fn header_only_body_bounds(tables: &[Table], v_edges: &[Edge]) -> Option<(f32, f32)> {
+    let mut extents: Vec<(f32, f32)> = Vec::new();
+    for bbox in tables.iter().filter_map(|table| table.bbox) {
+        let (left, right) = (bbox.x - SNAP_TOL, bbox.x + bbox.width + SNAP_TOL);
+        let columns: Vec<&Edge> = v_edges.iter().filter(|v| v.coord >= left && v.coord <= right).collect();
+        let mut span: Option<(f32, f32)> = None;
+        for v in &columns {
+            if v.start < bbox.y + bbox.height && v.end > bbox.y {
+                let (low, high) = span.unwrap_or((v.start, v.end));
+                span = Some((low.min(v.start), high.max(v.end)));
+            }
+        }
+        // A column rule drawn in several segments continues the span where each segment abuts it.
+        while let Some((low, high)) = span {
+            let grown = columns
+                .iter()
+                .filter(|v| v.start <= high + SNAP_TOL && v.end >= low - SNAP_TOL)
+                .fold((low, high), |(low, high), v| (low.min(v.start), high.max(v.end)));
+            if grown == (low, high) {
+                break;
+            }
+            span = Some(grown);
+        }
+        if let Some((low, high)) = span {
+            extents.push((low, high));
+        }
+    }
+    extents
+        .into_iter()
+        .fold(None, |bounds, (low, high)| match bounds {
+            Some((bottom, top)) => Some((f32::min(bottom, low), f32::max(top, high))),
+            None => Some((low, high)),
+        })
+        .map(|(low, high)| (low - MIN_OPEN_COLUMN_WIDTH, high + MIN_OPEN_COLUMN_WIDTH))
 }
 
 /// A declared merge owns its anchor and covered slots, never another independent anchor.
@@ -6695,6 +6749,28 @@ mod tests {
         assert_eq!(groups[0].1.first().copied(), Some(45.));
         assert_eq!(groups[0].1.last().copied(), Some(567.));
         assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
+    }
+
+    /// 2026-14578 table 7: a header band drawn on its own rules closes its open stub and last columns;
+    /// the one-row grid that gives is replaced by the line cluster that reads the body under it.
+    #[test]
+    fn a_single_ruled_band_closes_its_open_columns() {
+        use crate::elements::PathContent;
+        let mut lines = vec![
+            PathContent::line(45., 400., 567., 400.),
+            PathContent::line(45., 360., 567., 360.),
+        ];
+        lines.extend([389., 464., 500., 535.].map(|x| PathContent::line(x, 360., x, 400.)));
+        let spans = vec![
+            create_test_span("Stock", 150., 380., 25., 9.),
+            create_test_span("669", 420., 380., 15., 9.),
+            create_test_span("0.04", 470., 380., 18., 9.),
+            create_test_span("PBR", 545., 380., 18., 9.),
+        ];
+
+        let mut closed: Vec<f32> = open_edges(&lines, &spans).iter().map(|edge| edge.coord).collect();
+        closed.sort_by(|a, b| a.total_cmp(b));
+        assert_eq!(closed, [45., 567.]);
     }
 
     fn single_divider_table() -> Vec<crate::elements::PathContent> {

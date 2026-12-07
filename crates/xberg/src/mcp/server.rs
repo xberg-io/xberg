@@ -996,7 +996,17 @@ fn parse_batch_extract_input(
                 .ok_or_else(|| rmcp::ErrorData::invalid_params("use_layout_for_markdown must be a boolean", None))
         })
         .transpose()?;
+    let pdf_page_limit = value
+        .get("pdf_page_limit")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_i64()
+                .ok_or_else(|| rmcp::ErrorData::invalid_params("pdf_page_limit must be an integer", None))
+        })
+        .transpose()?;
     let mut options = crate::ExtractInputWithOptions::new(parse_extract_input(value, operator)?);
+    options.pdf_page_limit = pdf_page_limit;
     options.use_layout_for_markdown = use_layout_for_markdown;
     Ok(options)
 }
@@ -1005,10 +1015,10 @@ fn format_extraction_result_for_wire(output: &crate::ExtractionResult, use_toon:
     if use_toon {
         serde_toon::to_string(output).unwrap_or_else(|error| {
             tracing::error!(%error, "Failed to serialize extraction result to TOON, falling back to JSON");
-            serde_json::to_string_pretty(output).unwrap_or_default()
+            serde_json::to_string(output).unwrap_or_default()
         })
     } else {
-        serde_json::to_string_pretty(output).unwrap_or_default()
+        serde_json::to_string(output).unwrap_or_default()
     }
 }
 
@@ -2231,6 +2241,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn batch_input_preserves_the_pdf_page_limit() {
+        let config = ExtractionConfig::default();
+        let input = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 2});
+        assert_eq!(
+            parse_batch_extract_input(input, &config).unwrap().pdf_page_limit,
+            Some(2)
+        );
+        let invalid = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 1.5});
+        assert!(parse_batch_extract_input(invalid, &config).is_err());
+    }
+
     #[tokio::test]
     async fn should_reject_non_boolean_layout_option_in_mcp_batch() {
         let server = XbergMcp::with_config(ExtractionConfig::default());
@@ -2499,6 +2521,15 @@ mod tests {
         assert_eq!(structured["summary"]["inputs"], 0);
         assert_eq!(structured["summary"]["results"], 0);
         assert_eq!(structured["summary"]["errors"], 0);
+    }
+
+    #[test]
+    fn test_wire_text_is_compact_and_equals_structured_content() {
+        let output = crate::ExtractionResult::default();
+        let text = format_extraction_result_for_wire(&output, false);
+        assert!(!text.contains('\n'), "wire text must be compact JSON, got: {text}");
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, serde_json::to_value(&output).unwrap());
     }
 
     #[test]

@@ -77,9 +77,10 @@ assert_container() {
 @test "musl Node smoke should select the actual addon and run extraction rather than only require" {
 	run_native_smoke node-binding
 	xberg_assert_status 0
-	assert_container alpine:3.24.3 'node /smoke/smoke_test_node_binding.js /smoke/index.js /fixture.pdf'
-	grep -Fxq 'NAPI_RS_NATIVE_LIBRARY_PATH=/native/xberg.node' "$XBERG_TRACE"
-	grep -Fxq "$FIXTURE_ROOT/crates/xberg-node/binding.cjs:/smoke/binding.cjs:ro" "$XBERG_TRACE"
+	assert_container alpine:3.24.3 'node /smoke/smoke_test_node_binding.js "$entry" /fixture.pdf'
+	! grep -Fq 'NAPI_RS_NATIVE_LIBRARY_PATH' "$XBERG_TRACE" || return 1
+	grep -Fq 'npm pack /native --ignore-scripts' "$XBERG_TRACE"
+	grep -Fxq "$FIXTURE_ROOT/crates/xberg-node:/package:ro" "$XBERG_TRACE"
 	grep -Fxq "$XBERG_WORK/native:/native:ro" "$XBERG_TRACE"
 	grep -Fq 'apk add --no-cache --upgrade libstdc++' "$XBERG_TRACE"
 }

@@ -141,3 +141,30 @@ fn split_constructor_rejects_uri_metadata() {
         }
     }
 }
+
+#[test]
+fn pdf_page_limit_presence_reports_invalid_handles() {
+    use xberg_ffi::{
+        AlefFfiErrorCode, xberg_extract_input_with_options_free, xberg_extract_input_with_options_from_json,
+        xberg_extract_input_with_options_has_pdf_page_limit, xberg_extract_input_with_options_pdf_page_limit,
+    };
+    unsafe {
+        let missing = xberg_extract_input_with_options_from_json(
+            c"{\"input\":{\"kind\":\"uri\",\"uri\":\"preview.pdf\"}}".as_ptr(),
+        );
+        let present = xberg_extract_input_with_options_from_json(
+            c"{\"input\":{\"kind\":\"uri\",\"uri\":\"preview.pdf\"},\"pdf_page_limit\":2}".as_ptr(),
+        );
+        assert_ne!(missing, 0);
+        assert_ne!(present, 0);
+        assert_eq!(xberg_extract_input_with_options_has_pdf_page_limit(missing), 0);
+        assert_eq!(xberg_extract_input_with_options_has_pdf_page_limit(present), 1);
+        assert_eq!(xberg_extract_input_with_options_pdf_page_limit(present), 2);
+        xberg_extract_input_with_options_free(missing);
+        xberg_extract_input_with_options_free(present);
+        for invalid in [0, present] {
+            assert_eq!(xberg_extract_input_with_options_has_pdf_page_limit(invalid), -1);
+            assert_eq!(xberg_last_error_code(), AlefFfiErrorCode::XbergAlefInvalidHandle as i32);
+        }
+    }
+}

@@ -245,6 +245,8 @@ pub(crate) async fn extract_file(
             let _ = LEGACY_POWERPOINT_MIME_TYPE;
         }
 
+        let scoped_config = config.without_pdf_limit_for_other_formats(&detected_mime);
+        let config = scoped_config.as_deref().unwrap_or(config);
         crate::core::runtime::pin_boxed(|| extract_file_with_extractor(path, &detected_mime, config)).await
     });
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -591,12 +593,12 @@ pub(crate) async fn extract_with_candidates(
                         ),
                     );
                 }
-                let builtin_html = candidate.is_builtin() && candidate.plugin().name() == "html-extractor";
+                let builtin_extractor = candidate.is_builtin().then(|| candidate.plugin().name());
                 let result = crate::core::runtime::pin_boxed(|| {
                     crate::core::pipeline::run_pipeline_from_extractor(
                         doc,
                         config,
-                        builtin_html,
+                        builtin_extractor,
                         #[cfg(all(
                             feature = "pdf",
                             feature = "ocr",
@@ -742,6 +744,33 @@ mod tests {
         assert_eq!(actual.result.content, expected.content);
         assert_eq!(actual.result.document, expected.document);
         assert_eq!(actual.result.tables[0].cells, expected.tables[0].cells);
+    }
+
+    #[test]
+    fn a_torn_extraction_cache_entry_decodes_to_a_miss() {
+        let directory = tempdir().unwrap();
+        let cache = GenericCache::new(
+            "extraction-torn".to_string(),
+            Some(directory.path().to_string_lossy().into_owned()),
+            1.0,
+            10.0,
+            0.0,
+        )
+        .unwrap();
+        let encoded =
+            serialize_extraction_cache_entry(&structured_table_document(), lifecycle_registry_generations()).unwrap();
+        assert!(deserialize_extraction_cache_entry(&encoded).is_ok());
+        for keep in [0, 1, encoded.len() / 2, encoded.len() - 1] {
+            cache.set_default("torn", encoded[..keep].to_vec(), None).unwrap();
+            let stored = cache
+                .get_default("torn", None)
+                .unwrap()
+                .expect("the torn file is present");
+            assert!(
+                deserialize_extraction_cache_entry(&stored).is_err(),
+                "a {keep}-byte prefix decoded as a cache hit"
+            );
+        }
     }
 
     #[test]
@@ -982,7 +1011,11 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
         hasher.update(&bytes);
     }
 
-    // `#[serde(skip)]` fields are absent from the MessagePack bytes above but DO
+    // Include request state that affects the output but is omitted from serialization.
+    if let Some(limit) = normalized.cancel_token.as_ref().and_then(|token| token.pdf_page_limit) {
+        hasher.update(b"\x00pdf_page_limit_v2\x00");
+        hasher.update(&(limit as u64).to_le_bytes());
+    }
     hasher.update(b"\x00source_name\x00");
     if let Some(name) = normalized.source_name.as_deref() {
         hasher.update(name.as_bytes());
@@ -1074,12 +1107,12 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
 
     ensure_builtin_extraction_method(&mut doc, is_builtin);
 
-    let builtin_html = is_builtin && extractor.name() == "html-extractor";
+    let builtin_extractor = is_builtin.then(|| extractor.name());
     let result = crate::core::runtime::pin_boxed(|| {
         crate::core::pipeline::run_pipeline_from_extractor(
             doc,
             config,
-            builtin_html,
+            builtin_extractor,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -1149,6 +1182,22 @@ mod cache_key_tests {
             document.metadata.additional.get("extraction_method"),
             Some(&serde_json::Value::String("native".to_string()))
         );
+    }
+
+    #[test]
+    fn pdf_page_prefixes_have_distinct_file_and_bytes_cache_config_keys() {
+        let key = |limit| {
+            let mut token = crate::cancellation::CancellationToken::new();
+            token.pdf_page_limit = limit;
+            let config = ExtractionConfig {
+                cancel_token: Some(token),
+                ..Default::default()
+            };
+            hash_extraction_config(&config, "application/pdf")
+        };
+        assert_ne!(key(None), key(Some(1)));
+        assert_ne!(key(Some(1)), key(Some(2)));
+        assert_ne!(key(None), key(Some(2)));
     }
 
     #[test]

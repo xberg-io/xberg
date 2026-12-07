@@ -19,6 +19,9 @@ mod nfc_offset_tests;
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(test, feature = "chunking", feature = "tokio-runtime"))]
+mod chunk_once_tests;
+
 pub use cache::clear_processor_cache;
 pub use format::apply_output_format;
 #[cfg(any(
@@ -44,7 +47,9 @@ use crate::types::ExtractedDocument;
 use crate::types::internal::InternalDocument;
 
 use execution::{execute_processor_stages, execute_validators};
-use features::{execute_chunking, execute_language_detection, execute_token_reduction};
+#[cfg(not(feature = "tokio-runtime"))]
+use features::execute_chunking;
+use features::{execute_language_detection, execute_token_reduction};
 use initialization::{builtin_registration_error, initialize_processor_cache_for_async_pipeline};
 
 const CAPTIONING_PROCESSOR_NAME: &str = "captioning";
@@ -486,21 +491,25 @@ async fn run_captioning_prepass(
 /// 6. Encoded output - A binary format such as DOCX packages the finished rendering,
 ///    leaving base64 in `content`; its chunks describe the Markdown it was built from
 ///
-/// Chunking runs **twice** when Middle/Late post-processors are active: once right
+/// Chunking runs **twice** when a Middle/Late post-processor will run: once right
 /// after Early post-processors (so a chunk-aware post-processor sees non-empty
 /// `result.chunks`, per the tested contract in
 /// `test_middle_postprocessors_run_after_explicit_chunking`), and again as the
 /// **last** step, after every step that rewrites `content` (token reduction, NFC
-/// normalization, output-format swapping). Only the final pass's `result.chunks`
-/// is returned. Chunk `byte_start`/`byte_end` (and page-derived
-/// `first_page`/`last_page`) are byte offsets into whatever `content` looked like at
-/// chunking time, and are the join key consumers use for highlighting and
-/// rehydration — running chunking only once, early, left those offsets silently
+/// normalization, output-format swapping). Chunk `byte_start`/`byte_end` (and
+/// page-derived `first_page`/`last_page`) are byte offsets into whatever `content`
+/// looked like at chunking time, and are the join key consumers use for highlighting
+/// and rehydration — running chunking only once, early, left those offsets silently
 /// indexing stale content once later steps mutated it (#213). The first pass's
 /// offsets are provisional; a Middle/Late post-processor must not treat them as
-/// final. This trades an extra (usually cheap) chunking pass — and, if embeddings
-/// are configured, a discarded first embedding batch — for offset correctness in
-/// the returned result.
+/// final. Without an active Middle/Late post-processor the first pass is skipped.
+///
+/// The first pass leaves out the chunk vector stages (dense, sparse, late-interaction),
+/// except dense embeddings for the semantic chunker, whose boundaries come from them.
+/// The final pass chunks again and, when the chunks match the first pass's, keeps the
+/// ones the post-processors edited (classifications, translated text); otherwise it
+/// carries classifications over by byte range. The vector stages then run once, on the
+/// chunks the result keeps (#3878).
 ///
 /// # Arguments
 ///
@@ -521,7 +530,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
     run_pipeline_from_extractor(
         doc,
         config,
-        false,
+        None,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -544,7 +553,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
 pub(crate) async fn run_pipeline_from_extractor(
     doc: InternalDocument,
     config: &ExtractionConfig,
-    builtin_html_origin: bool,
+    builtin_extractor: Option<&str>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -559,7 +568,7 @@ pub(crate) async fn run_pipeline_from_extractor(
             doc,
             config,
             ProcessorSource::Global,
-            builtin_html_origin,
+            builtin_extractor,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -585,7 +594,7 @@ async fn run_pipeline_with_isolated_registry(
         doc,
         config,
         ProcessorSource::Isolated(state),
-        false,
+        None,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -633,7 +642,7 @@ async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
     processor_source: ProcessorSource,
-    _builtin_html_origin: bool,
+    builtin_extractor: Option<&str>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -642,6 +651,20 @@ async fn run_pipeline_impl(
     ))]
     placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
 ) -> Result<ExtractedDocument> {
+    let source_page_count = if builtin_extractor == Some("pdf-extractor")
+        && config
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.pdf_page_limit.is_some())
+        && doc
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "pdf_page_limit")
+    {
+        doc.take_source_page_count()
+    } else {
+        None
+    };
     // Embedding a long cut-short document runs for minutes and would carry the pages already read
     // past the grace period into a hard Timeout; the chunks stay, without vectors. ~keep
     let without_vectors;
@@ -660,7 +683,7 @@ async fn run_pipeline_impl(
         config
     };
     #[cfg(feature = "redaction")]
-    let replace_html_djot = _builtin_html_origin
+    let replace_html_djot = builtin_extractor == Some("html-extractor")
         && config.output_format == crate::core::config::OutputFormat::Djot
         && crate::extraction::derive::surfaces::has_structured_html_djot_prerender(&doc);
 
@@ -956,11 +979,18 @@ async fn run_pipeline_impl(
     // contract ("1. Post-Processors ... 3. Chunking" is honored for processor
     // visibility) and the tested chunk-aware-post-processor contract
     // (`test_middle_postprocessors_run_after_explicit_chunking`). This first pass's
-    // chunks (and their byte offsets) are provisional and get fully recomputed — and
-    // `result.chunks` overwritten — by the final `execute_chunking` call below once
-    // `content` stops changing, so a middle/late processor must not treat these
-    // offsets as final.
-    execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
+    // chunks (and their byte offsets) are provisional: the final chunking call below
+    // recomputes them once `content` stops changing, so a middle/late processor must not
+    // treat these offsets as final. Skipped when no such processor will run. ~keep
+    let chunk_readers_active = processor_stages
+        .as_ref()
+        .is_some_and(|snapshot| chunk_readers_active(snapshot, &result, config, &pp_config));
+    let provisional_chunks = features::execute_provisional_chunking(
+        &mut result,
+        config,
+        chunker_heading_source.as_deref(),
+        chunk_readers_active,
+    )?;
 
     if let Some(snapshot) = &processor_stages {
         let middle_processors = if config.captioning.is_some() {
@@ -1049,9 +1079,14 @@ async fn run_pipeline_impl(
 
     // Chunking runs last, after every step above that rewrites `content` — see the
     // ordering note on this function's doc comment (#213).
-    execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
+    features::execute_final_chunking(
+        &mut result,
+        config,
+        chunker_heading_source.as_deref(),
+        provisional_chunks,
+    )?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1065,6 +1100,18 @@ async fn run_pipeline_impl(
     format::finish_output_format(&mut result, &config.output_format)?;
 
     Ok(result)
+}
+
+/// Whether a Middle or Late post-processor will run, and so may read `result.chunks`.
+fn chunk_readers_active(
+    snapshot: &initialization::ProcessorSnapshot,
+    result: &ExtractedDocument,
+    config: &ExtractionConfig,
+    pp_config: &Option<&crate::core::config::PostProcessorConfig>,
+) -> bool {
+    snapshot.middle.iter().chain(snapshot.late.iter()).any(|processor| {
+        execution::should_processor_run(pp_config, processor.name()) && processor.should_process(result, config)
+    })
 }
 
 /// Run the post-processing pipeline synchronously (WASM-compatible version).
@@ -1226,7 +1273,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     // ordering note on `run_pipeline`'s doc comment (#213).
     execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
 
-    populate_document_counts(&mut result, images_dropped_after_ocr);
+    populate_document_counts(&mut result, images_dropped_after_ocr, None);
 
     #[cfg(feature = "heuristics")]
     {
@@ -1254,7 +1301,11 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
 /// page tree up front), and finally `0` for inputs that are not page-addressable
 /// (plain text, etc.). Table and image counts are the lengths of the
 /// already-populated collections.
-fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after_ocr: usize) {
+fn populate_document_counts(
+    result: &mut ExtractedDocument,
+    images_dropped_after_ocr: usize,
+    source_page_count: Option<u32>,
+) {
     // ~keep `counts.pages` is documented as the SOURCE document's page count, so the format's own
     // count is a floor and not merely a last resort. Page tracking counts the pages that produced
     // content, which is fewer than the document has whenever a page yields none: with OCR off, a
@@ -1274,7 +1325,7 @@ fn populate_document_counts(result: &mut ExtractedDocument, images_dropped_after
         (None, declared) => declared.unwrap_or(0),
     };
     result.counts = crate::types::DocumentCounts {
-        pages,
+        pages: source_page_count.map_or(pages, |total| total as usize),
         tables: result.tables.len(),
         images: result.images.as_ref().map_or(images_dropped_after_ocr, Vec::len),
     };

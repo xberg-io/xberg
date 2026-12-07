@@ -27,7 +27,7 @@
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (145 file extensions)
+//! - Comprehensive MIME type detection (146 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
@@ -102,6 +102,14 @@ use tracing_opentelemetry as _;
 // build with `ocr-pipeline` and without `pdf` (e.g. `sceptre-ocr-ort`) never names it. ~keep
 #[cfg(feature = "ocr-pipeline")]
 use strsim as _;
+// `heic` enables nom-exif for HEIC EXIF blocks, but the only consumer is the EXIF module, which
+// compiles with the image extractor (`ocr`, `ocr-wasm` or `ocr-pipeline`). Under `heic` alone
+// (`no-ort-target`) nothing names it. ~keep
+#[cfg(all(
+    feature = "heic",
+    not(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))
+))]
+use nom_exif as _;
 /// Text post-processing: NER, summarisation, redaction, token reduction, and translation.
 pub mod text;
 pub mod types;
@@ -326,6 +334,7 @@ pub use core::extract::extract_with_layout_pages;
 pub use core::extract::map_url;
 pub use core::extract::{
     extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_json,
+    extract_with_input_options,
 };
 #[cfg(feature = "pdf")]
 pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract};

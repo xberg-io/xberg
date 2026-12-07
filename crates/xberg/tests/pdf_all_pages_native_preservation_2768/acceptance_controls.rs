@@ -1,7 +1,8 @@
 use xberg::{ExtractionConfig, types::ExtractionMethod};
 
 const JUNK_SCAN: &[u8] = include_bytes!("../fixtures/ocr/hidden_layer_ccitt_2694/four-page-junk-layer.pdf");
-const FORCED_SDM_WORDS: usize = 582;
+// Tesseract 5.5.5 reads the page footer as "Vol.2A" and one fewer "end-level" pair than 5.5.4. ~keep
+const FORCED_SDM_WORDS: usize = 581;
 const KHMER: &[u8] = include_bytes!("../fixtures/pdf/khmer-cluster-2536/genuinely-partial-mapped.pdf");
 
 async fn read(bytes: &[u8], config: &ExtractionConfig) -> xberg::ExtractedDocument {
@@ -126,7 +127,8 @@ fn expected_forced_surplus() -> std::collections::BTreeMap<&'static str, usize> 
         ("OCH", 1),
         ("ODH", 1),
         ("OEH", 1),
-        ("end-level", 2),
+        ("end-level", 1),
+        ("Vol.2A", 1),
         ("OFH,", 1),
         ("O6H);", 1),
         ("4€H", 1),
@@ -144,11 +146,13 @@ fn expected_native_surplus() -> std::collections::BTreeMap<&'static str, usize> 
         ("0CH", 1),
         ("0DH", 1),
         ("0EH", 1),
-        ("2nd-level", 2),
+        ("2nd-level", 1),
+        ("2A", 1),
         ("0FH,", 1),
         ("06H);", 1),
         ("4EH", 1),
         ("6MByte,", 1),
+        ("Vol.", 1),
     ])
 }
 
@@ -162,7 +166,7 @@ fn assert_sdm_word_difference(native: &str, forced: &str) {
     assert_eq!(token_digest(native), NATIVE_SDM_DIGEST);
     assert_eq!(
         token_digest(forced),
-        "e7b627f8c2767b9db1a4e32d6838ac40f1db9e9cab33960e5b9d5b894df81fb3"
+        "d760c63cc8c36ce2e2610d9b2fab1fd046b222c5648a8e96a40e178d2ba37887"
     );
 }
 
@@ -192,7 +196,7 @@ async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
             .content
             .contains("Table 3-12. Encoding of CPUID Leaf 2 Descriptors")
     );
-    assert!(forced.content.trim_end().ends_with("Vol. 2A 3-241"));
+    assert!(forced.content.trim_end().ends_with("Vol.2A 3-241"));
     assert_sdm_word_difference(&native.content, &forced.content);
 }
 
