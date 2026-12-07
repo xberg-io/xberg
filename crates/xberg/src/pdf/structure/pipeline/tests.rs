@@ -9534,6 +9534,44 @@ fn compute_paragraph_gap_ys_keeps_a_line_pushed_less_than_half_a_line_height() {
     assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
 }
 
+/// gutenberg-36670-p41's shape: one advance about 0.55 line heights above the 13.55pt
+/// pitch, which no other advance on the page repeats.
+#[test]
+fn compute_paragraph_gap_ys_ignores_a_one_off_advance_above_the_leading() {
+    let segments = vec![
+        seg_at("first line", 26.6, 700.0, 10.9, false),
+        seg_at("second line", 26.6, 686.45, 10.9, false),
+        seg_at("third line", 26.6, 672.9, 10.9, false),
+        seg_at("set a little lower", 26.6, 653.37, 10.9, false),
+        seg_at("fifth line", 26.6, 639.82, 10.9, false),
+    ];
+
+    assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
+}
+
+/// ntrs-20040081236-p3's shape: an 18pt title wrapped at its own 21.6pt leading above
+/// 12pt body text at 14.4pt.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_title_wrapped_at_its_own_leading() {
+    let segments = vec![
+        seg_at(
+            "Aerodynamic Characteristics of SC1095 and SC1094",
+            72.0,
+            598.44,
+            18.0,
+            false,
+        ),
+        seg_at("R8 Airfoils", 72.0, 576.84, 18.0, false),
+        seg_at("body one", 72.0, 534.84, 12.0, false),
+        seg_at("body two", 72.0, 520.44, 12.0, false),
+        seg_at("body three", 72.0, 506.04, 12.0, false),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only the title-to-body gap: {gaps:?}");
+    assert!(gaps[0] > 546.84 && gaps[0] < 576.84, "gap below the title: {gaps:?}");
+}
+
 #[test]
 fn space_after_paragraphs_at_a_loose_pitch_are_not_merged() {
     let segments = libreoffice_text_body_segments();
