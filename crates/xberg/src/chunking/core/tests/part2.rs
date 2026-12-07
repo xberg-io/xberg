@@ -963,7 +963,9 @@ fn test_chunk_reclassified_after_heading_context_resolved() {
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
-    use crate::chunking::tokenizer_cache::{TokenizerSource, get_or_init_tokenizer_from_source, seed_pretrained_for_test};
+    use crate::chunking::tokenizer_cache::{
+        TokenizerSource, get_or_init_tokenizer_from_source, seed_pretrained_for_test,
+    };
     use std::sync::Arc;
 
     const BERT: &[u8] = include_bytes!("../../testdata/bert-base-uncased.tokenizer.json");
@@ -995,5 +997,9 @@ fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
     let expected = split_with_config(&text, &config.chunker_type, owned_config);
     let actual: Vec<&str> = result.chunks.iter().map(|c| c.content.as_str()).collect();
     assert_eq!(actual, expected);
-    assert_eq!(Arc::strong_count(&tokenizer), strong_before, "sizer must not retain the Arc");
+    assert_eq!(
+        Arc::strong_count(&tokenizer),
+        strong_before,
+        "sizer must not retain the Arc"
+    );
 }

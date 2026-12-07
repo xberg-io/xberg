@@ -39,6 +39,17 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         self.inner.write().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The resident engine for `key`, marking it most recently used.
+    pub(crate) fn get(&self, key: &K) -> Option<Arc<V>> {
+        self.write().get(key).map(Arc::clone)
+    }
+
+    /// Keep `engine` under `key`, replacing any resident one.
+    #[cfg(all(test, feature = "chunking-tokenizers"))]
+    pub(crate) fn insert(&self, key: K, engine: Arc<V>) {
+        self.write().put(key, engine);
+    }
+
     /// Return the resident engine for `key`, or build one with `init` and keep it.
     ///
     /// Only callers of the same key wait on a build in flight, so a second
@@ -47,8 +58,8 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// kept; the next caller retries. When the cache is at its bound, the least
     /// recently used engine is dropped to make room.
     pub(crate) fn get_or_try_init<E>(&self, key: K, init: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
-        if let Some(engine) = self.write().get(&key) {
-            return Ok(Arc::clone(engine));
+        if let Some(engine) = self.get(&key) {
+            return Ok(engine);
         }
         let slot = Arc::clone(
             self.building
@@ -58,8 +69,8 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
                 .or_default(),
         );
         let _building = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(engine) = self.write().get(&key) {
-            return Ok(Arc::clone(engine));
+        if let Some(engine) = self.get(&key) {
+            return Ok(engine);
         }
         let built = init().map(Arc::new);
         if let Ok(engine) = &built {

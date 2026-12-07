@@ -431,7 +431,7 @@ fn extract_folder_messages(
                 continue;
             }
         };
-        messages.push(extract_message_content(msg.as_ref(), &entry_id, folder_path));
+        messages.push(extract_message_content(msg.as_ref(), &entry_id, folder_path, warnings));
     }
 
     messages
@@ -714,7 +714,12 @@ fn extract_attachments(message: &dyn PstMessage) -> Vec<EmailAttachment> {
 }
 
 #[cfg(feature = "email")]
-fn extract_message_content(message: &dyn PstMessage, entry_id: &EntryId, folder_path: &str) -> EmailExtractionResult {
+fn extract_message_content(
+    message: &dyn PstMessage,
+    entry_id: &EntryId,
+    folder_path: &str,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> EmailExtractionResult {
     let props = message.properties();
 
     let subject = get_str_prop(props, 0x0037);
@@ -732,7 +737,12 @@ fn extract_message_content(message: &dyn PstMessage, entry_id: &EntryId, folder_
         .map(|rtf| super::email::strip_rtf_to_plain_text(&rtf))
         .filter(|s| !s.is_empty());
 
-    let content = resolve_pst_body(plain_text.as_deref(), html_content.as_deref(), rtf_body.as_deref());
+    let content = resolve_pst_body(
+        plain_text.as_deref(),
+        html_content.as_deref(),
+        rtf_body.as_deref(),
+        warnings,
+    );
 
     let date = extract_message_date(props);
     let entry_id_hex = format_entry_id_hex(entry_id);
@@ -778,11 +788,16 @@ fn get_binary_prop(props: &outlook_pst::messaging::message::MessageProperties, p
 /// then cleaned HTML, then RTF-decompressed plain text, else empty.
 ///
 /// Pure and dependency-free so it can be unit-tested without a real PST file.
-fn resolve_pst_body(plain_text: Option<&str>, html_content: Option<&str>, rtf_body: Option<&str>) -> String {
+fn resolve_pst_body(
+    plain_text: Option<&str>,
+    html_content: Option<&str>,
+    rtf_body: Option<&str>,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> String {
     if let Some(plain) = plain_text.filter(|s| !s.is_empty()) {
         plain.to_string()
     } else if let Some(html) = html_content.filter(|s| !s.is_empty()) {
-        super::email::clean_html_content(html)
+        super::email::clean_html_content(html, warnings)
     } else if let Some(rtf) = rtf_body.filter(|s| !s.is_empty()) {
         rtf.to_string()
     } else {

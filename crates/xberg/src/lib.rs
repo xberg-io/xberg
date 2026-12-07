@@ -184,7 +184,11 @@ pub mod late_interaction;
     feature = "candle-trocr",
     feature = "candle-paddleocr-vl",
     feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "candle-deepseek-ocr",
+    feature = "chunking-tokenizers",
+    feature = "transcription",
+    feature = "ner-onnx",
+    feature = "ner-candle-backend"
 ))]
 mod engine_cache;
 

@@ -63,7 +63,7 @@ pub(super) fn admit_stage(
         return Ok(());
     };
     let limit = budget.limit();
-    match pages() {
+    match pages().map(|pages| budget.document_pages(pages)) {
         Some(pages) if budget.try_admit_all(pages.clone()) => Ok(()),
         Some(pages) if pages.len() == 1 => Err(format!(
             "VLM escalation skipped for page {}: the per-document limit of {limit} pages was reached.",
@@ -80,6 +80,18 @@ pub(super) fn admit_stage(
              limit of {limit} pages."
         )),
     }
+}
+
+/// `config` for the zero-based `frame` of a multi-frame image: the document's escalation budget seen from
+/// that frame, so the frame takes its own slot instead of page one's.
+#[cfg(any(test, feature = "ocr"))]
+pub(crate) fn for_frame(config: &ExtractionConfig, frame: usize) -> Cow<'_, ExtractionConfig> {
+    let Some(budget) = config.vlm_escalation_budget.as_deref() else {
+        return Cow::Borrowed(config);
+    };
+    let mut scoped = config.clone();
+    scoped.vlm_escalation_budget = Some(std::sync::Arc::new(budget.starting_at(frame)));
+    Cow::Owned(scoped)
 }
 
 /// Apply the same primary-stage decision to regions as to the document OCR pipeline.

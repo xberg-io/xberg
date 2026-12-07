@@ -284,9 +284,9 @@ fn chunking_stage_span_should_be_emitted_when_chunking_is_configured() {
 
     let spans = extract_plain_text(&config);
 
-    // `run_pipeline` chunks twice on purpose — a provisional pass so Middle/Late
-    // post-processors see `result.chunks`, then a corrective pass once `content` stops
-    // changing (#213) — so both passes are instrumented.
+    // `run_pipeline` chunks once after `content` stops changing (#213); the provisional
+    // pass for Middle/Late post-processors runs only when one of them will read the
+    // chunks (#3878), and none is registered here.
     assert_eq!(
         count_spans(
             &spans,
@@ -294,8 +294,8 @@ fn chunking_stage_span_should_be_emitted_when_chunking_is_configured() {
             conventions::PIPELINE_STAGE,
             conventions::stages::CHUNKING
         ),
-        2,
-        "both chunking passes must be instrumented; captured spans were:\n{}",
+        1,
+        "the chunking pass must be instrumented once; captured spans were:\n{}",
         describe(&spans)
     );
 }

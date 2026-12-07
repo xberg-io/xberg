@@ -1358,7 +1358,11 @@ const BULLET_MARKER_CHARS: &[char] = &['-', '*', '•', '‣', '◦'];
 /// produce a doubled marker such as `1. 1. Label`, so callers stripping list
 /// content use this to detect and remove it first. Returns 0 when no such
 /// marker is present, leaving genuine content untouched.
-fn redundant_list_marker_len(text: &str) -> usize {
+///
+/// A numeral counts as a marker only on an `ordered` item. A bullet item gets
+/// "-" from the writer, so a leading number there is content, such as the day
+/// in "14. März".
+fn redundant_list_marker_len(text: &str, ordered: bool) -> usize {
     let mut chars = text.chars();
     if let Some(first) = chars.next()
         && BULLET_MARKER_CHARS.contains(&first)
@@ -1367,6 +1371,10 @@ fn redundant_list_marker_len(text: &str) -> usize {
         let rest = &text[bullet_len..];
         let space_len = rest.len() - rest.trim_start_matches(' ').len();
         return if space_len > 0 { bullet_len + space_len } else { 0 };
+    }
+
+    if !ordered {
+        return 0;
     }
 
     let digits_len = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
@@ -1396,8 +1404,9 @@ fn redundant_list_marker_len(text: &str) -> usize {
 fn strip_redundant_list_marker<'a>(
     text: &'a str,
     annotations: &'a [TextAnnotation],
+    ordered: bool,
 ) -> (&'a str, Cow<'a, [TextAnnotation]>) {
-    let marker_len = redundant_list_marker_len(text);
+    let marker_len = redundant_list_marker_len(text, ordered);
     if marker_len == 0 {
         return (text, Cow::Borrowed(annotations));
     }
@@ -1674,7 +1683,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 if let Some(label) = source_label.filter(|_| ordinal.is_none()) {
                     item_para.append(mk_text(arena, &format!("{label} ")));
                 }
-                let (item_text, item_annotations) = strip_redundant_list_marker(elem_text, elem_annotations);
+                let (item_text, item_annotations) = strip_redundant_list_marker(elem_text, elem_annotations, ordered);
                 if has_hard_line_breaks(elem_attributes) {
                     build_inlines_with_breaks(arena, item_para, item_text, item_annotations.as_ref(), || {
                         NodeValue::LineBreak
@@ -3421,6 +3430,22 @@ mod tests {
         assert!(
             !out.contains("\\-"),
             "label's own leading dash must not be escaped; got: {out:?}"
+        );
+    }
+
+    /// A bullet item that starts with a day-period date ("14. März") carries no
+    /// redundant marker: comrak writes "-", so the number is content.
+    #[test]
+    fn test_bullet_list_item_keeps_leading_date_number() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_list(false);
+        b.push_list_item("14. März: Tag der offenen Tür", false, vec![], None, None);
+        b.end_list();
+        let doc = b.build();
+        let out = render(&doc);
+        assert!(
+            out.lines().any(|l| l.trim() == "- 14\\. März: Tag der offenen Tür"),
+            "expected the day number to survive in the bullet item; got: {out:?}"
         );
     }
 

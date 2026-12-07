@@ -113,7 +113,11 @@ pub(crate) struct PptxInternalSlide {
 
 pub(crate) enum PptxInternalSlideElement {
     Markdown(String),
-    Table(Vec<Vec<String>>),
+    Table {
+        cells: Vec<Vec<String>>,
+        /// The source declares the first row the header row.
+        first_row_is_header: bool,
+    },
     Image {
         alt_text: String,
         target: String,
@@ -702,7 +706,7 @@ fn push_table_element(doc_builder: &mut DocumentStructureBuilder, table: &elemen
         })
         .collect();
     if !cells.is_empty() {
-        doc_builder.push_table_from_cells(&cells, None);
+        doc_builder.push_table_from_cells(&cells, None, table.first_row_is_header);
     }
 }
 

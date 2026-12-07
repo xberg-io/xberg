@@ -1,10 +1,10 @@
-//! Shared image format detection for Office document extractors.
+//! Shared image format detection for document extractors.
 
 use std::borrow::Cow;
 
 /// Detect image format from raw bytes using magic byte signatures.
 ///
-/// Returns a format string like "jpeg", "png", etc. Used by both DOCX and PPTX extractors.
+/// Returns a format string like "jpeg", "png", etc. Used by the DOCX, PPTX, FictionBook and HWP extractors.
 pub(crate) fn detect_image_format(data: &[u8]) -> Cow<'static, str> {
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Cow::Borrowed("jpeg")

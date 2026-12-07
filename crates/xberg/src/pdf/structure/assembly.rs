@@ -3852,6 +3852,110 @@ mod tests {
         );
     }
 
+    /// A paragraph of `text` at `baseline` whose text starts at `x`, in the 40..560 block.
+    fn wrapped_line(text: &str, baseline: f32, x: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_in_box(text, baseline, 40.0, 560.0);
+        paragraph.lines[0].segments[0].x = x;
+        paragraph
+    }
+
+    fn item_anchor(text: &str, x: f32) -> PdfParagraph {
+        let mut anchor = wrapped_line(text, 700.0, x);
+        anchor.is_list_item = true;
+        anchor
+    }
+
+    fn continues(anchor: &PdfParagraph, tail: &PdfParagraph, paragraph: &PdfParagraph) -> bool {
+        continues_list_item(anchor, tail, paragraph, &Default::default())
+    }
+
+    #[test]
+    fn a_wrapped_remainder_joins_its_item_on_a_page_with_a_table() {
+        for with_table in [false, true] {
+            let item = list_item_at("- the result is expressed in", 700.0);
+            let rest = make_paragraph_in_box("units of the second kind", 685.0, 40.0, 560.0);
+            let table = make_table_at("| a |\n|---|", 100.0);
+            let tables = with_table.then_some(table);
+            let document = assemble_internal_document(
+                vec![vec![item, rest]],
+                tables.as_slice(),
+                None,
+                &[],
+                &Default::default(),
+            );
+            let item = document
+                .elements
+                .iter()
+                .find(|element| matches!(element.kind, ElementKind::ListItem { .. }))
+                .expect("the item is emitted");
+            assert_eq!(
+                item.text, "the result is expressed in units of the second kind",
+                "page with a table: {with_table}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_continuation_must_sit_in_the_text_column_of_the_line_above_it() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let tail_in_column = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        let tail_in_far_column = wrapped_line("epsilon zeta eta theta", 685.0, 400.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+
+        assert!(continues(&anchor, &tail_in_column, &next));
+        // The next line sits in the item's column but far left of the line above it.
+        assert!(!continues(&anchor, &tail_in_far_column, &next));
+    }
+
+    #[test]
+    fn a_continuation_must_sit_in_the_column_of_its_item() {
+        let anchor = item_anchor("- alpha beta gamma delta", 400.0);
+        let tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+
+        assert!(!continues(&anchor, &tail, &next));
+    }
+
+    #[test]
+    fn an_unpositioned_bare_integer_line_does_not_continue_an_item() {
+        let mut anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        anchor.block_bbox = None;
+        let mut tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        tail.block_bbox = None;
+        let mut word = wrapped_line("pursuant to the rule", 670.0, 40.0);
+        word.block_bbox = None;
+        let mut integer = wrapped_line("12 pursuant to the rule", 670.0, 40.0);
+        integer.block_bbox = None;
+
+        assert!(continues(&anchor, &tail, &word));
+        assert!(!continues(&anchor, &tail, &integer));
+    }
+
+    #[test]
+    fn a_continuation_needs_a_tail_of_four_words_that_does_not_end_a_sentence() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let next = wrapped_line("iota kappa lambda mu", 670.0, 40.0);
+        let tail_of = |text: &str| wrapped_line(text, 685.0, 40.0);
+
+        assert!(continues(&anchor, &tail_of("epsilon zeta eta theta"), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta"), &next));
+        assert!(continues(&anchor, &tail_of("epsilon zeta eta theta iota kappa"), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta theta."), &next));
+        assert!(!continues(&anchor, &tail_of("epsilon zeta eta theta:"), &next));
+    }
+
+    #[test]
+    fn a_continuation_must_follow_within_one_and_a_half_line_heights() {
+        let anchor = item_anchor("- alpha beta gamma delta", 40.0);
+        let tail = wrapped_line("epsilon zeta eta theta", 685.0, 40.0);
+        // The tail's block spans 673..685 and the font is 12: a gap is the tail's bottom minus the
+        // next block's top.
+        let after_gap = |gap: f32| wrapped_line("iota kappa lambda mu", 673.0 - gap, 40.0);
+
+        assert!(continues(&anchor, &tail, &after_gap(12.0)), "one line height apart");
+        assert!(!continues(&anchor, &tail, &after_gap(24.0)), "two line heights apart");
+    }
+
     #[test]
     fn bold_text_backed_continuation_keeps_its_annotation() {
         let item = list_item_at("- the distance is measured in", 700.0);
@@ -5841,7 +5945,7 @@ mod tests {
     fn inline_math_escapes_literal_braces_of_the_source() {
         let mut builder = InternalDocumentBuilder::new("pdf");
         builder.set_inline_math(true);
-        let text = "so p = f{ y2 + ab} here";
+        let text = "so p = {y2} here";
         push_text_with_inline_math(
             &mut builder,
             text,
@@ -5849,7 +5953,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(builder.build().elements[0].text, "so $p = f\\{ y^{2}$ + ab} here");
+        assert_eq!(builder.build().elements[0].text, "so $p = \\{y^{2}\\}$ here");
     }
 
     /// A run whose script has no base inside it cannot be written as TeX, so the paragraph keeps
@@ -5922,6 +6026,119 @@ mod tests {
         let text = "x2 1";
         let mut annotations = vec![
             script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "1", AnnotationKind::Subscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// Two script annotations that overlap are never one run, and the merge does not slice the text
+    /// between them.
+    #[test]
+    fn overlapping_scripts_do_not_join() {
+        let text = "2--x";
+        let mut annotations = vec![
+            TextAnnotation {
+                start: 1,
+                end: 3,
+                kind: AnnotationKind::Superscript,
+            },
+            TextAnnotation {
+                start: 2,
+                end: 4,
+                kind: AnnotationKind::Superscript,
+            },
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// A script that holds a digit or letter is a whole exponent already: the same-kind script
+    /// after it stays its own run.
+    #[test]
+    fn a_script_with_a_digit_does_not_join_the_script_after_it() {
+        let text = "x2 3";
+        let mut annotations = vec![
+            script_note(text, "2", AnnotationKind::Superscript),
+            script_note(text, "3", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// Word sets a stretchy bracket above the body size, and the body-size text after it is smaller
+    /// than the bracket without being its exponent. The bracket at the body size keeps its script.
+    #[test]
+    fn a_body_size_run_after_an_oversized_bracket_has_no_script_base() {
+        let at = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32| SegmentData {
+            x,
+            width,
+            font_size,
+            height: font_size,
+            baseline_y,
+            ..plain_segment(text)
+        };
+        let body = at("when ", 60.0, 40.0, 12.0, 700.0);
+        let after = at("M", 105.0, 8.0, 12.0, 703.0);
+        let oversized = at("(", 100.0, 5.0, 15.0, 700.0);
+        let segments = [&body, &oversized, &after];
+        assert!(based_segment_script(&segments, 2).is_none());
+
+        let own = at("(", 100.0, 5.0, 12.5, 700.0);
+        let exponent = at("2", 105.0, 5.0, 9.0, 703.0);
+        let segments = [&body, &own, &exponent];
+        let (script, base) = based_segment_script(&segments, 2).expect("the bracket at the body size keeps its script");
+        assert!(script.kind == AnnotationKind::Superscript && base == Some(1));
+    }
+
+    /// Word raises the `−` and the `m` of `2^{−m}` as two runs, the minus upright and the letter
+    /// italic. The paragraph reads them as one exponent.
+    #[test]
+    fn a_paragraph_joins_the_runs_of_one_raised_exponent() {
+        let at = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32, italic: bool| SegmentData {
+            x,
+            width,
+            font_size,
+            height: font_size,
+            baseline_y,
+            is_italic: italic,
+            ..plain_segment(text)
+        };
+        let mut para = make_paragraph("", None);
+        para.lines[0].segments = vec![
+            at("2", 100.0, 6.0, 12.0, 700.0, false),
+            at("\u{2212}", 106.0, 4.0, 7.0, 704.5, false),
+            at("m", 111.0, 5.0, 7.0, 704.5, true),
+        ];
+        let (text, annotations) = extract_text_and_annotations(&para, &Default::default());
+        let scripts: Vec<&str> = annotations
+            .iter()
+            .filter(|annotation| annotation.kind == AnnotationKind::Superscript)
+            .map(|annotation| &text[annotation.start as usize..annotation.end as usize])
+            .collect();
+        assert_eq!(scripts, ["\u{2212} m"], "{text:?} {annotations:?}");
+    }
+
+    /// Only whitespace may lie between two runs that join: a base-size word between them keeps
+    /// them apart.
+    #[test]
+    fn scripts_with_text_between_them_do_not_join() {
+        let text = "2\u{2212} y m";
+        let mut annotations = vec![
+            script_note(text, "\u{2212}", AnnotationKind::Superscript),
+            script_note(text, "m", AnnotationKind::Superscript),
+        ];
+        merge_adjacent_scripts(text, &mut annotations);
+        assert_eq!(annotations.len(), 2);
+    }
+
+    /// A raised operator and a lowered letter are two scripts of different kinds, whatever the
+    /// space between them.
+    #[test]
+    fn an_operator_script_does_not_join_a_script_of_the_other_kind() {
+        let text = "x\u{2212} 1";
+        let mut annotations = vec![
+            script_note(text, "\u{2212}", AnnotationKind::Superscript),
             script_note(text, "1", AnnotationKind::Subscript),
         ];
         merge_adjacent_scripts(text, &mut annotations);

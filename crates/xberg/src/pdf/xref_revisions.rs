@@ -100,15 +100,67 @@ fn collect_startxref_offsets(content: &[u8]) -> Vec<usize> {
     offsets
 }
 
+/// Bytes read from one xref section's trailer or cross-reference stream dictionary.
+/// A dictionary longer than this is not searched further and its `/Prev` is not followed.
+const MAX_TRAILER_DICT_BYTES: usize = 4096;
+
+/// Upper bound on subsection headers skipped while crossing a classic xref table.
+const MAX_XREF_SUBSECTIONS: usize = 4096;
+
+/// Bytes per entry of a classic xref table (ISO 32000-1 §7.5.4).
+const XREF_ENTRY_BYTES: usize = 20;
+
+/// How far into the file the linearization parameter dictionary is searched.
+const LINEARIZATION_SEARCH_BYTES: usize = 1024;
+
+/// Bytes the revision walk actually read; the test seam for the bounded-scan guarantee.
+#[derive(Default)]
+struct ScanMeter {
+    bytes: usize,
+}
+
+impl ScanMeter {
+    fn window<'a>(&mut self, content: &'a [u8], start: usize, max: usize) -> &'a [u8] {
+        let start = start.min(content.len());
+        let end = start.saturating_add(max).min(content.len());
+        self.bytes += end - start;
+        &content[start..end]
+    }
+}
+
+/// The `/E` (end of first page) of a linearization dictionary near the start of `content`.
+///
+/// In a linearized file the first-page xref section precedes this offset and its `/Prev`
+/// names the main xref of the same save, not an earlier revision.
+fn linearized_first_page_end(content: &[u8], meter: &mut ScanMeter) -> Option<usize> {
+    let head = meter.window(content, 0, LINEARIZATION_SEARCH_BYTES);
+    let key = memchr::memmem::find(head, b"/Linearized")?;
+    let rest = &head[key..];
+    let e = memchr::memmem::find(rest, b"/E ")?;
+    parse_decimal_value(&rest[e + b"/E ".len()..])
+}
+
 /// Walk the `/Prev` chain stored in the raw PDF bytes starting at `xref_offset`.
 ///
 /// Returns a list of historical xref byte offsets that are reachable via `/Prev`
 /// links, in oldest-to-newest order (earliest save first). The offset of the
 /// starting (current) xref is **not** included in the returned list.
 ///
+/// Each step reads at most [`MAX_TRAILER_DICT_BYTES`] plus the xref table header, never the rest
+/// of the file. The `/Prev` of a linearized file's first-page xref names the main xref of the
+/// same save and is not followed.
+///
 /// If the trailer at `xref_offset` has no `/Prev`, returns an empty `Vec`.
 fn collect_prev_chain(content: &[u8], xref_offset: usize) -> Vec<usize> {
+    collect_prev_chain_metered(content, xref_offset, &mut ScanMeter::default())
+}
+
+fn collect_prev_chain_metered(content: &[u8], xref_offset: usize, meter: &mut ScanMeter) -> Vec<usize> {
     let mut chain: Vec<usize> = Vec::new();
+    if xref_offset == 0 || xref_offset >= content.len() {
+        return chain;
+    }
+    let first_page_end = linearized_first_page_end(content, meter);
     let mut current = xref_offset;
     let mut seen: Vec<usize> = Vec::new();
 
@@ -118,9 +170,11 @@ fn collect_prev_chain(content: &[u8], xref_offset: usize) -> Vec<usize> {
         }
         seen.push(current);
 
-        let slice = &content[current..];
-        let prev = extract_prev_from_trailer(slice);
-        match prev {
+        if first_page_end.is_some_and(|end| current < end) {
+            break;
+        }
+
+        match section_prev(content, current, meter) {
             Some(p) if p < content.len() && p != current => {
                 chain.push(p);
                 current = p;
@@ -137,27 +191,96 @@ fn collect_prev_chain(content: &[u8], xref_offset: usize) -> Vec<usize> {
     chain
 }
 
-/// Attempt to extract the `/Prev` integer from a trailer dictionary found in
-/// the given byte slice (which should start at an xref section).
-///
-/// Scans forward for the word `trailer` then looks for `/Prev` in the
-/// subsequent dictionary text.
-fn extract_prev_from_trailer(slice: &[u8]) -> Option<usize> {
-    let trailer_pos = find_subsequence(slice, b"trailer")?;
-    let after_trailer = &slice[trailer_pos + b"trailer".len()..];
+/// The `/Prev` offset of the xref section at `at`: a classic table followed by `trailer`, or a
+/// cross-reference stream object whose dictionary carries it.
+fn section_prev(content: &[u8], at: usize, meter: &mut ScanMeter) -> Option<usize> {
+    let mut pos = skip_whitespace(content, at);
+    let dict_start = if content.get(pos..)?.starts_with(b"xref") {
+        pos += b"xref".len();
+        let mut subsections = 0usize;
+        loop {
+            pos = skip_whitespace(content, pos);
+            if content.get(pos..)?.starts_with(b"trailer") {
+                break pos + b"trailer".len();
+            }
+            subsections += 1;
+            if subsections > MAX_XREF_SUBSECTIONS {
+                return None;
+            }
+            let (_, after_start) = parse_number_at(content, pos)?;
+            let (count, after_count) = parse_number_at(content, skip_whitespace(content, after_start))?;
+            pos = skip_whitespace(content, after_count).checked_add(count.checked_mul(XREF_ENTRY_BYTES)?)?;
+            if pos > content.len() {
+                return None;
+            }
+        }
+    } else {
+        let (_, after_number) = parse_number_at(content, pos)?;
+        let (_, after_generation) = parse_number_at(content, skip_whitespace(content, after_number))?;
+        let after_generation = skip_whitespace(content, after_generation);
+        if !content.get(after_generation..)?.starts_with(b"obj") {
+            return None;
+        }
+        after_generation + b"obj".len()
+    };
+    let window = meter.window(content, dict_start, MAX_TRAILER_DICT_BYTES);
+    prev_in_dictionary(window)
+}
 
-    let dict_start = find_subsequence(after_trailer, b"<<")?;
-    let dict_slice = &after_trailer[dict_start..];
+/// The integer value of a top-level `/Prev` key in the dictionary that starts the window.
+fn prev_in_dictionary(window: &[u8]) -> Option<usize> {
+    let start = memchr::memmem::find(window, b"<<")?;
+    if skip_whitespace(window, 0) != start {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < window.len() {
+        match window[i..] {
+            [b'<', b'<', ..] => {
+                depth += 1;
+                i += 2;
+            }
+            [b'>', b'>', ..] => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return None;
+                }
+                i += 2;
+            }
+            _ if depth == 1 && window[i..].starts_with(b"/Prev") => {
+                let after = &window[i + b"/Prev".len()..];
+                if after.first().is_some_and(|b| b.is_ascii_alphanumeric()) {
+                    i += 1;
+                    continue;
+                }
+                return parse_decimal_value(after);
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
 
-    let dict_end = find_subsequence(dict_slice, b">>")?;
-    let dict_content = &dict_slice[..dict_end + 2];
+fn skip_whitespace(content: &[u8], from: usize) -> usize {
+    let Some(rest) = content.get(from..) else {
+        return content.len();
+    };
+    from + rest
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0 | 0x0C))
+        .unwrap_or(rest.len())
+}
 
-    let prev_key = b"/Prev";
-    let prev_pos = find_subsequence(dict_content, prev_key)?;
-    let after_prev = &dict_content[prev_pos + prev_key.len()..];
-
-    let trimmed = trim_leading_whitespace(after_prev);
-    parse_decimal_value(trimmed)
+/// The unsigned decimal at `at` and the offset just past it.
+fn parse_number_at(content: &[u8], at: usize) -> Option<(usize, usize)> {
+    let rest = content.get(at..)?;
+    let len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if len == 0 {
+        return None;
+    }
+    let value = std::str::from_utf8(&rest[..len]).ok()?.parse::<usize>().ok()?;
+    Some((value, at + len))
 }
 
 /// Extract `/Info` metadata from the document's object graph.
@@ -306,8 +429,9 @@ fn parse_pdf_date_string(raw: &str) -> Result<String, NonAsciiPdfDateError> {
 }
 
 /// Find the first occurrence of `needle` in `haystack`. Returns the byte position.
+#[cfg(test)]
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 /// Find the *last* occurrence of `needle` in `haystack`.
@@ -391,472 +515,4 @@ pub(crate) fn extract_pdf_xref_revisions<G: ObjectGraph>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Build a valid minimal single-page PDF as bytes.
-    ///
-    /// Structure:
-    /// ```text
-    /// %PDF-1.4
-    /// 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
-    /// 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
-    /// 3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj
-    /// xref
-    /// 0 4
-    /// <free entry>
-    /// <obj 1 offset>
-    /// <obj 2 offset>
-    /// <obj 3 offset>
-    /// trailer<</Size 4/Root 1 0 R>>
-    /// startxref
-    /// <xref_offset>
-    /// %%EOF
-    /// ```
-    fn build_minimal_pdf() -> Vec<u8> {
-        let mut buf = Vec::<u8>::new();
-
-        let header = b"%PDF-1.4\n";
-        buf.extend_from_slice(header);
-
-        let obj1_offset = buf.len();
-        buf.extend_from_slice(b"1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n");
-
-        let obj2_offset = buf.len();
-        buf.extend_from_slice(b"2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n");
-
-        let obj3_offset = buf.len();
-        buf.extend_from_slice(b"3 0 obj\n<</Type /Page /MediaBox [0 0 612 792] /Parent 2 0 R>>\nendobj\n");
-
-        let xref_offset = buf.len();
-
-        buf.extend_from_slice(b"xref\n");
-        buf.extend_from_slice(b"0 4\n");
-        buf.extend_from_slice(b"0000000000 65535 f \n");
-        buf.extend_from_slice(format!("{:010} 00000 n \n", obj1_offset).as_bytes());
-        buf.extend_from_slice(format!("{:010} 00000 n \n", obj2_offset).as_bytes());
-        buf.extend_from_slice(format!("{:010} 00000 n \n", obj3_offset).as_bytes());
-
-        buf.extend_from_slice(b"trailer\n<</Size 4 /Root 1 0 R>>\n");
-
-        buf.extend_from_slice(format!("startxref\n{}\n%%EOF\n", xref_offset).as_bytes());
-
-        buf
-    }
-
-    /// Build a two-revision PDF: append an incremental update to `base` that adds
-    /// a trivial new object and sets `/Prev` in its trailer.
-    ///
-    /// The incremental update structure:
-    /// ```text
-    /// 4 0 obj<</Update true>>endobj
-    /// xref
-    /// 4 1
-    /// <new obj offset>
-    /// trailer<</Size 5/Root 1 0 R/Prev <base_xref_offset>>>
-    /// startxref
-    /// <new xref offset>
-    /// %%EOF
-    /// ```
-    fn build_incremental_pdf(base: &[u8], base_xref_offset: usize) -> Vec<u8> {
-        let mut buf = base.to_vec();
-
-        let new_obj_offset = buf.len();
-        buf.extend_from_slice(b"4 0 obj\n<</Update true>>\nendobj\n");
-
-        let new_xref_offset = buf.len();
-
-        buf.extend_from_slice(b"xref\n");
-        buf.extend_from_slice(b"4 1\n");
-        buf.extend_from_slice(format!("{:010} 00000 n \n", new_obj_offset).as_bytes());
-
-        buf.extend_from_slice(format!("trailer\n<</Size 5 /Root 1 0 R /Prev {}>>\n", base_xref_offset).as_bytes());
-
-        buf.extend_from_slice(format!("startxref\n{}\n%%EOF\n", new_xref_offset).as_bytes());
-
-        buf
-    }
-
-    /// Parse the xref offset from `startxref\n<N>\n%%EOF` at end of `bytes`.
-    fn parse_last_startxref(bytes: &[u8]) -> usize {
-        let len = bytes.len();
-        let window = &bytes[len.saturating_sub(256)..];
-        let sx = find_last_subsequence(window, b"startxref").expect("no startxref");
-        let after = sx + b"startxref".len();
-        parse_decimal_value(trim_leading_whitespace(&window[after..])).expect("no offset")
-    }
-
-    #[test]
-    fn should_find_subsequence_at_start() {
-        assert_eq!(find_subsequence(b"hello world", b"hello"), Some(0));
-    }
-
-    #[test]
-    fn should_find_subsequence_in_middle() {
-        assert_eq!(find_subsequence(b"hello world", b"world"), Some(6));
-    }
-
-    #[test]
-    fn should_return_none_when_subsequence_absent() {
-        assert_eq!(find_subsequence(b"hello", b"xyz"), None);
-    }
-
-    #[test]
-    fn should_find_last_subsequence() {
-        assert_eq!(find_last_subsequence(b"abcabc", b"abc"), Some(3));
-    }
-
-    #[test]
-    fn should_parse_decimal_value_with_leading_whitespace() {
-        assert_eq!(parse_decimal_value(b"  42 rest"), Some(42));
-    }
-
-    #[test]
-    fn should_parse_decimal_value_returns_none_for_empty() {
-        assert_eq!(parse_decimal_value(b""), None);
-    }
-
-    #[test]
-    fn should_parse_decimal_value_returns_none_for_non_digit() {
-        assert_eq!(parse_decimal_value(b"abc"), None);
-    }
-
-    #[test]
-    fn should_parse_pdf_date_with_d_prefix_and_full_timestamp() {
-        assert_eq!(
-            parse_pdf_date_string("D:20240315103045").expect("pure-ASCII date must parse"),
-            "2024-03-15T10:30:45Z"
-        );
-    }
-
-    #[test]
-    fn should_parse_pdf_date_with_d_prefix_date_only() {
-        assert_eq!(
-            parse_pdf_date_string("D:20240315").expect("pure-ASCII date must parse"),
-            "2024-03-15T00:00:00Z"
-        );
-    }
-
-    #[test]
-    fn should_parse_pdf_date_without_d_prefix() {
-        assert_eq!(
-            parse_pdf_date_string("20240315").expect("pure-ASCII date must parse"),
-            "2024-03-15T00:00:00Z"
-        );
-    }
-
-    #[test]
-    fn should_return_raw_string_for_malformed_date() {
-        assert_eq!(
-            parse_pdf_date_string("bad").expect("short input is not an error"),
-            "bad"
-        );
-    }
-
-    /// Regression test for GH#1422: a `/ModDate`/`/CreationDate` string whose
-    /// digit portion contains a non-ASCII byte inside the range
-    /// `parse_pdf_date_string` needs to slice must return an `Err` carrying
-    /// the offending string and the required-ASCII length, never panic.
-    ///
-    /// The literal below reproduces the exact byte layout from the issue's
-    /// panic message ("end byte index 4 is not a char boundary; it is inside
-    /// ... (bytes 3..6)"): three ASCII digits, then the Unicode replacement
-    /// character `U+FFFD` (a 3-byte UTF-8 sequence, exactly what
-    /// `extract_lopdf_string`'s `String::from_utf8_lossy` substitutes for an
-    /// invalid byte in the raw `/Info` string) starting at byte offset 3, so
-    /// the unfixed code's `&digits[..4]` slice would land inside it.
-    #[test]
-    fn should_return_error_when_pdf_date_contains_non_ascii_byte_in_required_range() {
-        let raw = "D:202\u{FFFD}0315103045";
-        let digits = raw.strip_prefix("D:").expect("literal has D: prefix");
-        assert_eq!(
-            &digits[3..6],
-            "\u{FFFD}",
-            "test fixture must place the non-ASCII char at bytes [3..6) of `digits`, matching \
-             the issue's reported byte range"
-        );
-
-        let err = parse_pdf_date_string(raw).expect_err("non-ASCII byte in required range must error");
-
-        assert_eq!(
-            err.raw, raw,
-            "error must carry the original date string for diagnostics"
-        );
-        assert_eq!(
-            err.required_ascii_bytes, FULL_TIMESTAMP_ASCII_BYTES,
-            "digits is long enough for a full timestamp, so the full 14-byte ASCII \
-             requirement applies"
-        );
-        assert!(
-            err.to_string().contains("not pure ASCII"),
-            "error message must explain the root cause, got: {}",
-            err
-        );
-        assert!(
-            err.to_string().contains(raw),
-            "error message must include the offending input for diagnostics, got: {}",
-            err
-        );
-    }
-
-    /// A date string too short to be a recognizable date at all (below
-    /// [`DATE_ONLY_ASCII_BYTES`]) is not an ASCII-boundary problem — it must
-    /// keep returning `Ok` with the original text unchanged, exactly like the
-    /// pre-existing malformed-input fallback.
-    #[test]
-    fn should_return_raw_string_ok_when_non_ascii_date_is_too_short_to_parse() {
-        let raw = "ø1";
-        assert_eq!(
-            parse_pdf_date_string(raw).expect("too-short input is not an ASCII error"),
-            raw
-        );
-    }
-
-    #[test]
-    fn should_extract_prev_from_trailer_with_prev_key() {
-        let trailer = b"trailer\n<</Size 5 /Root 1 0 R /Prev 100>>\nstartxref\n";
-        assert_eq!(extract_prev_from_trailer(trailer), Some(100));
-    }
-
-    #[test]
-    fn should_return_none_when_no_prev_in_trailer() {
-        let trailer = b"trailer\n<</Size 4 /Root 1 0 R>>\nstartxref\n";
-        assert_eq!(extract_prev_from_trailer(trailer), None);
-    }
-
-    #[test]
-    fn should_return_none_when_no_trailer_keyword() {
-        let slice = b"not a trailer at all";
-        assert_eq!(extract_prev_from_trailer(slice), None);
-    }
-
-    #[test]
-    fn should_collect_one_startxref_offset_from_single_save_pdf() {
-        let pdf = build_minimal_pdf();
-        let offsets = collect_startxref_offsets(&pdf);
-        assert_eq!(
-            offsets.len(),
-            1,
-            "single-save PDF must yield exactly one startxref offset"
-        );
-    }
-
-    #[test]
-    fn should_collect_two_startxref_offsets_from_incremental_pdf() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-        let offsets = collect_startxref_offsets(&pdf);
-        assert_eq!(
-            offsets.len(),
-            2,
-            "incremental PDF must yield two startxref offsets; got {:?}",
-            offsets
-        );
-    }
-
-    /// A single-save PDF has no /Prev chain → revisions must be None.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_return_none_for_single_save_pdf() {
-        let pdf = build_minimal_pdf();
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse minimal PDF");
-        let result = extract_pdf_xref_revisions(&pdf, &doc);
-        assert!(
-            result.is_none(),
-            "single-save PDF must yield revisions = None, got {:?}",
-            result
-        );
-    }
-
-    /// An incrementally-updated PDF has one prior save → revisions must be Some with length 1.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_return_one_revision_for_incremental_pdf() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse incremental PDF");
-        let revisions = extract_pdf_xref_revisions(&pdf, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        assert_eq!(revisions.len(), 1, "one prior save must yield one revision");
-    }
-
-    /// Each revision's ID must follow the `xref-offset-<N>` pattern.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_produce_revision_ids_in_xref_offset_format() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse incremental PDF");
-        let revisions = extract_pdf_xref_revisions(&pdf, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        for rev in &revisions {
-            assert!(
-                rev.revision_id.starts_with("xref-offset-"),
-                "revision_id must start with 'xref-offset-', got '{}'",
-                rev.revision_id
-            );
-            let suffix = &rev.revision_id["xref-offset-".len()..];
-            suffix
-                .parse::<usize>()
-                .expect("revision_id suffix must be a valid usize");
-        }
-    }
-
-    /// Revision kind must be Insertion (placeholder).
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_use_insertion_as_revision_kind_placeholder() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse incremental PDF");
-        let revisions = extract_pdf_xref_revisions(&pdf, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        for rev in &revisions {
-            assert!(
-                matches!(rev.kind, RevisionKind::Insertion),
-                "kind must be Insertion placeholder"
-            );
-        }
-    }
-
-    /// Anchor must be None for all revisions.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_produce_no_anchor_for_pdf_revisions() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse incremental PDF");
-        let revisions = extract_pdf_xref_revisions(&pdf, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        for rev in &revisions {
-            assert!(rev.anchor.is_none(), "anchor must be None for PDF revisions");
-        }
-    }
-
-    /// Delta must be empty (content extraction deferred).
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_produce_empty_delta_for_pdf_revisions() {
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf = build_incremental_pdf(&base, base_xref);
-
-        let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse incremental PDF");
-        let revisions = extract_pdf_xref_revisions(&pdf, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        for rev in &revisions {
-            assert!(rev.delta.content.is_empty(), "delta.content must be empty (deferred)");
-            assert!(
-                rev.delta.table_changes.is_empty(),
-                "delta.table_changes must be empty (deferred)"
-            );
-        }
-    }
-
-    /// PDF with an /Info dictionary carrying /Author and /ModDate surfaces
-    /// those values in every revision.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_surface_author_and_timestamp_from_info_dict() {
-        use lopdf::{Dictionary, Document, Object, ObjectId};
-
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf_bytes = build_incremental_pdf(&base, base_xref);
-
-        let mut doc = Document::load_mem(&pdf_bytes).expect("lopdf must parse incremental PDF");
-
-        let mut info = Dictionary::new();
-        info.set(
-            "Author",
-            Object::String(b"Test Author".to_vec(), lopdf::StringFormat::Literal),
-        );
-        info.set(
-            "ModDate",
-            Object::String(b"D:20240101120000".to_vec(), lopdf::StringFormat::Literal),
-        );
-        let info_id: ObjectId = (99, 0);
-        doc.objects.insert(info_id, Object::Dictionary(info));
-        doc.trailer.set("Info", Object::Reference(info_id));
-
-        let revisions =
-            extract_pdf_xref_revisions(&pdf_bytes, &doc).expect("incremental PDF must yield Some(revisions)");
-
-        let rev = &revisions[0];
-        assert_eq!(
-            rev.author.as_deref(),
-            Some("Test Author"),
-            "author must be extracted from /Info"
-        );
-        assert_eq!(
-            rev.timestamp.as_deref(),
-            Some("2024-01-01T12:00:00Z"),
-            "timestamp must be extracted and formatted from /Info/ModDate"
-        );
-    }
-
-    /// End-to-end regression test for GH#1422, reproducing the reported crash
-    /// through the actual production code path rather than calling
-    /// `parse_pdf_date_string` directly.
-    ///
-    /// The `/Info/ModDate` bytes below contain a single invalid UTF-8 byte
-    /// (`0xFF`, which is never a valid leading byte) at the position that
-    /// puts the resulting `U+FFFD` replacement character produced by
-    /// `extract_lopdf_string`'s `String::from_utf8_lossy` exactly where the
-    /// original issue's panic occurred: spanning bytes `[3..6)` of the
-    /// "D:"-stripped digit string, so the unfixed `&digits[..4]` slice lands
-    /// inside it and panics with "end byte index 4 is not a char boundary".
-    ///
-    /// Before the fix this test would panic (and abort the test binary,
-    /// exactly mirroring the SIGABRT reported over the Go/cgo FFI boundary,
-    /// since a panic here cannot be caught after the fact — it must never
-    /// happen). After the fix, `extract_pdf_xref_revisions` must return
-    /// normally with the revision's timestamp falling back to the raw,
-    /// unparsed (lossily-decoded) string instead of a formatted ISO-8601 date.
-    #[test]
-    #[cfg(feature = "pdf")]
-    fn should_not_panic_when_info_moddate_contains_non_utf8_bytes() {
-        use lopdf::{Dictionary, Document, Object, ObjectId};
-
-        let base = build_minimal_pdf();
-        let base_xref = parse_last_startxref(&base);
-        let pdf_bytes = build_incremental_pdf(&base, base_xref);
-
-        let mut doc = Document::load_mem(&pdf_bytes).expect("lopdf must parse incremental PDF");
-
-        let mut info = Dictionary::new();
-        // "D:202" (5 ASCII bytes) + invalid byte 0xFF + "0315103045" (10 ASCII
-        // bytes). `String::from_utf8_lossy` replaces the lone 0xFF with one
-        // U+FFFD (3 bytes), so in the decoded string the digit portion
-        // ("202\u{FFFD}0315103045") has that replacement character spanning
-        // bytes [3..6) — squarely inside the year slice `&digits[..4]`. ~keep
-        let corrupt_mod_date: &[u8] = b"D:202\xFF0315103045";
-        info.set(
-            "ModDate",
-            Object::String(corrupt_mod_date.to_vec(), lopdf::StringFormat::Literal),
-        );
-        let info_id: ObjectId = (99, 0);
-        doc.objects.insert(info_id, Object::Dictionary(info));
-        doc.trailer.set("Info", Object::Reference(info_id));
-
-        let revisions = extract_pdf_xref_revisions(&pdf_bytes, &doc)
-            .expect("incremental PDF must still yield Some(revisions) despite the corrupt date");
-
-        let rev = &revisions[0];
-        assert_eq!(
-            rev.timestamp.as_deref(),
-            Some("D:202\u{FFFD}0315103045"),
-            "an unparseable (non-ASCII) date must fall back to the raw lossily-decoded string, \
-             not panic and not silently disappear"
-        );
-    }
-}
+mod tests;

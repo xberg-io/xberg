@@ -139,7 +139,15 @@ impl EpubExtractor {
                 html_options,
                 Some(config.output_format.clone()),
             ) {
-                Ok((converted, _)) => (trim_trailing_newlines(&converted).to_string(), true),
+                Ok((converted, _, conversion_warnings)) => {
+                    crate::extraction::html::push_conversion_warnings(
+                        &mut warnings,
+                        "epub",
+                        &format!("XHTML conversion of spine item '{}'", document.file_path),
+                        &conversion_warnings,
+                    );
+                    (trim_trailing_newlines(&converted).to_string(), true)
+                }
                 Err(err) => {
                     warnings.push(ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("epub"),

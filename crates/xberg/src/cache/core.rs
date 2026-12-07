@@ -278,7 +278,7 @@ impl GenericCache {
 
         bytes.extend_from_slice(&ttl_secs.unwrap_or(0).to_le_bytes());
 
-        if let Err(e) = fs::write(&meta_path, bytes) {
+        if let Err(e) = write_atomically(&meta_path, &bytes) {
             // Not fatal — the blob is already on disk and `is_valid` degrades to
             // the age check — but a persistent failure here silently disables
             // source-file and TTL invalidation, so it must not be swallowed.

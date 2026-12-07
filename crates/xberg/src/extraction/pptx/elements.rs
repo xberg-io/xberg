@@ -127,6 +127,8 @@ pub(super) struct TableRow {
 #[derive(Debug, Clone)]
 pub(super) struct TableElement {
     pub(super) rows: Vec<TableRow>,
+    /// `a:tblPr/@firstRow`: the table declares its first row the header row.
+    pub(super) first_row_is_header: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -513,7 +515,10 @@ impl Slide {
                 SlideElement::Text(text, _) => Self::render_text_markdown(&mut builder, text, config),
                 SlideElement::Table(table, _) => {
                     // ~keep A Markdown round trip would split literal pipe characters and erase plain-output tables.
-                    internal_elements.push(PptxInternalSlideElement::Table(Self::table_cells(table, config)));
+                    internal_elements.push(PptxInternalSlideElement::Table {
+                        cells: Self::table_cells(table, config),
+                        first_row_is_header: table.first_row_is_header,
+                    });
                     continue;
                 }
                 SlideElement::List(list, _) => Self::render_list_markdown(&mut builder, list, config),

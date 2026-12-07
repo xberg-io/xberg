@@ -8,6 +8,7 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use async_trait::async_trait;
 use serial_test::serial;
 use std::sync::Arc;
+#[cfg(feature = "embeddings")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TEXT_UNIT: &str = "chunk me please. ";

@@ -178,11 +178,15 @@ impl DocumentStructureBuilder {
         self.push_body_node(content, page, bbox, vec![])
     }
 
-    /// Push a table from a simple cell grid (`Vec<Vec<String>>`).
-    ///
-    /// Assumes the first row is the header row.
-    pub(crate) fn push_table_from_cells(&mut self, cells: &[Vec<String>], page: Option<u32>) -> NodeIndex {
-        let grid = cells_to_grid(cells);
+    /// Push a table from a simple cell grid (`Vec<Vec<String>>`), marking the first row as
+    /// the header row when the source declares it one.
+    pub(crate) fn push_table_from_cells(
+        &mut self,
+        cells: &[Vec<String>],
+        page: Option<u32>,
+        first_row_is_header: bool,
+    ) -> NodeIndex {
+        let grid = cells_to_grid(cells, first_row_is_header);
         self.push_table(grid, page, None)
     }
 
@@ -456,7 +460,7 @@ impl Default for DocumentStructureBuilder {
 
 /// Convert a simple cell grid to a `TableGrid`.
 #[cfg(any(feature = "office", feature = "email"))]
-fn cells_to_grid(cells: &[Vec<String>]) -> TableGrid {
+fn cells_to_grid(cells: &[Vec<String>], first_row_is_header: bool) -> TableGrid {
     let rows = cells.len() as u32;
     let cols = cells.iter().map(|r| r.len()).max().unwrap_or(0) as u32;
 
@@ -469,7 +473,7 @@ fn cells_to_grid(cells: &[Vec<String>]) -> TableGrid {
                 col: col_idx as u32,
                 row_span: 1,
                 col_span: 1,
-                is_header: row_idx == 0,
+                is_header: first_row_is_header && row_idx == 0,
                 bbox: None,
                 heading_level: None,
                 style_name: None,
@@ -703,6 +707,7 @@ mod tests {
                 vec!["Alice".to_string(), "30".to_string()],
             ],
             Some(1),
+            true,
         );
         let doc = b.build();
 

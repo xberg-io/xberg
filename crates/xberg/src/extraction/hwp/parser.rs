@@ -171,6 +171,43 @@ const TAG_PARA_SHAPE: u16 = HWPTAG_BEGIN + 66;
 const TAG_CHAR_SHAPE: u16 = HWPTAG_BEGIN + 67;
 
 const TAG_CHAR_SHAPE_INFO: u16 = HWPTAG_BEGIN + 30;
+/// `HWPTAG_BIN_DATA` in the DocInfo stream: one record for each BinData item.
+pub(crate) const TAG_BIN_DATA: u16 = HWPTAG_BEGIN + 2;
+
+/// The compression setting of each embedded or storage BinData item that states one, by BinData ID, from the
+/// `HWPTAG_BIN_DATA` records of an (already inflated) DocInfo stream: `true` for compressed, `false` for stored.
+/// An item that follows the document's default (bits 4-5 of its properties are 0) is left out.
+pub(crate) fn parse_bin_data_compression(data: Vec<u8>) -> std::collections::HashMap<u16, bool> {
+    let mut reader = StreamReader::new(data);
+    let mut settings = std::collections::HashMap::new();
+    while reader.remaining() >= 4 {
+        let Ok(record) = Record::parse(&mut reader) else {
+            break;
+        };
+        if record.tag_id != TAG_BIN_DATA || record.data.len() < 4 {
+            continue;
+        }
+        let properties = u16::from_le_bytes([record.data[0], record.data[1]]);
+        // Type 1 (EMBEDDING) and 2 (STORAGE) carry a BinData ID; type 0 (LINK) has no stream.
+        if !matches!(properties & 0x000F, 1 | 2) {
+            continue;
+        }
+        let id = u16::from_le_bytes([record.data[2], record.data[3]]);
+        match (properties >> 4) & 0x3 {
+            1 => settings.insert(id, true),
+            2 => settings.insert(id, false),
+            _ => None,
+        };
+    }
+    settings
+}
+
+/// The BinData ID in a stream name such as `BIN000A.png`, which is the ID in hexadecimal.
+pub(crate) fn bin_data_id(stream_name: &str) -> Option<u16> {
+    let digits = stream_name.strip_prefix("BIN")?;
+    let digits = digits.split_once('.').map_or(digits, |(digits, _)| digits);
+    u16::from_str_radix(digits, 16).ok()
+}
 
 pub(crate) fn parse_doc_info(data: Vec<u8>) -> Result<Vec<CharShape>> {
     let mut reader = StreamReader::new(data);

@@ -7,10 +7,10 @@
 //! `crate::transcription`. This module is the thin "plugin" adapter that
 //! the registry expects.
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use crate::core::config::ExtractionConfig;
+use crate::engine_cache::EngineCache;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm};
 use crate::transcription::engine::{TranscriptionWindowWarning, WhisperEngine};
@@ -82,7 +82,7 @@ fn push_transcription_warnings(doc: &mut InternalDocument, warnings: &[Transcrip
 /// Process-wide cache of loaded `WhisperEngine` instances, keyed by the
 /// canonical model paths (encoder|tokenizer). Mirrors the pattern in
 /// `crate::reranking::get_or_init_engine`.
-static ENGINES: LazyLock<Mutex<HashMap<String, Arc<WhisperEngine>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ENGINES: LazyLock<EngineCache<String, WhisperEngine>> = LazyLock::new(EngineCache::unbounded);
 
 /// Semaphore that limits the number of concurrent Whisper inference calls.
 ///
@@ -103,17 +103,9 @@ fn engine_cache_key(paths: &WhisperModelPaths) -> String {
 /// the first call for each distinct model.
 fn get_or_build_engine(paths: &WhisperModelPaths) -> Result<Arc<WhisperEngine>> {
     let key = engine_cache_key(paths);
-    let mut map = ENGINES
-        .lock()
-        .map_err(|e| XbergError::transcription(format!("engine cache poisoned: {e}")))?;
-    if let Some(engine) = map.get(&key) {
-        return Ok(Arc::clone(engine));
-    }
-    let engine = WhisperEngine::load(paths)
-        .map_err(|e| XbergError::transcription(format!("whisper engine load failed: {e}")))?;
-    let arc = Arc::new(engine);
-    map.insert(key, Arc::clone(&arc));
-    Ok(arc)
+    ENGINES.get_or_try_init(key, || {
+        WhisperEngine::load(paths).map_err(|e| XbergError::transcription(format!("whisper engine load failed: {e}")))
+    })
 }
 
 /// Run `future` under a wall-clock deadline, bounding total async work.
