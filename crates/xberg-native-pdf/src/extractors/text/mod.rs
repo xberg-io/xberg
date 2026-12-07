@@ -1035,6 +1035,15 @@ pub(crate) fn is_monospace_font(font_name: &str) -> bool {
         "source code",
         "inconsolata",
         "cmtt", // pdfTeX Computer Modern Typewriter ~keep
+        "sftt", // EC-encoded Computer Modern Typewriter (cm-super) ~keep
+        "ectt", // EC fonts typewriter ~keep
+        "texgyrecursor",
+        "tex gyre cursor",
+        "monaco",
+        "lucidaconsole",
+        "lucida console",
+        "lucidasanstypewriter",
+        "lucida sans typewriter",
         "letter gothic",
         "ocr ", // OCR-A, OCR-B ~keep
         "fixedsys",
