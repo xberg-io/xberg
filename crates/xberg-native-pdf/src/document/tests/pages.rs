@@ -47,18 +47,23 @@ fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u3
 }
 
 fn button_document(field: &str, appearance: &str, sibling: &str) -> PdfDocument {
-    let pdf = super::common::pdf_from_objects(&[
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>",
-        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>",
-        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
-        &format!("<< /FT /Btn {field} >>"),
-        &format!("<< /T (visible) /Subtype /Widget /Parent 5 0 R {appearance} >>"),
-        sibling,
-        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream",
-        "<< /Type /ObjStm /N 1 /First 5 /Length 9 >>\nstream\n20 0 null\nendstream",
-    ]);
-    PdfDocument::from_bytes(pdf).unwrap()
+    button_document_with(field, appearance, sibling, None)
+}
+
+fn button_document_with(field: &str, appearance: &str, sibling: &str, tenth: Option<&str>) -> PdfDocument {
+    let mut objects: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>".into(),
+        format!("<< /FT /Btn {field} >>"),
+        format!("<< /T (visible) /Subtype /Widget /Parent 5 0 R {appearance} >>"),
+        sibling.into(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream".into(),
+        "<< /Type /ObjStm /N 1 /First 5 /Length 9 >>\nstream\n20 0 null\nendstream".into(),
+    ];
+    objects.extend(tenth.map(str::to_owned));
+    PdfDocument::from_bytes(super::common::pdf_from_objects(&objects)).unwrap()
 }
 
 fn limited_button_value(mut doc: PdfDocument) -> crate::extractors::FieldValue {
@@ -146,6 +151,15 @@ fn button_evidence_compressed_null_must_exist_in_object_stream() {
         doc.xref.add_entry(id, XRefEntry::compressed(9, 0));
         let value = limited_button_value(doc);
         assert_eq!(value, expected, "compressed object {id}");
+    }
+}
+
+#[test]
+fn button_evidence_corrupt_object_is_not_a_real_null() {
+    use crate::extractors::FieldValue;
+    for (body, expected) in [("null", FieldValue::Boolean(true)), ("[1 2", FieldValue::None)] {
+        let doc = button_document_with("/Kids [6 0 R 7 0 R] /V /Yes", "", "<< /AS 10 0 R >>", Some(body));
+        assert_eq!(limited_button_value(doc), expected, "object 10 is {body}");
     }
 }
 

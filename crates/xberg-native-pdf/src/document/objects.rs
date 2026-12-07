@@ -379,11 +379,16 @@ impl PdfDocument {
         &self.trailer
     }
 
-    /// Whether the reference identifies a live entry and, for compressed objects, an actual stream member.
+    /// Whether the reference identifies a live entry that parsed to its own object: an uncompressed
+    /// object that was replaced by a null placeholder after a parse failure does not count, and a
+    /// compressed one must be an actual stream member.
     pub(crate) fn has_live_reference(&self, reference: ObjectRef) -> bool {
         use crate::xref::XRefEntryType;
         self.xref.get(reference.id).is_some_and(|entry| match entry.entry_type {
-            XRefEntryType::Uncompressed => entry.generation == reference.generation,
+            XRefEntryType::Uncompressed => {
+                entry.generation == reference.generation
+                    && !self.corrupt_placeholders.lock_or_recover().contains(&reference)
+            }
             XRefEntryType::Compressed => {
                 reference.generation == 0
                     && u32::try_from(entry.offset)
@@ -1646,6 +1651,7 @@ impl PdfDocument {
                     offset,
                     error_kind
                 );
+                self.corrupt_placeholders.lock_or_recover().insert(obj_ref);
                 Object::Null
             }
         };
