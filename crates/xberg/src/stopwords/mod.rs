@@ -216,7 +216,12 @@ fn apply_stopword_whitelist(map: &mut AHashMap<String, AHashSet<String>>) {
 /// 2. HashMap lookup in STOPWORDS - O(1) average case
 ///
 /// Total overhead is negligible (~10-50ns on modern CPUs).
-#[cfg(any(feature = "keywords-rake", feature = "keywords-yake", feature = "summarization", test))]
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    test
+))]
 pub(crate) fn get_stopwords(lang: &str) -> Option<&'static AHashSet<String>> {
     let normalized = lang.to_lowercase();
 
