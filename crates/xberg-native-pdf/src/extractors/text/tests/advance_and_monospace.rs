@@ -935,6 +935,9 @@ fn test_is_monospace_font_recognizes_tex_and_system_typewriter_faces() {
     assert!(is_monospace_font("LucidaSansTypewriter-Bold"));
     assert!(!is_monospace_font("SFRM1000"));
     assert!(!is_monospace_font("LucidaSans"));
+    assert!(!is_monospace_font("ProjectTitle-Bold"));
+    assert!(!is_monospace_font("ABCDEF+ProjectTitle"));
+    assert!(!is_monospace_font("SFTT"));
 }
 
 #[test]
