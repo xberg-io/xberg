@@ -138,9 +138,12 @@ async fn vlm_html_table_renders_as_one_markdown_table_with_merged_cells_flattene
 #[tokio::test]
 #[serial_test::serial]
 async fn vlm_gfm_table_renders_once_in_place_between_its_paragraphs() {
-    // A `<` stays escaped with `escape_markdown` off, as it does in prose (#2275).
+    // `escape_markdown` decides whether the `<` is escaped (#3805).
     for escape_markdown in [true, false] {
-        let expected = "# MINUTES\n\nIntro paragraph.\n\n| Item | For | Against | Decision |\n| --- | --- | --- | --- |\n| 1. Accounts 2025 | 8 450 | 320 | Approved |\n| 2. Capital increase | 6 120 | 2 650 | Rejected (\\< 75 %) |\n\nClosing paragraph.\n";
+        let less_than = if escape_markdown { "\\<" } else { "<" };
+        let expected = format!(
+            "# MINUTES\n\nIntro paragraph.\n\n| Item | For | Against | Decision |\n| --- | --- | --- | --- |\n| 1. Accounts 2025 | 8 450 | 320 | Approved |\n| 2. Capital increase | 6 120 | 2 650 | Rejected ({less_than} 75 %) |\n\nClosing paragraph.\n"
+        );
         assert_eq!(
             render(GFM_TABLE_PAGE, OutputFormat::Markdown, escape_markdown).await,
             expected,
