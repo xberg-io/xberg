@@ -5,8 +5,8 @@
 //! that notes the frame of each image it receives. The local OCR backend is a registered custom backend that
 //! returns `Local frame <k>.` for frame k.
 //!
-//! The test prints one `ROW|<cell>|<row>|expected|observed|GREEN or RED` line per cell and fails at the end
-//! when a row is RED. Expected values come from the rule, never from the code: the first min(allowance, N)
+//! The test checks every row and fails at the end with one `ROW|<cell>|<row>|expected|observed|RED` line per
+//! row whose observed value differs. Expected values come from the rule, never from the code: the first min(allowance, N)
 //! frames in file order go to the provider, every other frame keeps its local text.
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "liter-llm", not(target_arch = "wasm32")))]
 
