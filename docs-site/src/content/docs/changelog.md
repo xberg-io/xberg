@@ -108,7 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **email:** a header written as raw 8-bit bytes instead of RFC 2047 encoded-words (legacy Korean mail labelled `ks_c_5601-1987` or `euc-kr`, for example) is read in the charset the message declares when that charset decodes it without loss, so the subject, the `Subject:` and `From:` lines and `metadata.authors` no longer come out as mojibake with U+FFFD. UTF-8 headers and encoded-words are read as before. (#3897)
+- **email:** a header written as raw 8-bit bytes instead of RFC 2047 encoded-words (legacy Korean mail labelled `ks_c_5601-1987` or `euc-kr`, for example) is read in a charset the message declares: the first ASCII-compatible one that decodes every such header line, trying windows-1252 (`us-ascii`, `iso-8859-1`) last. The subject, the `Subject:` and `From:` lines and `metadata.authors` no longer come out as mojibake with U+FFFD, and every header after a long header section keeps its value. UTF-8 headers and encoded-words are read as before. (#3897)
 - **cache:** result-cache entries are written to a temporary file in the cache directory and renamed into place, so another process sharing the cache (Python multiprocessing workers, replicas on a shared volume) reads the old entry or the new one and never a partially written one. (#3810)
 - **embeddings:** a first-use model load no longer blocks lookups of other already-loaded models: the engine cache builds per key, so only callers of the same model wait on its load. (#3811)
 - **ocr:** page rasters that already hold RGB8 pixels are PNG-encoded in place instead of being copied first, which saves about 25 MB per Letter page at 300 DPI for every page encoded at once. (#3808)

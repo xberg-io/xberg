@@ -259,7 +259,10 @@ mod tests {
         let result = cache.get_or_try_init("a".to_string(), || Err::<u32, _>("download failed"));
         assert_eq!(result.unwrap_err(), "download failed");
         assert_eq!(cache.len(), 0);
-        assert!(cache.building.lock().unwrap().is_empty(), "a failed build left its slot behind");
+        assert!(
+            cache.building.lock().unwrap().is_empty(),
+            "a failed build left its slot behind"
+        );
     }
 
     #[test]
