@@ -1,11 +1,12 @@
 ```dart title="Dart"
 import 'package:xberg/xberg.dart';
 
-/// Call `await RustLib.init()` once at application startup before using this helper.
-Future<ExtractionResult> previewPDF(String path) {
-  final input = ExtractInput(kind: ExtractInputKind.uri, uri: path);
-  return XbergBridge.extractWithInputOptions(
-    ExtractInputWithOptions(input: input, pdfPageLimit: 2),
+Future<void> main() async {
+  await RustLib.init();
+  const input = ExtractInput(kind: ExtractInputKind.uri, uri: 'document.pdf');
+  final result = await XbergBridge.extractWithInputOptions(
+    const ExtractInputWithOptions(input: input, pdfPageLimit: 2),
   );
+  print(result.results[0].content);
 }
 ```
