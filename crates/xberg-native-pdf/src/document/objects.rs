@@ -379,6 +379,16 @@ impl PdfDocument {
         &self.trailer
     }
 
+    /// Whether the cross-reference table identifies this specific object generation.
+    pub(crate) fn has_live_reference(&self, reference: ObjectRef) -> bool {
+        use crate::xref::XRefEntryType;
+        self.xref.get(reference.id).is_some_and(|entry| match entry.entry_type {
+            XRefEntryType::Uncompressed => entry.generation == reference.generation,
+            XRefEntryType::Compressed => reference.generation == 0,
+            XRefEntryType::Free => false,
+        })
+    }
+
     /// Return every object ID known to this document.
     ///
     /// Unions the cross-reference table with any object IDs that were

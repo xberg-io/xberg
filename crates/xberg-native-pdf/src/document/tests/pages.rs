@@ -41,6 +41,51 @@ fn unselected_radio_does_not_load_a_skipped_widget() {
     assert!(!is_cached(), "reading the unselected field loaded its skipped widget");
 }
 
+fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u32) -> crate::extractors::FieldValue {
+    use crate::extractors::FormExtractor;
+
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
+        &format!("<< /FT /Btn /V /Yes /Ff {flags} {kids} >>"),
+        &format!("<< /T (visible) /Subtype /Widget /Parent 5 0 R {appearance} >>"),
+        sibling,
+    ]);
+    let mut doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
+    FormExtractor::extract_visible_page_fields(&doc)
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name == "visible")
+        .unwrap()
+        .value
+}
+
+#[test]
+fn malformed_button_state_does_not_inherit() {
+    use crate::extractors::FieldValue;
+
+    let kids = "/Kids [6 0 R 7 0 R]";
+    let sibling = "<< /Subtype /Widget /Parent 5 0 R >>";
+    for (case, kids, appearance, sibling, flags) in [
+        ("unresolvable Kids", "/Kids 99 0 R", "", sibling, 0),
+        ("non-array Kids", "/Kids /Bad", "", sibling, 0),
+        ("unreadable sibling", "/Kids [6 0 R 99 0 R]", "", sibling, 0),
+        ("unresolvable sibling AS", kids, "", "<< /AS 99 0 R >>", 0),
+        ("non-dictionary N", kids, "/AP << /N 17 >>", sibling, 0),
+        ("push button", kids, "", sibling, 1 << 16),
+    ] {
+        let value = visible_checkbox_value(kids, appearance, sibling, flags);
+        assert!(matches!(value, FieldValue::None), "{case}: {value:?}");
+    }
+    assert!(matches!(
+        visible_checkbox_value(kids, "", sibling, 0),
+        FieldValue::Boolean(true)
+    ));
+}
+
 #[test]
 fn test_page_inherits_mediabox() {
     let mut pdf = b"%PDF-1.4\n".to_vec();

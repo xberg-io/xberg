@@ -30,8 +30,7 @@ impl ButtonSelection {
     fn inherited_name(&self, doc: &PdfDocument, widget: ObjectRef, appearance: Option<&Object>) -> Option<&str> {
         match self {
             Self::NamedAppearance { value, allow_unknown } => appearance
-                .and_then(|ap| normal_appearance_supports(doc, ap, value))
-                .unwrap_or(*allow_unknown)
+                .map_or(*allow_unknown, |ap| normal_appearance_supports(doc, ap, value))
                 .then_some(value.as_str()),
             Self::IndexedWidget {
                 widget: selected,
@@ -44,14 +43,18 @@ impl ButtonSelection {
 
 /// A normal appearance stream does not enumerate states. Only a state dictionary
 /// can tell us whether this widget supports the named value.
-fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &str) -> Option<bool> {
+fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &str) -> bool {
     let resolved_ap = appearance.as_reference().and_then(|r| doc.load_object_shared(r).ok());
-    let normal = resolved_ap.as_deref().unwrap_or(appearance).as_dict()?.get("N")?;
+    let Some(normal) = resolved_ap
+        .as_deref()
+        .unwrap_or(appearance)
+        .as_dict()
+        .and_then(|ap| ap.get("N"))
+    else {
+        return false;
+    };
     let resolved_normal = normal.as_reference().and_then(|r| doc.load_object_shared(r).ok());
-    match resolved_normal.as_deref().unwrap_or(normal) {
-        Object::Dictionary(states) => Some(states.contains_key(value)),
-        _ => None,
-    }
+    matches!(resolved_normal.as_deref().unwrap_or(normal), Object::Dictionary(states) if states.contains_key(value))
 }
 
 /// Traversal state shared across one AcroForm field-tree walk. ~keep
@@ -282,6 +285,19 @@ impl FormExtractor {
         }
     }
 
+    fn resolve_button_state(doc: &PdfDocument, state: &Object) -> Result<Object> {
+        let resolved = Self::resolve_object(doc, state)?;
+        // The PDF reader represents missing references as null. Only a real null
+        // appearance state can be treated like an omitted one.
+        if matches!(resolved, Object::Null)
+            && let Some(reference) = state.as_reference()
+            && !doc.has_live_reference(reference)
+        {
+            return Err(Error::ObjectNotFound(reference.id, reference.generation));
+        }
+        Ok(resolved)
+    }
+
     /// Decode a PDF string that may be UTF-16BE (with BOM) or PDFDocEncoding.
     ///
     /// Per ISO 32000-1:2008, Section 7.9.2.2 - Text String Type:
@@ -387,11 +403,13 @@ impl FormExtractor {
                     continue;
                 }
                 // A missing or null /AS allows inheritance. An unreadable /AS does not.
-                let appearance = dict.get("AS").and_then(|state| match Self::resolve_object(doc, state) {
-                    Ok(Object::Null) => None,
-                    resolved => Some(resolved),
-                });
-                let mut parent = dict.get("Parent").and_then(Object::as_reference);
+                let appearance = dict
+                    .get("AS")
+                    .and_then(|state| match Self::resolve_button_state(doc, state) {
+                        Ok(Object::Null) => None,
+                        resolved => Some(resolved),
+                    });
+                let parent = dict.get("Parent").and_then(Object::as_reference);
                 let selected = match appearance {
                     Some(Ok(Object::Name(name))) if name != "Off" => Some(name),
                     None => {
@@ -411,34 +429,44 @@ impl FormExtractor {
                     }
                     _ => None,
                 };
-                let states = visible_fields.entry(reference).or_default();
-                states.extend(selected.iter().cloned());
-                for _ in 0..MAX_PARENT_DEPTH {
-                    let Some(reference) = parent else { break };
-                    match visible_fields.entry(reference) {
-                        Entry::Vacant(entry) => {
-                            entry.insert(selected.iter().cloned().collect());
-                        }
-                        Entry::Occupied(mut entry) => {
-                            if selected
-                                .as_ref()
-                                .is_none_or(|name| !entry.get_mut().insert(name.clone()))
-                            {
-                                break;
-                            }
-                        }
-                    }
-                    let Ok(field) = doc.load_object_shared(reference) else {
-                        break;
-                    };
-                    parent = field
-                        .as_dict()
-                        .and_then(|dict| dict.get("Parent"))
-                        .and_then(Object::as_reference);
-                }
+                Self::record_visible_button_state(doc, &mut visible_fields, reference, parent, selected);
             }
         }
         Self::extract_fields_impl(doc, false, Some(&visible_fields))
+    }
+
+    fn record_visible_button_state(
+        doc: &PdfDocument,
+        visible_fields: &mut HashMap<ObjectRef, HashSet<String>>,
+        reference: ObjectRef,
+        mut parent: Option<ObjectRef>,
+        selected: Option<String>,
+    ) {
+        let states = visible_fields.entry(reference).or_default();
+        states.extend(selected.iter().cloned());
+        for _ in 0..MAX_PARENT_DEPTH {
+            let Some(reference) = parent else { break };
+            match visible_fields.entry(reference) {
+                Entry::Vacant(entry) => {
+                    entry.insert(selected.iter().cloned().collect());
+                }
+                Entry::Occupied(mut entry) => {
+                    if selected
+                        .as_ref()
+                        .is_none_or(|name| !entry.get_mut().insert(name.clone()))
+                    {
+                        break;
+                    }
+                }
+            }
+            let Ok(field) = doc.load_object_shared(reference) else {
+                break;
+            };
+            parent = field
+                .as_dict()
+                .and_then(|dict| dict.get("Parent"))
+                .and_then(Object::as_reference);
+        }
     }
 
     fn button_selection(doc: &PdfDocument, group: ObjectRef) -> ButtonSelection {
@@ -461,11 +489,14 @@ impl FormExtractor {
         if value == "Off" {
             return ButtonSelection::NoInheritance;
         }
-        let Some(Object::Array(kids)) = dict.get("Kids").and_then(|kids| Self::resolve_object(doc, kids).ok()) else {
+        let Some(kids) = dict.get("Kids") else {
             return ButtonSelection::NamedAppearance {
                 value,
                 allow_unknown: true,
             };
+        };
+        let Ok(Object::Array(kids)) = Self::resolve_object(doc, kids) else {
+            return ButtonSelection::NoInheritance;
         };
         // With /Opt, a numeric on-state identifies the corresponding widget in /Kids.
         if let Ok(index) = value.parse::<usize>()
@@ -477,29 +508,33 @@ impl FormExtractor {
         }
         // An explicit matching /AS on a sibling identifies the selected widget.
         // Consult the widget dictionaries without opening skipped pages.
-        for reference in kids.iter().filter_map(Object::as_reference) {
-            let Ok(widget) = doc.load_object_shared(reference) else {
-                continue;
+        let mut matching_sibling = false;
+        for kid in &kids {
+            let Some(widget) = kid
+                .as_reference()
+                .and_then(|reference| doc.load_object_shared(reference).ok())
+            else {
+                return ButtonSelection::NoInheritance;
             };
-            let state = widget
-                .as_dict()
-                .and_then(|d| d.get("AS"))
-                .and_then(|state| Self::resolve_object(doc, state).ok());
-            if state.as_ref().and_then(Object::as_name) == Some(value.as_str()) {
-                // Checkboxes and radios in unison may share the same on-state.
-                return if flags & field_flags::RADIO == 0 || flags & field_flags::RADIOS_IN_UNISON != 0 {
-                    ButtonSelection::NamedAppearance {
-                        value,
-                        allow_unknown: false,
-                    }
-                } else {
-                    ButtonSelection::NoInheritance
+            let Some(widget) = widget.as_dict() else {
+                return ButtonSelection::NoInheritance;
+            };
+            if let Some(state) = widget.get("AS") {
+                let Ok(state) = Self::resolve_button_state(doc, state) else {
+                    return ButtonSelection::NoInheritance;
                 };
+                if state.as_name() == Some(value.as_str()) {
+                    if flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON == 0 {
+                        return ButtonSelection::NoInheritance;
+                    }
+                    // Shared selections still need a matching appearance on the retained widget.
+                    matching_sibling = true;
+                }
             }
         }
         ButtonSelection::NamedAppearance {
             value,
-            allow_unknown: true,
+            allow_unknown: !matching_sibling,
         }
     }
 
@@ -622,7 +657,7 @@ impl FormExtractor {
         // A merged widget/field with its own value is already scoped by its
         // annotation. Shared buttons may select /V explicitly or inherit it.
         if field_type == FieldType::Button
-            && (has_kids || !field_dict.contains_key("V"))
+            && (field_dict.contains_key("Kids") || !field_dict.contains_key("V"))
             && let Some(states) = walk.visible_fields.and_then(|fields| fields.get(&object_ref?))
             && let Some(value) = Self::inherited_attr(doc, field_dict, "V")
             && let Some(name) = value.as_name()

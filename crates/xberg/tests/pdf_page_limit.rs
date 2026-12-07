@@ -482,7 +482,8 @@ fn shared_button_value_respects_retained_widget_appearance_states() {
             Some("EarlySelection"),
         ),
         (RADIO, None, false, "Off", "EarlySelection", Some("EarlySelection")),
-        (RADIO, None, true, "Off", "EarlySelection", Some("EarlySelection")),
+        // A normal appearance stream cannot identify a named selection.
+        (RADIO, None, true, "Off", "EarlySelection", None),
         (RADIO, None, false, "LateSelection", "LateSelection", None),
         (RADIO | (1 << 25), None, true, "LateSelection", "LateSelection", None),
         (RADIO, None, false, "Off", "Off", Some("false")),
