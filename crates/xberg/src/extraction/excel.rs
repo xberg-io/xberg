@@ -96,11 +96,13 @@ mod datetime;
 mod display;
 mod final_view;
 mod table_budget;
+mod table_headers;
 mod unavailable_formulas;
 mod xlsx_sheet;
 
 use final_view::{FinalViewBudget, SheetVisibilityHints, XlsWorkbookHints, XlsxVisibilityHints};
 use table_budget::SkippedSheets;
+pub(crate) use table_headers::{DeclaredTableHeaders, read_xlsx_table_headers};
 use xlsx_sheet::{XlsxSheetReader, hidden_sheet_names, read_xlsx_sheet};
 
 /// Options that change how a spreadsheet is rendered.

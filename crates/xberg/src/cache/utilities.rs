@@ -163,8 +163,11 @@ pub(crate) fn get_available_disk_space(path: &str) -> Result<f64> {
             .ok_or_else(|| XbergError::validation("Path contains invalid UTF-8".to_string()))?;
         let c_path = CString::new(path_str).map_err(|e| XbergError::validation(format!("Invalid path: {}", e)))?;
 
+        // SAFETY: `statvfs` is a C plain-old-data struct for which all-zero bytes is a valid value.
         let mut stat: statvfs_struct = unsafe { std::mem::zeroed() };
 
+        // SAFETY: `c_path` is a NUL-terminated string that outlives the call and `stat` is a valid,
+        // exclusively borrowed out-pointer; `statvfs` only writes into it.
         let result = unsafe { statvfs(c_path.as_ptr(), &mut stat) };
 
         if result == 0 {

@@ -15,6 +15,178 @@ fn prefix_extraction_only_populates_the_visible_page_cache() {
 }
 
 #[test]
+fn unselected_radio_does_not_load_a_skipped_widget() {
+    use crate::extractors::{FieldValue, FormExtractor};
+
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 100 100] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
+        "<< /T (answer) /FT /Btn /Ff 32768 /V /Off /Kids [6 0 R 7 0 R] >>",
+        "<< /Subtype /Widget /Parent 5 0 R /P 3 0 R /Rect [0 0 10 10] >>",
+        "<< /Subtype /Widget /Parent 5 0 R /P 4 0 R /Rect [0 0 10 10] /AS /Off >>",
+    ]);
+    let mut doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
+    let skipped_widget = ObjectRef::new(7, 0);
+    let is_cached = || doc.object_cache.lock_or_recover().get_shared(&skipped_widget).is_some();
+    assert!(!is_cached());
+    let fields = FormExtractor::extract_visible_page_fields(&doc).unwrap();
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.name == "answer" && matches!(f.value, FieldValue::Boolean(false)))
+    );
+    assert!(!is_cached(), "reading the unselected field loaded its skipped widget");
+}
+
+fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u32) -> crate::extractors::FieldValue {
+    let field = format!("/V /Yes /Ff {flags} {kids}");
+    limited_button_value(button_document(&field, appearance, sibling))
+}
+
+fn button_document(field: &str, appearance: &str, sibling: &str) -> PdfDocument {
+    button_document_with(field, appearance, sibling, None)
+}
+
+fn button_document_with(field: &str, appearance: &str, sibling: &str, tenth: Option<&str>) -> PdfDocument {
+    let mut objects: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>".into(),
+        format!("<< /FT /Btn {field} >>"),
+        format!("<< /T (visible) /Subtype /Widget /Parent 5 0 R {appearance} >>"),
+        sibling.into(),
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream".into(),
+        "<< /Type /ObjStm /N 1 /First 5 /Length 9 >>\nstream\n20 0 null\nendstream".into(),
+    ];
+    objects.extend(tenth.map(str::to_owned));
+    PdfDocument::from_bytes(super::common::pdf_from_objects(&objects)).unwrap()
+}
+
+fn limited_button_value(mut doc: PdfDocument) -> crate::extractors::FieldValue {
+    use crate::extractors::FormExtractor;
+
+    assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
+    FormExtractor::extract_visible_page_fields(&doc)
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name == "visible")
+        .unwrap()
+        .value
+}
+
+#[test]
+fn button_evidence_exclusive_radio_requires_one_candidate() {
+    use crate::extractors::FieldValue;
+    let ap = "/AP << /N << /Yes 8 0 R >> >>";
+    let sibling = format!("<< /Parent 5 0 R /Subtype /Widget {ap} >>");
+    let kids = "/Kids [6 0 R 7 0 R]";
+    assert!(matches!(
+        visible_checkbox_value(kids, ap, &sibling, 1 << 15),
+        FieldValue::None
+    ));
+    assert!(matches!(
+        visible_checkbox_value(kids, ap, &sibling, (1 << 15) | (1 << 25)),
+        FieldValue::Boolean(true)
+    ));
+}
+
+#[test]
+fn button_evidence_index_respects_explicit_appearances() {
+    use crate::extractors::FieldValue;
+    let field = "/Kids [6 0 R 7 0 R] /V /0 /Opt [(A) (B)]";
+    for (states, expected) in [
+        ("/Off 8 0 R", FieldValue::None),
+        ("/0 8 0 R", FieldValue::Name("0".into())),
+    ] {
+        let ap = format!("/AP << /N << {states} >> >>");
+        let value = limited_button_value(button_document(field, &ap, "<< /AS /Off >>"));
+        assert_eq!(value, expected, "{states}");
+    }
+}
+
+#[test]
+fn button_evidence_invalid_options_are_not_absent_options() {
+    use crate::extractors::FieldValue;
+    for opt in ["17", "99 0 R"] {
+        let field = format!("/Kids [6 0 R 7 0 R] /V /2 /Opt {opt}");
+        assert!(matches!(
+            limited_button_value(button_document(&field, "", "<< /AS /Off >>")),
+            FieldValue::None
+        ));
+    }
+}
+
+#[test]
+fn button_evidence_named_value_requires_group_membership() {
+    assert!(matches!(
+        visible_checkbox_value("/Kids [7 0 R]", "", "<< /AS /Off >>", 0),
+        crate::extractors::FieldValue::None
+    ));
+}
+
+#[test]
+fn button_evidence_named_appearance_requires_stream() {
+    use crate::extractors::FieldValue;
+    for (entry, expected) in [
+        ("null", FieldValue::None),
+        ("99 0 R", FieldValue::None),
+        ("8 0 R", FieldValue::Boolean(true)),
+    ] {
+        let ap = format!("/AP << /N << /Yes {entry} >> >>");
+        let value = visible_checkbox_value("/Kids [6 0 R 7 0 R]", &ap, "<< /AS /Yes >>", 0);
+        assert_eq!(value, expected, "{entry}");
+    }
+}
+
+#[test]
+fn button_evidence_compressed_null_must_exist_in_object_stream() {
+    use crate::{extractors::FieldValue, xref::XRefEntry};
+    for (id, expected) in [(20, FieldValue::Boolean(true)), (21, FieldValue::None)] {
+        let sibling = format!("<< /AS {id} 0 R >>");
+        let mut doc = button_document("/Kids [6 0 R 7 0 R] /V /Yes", "", &sibling);
+        doc.xref.add_entry(id, XRefEntry::compressed(9, 0));
+        let value = limited_button_value(doc);
+        assert_eq!(value, expected, "compressed object {id}");
+    }
+}
+
+#[test]
+fn button_evidence_corrupt_object_is_not_a_real_null() {
+    use crate::extractors::FieldValue;
+    for (body, expected) in [("null", FieldValue::Boolean(true)), ("[1 2", FieldValue::None)] {
+        let doc = button_document_with("/Kids [6 0 R 7 0 R] /V /Yes", "", "<< /AS 10 0 R >>", Some(body));
+        assert_eq!(limited_button_value(doc), expected, "object 10 is {body}");
+    }
+}
+
+#[test]
+fn malformed_button_state_does_not_inherit() {
+    use crate::extractors::FieldValue;
+
+    let kids = "/Kids [6 0 R 7 0 R]";
+    let sibling = "<< /Subtype /Widget /Parent 5 0 R >>";
+    for (case, kids, appearance, sibling, flags) in [
+        ("unresolvable Kids", "/Kids 99 0 R", "", sibling, 0),
+        ("non-array Kids", "/Kids /Bad", "", sibling, 0),
+        ("unreadable sibling", "/Kids [6 0 R 99 0 R]", "", sibling, 0),
+        ("unresolvable sibling AS", kids, "", "<< /AS 99 0 R >>", 0),
+        ("non-dictionary N", kids, "/AP << /N 17 >>", sibling, 0),
+        ("push button", kids, "", sibling, 1 << 16),
+    ] {
+        let value = visible_checkbox_value(kids, appearance, sibling, flags);
+        assert!(matches!(value, FieldValue::None), "{case}: {value:?}");
+    }
+    assert!(matches!(
+        visible_checkbox_value(kids, "", sibling, 0),
+        FieldValue::Boolean(true)
+    ));
+}
+
+#[test]
 fn test_page_inherits_mediabox() {
     let mut pdf = b"%PDF-1.4\n".to_vec();
 

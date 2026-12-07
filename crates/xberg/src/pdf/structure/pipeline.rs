@@ -33,7 +33,7 @@ use super::constants::{
 use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
 use super::paragraphs::{
     accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
-    split_embedded_list_items,
+    source_bullet_glyphs, split_embedded_list_items_with_sources,
 };
 use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
@@ -41,7 +41,7 @@ use super::text_repair::{
     normalize_text_encoding, normalize_unicode_text, normalize_unicode_text_mapped, repair_contextual_ligatures,
     repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -943,7 +943,7 @@ struct PageInput {
     page_width_pts: Option<f32>,
     /// Whether this page's structure-tree paragraphs need font-size classification.
     needs_classify: bool,
-    isolated_folio_page_height: Option<f32>,
+    isolated_folio_frame: Option<PageBandFrame>,
     /// Y-coordinates of paragraph gaps detected from segment boundaries.
     paragraph_gap_ys: Vec<f32>,
     /// When true, paragraphs classified as `PageHeader` by the layout model are
@@ -994,7 +994,7 @@ fn process_single_page_with_folio(
         #[cfg(feature = "layout-detection")]
         page_width_pts,
         needs_classify,
-        isolated_folio_page_height,
+        isolated_folio_frame,
         paragraph_gap_ys,
         include_headers,
         include_footers,
@@ -1080,7 +1080,7 @@ fn process_single_page_with_folio(
                 heading_map,
                 &paragraph_gap_ys,
                 witnesses,
-                isolated_folio_page_height,
+                isolated_folio_frame,
                 accepted_folio,
             )
         };
@@ -1090,7 +1090,7 @@ fn process_single_page_with_folio(
             heading_map,
             &paragraph_gap_ys,
             witnesses,
-            isolated_folio_page_height,
+            isolated_folio_frame,
             accepted_folio,
         );
         tracing::debug!(
@@ -1336,7 +1336,7 @@ fn segments_to_paragraphs_with_folio(
     heading_map: &[(f32, Option<u8>)],
     paragraph_gap_ys: &[f32],
     witnesses: &TextRepairWitnesses,
-    isolated_folio_page_height: Option<f32>,
+    isolated_folio_frame: Option<PageBandFrame>,
     accepted_folio: &mut Option<FolioBounds>,
 ) -> Vec<PdfParagraph> {
     let segments = place_script_stacks_after_bases(order_segments_in_reading_frames(segments));
@@ -1344,12 +1344,8 @@ fn segments_to_paragraphs_with_folio(
     let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
-    *accepted_folio = merge_native_continuations_keeping_apart(
-        &mut paragraphs,
-        paragraph_gap_ys,
-        isolated_folio_page_height,
-        &row_breaks,
-    );
+    *accepted_folio =
+        merge_native_continuations_keeping_apart(&mut paragraphs, paragraph_gap_ys, isolated_folio_frame, &row_breaks);
     synchronize_paragraph_text_metadata(&mut paragraphs);
     paragraphs
 }
@@ -1358,19 +1354,19 @@ fn segments_to_paragraphs_with_folio(
 fn merge_native_continuations(
     paragraphs: &mut Vec<PdfParagraph>,
     paragraph_gaps: &[f32],
-    isolated_folio_page_height: Option<f32>,
+    isolated_folio_frame: Option<PageBandFrame>,
 ) -> Option<FolioBounds> {
-    merge_native_continuations_keeping_apart(paragraphs, paragraph_gaps, isolated_folio_page_height, &[])
+    merge_native_continuations_keeping_apart(paragraphs, paragraph_gaps, isolated_folio_frame, &[])
 }
 
 /// Merges continuation paragraphs, never across a row break a moved stray script left.
 fn merge_native_continuations_keeping_apart(
     paragraphs: &mut Vec<PdfParagraph>,
     paragraph_gaps: &[f32],
-    isolated_folio_page_height: Option<f32>,
+    isolated_folio_frame: Option<PageBandFrame>,
     row_breaks: &[stray_scripts::RowBreak],
 ) -> Option<FolioBounds> {
-    let accepted = isolated_folio_page_height.and_then(|height| classify_isolated_folio_header(paragraphs, height));
+    let accepted = isolated_folio_frame.and_then(|frame| classify_isolated_folio_header(paragraphs, frame));
     let keep_apart =
         |current: &PdfParagraph, next: &PdfParagraph| stray_scripts::keeps_apart(row_breaks, current, next);
     if accepted.is_some() {
@@ -3222,7 +3218,7 @@ pub(crate) fn is_oversized_bracket_base(segments: &[&SegmentData], base: usize, 
     let Some(body) = row_body_size(segments, bracket, index) else {
         return false;
     };
-    body <= bracket.font_size && bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
+    bracket.font_size > body * BRACKET_OVER_BODY_SIZE && segments[index].font_size >= body
 }
 
 /// Whether `base` can carry a script: it ends in a letter or a digit, or in a closing bracket after
@@ -4989,10 +4985,12 @@ const TITLE_SCALE_FONT_RATIO: f32 = 1.5;
 /// than to a sentence fragment. The continuation-word guard exists for fragments a column
 /// break strands at heading size, but a line set at least half again above body size that
 /// opens with a capital is a title: 1710.02091's `A Bayesian spatial hierarchical model ...`
-/// was emitted as prose for its leading article. A lowercase opener is still a fragment.
+/// was emitted as prose for its leading article. A lowercase opener is still a fragment, and so
+/// is a full sentence: a line that ends in a sentence period is prose at any size.
 fn is_title_scale_capitalized_opener(text: &str, font_size: f32, body_font_size: f32) -> bool {
     body_font_size > 0.0
         && font_size >= body_font_size * TITLE_SCALE_FONT_RATIO
+        && !super::classify::ends_with_sentence_period(text)
         && text.trim_start().chars().next().is_some_and(char::is_uppercase)
 }
 
@@ -5211,60 +5209,69 @@ impl PageBandFrame {
     pub(crate) fn height(self) -> f32 {
         self.top - self.bottom
     }
+
+    /// Lowest `y` of the top margin band. Every margin pass reads this one edge.
+    pub(super) fn top_band_edge(self) -> f32 {
+        self.top - self.height() * super::constants::RUNNING_MARGIN_BAND_FRACTION
+    }
+
+    /// Highest `y` of the bottom margin band.
+    pub(super) fn bottom_band_edge(self) -> f32 {
+        self.bottom + self.height() * super::constants::RUNNING_MARGIN_BAND_FRACTION
+    }
 }
 
-/// Height of each page in points, for margin-band geometry.
+/// The visible vertical box of one page, in the user space paragraph `y` values use.
 ///
 /// The native page's visible box is authoritative. Inferring the height from the
 /// topmost text instead shortens every page by its top margin: an A4 page whose
 /// header starts 40pt below the edge reads 813pt rather than 842pt, and a landscape
 /// page is floored to the US-Letter fallback of 792pt rather than 595pt, so the
-/// margin bands land on the wrong rows (GH#3650). The topmost text is kept as a
-/// lower bound so a page whose geometry exceeds its box still contains its content.
-/// Without a native document (OCR pages, segment-only callers) that inferred value
-/// with the US-Letter floor is the only estimate available.
-fn document_page_heights(
+/// margin bands land on the wrong rows (GH#3650). Margin bands are offsets from the
+/// box edges, not from `y = 0`: a CropBox can start above zero. The topmost text is
+/// kept as a lower bound for the top edge so a page whose geometry exceeds its box
+/// still contains its content; a page with no text passes negative infinity and keeps
+/// its box. Without a usable box (OCR pages, segment-only callers, a zero-area or
+/// non-finite box) that inferred top with the US-Letter floor is the only estimate
+/// available, and the page starts at zero.
+fn page_band_frame(visible_box: Option<(f32, f32, f32, f32)>, content_top: f32) -> PageBandFrame {
+    usable_box_frame(visible_box).map_or_else(
+        || PageBandFrame::from_height(content_top.max(FALLBACK_PAGE_HEIGHT_PTS)),
+        |frame| PageBandFrame::new(frame.top.max(content_top), frame.bottom),
+    )
+}
+
+/// The frame of a visible box, or `None` when there is no box or its height is not a positive number.
+fn usable_box_frame(visible_box: Option<(f32, f32, f32, f32)>) -> Option<PageBandFrame> {
+    visible_box
+        .map(|(_, bottom, _, top)| PageBandFrame::new(top, bottom))
+        .filter(|frame| frame.height().is_finite() && frame.height() > 0.0)
+}
+
+/// The highest top edge of the finite text on a page, or negative infinity when it has none.
+///
+/// The fold starts below every coordinate. A start of zero would lift the top edge of a box
+/// that lies wholly below zero to zero, and move the top margin band out of the box.
+fn page_content_top(segments: &[SegmentData]) -> f32 {
+    segments
+        .iter()
+        .map(|segment| segment.y + segment.height)
+        .filter(|top| top.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
+/// One frame per page, from one query of each page's visible box. Page heights derive
+/// from these frames, so a height and a band cannot disagree about the page.
+fn document_page_band_frames(
     native_document: Option<&xberg_native_pdf::PdfDocument>,
     all_page_segments: &[Vec<SegmentData>],
-) -> Vec<f32> {
+) -> Vec<PageBandFrame> {
     all_page_segments
         .iter()
         .enumerate()
         .map(|(page_index, segments)| {
-            let content_top = segments
-                .iter()
-                .map(|segment| segment.y + segment.height)
-                .fold(0.0_f32, f32::max);
-            native_document
-                .and_then(|document| document.get_page_visible_box(page_index).ok())
-                .map(|(_, bottom, _, top)| top - bottom)
-                .filter(|height| height.is_finite() && *height > 0.0)
-                .map_or_else(
-                    || content_top.max(FALLBACK_PAGE_HEIGHT_PTS),
-                    |height| height.max(content_top),
-                )
-        })
-        .collect()
-}
-
-/// Visible vertical box of each page for margin-band geometry.
-///
-/// Segment `y` values are in PDF user space, so the band origin must come from the
-/// page's visible box rather than from zero. Pages without a native document keep
-/// the inferred height as a box starting at zero, matching `document_page_heights`.
-fn document_page_band_frames(
-    native_document: Option<&xberg_native_pdf::PdfDocument>,
-    page_heights: &[f32],
-) -> Vec<PageBandFrame> {
-    page_heights
-        .iter()
-        .enumerate()
-        .map(|(page_index, &height)| {
-            native_document
-                .and_then(|document| document.get_page_visible_box(page_index).ok())
-                .map(|(_, bottom, _, top)| PageBandFrame::new(top, bottom))
-                .filter(|frame| frame.height().is_finite() && frame.height() > 0.0)
-                .unwrap_or_else(|| PageBandFrame::from_height(height))
+            let visible_box = native_document.and_then(|document| document.get_page_visible_box(page_index).ok());
+            page_band_frame(visible_box, page_content_top(segments))
         })
         .collect()
 }
@@ -5351,8 +5358,8 @@ fn build_document_structure_with_native(
         (heading_map, doc_body_font_size, bold_heading_body_font_size)
     };
 
-    let page_heights = document_page_heights(native_document, &all_page_segments);
-    let page_band_frames = document_page_band_frames(native_document, &page_heights);
+    let page_band_frames = document_page_band_frames(native_document, &all_page_segments);
+    let page_heights: Vec<f32> = page_band_frames.iter().map(|frame| frame.height()).collect();
 
     let mut layout_tables: Vec<crate::types::Table> = Vec::new();
     #[cfg(feature = "layout-detection")]
@@ -5852,12 +5859,24 @@ fn build_document_structure_with_native(
                     .and_then(|results| results.get(i))
                     .map(|result| result.page_width_pts),
                 #[cfg(feature = "layout-detection")]
-                isolated_folio_page_height: layout_results
+                isolated_folio_frame: layout_results
                     .filter(|_| page_count == 1 && !used_structure_tree)
                     .and_then(|results| results.first())
-                    .map(|layout| layout.page_height_pts),
+                    .and_then(|layout| {
+                        // The page box when it is usable, so that the top and the bottom of the frame come
+                        // from the same box. The layout height is the media height and stands in when the
+                        // document has no usable box for the page.
+                        let box_is_usable = native_document
+                            .and_then(|document| usable_box_frame(document.get_page_visible_box(i).ok()))
+                            .is_some();
+                        if box_is_usable {
+                            page_band_frames.get(i).copied()
+                        } else {
+                            Some(PageBandFrame::from_height(layout.page_height_pts))
+                        }
+                    }),
                 #[cfg(not(feature = "layout-detection"))]
-                isolated_folio_page_height: None,
+                isolated_folio_frame: None,
                 needs_classify: false,
                 // Measured per page in `process_page`, off this sequential pass. ~keep
                 paragraph_gap_ys: Vec::new(),
@@ -9555,13 +9574,13 @@ fn finite_paragraph_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f32
 }
 
 const RUNNING_MARGIN_MIN_PAGES: usize = 3;
-/// Fraction of the page height that counts as a running-furniture margin band.
-///
-/// Shared with `mark_cross_page_repeating_text`'s margin: the two passes must not
-/// disagree about which rows are candidates, or a header just below the narrower
-/// bound is recognized by one and left in the body by the other (GH#3650, where a
-/// header 64pt below a Letter edge sits at 8.08%).
-const RUNNING_MARGIN_FRACTION: f32 = 0.10;
+/// A margin line is running furniture only when it also sits in the margin of at least this
+/// share (numerator over denominator) of the pages that hold text, dense or sparse. A page
+/// carries the line when it is a one-line paragraph there, or the first or last line of a longer
+/// paragraph, because a short page can join the line to the text below it. A line on a quarter of
+/// the pages is a section label.
+const RUNNING_MARGIN_SHARE_NUMERATOR: usize = 1;
+const RUNNING_MARGIN_SHARE_DENOMINATOR: usize = 2;
 const RUNNING_MARGIN_BODY_CHARS: usize = 80;
 const RUNNING_MARGIN_MAX_WORDS: usize = 20;
 const RUNNING_MARGIN_MAX_CHARS: usize = 120;
@@ -9579,10 +9598,9 @@ pub(super) fn running_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame
 /// [`running_margin_band`] for a vertical extent that is not a paragraph: the band of the rows
 /// `bottom..top` in the same space as `frame`.
 pub(crate) fn margin_band_of_extent(bottom: f32, top: f32, frame: PageBandFrame) -> Option<bool> {
-    let height = frame.height();
-    if bottom >= frame.top - height * RUNNING_MARGIN_FRACTION {
+    if bottom >= frame.top_band_edge() {
         Some(true)
-    } else if top <= frame.bottom + height * RUNNING_MARGIN_FRACTION {
+    } else if top <= frame.bottom_band_edge() {
         Some(false)
     } else {
         None
@@ -9658,7 +9676,7 @@ fn has_deferred_layout_class(paragraph: &PdfParagraph, hints: Option<&[LayoutHin
 // An extracted interior page can retain a folio and running title without any
 // neighboring pages to establish repetition. Require a separate upright folio,
 // an italic title on its baseline, and substantial prose below the same margin. ~keep
-fn classify_isolated_folio_header(page: &mut [PdfParagraph], height: f32) -> Option<FolioBounds> {
+fn classify_isolated_folio_header(page: &mut [PdfParagraph], frame: PageBandFrame) -> Option<FolioBounds> {
     let Some((header, rest)) = page.split_first_mut() else {
         tracing::trace!(target: "xberg::pdf::structure::folio_header", reason = "empty_page", "rejected isolated folio header");
         return None;
@@ -9677,11 +9695,8 @@ fn classify_isolated_folio_header(page: &mut [PdfParagraph], height: f32) -> Opt
         tracing::trace!(target: "xberg::pdf::structure::folio_header", reason = "invalid_paragraph_geometry", "rejected isolated folio header");
         return None;
     };
-    if !height.is_finite()
-        || height <= 0.0
-        || bottom < height * (1.0 - RUNNING_MARGIN_FRACTION)
-        || reads_vertically(header)
-    {
+    let height = frame.height();
+    if !height.is_finite() || height <= 0.0 || bottom < frame.top_band_edge() || reads_vertically(header) {
         tracing::trace!(target: "xberg::pdf::structure::folio_header", reason = "margin_or_rotation", bottom, height, vertical = reads_vertically(header), "rejected isolated folio header");
         return None;
     }
@@ -9750,8 +9765,7 @@ fn initialed_running_author(text: &str) -> bool {
         })
 }
 
-/// Margin-line keys on a page with substantive body text, or `None` when the page
-/// carries too little body text to qualify.
+/// Margin-line keys of a page, and whether the page carries substantive body text.
 ///
 /// A body paragraph that starts just under the running header belongs to one merged
 /// block reaching the bottom of the page, so its box is not *entirely* inside the
@@ -9762,7 +9776,7 @@ fn running_page_keys(
     page: &[PdfParagraph],
     frame: PageBandFrame,
     hints: Option<&[LayoutHint]>,
-) -> Option<ahash::AHashSet<(String, bool)>> {
+) -> (ahash::AHashSet<(String, bool)>, bool) {
     let body_chars: usize = page
         .iter()
         .filter(|paragraph| {
@@ -9770,14 +9784,61 @@ fn running_page_keys(
         })
         .map(paragraph_alphanum_len)
         .sum();
-    if body_chars < RUNNING_MARGIN_BODY_CHARS {
-        return None;
+    let keys = page
+        .iter()
+        .filter_map(|paragraph| running_margin_key(paragraph, frame, hints))
+        .collect();
+    (keys, body_chars >= RUNNING_MARGIN_BODY_CHARS)
+}
+
+/// Whether a paragraph reaches into a margin band, so that one of its lines can sit there.
+fn reaches_margin_band(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
+    finite_paragraph_bbox(paragraph)
+        .is_some_and(|(_, bottom, _, top)| top >= frame.top_band_edge() || bottom <= frame.bottom_band_edge())
+}
+
+/// `line` as a paragraph of its own, so the margin key reads that line and nothing else.
+fn edge_line_paragraph(paragraph: &PdfParagraph, line: &PdfLine) -> PdfParagraph {
+    PdfParagraph {
+        text: String::new(),
+        lines: vec![line.clone()],
+        dominant_font_size: paragraph.dominant_font_size,
+        heading_level: paragraph.heading_level,
+        is_bold: paragraph.is_bold,
+        is_list_item: paragraph.is_list_item,
+        is_code_block: paragraph.is_code_block,
+        is_formula: paragraph.is_formula,
+        is_page_furniture: paragraph.is_page_furniture,
+        layout_class: paragraph.layout_class,
+        layout_region_path: None,
+        ocr_source_spans: Vec::new(),
+        caption_for: paragraph.caption_for,
+        block_bbox: None,
+        word_count: PdfParagraph::compute_word_count("", std::slice::from_ref(line)),
     }
-    Some(
-        page.iter()
-            .filter_map(|paragraph| running_margin_key(paragraph, frame, hints))
-            .collect(),
-    )
+}
+
+/// The margin lines a page carries: its one-line margin paragraphs (`line_keys`) and the first or
+/// last line of every longer paragraph that is a margin line. The paragraph grouper joins a top
+/// line to the first form line below it on a short page, and that page still carries the line.
+fn running_page_carrier_keys(
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    hints: Option<&[LayoutHint]>,
+    line_keys: &ahash::AHashSet<(String, bool)>,
+) -> ahash::AHashSet<(String, bool)> {
+    let mut carriers = line_keys.clone();
+    for paragraph in page
+        .iter()
+        .filter(|paragraph| paragraph.lines.len() > 1 && reaches_margin_band(paragraph, frame))
+    {
+        for line in [paragraph.lines.first(), paragraph.lines.last()].into_iter().flatten() {
+            if let Some(key) = running_margin_key(&edge_line_paragraph(paragraph, line), frame, hints) {
+                carriers.insert(key);
+            }
+        }
+    }
+    carriers
 }
 
 /// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
@@ -9854,23 +9915,32 @@ fn classify_running_margin_regions(
     if pages.len() < RUNNING_MARGIN_MIN_PAGES {
         return;
     }
+    // Pages with body text that carry the key, and every page with text that carries it.
     let mut occurrences = ahash::AHashMap::<(String, bool), usize>::new();
+    let mut text_page_occurrences = ahash::AHashMap::<(String, bool), usize>::new();
     let mut body_pages = 0usize;
+    let mut text_pages = 0usize;
     for (page_index, page) in pages.iter().enumerate() {
         let frame = frames
             .get(page_index)
             .copied()
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS));
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
-        // A cover or title page has no body text and so no keys of its own; it must not
-        // veto the repetition evidence the body pages establish (GH#3650). Its own
-        // margin line is still marked below when its key qualifies.
-        let Some(keys) = running_page_keys(page, frame, hints) else {
-            continue;
-        };
-        body_pages += 1;
-        for key in keys {
-            *occurrences.entry(key).or_default() += 1;
+        // One-line keys count toward the body-page total on pages with body text. Carrier keys
+        // count toward the share of text pages on every page with text. A sparse page that holds
+        // text without the line lowers that share and can stop the classification.
+        let (keys, has_body_text) = running_page_keys(page, frame, hints);
+        if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
+            text_pages += 1;
+            for key in running_page_carrier_keys(page, frame, hints, &keys) {
+                *text_page_occurrences.entry(key).or_default() += 1;
+            }
+        }
+        if has_body_text {
+            body_pages += 1;
+            for key in keys {
+                *occurrences.entry(key).or_default() += 1;
+            }
         }
     }
     if body_pages < RUNNING_MARGIN_MIN_PAGES {
@@ -9883,7 +9953,8 @@ fn classify_running_margin_regions(
             .unwrap_or_else(|| PageBandFrame::from_height(FALLBACK_PAGE_HEIGHT_PTS))
     };
     let repeated_labels = repeated_head_section_labels(pages, &frame_of);
-    // ~keep Require the same short margin text on every page with substantive body text before assigning furniture semantics.
+    // ~keep Require the same short margin text on every page with substantive body text,
+    // ~keep and on a share of all pages with text, whether those pages are dense or sparse.
     for (page_index, page) in pages.iter_mut().enumerate() {
         let frame = frame_of(page_index);
         let hints = layout_hints.and_then(|pages| pages.get(page_index)).map(Vec::as_slice);
@@ -9894,7 +9965,9 @@ fn classify_running_margin_regions(
             .enumerate()
             .filter_map(|(index, paragraph)| {
                 let key = running_margin_key(paragraph, frame, hints)?;
-                let on_every_page = occurrences.get(&key).copied() == Some(body_pages);
+                let on_every_page = occurrences.get(&key).copied() == Some(body_pages)
+                    && text_page_occurrences.get(&key).copied().unwrap_or(0) * RUNNING_MARGIN_SHARE_DENOMINATOR
+                        >= text_pages * RUNNING_MARGIN_SHARE_NUMERATOR;
                 let is_title = on_every_page
                     && is_section_title_of_page(paragraph, view, frame, &repeated_labels, &mut body_labels);
                 (on_every_page && !is_title).then_some((index, key.1))
@@ -10959,9 +11032,10 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     has_positions: bool,
     witnesses: &TextRepairWitnesses,
 ) {
+    let bullet_glyphs = source_bullet_glyphs(paragraphs);
     apply_to_all_segments(paragraphs, |text| fused_text_repairs(text, witnesses));
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
-    split_embedded_list_items(paragraphs);
+    split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);
     synchronize_paragraph_text_metadata(paragraphs);
 }
 
@@ -11047,6 +11121,9 @@ mod accent_line_tests;
 
 #[cfg(test)]
 mod section_sign_label_tests;
+
+#[cfg(test)]
+mod running_margin_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

@@ -32,6 +32,43 @@ pub(crate) fn is_bullet_glyph(candidate: char) -> bool {
 
 const MAX_NUMERIC_MARKER_DIGITS: usize = 3;
 const MAX_ROMAN_MARKER_CHARS: usize = 4;
+const MAX_DAY_OF_MONTH: u8 = 31;
+
+/// German month names and their usual abbreviations, including the Austrian `Jänner`.
+///
+/// German writes a date with a period after the day (`14. März`), the shape of a numbered
+/// item: lines opening with an appointment date became one-item ordered lists starting at the
+/// day (GH#3904). German is the locale the report came from and the one whose administrative
+/// documents open lines with such dates; other `<day>. <month>` languages can join when a
+/// document shows them. Matched case-sensitively, as German capitalizes its nouns. ~keep
+const DAY_PERIOD_MONTHS: &[&str] = &[
+    "Januar",
+    "Jänner",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+    "Jan",
+    "Feb",
+    "Mär",
+    "Mrz",
+    "Apr",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Sept",
+    "Okt",
+    "Nov",
+    "Dez",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct OrderedListMarker {
@@ -46,11 +83,31 @@ pub(super) fn parse_ordered_list_marker(text: &str) -> Option<OrderedListMarker>
     if trimmed.is_empty() {
         return None;
     }
+    if opens_with_day_and_month(trimmed) {
+        return None;
+    }
     let leading_whitespace = text.len() - trimmed.len();
     let (marker_len, numeric_value) = parse_bracketed_numeric_marker(trimmed)
         .or_else(|| parse_parenthesized_marker(trimmed))
         .or_else(|| parse_suffixed_marker(trimmed))?;
     finish_marker(text, leading_whitespace + marker_len, numeric_value)
+}
+
+/// Whether `text` opens with a date written `<day>. <month>`, such as `14. März: Termin`.
+/// A day above 31 or a word other than a month leaves a numbered item: `1. Item`, `32. März`.
+fn opens_with_day_and_month(text: &str) -> bool {
+    let Some((day, rest)) = text.split_once('.') else {
+        return false;
+    };
+    let is_day = (1..=2).contains(&day.len())
+        && day.bytes().all(|byte| byte.is_ascii_digit())
+        && day.parse::<u8>().is_ok_and(|day| (1..=MAX_DAY_OF_MONTH).contains(&day));
+    is_day
+        && rest.starts_with(char::is_whitespace)
+        && rest
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| DAY_PERIOD_MONTHS.contains(&word.trim_end_matches(['.', ',', ':', ';'])))
 }
 
 fn parse_bracketed_numeric_marker(text: &str) -> Option<(usize, Option<u16>)> {
@@ -228,6 +285,34 @@ mod tests {
             "(aa) Continued",
         ] {
             assert!(parse_ordered_list_marker(item).is_some(), "source: {item}");
+        }
+    }
+
+    /// GH#3904: a German date at the start of a line is not a numbered item.
+    #[test]
+    fn rejects_german_day_and_month_dates_but_keeps_numbered_items() {
+        for date in [
+            "14. März: Tag der offenen Tür",
+            "21. März: Bürgerversammlung",
+            "4. April: Frühjahrsputz im Stadtpark",
+            "1. Jänner 2027",
+            "31. Dez. 2026",
+            "  3. Okt, Feiertag",
+        ] {
+            assert!(parse_ordered_list_marker(date).is_none(), "source: {date}");
+        }
+        for (item, expected) in [
+            ("1. Item", Some(1)),
+            ("2. Item", Some(2)),
+            ("14. Termin am März", Some(14)),
+            ("32. März", Some(32)),
+            ("0. März", Some(0)),
+            ("4. Aprilscherz", Some(4)),
+            ("a. März", None),
+            ("4) März", Some(4)),
+        ] {
+            let marker = parse_ordered_list_marker(item).expect("numbered item should parse");
+            assert_eq!(marker.numeric_value, expected, "source: {item}");
         }
     }
 

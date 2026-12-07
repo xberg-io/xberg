@@ -18,6 +18,7 @@ pub(crate) struct NestedMessagePayload {
 }
 
 /// Parse .eml file content (RFC822 format)
+#[cfg(test)]
 pub(crate) fn parse_eml_content(data: &[u8]) -> Result<EmailExtractionResult> {
     Ok(parse_eml_content_internal(data, false, None)?.result)
 }
@@ -38,6 +39,97 @@ pub(super) struct EmailAddressFields {
     reply_to: Vec<String>,
     in_reply_to: Vec<String>,
     references: Vec<String>,
+}
+
+/// The header section of `data` with each line that is not UTF-8 decoded from the charset the message declares,
+/// when such a line exists.
+///
+/// RFC 2047 asks for encoded-words in headers, but legacy mail clients (Korean `ks_c_5601-1987` and `euc-kr` mail
+/// in particular) write the subject and display names as raw bytes in the charset of the body. A parser that reads
+/// such bytes as UTF-8 turns them into U+FFFD and mojibake; mail clients read them in the message's charset.
+///
+/// The charset is one the message's parts declare, see [`header_charset`]. Each header line is converted on its own
+/// and only when it is not UTF-8 and the charset decodes it without a replacement, so UTF-8 lines (RFC 6532) next to
+/// legacy ones are kept as written. The header section is the whole run of lines before the first empty line (CRLF
+/// or LF), so every header the message has is in the re-parsed section.
+fn headers_in_message_charset(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> Option<Vec<u8>> {
+    let headers = header_section(data);
+    let legacy_lines: Vec<&[u8]> = headers
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| std::str::from_utf8(line).is_err())
+        .collect();
+    let charset = header_charset(message, &legacy_lines)?;
+    let mut transcoded = Vec::with_capacity(headers.len());
+    let mut changed = false;
+    for line in headers.split_inclusive(|&byte| byte == b'\n') {
+        match std::str::from_utf8(line) {
+            Ok(_) => transcoded.extend_from_slice(line),
+            Err(_) => match charset.decode_without_bom_handling_and_without_replacement(line) {
+                Some(text) => {
+                    transcoded.extend_from_slice(text.as_bytes());
+                    changed = true;
+                }
+                None => transcoded.extend_from_slice(line),
+            },
+        }
+    }
+    // A message without a legacy header line keeps its first parse.
+    changed.then_some(transcoded)
+}
+
+/// The charset for the raw 8-bit header lines `legacy_lines`: of the ASCII-compatible charsets the message's parts
+/// declare, the first that decodes every such line, trying windows-1252 last.
+///
+/// `us-ascii` and `iso-8859-1` labels map to windows-1252, which decodes any byte, and an ASCII part that declares
+/// them says nothing about the legacy text elsewhere in the message; a `utf-8` part decodes none of these lines.
+/// When no declared charset decodes them all, the first declared one is used line by line.
+///
+/// Double-byte charsets decode each other's bytes into valid but wrong text, so the order of the declared charsets
+/// decides between them: the parts that make up the message body come first (the charset the sender wrote the
+/// message in), then every other part, such as an attachment.
+fn header_charset(
+    message: &mail_parser::MessageRef<'_>,
+    legacy_lines: &[&[u8]],
+) -> Option<&'static encoding_rs::Encoding> {
+    let mut declared: Vec<&'static encoding_rs::Encoding> = Vec::new();
+    for part in message.text_body().chain(message.html_body()).chain(message.parts()) {
+        let Some(charset) = part
+            .content_type()
+            .and_then(|content_type| content_type.attribute("charset"))
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        else {
+            continue;
+        };
+        if charset.is_ascii_compatible() {
+            declared.push(charset);
+        }
+    }
+    let decodes_all = |charset: &'static encoding_rs::Encoding| {
+        legacy_lines.iter().all(|line| {
+            charset
+                .decode_without_bom_handling_and_without_replacement(line)
+                .is_some()
+        })
+    };
+    declared
+        .iter()
+        .filter(|charset| **charset != encoding_rs::WINDOWS_1252)
+        .chain(declared.iter().filter(|charset| **charset == encoding_rs::WINDOWS_1252))
+        .copied()
+        .find(|charset| decodes_all(charset))
+        .or_else(|| declared.first().copied())
+}
+
+/// The header lines of `data`, up to the first empty line (CRLF or LF), or all of `data` when it has none.
+fn header_section(data: &[u8]) -> &[u8] {
+    let mut start = 0;
+    for line in data.split_inclusive(|&byte| byte == b'\n') {
+        if line == b"\n" || line == b"\r\n" {
+            return &data[..start];
+        }
+        start += line.len();
+    }
+    data
 }
 
 /// Read the sender's address and display name from the first `From:` mailbox.
@@ -71,6 +163,14 @@ pub(super) fn extract_email_date_field(message: &mail_parser::MessageRef<'_>, da
 /// bytes (`data`, needed because `extract_raw_date_header` reads the literal `Date:`
 /// header text rather than `mail_parser`'s own parsed value -- see that function).
 pub(super) fn extract_email_address_fields(message: &mail_parser::MessageRef<'_>, data: &[u8]) -> EmailAddressFields {
+    // ~keep Raw 8-bit header text is read in the message's charset, see `headers_in_message_charset`.
+    let transcoded = headers_in_message_charset(message, data);
+    let reparsed = transcoded
+        .as_deref()
+        .and_then(|headers| mail_parser::MessageParser::default().parse(headers));
+    let header_message = reparsed.as_ref().map(|parsed| parsed.root());
+    let message = header_message.as_ref().unwrap_or(message);
+
     let subject = message.subject().map(|s| s.to_string());
     let (from_email, from_name) = extract_sender_fields(message);
 
@@ -385,6 +485,7 @@ pub(super) fn resolve_email_content(
     plain_text: &Option<String>,
     html_content: Option<String>,
     should_treat_as_html: bool,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> (Option<String>, String) {
     let html_content = if should_treat_as_html && html_content.is_none() && plain_text.is_some() {
         plain_text.clone()
@@ -393,7 +494,7 @@ pub(super) fn resolve_email_content(
     };
 
     let content = if let Some(html) = &html_content {
-        clean_html_content(html)
+        clean_html_content(html, warnings)
     } else if let Some(plain) = plain_text {
         plain.clone()
     } else {
@@ -463,7 +564,8 @@ pub(super) fn parse_eml_content_internal(
         .unwrap_or(false);
 
     let (plain_text, html_content) = extract_email_bodies(&message, should_treat_as_html);
-    let (html_content, content) = resolve_email_content(&plain_text, html_content, should_treat_as_html);
+    let mut warnings = Vec::new();
+    let (html_content, content) = resolve_email_content(&plain_text, html_content, should_treat_as_html, &mut warnings);
 
     let nested_messages = if include_nested_messages {
         collect_nested_message_payloads(&message, max_nested_message_bytes)
@@ -513,7 +615,7 @@ pub(super) fn parse_eml_content_internal(
         },
         nested_messages,
         nested_embedded_messages: Vec::new(),
-        warnings: Vec::new(),
+        warnings,
     })
 }
 

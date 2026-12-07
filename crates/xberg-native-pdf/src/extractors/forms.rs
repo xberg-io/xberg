@@ -19,6 +19,66 @@ thread_local! {
     static CHOICE_OPTIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Where a button field's /V can be attributed when a widget omits /AS.
+enum ButtonSelection {
+    NamedAppearance {
+        value: String,
+        allow_unknown: bool,
+        members: Option<HashSet<ObjectRef>>,
+    },
+    NoInheritance,
+    IndexedWidget {
+        widget: ObjectRef,
+        value: String,
+    },
+}
+
+impl ButtonSelection {
+    fn inherited_name(&self, doc: &PdfDocument, widget: ObjectRef, appearance: Option<&Object>) -> Option<&str> {
+        match self {
+            Self::NamedAppearance {
+                value,
+                allow_unknown,
+                members,
+            } if members.as_ref().is_none_or(|kids| kids.contains(&widget)) => appearance
+                .map_or(*allow_unknown, |ap| {
+                    normal_appearance_supports(doc, ap, value) == Some(true)
+                })
+                .then_some(value.as_str()),
+            Self::IndexedWidget {
+                widget: selected,
+                value,
+            } if *selected == widget => appearance
+                .is_none_or(|ap| normal_appearance_supports(doc, ap, value) != Some(false))
+                .then_some(value.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// A normal appearance stream does not enumerate states. Only a state dictionary
+/// can tell us whether this widget supports the named value.
+fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &str) -> Option<bool> {
+    let resolved_ap = appearance.as_reference().and_then(|r| doc.load_object_shared(r).ok());
+    let Some(normal) = resolved_ap
+        .as_deref()
+        .unwrap_or(appearance)
+        .as_dict()
+        .and_then(|ap| ap.get("N"))
+    else {
+        return Some(false);
+    };
+    let resolved_normal = normal.as_reference().and_then(|r| doc.load_object_shared(r).ok());
+    match resolved_normal.as_deref().unwrap_or(normal) {
+        Object::Stream { .. } => None,
+        Object::Dictionary(states) => Some(states.get(value).is_some_and(|state| {
+            let stream = state.as_reference().and_then(|r| doc.load_object_shared(r).ok());
+            matches!(stream.as_deref().unwrap_or(state), Object::Stream { .. })
+        })),
+        _ => Some(false),
+    }
+}
+
 /// Traversal state shared across one AcroForm field-tree walk. ~keep
 #[derive(Default)]
 struct FieldWalk<'a> {
@@ -247,6 +307,19 @@ impl FormExtractor {
         }
     }
 
+    fn resolve_button_state(doc: &PdfDocument, state: &Object) -> Result<Object> {
+        let resolved = Self::resolve_object(doc, state)?;
+        // The PDF reader represents missing references as null. Only a real null
+        // appearance state can be treated like an omitted one.
+        if matches!(resolved, Object::Null)
+            && let Some(reference) = state.as_reference()
+            && !doc.has_live_reference(reference)
+        {
+            return Err(Error::ObjectNotFound(reference.id, reference.generation));
+        }
+        Ok(resolved)
+    }
+
     /// Decode a PDF string that may be UTF-16BE (with BOM) or PDFDocEncoding.
     ///
     /// Per ISO 32000-1:2008, Section 7.9.2.2 - Text String Type:
@@ -325,6 +398,7 @@ impl FormExtractor {
             return Ok(Vec::new());
         }
         let mut visible_fields = HashMap::<ObjectRef, HashSet<String>>::new();
+        let mut button_selections = HashMap::new();
         for index in 0..doc.page_count()? {
             let Ok(page) = doc.get_page_shared(index) else {
                 continue;
@@ -350,38 +424,171 @@ impl FormExtractor {
                 {
                     continue;
                 }
-                // /AS identifies the selected appearance on this widget. Reading only
-                // retained annotations keeps a shared field's selection page-scoped.
-                let state = dict
+                // A missing or null /AS allows inheritance. An unreadable /AS does not.
+                let appearance = dict
                     .get("AS")
-                    .and_then(|state| Self::resolve_object(doc, state).ok())
-                    .and_then(|state| state.as_name().filter(|name| *name != "Off").map(str::to_owned));
-                let states = visible_fields.entry(reference).or_default();
-                states.extend(state.iter().cloned());
-                let mut parent = dict.get("Parent").and_then(Object::as_reference);
-                for _ in 0..MAX_PARENT_DEPTH {
-                    let Some(reference) = parent else { break };
-                    match visible_fields.entry(reference) {
-                        Entry::Vacant(entry) => {
-                            entry.insert(state.iter().cloned().collect());
-                        }
-                        Entry::Occupied(mut entry) => {
-                            if state.as_ref().is_none_or(|name| !entry.get_mut().insert(name.clone())) {
-                                break;
-                            }
-                        }
+                    .and_then(|state| match Self::resolve_button_state(doc, state) {
+                        Ok(Object::Null) => None,
+                        resolved => Some(resolved),
+                    });
+                let parent = dict.get("Parent").and_then(Object::as_reference);
+                let selected = match appearance {
+                    Some(Ok(Object::Name(name))) if name != "Off" => Some(name),
+                    None => {
+                        // A merged field/widget may override its parent's /V.
+                        let field = if dict.contains_key("V") {
+                            Some(reference)
+                        } else {
+                            parent
+                        };
+                        field.and_then(|field| {
+                            button_selections
+                                .entry(field)
+                                .or_insert_with(|| Self::button_selection(doc, field))
+                                .inherited_name(doc, reference, dict.get("AP"))
+                                .map(str::to_owned)
+                        })
                     }
-                    let Ok(field) = doc.load_object_shared(reference) else {
-                        break;
-                    };
-                    parent = field
-                        .as_dict()
-                        .and_then(|dict| dict.get("Parent"))
-                        .and_then(Object::as_reference);
-                }
+                    _ => None,
+                };
+                Self::record_visible_button_state(doc, &mut visible_fields, reference, parent, selected);
             }
         }
         Self::extract_fields_impl(doc, false, Some(&visible_fields))
+    }
+
+    fn record_visible_button_state(
+        doc: &PdfDocument,
+        visible_fields: &mut HashMap<ObjectRef, HashSet<String>>,
+        reference: ObjectRef,
+        mut parent: Option<ObjectRef>,
+        selected: Option<String>,
+    ) {
+        let states = visible_fields.entry(reference).or_default();
+        states.extend(selected.iter().cloned());
+        for _ in 0..MAX_PARENT_DEPTH {
+            let Some(reference) = parent else { break };
+            match visible_fields.entry(reference) {
+                Entry::Vacant(entry) => {
+                    entry.insert(selected.iter().cloned().collect());
+                }
+                Entry::Occupied(mut entry) => {
+                    if selected
+                        .as_ref()
+                        .is_none_or(|name| !entry.get_mut().insert(name.clone()))
+                    {
+                        break;
+                    }
+                }
+            }
+            let Ok(field) = doc.load_object_shared(reference) else {
+                break;
+            };
+            parent = field
+                .as_dict()
+                .and_then(|dict| dict.get("Parent"))
+                .and_then(Object::as_reference);
+        }
+    }
+
+    fn button_selection(doc: &PdfDocument, group: ObjectRef) -> ButtonSelection {
+        let Ok(field) = doc.load_object_shared(group) else {
+            return ButtonSelection::NoInheritance;
+        };
+        let Some(dict) = field.as_dict() else {
+            return ButtonSelection::NoInheritance;
+        };
+        let flags = Self::field_dict_integer(doc, dict, "Ff").unwrap_or_default();
+        if flags & field_flags::PUSH_BUTTON != 0
+            || !Self::inherited_attr(doc, dict, "FT").is_some_and(|ft| ft.as_name() == Some("Btn"))
+        {
+            return ButtonSelection::NoInheritance;
+        }
+        let Some(Object::Name(value)) = Self::inherited_attr(doc, dict, "V") else {
+            return ButtonSelection::NoInheritance;
+        };
+        // /Off is not a selected name.
+        if value == "Off" {
+            return ButtonSelection::NoInheritance;
+        }
+        let kids = match dict.get("Kids").map(|kids| Self::resolve_object(doc, kids)) {
+            Some(Ok(Object::Array(kids))) => kids,
+            None => Vec::new(),
+            _ => return ButtonSelection::NoInheritance,
+        };
+        // With /Opt, a numeric on-state identifies the corresponding widget in /Kids.
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(&value);
+        if !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && let Some(options) = Self::lookup_inherited_attr(doc, dict, "Opt")
+        {
+            let Ok(Object::Array(options)) = options else {
+                return ButtonSelection::NoInheritance;
+            };
+            let Some(widget) = value
+                .parse::<usize>()
+                .ok()
+                .filter(|&index| index < options.len())
+                .and_then(|index| kids.get(index))
+                .and_then(Object::as_reference)
+            else {
+                return ButtonSelection::NoInheritance;
+            };
+            return ButtonSelection::IndexedWidget { widget, value };
+        }
+        if !dict.contains_key("Kids") {
+            return ButtonSelection::NamedAppearance {
+                value,
+                allow_unknown: true,
+                members: None,
+            };
+        }
+        Self::named_button_selection(doc, &kids, value, flags)
+    }
+
+    fn named_button_selection(doc: &PdfDocument, kids: &[Object], value: String, flags: u32) -> ButtonSelection {
+        let exclusive = flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON == 0;
+        let mut matching_sibling = false;
+        let mut candidates = HashSet::new();
+        for kid in kids {
+            let Some(reference) = kid.as_reference() else {
+                return ButtonSelection::NoInheritance;
+            };
+            let Ok(widget) = doc.load_object_shared(reference) else {
+                return ButtonSelection::NoInheritance;
+            };
+            let Some(dict) = widget.as_dict() else {
+                return ButtonSelection::NoInheritance;
+            };
+            match dict.get("AS").map(|state| Self::resolve_button_state(doc, state)) {
+                Some(Ok(Object::Name(name))) => {
+                    if name == value {
+                        if exclusive {
+                            return ButtonSelection::NoInheritance;
+                        }
+                        matching_sibling = true;
+                    }
+                }
+                None | Some(Ok(Object::Null)) => {
+                    if !exclusive
+                        || dict
+                            .get("AP")
+                            .is_none_or(|ap| normal_appearance_supports(doc, ap, &value) == Some(true))
+                    {
+                        candidates.insert(reference);
+                        if exclusive && candidates.len() > 1 {
+                            return ButtonSelection::NoInheritance;
+                        }
+                    }
+                }
+                _ => return ButtonSelection::NoInheritance,
+            }
+        }
+        ButtonSelection::NamedAppearance {
+            value,
+            allow_unknown: !matching_sibling,
+            members: Some(candidates),
+        }
     }
 
     fn extract_fields_impl(
@@ -501,9 +708,9 @@ impl FormExtractor {
 
         let mut attrs = Self::extract_field_attributes(doc, field_dict, &field_type, !walk.export_values);
         // A merged widget/field with its own value is already scoped by its
-        // annotation. For shared buttons, require a retained widget to select /V.
+        // annotation. Shared buttons may select /V explicitly or inherit it.
         if field_type == FieldType::Button
-            && (has_kids || !field_dict.contains_key("V"))
+            && (field_dict.contains_key("Kids") || !field_dict.contains_key("V"))
             && let Some(states) = walk.visible_fields.and_then(|fields| fields.get(&object_ref?))
             && let Some(value) = Self::inherited_attr(doc, field_dict, "V")
             && let Some(name) = value.as_name()
@@ -599,8 +806,17 @@ impl FormExtractor {
         field_dict: &std::collections::HashMap<String, Object>,
         key: &str,
     ) -> Option<Object> {
+        Self::lookup_inherited_attr(doc, field_dict, key)?.ok()
+    }
+
+    // Preserve a present but unreadable attribute for callers that must reject it.
+    fn lookup_inherited_attr(
+        doc: &PdfDocument,
+        field_dict: &std::collections::HashMap<String, Object>,
+        key: &str,
+    ) -> Option<Result<Object>> {
         if let Some(value) = field_dict.get(key) {
-            return Self::resolve_object(doc, value).ok();
+            return Some(Self::resolve_object(doc, value));
         }
         let mut seen = HashSet::new();
         let mut parent = field_dict.get("Parent").cloned();
@@ -617,7 +833,7 @@ impl FormExtractor {
             };
             let dict = resolved.as_dict()?;
             if let Some(value) = dict.get(key) {
-                return Self::resolve_object(doc, value).ok();
+                return Some(Self::resolve_object(doc, value));
             }
             parent = dict.get("Parent").cloned();
         }

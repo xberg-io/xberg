@@ -284,14 +284,20 @@ fn plain_keeps_the_rows_of_an_adopted_leader_picture_on_consecutive_lines() {
     assert!(kept >= 11, "{kept} of 12 rows kept whole:\n{}", result.content);
 }
 
-/// Rows of the 14 px picture that sit whole on one line; the block read joins "Pool repairs" into
-/// "Poolrepairs", which is asserted separately and counted as kept.
+/// Rows of the 14 px picture that sit whole on one line. Tesseract 5.5.5 reads "Pool repairs" as
+/// two words; 5.5.4 joined them into "Poolrepairs". ~keep
 fn kept_14px_rows(content: &str) -> usize {
-    assert!(content.contains("Poolrepairs"), "the known join is gone:\n{content}");
-    let normalized = content.replace("Poolrepairs", "Pool repairs");
+    assert!(
+        content.contains("Pool repairs"),
+        "the row 'Pool repairs' is not read:\n{content}"
+    );
+    assert!(
+        !content.contains("Poolrepairs"),
+        "the block read joins the row again:\n{content}"
+    );
     PICTURE_14PX_ROWS
         .lines()
-        .filter(|row| row_lines(&normalized, row) == 1)
+        .filter(|row| row_lines(content, row) == 1)
         .count()
 }
 

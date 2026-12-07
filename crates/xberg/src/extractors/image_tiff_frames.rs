@@ -250,7 +250,15 @@ impl ImageExtractor {
         for (index, offset) in walk.offsets.iter().enumerate() {
             let page_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
             let read = match single_frame_tiff(content, *offset) {
-                Some(frame_bytes) => Box::pin(self.ocr_one_image(&frame_bytes, mime_type, config)).await,
+                Some(frame_bytes) => {
+                    #[cfg(feature = "pdf")]
+                    let frame_config = crate::extractors::pdf::ocr::for_frame(config, index);
+                    #[cfg(feature = "pdf")]
+                    let frame_config = frame_config.as_ref();
+                    #[cfg(not(feature = "pdf"))]
+                    let frame_config = config;
+                    Box::pin(self.ocr_one_image(&frame_bytes, mime_type, frame_config)).await
+                }
                 None => Err(crate::XbergError::parsing(format!(
                     "TIFF frame {page_number} has an unreadable directory"
                 ))),

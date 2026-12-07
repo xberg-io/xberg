@@ -67,8 +67,13 @@ impl StaticEmbeddingEngine {
     }
 }
 
+// SAFETY: the wrapped `StaticModel` (tokenizer plus an owned embedding matrix) is never mutated
+// after construction, and `embed` only reads it through `&self`, so moving the engine to another
+// thread is sound. ~keep
 #[allow(unsafe_code)]
 unsafe impl Send for StaticEmbeddingEngine {}
+// SAFETY: every method takes `&self` and performs read-only lookups, so concurrent shared access
+// has no data race. ~keep
 #[allow(unsafe_code)]
 unsafe impl Sync for StaticEmbeddingEngine {}
 

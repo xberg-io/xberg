@@ -41,6 +41,7 @@ mod tests {
     use super::*;
     use cleanup::cleanup_cache;
     use std::fs::File;
+    use std::sync::Arc;
     use tempfile::tempdir;
 
     #[test]
@@ -317,6 +318,89 @@ mod tests {
             1000.0,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_torn_entry_while_the_entry_is_rewritten() {
+        let temp_dir = tempdir().unwrap();
+        let cache = Arc::new(cache_at(temp_dir.path()));
+        let small = vec![1u8; 16];
+        let large = vec![2u8; 8 * 1024 * 1024];
+        cache.set_default("shared", small.clone(), None).unwrap();
+
+        let writer = {
+            let cache = Arc::clone(&cache);
+            let (small, large) = (small.clone(), large.clone());
+            std::thread::spawn(move || {
+                for round in 0..40 {
+                    let data = if round % 2 == 0 { large.clone() } else { small.clone() };
+                    cache.set_default("shared", data, None).unwrap();
+                }
+            })
+        };
+        let mut torn = 0;
+        while !writer.is_finished() {
+            if let Some(data) = cache.get_default("shared", None).unwrap()
+                && data != small
+                && data != large
+            {
+                torn += 1;
+            }
+        }
+        writer.join().unwrap();
+        assert_eq!(torn, 0, "readers observed partially written entries");
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_torn_metadata_sidecar_while_it_is_rewritten() {
+        const SIDECAR_LEN: usize = 24;
+
+        let temp_dir = tempdir().unwrap();
+        let cache = Arc::new(cache_at(temp_dir.path()));
+        cache.set_default("shared", vec![1u8; 16], None).unwrap();
+        let sidecar = std::fs::read_dir(cache.cache_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "meta"))
+            .expect("set writes a metadata sidecar");
+
+        let writer = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                for round in 0..5000usize {
+                    cache
+                        .set("shared", vec![1u8; 16], None, None, Some(60 + round as u64))
+                        .unwrap();
+                }
+            })
+        };
+        let mut torn = 0;
+        let mut reads = 0;
+        while !writer.is_finished() {
+            if let Ok(bytes) = std::fs::read(&sidecar) {
+                reads += 1;
+                if bytes.len() != SIDECAR_LEN {
+                    torn += 1;
+                }
+            }
+        }
+        writer.join().unwrap();
+        assert!(reads > 0, "the reader never observed the sidecar");
+        assert_eq!(torn, 0, "readers observed partially written sidecars");
+    }
+
+    #[test]
+    fn set_leaves_no_temp_file_behind() {
+        let temp_dir = tempdir().unwrap();
+        let cache = cache_at(temp_dir.path());
+        cache.set_default("clean", b"payload".to_vec(), None).unwrap();
+        cache.set_default("clean", b"payload two".to_vec(), None).unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(cache.cache_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "stray temp files: {leftovers:?}");
     }
 
     // ---------------------------------------------------------------------

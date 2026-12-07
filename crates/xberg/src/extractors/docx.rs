@@ -366,11 +366,12 @@ fn build_internal_document(
                         .get(*idx)
                         .filter(|rendered| table_note_refs.is_none() && rendered.cells == cells)
                         .map(|rendered| rendered.markdown.clone());
+                    let columns = table.declares_header_row().then(|| cells[0].clone());
                     let element_index = builder.push_annotated_table(
                         &cells,
                         annotations,
                         &cell_styles,
-                        None,
+                        columns,
                         Some(current_page),
                         markdown,
                     );
@@ -607,7 +608,8 @@ fn push_header_footer_content(
         let (cells, annotations) =
             crate::rendering::table_math::split_cell_grid(table.to_markdown_cell_grid_with_annotations());
         if !cells.is_empty() && seen.insert(format!("t:{cells:?}:{annotations:?}")) {
-            let idx = builder.push_annotated_table(&cells, annotations, &[], None, None, None);
+            let columns = table.declares_header_row().then(|| cells[0].clone());
+            let idx = builder.push_annotated_table(&cells, annotations, &[], columns, None, None);
             builder.set_layer(idx, layer);
         }
     }
@@ -1041,8 +1043,13 @@ fn convert_docx_table_to_table(
     let (cells, annotations) =
         crate::rendering::table_math::split_cell_grid(docx_table.to_markdown_cell_grid_with_annotations());
     let markdown = annotations.render_markdown(&cells);
+    let columns = docx_table
+        .declares_header_row()
+        .then(|| cells.first().cloned())
+        .flatten();
 
     Table {
+        columns,
         cells,
         markdown,
         page_number,
@@ -5292,6 +5299,145 @@ mod tests {
         if let Some(NodeContent::Table { grid }) = header_table.map(|n| &n.content) {
             assert_eq!(grid.cells.first().map(|c| c.content.as_str()), Some("Cell A"));
         }
+    }
+
+    #[tokio::test]
+    async fn tbl_header_row_declares_the_header_row() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tr><w:trPr><w:tblHeader/></w:trPr>
+        <w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Ort</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Anna</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Bonn</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p><w:r><w:t>Between.</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Ben</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Kiel</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Cleo</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Jena</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p><w:r><w:t>Between.</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:trPr><w:tblHeader w:val="false"/></w:trPr>
+        <w:tc><w:p><w:r><w:t>Dora</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Ulm</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Emil</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Hof</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+
+        let data = build_test_docx(document_xml);
+        let config = ExtractionConfig {
+            include_document_structure: true,
+            ..Default::default()
+        };
+        let internal_doc = DocxExtractor::new()
+            .extract_content(
+                &data,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                &config,
+            )
+            .await
+            .expect("extraction should succeed");
+        let result = crate::extraction::derive::derive_extraction_result(
+            internal_doc,
+            true,
+            crate::core::config::OutputFormat::Plain,
+        );
+
+        assert_eq!(
+            result
+                .tables
+                .iter()
+                .map(|table| table.columns.clone())
+                .collect::<Vec<_>>(),
+            [Some(vec!["Name".to_string(), "Ort".to_string()]), None, None]
+        );
+        let header_flags: Vec<Vec<bool>> = result
+            .document
+            .expect("DocumentStructure should be present")
+            .nodes
+            .into_iter()
+            .filter_map(|node| match node.content {
+                NodeContent::Table { grid } => Some(grid.cells.iter().map(|cell| cell.is_header).collect()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            header_flags,
+            [
+                vec![true, true, false, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false]
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn tbl_header_row_in_a_page_header_declares_the_header_row() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>Body.</w:t></w:r></w:p></w:body>
+</w:document>"#;
+        let header_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:tbl>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>
+      <w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Ort</w:t></w:r></w:p></w:tc>
+    </w:tr>
+    <w:tr>
+      <w:tc><w:p><w:r><w:t>Anna</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>Bonn</w:t></w:r></w:p></w:tc>
+    </w:tr>
+  </w:tbl>
+</w:hdr>"#;
+
+        let data = build_test_docx_with_parts(document_xml, None, None, None, Some(header_xml), None, None);
+        let config = ExtractionConfig {
+            include_document_structure: true,
+            ..Default::default()
+        };
+        let internal_doc = DocxExtractor::new()
+            .extract_content(
+                &data,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                &config,
+            )
+            .await
+            .expect("extraction should succeed");
+        let result = crate::extraction::derive::derive_extraction_result(
+            internal_doc,
+            true,
+            crate::core::config::OutputFormat::Plain,
+        );
+        let header_flags: Vec<Vec<bool>> = result
+            .document
+            .expect("DocumentStructure should be present")
+            .nodes
+            .into_iter()
+            .filter(|node| node.content_layer == crate::types::ContentLayer::Header)
+            .filter_map(|node| match node.content {
+                NodeContent::Table { grid } => Some(grid.cells.iter().map(|cell| cell.is_header).collect()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(header_flags, [vec![true, true, false, false]]);
     }
 
     #[tokio::test]
