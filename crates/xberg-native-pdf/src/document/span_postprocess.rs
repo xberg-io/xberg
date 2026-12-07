@@ -546,7 +546,14 @@ impl PdfDocument {
         // Latin (LaTeX `\'E` → two glyphs, `acute` then `E`) emit
         // the marks as separate `Tj` ops at the base glyph's X
         // coordinate. Without this pass extract_text returns the
-        // raw two-glyph order "´Ecole" instead of "École". ~keep
+        // raw two-glyph order "´Ecole" instead of "École". Whether
+        // an accent sits over a letter is measured on the glyph
+        // origins the page's chars give, so they are stamped first
+        // when a run opens with an accent; the stamp below replaces
+        // them for the final text. ~keep
+        if spans.iter().any(Self::opens_with_spacing_accent) {
+            self.stamp_char_x_offsets(page_index, &mut spans, false);
+        }
         Self::apply_combining_mark_composition(&mut spans);
 
         // Stamp accurate per-glyph x-origins onto the finalized spans so that
@@ -828,6 +835,32 @@ impl PdfDocument {
         self.stamp_char_x_offsets(page_index, spans, true);
     }
 
+    /// The combining mark a spacing accent glyph stands for when it is drawn over a letter.
+    fn spacing_accent_combining_mark(spacing: char) -> Option<char> {
+        Some(match spacing {
+            '\u{00B4}' => '\u{0301}',
+            '\u{0060}' => '\u{0300}',
+            '\u{005E}' => '\u{0302}',
+            '\u{02C6}' => '\u{0302}',
+            '\u{007E}' => '\u{0303}',
+            '\u{02DC}' => '\u{0303}',
+            '\u{00A8}' => '\u{0308}',
+            '\u{00AF}' => '\u{0304}',
+            '\u{02C9}' => '\u{0304}',
+            '\u{00B8}' => '\u{0327}',
+            '\u{02DA}' => '\u{030A}',
+            _ => return None,
+        })
+    }
+
+    /// Whether `span` opens with a spacing accent followed by a letter, the shape the first
+    /// pass of [`Self::apply_combining_mark_composition`] measures glyph positions for.
+    fn opens_with_spacing_accent(span: &crate::layout::TextSpan) -> bool {
+        let mut glyphs = span.text.chars();
+        glyphs.next().and_then(Self::spacing_accent_combining_mark).is_some()
+            && glyphs.next().is_some_and(char::is_alphabetic)
+    }
+
     /// Fold a one-char spacing-diacritic span into the following
     /// span's first character when they overlap in X (the typical
     /// LaTeX `\'E` → `(´)(E)` shape). Substitutes the relevant
@@ -838,22 +871,7 @@ impl PdfDocument {
     pub(super) fn apply_combining_mark_composition(spans: &mut Vec<crate::layout::TextSpan>) {
         use unicode_normalization::UnicodeNormalization;
 
-        fn combining_for(spacing: char) -> Option<char> {
-            Some(match spacing {
-                '\u{00B4}' => '\u{0301}',
-                '\u{0060}' => '\u{0300}',
-                '\u{005E}' => '\u{0302}',
-                '\u{02C6}' => '\u{0302}',
-                '\u{007E}' => '\u{0303}',
-                '\u{02DC}' => '\u{0303}',
-                '\u{00A8}' => '\u{0308}',
-                '\u{00AF}' => '\u{0304}',
-                '\u{02C9}' => '\u{0304}',
-                '\u{00B8}' => '\u{0327}',
-                '\u{02DA}' => '\u{030A}',
-                _ => return None,
-            })
-        }
+        let combining_for = Self::spacing_accent_combining_mark;
 
         // First pass: spans that already got merged at the extractor
         // (when the LaTeX `(´)(Ecole)` pair both sit at the same
@@ -946,47 +964,63 @@ impl PdfDocument {
         spans.retain(|s| !s.text.is_empty());
     }
 
-    /// Whether `span`'s first glyph is drawn over the glyph after it rather than beside it.
-    ///
-    /// A merged `(´)(Ecole)` pair puts the base letter back at the accent's origin, so the
-    /// glyph advances add up to more than the box the span covers by about the accent's own
-    /// advance; an accent with no advance overprints by construction. A spacing character
-    /// that opens a word (`~half`, `^2`) advances the pen and the advances add up to the
-    /// box. Without one width per glyph there is no evidence that the glyphs overlap, and
-    /// the character is kept as it was drawn.
-    fn leading_glyph_overprints_next(span: &crate::layout::TextSpan) -> bool {
-        if span.char_widths.len() != span.text.chars().count() {
-            return false;
-        }
-        let Some(&leading_advance) = span.char_widths.first() else {
-            return false;
-        };
-        let advances: f32 = span.char_widths.iter().sum();
-        leading_advance <= 0.0 || advances - span.bbox.width >= 0.5 * leading_advance
+    /// Whether an accent whose glyph starts at `mark_x` and advances `mark_advance` is drawn
+    /// over the letter glyph at `letter_x` advancing `letter_advance`: the accent's centre
+    /// falls inside the letter's box. Centring is how producers place an accent, also over
+    /// a letter narrower than the accent (dotless `ı` under an acute), while a character
+    /// that opens a word (`~half`, `^2`) ends where the next letter starts.
+    fn accent_centred_over(mark_x: f32, mark_advance: f32, letter_x: f32, letter_advance: f32, font_size: f32) -> bool {
+        let tolerance = 0.02 * font_size.max(1.0);
+        let centre = mark_x + 0.5 * mark_advance;
+        mark_advance > 0.0
+            && letter_advance > 0.0
+            && centre >= letter_x - tolerance
+            && centre <= letter_x + letter_advance + tolerance
     }
 
-    /// Whether `span`'s first glyph is drawn inside the last glyph of `previous`, the shape
-    /// of an accent a producer placed back over the letter before it (`(Fro)(¨hlich)`).
-    /// At least half of the accent's advance must fall within that letter's box.
-    fn leading_glyph_overprints_previous(previous: &crate::layout::TextSpan, span: &crate::layout::TextSpan) -> bool {
-        if span.char_widths.len() != span.text.chars().count()
-            || previous.char_widths.len() != previous.text.chars().count()
-            || !previous.text.chars().next_back().is_some_and(char::is_alphabetic)
-        {
+    /// Glyph origins and advances of `span`, one per character, or `None` without both.
+    fn measured_glyphs(span: &crate::layout::TextSpan) -> Option<(&[f32], &[f32])> {
+        let count = span.text.chars().count();
+        let horizontal = span.rotation_degrees == 0.0 && span.wmode == 0;
+        (horizontal && span.char_x_offsets.len() == count && span.char_widths.len() == count)
+            .then_some((span.char_x_offsets.as_slice(), span.char_widths.as_slice()))
+    }
+
+    /// Whether `span`'s first glyph, a spacing accent, is drawn over its second glyph.
+    ///
+    /// Measured on the two glyphs' own origins (from the page's chars, see
+    /// `postprocess_spans`), so kerning or tracking elsewhere in the run cannot decide it.
+    /// Without measured origins, or on a rotated or vertical run, nothing is folded.
+    fn leading_glyph_overprints_next(span: &crate::layout::TextSpan) -> bool {
+        let Some((origins, advances)) = Self::measured_glyphs(span) else {
             return false;
-        }
-        let (Some(&mark_advance), Some(&letter_advance)) = (span.char_widths.first(), previous.char_widths.last())
+        };
+        origins.len() >= 2
+            && Self::accent_centred_over(origins[0], advances[0], origins[1], advances[1], span.font_size)
+    }
+
+    /// Whether `span`'s first glyph, a spacing accent, is drawn over the last letter of
+    /// `previous` on the same line: the producer placed it back over the letter before it
+    /// (`(Fro)(¨hlich)`).
+    fn leading_glyph_overprints_previous(previous: &crate::layout::TextSpan, span: &crate::layout::TextSpan) -> bool {
+        let (Some((mark_origins, mark_advances)), Some((letter_origins, letter_advances))) =
+            (Self::measured_glyphs(span), Self::measured_glyphs(previous))
         else {
             return false;
         };
+        let (Some(&letter_x), Some(&letter_advance)) = (letter_origins.last(), letter_advances.last()) else {
+            return false;
+        };
         let same_line = (previous.bbox.y - span.bbox.y).abs() < previous.font_size.max(span.font_size) * 0.6;
-        let letter_end = previous.bbox.x + previous.bbox.width;
-        let letter_start = letter_end - letter_advance;
-        let mark_start = span.bbox.x;
         same_line
-            && mark_advance > 0.0
-            && mark_start >= letter_start - 0.5
-            && letter_end - mark_start >= 0.5 * mark_advance
+            && previous.text.chars().next_back().is_some_and(char::is_alphabetic)
+            && Self::accent_centred_over(
+                mark_origins[0],
+                mark_advances[0],
+                letter_x,
+                letter_advance,
+                span.font_size,
+            )
     }
 
     /// Move `span`'s leading spacing accent onto the last letter of `previous` as
@@ -1004,11 +1038,19 @@ impl PdfDocument {
         previous.text = composed.nfc().collect();
         match previous.text.chars().count() {
             count if count == letters_before => {}
-            count if count == letters_before + 1 => previous.char_widths.push(0.0),
-            _ => previous.char_widths.clear(),
+            count if count == letters_before + 1 => {
+                previous.char_widths.push(0.0);
+                let last_origin = previous.char_x_offsets.last().copied();
+                previous.char_x_offsets.extend(last_origin);
+            }
+            _ => {
+                previous.char_widths.clear();
+                previous.char_x_offsets.clear();
+            }
         }
 
         let mark_advance = span.char_widths.remove(0);
+        span.char_x_offsets.remove(0);
         let mark_len = span.text.chars().next().map_or(0, char::len_utf8);
         span.text.drain(..mark_len);
         span.bbox.x += mark_advance;

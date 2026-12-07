@@ -560,14 +560,26 @@ fn stamp_with_shared_baseline_rows_matches_per_span_selection() {
     );
 }
 
-fn measured_span(text: &str, x: f32, width: f32, char_widths: &[f32]) -> crate::layout::TextSpan {
+fn measured_span(text: &str, origins: &[f32], advances: &[f32]) -> crate::layout::TextSpan {
+    let left = origins.iter().copied().fold(f32::INFINITY, f32::min);
+    let right = origins
+        .iter()
+        .zip(advances)
+        .map(|(origin, advance)| origin + advance)
+        .fold(f32::NEG_INFINITY, f32::max);
     crate::layout::TextSpan {
         text: text.to_owned(),
-        bbox: crate::geometry::Rect::new(x, 98.93, width, 8.5),
-        font_size: 8.5,
-        char_widths: char_widths.to_vec(),
+        bbox: crate::geometry::Rect::new(left, 98.93, right - left, 8.5),
+        font_size: 10.0,
+        char_widths: advances.to_vec(),
+        char_x_offsets: origins.to_vec(),
         ..Default::default()
     }
+}
+
+fn composed(mut spans: Vec<crate::layout::TextSpan>) -> Vec<String> {
+    PdfDocument::apply_combining_mark_composition(&mut spans);
+    spans.into_iter().map(|span| span.text).collect()
 }
 
 /// `plos-journal.pcbi.1010783` p11 draws `Fröhlich` as `(Fro)(¨hlich)`, the diaeresis back
@@ -575,8 +587,12 @@ fn measured_span(text: &str, x: f32, width: f32, char_widths: &[f32]) -> crate::
 #[test]
 fn spacing_accent_over_the_previous_letter_folds_into_that_letter() {
     let mut spans = vec![
-        measured_span("Fro", 36.0, 11.33, &[4.25, 3.0, 4.08]),
-        measured_span("\u{a8}hlich", 43.71, 19.64, &[3.16, 4.25, 2.0, 2.16, 3.42, 4.25]),
+        measured_span("Fro", &[36.0, 40.25, 43.25], &[4.25, 3.0, 4.08]),
+        measured_span(
+            "\u{a8}hlich",
+            &[43.71, 47.65, 51.9, 53.9, 56.06, 59.48],
+            &[3.16, 4.25, 2.0, 2.16, 3.42, 4.25],
+        ),
     ];
 
     PdfDocument::apply_combining_mark_composition(&mut spans);
@@ -585,35 +601,82 @@ fn spacing_accent_over_the_previous_letter_folds_into_that_letter() {
     assert_eq!(texts, ["Fr\u{f6}", "hlich"]);
     assert_eq!(spans[0].char_widths.len(), 3);
     assert_eq!(spans[1].char_widths, [4.25, 2.0, 2.16, 3.42, 4.25]);
+    assert_eq!(spans[1].char_x_offsets, [47.65, 51.9, 53.9, 56.06, 59.48]);
+}
+
+/// An acute centred over a dotless `ı` overhangs the narrow letter on both sides.
+#[test]
+fn accent_centred_over_a_narrow_previous_letter_folds_into_it() {
+    let spans = vec![
+        measured_span("d\u{131}", &[0.0, 5.56], &[5.56, 2.78]),
+        measured_span("\u{b4}r", &[4.45, 8.34], &[5.0, 3.33]),
+    ];
+
+    assert_eq!(composed(spans), ["d\u{131}\u{301}", "r"]);
 }
 
 /// A tilde that opens a word, after a word that ends well before it, advances the pen like
 /// any character and stays one (#3925).
 #[test]
 fn spacing_tilde_after_a_gap_is_not_an_accent() {
-    let mut spans = vec![
-        measured_span("when", 36.0, 20.0, &[6.0, 5.0, 4.5, 4.5]),
-        measured_span("~half", 58.5, 21.0, &[5.0, 5.0, 4.5, 2.0, 4.5]),
+    let spans = vec![
+        measured_span("when", &[36.0, 42.0, 47.0, 51.5], &[6.0, 5.0, 4.5, 4.5]),
+        measured_span("~half", &[58.5, 63.5, 68.5, 73.0, 75.0], &[5.0, 5.0, 4.5, 2.0, 4.5]),
     ];
 
-    PdfDocument::apply_combining_mark_composition(&mut spans);
-
-    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
-    assert_eq!(texts, ["when", "~half"]);
+    assert_eq!(composed(spans), ["when", "~half"]);
 }
 
-/// A merged `(´)(Ecole)` run puts `E` back at the accent's origin, so its advances exceed
-/// its box by the accent's advance and the accent belongs to `E`.
+/// Kerning that tightens the end of the run makes its advances exceed its box, but the
+/// tilde still ends where `h` starts.
 #[test]
-fn spacing_accent_drawn_under_the_next_letter_folds_into_it() {
-    let mut spans = vec![measured_span(
+fn kerning_later_in_the_run_does_not_make_a_tilde_an_accent() {
+    let spans = vec![measured_span(
+        "~half full",
+        &[0.0, 5.84, 11.4, 16.96, 19.18, 20.96, 22.74, 24.52, 29.08, 30.3],
+        &[5.84, 5.56, 5.56, 2.22, 2.78, 2.78, 2.78, 5.56, 2.22, 2.22],
+    )];
+
+    assert_eq!(composed(spans), ["~half full"]);
+}
+
+/// A merged `(´)(Ecole)` run puts `E` back at the accent's origin.
+#[test]
+fn spacing_accent_drawn_over_the_next_letter_folds_into_it() {
+    let spans = vec![measured_span(
         "\u{b4}Ecole",
-        100.0,
-        25.01,
+        &[100.0, 100.0, 106.67, 111.67, 117.23, 119.45],
         &[3.33, 6.67, 5.0, 5.56, 2.22, 5.56],
     )];
 
-    PdfDocument::apply_combining_mark_composition(&mut spans);
+    assert_eq!(composed(spans), ["\u{c9}cole"]);
+}
 
-    assert_eq!(spans[0].text, "\u{c9}cole");
+/// Tracking widens the run past its advances, but the acute is still centred over `e`.
+#[test]
+fn tracking_does_not_hide_an_accent_over_the_next_letter() {
+    let spans = vec![measured_span(
+        "\u{b4}ecole",
+        &[1.1, 0.0, 6.56, 12.56, 19.12, 22.34],
+        &[3.33, 5.56, 5.0, 5.56, 2.22, 5.56],
+    )];
+
+    assert_eq!(composed(spans), ["\u{e9}cole"]);
+}
+
+/// Origins measured along a rotated or vertical run do not say whether an accent sits
+/// over a letter, so the accent is kept as drawn.
+#[test]
+fn rotated_and_vertical_runs_keep_a_leading_accent() {
+    let mut rotated = measured_span(
+        "\u{b4}Ecole",
+        &[100.0, 100.0, 106.67, 111.67, 117.23, 119.45],
+        &[3.33, 6.67, 5.0, 5.56, 2.22, 5.56],
+    );
+    let mut vertical = rotated.clone();
+    rotated.rotation_degrees = 90.0;
+    vertical.wmode = 1;
+
+    assert_eq!(composed(vec![rotated]), ["\u{b4}Ecole"]);
+    assert_eq!(composed(vec![vertical]), ["\u{b4}Ecole"]);
 }
