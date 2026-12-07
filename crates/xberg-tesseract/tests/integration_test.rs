@@ -205,6 +205,37 @@ fn test_word_symbols_spell_each_accepted_word_inside_its_box() {
 }
 
 #[test]
+fn test_blank_page_iterators_report_no_skipped_words_or_paragraphs() {
+    let tessdata_dir = get_tessdata_dir();
+    ensure_eng_traineddata_exists(&tessdata_dir);
+
+    let api = TesseractAPI::new().expect("Failed to create TesseractAPI");
+    api.init(tessdata_dir.to_str().unwrap(), "eng")
+        .expect("Failed to initialize Tesseract");
+    let (width, height) = (64u32, 64u32);
+    let white = vec![255u8; (width * height * 3) as usize];
+    api.set_image(&white, width as i32, height as i32, 3, 3 * width as i32)
+        .expect("Failed to set image");
+    api.recognize().expect("Failed to recognize");
+
+    let page_iterator = api.get_page_iterator().expect("Failed to get page iterator");
+    let paragraphs = page_iterator
+        .extract_all_paragraphs()
+        .expect("Failed to read paragraphs");
+    assert_eq!(paragraphs.paragraphs.len(), 0);
+    assert_eq!(paragraphs.skipped_no_para_info, 0);
+    assert_eq!(paragraphs.skipped_no_bbox, 0);
+
+    let iterator = api.get_iterator().expect("Failed to get result iterator");
+    let (words, line_starts) = iterator
+        .extract_all_words_with_line_starts()
+        .expect("Failed to read words");
+    assert_eq!(words.words.len(), 0);
+    assert_eq!(words.skipped, 0, "a blank page has no word to drop");
+    assert!(line_starts.is_empty());
+}
+
+#[test]
 fn test_invalid_language_code() {
     let tessdata_dir = get_tessdata_dir();
     ensure_eng_traineddata_exists(&tessdata_dir);
