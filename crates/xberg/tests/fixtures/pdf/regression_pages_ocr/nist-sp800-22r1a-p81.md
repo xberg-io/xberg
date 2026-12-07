@@ -45,7 +45,7 @@ $$
 l =1
 $$
 
-where π<sub>*l*</sub> is the relative frequency of pattern $l = (i_{1}$, …,*i*<sub>*m*</sub>) in the string.
+where π<sub>*l*</sub> is the relative frequency of pattern *l* = (*i*<sub>*1*</sub>, …,*i*<sub>*m*</sub>) in the string.
 
 The approximate entropy *ApEn* of order $m, m ≥ 1$ is defined as
 
