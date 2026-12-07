@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use super::cleanup::smart_cleanup_cache;
@@ -70,6 +71,25 @@ pub struct GenericCache {
     processing_locks: Arc<RwLock<AHashSet<String>>>,
     /// Tracks cache keys being deleted to prevent read-during-delete race conditions
     deleting_files: Arc<RwLock<AHashSet<PathBuf>>>,
+}
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Write `data` to a sibling temp file and rename it over `path`, so a reader in another process
+/// (multiprocessing workers, replicas on a shared volume) sees the old entry or the new one, never
+/// a torn write. The temp name lacks the `.msgpack` extension, so cleanup never counts it as an entry.
+fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("entry");
+    let temp_path = path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = fs::write(&temp_path, data).and_then(|()| fs::rename(&temp_path, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 impl GenericCache {
@@ -408,7 +428,7 @@ impl GenericCache {
 
         let cache_path = self.get_cache_path(&versioned_key, namespace);
 
-        fs::write(&cache_path, &data).map_err(|e| {
+        write_atomically(&cache_path, &data).map_err(|e| {
             tracing::warn!(
                 { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
                 { conventions::CACHE_KEY } = versioned_key.as_str(),

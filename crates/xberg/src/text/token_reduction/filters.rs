@@ -10,7 +10,7 @@ mod html;
 mod markdown;
 
 pub(crate) use crate::utils::markdown_utils::is_markdown_header;
-pub(crate) use general::{normalize_newlines, normalize_spaces, remove_stopwords};
+pub(crate) use general::{StopwordSet, normalize_newlines, normalize_spaces, remove_stopwords};
 pub(crate) use html::remove_html_comments;
 pub(crate) use markdown::{
     extract_and_preserve_code, is_markdown_list, is_markdown_table, preserve_markdown_structure,
@@ -25,7 +25,7 @@ pub(crate) use markdown::{
 /// markdown, and custom patterns.
 pub struct FilterPipeline {
     config: Arc<TokenReductionConfig>,
-    stopwords: AHashSet<String>,
+    stopwords: StopwordSet,
     preserve_patterns: Vec<Regex>,
     language: String,
 }
@@ -43,20 +43,21 @@ impl FilterPipeline {
     /// # Errors
     /// Returns a `XbergError::Validation` if any preserve patterns are invalid regex
     pub(crate) fn new(config: &Arc<TokenReductionConfig>, language: &str) -> Result<Self> {
-        let mut stopwords = STOPWORDS.get(language).cloned().unwrap_or_else(|| {
+        let base = STOPWORDS.get(language).unwrap_or_else(|| {
             STOPWORDS
                 .get("en")
-                .cloned()
                 .expect("English stopwords must be available - indicates build failure if missing")
         });
+        let mut custom = AHashSet::new();
 
-        if let Some(ref custom) = config.custom_stopwords
-            && let Some(custom_for_lang) = custom.get(language)
+        if let Some(ref custom_map) = config.custom_stopwords
+            && let Some(custom_for_lang) = custom_map.get(language)
         {
             for word in custom_for_lang {
-                stopwords.insert(word.to_lowercase());
+                custom.insert(word.to_lowercase());
             }
         }
+        let stopwords = StopwordSet::new(base, custom);
 
         let preserve_patterns: std::result::Result<Vec<Regex>, _> = config
             .preserve_patterns
@@ -335,6 +336,29 @@ mod tests {
         assert!(result.contains("Hello,"));
         assert!(result.contains("world!"));
         assert!(result.contains("great."));
+    }
+
+    #[test]
+    fn test_custom_stopwords_do_not_leak_into_shared_set_and_match_merged_clone() {
+        use std::collections::HashMap;
+
+        let mut custom_stopwords = HashMap::new();
+        custom_stopwords.insert("en".to_string(), vec!["Zzcustomzz".to_string()]);
+        let config = Arc::new(TokenReductionConfig {
+            custom_stopwords: Some(custom_stopwords),
+            ..Default::default()
+        });
+        let pipeline = FilterPipeline::new(&config, "en").unwrap();
+
+        let mut merged = STOPWORDS.get("en").unwrap().clone();
+        merged.insert("zzcustomzz".to_string());
+
+        let input = "The quick zzcustomzz brown fox and the lazy dog is here with Zzcustomzz";
+        assert_eq!(
+            remove_stopwords(input, &pipeline.stopwords, &pipeline.preserve_patterns),
+            remove_stopwords(input, &merged, &pipeline.preserve_patterns)
+        );
+        assert!(!STOPWORDS.get("en").unwrap().contains("zzcustomzz"));
     }
 
     #[cfg_attr(coverage, ignore = "coverage instrumentation disables SIMD stopword paths")]

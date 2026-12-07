@@ -103,12 +103,13 @@ fn should_not_annotate_mixed_fraction_numerators_as_exponents() {
         "70ae20eae453381732868eb65ef868bea7bbd3c36e2774401ccb52e2b1539c0e",
     );
     let scripts = superscripts(&result, "at 4");
-    assert!(
-        !scripts.iter().any(|text| text.contains('1')),
-        "a mixed fraction numerator must have no exponent annotation"
+    assert_eq!(
+        scripts,
+        ["1", "1"],
+        "each mixed fraction numerator is raised beside its lowered denominator, never an exponent of the 4"
     );
     assert_eq!(
-        result.content.matches("1\n\nat 4<sub>2</sub>%.").count(),
+        result.content.matches("at 4<sup>1</sup> <sub>2</sub>%.").count(),
         2,
         "retain both complete legacy mixed rates, including their numerator and denominator"
     );

@@ -4989,10 +4989,12 @@ const TITLE_SCALE_FONT_RATIO: f32 = 1.5;
 /// than to a sentence fragment. The continuation-word guard exists for fragments a column
 /// break strands at heading size, but a line set at least half again above body size that
 /// opens with a capital is a title: 1710.02091's `A Bayesian spatial hierarchical model ...`
-/// was emitted as prose for its leading article. A lowercase opener is still a fragment.
+/// was emitted as prose for its leading article. A lowercase opener is still a fragment, and so
+/// is a full sentence: a line that ends in a sentence period is prose at any size.
 fn is_title_scale_capitalized_opener(text: &str, font_size: f32, body_font_size: f32) -> bool {
     body_font_size > 0.0
         && font_size >= body_font_size * TITLE_SCALE_FONT_RATIO
+        && !super::classify::ends_with_sentence_period(text)
         && text.trim_start().chars().next().is_some_and(char::is_uppercase)
 }
 

@@ -165,7 +165,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Ve
                     other => other,
                 })?;
                 let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_characters))
-                    .with_sizer((*tokenizer).clone())
+                    .with_sizer(tokenizer)
                     .with_overlap(config.overlap)
                     .map(|c| c.with_trim(config.trim))
                     .map_err(|e| crate::XbergError::validation(format!("Invalid chunking configuration: {}", e)))?;

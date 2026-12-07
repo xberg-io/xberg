@@ -82,6 +82,7 @@ pub(crate) fn string_from_utf8(bytes: Vec<u8>) -> Result<String, std::string::Fr
         #[allow(clippy::collapsible_if)]
         if simdutf8::basic::from_utf8(&bytes).is_ok() {
             #[allow(unsafe_code)]
+            // SAFETY: `from_utf8` on the line above just validated every byte of `bytes` as UTF-8. ~keep
             Ok(unsafe { String::from_utf8_unchecked(bytes) })
         } else {
             String::from_utf8(bytes)

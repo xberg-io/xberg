@@ -17,7 +17,7 @@ const EXPECTED: [&str; 10] = [
     "Parks and trails ........ 45 901,761 70,139",
     "Water service ......... 26 61,656 (3,409)",
     "Street repair.......... 16 181,811 126.32",
-    "Library hours .......... 28 801,525 54,396",
+    "Library hours.......... 28 801,525 54,396",
     "Fleet fuel............. 16 863,842 (5,273)",
     "Bridge paint........... 39 756,157 176.66",
 ];

@@ -105,6 +105,10 @@ pub(crate) fn open_file_bytes(path: &Path) -> Result<FileBytes> {
         let metadata = std::fs::metadata(path).map_err(crate::XbergError::from)?;
         if metadata.len() > MMAP_THRESHOLD_BYTES {
             let file = std::fs::File::open(path).map_err(crate::XbergError::from)?;
+            // SAFETY: the mapping is read-only and private to `FileBytes`. Memory-mapping is unsafe
+            // only because another process can truncate or rewrite the file while it is mapped:
+            // truncation makes a read past the new end fault with SIGBUS on Unix (see the
+            // function docs). Callers accept that contract; no code here writes the file. ~keep
             let mmap = unsafe { memmap2::Mmap::map(&file) }.map_err(crate::XbergError::from)?;
             return Ok(FileBytes {
                 inner: FileBytesInner::Mapped(mmap),

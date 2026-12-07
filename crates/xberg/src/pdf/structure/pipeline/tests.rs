@@ -9645,6 +9645,24 @@ fn finalize_paragraph_keeps_a_letterless_structure_tree_heading() {
     }
 }
 
+/// A full sentence ending in a period is prose even at display scale: the title-scale exemption
+/// from the continuation-word guard must not turn a page's lone 12pt sentence into a heading when
+/// the rest of the document is set smaller.
+#[test]
+fn finalize_paragraph_keeps_a_display_scale_sentence_as_prose() {
+    let heading_map = vec![(12.0, Some(1)), (8.0, None)];
+    let gap_info = crate::pdf::structure::classify::precompute_gap_info(&heading_map);
+    let sentence = seg_at(
+        "The second page contains a separate native paragraph about the town library.",
+        40.0,
+        720.0,
+        12.0,
+        false,
+    );
+    let para = finalize_paragraph(&[&sentence], &heading_map, &gap_info).expect("paragraph");
+    assert_eq!(para.heading_level, None);
+}
+
 /// 2212.11694 sets each word of its 14pt bold title as its own run on one baseline; the
 /// bold-title test counted runs, not visual lines, and the title stayed bold prose.
 #[test]

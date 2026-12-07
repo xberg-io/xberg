@@ -727,6 +727,173 @@ pub(super) fn execute_chunking(
     Ok(())
 }
 
+/// Chunks produced before Middle/Late post-processors run, so they can read `result.chunks`.
+///
+/// The pass leaves out the vector stages that do not shape chunk boundaries; the final pass
+/// attaches them once, to whichever chunks the result ends up with.
+#[cfg(feature = "chunking")]
+pub(super) struct ProvisionalChunks {
+    fingerprint: Option<Vec<ChunkFingerprint>>,
+    vector_stages: Option<ChunkVectorSplit>,
+}
+
+#[cfg(not(feature = "chunking"))]
+pub(super) struct ProvisionalChunks;
+
+#[cfg(feature = "chunking")]
+type ChunkFingerprint = (usize, usize, Option<u32>, Option<u32>, u64);
+
+/// `config` split into the chunking pass and the vector stages it leaves for afterwards.
+#[cfg(feature = "chunking")]
+struct ChunkVectorSplit {
+    chunking_pass: ExtractionConfig,
+    deferred: ExtractionConfig,
+}
+
+/// Split the chunk vector stages out of `config`, or `None` when it asks for none.
+///
+/// Dense embeddings stay in the chunking pass for the semantic chunker, whose boundaries come
+/// from them.
+#[cfg(feature = "chunking")]
+fn split_chunk_vectors(config: &ExtractionConfig) -> Option<ChunkVectorSplit> {
+    let chunking = config.chunking.as_ref()?;
+    if chunking.embedding.is_none() && chunking.sparse_embedding.is_none() && chunking.late_interaction.is_none() {
+        return None;
+    }
+    let boundaries_need_embedding = chunking.chunker_type == crate::chunking::ChunkerType::Semantic;
+    let mut chunking_pass = config.clone();
+    let mut deferred = config.clone();
+    if let Some(pass) = chunking_pass.chunking.as_mut() {
+        pass.sparse_embedding = None;
+        pass.late_interaction = None;
+        if !boundaries_need_embedding {
+            pass.embedding = None;
+        }
+    }
+    if let Some(later) = deferred.chunking.as_mut()
+        && boundaries_need_embedding
+    {
+        later.embedding = None;
+    }
+    Some(ChunkVectorSplit {
+        chunking_pass,
+        deferred,
+    })
+}
+
+#[cfg(feature = "chunking")]
+fn chunk_fingerprints(chunks: &[crate::types::Chunk]) -> Vec<ChunkFingerprint> {
+    use std::hash::{Hash, Hasher};
+    chunks
+        .iter()
+        .map(|chunk| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            chunk.content.hash(&mut hasher);
+            (
+                chunk.metadata.byte_start,
+                chunk.metadata.byte_end,
+                chunk.metadata.first_page,
+                chunk.metadata.last_page,
+                hasher.finish(),
+            )
+        })
+        .collect()
+}
+
+/// Copy classifications from `processed` onto the `fresh` chunk that covers the same text:
+/// the processed chunk overlapping it by more than half of its bytes.
+#[cfg(feature = "chunking")]
+fn carry_classifications(processed: &[crate::types::Chunk], fresh: &mut [crate::types::Chunk]) {
+    for chunk in fresh.iter_mut() {
+        let (start, end) = (chunk.metadata.byte_start, chunk.metadata.byte_end);
+        let overlap = |other: &crate::types::Chunk| {
+            end.min(other.metadata.byte_end)
+                .saturating_sub(start.max(other.metadata.byte_start))
+        };
+        let best = processed
+            .iter()
+            .filter(|other| !other.metadata.classifications.is_empty())
+            .max_by_key(|other| overlap(other));
+        if let Some(best) = best
+            && overlap(best) * 2 > end.saturating_sub(start)
+        {
+            chunk
+                .metadata
+                .classifications
+                .clone_from(&best.metadata.classifications);
+        }
+    }
+}
+
+/// Chunk ahead of Middle/Late post-processors when one of them is active, leaving out the
+/// vector stages the final pass attaches.
+pub(super) fn execute_provisional_chunking(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    heading_source_override: Option<&str>,
+    chunk_readers_active: bool,
+) -> Result<Option<ProvisionalChunks>> {
+    if !chunk_readers_active {
+        return Ok(None);
+    }
+    #[cfg(feature = "chunking")]
+    {
+        let vector_stages = split_chunk_vectors(config);
+        let pass_config = vector_stages.as_ref().map_or(config, |split| &split.chunking_pass);
+        execute_chunking(result, pass_config, heading_source_override)?;
+        let fingerprint = result.chunks.as_deref().map(chunk_fingerprints);
+        Ok(Some(ProvisionalChunks {
+            fingerprint,
+            vector_stages,
+        }))
+    }
+    #[cfg(not(feature = "chunking"))]
+    {
+        execute_chunking(result, config, heading_source_override)?;
+        Ok(Some(ProvisionalChunks))
+    }
+}
+
+/// Chunk the finished content for the result.
+///
+/// With a provisional pass behind it, chunks the post-processors saw and edited are kept when
+/// the text chunks the same way again, and their classifications follow the text otherwise.
+/// The vector stages the provisional pass left out run once, on the chunks the result keeps.
+pub(super) fn execute_final_chunking(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    heading_source_override: Option<&str>,
+    provisional: Option<ProvisionalChunks>,
+) -> Result<()> {
+    #[cfg(feature = "chunking")]
+    if let Some(provisional) = provisional {
+        let processed = result.chunks.take();
+        let pass_config = provisional
+            .vector_stages
+            .as_ref()
+            .map_or(config, |split| &split.chunking_pass);
+        execute_chunking(result, pass_config, heading_source_override)?;
+        if let Some(mut processed) = processed {
+            match result.chunks.as_mut() {
+                Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
+                    result.chunks = Some(processed);
+                }
+                Some(fresh) => carry_classifications(&processed, fresh),
+                None => result.chunks = Some(std::mem::take(&mut processed)),
+            }
+        }
+        if let Some(split) = provisional.vector_stages
+            && let Some(chunking) = split.deferred.chunking.as_ref()
+        {
+            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred);
+        }
+        return Ok(());
+    }
+    #[cfg(not(feature = "chunking"))]
+    let _ = provisional;
+    execute_chunking(result, config, heading_source_override)
+}
+
 /// Execute language detection if configured.
 pub(super) fn execute_language_detection(result: &mut ExtractedDocument, config: &ExtractionConfig) -> Result<()> {
     #[cfg(feature = "language-detection")]

@@ -59,7 +59,7 @@ pub(crate) fn parse_footnote_definitions(markdown: &str) -> Vec<FootnoteDefiniti
 
         let label = label_match.as_str().to_string();
         let mut content = content_match.as_str().to_string();
-        let def_offset = markdown.find(&format!("[^{}]:", label)).unwrap_or(0);
+        let def_offset = lines[i].as_ptr() as usize - markdown.as_ptr() as usize;
 
         let mut j = i + 1;
         while j < lines.len() {

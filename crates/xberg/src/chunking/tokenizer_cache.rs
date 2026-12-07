@@ -315,6 +315,16 @@ fn whitespace_token_estimate(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
+/// Registers `tokenizer` under the cache key `model` resolves to, so offline tests can drive
+/// the `ChunkSizing::Tokenizer { model }` path without network access.
+#[cfg(test)]
+pub(crate) fn seed_pretrained_for_test(model: &str, tokenizer: Arc<tokenizers::Tokenizer>) {
+    TOKENIZER_CACHE
+        .write()
+        .expect("tokenizer cache lock")
+        .insert(cache_key(&TokenizerSource::Pretrained(model)), tokenizer);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

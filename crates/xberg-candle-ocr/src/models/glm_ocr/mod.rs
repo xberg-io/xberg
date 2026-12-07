@@ -253,11 +253,15 @@ mod engine {
 
         #[allow(unsafe_code)]
         let vb = if model_files.len() == 1 {
+            // SAFETY: maps the SHA-256 verified safetensors file read-only. Nothing in xberg modifies
+            // the cache file while the model is alive; a concurrent truncation by another process
+            // would fault with SIGBUS on a later read, the contract of memory-mapped weights. ~keep
             unsafe {
                 VarBuilder::from_mmaped_safetensors(&[&model_files[0]], dtype, device)
                     .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to load safetensors: {}", e)))?
             }
         } else {
+            // SAFETY: same contract as the single-file branch, applied to every shard. ~keep
             unsafe {
                 let file_refs: Vec<&std::path::Path> = model_files.iter().map(|f| f.as_path()).collect();
                 VarBuilder::from_mmaped_safetensors(&file_refs, dtype, device)

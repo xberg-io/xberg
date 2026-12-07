@@ -887,10 +887,7 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[test]
 fn should_enable_explicit_layout_pages_from_default_native_settings_gh2255() {
-    let config = ExtractionConfig {
-        output_format: crate::core::config::OutputFormat::Markdown,
-        ..Default::default()
-    };
+    let config = ExtractionConfig::default();
     let input = ExtractInput::from_bytes(b"pdf input".to_vec(), "application/pdf", None);
     assert!(!config.use_layout_for_markdown);
     assert!(config.layout.is_none());
