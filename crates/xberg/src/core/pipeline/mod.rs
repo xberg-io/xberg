@@ -1978,17 +1978,26 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
         // from, so it carries the same normalized text as `content` (#3924). ~keep
         if let Some(document) = result.internal_document.as_mut() {
             for element in &mut document.elements {
-                nfc_annotated_text(&mut element.text, &mut element.annotations);
-                for value in element
-                    .attributes
-                    .iter_mut()
-                    .flat_map(|attributes| attributes.values_mut())
-                {
-                    nfc_in_place(value);
+                if !matches!(
+                    element.kind,
+                    crate::types::internal::ElementKind::Code | crate::types::internal::ElementKind::RawBlock
+                ) {
+                    nfc_annotated_text(&mut element.text, &mut element.annotations);
                 }
+                nfc_text_attributes(
+                    element
+                        .attributes
+                        .iter_mut()
+                        .flat_map(|attributes| attributes.iter_mut()),
+                );
             }
             for table in &mut document.tables {
                 nfc_table(table);
+            }
+        }
+        if let Some(structure) = result.document.as_mut() {
+            for node in &mut structure.nodes {
+                nfc_node(node);
             }
         }
     }
@@ -2004,6 +2013,20 @@ fn nfc_in_place(text: &mut String) {
     }
 }
 
+/// Attributes whose values are text for a reader; every other attribute (`src`, `href`,
+/// ids, styles, formats) is an identifier and keeps its exact bytes.
+#[cfg(feature = "quality")]
+const READABLE_ATTRIBUTES: [&str; 3] = ["alt", "title", "description"];
+
+#[cfg(feature = "quality")]
+fn nfc_text_attributes<'a, K: AsRef<str> + 'a>(attributes: impl Iterator<Item = (&'a K, &'a mut String)>) {
+    for (key, value) in attributes {
+        if READABLE_ATTRIBUTES.contains(&key.as_ref()) {
+            nfc_in_place(value);
+        }
+    }
+}
+
 #[cfg(feature = "quality")]
 fn table_is_nfc(table: &crate::types::Table) -> bool {
     unicode_normalization::is_nfc(&table.markdown)
@@ -2011,15 +2034,64 @@ fn table_is_nfc(table: &crate::types::Table) -> bool {
             .cells
             .iter()
             .flatten()
+            .chain(table.columns.iter().flatten())
             .all(|cell| unicode_normalization::is_nfc(cell))
 }
 
+/// Compose a table's text: markdown, cells and the header `columns` that `has_header_row`
+/// compares with the first row. `cell_styles` names styles and is left as is.
 #[cfg(feature = "quality")]
 fn nfc_table(table: &mut crate::types::Table) {
     nfc_in_place(&mut table.markdown);
-    for cell in table.cells.iter_mut().flatten() {
+    for cell in table
+        .cells
+        .iter_mut()
+        .flatten()
+        .chain(table.columns.iter_mut().flatten())
+    {
         nfc_in_place(cell);
     }
+}
+
+/// Compose a document structure node's reader-facing text with its annotations. Code, raw
+/// blocks, formulas, metadata entries, keys, kinds and `src` keep their exact bytes.
+#[cfg(feature = "quality")]
+fn nfc_node(node: &mut crate::types::document_structure::DocumentNode) {
+    use crate::types::document_structure::NodeContent;
+    match &mut node.content {
+        NodeContent::Title { text }
+        | NodeContent::Heading { text, .. }
+        | NodeContent::Paragraph { text }
+        | NodeContent::ListItem { text }
+        | NodeContent::Footnote { text }
+        | NodeContent::Comment { text }
+        | NodeContent::Citation { text, .. } => nfc_annotated_text(text, &mut node.annotations),
+        NodeContent::Table { grid } => {
+            for cell in &mut grid.cells {
+                nfc_in_place(&mut cell.content);
+            }
+        }
+        NodeContent::Image { description, .. } => description.iter_mut().for_each(nfc_in_place),
+        NodeContent::Group {
+            label, heading_text, ..
+        } => label.iter_mut().chain(heading_text.iter_mut()).for_each(nfc_in_place),
+        NodeContent::Slide { title, .. } | NodeContent::Admonition { title, .. } => {
+            title.iter_mut().for_each(nfc_in_place);
+        }
+        NodeContent::DefinitionItem { term, definition } => {
+            nfc_in_place(term);
+            nfc_in_place(definition);
+        }
+        NodeContent::List { .. }
+        | NodeContent::Code { .. }
+        | NodeContent::Quote
+        | NodeContent::Formula { .. }
+        | NodeContent::PageBreak
+        | NodeContent::DefinitionList
+        | NodeContent::RawBlock { .. }
+        | NodeContent::MetadataBlock { .. } => {}
+    }
+    nfc_text_attributes(node.attributes.iter_mut().flat_map(|attributes| attributes.iter_mut()));
 }
 
 /// NFC `text` and move its annotations' byte ranges with it, as `remap_entity_spans_after_nfc`

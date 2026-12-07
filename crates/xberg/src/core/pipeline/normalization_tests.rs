@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::config::OutputFormat;
 use crate::types::builder::superscript;
+use crate::types::document_structure::{DocumentNode, DocumentStructure, GridCell, NodeContent, TableGrid};
 use crate::types::internal_builder::InternalDocumentBuilder;
 
 const HEADING: &str = "Cafe\u{301}";
@@ -274,6 +275,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     let table = crate::types::tables::Table {
         cells: vec![vec!["ha\u{303}lf".to_owned()]],
         markdown: "| ha\u{303}lf |".to_owned(),
+        columns: Some(vec!["ha\u{303}lf".to_owned()]),
         ..Default::default()
     };
     let mut page = nfc_page("Caf\u{e9}", None);
@@ -283,6 +285,10 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
         .attributes
         .get_or_insert_with(Default::default)
         .insert("title".to_owned(), "Cafe\u{301}".to_owned());
+    document.elements[0]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert("src".to_owned(), "cafe\u{301}.png".to_owned());
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
         tables: vec![table],
@@ -296,10 +302,144 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
         assert_eq!(table.markdown, "| h\u{e3}lf |");
+        assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
+        assert!(table.has_header_row());
     }
     let attributes = result.internal_document.unwrap().elements[0]
         .attributes
         .clone()
         .unwrap();
     assert_eq!(attributes["title"], "Caf\u{e9}");
+    assert_eq!(attributes["src"], "cafe\u{301}.png");
+}
+
+#[test]
+fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_paragraph("Cafe\u{301}", Vec::new(), Some(1), None);
+    builder.push_code("s = \"e\u{301}\"", Some("python"), Some(1), None);
+    builder.push_raw_block("html", "<p>e\u{301}</p>", Some(1));
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        internal_document: Some(builder.build()),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let texts: Vec<String> = result
+        .internal_document
+        .unwrap()
+        .elements
+        .into_iter()
+        .map(|element| element.text)
+        .collect();
+    assert_eq!(texts, ["Caf\u{e9}", "s = \"e\u{301}\"", "<p>e\u{301}</p>"]);
+}
+
+fn structure_node(content: NodeContent, annotations: Vec<crate::types::TextAnnotation>) -> DocumentNode {
+    DocumentNode {
+        id: String::new(),
+        content,
+        parent: None,
+        children: vec![],
+        content_layer: Default::default(),
+        page: Some(1),
+        page_end: None,
+        bbox: None,
+        annotations,
+        attributes: None,
+    }
+}
+
+#[test]
+fn normalize_nfc_composes_the_document_structure_like_the_elements() {
+    let mut structure = DocumentStructure::new();
+    structure.nodes = vec![
+        structure_node(
+            NodeContent::Paragraph {
+                text: format!("e\u{301}{BODY}"),
+            },
+            vec![superscript(4, 5)],
+        ),
+        structure_node(
+            NodeContent::Table {
+                grid: TableGrid {
+                    rows: 1,
+                    cols: 1,
+                    cells: vec![GridCell {
+                        content: "ha\u{303}lf".to_owned(),
+                        row: 0,
+                        col: 0,
+                        row_span: 1,
+                        col_span: 1,
+                        is_header: false,
+                        bbox: None,
+                        heading_level: None,
+                        style_name: None,
+                    }],
+                },
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::Code {
+                text: "e\u{301}".to_owned(),
+                language: None,
+            },
+            Vec::new(),
+        ),
+    ];
+    let mut result = ExtractedDocument {
+        content: "\u{e9}".into(),
+        document: Some(structure),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let nodes = result.document.unwrap().nodes;
+    let NodeContent::Paragraph { text } = &nodes[0].content else {
+        panic!("{:?}", nodes[0].content);
+    };
+    assert_eq!(*text, format!("\u{e9}{BODY}"));
+    assert_eq!((nodes[0].annotations[0].start, nodes[0].annotations[0].end), (3, 4));
+    let NodeContent::Table { grid } = &nodes[1].content else {
+        panic!("{:?}", nodes[1].content);
+    };
+    assert_eq!(grid.cells[0].content, "h\u{e3}lf");
+    assert_eq!(
+        nodes[2].content,
+        NodeContent::Code {
+            text: "e\u{301}".to_owned(),
+            language: None
+        }
+    );
+}
+
+fn remapped(text: &str, start: u32, end: u32) -> (String, u32, u32) {
+    let mut text = text.to_owned();
+    let mut annotations = [superscript(start, end)];
+    nfc_annotated_text(&mut text, &mut annotations);
+    (text, annotations[0].start, annotations[0].end)
+}
+
+#[test]
+fn annotation_ending_between_a_letter_and_its_accent_grows_over_the_accent() {
+    assert_eq!(remapped("e\u{301}x", 0, 1), ("\u{e9}x".to_owned(), 0, 2));
+}
+
+#[test]
+fn annotation_starting_between_a_letter_and_its_accent_grows_over_the_letter() {
+    assert_eq!(remapped("e\u{301}x", 1, 4), ("\u{e9}x".to_owned(), 0, 3));
+}
+
+#[test]
+fn annotation_ending_at_the_text_end_ends_at_the_composed_end() {
+    assert_eq!(remapped("Cafe\u{301}", 0, 6), ("Caf\u{e9}".to_owned(), 0, 5));
+}
+
+#[test]
+fn zero_length_annotation_stays_zero_length() {
+    assert_eq!(remapped("e\u{301}x", 3, 3), ("\u{e9}x".to_owned(), 2, 2));
 }
