@@ -139,7 +139,7 @@
 /// Invalidate cached HTML, EPUB and email results that lacked the HTML conversion's warnings, such as nodes skipped past the depth limit (#3919). ~keep
 /// Invalidate cached PDFs whose paragraphs set apart by space-after at a loose line pitch were merged (#3906). ~keep
 /// Invalidate cached PDFs that dropped a page's placed region shown in codes holding no ASCII word (#3921). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
