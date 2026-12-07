@@ -2,7 +2,7 @@ use super::*;
 use crate::structure::spatial_table_detector::{
     DEFAULT_MAX_TABLE_COLUMNS, MAX_SOURCE_SPANNED_COLUMNS, PaintedCellOwnership, SharedLineGeometry,
     TableDetectionConfig, TableStrategy, certify_source_spanned_wide_table, detect_tables_with_line_ownership,
-    detect_tables_without_painted_recovery, source_spanned_rules_present, source_spanned_work_fits,
+    detect_tables_without_painted_recovery, every_cell_closed, source_spanned_rules_present, source_spanned_work_fits,
 };
 use crate::structure::table_extractor::Table;
 
@@ -180,7 +180,7 @@ impl PdfDocument {
             let (mut tables, ownership) = detect_tables_with_line_ownership(spans, lines, config, &shared);
             let mut wide_ownership = None;
             tables.retain(|table| {
-                is_public_ruled_table(table) || {
+                is_public_ruled_table(table, lines) || {
                     let certified = wide_ruled_ownership(table, config, spans, lines, page_bounds);
                     let admitted = certified.is_some();
                     wide_ownership = certified.or(wide_ownership.take());
@@ -226,13 +226,14 @@ fn replace_collapsed_grids<const N: usize>(
     page: usize,
     configs: [&TableDetectionConfig; N],
     results: &mut [RuledSourceTables; N],
+    lines: &[crate::elements::PathContent],
 ) {
     for (config, (tables, ownership)) in configs.into_iter().zip(results) {
         if is_line_only(config)
             && ownership.is_none()
             && let [ordinary] = tables.as_mut_slice()
             && let Some(recovered) = super::body_paint::replace_collapsed(document, page, config, ordinary)
-            && is_public_ruled_table(&recovered)
+            && is_public_ruled_table(&recovered, lines)
         {
             *ordinary = recovered;
         }
@@ -248,7 +249,7 @@ fn recover_empty_ruled_routes<const N: usize>(
     page_bounds: impl FnOnce() -> Option<crate::geometry::Rect>,
 ) {
     if results.iter().any(|(tables, _)| !tables.is_empty()) {
-        replace_collapsed_grids(document, page, configs, results);
+        replace_collapsed_grids(document, page, configs, results, sources.1);
         return;
     }
     let (Some(config), Some(last)) = (configs.last().copied(), results.last_mut()) else {
@@ -338,8 +339,12 @@ fn within_page(table: &Table, page: Option<crate::geometry::Rect>) -> bool {
         .is_some_and(|(table, page)| page.contains_rect(&table))
 }
 
-fn is_public_ruled_table(table: &Table) -> bool {
-    table.is_real_grid() && !looks_like_prose_table(table)
+/// Whether a ruled detection is a real grid that does not read as prose. A grid whose every
+/// cell painted rules close is judged without the lowercase-start signal, whose premise (a
+/// column boundary inferred mid-clause) a drawn cell edge rules out.
+fn is_public_ruled_table(table: &Table, lines: &[crate::elements::PathContent]) -> bool {
+    table.is_real_grid()
+        && (!looks_like_prose_table(table) || (!looks_like_prose_closed_grid(table) && every_cell_closed(table, lines)))
 }
 
 fn certify_empty_legacy_routes<const N: usize>(
@@ -357,7 +362,7 @@ fn certify_empty_legacy_routes<const N: usize>(
         && configs.iter().all(|config| {
             !detect_tables_without_painted_recovery(spans, lines, config, shared)
                 .iter()
-                .any(is_public_ruled_table)
+                .any(|table| is_public_ruled_table(table, lines))
         })
     {
         for evidence in candidates {
@@ -373,3 +378,7 @@ mod wide_admission_tests;
 #[cfg(test)]
 #[path = "source_ownership/ruling_gate_tests.rs"]
 mod ruling_gate_tests;
+
+#[cfg(test)]
+#[path = "source_ownership/closed_grid_tests.rs"]
+mod closed_grid_tests;

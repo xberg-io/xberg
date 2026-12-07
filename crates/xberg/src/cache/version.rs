@@ -130,7 +130,8 @@
 /// Invalidate cached PDFs whose running margin lines and cropped-page frames were misjudged (#3757, #3689). ~keep
 /// Invalidate cached PDFs with unruled header-over-one-row tables, list continuations, formulas and underscores read differently (#3652, #3682). ~keep
 /// Invalidate cached PDFs whose Symbol bracket pieces and math spans were decoded differently (#3685, #3686, #3687). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 36;
+/// Invalidate cached PDFs whose tagged tables were not read from the structure tree and whose closed ruled grids were rejected as prose (#3903). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

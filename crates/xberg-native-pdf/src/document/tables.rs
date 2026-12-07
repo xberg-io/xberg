@@ -591,6 +591,89 @@ impl PdfDocument {
             .collect())
     }
 
+    /// Extract the tables a tagged PDF's structure tree declares on a page
+    /// (ISO 32000-1:2008 §14.8.4.3.4), each cell filled from the page's spans by MCID.
+    ///
+    /// Empty for an untagged document, for one whose `/MarkInfo /Suspects` is true, and
+    /// for a page with no `Table` element. A tagged table carries its rows and header
+    /// roles but not `/ColSpan` or `/RowSpan`, which the structure parser does not read.
+    pub fn extract_tagged_tables(&self, page_index: usize) -> Result<Vec<crate::structure::table_extractor::Table>> {
+        let Some(struct_tree) = self.struct_tree_trustworthy() else {
+            return Ok(Vec::new());
+        };
+        if self
+            .table_elements_by_page(&struct_tree)
+            .get(&(page_index as u32))
+            .is_none_or(Vec::is_empty)
+        {
+            return Ok(Vec::new());
+        }
+        let spans = self.extract_spans(page_index)?;
+        Ok(self.structure_tree_page_tables(page_index, &struct_tree, &spans))
+    }
+
+    fn table_elements_by_page(
+        &self,
+        struct_tree: &crate::structure::StructTreeRoot,
+    ) -> Arc<HashMap<u32, Vec<Arc<crate::structure::StructElem>>>> {
+        let mut cache = self.table_elements_cache.lock_or_recover();
+        Arc::clone(cache.get_or_insert_with(|| {
+            Arc::new(crate::structure::table_extractor::find_table_elements_all_pages_shared(
+                struct_tree,
+            ))
+        }))
+    }
+
+    /// The non-empty tables `struct_tree` declares on a page, built from that page's `spans`.
+    /// A table without its own bounding box gets the union of the spans its cells own.
+    fn structure_tree_page_tables(
+        &self,
+        page_index: usize,
+        struct_tree: &crate::structure::StructTreeRoot,
+        spans: &[TextSpan],
+    ) -> Vec<crate::structure::Table> {
+        let by_page = self.table_elements_by_page(struct_tree);
+        let table_elems: &[Arc<crate::structure::StructElem>] =
+            by_page.get(&(page_index as u32)).map(Vec::as_slice).unwrap_or_default();
+        let mut tables = Vec::new();
+        for table_elem in table_elems {
+            match crate::structure::extract_table_from_spans_on_page(table_elem, spans, Some(page_index as u32)) {
+                Ok(mut table) if !table.is_empty() => {
+                    if table.bbox.is_none() {
+                        let all_mcids: HashSet<u32> = table
+                            .rows
+                            .iter()
+                            .flat_map(|r| r.cells.iter().flat_map(|c| c.mcids.iter().copied()))
+                            .collect();
+                        if !all_mcids.is_empty() {
+                            let mut min_x = f32::INFINITY;
+                            let mut min_y = f32::INFINITY;
+                            let mut max_x = f32::NEG_INFINITY;
+                            let mut max_y = f32::NEG_INFINITY;
+                            for span in spans {
+                                if let Some(mcid) = span.mcid
+                                    && all_mcids.contains(&mcid)
+                                {
+                                    min_x = min_x.min(span.bbox.x);
+                                    min_y = min_y.min(span.bbox.y);
+                                    max_x = max_x.max(span.bbox.x + span.bbox.width);
+                                    max_y = max_y.max(span.bbox.y + span.bbox.height);
+                                }
+                            }
+                            if min_x < max_x && min_y < max_y {
+                                table.bbox =
+                                    Some(crate::geometry::Rect::new(min_x, min_y, max_x - min_x, max_y - min_y));
+                            }
+                        }
+                    }
+                    tables.push(table);
+                }
+                _ => {}
+            }
+        }
+        tables
+    }
+
     /// Extract tables from a page using structure tree and spatial detection.
     ///
     /// Tries two strategies in order:
@@ -630,66 +713,14 @@ impl PdfDocument {
             }
         };
         if let Some(ref struct_tree) = struct_tree_opt {
-            let by_page = {
-                let mut cache = self.table_elements_cache.lock_or_recover();
-                Arc::clone(cache.get_or_insert_with(|| {
-                    Arc::new(crate::structure::table_extractor::find_table_elements_all_pages_shared(
-                        struct_tree,
-                    ))
-                }))
-            };
-            let table_elems: &[Arc<crate::structure::StructElem>] =
-                by_page.get(&(page_index as u32)).map(Vec::as_slice).unwrap_or_default();
-            if !table_elems.is_empty() {
-                let mut tables = Vec::new();
-                for table_elem in table_elems {
-                    match crate::structure::extract_table_from_spans_on_page(table_elem, spans, Some(page_index as u32))
-                    {
-                        Ok(mut table) if !table.is_empty() => {
-                            if table.bbox.is_none() {
-                                let all_mcids: HashSet<u32> = table
-                                    .rows
-                                    .iter()
-                                    .flat_map(|r| r.cells.iter().flat_map(|c| c.mcids.iter().copied()))
-                                    .collect();
-                                if !all_mcids.is_empty() {
-                                    let mut min_x = f32::INFINITY;
-                                    let mut min_y = f32::INFINITY;
-                                    let mut max_x = f32::NEG_INFINITY;
-                                    let mut max_y = f32::NEG_INFINITY;
-                                    for span in spans {
-                                        if let Some(mcid) = span.mcid
-                                            && all_mcids.contains(&mcid)
-                                        {
-                                            min_x = min_x.min(span.bbox.x);
-                                            min_y = min_y.min(span.bbox.y);
-                                            max_x = max_x.max(span.bbox.x + span.bbox.width);
-                                            max_y = max_y.max(span.bbox.y + span.bbox.height);
-                                        }
-                                    }
-                                    if min_x < max_x && min_y < max_y {
-                                        table.bbox = Some(crate::geometry::Rect::new(
-                                            min_x,
-                                            min_y,
-                                            max_x - min_x,
-                                            max_y - min_y,
-                                        ));
-                                    }
-                                }
-                            }
-                            tables.push(table);
-                        }
-                        _ => {}
-                    }
-                }
-                if !tables.is_empty() {
-                    tracing::debug!(target: LOG_TARGET,
-                        "Found {} table(s) via structure tree for page {}",
-                        tables.len(),
-                        page_index
-                    );
-                    return tables;
-                }
+            let tables = self.structure_tree_page_tables(page_index, struct_tree, spans);
+            if !tables.is_empty() {
+                tracing::debug!(target: LOG_TARGET,
+                    "Found {} table(s) via structure tree for page {}",
+                    tables.len(),
+                    page_index
+                );
+                return tables;
             }
         }
 

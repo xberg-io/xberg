@@ -1673,6 +1673,19 @@ fn first_in_use_uncompressed(xref: &crate::xref::CrossRefTable) -> Option<Object
 /// IRS forms, and the CJK traffic-volume grid all stay well below both
 /// bars.
 pub(crate) fn looks_like_prose_table(table: &crate::structure::Table) -> bool {
+    prose_table_signals(table, true)
+}
+
+/// [`looks_like_prose_table`] without the lowercase-start signal, for a grid whose cells
+/// painted rules close on all four sides. That signal reads a column boundary that fell
+/// mid-clause; a rule drawn at every cell edge is a boundary the producer set, so a value
+/// such as `ca. 6 Wochen` is a cell, not a continuation fragment (#3903). The sentence-tail
+/// and leader signals still apply.
+pub(crate) fn looks_like_prose_closed_grid(table: &crate::structure::Table) -> bool {
+    prose_table_signals(table, false)
+}
+
+fn prose_table_signals(table: &crate::structure::Table, count_lower_starts: bool) -> bool {
     let mut total = 0usize;
     let mut sentence_tails = 0usize;
     let mut lower_starts = 0usize;
@@ -1689,7 +1702,8 @@ pub(crate) fn looks_like_prose_table(table: &crate::structure::Table) -> bool {
             {
                 sentence_tails += 1;
             }
-            if let Some(first) = trimmed.chars().next()
+            if count_lower_starts
+                && let Some(first) = trimmed.chars().next()
                 && first.is_ascii_lowercase()
             {
                 lower_starts += 1;
@@ -1714,6 +1728,7 @@ pub(crate) fn looks_like_prose_table(table: &crate::structure::Table) -> bool {
     if prose {
         tracing::debug!(
             check = "looks_like_prose_table",
+            count_lower_starts,
             tail_ratio,
             tail_limit = 0.12,
             lower_ratio,
