@@ -177,6 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** the frames of a multi-frame TIFF share one `ocr.vlm_escalation_max_pages` allowance, as the pages of a PDF do, and each frame counts as one page. A 4-frame TIFF with an allowance of 1 sends one frame to the VLM provider instead of four, the other frames keep their local OCR text, and the skip warning names the page of each refused frame instead of page 1. (#3781)
 - **ocr:** a short line repeated in the body of scanned pages, such as a form label, is kept with OCR forced. The cross-page furniture pass of the document-wide heading pass compared OCR boxes in raster pixels with page heights in points, so almost every line counted as a top-margin line and a repeated short one could be dropped as running page furniture (#3898).
 - **pdf:** a line whose fields are separated by middle dots (U+00B7), such as the return address of a German letter (`Stadt Musterstadt · Marktplatz 1 · 12345 Musterstadt`) or a footer, stays one line of text instead of a paragraph followed by list items. A middle dot that opens a line still marks a list item, and bullets (`•`) inside a line still split it into items. (#3905)
+- **pdf:** a line that opens with a German date (`14. März: Tag der offenen Tür`, also `Jänner` and the usual month abbreviations) is text, not a one-item ordered list numbered from the day with `<!-- end list -->` between such lines. A number above 31 or a word other than a month still opens a numbered item, as in `1. Item`. (#3904)
 
 ## [1.5.5] - 2026-11-30
 
