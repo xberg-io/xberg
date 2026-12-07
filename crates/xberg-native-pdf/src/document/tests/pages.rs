@@ -42,18 +42,28 @@ fn unselected_radio_does_not_load_a_skipped_widget() {
 }
 
 fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u32) -> crate::extractors::FieldValue {
-    use crate::extractors::FormExtractor;
+    let field = format!("/V /Yes /Ff {flags} {kids}");
+    limited_button_value(button_document(&field, appearance, sibling))
+}
 
+fn button_document(field: &str, appearance: &str, sibling: &str) -> PdfDocument {
     let pdf = super::common::pdf_from_objects(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 10 10] >>",
         "<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
-        &format!("<< /FT /Btn /V /Yes /Ff {flags} {kids} >>"),
+        &format!("<< /FT /Btn {field} >>"),
         &format!("<< /T (visible) /Subtype /Widget /Parent 5 0 R {appearance} >>"),
         sibling,
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /ObjStm /N 1 /First 5 /Length 9 >>\nstream\n20 0 null\nendstream",
     ]);
-    let mut doc = PdfDocument::from_bytes(pdf).unwrap();
+    PdfDocument::from_bytes(pdf).unwrap()
+}
+
+fn limited_button_value(mut doc: PdfDocument) -> crate::extractors::FieldValue {
+    use crate::extractors::FormExtractor;
+
     assert_eq!(doc.limit_pages(1).unwrap(), Some(2));
     FormExtractor::extract_visible_page_fields(&doc)
         .unwrap()
@@ -61,6 +71,82 @@ fn visible_checkbox_value(kids: &str, appearance: &str, sibling: &str, flags: u3
         .find(|field| field.name == "visible")
         .unwrap()
         .value
+}
+
+#[test]
+fn button_evidence_exclusive_radio_requires_one_candidate() {
+    use crate::extractors::FieldValue;
+    let ap = "/AP << /N << /Yes 8 0 R >> >>";
+    let sibling = format!("<< /Parent 5 0 R /Subtype /Widget {ap} >>");
+    let kids = "/Kids [6 0 R 7 0 R]";
+    assert!(matches!(
+        visible_checkbox_value(kids, ap, &sibling, 1 << 15),
+        FieldValue::None
+    ));
+    assert!(matches!(
+        visible_checkbox_value(kids, ap, &sibling, (1 << 15) | (1 << 25)),
+        FieldValue::Boolean(true)
+    ));
+}
+
+#[test]
+fn button_evidence_index_respects_explicit_appearances() {
+    use crate::extractors::FieldValue;
+    let field = "/Kids [6 0 R 7 0 R] /V /0 /Opt [(A) (B)]";
+    for (states, expected) in [
+        ("/Off 8 0 R", FieldValue::None),
+        ("/0 8 0 R", FieldValue::Name("0".into())),
+    ] {
+        let ap = format!("/AP << /N << {states} >> >>");
+        let value = limited_button_value(button_document(field, &ap, "<< /AS /Off >>"));
+        assert_eq!(value, expected, "{states}");
+    }
+}
+
+#[test]
+fn button_evidence_invalid_options_are_not_absent_options() {
+    use crate::extractors::FieldValue;
+    for opt in ["17", "99 0 R"] {
+        let field = format!("/Kids [6 0 R 7 0 R] /V /2 /Opt {opt}");
+        assert!(matches!(
+            limited_button_value(button_document(&field, "", "<< /AS /Off >>")),
+            FieldValue::None
+        ));
+    }
+}
+
+#[test]
+fn button_evidence_named_value_requires_group_membership() {
+    assert!(matches!(
+        visible_checkbox_value("/Kids [7 0 R]", "", "<< /AS /Off >>", 0),
+        crate::extractors::FieldValue::None
+    ));
+}
+
+#[test]
+fn button_evidence_named_appearance_requires_stream() {
+    use crate::extractors::FieldValue;
+    for (entry, expected) in [
+        ("null", FieldValue::None),
+        ("99 0 R", FieldValue::None),
+        ("8 0 R", FieldValue::Boolean(true)),
+    ] {
+        let ap = format!("/AP << /N << /Yes {entry} >> >>");
+        let value = visible_checkbox_value("/Kids [6 0 R 7 0 R]", &ap, "<< /AS /Yes >>", 0);
+        assert_eq!(value, expected, "{entry}");
+    }
+}
+
+#[test]
+fn button_evidence_compressed_null_must_exist_in_object_stream() {
+    use crate::{extractors::FieldValue, xref::XRefEntry};
+    for (id, expected) in [(20, FieldValue::Boolean(true)), (21, FieldValue::None)] {
+        let sibling = format!("<< /AS {id} 0 R >>");
+        let mut doc = button_document("/Kids [6 0 R 7 0 R] /V /Yes", "", &sibling);
+        doc.xref.add_entry(id, XRefEntry::compressed(9, 0));
+        let value = limited_button_value(doc);
+        assert_eq!(value, expected, "compressed object {id}");
+    }
 }
 
 #[test]

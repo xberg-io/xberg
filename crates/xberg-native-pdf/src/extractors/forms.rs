@@ -21,21 +21,36 @@ thread_local! {
 
 /// Where a button field's /V can be attributed when a widget omits /AS.
 enum ButtonSelection {
-    NamedAppearance { value: String, allow_unknown: bool },
+    NamedAppearance {
+        value: String,
+        allow_unknown: bool,
+        members: Option<HashSet<ObjectRef>>,
+    },
     NoInheritance,
-    IndexedWidget { widget: ObjectRef, value: String },
+    IndexedWidget {
+        widget: ObjectRef,
+        value: String,
+    },
 }
 
 impl ButtonSelection {
     fn inherited_name(&self, doc: &PdfDocument, widget: ObjectRef, appearance: Option<&Object>) -> Option<&str> {
         match self {
-            Self::NamedAppearance { value, allow_unknown } => appearance
-                .map_or(*allow_unknown, |ap| normal_appearance_supports(doc, ap, value))
+            Self::NamedAppearance {
+                value,
+                allow_unknown,
+                members,
+            } if members.as_ref().is_none_or(|kids| kids.contains(&widget)) => appearance
+                .map_or(*allow_unknown, |ap| {
+                    normal_appearance_supports(doc, ap, value) == Some(true)
+                })
                 .then_some(value.as_str()),
             Self::IndexedWidget {
                 widget: selected,
                 value,
-            } if *selected == widget => Some(value),
+            } if *selected == widget => appearance
+                .is_none_or(|ap| normal_appearance_supports(doc, ap, value) != Some(false))
+                .then_some(value.as_str()),
             _ => None,
         }
     }
@@ -43,7 +58,7 @@ impl ButtonSelection {
 
 /// A normal appearance stream does not enumerate states. Only a state dictionary
 /// can tell us whether this widget supports the named value.
-fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &str) -> bool {
+fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &str) -> Option<bool> {
     let resolved_ap = appearance.as_reference().and_then(|r| doc.load_object_shared(r).ok());
     let Some(normal) = resolved_ap
         .as_deref()
@@ -51,10 +66,17 @@ fn normal_appearance_supports(doc: &PdfDocument, appearance: &Object, value: &st
         .as_dict()
         .and_then(|ap| ap.get("N"))
     else {
-        return false;
+        return Some(false);
     };
     let resolved_normal = normal.as_reference().and_then(|r| doc.load_object_shared(r).ok());
-    matches!(resolved_normal.as_deref().unwrap_or(normal), Object::Dictionary(states) if states.contains_key(value))
+    match resolved_normal.as_deref().unwrap_or(normal) {
+        Object::Stream { .. } => None,
+        Object::Dictionary(states) => Some(states.get(value).is_some_and(|state| {
+            let stream = state.as_reference().and_then(|r| doc.load_object_shared(r).ok());
+            matches!(stream.as_deref().unwrap_or(state), Object::Stream { .. })
+        })),
+        _ => Some(false),
+    }
 }
 
 /// Traversal state shared across one AcroForm field-tree walk. ~keep
@@ -498,8 +520,11 @@ impl FormExtractor {
         let digits = value.strip_prefix(['+', '-']).unwrap_or(&value);
         if !digits.is_empty()
             && digits.bytes().all(|byte| byte.is_ascii_digit())
-            && let Some(Object::Array(options)) = Self::inherited_attr(doc, dict, "Opt")
+            && let Some(options) = Self::lookup_inherited_attr(doc, dict, "Opt")
         {
+            let Ok(Object::Array(options)) = options else {
+                return ButtonSelection::NoInheritance;
+            };
             let Some(widget) = value
                 .parse::<usize>()
                 .ok()
@@ -511,37 +536,58 @@ impl FormExtractor {
             };
             return ButtonSelection::IndexedWidget { widget, value };
         }
-        // An explicit matching /AS on a sibling identifies the selected widget.
-        // Consult the widget dictionaries without opening skipped pages.
+        if !dict.contains_key("Kids") {
+            return ButtonSelection::NamedAppearance {
+                value,
+                allow_unknown: true,
+                members: None,
+            };
+        }
+        Self::named_button_selection(doc, &kids, value, flags)
+    }
+
+    fn named_button_selection(doc: &PdfDocument, kids: &[Object], value: String, flags: u32) -> ButtonSelection {
+        let exclusive = flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON == 0;
         let mut matching_sibling = false;
-        for kid in &kids {
-            let Some(widget) = kid
-                .as_reference()
-                .and_then(|reference| doc.load_object_shared(reference).ok())
-            else {
+        let mut candidates = HashSet::new();
+        for kid in kids {
+            let Some(reference) = kid.as_reference() else {
                 return ButtonSelection::NoInheritance;
             };
-            let Some(widget) = widget.as_dict() else {
+            let Ok(widget) = doc.load_object_shared(reference) else {
                 return ButtonSelection::NoInheritance;
             };
-            if let Some(state) = widget.get("AS") {
-                let name = match Self::resolve_button_state(doc, state) {
-                    Ok(Object::Null) => continue,
-                    Ok(Object::Name(name)) => name,
-                    _ => return ButtonSelection::NoInheritance,
-                };
-                if name == value {
-                    if flags & field_flags::RADIO != 0 && flags & field_flags::RADIOS_IN_UNISON == 0 {
-                        return ButtonSelection::NoInheritance;
+            let Some(dict) = widget.as_dict() else {
+                return ButtonSelection::NoInheritance;
+            };
+            match dict.get("AS").map(|state| Self::resolve_button_state(doc, state)) {
+                Some(Ok(Object::Name(name))) => {
+                    if name == value {
+                        if exclusive {
+                            return ButtonSelection::NoInheritance;
+                        }
+                        matching_sibling = true;
                     }
-                    // Shared selections still need a matching appearance on the retained widget.
-                    matching_sibling = true;
                 }
+                None | Some(Ok(Object::Null)) => {
+                    if !exclusive
+                        || dict
+                            .get("AP")
+                            .is_none_or(|ap| normal_appearance_supports(doc, ap, &value) == Some(true))
+                    {
+                        candidates.insert(reference);
+                        if exclusive && candidates.len() > 1 {
+                            return ButtonSelection::NoInheritance;
+                        }
+                    }
+                }
+                _ => return ButtonSelection::NoInheritance,
             }
         }
         ButtonSelection::NamedAppearance {
             value,
             allow_unknown: !matching_sibling,
+            members: Some(candidates),
         }
     }
 
@@ -760,8 +806,17 @@ impl FormExtractor {
         field_dict: &std::collections::HashMap<String, Object>,
         key: &str,
     ) -> Option<Object> {
+        Self::lookup_inherited_attr(doc, field_dict, key)?.ok()
+    }
+
+    // Preserve a present but unreadable attribute for callers that must reject it.
+    fn lookup_inherited_attr(
+        doc: &PdfDocument,
+        field_dict: &std::collections::HashMap<String, Object>,
+        key: &str,
+    ) -> Option<Result<Object>> {
         if let Some(value) = field_dict.get(key) {
-            return Self::resolve_object(doc, value).ok();
+            return Some(Self::resolve_object(doc, value));
         }
         let mut seen = HashSet::new();
         let mut parent = field_dict.get("Parent").cloned();
@@ -778,7 +833,7 @@ impl FormExtractor {
             };
             let dict = resolved.as_dict()?;
             if let Some(value) = dict.get(key) {
-                return Self::resolve_object(doc, value).ok();
+                return Some(Self::resolve_object(doc, value));
             }
             parent = dict.get("Parent").cloned();
         }
