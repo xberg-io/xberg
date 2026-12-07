@@ -1,7 +1,8 @@
-//! Issue #3929: lecture-slide code was written as `$...$` inline math. Code set in a typewriter
-//! font and statements closed by a semicolon are not math; a formula a Beamer slide sets in its
-//! sans text font, with no math font on the page, still is. The text sits inside a Form XObject,
-//! as on a `pdfpages` handout, whose spans name the form's font alias rather than its `/BaseFont`.
+//! Issue #3929: lecture-slide code was written as `$...$` inline math. A paragraph set entirely
+//! in a monospace font reads no inline math, and neither does an assignment closed by a semicolon
+//! that carries a cue of code; a formula a Beamer slide sets in its sans text font still reads as
+//! math. The text sits inside a Form XObject, as on a `pdfpages` handout, so the monospace test
+//! has to see the font the form's alias names.
 
 #![cfg(feature = "pdf")]
 
@@ -75,8 +76,10 @@ fn markdown(fonts: &[&str], lines: &[(usize, u32, u32, &str)]) -> String {
 
 const CODE: &str = "n = n - 1";
 
-/// A CMSY bullet item, then the one line `CODE` in `code_font` and a line of prose. Two or more
-/// monospace lines in a row are read as a code block, which reads no inline math either way.
+/// A bullet item, then the one line `CODE` in `code_font` and a line of prose. The bullet makes the
+/// line above `CODE` a list item, so `CODE` stands as a paragraph of its own; a slide's bullet is a
+/// CMSY glyph, which no longer bears on inline math. One line, because two or more monospace lines
+/// in a row are read as a code block, which reads no inline math either way.
 fn bullet_and_code(code_font: &str) -> String {
     markdown(
         &["NKMUHG+CMR10", "QWERTY+CMSY10", code_font],
@@ -90,7 +93,7 @@ fn bullet_and_code(code_font: &str) -> String {
 }
 
 #[test]
-fn code_in_a_typewriter_font_beside_a_math_font_bullet_is_not_math() {
+fn a_code_line_set_in_a_typewriter_font_is_not_math() {
     let markdown = bullet_and_code("ABCDEF+CMTT10");
     assert_eq!(markdown.matches('$').count(), 0, "{markdown}");
     assert!(markdown.contains(CODE), "{markdown}");
@@ -109,10 +112,10 @@ fn a_formula_a_beamer_slide_sets_in_its_sans_font_stays_math() {
 }
 
 #[test]
-fn statements_closed_by_a_semicolon_are_not_math() {
+fn declared_statements_closed_by_a_semicolon_are_not_math() {
     let markdown = markdown(
         &["DejaVuSans"],
-        &[(0, 72, 0, "int x = 512; int y = 200;"), (0, 72, 1, "rcs l1 = 50;")],
+        &[(0, 72, 0, "int x = 512; int y = 200;"), (0, 72, 1, "int l1 = 50;")],
     );
     assert_eq!(markdown.matches('$').count(), 0, "{markdown}");
 }
