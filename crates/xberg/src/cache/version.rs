@@ -131,6 +131,7 @@
 /// Invalidate cached PDFs with unruled header-over-one-row tables, list continuations, formulas and underscores read differently (#3652, #3682). ~keep
 /// Invalidate cached PDFs whose Symbol bracket pieces and math spans were decoded differently (#3685, #3686, #3687). ~keep
 /// Invalidate cached multi-frame TIFFs whose frames each took a fresh VLM escalation allowance (#3781). ~keep
+/// Invalidate cached markdown whose bullet items starting with a number and a period lost that number (#3904). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// Number of hex characters in the cache version tag.
