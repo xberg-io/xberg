@@ -1103,3 +1103,62 @@ fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
         "a page that draws no curve"
     );
 }
+
+#[test]
+fn a_chain_of_six_forms_is_refused_whatever_the_paint_order() {
+    let names = ["X1", "X2", "X3", "X4", "X5"];
+    let mut objects: Vec<(&str, String)> = (0..5)
+        .map(|index| {
+            let body = if index == 4 {
+                "0 0 1 1 re f".to_string()
+            } else {
+                format!("/{} Do", names[index + 1])
+            };
+            (names[index], form_with(&body))
+        })
+        .collect();
+    objects.push(("G", form_with("/X1 Do")));
+    assert!(followed(&page_with_forms("/X1 Do", &objects)), "a chain of five");
+    assert!(
+        !followed(&page_with_forms("/G Do /X1 Do", &objects)),
+        "the six-form chain painted first"
+    );
+    assert!(
+        !followed(&page_with_forms("/X1 Do /G Do", &objects)),
+        "the five-form chain painted first"
+    );
+}
+
+#[test]
+fn a_bounded_read_stops_past_the_form_visit_limit() {
+    let page = |paints: usize| page_with_forms(&"/X1 Do ".repeat(paints), &[("X1", form_with("q Q"))]);
+    let read = |doc: &PdfDocument, through_forms: bool| {
+        doc.bounded_page_local_read_passes(0, 1 << 20, 1_000_000, through_forms)
+            .unwrap()
+    };
+    let doc = page(16_384);
+    assert!(read(&doc, false) && read(&doc, true), "16,384 paints of a form");
+    let doc = page(16_385);
+    assert!(!read(&doc, false), "16,385 paints of a form, plain read");
+    assert!(!read(&doc, true), "16,385 paints of a form, followed read");
+}
+
+#[test]
+fn a_followed_read_reads_a_form_without_resources_in_each_scope_that_paints_it() {
+    // F has no Resources, so its `/A` is the A of whoever paints it: a fill on the page, a clipped fill in P. ~keep
+    let own = "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /F 5 0 R /A 8 0 R >> >> \
+               /Length 5 >>\nstream\n/F Do\nendstream";
+    let objects = [
+        ("F", form_with("/A Do")),
+        ("A", form_with("0 0 1 1 re f")),
+        ("P", own.to_string()),
+        ("B", form_with("0 0 1 1 re W n 0 0 1 1 re f")),
+    ];
+    assert!(followed(&page_with_forms("/F Do", &objects)), "F in the page's scope");
+    assert!(!followed(&page_with_forms("/P Do", &objects)), "F in P's scope");
+    assert!(!followed(&page_with_forms("/P Do /F Do", &objects)), "P painted first");
+    assert!(
+        !followed(&page_with_forms("/F Do /P Do", &objects)),
+        "F painted on the page first"
+    );
+}

@@ -59,22 +59,46 @@ enum FormRead {
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
 const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
 
-/// The bytes left to the forms of one bounded read, which every form it reads spends from, the
-/// operator limit that each form stream gets in full, and the forms a following read has entered.
+/// The resource scope that an XObject name resolves in: the page's, or the dictionary that holds the
+/// names of a form's own Resources. Forms that share one such dictionary share one scope.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FormScope {
+    Page,
+    Names(ObjectRef),
+}
+
+/// What the bounded read found for one XObject painted in one scope, kept for every later paint there.
+#[derive(Clone, Copy)]
+enum FormVerdict {
+    Image,
+    /// A form the read is inside. A form that paints itself passes here; the read that entered it decides.
+    Entered,
+    /// A form that passes, and the longest chain of forms it starts, itself included.
+    Form(usize),
+    Refused,
+}
+
+/// The work one bounded read may still do: the form paints and form stream bytes left in a page budget,
+/// and the operator limit that each form stream gets in full. It keeps the XObject names of each scope
+/// and the verdict of each XObject per scope, so a form is read once however often a scope paints it.
 struct BoundedFormRead {
-    bytes_left: usize,
+    budget: FormPathBudget,
     operator_limit: usize,
     read: FormRead,
-    seen: std::collections::HashSet<ObjectRef>,
+    scopes: HashMap<FormScope, std::rc::Rc<HashMap<String, ObjectRef>>>,
+    verdicts: HashMap<(ObjectRef, FormScope), FormVerdict>,
 }
 
 impl BoundedFormRead {
-    fn new(bytes_left: usize, operator_limit: usize, read: FormRead) -> Self {
+    fn new(byte_limit: usize, operator_limit: usize, read: FormRead) -> Self {
         Self {
-            bytes_left,
+            // The paints share the visit limit of the filled-path read and the streams share `byte_limit`;
+            // operators are limited per stream, not per page. ~keep
+            budget: FormPathBudget::new(MAX_FORM_VISITS_PER_PAGE, byte_limit, 0),
             operator_limit,
             read,
-            seen: std::collections::HashSet::new(),
+            scopes: HashMap::new(),
+            verdicts: HashMap::new(),
         }
     }
 }
@@ -84,7 +108,8 @@ impl PdfDocument {
     ///
     /// The read stops at a Form XObject whose own stream paints, so the paths it returns are complete.
     /// The page stream must fit `byte_limit`. The form streams read for it share one `byte_limit` between
-    /// them, and each stream, page or form, gets the full `operator_limit`.
+    /// them, and each stream, page or form, gets the full `operator_limit`. Every paint of a form spends one
+    /// of the form visits that [`Self::extract_paths`] allows a page.
     #[doc(hidden)]
     pub fn extract_bounded_page_local_paths(
         &self,
@@ -135,10 +160,7 @@ impl PdfDocument {
             return Ok(false);
         }
         let mut has_curve = false;
-        let mut page_resources = None;
-        // Each form is read once. All form streams together stay inside one byte limit; each form stream
-        // gets the full operator limit. ~keep
-        let mut form_verdicts: HashMap<String, bool> = HashMap::new();
+        let mut page_scope = None;
         let mut forms = BoundedFormRead::new(byte_limit, operator_limit, read);
         let supported = visit_complete_content_stream(&content, operator_limit, |op| {
             has_curve |= matches!(
@@ -148,15 +170,13 @@ impl PdfDocument {
             match op {
                 // An image paints no path, so the page-local paths stay complete. A form that paints
                 // nothing, such as a running header, leaves them complete too. ~keep
-                Operator::Do { name } => page_resources
-                    .get_or_insert_with(|| self.get_page_resources(page_index).ok())
-                    .as_ref()
-                    .is_some_and(|resources| {
-                        self.is_image_xobject(resources, &name)
-                            || *form_verdicts
-                                .entry(name.clone())
-                                .or_insert_with(|| self.read_form(resources, &name, &mut forms, 0))
-                    }),
+                Operator::Do { name } => {
+                    let scope = *page_scope.get_or_insert_with(|| {
+                        let resources = self.get_page_resources(page_index).ok()?;
+                        self.form_scope(FormScope::Page, &resources, &mut forms)
+                    });
+                    scope.is_some_and(|scope| self.paint_passes(scope, &name, &mut forms, 0).is_some())
+                }
                 Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
                 _ => true,
             }
@@ -164,89 +184,152 @@ impl PdfDocument {
         Ok(matches!(supported, Ok(true)) && has_curve)
     }
 
-    /// Whether the bounded read may pass the named XObject. Both reads pass a Form whose own stream paints
-    /// no path, shading, image or nested XObject, so that painting it adds nothing to the page's vector
-    /// paths. `FollowPainting` also passes a Form that paints, when it holds no inline image or clip and
-    /// each form it paints passes the same test, to a fixed depth.
-    fn read_form(
+    /// The scope of a resource dictionary, with its XObject names resolved once to the objects they name.
+    /// `owner` is the scope when neither the dictionary nor its XObject entry is an indirect object; `None`
+    /// when an indirect dictionary does not load.
+    fn form_scope(
         &self,
+        owner: FormScope,
         resources: &crate::object::Object,
-        name: &str,
+        forms: &mut BoundedFormRead,
+    ) -> Option<FormScope> {
+        let loaded;
+        let (mut scope, resources) = match resources.as_reference() {
+            Some(reference) => {
+                loaded = self.load_object_shared(reference).ok()?;
+                (FormScope::Names(reference), &*loaded)
+            }
+            None => (owner, resources),
+        };
+        let loaded_xobjects;
+        let xobjects = match resources.as_dict().and_then(|resources| resources.get("XObject")) {
+            Some(entry) => match entry.as_reference() {
+                Some(reference) => {
+                    scope = FormScope::Names(reference);
+                    loaded_xobjects = self.load_object_shared(reference).ok();
+                    loaded_xobjects.as_deref()
+                }
+                None => Some(entry),
+            },
+            None => None,
+        };
+        forms.scopes.entry(scope).or_insert_with(|| {
+            let names = xobjects
+                .and_then(|xobjects| xobjects.as_dict())
+                .map(|xobjects| {
+                    xobjects
+                        .iter()
+                        .filter_map(|(name, entry)| Some((name.clone(), entry.as_reference()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            std::rc::Rc::new(names)
+        });
+        Some(scope)
+    }
+
+    /// Whether the bounded read may pass the XObject that `name` names in `scope`, painted at `depth`
+    /// below the page, and the longest chain of forms it starts. Every paint of a form spends one form
+    /// visit. A chain passes only when it ends at most the fixed depth below the page, whatever order the
+    /// page paints its forms in.
+    fn paint_passes(&self, scope: FormScope, name: &str, forms: &mut BoundedFormRead, depth: usize) -> Option<usize> {
+        let reference = *forms.scopes.get(&scope)?.get(name)?;
+        // A form without Resources of its own resolves its names in the scope that paints it. ~keep
+        let key = (reference, scope);
+        let verdict = match forms.verdicts.get(&key) {
+            Some(&verdict) => verdict,
+            None => {
+                forms.verdicts.insert(key, FormVerdict::Entered);
+                let verdict = self.read_xobject(reference, scope, forms, depth);
+                forms.verdicts.insert(key, verdict);
+                verdict
+            }
+        };
+        let chain = match verdict {
+            FormVerdict::Image => return Some(0),
+            FormVerdict::Refused => return None,
+            FormVerdict::Entered => 0,
+            FormVerdict::Form(chain) => chain,
+        };
+        forms.budget.charge(1, 0, 0).ok()?;
+        (depth + chain <= MAX_FOLLOWED_FORM_DEPTH + 1).then_some(chain)
+    }
+
+    /// Both reads pass an image and a Form whose own stream paints no path, shading, image or nested
+    /// XObject, so that painting it adds nothing to the page's vector paths. `FollowPainting` also passes a
+    /// Form that paints, when it holds no inline image or clip and each XObject it paints passes the same
+    /// test.
+    fn read_xobject(
+        &self,
+        reference: ObjectRef,
+        inherited: FormScope,
         forms: &mut BoundedFormRead,
         depth: usize,
-    ) -> bool {
+    ) -> FormVerdict {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
 
-        let Some(entry) = resources
-            .as_dict()
-            .and_then(|resources| resources.get("XObject"))
-            .and_then(|xobjects| self.deref_object(xobjects))
-            .and_then(|xobjects| xobjects.as_dict()?.get(name).cloned())
-        else {
-            return false;
+        let Ok(object) = self.load_object_shared(reference) else {
+            return FormVerdict::Refused;
         };
-        let Some(reference) = entry.as_reference() else {
-            return false;
+        let crate::object::Object::Stream { ref dict, .. } = *object else {
+            return FormVerdict::Refused;
         };
+        match dict.get("Subtype").and_then(|subtype| subtype.as_name()) {
+            Some("Image") => return FormVerdict::Image,
+            Some("Form") if depth <= MAX_FOLLOWED_FORM_DEPTH => {}
+            _ => return FormVerdict::Refused,
+        }
+        let Ok(data) = self.decode_form_stream_with_limit(&object, reference, forms.budget.decoded_bytes) else {
+            return FormVerdict::Refused;
+        };
+        if forms.budget.charge(0, data.len(), 0).is_err() {
+            return FormVerdict::Refused;
+        }
         let follow = forms.read == FormRead::FollowPainting;
-        // A form already entered passes here: the read that entered it reaches its verdict, and a false
-        // verdict there ends the whole read, so this pass never hides a refused form. ~keep
-        if follow && !forms.seen.insert(reference) {
-            return true;
-        }
-        let Ok(form) = self.load_object(reference) else {
-            return false;
-        };
-        let crate::object::Object::Stream { ref dict, .. } = form else {
-            return false;
-        };
-        if dict.get("Subtype").and_then(|subtype| subtype.as_name()) != Some("Form") {
-            return false;
-        }
-        let Ok(data) = self.decode_form_stream_with_limit(&form, reference, forms.bytes_left) else {
-            return false;
-        };
-        // The decode refuses a stream longer than the bytes left, so this never saturates; the guard keeps
-        // the budget from wrapping if that decode ever returns more. ~keep
-        forms.bytes_left = forms.bytes_left.saturating_sub(data.len());
-        let nested_resources = dict
-            .get("Resources")
-            .and_then(|own| self.deref_object(own))
-            .unwrap_or_else(|| resources.clone());
-        let operator_limit = forms.operator_limit;
-        let paint_free = matches!(
-            visit_complete_content_stream(&data, operator_limit, |op| !matches!(
-                op,
-                Operator::Stroke
-                    | Operator::CloseStroke
-                    | Operator::Fill
-                    | Operator::FillEvenOdd
-                    | Operator::CloseFillStroke
-                    | Operator::FillStroke
-                    | Operator::FillStrokeEvenOdd
-                    | Operator::CloseFillStrokeEvenOdd
-                    | Operator::PaintShading { .. }
-                    | Operator::InlineImage { .. }
-                    | Operator::Do { .. }
-            )),
-            Ok(true)
-        );
-        if paint_free || !follow {
-            return paint_free;
-        }
-        matches!(
-            visit_complete_content_stream(&data, operator_limit, |op| match op {
+        let (mut paints, mut clips, mut nested) = (false, false, Vec::new());
+        let complete = visit_complete_content_stream(&data, forms.operator_limit, |op| {
+            match op {
                 Operator::Do { name } => {
-                    self.is_image_xobject(&nested_resources, &name)
-                        || (depth < MAX_FOLLOWED_FORM_DEPTH
-                            && self.read_form(&nested_resources, &name, forms, depth + 1))
+                    paints = true;
+                    nested.push(name);
                 }
-                Operator::InlineImage { .. } | Operator::ClipNonZero | Operator::ClipEvenOdd => false,
-                _ => true,
-            }),
-            Ok(true)
-        )
+                Operator::InlineImage { .. } => {
+                    paints = true;
+                    clips = true;
+                }
+                Operator::ClipNonZero | Operator::ClipEvenOdd => clips = true,
+                Operator::Stroke
+                | Operator::CloseStroke
+                | Operator::Fill
+                | Operator::FillEvenOdd
+                | Operator::CloseFillStroke
+                | Operator::FillStroke
+                | Operator::FillStrokeEvenOdd
+                | Operator::CloseFillStrokeEvenOdd
+                | Operator::PaintShading { .. } => paints = true,
+                _ => {}
+            }
+            !paints || (follow && !clips)
+        });
+        if !matches!(complete, Ok(true)) {
+            return FormVerdict::Refused;
+        }
+        if !paints {
+            return FormVerdict::Form(1);
+        }
+        let scope = dict
+            .get("Resources")
+            .and_then(|resources| self.form_scope(FormScope::Names(reference), resources, forms))
+            .unwrap_or(inherited);
+        let mut chain = 0;
+        for name in nested {
+            let Some(child) = self.paint_passes(scope, &name, forms, depth + 1) else {
+                return FormVerdict::Refused;
+            };
+            chain = chain.max(child);
+        }
+        FormVerdict::Form(chain + 1)
     }
 
     pub(super) fn is_image_xobject(&self, resources: &crate::object::Object, name: &str) -> bool {
