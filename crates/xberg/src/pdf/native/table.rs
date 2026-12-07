@@ -3,8 +3,9 @@
 //! - [`extract_ruled_tables`] — strict and relaxed Lines-strategy passes that
 //!   share the same page words and ruling paths. The strict pass requires at least
 //!   three columns and the relaxed pass catches two-column bordered tables. The
-//!   same pass adds the tables a tagged PDF's structure tree declares outside
-//!   every ruled region.
+//!   same pass collects, apart from the ruled tables, the tables a tagged PDF's
+//!   structure tree declares outside every ruled region; the heuristic pass still
+//!   runs on their pages and keeps only candidates clear of them.
 //! - [`extract_tables_heuristic`] — text-layer fallback that reuses the same
 //!   spatial reconstruction the layout-detection path uses, but without
 //!   requiring layout hints. Catches tables that xberg_native_pdf's grid detector
@@ -184,6 +185,9 @@ impl TablePagePaths {
 
 pub(crate) struct RuledTableExtraction {
     pub(crate) tables: Vec<NativeTable>,
+    /// Tables a tagged PDF's structure tree declares outside every ruled region. They leave
+    /// their page open to the heuristic pass, which keeps only candidates clear of them.
+    pub(crate) tagged: Vec<NativeTable>,
     pub(crate) warnings: Vec<ProcessingWarning>,
     pub(crate) recovered_only: HashMap<u32, BoundingBox>,
 }
@@ -201,6 +205,11 @@ impl RuledTableExtraction {
         self.recovered_only
             .get(&table.page_number)
             .is_none_or(|ruled| disjoint_table_bounds(table.bounding_box, Some(*ruled)))
+            && self
+                .tagged
+                .iter()
+                .filter(|entry| entry.table.page_number == table.page_number)
+                .all(|entry| disjoint_table_bounds(table.bounding_box, entry.table.bounding_box))
     }
 }
 
@@ -269,6 +278,7 @@ pub(crate) fn extract_ruled_tables(
     let mut bordered = Vec::new();
     let mut strict_warnings = Vec::new();
     let mut recovered_only = HashMap::new();
+    let mut tagged = Vec::new();
     let mut bordered_warnings = Vec::new();
     for page_idx in 0..page_count {
         let _page_span =
@@ -337,12 +347,7 @@ pub(crate) fn extract_ruled_tables(
                     .chain(&bordered[bordered_start..])
                     .map(|entry| entry.table.bounding_box)
                     .collect();
-                let tagged_start = strict.len();
-                append_tagged_tables(doc, page_idx, &ruled_bounds, &mut strict, &mut strict_warnings);
-                // A tagged table is the producer's own grid, so it covers its page as a ruled one does. ~keep
-                if strict.len() > tagged_start {
-                    recovered_only.remove(&page_number);
-                }
+                append_tagged_tables(doc, page_idx, &ruled_bounds, &mut tagged, &mut strict_warnings);
                 let covered = (strict.len() > strict_start || bordered.len() > bordered_start)
                     && !recovered_only.contains_key(&page_number);
                 if !covered {
@@ -365,6 +370,7 @@ pub(crate) fn extract_ruled_tables(
     strict_warnings.extend(bordered_warnings);
     Ok(RuledTableExtraction {
         tables: strict,
+        tagged,
         warnings: strict_warnings,
         recovered_only,
     })
