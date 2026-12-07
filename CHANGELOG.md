@@ -149,6 +149,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** explicit layout-page selection (`extract_with_layout_pages`, `extract_with_layout_region_text`) works again with a default plaintext config: the layout it turns on itself is no longer rejected by the plaintext-with-layout check, which applies only to a `layout` the caller sets, and region text is returned again.
 - **pdf:** a full sentence ending in a period, set larger than the rest of the document, stays prose instead of becoming a heading because it opens with an article.
 - **pdf:** a ruled header band closes its open stub and last columns again, and a grid that holds only that band no longer shadows the line cluster that reads the body under it, provided the cluster stays within the column rules' extent. The Redfish Bay row keeps its table, and the HCBS measure, partb-rates, budget, SF-1449 and Form 941 tables that the single-band gate lost are read as before.
+- **ocr:** the frames of a multi-frame TIFF share one `ocr.vlm_escalation_max_pages` allowance, as the pages of a PDF do, and each frame counts as one page. A 4-frame TIFF with an allowance of 1 sends one frame to the VLM provider instead of four, the other frames keep their local OCR text, and the skip warning names the page of each refused frame instead of page 1. (#3781)
 
 ## [1.5.5] - 2026-11-30
 
