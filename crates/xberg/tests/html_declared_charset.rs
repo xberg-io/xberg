@@ -133,6 +133,24 @@ async fn should_not_let_a_wrong_xml_declaration_change_a_page() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
+/// A page that is mostly UTF-8 with a stray byte is read as UTF-8 with one warning, as it is without a declaration;
+/// a declaration of a single-byte encoding never turns it into mojibake.
+#[tokio::test]
+async fn should_keep_a_mostly_utf8_page_with_a_stray_byte_whatever_its_xml_declaration_names() {
+    for label in ["windows-1252", "iso-8859-1"] {
+        let mut declared = format!(r#"<?xml version="1.0" encoding="{label}"?>"#).into_bytes();
+        let mut body = br#"<p>caf"#.to_vec();
+        body.extend_from_slice(b"\xE9 \xE2\x80\x93 na\xC3\xAFve \xE2\x80\x99</p>");
+        declared.extend_from_slice(&body);
+        let (with, with_warnings) = extract(&declared).await;
+        let (without, without_warnings) = extract(&body).await;
+        assert_eq!(with, without, "{label}");
+        assert!(with.contains("na\u{ef}ve \u{2019}"), "{label}: {with}");
+        assert_eq!(with_warnings.len(), 1, "{label}: {with_warnings:?}");
+        assert_eq!(with_warnings, without_warnings, "{label}");
+    }
+}
+
 #[tokio::test]
 async fn should_ignore_an_xml_declaration_that_is_not_at_the_start_or_names_no_encoding() {
     for page in [

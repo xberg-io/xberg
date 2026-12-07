@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn xml_declaration_labels() {
-        let cases: [(&[u8], Option<&'static Encoding>); 12] = [
+        let cases: [(&[u8], Option<&'static Encoding>); 18] = [
             (
                 b"<?xml version=\"1.0\" encoding=\"euc-kr\"?><p>",
                 Some(encoding_rs::EUC_KR),
@@ -321,6 +321,18 @@ mod tests {
                 Some(encoding_rs::WINDOWS_1252),
             ),
             (b"<?xml version=\"1.0\" encoding=euc-kr?>", None),
+            (b"<?xml version=\"1.0\" encoding=xeuc-krx?>", None),
+            (b"<?xml version=\"1.0\" encoding \"euc-kr\"?>", None),
+            (b"<?xml version=\"1.0\" encoding=\"euc-kr'?>", None),
+            (
+                b"<?xml version=\"1.0\" encoding =\"euc-kr\"?>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (
+                b"<?xml version=\"1.0\" encoding= \"euc-kr\"?>",
+                Some(encoding_rs::EUC_KR),
+            ),
+            (b"<?xml version=\"1.0\" ENCODING=\"euc-kr\"?>", None),
             (b"<?xml version=\"1.0\" encoding=\" euc-kr\"?>", None),
             (b"<?xml version=\"1.0\" encoding=\"euc-kr\t\"?>", None),
             (b" <?xml version=\"1.0\" encoding=\"euc-kr\"?>", None),

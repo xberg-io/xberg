@@ -1360,18 +1360,22 @@ impl SyncExtractor for HtmlExtractor {
                     (text.into_owned(), had_errors)
                 }
                 None => {
-                    let outcome = crate::utils::decode_if_mostly_utf8(content)
-                        .unwrap_or_else(|| crate::utils::decode_with_provenance(content, None));
-                    // Where that loses characters, an XML declaration naming an encoding that reads the page
-                    // without loss is used instead. A page the decoder reads cleanly is never changed by it. ~keep
-                    let declared = outcome
-                        .replaced_characters
-                        .then(|| xml_declared_encoding(content))
-                        .flatten()
-                        .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
-                    match declared {
-                        Some(text) => (text.into_owned(), false),
-                        None => (outcome.text, outcome.replaced_characters),
+                    if let Some(outcome) = crate::utils::decode_if_mostly_utf8(content) {
+                        (outcome.text, outcome.replaced_characters)
+                    } else {
+                        let outcome = crate::utils::decode_with_provenance(content, None);
+                        // Where that loses characters, an XML declaration naming an encoding that reads the page
+                        // without loss is used instead. A page that is mostly UTF-8 with a stray byte never
+                        // reaches this branch, and one the decoder reads cleanly is never changed by it. ~keep
+                        let declared = outcome
+                            .replaced_characters
+                            .then(|| xml_declared_encoding(content))
+                            .flatten()
+                            .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
+                        match declared {
+                            Some(text) => (text.into_owned(), false),
+                            None => (outcome.text, outcome.replaced_characters),
+                        }
                     }
                 }
             },
