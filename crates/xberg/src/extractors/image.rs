@@ -3369,6 +3369,10 @@ impl ImageExtractor {
         walk: Option<&FrameWalk>,
         images: Vec<crate::types::ExtractedImage>,
     ) -> Result<InternalDocument> {
+        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        let scoped_vlm_config = crate::extractors::pdf::ocr::with_document_vlm_escalation_budget(config);
+        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        let config = scoped_vlm_config.as_ref();
         #[cfg(feature = "ocr")]
         if let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) {
             return self.ocr_tiff_frames(content, mime_type, config, walk, images).await;
@@ -4001,8 +4005,6 @@ impl ImageExtractor {
         config: &ExtractionConfig,
         pipeline: &crate::core::config::OcrPipelineConfig,
     ) -> Result<InternalDocument> {
-        let scoped_vlm_config = crate::extractors::pdf::ocr::with_document_vlm_escalation_budget(config);
-        let config = scoped_vlm_config.as_ref();
         let default_security_limits = crate::extractors::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         let (image, original_width, original_height, scale) = decode_pipeline_image(content, security_limits)?;
