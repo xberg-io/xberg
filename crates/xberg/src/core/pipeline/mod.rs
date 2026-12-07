@@ -1964,6 +1964,21 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 }
             }
         }
+        // The kept element tree is what element-based output and element IDs are built
+        // from, so it carries the same normalized text as `content` (#3924). ~keep
+        if let Some(document) = result.internal_document.as_mut() {
+            let texts = document.elements.iter_mut().map(|element| &mut element.text).chain(
+                document
+                    .tables
+                    .iter_mut()
+                    .flat_map(|table| table.cells.iter_mut().flatten()),
+            );
+            for text in texts {
+                if !unicode_normalization::is_nfc(text) {
+                    *text = text.nfc().collect();
+                }
+            }
+        }
     }
     let _ = result;
 }

@@ -6,6 +6,8 @@
 //! (`hãlf`). With the `quality` feature, the final NFC pass then changed `content`, the pipeline
 //! took that for a post-processor rewrite and rebuilt the elements from the pages, without list
 //! items. `plain-cell-line.pdf` is the same document with `about half full` on that line.
+//! `decomposed-accent.pdf` writes `Café` as `e` + U+0301 through `/ActualText`, so the final NFC
+//! pass changes `content` whatever the tilde handling does.
 
 #![cfg(feature = "pdf")]
 
@@ -17,6 +19,8 @@ use xberg::{ElementType, ExtractedDocument, OutputFormat, ResultFormat};
 
 const TILDE: &[u8] = include_bytes!("fixtures/pdf_tilde_cell_line_3924/tilde-cell-line.pdf");
 const PLAIN: &[u8] = include_bytes!("fixtures/pdf_tilde_cell_line_3924/plain-cell-line.pdf");
+#[cfg(feature = "quality")]
+const DECOMPOSED: &[u8] = include_bytes!("fixtures/pdf_tilde_cell_line_3924/decomposed-accent.pdf");
 
 fn extract(pdf: &[u8], result_format: ResultFormat) -> ExtractedDocument {
     let config = ExtractionConfig {
@@ -95,4 +99,29 @@ fn tilde_cell_line_keeps_every_list_item() {
         panic!("expected one table element, got {elements:#?}");
     };
     assert!(table.metadata.coordinates.is_some(), "{table:#?}");
+}
+
+/// The final NFC pass, which changes `content` here, runs only with the `quality` feature.
+#[cfg(feature = "quality")]
+#[test]
+fn decomposed_accent_keeps_the_element_structure_in_nfc() {
+    let document = extract(DECOMPOSED, ResultFormat::ElementBased);
+    assert_eq!(
+        list_items(&document),
+        [
+            "Black tea with lemon.",
+            "Green tea without sugar.",
+            "Fresh orange juice."
+        ],
+        "{:#?}",
+        document.elements
+    );
+
+    let elements = document.elements.as_deref().unwrap_or_default();
+    let paragraph = elements
+        .iter()
+        .find(|element| element.text.contains("au lait"))
+        .unwrap_or_else(|| panic!("no paragraph: {elements:#?}"));
+    assert!(paragraph.text.starts_with("Caf\u{e9} au lait"), "{:?}", paragraph.text);
+    assert!(paragraph.metadata.coordinates.is_some(), "{paragraph:#?}");
 }

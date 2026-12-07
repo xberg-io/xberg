@@ -225,3 +225,23 @@ fn a_rewrite_beside_terminal_nfc_still_discards_the_internal_document() {
     discard_diverged_internal_document(&mut result, Some("ACCOUNT-1234 ha\u{303}lf"));
     assert!(result.internal_document.is_none());
 }
+
+#[test]
+fn normalize_nfc_composes_the_kept_internal_document() {
+    let mut document = document();
+    document.tables.push(crate::types::tables::Table {
+        cells: vec![vec!["ha\u{303}lf".to_owned()]],
+        ..Default::default()
+    });
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        internal_document: Some(document),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let document = result.internal_document.unwrap();
+    assert_eq!(document.elements[0].text, "Caf\u{e9}");
+    assert_eq!(document.tables[0].cells, [["h\u{e3}lf"]]);
+}
