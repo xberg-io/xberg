@@ -59,12 +59,15 @@ enum FormRead {
 // A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
 const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
 
-/// The resource scope that an XObject name resolves in: the page's, or the dictionary that holds the
-/// names of a form's own Resources. Forms that share one such dictionary share one scope.
+/// The resource scope that an XObject name resolves in, named by the object that holds the names: the
+/// page, a form with direct Resources, an indirect Resources dictionary, or an indirect XObject dictionary.
+/// Forms that share one such object share one scope.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum FormScope {
     Page,
-    Names(ObjectRef),
+    Form(ObjectRef),
+    Resources(ObjectRef),
+    XObjects(ObjectRef),
 }
 
 /// What the bounded read found for one XObject painted in one scope, kept for every later paint there.
@@ -85,7 +88,7 @@ struct BoundedFormRead {
     budget: FormPathBudget,
     operator_limit: usize,
     read: FormRead,
-    scopes: HashMap<FormScope, std::rc::Rc<HashMap<String, ObjectRef>>>,
+    scopes: HashMap<FormScope, HashMap<String, ObjectRef>>,
     verdicts: HashMap<(ObjectRef, FormScope), FormVerdict>,
 }
 
@@ -197,7 +200,7 @@ impl PdfDocument {
         let (mut scope, resources) = match resources.as_reference() {
             Some(reference) => {
                 loaded = self.load_object_shared(reference).ok()?;
-                (FormScope::Names(reference), &*loaded)
+                (FormScope::Resources(reference), &*loaded)
             }
             None => (owner, resources),
         };
@@ -205,7 +208,7 @@ impl PdfDocument {
         let xobjects = match resources.as_dict().and_then(|resources| resources.get("XObject")) {
             Some(entry) => match entry.as_reference() {
                 Some(reference) => {
-                    scope = FormScope::Names(reference);
+                    scope = FormScope::XObjects(reference);
                     loaded_xobjects = self.load_object_shared(reference).ok();
                     loaded_xobjects.as_deref()
                 }
@@ -214,7 +217,7 @@ impl PdfDocument {
             None => None,
         };
         forms.scopes.entry(scope).or_insert_with(|| {
-            let names = xobjects
+            xobjects
                 .and_then(|xobjects| xobjects.as_dict())
                 .map(|xobjects| {
                     xobjects
@@ -222,8 +225,7 @@ impl PdfDocument {
                         .filter_map(|(name, entry)| Some((name.clone(), entry.as_reference()?)))
                         .collect()
                 })
-                .unwrap_or_default();
-            std::rc::Rc::new(names)
+                .unwrap_or_default()
         });
         Some(scope)
     }
@@ -320,7 +322,7 @@ impl PdfDocument {
         }
         let scope = dict
             .get("Resources")
-            .and_then(|resources| self.form_scope(FormScope::Names(reference), resources, forms))
+            .and_then(|resources| self.form_scope(FormScope::Form(reference), resources, forms))
             .unwrap_or(inherited);
         let mut chain = 0;
         for name in nested {
