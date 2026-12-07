@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** Page-limited extraction preserves shared checkbox and radio selections visible on retained pages and omits selections supported only by skipped widgets or malformed form data (#3798)
 - **quality:** the encoding cache of the shared decoder keys on every byte of a document instead of its first kilobyte and its length, so a document that shares both with an earlier one (for example a long ASCII header over CP949 rows after the same header over Shift_JIS rows) is decoded in its own encoding instead of the earlier document's. (#3788)
 - **quality:** with `quality`, valid UTF-8 text is returned as written by the shared decoder used for plain text, XML, AsciiDoc, WebVTT and archive members. Before, its mojibake cleanup also ran on valid UTF-8 and deleted every combining mark in U+0300-U+036F (decomposed accents such as `e` + U+0301, Vietnamese tone marks), form feeds between pages, and literal U+FFFD characters; builds without `quality` already kept them. (#3787)
 - **markup:** a Markdown, MDX, reStructuredText, Org, Djot or Typst file that is not valid UTF-8 (for example a Korean file saved as CP949, or a Japanese one as Shift_JIS) is decoded the way plain text is: with `quality`, in its detected encoding instead of as replacement characters. Valid UTF-8 is read as before, and without `quality` the decode is unchanged. (#3786)
