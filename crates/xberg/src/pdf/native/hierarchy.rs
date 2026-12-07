@@ -1158,7 +1158,6 @@ fn extract_final_spans_from_page_with_primes(
             return Ok(Vec::new());
         }
     };
-    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     if let Some(witnesses) = prime_witnesses {
         let captured = script_evidence::capture_literal_primes(&page_text_data.spans);
         if !captured.is_empty() && matches!(doc.doc.get_page_rotation(page_index), Ok(0)) {
@@ -1181,6 +1180,9 @@ fn extract_final_spans_from_page_with_primes(
         }
         xberg_native_pdf::document::reorder_ltr_key_value_rows(&mut page_text_data.spans);
     }
+    // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
+    // stream-column test judges, and its position can split a column that the stream order reads whole.
+    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
@@ -1195,7 +1197,8 @@ fn extract_final_spans_from_page_with_primes(
 /// ordinary body text. A tag that no band can place, because the visible box has no height or the span
 /// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
 /// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
-/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees.
+/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
+/// passes, which see the tag as extracted.
 fn resolve_untyped_pagination(
     doc: &NativeDocument,
     page_index: usize,
