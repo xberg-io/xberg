@@ -12034,6 +12034,21 @@ fn content_loss_should_still_recognize_a_line_leading_middle_dot_marker() {
     assert!(looks_like_list_item("• another substantial item"));
 }
 
+/// GH#3904: lines opening with a German date are text; numbered lines stay list items.
+#[test]
+fn a_line_opening_with_a_german_date_is_not_a_list_item() {
+    for date_line in [
+        "14. März: Tag der offenen Tür",
+        "21. März: Bürgerversammlung",
+        "4. April: Frühjahrsputz im Stadtpark",
+    ] {
+        assert!(!looks_like_list_item(date_line), "{date_line}");
+    }
+    for item in ["1. Item", "2. Item", "32. März und April"] {
+        assert!(looks_like_list_item(item), "{item}");
+    }
+}
+
 #[test]
 fn should_bound_heading_font_lookup_to_six_tiers_for_many_sizes_gh2305() {
     const HEADING_COUNT: usize = 4096;
