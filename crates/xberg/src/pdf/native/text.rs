@@ -308,9 +308,11 @@ fn extract_page_texts_until(
     cancel_token: Option<&crate::cancellation::CancellationToken>,
     stop: impl Fn(usize) -> bool,
 ) -> Result<(Vec<String>, NativeTextEvidence)> {
-    let page_count = doc
-        .page_count()
-        .map_err(|e| PdfError::TextExtractionFailed(format!("Failed to get page count: {}", e)))?;
+    let page_count = doc.page_count().map_err(|e| {
+        super::metadata::page_count_error(e, |e| {
+            PdfError::TextExtractionFailed(format!("Failed to get page count: {}", e))
+        })
+    })?;
 
     // Issue #67: default-off optional-content (OCG/layer) groups per
     // `/OCProperties/D` (ISO 32000-1:2008 §8.11.4). Computed once per
