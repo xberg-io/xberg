@@ -72,6 +72,12 @@ impl PdfDocument {
 
     fn count_visible_pages(&self) -> Result<usize> {
         let primary: Result<usize> = match self.get_page_count_standard() {
+            Ok(count) if let Some(pages) = self.page_count_disagreeing_with(count) => {
+                tracing::warn!(target: LOG_TARGET,
+                    "Page tree /Count {} disagrees with the pages the tree holds; counted {} pages", count, pages
+                );
+                Ok(pages)
+            }
             Ok(count) => {
                 tracing::debug!(target: LOG_TARGET, "Page count from /Count: {}", count);
                 Ok(count)
@@ -360,6 +366,40 @@ impl PdfDocument {
         Ok(count as usize)
     }
 
+    /// The page count when the root's `declared` `/Count` disagrees with the leaves the tree holds
+    /// (#3969): the leaves, and orphan pages after them up to `declared`, so an understated count
+    /// keeps every leaf and an overstated one is filled only to what it declares. A root with exactly
+    /// `declared` kids whose first kid is a `Page` is taken as an intact flat tree and is not walked:
+    /// the first page lookup loads that kid anyway, so the common case costs nothing more. A `Pages`
+    /// node later among such kids that miscounts goes unseen here.
+    fn page_count_disagreeing_with(&self, declared: usize) -> Option<usize> {
+        let root = self
+            .catalog()
+            .ok()
+            .and_then(|catalog| catalog.as_dict()?.get("Pages")?.as_reference())
+            .and_then(|pages_ref| self.load_object_shared(pages_ref).ok())?;
+        let kids = root
+            .as_dict()
+            .and_then(|root| root.get("Kids"))
+            .and_then(Object::as_array)?;
+        if kids.len() == declared && self.first_kid_is_a_page(kids) {
+            return None;
+        }
+        let leaves = self.tree_page_refs().0.len();
+        if leaves == declared {
+            return None;
+        }
+        Some(leaves.max(self.recovered_page_refs().len().min(declared)))
+    }
+
+    /// Whether the first of a root's `kids` loads as a `Page`.
+    fn first_kid_is_a_page(&self, kids: &[Object]) -> bool {
+        kids.first()
+            .and_then(Object::as_reference)
+            .and_then(|kid_ref| self.load_object_shared(kid_ref).ok())
+            .is_some_and(|kid| kid.as_dict().and_then(page_tree_node_type) == Some("Page"))
+    }
+
     /// Get page count by scanning the page tree (fallback method)
     fn get_page_count_by_scanning(&self) -> Result<usize> {
         let catalog = self.catalog()?;
@@ -561,9 +601,8 @@ impl PdfDocument {
 
         let mut inherited = HashMap::new();
 
-        let mut skipped_branch = false;
-        let page = match self.get_page_from_tree(pages_ref, page_index, &mut inherited, &mut skipped_branch, generation)
-        {
+        let mut damage = WalkDamage::default();
+        let page = match self.get_page_from_tree(pages_ref, page_index, &mut inherited, &mut damage, generation) {
             Ok(Some(page)) => {
                 if let Some(dict) = page.as_dict() {
                     tracing::debug!(target: LOG_TARGET, "Collected page {}, keys: {:?}", page_index, dict.keys());
@@ -577,7 +616,7 @@ impl PdfDocument {
                 page
             }
             outcome => {
-                let error = Self::page_tree_recovery_reason(outcome.map(|_| ()), skipped_branch, page_index)?;
+                let error = Self::page_tree_recovery_reason(outcome.map(|_| ()), damage, page_index)?;
                 self.trace_page_tree_fallback(&error);
                 self.get_page_by_recovery(page_index)?
             }
@@ -790,11 +829,16 @@ impl PdfDocument {
 
     /// Why a page lookup leaves the page tree for the recovered page list, or the error it returns
     /// instead. A walk that skipped no branch and ran out of pages is past the end of an intact tree,
-    /// so the page does not exist; only a fault, or a walk that skipped a broken branch, recovers.
-    fn page_tree_recovery_reason(walk: Result<()>, skipped_branch: bool, page_index: usize) -> Result<Error> {
+    /// so the page does not exist; only a fault, a walk that skipped a broken branch, or a root
+    /// `/Count` larger than the leaves the walk passed (#3969), recovers.
+    fn page_tree_recovery_reason(walk: Result<()>, damage: WalkDamage, page_index: usize) -> Result<Error> {
         match walk {
-            Ok(()) if skipped_branch => Ok(Error::InvalidPdf(format!(
+            Ok(()) if damage.skipped_branch => Ok(Error::InvalidPdf(format!(
                 "Page index {} not found in tree after skipping a broken branch",
+                page_index
+            ))),
+            Ok(()) if damage.overcounted => Ok(Error::InvalidPdf(format!(
+                "Page index {} not found in tree whose /Count exceeds its leaves",
                 page_index
             ))),
             Ok(()) => Err(Error::InvalidPdf(format!(
@@ -943,6 +987,7 @@ impl PdfDocument {
                     }
                 }
                 self.verify_subtree_count(node_dict, pages.len() - first_leaf, walk.generation);
+                walk.damaged |= depth == 0 && overstates(node_dict, pages.len());
             }
             _ => walk.damaged = true,
         }
@@ -1328,25 +1373,25 @@ impl PdfDocument {
     /// Inheritable attributes from parent Pages nodes are collected as we traverse down
     /// the tree. When a Page is found, inherited attributes are merged in (only if the
     /// Page doesn't already have them - child values override parent values).
-    /// `Ok(None)` when the tree holds no such page; `skipped_branch` says whether the walk skipped a
-    /// broken branch on the way, which may have held it.
+    /// `Ok(None)` when the tree holds no such page; `damage` says whether the walk skipped a broken
+    /// branch on the way, which may have held it, or found the root `/Count` larger than its leaves.
     fn get_page_from_tree(
         &self,
         node_ref: ObjectRef,
         target_index: usize,
         inherited: &mut HashMap<String, Object>,
-        skipped_branch: &mut bool,
+        damage: &mut WalkDamage,
         generation: u64,
     ) -> Result<Option<Object>> {
         let mut walk = TreeWalk {
             current_index: 0,
             visited: HashSet::new(),
-            skipped_branch: false,
+            damage: WalkDamage::default(),
             generation,
         };
         let page = self.get_page_from_tree_inner(node_ref, target_index, inherited, &mut walk, 0);
         walk.distrust_counts_if_damaged(self, page.is_err());
-        *skipped_branch = walk.skipped_branch;
+        *damage = walk.damage;
         page
     }
 
@@ -1468,7 +1513,7 @@ impl PdfDocument {
                 let first_leaf = walk.current_index;
                 for kid in kids {
                     let Some(kid_ref) = kid.as_reference() else {
-                        walk.skipped_branch = true;
+                        walk.damage.skipped_branch = true;
                         self.warn_page_tree_once("Kid in /Kids array is not a reference, skipping".to_string());
                         continue;
                     };
@@ -1480,7 +1525,7 @@ impl PdfDocument {
                         // the walk passed, which is not a fault. ~keep
                         Ok(None) => continue,
                         Err(Error::CircularReference(obj_ref)) => {
-                            walk.skipped_branch = true;
+                            walk.damage.skipped_branch = true;
                             self.warn_page_tree_once(format!(
                                 "Circular reference in page tree at object {}, skipping",
                                 obj_ref
@@ -1493,7 +1538,7 @@ impl PdfDocument {
                         // arm with the same structured logging `count_pages_recursive`
                         // uses for its equivalent catch-all. ~keep
                         Err(error) => {
-                            walk.skipped_branch = true;
+                            walk.damage.skipped_branch = true;
                             if self.first_page_tree_report(format!(
                                 "skipped branch {} {:?}",
                                 error.telemetry_code(),
@@ -1510,6 +1555,7 @@ impl PdfDocument {
                     }
                 }
                 self.verify_subtree_count(node_dict, walk.current_index - first_leaf, walk.generation);
+                walk.damage.overcounted |= depth == 0 && overstates(node_dict, walk.current_index);
 
                 *inherited = saved;
                 Ok(None)
@@ -1552,7 +1598,7 @@ impl PdfDocument {
         let mut walk = TreeWalk {
             current_index: 0,
             visited: HashSet::new(),
-            skipped_branch: false,
+            damage: WalkDamage::default(),
             generation,
         };
         let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
@@ -1562,7 +1608,7 @@ impl PdfDocument {
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
-        let error = Self::page_tree_recovery_reason(outcome, walk.skipped_branch, page_index)?;
+        let error = Self::page_tree_recovery_reason(outcome, walk.damage, page_index)?;
         self.trace_page_tree_fallback(&error);
         self.page_ref_by_recovery(page_index)
     }
@@ -1629,16 +1675,17 @@ impl PdfDocument {
                 let first_leaf = walk.current_index;
                 for kid_obj in kids {
                     let Some(kid_ref) = kid_obj.as_reference() else {
-                        walk.skipped_branch = true;
+                        walk.damage.skipped_branch = true;
                         continue;
                     };
                     match self.get_page_ref_recursive(kid_ref, target_index, walk, depth + 1) {
                         Ok(Some(page_ref)) => return Ok(Some(page_ref)),
                         Ok(None) => continue,
-                        Err(_) => walk.skipped_branch = true,
+                        Err(_) => walk.damage.skipped_branch = true,
                     }
                 }
                 self.verify_subtree_count(node_dict, walk.current_index - first_leaf, walk.generation);
+                walk.damage.overcounted |= depth == 0 && overstates(node_dict, walk.current_index);
 
                 Ok(None)
             }
@@ -1652,7 +1699,8 @@ impl PdfDocument {
     /// falls back to the same recovered page list they do, so a link, bookmark or tagged `/Pg`
     /// lands on the page `get_page_ref` names. On an intact tree a page whose object is not in the
     /// tree is an error, never a guess — a plausible-but-wrong page number is worse than no
-    /// destination.
+    /// destination. A recovered page at or past [`Self::page_count`], such as an orphan beyond an
+    /// overstated `/Count`, has no index either; a leaf the tree holds keeps its leaf number.
     pub(crate) fn page_index_of_ref(&self, page_ref: ObjectRef) -> Result<usize> {
         let (tree, damaged) = self.tree_page_refs();
         let index = match tree.iter().position(|candidate| *candidate == page_ref) {
@@ -1660,7 +1708,8 @@ impl PdfDocument {
             None if damaged => self
                 .recovered_page_refs()
                 .iter()
-                .position(|candidate| *candidate == page_ref),
+                .position(|candidate| *candidate == page_ref)
+                .filter(|index| self.page_count().ok().is_none_or(|count| *index < count)),
             None => None,
         };
         index
@@ -1694,6 +1743,11 @@ fn declared_count(dict: &HashMap<String, Object>) -> std::result::Result<usize, 
         .and_then(Object::as_integer)
         .and_then(|count| usize::try_from(count).ok())
         .ok_or(CountsRefused::Untrusted)
+}
+
+/// Whether a node's `/Count` is larger than the `leaves` a walk found under it.
+fn overstates(dict: &HashMap<String, Object>, leaves: usize) -> bool {
+    declared_count(dict).is_ok_and(|declared| declared > leaves)
 }
 
 /// Why a `/Count` descent gave no page.
@@ -1755,16 +1809,24 @@ struct TreeWalk {
     /// Leaf pages passed so far.
     current_index: usize,
     visited: HashSet<ObjectRef>,
-    /// Whether a branch failed and was skipped, so a page may be missing from what was walked.
-    skipped_branch: bool,
+    damage: WalkDamage,
     /// The page-cache generation the walk started under.
     generation: u64,
+}
+
+/// What a page walk found wrong with the tree on its way, so a page may be missing from it.
+#[derive(Clone, Copy, Default)]
+struct WalkDamage {
+    /// A branch failed and was skipped.
+    skipped_branch: bool,
+    /// The walk finished the root and found fewer leaves than its `/Count` (#3969).
+    overcounted: bool,
 }
 
 impl TreeWalk {
     /// A walk that skipped a branch, or failed, saw leaves the `/Count`s may still count.
     fn distrust_counts_if_damaged(&self, document: &PdfDocument, failed: bool) {
-        if self.skipped_branch || failed {
+        if self.damage.skipped_branch || failed {
             document.distrust_page_counts(self.generation);
         }
     }

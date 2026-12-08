@@ -149,7 +149,8 @@
 /// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
 /// Invalidate cached PDFs whose tracked words, drawn with a negative `Tc` and per-glyph `TJ` offsets, were split (#3960). ~keep
 /// Invalidate cached OCR results whose elements without a backend confidence capped the quality score at zero (#3968). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 46;
+/// Invalidate cached PDFs whose page tree root declared a `/Count` larger than the pages its `/Kids` hold (#3969). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 47;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

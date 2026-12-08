@@ -332,7 +332,7 @@ fn tree_with_node_10(root_kids: &str, node_10: &str) -> PdfDocument {
 }
 
 /// Every index resolves, `get_page` and `get_page_ref` agree on it, and no page appears twice.
-fn every_page_once(doc: &PdfDocument) -> Vec<u32> {
+pub(super) fn every_page_once(doc: &PdfDocument) -> Vec<u32> {
     let count = doc.page_count().unwrap();
     let refs: Vec<u32> = (0..count)
         .map(|index| {
@@ -911,4 +911,90 @@ fn page_limited_walks_keep_an_intact_tree_counted() {
     );
     assert!(!doc.page_cache.lock_or_recover().counts_untrusted);
     assert_eq!(doc.get_page_ref(69).unwrap().id, padding[69]);
+}
+
+/// #3969: root `/Kids [3 0 R 5 0 R 6 0 R]` under `/Count 4`, with page 13 outside the tree when
+/// `orphan`.
+fn overstated_root_count(orphan: bool) -> PdfDocument {
+    tree_with_orphans(
+        "<< /Type /Pages /Kids [3 0 R 5 0 R 6 0 R] /Count 4 >>",
+        None,
+        u32::from(orphan),
+    )
+}
+
+/// #3969: a root `/Count` larger than its leaves is a damaged tree, so the orphan page follows the
+/// listed ones instead of index 3 failing as past the end of an intact tree.
+#[test]
+fn overstated_root_count_numbers_the_listed_pages_then_the_orphan() {
+    let doc = overstated_root_count(true);
+    assert_eq!(every_page_once(&doc), [3, 5, 6, 13]);
+    assert_eq!(doc.page_index_of_ref(ObjectRef::new(13, 0)).unwrap(), 3);
+    assert!(doc.get_page(4).is_err());
+    assert!(doc.get_page_ref(4).is_err());
+}
+
+/// #3969: without an orphan, the leaves the tree lists are the pages; the overstated `/Count` is
+/// not a page count to iterate.
+#[test]
+fn overstated_root_count_without_an_orphan_counts_the_listed_pages() {
+    let doc = overstated_root_count(false);
+    assert_eq!(every_page_once(&doc), [3, 5, 6]);
+    assert!(doc.get_page(3).is_err());
+    assert!(doc.get_page_ref(3).is_err());
+}
+
+/// Pages 3 5 6 under catalog 1 with root Pages node 2 `root`, node 10 `node_10` when given, and
+/// `orphans` extra page objects 13, 14, ... that no node lists.
+pub(super) fn tree_with_orphans(root: &str, node_10: Option<&str>, orphans: u32) -> PdfDocument {
+    let mut objects = page_objects(3);
+    objects.insert(2, root.as_bytes().to_vec());
+    if let Some(node_10) = node_10 {
+        objects.insert(10, node_10.as_bytes().to_vec());
+    }
+    for orphan in 13..13 + orphans {
+        objects.insert(
+            orphan,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+        );
+    }
+    PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap()
+}
+
+/// #3969 review: a `/Count` overstated one level down is counted by the leaves, not taken from the
+/// root, whose kids' counts agree with it.
+#[test]
+fn overstated_count_under_the_root_counts_the_listed_pages() {
+    let only_kid = tree_with_orphans(
+        "<< /Type /Pages /Kids [10 0 R] /Count 4 >>",
+        Some("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 0 R 6 0 R] /Count 4 >>"),
+        0,
+    );
+    assert_eq!(every_page_once(&only_kid), [3, 5, 6]);
+    assert!(only_kid.get_page(3).is_err());
+
+    let beside_a_page = tree_with_orphans(
+        "<< /Type /Pages /Kids [10 0 R 6 0 R] /Count 4 >>",
+        Some("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 0 R] /Count 3 >>"),
+        0,
+    );
+    assert_eq!(every_page_once(&beside_a_page), [3, 5, 6]);
+    assert!(beside_a_page.get_page(3).is_err());
+}
+
+/// #3969 review: an understated root `/Count` does not drop the leaves past it from the count.
+#[test]
+fn understated_root_count_counts_every_leaf() {
+    let doc = tree_with_orphans("<< /Type /Pages /Kids [3 0 R 5 0 R 6 0 R] /Count 2 >>", None, 0);
+    assert_eq!(every_page_once(&doc), [3, 5, 6]);
+}
+
+/// #3969 review: orphan pages fill an overstated `/Count` and no further, so leftover page objects
+/// do not add pages the document never declared.
+#[test]
+fn orphans_fill_an_overstated_count_only_up_to_it() {
+    let doc = tree_with_orphans("<< /Type /Pages /Kids [3 0 R 5 0 R 6 0 R] /Count 4 >>", None, 2);
+    assert_eq!(every_page_once(&doc), [3, 5, 6, 13]);
+    assert_eq!(doc.page_index_of_ref(ObjectRef::new(13, 0)).unwrap(), 3);
+    assert!(doc.page_index_of_ref(ObjectRef::new(14, 0)).is_err());
 }
