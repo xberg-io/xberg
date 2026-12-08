@@ -743,13 +743,15 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
-            *self.page_count_cache.lock_or_recover() = None;
-            // The page tree itself may decrypt to something else: drop every page read from it. ~keep
+            // The page tree may decrypt to something else: drop every page read from it. The count
+            // is cleared after the generation moves on, so a count read before either stored first
+            // and is cleared here or fails the generation check in `cache_page_count`. ~keep
             {
                 let mut page_cache = self.page_cache.lock_or_recover();
                 *page_cache = pages::PageCache::default();
                 self.page_cache_generation.fetch_add(1, Ordering::AcqRel);
             }
+            *self.page_count_cache.lock_or_recover() = None;
             *self.recovered_page_refs.lock_or_recover() = None;
             self.page_tree_reports.lock_or_recover().clear();
             // Every per-page result read before authentication came from

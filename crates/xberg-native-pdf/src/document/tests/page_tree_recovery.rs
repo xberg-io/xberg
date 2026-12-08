@@ -818,3 +818,97 @@ fn count_descent_stops_at_the_depth_limit_as_the_leaf_walks_do() {
         "the descent refused the page"
     );
 }
+
+/// The off-path tree of the test above: node 10 understates by one, so the root's `/Count 66`
+/// falls one short of the 67 leaves.
+fn understated_off_path_tree() -> (PdfDocument, Vec<u32>) {
+    let mut objects = page_objects(3);
+    let padding = padding_pages(&mut objects, 64);
+    let root = format!(
+        "<< /Type /Pages /Kids [10 0 R 6 0 R {}] /Count 66 >>",
+        kid_refs(&padding)
+    );
+    objects.insert(2, root.into_bytes());
+    objects.insert(
+        10,
+        b"<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 0 R] /Count 1 >>".to_vec(),
+    );
+    (
+        PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap(),
+        padding,
+    )
+}
+
+/// Review of #3953: index 66 lies past the root's `/Count`, yet the leaf walk finds it, so the
+/// counts understate and the next lookup does not number index 65 by them. (Asked in the other
+/// order, index 65 is answered by counts no walk has contradicted yet.)
+#[test]
+fn page_found_past_the_root_count_distrusts_the_counts() {
+    let (doc, padding) = understated_off_path_tree();
+    let last = doc.get_page_ref(66).unwrap();
+    assert_eq!(last.id, padding[63]);
+    assert_ne!(doc.get_page_ref(65).unwrap(), last);
+    assert!(doc.page_cache.lock_or_recover().counts_untrusted);
+}
+
+/// Review of #3953: a page walk that skips a missing kid under node 10 leaves node 10's `/Count 5`
+/// counting a page no walk finds, so a later lookup does not descend past node 10 by it.
+#[test]
+fn page_walk_past_a_missing_kid_distrusts_the_counts() {
+    let mut objects = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let padding = padding_pages(&mut objects, 74);
+    let node_10 = format!(
+        "<< /Type /Pages /Parent 2 0 R /Kids [{} 99 0 R {}] /Count 5 >>",
+        kid_refs(&padding[..2]),
+        kid_refs(&padding[2..4])
+    );
+    objects.insert(10, node_10.into_bytes());
+    let root = format!(
+        "<< /Type /Pages /Kids [10 0 R {}] /Count 75 >>",
+        kid_refs(&padding[4..])
+    );
+    objects.insert(2, root.into_bytes());
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+
+    assert_eq!(
+        doc.get_page(2).unwrap(),
+        doc.load_object(ObjectRef::new(padding[2], 0)).unwrap()
+    );
+    let leaf_70 = ObjectRef::new(padding[70], 0);
+    assert_eq!(doc.get_page(70).unwrap(), doc.load_object(leaf_70).unwrap());
+    assert_eq!(doc.get_page_ref(70).unwrap(), leaf_70);
+}
+
+/// Review of #3953: walks cut short by `limit_pages` on an intact tree do not distrust its counts.
+#[test]
+fn page_limited_walks_keep_an_intact_tree_counted() {
+    let mut objects = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let padding = padding_pages(&mut objects, 80);
+    let node_10 = format!(
+        "<< /Type /Pages /Parent 2 0 R /Kids [{}] /Count 40 >>",
+        kid_refs(&padding[..40])
+    );
+    objects.insert(10, node_10.into_bytes());
+    let root = format!(
+        "<< /Type /Pages /Kids [10 0 R {}] /Count 80 >>",
+        kid_refs(&padding[40..])
+    );
+    objects.insert(2, root.into_bytes());
+    let mut doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+    doc.limit_pages(70).unwrap();
+
+    assert_eq!(doc.all_page_refs().unwrap().len(), 70);
+    for index in 0..70 {
+        doc.get_page(index).unwrap();
+    }
+    assert!(
+        doc.page_cache
+            .lock_or_recover()
+            .is_populated(doc.page_cache_generation()),
+        "the bulk walk ran"
+    );
+    assert!(!doc.page_cache.lock_or_recover().counts_untrusted);
+    assert_eq!(doc.get_page_ref(69).unwrap().id, padding[69]);
+}
