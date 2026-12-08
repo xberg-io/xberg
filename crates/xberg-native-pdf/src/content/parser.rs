@@ -812,8 +812,14 @@ struct PrescanState {
 /// implicit leading and `"`'s implicit `Tw`/`Tc`), and the fill-color
 /// operators (`rg`, `g`, `k`, `cs`, `sc`, `scn`), skipping all path and
 /// text-showing operators.
-/// Records the accumulated CTM, font, and text state at each position in
-/// `text_positions`.
+/// Records the start of the text region of each position in `text_positions`
+/// and the accumulated CTM, font, and text state at that start.
+///
+/// A region starts at the first operand of the marked-content operator before
+/// its BT or Do when that operand lies within 256 bytes and no unbalanced `Q`
+/// lies between the two, else at the BT or Do. The scan skips strings, also
+/// inside dictionaries, and comments outside dictionaries, so operator text
+/// there is not taken for an operator or an operand.
 ///
 /// This is much cheaper than full parsing. Numeric operands are tracked in a
 /// rolling buffer so `cm` operands are always available when the operator is
@@ -826,9 +832,9 @@ struct PrescanState {
 ///
 /// # Returns
 ///
-/// One [`PrescanState`] per entry in `text_positions` (same order).
+/// One region start and [`PrescanState`] per entry in `text_positions` (same order).
 /// Returns `None` if the scan encounters unrecoverable problems.
-fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<PrescanState>> {
+fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<(usize, PrescanState)>> {
     use crate::content::graphics_state::Matrix;
 
     if text_positions.is_empty() {
@@ -839,13 +845,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
     // in ctm_stack to avoid String cloning on every q/Q. ~keep
     let mut font_table: Vec<(String, f32)> = Vec::new();
     let mut current_font_idx: Option<usize> = None;
-    let mut ctm_stack: Vec<(
-        Matrix,
-        Option<usize>,
-        PrescanTextState,
-        Option<String>,
-        Option<Operator>,
-    )> = Vec::with_capacity(32);
+    let mut ctm_stack: Vec<SavedScanState> = Vec::with_capacity(32);
     let mut ctm = Matrix::identity();
     let mut text_state = PrescanTextState::default();
     let mut fill_space: Option<String> = None;
@@ -861,29 +861,33 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
     sorted_positions.sort_by_key(|&(_, pos)| pos);
     let mut next_tp_idx = 0;
 
-    let mut results: Vec<PrescanState> = (0..text_positions.len())
-        .map(|_| PrescanState {
-            ctm: (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            font: None,
-            text: PrescanTextState::default(),
-            fill_space: None,
-            fill_op: None,
+    let mut results: Vec<(usize, PrescanState)> = text_positions
+        .iter()
+        .map(|&tp| {
+            let state = PrescanState {
+                ctm: (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                font: None,
+                text: PrescanTextState::default(),
+                fill_space: None,
+                fill_op: None,
+            };
+            (tp, state)
         })
         .collect();
+    // The operands of an operator start at the first token after the operator
+    // before it. A marked-content operator keeps that start, past whitespace
+    // and comments, and the state there: its region begins at that start. ~keep
+    let mut operands_start = 0usize;
+    let mut marked_content: Option<(usize, SavedScanState)> = None;
 
     let len = data.len();
     let mut i = 0;
 
     while i < len {
         while next_tp_idx < sorted_positions.len() && sorted_positions[next_tp_idx].1 <= i {
-            let (orig_idx, _) = sorted_positions[next_tp_idx];
-            results[orig_idx] = PrescanState {
-                ctm: (ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f),
-                font: current_font_idx.map(|idx| font_table[idx].clone()),
-                text: text_state,
-                fill_space: fill_space.clone(),
-                fill_op: fill_op.clone(),
-            };
+            let (orig_idx, tp) = sorted_positions[next_tp_idx];
+            let here = || (ctm, current_font_idx, text_state, fill_space.clone(), fill_op.clone());
+            results[orig_idx] = region_start_and_state(data, tp, marked_content.as_ref(), here, &font_table);
             next_tp_idx += 1;
         }
 
@@ -937,7 +941,14 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
                     // be whitespace). ~keep
                     num_count = 0;
                     i = skip_inline_image_scan(data, i);
+                    operands_start = i;
                     continue;
+                }
+                b"BDC" | b"BMC" => {
+                    let saved = (ctm, current_font_idx, text_state, fill_space.clone(), fill_op.clone());
+                    let start = skip_ws(&data[operands_start..]).map_or(operands_start, |(rest, _)| len - rest.len());
+                    marked_content = Some((start, saved));
+                    num_count = 0;
                 }
                 b"q" => {
                     ctm_stack.push((ctm, current_font_idx, text_state, fill_space.clone(), fill_op.clone()));
@@ -1041,6 +1052,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
             // operator has executed, a surviving `last_name` is stale. Without
             // this, `/GS0 gs 0.5 scn` fabricated a pattern named GS0. ~keep
             last_name = None;
+            operands_start = i;
             continue;
         }
 
@@ -1056,6 +1068,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
             num_count = 0;
             last_name = None;
             i += 1;
+            operands_start = i;
             continue;
         }
 
@@ -1112,18 +1125,55 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
     }
 
     while next_tp_idx < sorted_positions.len() {
-        let (orig_idx, _) = sorted_positions[next_tp_idx];
-        results[orig_idx] = PrescanState {
-            ctm: (ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f),
-            font: current_font_idx.map(|idx| font_table[idx].clone()),
-            text: text_state,
-            fill_space: fill_space.clone(),
-            fill_op: fill_op.clone(),
-        };
+        let (orig_idx, tp) = sorted_positions[next_tp_idx];
+        let here = || (ctm, current_font_idx, text_state, fill_space.clone(), fill_op.clone());
+        results[orig_idx] = region_start_and_state(data, tp, marked_content.as_ref(), here, &font_table);
         next_tp_idx += 1;
     }
 
     Some(results)
+}
+
+/// The graphics state the forward scan saves at a `q` and at a marked-content
+/// operator. The font is an index into the scan's font table.
+type SavedScanState = (
+    crate::content::graphics_state::Matrix,
+    Option<usize>,
+    PrescanTextState,
+    Option<String>,
+    Option<Operator>,
+);
+
+/// Region start and state for the BT or Do at `tp`: the first operand of the
+/// marked-content operator before it when that operand lies within 256 bytes
+/// and no unbalanced `Q` lies between, else `tp` and the state `here` gives. A
+/// Do region also keeps the name operand of the Do.
+fn region_start_and_state(
+    data: &[u8],
+    tp: usize,
+    marked_content: Option<&(usize, SavedScanState)>,
+    here: impl FnOnce() -> SavedScanState,
+    font_table: &[(String, f32)],
+) -> (usize, PrescanState) {
+    let (start, saved) = match marked_content {
+        Some((start, saved)) if *start >= tp.saturating_sub(256) && !has_unbalanced_restore(data, *start, tp) => {
+            (*start, saved.clone())
+        }
+        _ => (tp, here()),
+    };
+    let (ctm, font_idx, text, fill_space, fill_op) = saved;
+    let state = PrescanState {
+        ctm: (ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f),
+        font: font_idx.map(|idx| font_table[idx].clone()),
+        text,
+        fill_space,
+        fill_op,
+    };
+    if data[tp] == b'D' {
+        (start.min(do_operand_start(data, tp)), state)
+    } else {
+        (start, state)
+    }
 }
 
 /// Skips the binary data of an inline image (`BI ... ID <bytes> EI`) during
@@ -1292,29 +1342,16 @@ fn apply_scan_fill_scn(
 }
 
 /// Skips a `<<...>>` dictionary or `<...>` hex string during the forward CTM
-/// scan, honoring nested dictionaries so a `>>` inside a nested dict doesn't
-/// terminate the outer one early. Returns the new scan position and whether a
-/// dictionary was skipped (which resets the pending numeric-operand buffer,
-/// same as the original inline logic). Pure code motion out of
-/// forward_scan_ctm. ~keep
+/// scan, honoring nested dictionaries and the strings inside them, so a `>>`
+/// inside a nested dict or a string value such as `/ActualText (a >> b)`
+/// doesn't terminate the outer one early. Returns the new scan position and
+/// whether a dictionary was skipped (which resets the pending numeric-operand
+/// buffer). ~keep
 fn skip_dict_or_hex_string_scan(data: &[u8], start: usize) -> (usize, bool) {
     let len = data.len();
     let mut i = start;
     if i + 1 < len && data[i + 1] == b'<' {
-        i += 2;
-        let mut depth = 1u32;
-        while i + 1 < len && depth > 0 {
-            if data[i] == b'<' && data[i + 1] == b'<' {
-                depth += 1;
-                i += 2;
-            } else if data[i] == b'>' && data[i + 1] == b'>' {
-                depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        (i, true)
+        (skip_dict_raw(data, i).unwrap_or(len), true)
     } else {
         i += 1;
         while i < len && data[i] != b'>' {
@@ -1503,19 +1540,8 @@ fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanRes
     // whose window holds an unbalanced `Q` falls back to the BT/Do itself, since
     // that `Q` would pop the SaveState wrapping the region. A `Do` region needs
     // its /Name operand, which the marked-content extension may not reach. ~keep
-    let region_starts: Vec<usize> = text_positions
-        .iter()
-        .map(|&tp| {
-            let mc = find_preceding_marked_content(data, tp);
-            let start = if has_unbalanced_restore(data, mc, tp) { tp } else { mc };
-            if data[tp] == b'D' {
-                start.min(do_operand_start(data, tp))
-            } else {
-                start
-            }
-        })
-        .collect();
-    let states = forward_scan_ctm(data, &region_starts)?;
+    let (region_starts, states): (Vec<usize>, Vec<PrescanState>) =
+        forward_scan_ctm(data, text_positions)?.into_iter().unzip();
 
     let mut ctm_regions: Vec<(usize, usize)> = Vec::new();
     for (&tp, &region_start) in text_positions.iter().zip(&region_starts) {
@@ -1672,51 +1698,6 @@ fn is_bounded_top_level_cm(region: &[u8], tok_start: usize, i: usize) -> bool {
     before_ok && after_ok
 }
 
-/// Scan backward from `pos` to find any immediately preceding BDC/BMC operator.
-/// Returns the start of its first operand when the operator and its operands lie
-/// within 256 bytes, otherwise `pos`.
-fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
-    let scan_start = pos.saturating_sub(256);
-    let mut i = pos;
-    while i > scan_start {
-        i -= 1;
-        if data[i] == b'C' && i >= 2 && data[i - 2] == b'B' && (data[i - 1] == b'D' || data[i - 1] == b'M') {
-            let op_start = i - 2;
-            let before_ok = op_start == 0 || !data[op_start - 1].is_ascii_alphanumeric();
-            let after_ok = i + 1 >= data.len() || !data[i + 1].is_ascii_alphanumeric();
-            if before_ok && after_ok {
-                // The region must begin at the first operand of the operator, so
-                // an earlier operator such as a wrapped `cm` is never cut
-                // mid-operand-list. A BDC takes a tag name and a properties name
-                // or dictionary, a BMC takes a tag name. ~keep
-                let operands = if data[i - 1] == b'D' { 2 } else { 1 };
-                return marked_content_operands_start(&data[scan_start..], op_start - scan_start, operands)
-                    .map_or(pos, |start| scan_start + start);
-            }
-        }
-    }
-    pos
-}
-
-/// Start of the `operands` operands that end just before `op_start`, found by
-/// walking back over whitespace, names and balanced `<< >>` dictionaries. Only
-/// the operand walked first may be a dictionary: it is the properties of a BDC,
-/// and the tag before it is a name. `None` when an operand is not of its kind or
-/// does not start inside `data`.
-fn marked_content_operands_start(data: &[u8], op_start: usize, operands: usize) -> Option<usize> {
-    let mut start = op_start;
-    for operand in 0..operands {
-        let end = whitespace_start(data, start);
-        let is_properties = operand + 1 < operands;
-        start = if is_properties && data[..end].ends_with(b">>") {
-            dictionary_start(data, end)?
-        } else {
-            name_start(data, end)?
-        };
-    }
-    Some(start)
-}
-
 /// Start of the whitespace run that ends at `end`.
 fn whitespace_start(data: &[u8], end: usize) -> usize {
     let mut start = end;
@@ -1733,49 +1714,6 @@ fn name_start(data: &[u8], end: usize) -> Option<usize> {
         start -= 1;
     }
     (start > 0 && data[start - 1] == b'/').then(|| start - 1)
-}
-
-/// Offset of the `<<` that opens the dictionary whose closing `>>` ends at `end`: the lowest `<<` from
-/// which one dictionary, read forward, closes exactly at `end`. The forward read skips literal strings,
-/// hex strings and comments, so a delimiter inside a property value such as `/ActualText (a >> b)` is
-/// not counted.
-fn dictionary_start(data: &[u8], end: usize) -> Option<usize> {
-    (0..end.saturating_sub(1))
-        .filter(|&start| data[start..].starts_with(b"<<"))
-        .find(|&start| dictionary_end(&data[..end], start) == Some(end))
-}
-
-/// Offset just past the `>>` that closes the dictionary opened by the `<<` at `start`. `None` when the
-/// dictionary is not closed within `data`, or when a `)` closes no string. The read returns as the
-/// depth comes back to zero, so a `>>` never finds the depth at zero.
-fn dictionary_end(data: &[u8], start: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = start;
-    while i < data.len() {
-        match data[i] {
-            b'<' if data.get(i + 1) == Some(&b'<') => {
-                depth += 1;
-                i += 2;
-            }
-            b'>' if data.get(i + 1) == Some(&b'>') => {
-                depth -= 1;
-                i += 2;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            b'<' => i = skip_hex_string_raw(data, i)?,
-            b'(' => i = skip_literal_string_raw(data, i)?,
-            b')' => return None,
-            b'%' => {
-                while i < data.len() && !matches!(data[i], b'\r' | b'\n') {
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    None
 }
 
 /// Offset just past the `EI` closing the inline-image payload that starts at
@@ -6670,72 +6608,273 @@ mod tests {
         assert_wrapped_cm_survives(b"1 0 0 1\n4 4.29 cm /P /MC0 BDC\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
     }
 
+    /// The text that follows each marked-content operator in the prescan tests below.
+    const MARKED_TEXT: &str = "BT /F1 12 Tf (beta) Tj ET EMC\n";
+
+    fn is_marked_content_begin(op: &Operator) -> bool {
+        matches!(
+            op,
+            Operator::BeginMarkedContent { .. } | Operator::BeginMarkedContentDict { .. }
+        )
+    }
+
+    /// The marked-content begin that the whole-stream parse of `tail` puts nearest before its first BT.
+    fn parsed_marked_content(tail: &str) -> Option<Operator> {
+        parse_content_stream(tail.as_bytes())
+            .unwrap()
+            .into_iter()
+            .take_while(|op| !matches!(op, Operator::BeginText))
+            .filter(is_marked_content_begin)
+            .last()
+    }
+
+    /// The marked-content begins that the prescan of `tail` behind padding emits before the first
+    /// shown string. A panic is an error, not a test abort, so every case of a table reports.
+    fn prescanned_marked_content(tail: &str) -> std::result::Result<Vec<Operator>, String> {
+        let cs = padded_prescan_stream(b"", tail.as_bytes());
+        let ops = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let routed = matches!(prescan_text_regions(&cs), Some(PrescanResult::RegionsWithCtm { .. }));
+            routed.then(|| prescan_ops(&cs))
+        }))
+        .map_err(|_| "the prescan panicked".to_string())?
+        .ok_or("the stream did not take the prescan route")?;
+        let shown = ops
+            .iter()
+            .position(|op| matches!(op, Operator::Tj { .. }))
+            .ok_or("the text was lost")?;
+        Ok(ops[..shown]
+            .iter()
+            .filter(|op| is_marked_content_begin(op))
+            .cloned()
+            .collect())
+    }
+
+    /// Checks that the prescan of `tail` keeps the marked-content begin the whole-stream parse reads,
+    /// tagged `tag`, when `kept`, and emits no begin otherwise.
+    fn check_marked_content(tail: &str, tag: &str, kept: bool) -> std::result::Result<(), String> {
+        let parsed = parsed_marked_content(tail);
+        let parsed_tag = match &parsed {
+            Some(Operator::BeginMarkedContent { tag }) | Some(Operator::BeginMarkedContentDict { tag, .. }) => {
+                tag.as_str()
+            }
+            _ => "",
+        };
+        if parsed_tag != tag {
+            return Err(format!("the whole-stream parse reads {parsed:?}, not the tag {tag}"));
+        }
+        let want: Vec<Operator> = parsed.into_iter().filter(|_| kept).collect();
+        let got = prescanned_marked_content(tail)?;
+        if got == want {
+            Ok(())
+        } else {
+            Err(format!("want {want:?}, got {got:?}"))
+        }
+    }
+
+    /// Runs each `(name, tail, tag, kept)` case and asserts that none fails, naming every failure.
+    fn assert_marked_content_cases(cases: &[(String, String, &str, bool)]) {
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, tail, tag, kept)| {
+                check_marked_content(tail, tag, *kept)
+                    .err()
+                    .map(|e| format!("{name}: {e}"))
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} of {} cases failed:\n{}",
+            failures.len(),
+            cases.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// The region takes a marked-content operator only when the operator and all its operands lie in
+    /// the 256 bytes before the BT. `gap` moves the operator against the lower edge of that window:
+    /// at -2 the operator ends on the edge, at -1 it starts one byte before it, and from the length of
+    /// the operands on, the operands lie inside.
     #[test]
-    fn test_marked_content_start_is_the_first_operand() {
-        let cases: [&[u8]; 13] = [
-            b"4 4.29 cm /P\n<< /MCID 1\n>>\nBDC BT",
-            b"4 4.29 cm /P /MC0 BDC BT",
-            b"4 4.29 cm /Span BMC BT",
-            b"4 4.29 cm\n/P\n<< /A << /B 1 >> >> BDC BT",
-            b"4 4.29 cm /P <</A <</B 1>>>> BDC BT",
-            b"4 4.29 cm /Span << /ActualText (a >> b) >> BDC BT",
-            b"4 4.29 cm /Span << /ActualText (a << b) >> BDC BT",
-            b"4 4.29 cm /Span << /ActualText (a \\) >> (b) c) /MCID 1 >> BDC BT",
-            b"4 4.29 cm /Span << /ActualText (x (>>) y) >> BDC BT",
-            b"4 4.29 cm /Span << /ActualText <FEFF0041>>> BDC BT",
-            b"4 4.29 cm /Span << /MCID 1 % note >>\n>> BDC BT",
-            b"/P << /MCID 0 >> BDC EMC 4 4.29 cm /Span << /MCID 1 >> BDC BT",
-            b"(a << b) Tj 4 4.29 cm /Span << /MCID 1 >> BDC BT",
+    fn test_prescan_marked_content_at_the_window_edge() {
+        let mut cases = Vec::new();
+        for (operands, op) in [("/P <</MCID 1>> ", "BDC"), ("/P ", "BMC")] {
+            let len = operands.len() as i64;
+            for gap in [-4, -3, -2, -1, 0, 1, len - 1, len, len + 1, len + 40] {
+                let spaces = " ".repeat((253 - gap) as usize);
+                let tail = format!("{operands}{op}{spaces}{MARKED_TEXT}");
+                cases.push((format!("{op} gap {gap}"), tail, "P", gap >= len));
+            }
+        }
+        assert_marked_content_cases(&cases);
+    }
+
+    /// Operator text in a `%` comment is neither an operator nor an operand, wherever the comment
+    /// stands, a comment longer than the window before the operands included.
+    #[test]
+    fn test_prescan_marked_content_skips_operator_text_in_comments() {
+        let payloads = [
+            "/X BMC",
+            "BDC",
+            "/X <</MCID 9>> BDC",
+            "EMC",
+            "/X /Y BDC",
+            "/X BMC EMC",
+            "/X BMC)",
         ];
-        for data in cases {
-            let cm = data.windows(2).position(|w| w == b"cm").unwrap();
-            let first = cm + 2;
-            let expected = first + data[first..].iter().position(|&b| b == b'/').unwrap();
-            let bt = data.len() - 2;
-            assert_eq!(
-                find_preceding_marked_content(data, bt),
-                expected,
-                "{:?}",
-                String::from_utf8_lossy(data)
+        let long = "x".repeat(300);
+        let cm = "1 0 0 1 4 4.29 cm";
+        let mut cases = Vec::new();
+        for p in payloads {
+            let places = [
+                (
+                    "after the operator",
+                    format!("/P <</MCID 1>> BDC\n% {p}\n{MARKED_TEXT}"),
+                ),
+                (
+                    "after the operator, CR",
+                    format!("/P <</MCID 1>> BDC\r% {p}\r{MARKED_TEXT}"),
+                ),
+                (
+                    "on the operator line",
+                    format!("/P <</MCID 1>> BDC % {p}\n{MARKED_TEXT}"),
+                ),
+                (
+                    "between tag and properties",
+                    format!("/P % {p}\n<</MCID 1>> BDC\n{MARKED_TEXT}"),
+                ),
+                (
+                    "between properties and operator",
+                    format!("/P <</MCID 1>> % {p}\nBDC\n{MARKED_TEXT}"),
+                ),
+                (
+                    "before the operands",
+                    format!("{cm} % {p}\n/P <</MCID 1>> BDC\n{MARKED_TEXT}"),
+                ),
+                (
+                    "inside the properties",
+                    format!("/P <</MCID 1 % {p}\n>> BDC\n{MARKED_TEXT}"),
+                ),
+                (
+                    "long, before the operands",
+                    format!("{cm}\n% {long}{p}\n/P <</MCID 1>> BDC\n{MARKED_TEXT}"),
+                ),
+            ];
+            for (place, tail) in places {
+                cases.push((format!("{place}: {p}"), tail, "P", true));
+            }
+        }
+        assert_marked_content_cases(&cases);
+    }
+
+    /// Operator text in a literal string between the marked-content operator and the BT is neither an
+    /// operator nor an operand.
+    #[test]
+    fn test_prescan_marked_content_skips_operator_text_in_strings() {
+        let payloads = ["/X BMC", "/X <</MCID 9>> BDC", "BDC", "% /X BMC", "/X BMC\n"];
+        let cases: Vec<_> = payloads
+            .iter()
+            .map(|p| {
+                let tail = format!("/P <</MCID 1>> BDC [({p})] 0 d\n{MARKED_TEXT}");
+                (format!("string {p:?}"), tail, "P", true)
+            })
+            .collect();
+        assert_marked_content_cases(&cases);
+    }
+
+    /// NUL and form feed are PDF whitespace, so the operands of a marked-content operator start after
+    /// them, as the lexer reads the stream. The operands lie on the lower edge of the window and the
+    /// whitespace before them lies outside it.
+    #[test]
+    fn test_prescan_marked_content_operands_follow_pdf_whitespace() {
+        let mut cases = Vec::new();
+        for (operands, op) in [("/P <</MCID 1>> ", "BDC"), ("/P ", "BMC")] {
+            for (name, ws) in [("NUL", "\0\0\0\0"), ("NUL, comment, form feed", "\0% c\n\x0c\0")] {
+                let spaces = " ".repeat(253 - operands.len());
+                let tail = format!("1 0 0 1 4 4.29 cm{ws}{operands}{op}{spaces}{MARKED_TEXT}");
+                cases.push((format!("{op} after {name}"), tail, "P", true));
+            }
+        }
+        assert_marked_content_cases(&cases);
+    }
+
+    /// The region starts at the first operand of the marked-content operator, for each operand shape:
+    /// a name or a dictionary of properties, nested dictionaries, strings and hex strings holding
+    /// dictionary delimiters, a comment in the properties, and an earlier tagged span or string.
+    #[test]
+    fn test_prescan_marked_content_operand_shapes() {
+        let shapes = [
+            ("4 4.29 cm /P\n<< /MCID 1\n>>\nBDC ", "P"),
+            ("4 4.29 cm /P /MC0 BDC ", "P"),
+            ("4 4.29 cm /Span BMC ", "Span"),
+            ("4 4.29 cm\n/P\n<< /A << /B 1 >> >> BDC ", "P"),
+            ("4 4.29 cm /P <</A <</B 1>>>> BDC ", "P"),
+            ("4 4.29 cm /Span << /ActualText (a >> b) >> BDC ", "Span"),
+            ("4 4.29 cm /Span << /ActualText (a << b) >> BDC ", "Span"),
+            (
+                "4 4.29 cm /Span << /ActualText (a \\) >> (b) c) /MCID 1 >> BDC ",
+                "Span",
+            ),
+            ("4 4.29 cm /Span << /ActualText (x (>>) y) >> BDC ", "Span"),
+            ("4 4.29 cm /Span << /ActualText <FEFF0041>>> BDC ", "Span"),
+            ("4 4.29 cm /Span << /MCID 1 % note >>\n>> BDC ", "Span"),
+            ("/P << /MCID 0 >> BDC EMC 4 4.29 cm /Span << /MCID 1 >> BDC ", "Span"),
+            ("(a << b) Tj 4 4.29 cm /Span << /MCID 1 >> BDC ", "Span"),
+        ];
+        let cases: Vec<_> = shapes
+            .iter()
+            .map(|(shape, tag)| {
+                (
+                    format!("{shape:?}"),
+                    format!("1 0 0 1 {shape}{MARKED_TEXT}"),
+                    *tag,
+                    true,
+                )
+            })
+            .collect();
+        assert_marked_content_cases(&cases);
+    }
+
+    /// The operands of the marked-content operator start after the operator before them, also when
+    /// that operator is an inline image, `'` or `"`, and the long operands of that operator then lie
+    /// outside the window.
+    #[test]
+    fn test_prescan_marked_content_operands_begin_after_the_operator_before_them() {
+        let long = "x".repeat(300);
+        let before = [
+            ("an inline image", format!("BI /W 300 /H 1 /BPC 8 /CS /G ID {long} EI")),
+            ("a ' operator", format!("({long}) '")),
+            ("a \" operator", format!("0 0 ({long}) \"")),
+            ("a d operator", format!("[({long})] 0 d")),
+        ];
+        let cases: Vec<_> = before
+            .iter()
+            .map(|(name, op)| {
+                (
+                    name.to_string(),
+                    format!("{op}\n/P <</MCID 1>> BDC\n{MARKED_TEXT}"),
+                    "P",
+                    true,
+                )
+            })
+            .collect();
+        assert_marked_content_cases(&cases);
+    }
+
+    /// Malformed marked-content operands keep the text and every `cm` whole.
+    #[test]
+    fn test_prescan_keeps_the_text_when_a_marked_content_operand_is_malformed() {
+        for operands in ["7 BDC", "/P << /MCID 1 BDC", "/P << /MCID 1 ) >> BDC", "<< /A 1 >> BMC"] {
+            let tail = format!("1 0 0 1\n4 4.29 cm {operands}\nBT /F1 12 Tf (beta) Tj ET\nEMC\n");
+            let ops = prescan_ops(&padded_prescan_stream(b"", tail.as_bytes()));
+            assert!(
+                ops.iter().any(|op| matches!(op, Operator::Tj { .. })),
+                "{operands}: the text was lost: {ops:?}"
             );
-        }
-    }
-
-    #[test]
-    fn test_marked_content_start_keeps_the_position_for_an_operand_it_cannot_walk() {
-        let data = b"4 4.29 cm 7 BDC BT";
-        assert_eq!(find_preceding_marked_content(data, data.len() - 2), data.len() - 2);
-        let unclosed = b"/P << /MCID 1 BDC BT";
-        assert_eq!(
-            find_preceding_marked_content(unclosed, unclosed.len() - 2),
-            unclosed.len() - 2
-        );
-        let stray_close = b"4 4.29 cm /P << /MCID 1 ) >> BDC BT";
-        assert_eq!(
-            find_preceding_marked_content(stray_close, stray_close.len() - 2),
-            stray_close.len() - 2
-        );
-        for tag_not_a_name in [
-            &b"4 4.29 cm << /A 1 >> BMC BT"[..],
-            b"4 4.29 cm << /A 1 >> << /B 2 >> BDC BT",
-        ] {
-            let bt = tag_not_a_name.len() - 2;
-            assert_eq!(find_preceding_marked_content(tag_not_a_name, bt), bt);
-        }
-    }
-
-    #[test]
-    fn test_marked_content_start_keeps_the_position_for_an_operand_below_the_scan_window() {
-        for (pad, inside) in [(100, true), (300, false)] {
-            let data = format!("4 4.29 cm /P << /MCID 1 /Pad ({}) >> BDC BT", "x".repeat(pad));
-            let data = data.as_bytes();
-            let bt = data.len() - 2;
-            let expected = if inside {
-                data.iter().position(|&b| b == b'/').unwrap()
-            } else {
-                bt
-            };
-            assert_eq!(find_preceding_marked_content(data, bt), expected, "pad {pad}");
+            let matrices = cm_matrices(&ops);
+            assert!(!matrices.is_empty(), "{operands}: no cm reached the handler: {ops:?}");
+            for m in &matrices {
+                assert_eq!(*m, [1.0, 0.0, 0.0, 1.0, 4.0, 4.29], "{operands}: a cut cm: {ops:?}");
+            }
         }
     }
 
