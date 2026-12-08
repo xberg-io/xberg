@@ -316,9 +316,23 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
 #[test]
 fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
     let mut builder = InternalDocumentBuilder::new("test");
-    builder.push_paragraph("Cafe\u{301}", Vec::new(), Some(1), None);
+    builder.push_paragraph(
+        "Cafe\u{301}",
+        vec![crate::types::builder::link(
+            0,
+            1,
+            "https://e\u{301}.example",
+            Some("Cafe\u{301}"),
+        )],
+        Some(1),
+        None,
+    );
     builder.push_code("s = \"e\u{301}\"", Some("python"), Some(1), None);
     builder.push_raw_block("html", "<p>e\u{301}</p>", Some(1));
+    builder.push_formula("e\u{301}", Some(1), None);
+    builder.push_metadata_block(&[("title".to_owned(), "Cafe\u{301}".to_owned())], Some(1));
+    builder.push_group_start(Some("Cafe\u{301}"), Some(1));
+    builder.push_group_end();
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
         internal_document: Some(builder.build()),
@@ -327,14 +341,25 @@ fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
 
     normalize_nfc(&mut result);
 
-    let texts: Vec<String> = result
-        .internal_document
-        .unwrap()
-        .elements
-        .into_iter()
-        .map(|element| element.text)
-        .collect();
-    assert_eq!(texts, ["Caf\u{e9}", "s = \"e\u{301}\"", "<p>e\u{301}</p>"]);
+    let elements = result.internal_document.unwrap().elements;
+    let texts: Vec<&str> = elements[..5].iter().map(|element| element.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Caf\u{e9}",
+            "s = \"e\u{301}\"",
+            "<p>e\u{301}</p>",
+            "e\u{301}",
+            "title: Cafe\u{301}"
+        ]
+    );
+    let crate::types::AnnotationKind::Link { url, title } = &elements[0].annotations[0].kind else {
+        panic!("{:?}", elements[0].annotations);
+    };
+    assert_eq!(url, "https://e\u{301}.example");
+    assert_eq!(title.as_deref(), Some("Caf\u{e9}"));
+    assert_eq!(elements[4].attributes.as_ref().unwrap()["title"], "Cafe\u{301}");
+    assert_eq!(elements[5].attributes.as_ref().unwrap()["label"], "Caf\u{e9}");
 }
 
 fn structure_node(content: NodeContent, annotations: Vec<crate::types::TextAnnotation>) -> DocumentNode {
@@ -389,6 +414,50 @@ fn normalize_nfc_composes_the_document_structure_like_the_elements() {
             },
             Vec::new(),
         ),
+        structure_node(
+            NodeContent::Image {
+                description: Some("Cafe\u{301}".to_owned()),
+                image_index: None,
+                src: Some("cafe\u{301}.png".to_owned()),
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::Group {
+                label: Some("Cafe\u{301}".to_owned()),
+                heading_level: None,
+                heading_text: Some("Cafe\u{301}".to_owned()),
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::Slide {
+                number: 1,
+                title: Some("Cafe\u{301}".to_owned()),
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::Admonition {
+                kind: "note\u{301}".to_owned(),
+                title: Some("Cafe\u{301}".to_owned()),
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::DefinitionItem {
+                term: "Cafe\u{301}".to_owned(),
+                definition: "the\u{301}".to_owned(),
+            },
+            Vec::new(),
+        ),
+        structure_node(
+            NodeContent::Citation {
+                key: "cafe\u{301}2024".to_owned(),
+                text: "Cafe\u{301}".to_owned(),
+            },
+            Vec::new(),
+        ),
     ];
     let mut result = ExtractedDocument {
         content: "\u{e9}".into(),
@@ -413,6 +482,51 @@ fn normalize_nfc_composes_the_document_structure_like_the_elements() {
         NodeContent::Code {
             text: "e\u{301}".to_owned(),
             language: None
+        }
+    );
+    let cafe = || Some("Caf\u{e9}".to_owned());
+    assert_eq!(
+        nodes[3].content,
+        NodeContent::Image {
+            description: cafe(),
+            image_index: None,
+            src: Some("cafe\u{301}.png".to_owned()),
+        }
+    );
+    assert_eq!(
+        nodes[4].content,
+        NodeContent::Group {
+            label: cafe(),
+            heading_level: None,
+            heading_text: cafe(),
+        }
+    );
+    assert_eq!(
+        nodes[5].content,
+        NodeContent::Slide {
+            number: 1,
+            title: cafe()
+        }
+    );
+    assert_eq!(
+        nodes[6].content,
+        NodeContent::Admonition {
+            kind: "note\u{301}".to_owned(),
+            title: cafe(),
+        }
+    );
+    assert_eq!(
+        nodes[7].content,
+        NodeContent::DefinitionItem {
+            term: "Caf\u{e9}".to_owned(),
+            definition: "th\u{e9}".to_owned(),
+        }
+    );
+    assert_eq!(
+        nodes[8].content,
+        NodeContent::Citation {
+            key: "cafe\u{301}2024".to_owned(),
+            text: "Caf\u{e9}".to_owned(),
         }
     );
 }

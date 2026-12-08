@@ -1978,9 +1978,15 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
         // from, so it carries the same normalized text as `content` (#3924). ~keep
         if let Some(document) = result.internal_document.as_mut() {
             for element in &mut document.elements {
+                use crate::types::internal::ElementKind;
+                // Metadata entries are the document's own keys and values, so a `title`
+                // entry is not a reader-facing attribute. ~keep
+                if matches!(element.kind, ElementKind::MetadataBlock) {
+                    continue;
+                }
                 if !matches!(
                     element.kind,
-                    crate::types::internal::ElementKind::Code | crate::types::internal::ElementKind::RawBlock
+                    ElementKind::Code | ElementKind::RawBlock | ElementKind::Formula
                 ) {
                     nfc_annotated_text(&mut element.text, &mut element.annotations);
                 }
@@ -2016,7 +2022,7 @@ fn nfc_in_place(text: &mut String) {
 /// Attributes whose values are text for a reader; every other attribute (`src`, `href`,
 /// ids, styles, formats) is an identifier and keeps its exact bytes.
 #[cfg(feature = "quality")]
-const READABLE_ATTRIBUTES: [&str; 3] = ["alt", "title", "description"];
+const READABLE_ATTRIBUTES: [&str; 4] = ["alt", "title", "description", "label"];
 
 #[cfg(feature = "quality")]
 fn nfc_text_attributes<'a, K: AsRef<str> + 'a>(attributes: impl Iterator<Item = (&'a K, &'a mut String)>) {
@@ -2100,6 +2106,11 @@ fn nfc_node(node: &mut crate::types::document_structure::DocumentNode) {
 #[cfg(feature = "quality")]
 fn nfc_annotated_text(text: &mut String, annotations: &mut [crate::types::TextAnnotation]) {
     use unicode_normalization::UnicodeNormalization;
+    for annotation in annotations.iter_mut() {
+        if let crate::types::AnnotationKind::Link { title: Some(title), .. } = &mut annotation.kind {
+            nfc_in_place(title);
+        }
+    }
     if unicode_normalization::is_nfc(text) {
         return;
     }
