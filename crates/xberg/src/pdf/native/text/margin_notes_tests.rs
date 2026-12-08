@@ -435,6 +435,16 @@ fn paragraph_walk_stops_at_the_right_column_of_a_band_above_it() {
 /// lines, 11-13 the first note, 14-16 the second, 17 the next paragraph.
 #[test]
 fn two_notes_beside_one_paragraph_go_before_it_in_reading_order() {
+    let spans = paragraph_with_notes(&[(40.0, 88.0, 657.0), (40.0, 88.0, 592.0)]);
+    let mut order = TWO_NOTES_INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, TWO_NOTES_BEFORE_THE_PARAGRAPH);
+}
+
+/// A heading, a ten-line paragraph, a three-line 8pt note for each `(x, width, top line's y)`,
+/// then the next paragraph. Spans 1-10 are the body lines, 11-13 the first note, 14-16 the
+/// second, and the last span the next paragraph.
+fn paragraph_with_notes(notes: &[(f32, f32, f32)]) -> Vec<TextSpan> {
     let mut spans = vec![span("Section heading", 138.0, 700.0, 200.0, 16.0)];
     for row in 0..10 {
         spans.push(span(
@@ -445,21 +455,109 @@ fn two_notes_beside_one_paragraph_go_before_it_in_reading_order() {
             10.0,
         ));
     }
-    for first in [657.0, 592.0] {
+    for &(x, width, first) in notes {
         for row in 0..3 {
             spans.push(span(
                 &format!("Note {first} line {row}"),
-                40.0,
+                x,
                 first - row as f32 * 9.6,
-                88.0,
+                width,
                 8.0,
             ));
         }
     }
     spans.push(span(&format!("Next {BODY_LINE}"), 138.0, 520.5, 380.0, 10.0));
-    let mut order = vec![0, 1, 2, 11, 3, 12, 4, 13, 5, 6, 7, 14, 8, 15, 9, 16, 10, 17];
+    spans
+}
+
+/// [`paragraph_with_notes`] with two notes, beside body lines 2-4 and 7-9, read line by line.
+const TWO_NOTES_INTERLEAVED: [usize; 18] = [0, 1, 2, 11, 3, 12, 4, 13, 5, 6, 7, 14, 8, 15, 9, 16, 10, 17];
+
+/// [`TWO_NOTES_INTERLEAVED`] with both notes gathered before the paragraph, top note first.
+const TWO_NOTES_BEFORE_THE_PARAGRAPH: [usize; 18] = [0, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17];
+
+#[test]
+fn notes_in_opposite_margins_go_before_their_paragraph_top_note_first() {
+    let spans = paragraph_with_notes(&[(525.0, 45.0, 657.0), (40.0, 88.0, 592.0)]);
+    let mut order = TWO_NOTES_INTERLEAVED.to_vec();
     gather(&spans, &mut order);
-    assert_eq!(order, [0, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17]);
+    assert_eq!(order, TWO_NOTES_BEFORE_THE_PARAGRAPH);
+}
+
+/// A one-line note (span 15) beside body line 2 and a three-line one beside lines 4-6.
+#[test]
+fn one_line_note_does_not_end_the_paragraph_of_a_block_below_it() {
+    let mut spans = paragraph_with_notes(&[(40.0, 88.0, 631.0)]);
+    spans.push(span("Aside", 40.0, 657.0, 88.0, 8.0));
+    let mut order = vec![0, 1, 2, 15, 3, 4, 11, 5, 12, 6, 13, 7, 8, 9, 10, 14];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 11, 12, 13, 1, 2, 15, 3, 4, 5, 6, 7, 8, 9, 10, 14]);
+}
+
+#[test]
+fn note_read_as_one_run_inside_its_paragraph_moves_before_it() {
+    let spans = page();
+    let mut order = vec![0, 1, 2, 3, 8, 9, 10, 4, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// Two columns of seven lines, the right one set `offset` points lower than the left, read
+/// column by column, with a three-line note in the right margin beside the right column's
+/// second to fourth lines. Spans 0-6 are the left column, 7-13 the right, 14-16 the note.
+fn two_columns_with_a_right_note(offset: f32) -> (Vec<TextSpan>, Vec<usize>) {
+    let mut spans = Vec::new();
+    for (x, top) in [(57.0, 670.0), (307.0, 670.0 - offset)] {
+        for row in 0..7 {
+            spans.push(span(
+                &format!("Column {x} line {row} {BODY_LINE}"),
+                x,
+                top - row as f32 * 13.0,
+                230.0,
+                10.0,
+            ));
+        }
+    }
+    for row in 0..3 {
+        spans.push(span(
+            &format!("Note line {row}"),
+            545.0,
+            657.0 - offset - row as f32 * 9.6,
+            45.0,
+            8.0,
+        ));
+    }
+    let order = (0..9).chain([14, 9, 15, 10, 16]).chain(11..14).collect();
+    (spans, order)
+}
+
+#[test]
+fn right_margin_note_moves_when_the_columns_baselines_are_offset() {
+    let (spans, mut order) = two_columns_with_a_right_note(5.0);
+    gather(&spans, &mut order);
+    let expected: Vec<usize> = (0..7).chain(14..17).chain(7..14).collect();
+    assert_eq!(order, expected);
+}
+
+/// Run the pass over every rotation of `order` and its reverse.
+fn assert_every_order_stays_a_permutation(spans: &[TextSpan], order: &[usize]) {
+    for shift in 0..order.len() {
+        let mut rotated = order.to_vec();
+        rotated.rotate_left(shift);
+        gather(spans, &mut rotated);
+        rotated.reverse();
+        gather(spans, &mut rotated);
+    }
+}
+
+#[test]
+fn every_order_of_the_pages_with_two_notes_stays_a_permutation() {
+    let one_side = paragraph_with_notes(&[(40.0, 88.0, 657.0), (40.0, 88.0, 592.0)]);
+    assert_every_order_stays_a_permutation(&one_side, &TWO_NOTES_INTERLEAVED);
+    let both_sides = paragraph_with_notes(&[(525.0, 45.0, 657.0), (40.0, 88.0, 592.0)]);
+    assert_every_order_stays_a_permutation(&both_sides, &TWO_NOTES_INTERLEAVED);
+    let (columns, order) = two_columns_with_notes_in_both_margins();
+    assert_every_order_stays_a_permutation(&columns, &order);
 }
 
 /// Two columns of seven lines read column by column, each with a three-line note in its
@@ -467,6 +565,14 @@ fn two_notes_beside_one_paragraph_go_before_it_in_reading_order() {
 /// right, 14-16 the left note, 17-19 the right note.
 #[test]
 fn notes_in_both_margins_go_with_their_own_columns() {
+    let (spans, mut order) = two_columns_with_notes_in_both_margins();
+    gather(&spans, &mut order);
+    let expected: Vec<usize> = (14..17).chain(0..7).chain(17..20).chain(7..14).collect();
+    assert_eq!(order, expected);
+}
+
+/// The page of [`notes_in_both_margins_go_with_their_own_columns`] and its interleaved order.
+fn two_columns_with_notes_in_both_margins() -> (Vec<TextSpan>, Vec<usize>) {
     let mut spans = Vec::new();
     for x in [57.0, 307.0] {
         for row in 0..7 {
@@ -490,10 +596,8 @@ fn notes_in_both_margins_go_with_their_own_columns() {
             ));
         }
     }
-    let mut order = vec![0, 1, 14, 2, 15, 3, 16, 4, 5, 6, 7, 8, 17, 9, 18, 10, 19, 11, 12, 13];
-    gather(&spans, &mut order);
-    let expected: Vec<usize> = (14..17).chain(0..7).chain(17..20).chain(7..14).collect();
-    assert_eq!(order, expected);
+    let order = vec![0, 1, 14, 2, 15, 3, 16, 4, 5, 6, 7, 8, 17, 9, 18, 10, 19, 11, 12, 13];
+    (spans, order)
 }
 
 /// A one-line note set in two spans that the order splits around a body line: a single

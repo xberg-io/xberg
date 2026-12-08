@@ -78,8 +78,10 @@ const MAX_CONTINUED_LINE_OUTDENT_EM: f32 = 3.0;
 /// lower line's width. Ragged-right lines vary less; a paragraph's last line ends shorter.
 const MAX_LINE_END_SHORTFALL_FRACTION: f32 = 0.2;
 
-/// Move each margin-note block that `order` interleaves with the body to just before the
-/// body paragraph it sits beside, read top to bottom.
+/// Move each margin-note block that `order` interleaves with the body, or emits in one run inside
+/// a body paragraph, to just before the paragraph it sits beside. Blocks are placed from the top
+/// of the page down, so two notes beside one paragraph keep their order on the page whichever
+/// margin each is in.
 ///
 /// A note is an inked span set smaller than the body (`MAX_NOTE_FONT_SIZE_FRACTION`),
 /// set horizontally left to right (a rotated margin stamp is not a note), and lying wholly outside
@@ -94,9 +96,9 @@ const MAX_LINE_END_SHORTFALL_FRACTION: f32 = 0.2;
 /// margin of irs-f1040--2024 page 2 ("If you have a / qualifying child, / attach Sch. EIC.",
 /// "Direct deposit? / See instructions.") sit beside numbered form lines and stay where they
 /// are. `classify_region` calls nothing under six lines prose, so a note beside a shorter
-/// paragraph stays where it is too. A block whose spans `order` already emits together (the
-/// margin column of GH#2102 and GH#2109, which the dense split itself isolates) is left where it
-/// is.
+/// paragraph stays where it is too. A block that `order` already emits in one run outside its
+/// paragraph (the margin column of GH#2102 and GH#2109, which the dense split itself isolates)
+/// is left where it is.
 pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f32, order: &mut Vec<usize>) {
     let Some(body_size) = body_font_size(spans) else {
         return;
@@ -126,13 +128,34 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
             && span.font_size <= body_size * MAX_NOTE_FONT_SIZE_FRACTION
             && (span.bbox.right() < body_left || span.bbox.left() > body_right)
     };
+    let is_margin_text: Vec<bool> = spans.iter().map(is_note).collect();
+    let blocks = margin_columns(spans, &top_to_bottom, &is_margin_text, (body_left, body_right));
+    let page = Page {
+        spans,
+        is_body: &is_body,
+        is_margin_text: &is_margin_text,
+        max_step: pitch * MAX_PARAGRAPH_STEP_PITCHES,
+        max_gutter: body_size * MAX_NOTE_GUTTER_EM,
+    };
+    for (block, side_is_left) in &blocks {
+        page.move_block_before_its_paragraph(block, *side_is_left, order);
+    }
+}
+
+/// The note blocks on each side of the body's `measure` that read as margin columns
+/// (`is_margin_column`), each with whether it lies on the left, from the top of the page down.
+fn margin_columns(
+    spans: &[TextSpan],
+    top_to_bottom: &[usize],
+    is_note: &[bool],
+    (body_left, body_right): (f32, f32),
+) -> Vec<(Vec<usize>, bool)> {
     let mut blocks: Vec<(Vec<usize>, bool)> = Vec::new();
     for side_is_left in [true, false] {
-        let on_side = |span: &TextSpan| is_note(span) && (span.bbox.right() < body_left) == side_is_left;
         let notes: Vec<usize> = top_to_bottom
             .iter()
             .copied()
-            .filter(|&index| on_side(&spans[index]))
+            .filter(|&index| is_note[index] && (spans[index].bbox.right() < body_left) == side_is_left)
             .collect();
         blocks.extend(
             note_blocks(spans, &notes)
@@ -141,20 +164,8 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
                 .map(|block| (block, side_is_left)),
         );
     }
-    let mut in_any_block = vec![false; spans.len()];
-    for &index in blocks.iter().flat_map(|(block, _)| block) {
-        in_any_block[index] = true;
-    }
-    let page = Page {
-        spans,
-        is_body: &is_body,
-        in_any_block: &in_any_block,
-        max_step: pitch * MAX_PARAGRAPH_STEP_PITCHES,
-        max_gutter: body_size * MAX_NOTE_GUTTER_EM,
-    };
-    for (block, side_is_left) in &blocks {
-        page.move_block_before_its_paragraph(block, *side_is_left, order);
-    }
+    blocks.sort_by(|(a, _), (b, _)| top_edge(spans, b).total_cmp(&top_edge(spans, a)));
+    blocks
 }
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
@@ -178,14 +189,23 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
         && !block.iter().any(|&index| runs_into_measure(&spans[index]))
 }
 
+/// The upper edge of the highest span of `block`.
+fn top_edge(spans: &[TextSpan], block: &[usize]) -> f32 {
+    block
+        .iter()
+        .map(|&index| upper_edge(&spans[index]))
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
 /// What placing a note block needs to know about the page.
 struct Page<'a> {
     spans: &'a [TextSpan],
     /// Whether each span belongs to a body line (`body_lines`).
     is_body: &'a [bool],
-    /// Whether each span belongs to a note block about to be moved. The paragraph walk reads
-    /// past them: another block still interleaved with the paragraph is not part of it.
-    in_any_block: &'a [bool],
+    /// Whether each span is set as a note in either margin, in a block or not. The paragraph walk
+    /// and its classification read past them: margin text interleaved with the paragraph is not
+    /// part of it.
+    is_margin_text: &'a [bool],
     /// The largest step from one line of a body paragraph to the next.
     max_step: f32,
     /// The widest gap between a note block and the body span it is placed by.
@@ -259,8 +279,10 @@ fn body_font_size(spans: &[TextSpan]) -> Option<f32> {
         .map(|(_, size, _)| size)
 }
 
-/// The median step between the lower edges of consecutive body lines, when there are at least
-/// `MIN_PITCH_STEPS` of them.
+/// The median step between the lower edge of each body line and that of the next body line below
+/// it that shares some of its width, when there are at least `MIN_PITCH_STEPS` of them. Pairing
+/// lines that share width measures each column on its own leading, so two columns set on
+/// offset baselines do not halve the pitch.
 fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine]) -> Option<f32> {
     let lower = |line: &SpanLine| {
         line.iter()
@@ -268,8 +290,16 @@ fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine]) -> Option<f32> {
             .fold(f32::INFINITY, f32::min)
     };
     let mut steps: Vec<f32> = body_lines
-        .windows(2)
-        .map(|pair| lower(&pair[0]) - lower(&pair[1]))
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| {
+            let (left, right) = line_extent(spans, line);
+            let below = body_lines[at + 1..].iter().find(|below| {
+                let (below_left, below_right) = line_extent(spans, below);
+                below_left < right && below_right > left
+            })?;
+            Some(lower(line) - lower(below))
+        })
         .filter(|step| step.is_finite() && *step > 0.0)
         .collect();
     if steps.len() < MIN_PITCH_STEPS {
@@ -360,9 +390,7 @@ impl Page<'_> {
         let (Some(&first), Some(&last)) = (positions.iter().min(), positions.iter().max()) else {
             return;
         };
-        if last - first + 1 == block.len() {
-            return;
-        }
+        let read_as_one_run = last - first + 1 == block.len();
         let mut in_block = vec![false; spans.len()];
         for &index in block {
             in_block[index] = true;
@@ -378,10 +406,13 @@ impl Page<'_> {
             return;
         };
         let start = paragraph_range.start;
+        if read_as_one_run && (first <= start || first >= paragraph_range.end) {
+            return;
+        }
         let paragraph: Vec<usize> = rest[paragraph_range]
             .iter()
             .copied()
-            .filter(|&index| !self.in_any_block[index])
+            .filter(|&index| !self.is_margin_text[index])
             .collect();
         if classify_region(spans, &paragraph) != RegionClass::Prose || has_tab_stop(spans, &paragraph) {
             return;
@@ -434,12 +465,13 @@ impl Page<'_> {
 
     /// The positions in `order` of the paragraph that holds `order[anchor]`: the run of lines of
     /// `order` (`OrderLine`) around the anchor's line in which each line continues the paragraph
-    /// from the one before it (`continues_paragraph`), reading past note blocks (`in_any_block`).
+    /// from the one before it (`continues_paragraph`), reading past margin text
+    /// (`is_margin_text`).
     fn paragraph(&self, order: &[usize], anchor: usize) -> Option<Range<usize>> {
         let mut lines: Vec<OrderLine> = Vec::new();
         let mut previous: Option<&TextSpan> = None;
         for (slot, &index) in order.iter().enumerate() {
-            if self.in_any_block[index] {
+            if self.is_margin_text[index] {
                 continue;
             }
             let span = &self.spans[index];
