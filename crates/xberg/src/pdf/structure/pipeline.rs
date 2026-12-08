@@ -2141,6 +2141,17 @@ const PARAGRAPH_SPACING_HEIGHT_FACTOR: f32 = 0.5;
 /// leading is a local layout effect instead (a line pushed down by a taller glyph,
 /// a display line) and is left to the leading rule alone. ~keep
 const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
+
+/// Fewest advances in a row, all within the recurrence tolerance of each other and not
+/// counting the advance into the block, that set a block's own line pitch.
+///
+/// The body leading is the tightest advance on the page, so a block set at a constant
+/// looser pitch below a tight paragraph exceeds it by the space-after margin on every line
+/// and split at each one (GH#3943: four lines at 23pt below a paragraph at 16pt). Inside
+/// such a block an advance is the block's pitch, not space-after. Three, because one-line
+/// paragraphs with space-after also repeat one advance: GH#3906's page sets three of them
+/// in a row, two advances after the one into the run. ~keep
+const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2288,6 +2299,9 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         .map(|pair| pair[0].anchor_y - pair[1].anchor_y)
         .collect();
 
+    let at_block_pitch =
+        advances_at_their_block_pitch(&advances, median_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR);
+
     let mut gap_ys = Vec::new();
     for (index, pair) in lines.windows(2).enumerate() {
         let gap = pair[0].bottom - pair[1].top;
@@ -2300,7 +2314,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 .enumerate()
                 .any(|(other, &other_advance)| other != index && (other_advance - advance).abs() <= tolerance)
         };
-        let space_after = advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
+        let space_after =
+            !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
         if (gap > gap_threshold || advance > advance_threshold || space_after)
             && !(pair[0].monospace && pair[1].monospace)
         {
@@ -2308,6 +2323,34 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         }
     }
     gap_ys
+}
+
+/// Which advances are the line pitch of a block set at one pitch, per
+/// [`LOOSE_BLOCK_MIN_PITCH_ADVANCES`].
+///
+/// A run is a maximal stretch of advances within `tolerance` of its first one. When the
+/// advance before the run is tighter, the run's first advance leaves the paragraph above,
+/// so it is the space after that paragraph and not part of the block.
+fn advances_at_their_block_pitch(advances: &[f32], tolerance: f32) -> Vec<bool> {
+    let mut at_block_pitch = vec![false; advances.len()];
+    let mut start = 0;
+    while start < advances.len() {
+        let pitch = advances[start];
+        let end = advances[start..]
+            .iter()
+            .position(|advance| (advance - pitch).abs() > tolerance)
+            .map_or(advances.len(), |offset| start + offset);
+        let inside = if start > 0 && advances[start - 1] < pitch {
+            start + 1
+        } else {
+            start
+        };
+        if end - inside >= LOOSE_BLOCK_MIN_PITCH_ADVANCES {
+            at_block_pitch[inside..end].fill(true);
+        }
+        start = end;
+    }
+    at_block_pitch
 }
 
 /// Estimate the body leading of a page from its own line pitch: the tightest

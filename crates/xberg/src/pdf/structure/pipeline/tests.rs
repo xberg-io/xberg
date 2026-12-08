@@ -9629,6 +9629,180 @@ fn compute_paragraph_gap_ys_keeps_a_title_wrapped_at_its_own_leading() {
     assert!(gaps[0] > 546.84 && gaps[0] < 576.84, "gap below the title: {gaps:?}");
 }
 
+/// GH#3943's g09 shape: a paragraph at a 16pt pitch, 7pt of space after it, then one block
+/// whose four lines each end in a period at a constant 23pt pitch.
+fn tight_paragraph_then_loose_block_segments() -> Vec<SegmentData> {
+    vec![
+        seg_at(
+            "The office opens at eight in the morning and closes at noon on",
+            72.0,
+            720.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "weekdays. Visitors bring a valid identity card and the letter",
+            72.0,
+            704.0,
+            10.0,
+            false,
+        ),
+        seg_at("they received by post.", 72.0, 688.0, 10.0, false),
+        seg_at(
+            "Waiting times are longest on Monday, so a later day is usually quicker.",
+            72.0,
+            665.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "Appointments can be booked online, by phone, or at the front desk.",
+            72.0,
+            642.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "Parking is free for the first hour and costs a small fee after that.",
+            72.0,
+            619.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "Forms are available in the entrance hall and on the public web site.",
+            72.0,
+            596.0,
+            10.0,
+            false,
+        ),
+    ]
+}
+
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_at_its_own_loose_pitch_together() {
+    let gaps = compute_paragraph_gap_ys(&tight_paragraph_then_loose_block_segments());
+
+    assert_eq!(gaps.len(), 1, "only the space after the tight paragraph: {gaps:?}");
+    assert!(
+        gaps[0] > 665.0 && gaps[0] < 688.0,
+        "gap above the loose block: {gaps:?}"
+    );
+}
+
+#[test]
+fn a_block_at_its_own_loose_pitch_is_one_paragraph() {
+    let segments = tight_paragraph_then_loose_block_segments();
+    let gap_ys = compute_paragraph_gap_ys(&segments);
+    let paragraphs = segments_to_paragraphs(segments, &[(10.0, None)], &gap_ys, &TextRepairWitnesses::default());
+
+    let texts: Vec<String> = paragraphs.iter().map(paragraph_segment_text).collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts[1].starts_with("Waiting times") && texts[1].ends_with("public web site."),
+        "{texts:?}"
+    );
+}
+
+/// GH#3906's real page: lines broken inside one paragraph at the 16.1pt pitch, then three
+/// one-line paragraphs, each 23.1pt below the last. Three loose advances in a row are still
+/// space-after, not a block's own pitch.
+#[test]
+fn compute_paragraph_gap_ys_breaks_three_one_line_paragraphs_in_a_row() {
+    let segments = vec![
+        seg_at("Telefon 01234 567-0", 56.8, 700.0, 12.0, false),
+        seg_at("Fax 01234 567-99", 56.8, 683.9, 12.0, false),
+        seg_at("Zimmer 104", 56.8, 667.8, 12.0, false),
+        seg_at("Besuche können online vereinbart werden.", 56.8, 644.7, 12.0, false),
+        seg_at(
+            "Bitte bringen Sie einen gültigen Ausweis mit.",
+            56.8,
+            621.6,
+            12.0,
+            false,
+        ),
+        seg_at("Wartezeiten sind am Montag am längsten.", 56.8, 598.5, 12.0, false),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 3, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// An advance 2pt (0.17 line heights) away from a space-after candidate does not make the
+/// candidate recur: the 25.1pt advance breaks on the leading rule, the 23.1pt one stays.
+#[test]
+fn compute_paragraph_gap_ys_needs_a_close_advance_for_space_after_to_recur() {
+    let segments = vec![
+        seg_at("one", 56.8, 700.0, 12.0, false),
+        seg_at("two", 56.8, 683.9, 12.0, false),
+        seg_at("three", 56.8, 667.8, 12.0, false),
+        seg_at("four", 56.8, 644.7, 12.0, false),
+        seg_at("five", 56.8, 628.6, 12.0, false),
+        seg_at("six", 56.8, 612.5, 12.0, false),
+        seg_at("seven", 56.8, 587.4, 12.0, false),
+        seg_at("eight", 56.8, 571.3, 12.0, false),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only the 25.1pt advance: {gaps:?}");
+    assert!(gaps[0] > 587.4 && gaps[0] < 612.5, "gap above `seven`: {gaps:?}");
+}
+
+/// Recurring 21pt advances between 8pt lines on a 12pt page at a 16.1pt pitch: 4.9pt above
+/// the pitch is more than half the small lines' height but less than half the page median,
+/// and the median is the floor.
+#[test]
+fn compute_paragraph_gap_ys_measures_small_print_against_the_page_median_height() {
+    let segments = vec![
+        seg_at("body one", 56.8, 700.0, 12.0, false),
+        seg_at("body two", 56.8, 683.9, 12.0, false),
+        seg_at("body three", 56.8, 667.8, 12.0, false),
+        seg_at("body four", 56.8, 651.7, 12.0, false),
+        seg_at("body five", 56.8, 635.6, 12.0, false),
+        seg_at("small one", 56.8, 619.5, 8.0, false),
+        seg_at("small two", 56.8, 598.5, 8.0, false),
+        seg_at("small three", 56.8, 577.5, 8.0, false),
+    ];
+
+    assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
+}
+
+/// Recurring 23.5pt advances from a 12pt line down to a 24pt line, at a 16.1pt pitch: the
+/// extra 7.4pt is less than half of the lower, taller line, so neither advance breaks.
+#[test]
+fn compute_paragraph_gap_ys_measures_space_after_against_the_taller_lower_line() {
+    let segments = vec![
+        seg_at("body one", 56.8, 700.0, 12.0, false),
+        seg_at("body two", 56.8, 683.9, 12.0, false),
+        seg_at("body three", 56.8, 667.8, 12.0, false),
+        seg_at("TALL", 56.8, 644.3, 24.0, false),
+        seg_at("body four", 56.8, 628.2, 12.0, false),
+        seg_at("body five", 56.8, 612.1, 12.0, false),
+        seg_at("TALL", 56.8, 588.6, 24.0, false),
+        seg_at("body six", 56.8, 572.5, 12.0, false),
+    ];
+
+    assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
+}
+
+/// Recurring 21.5pt advances at a 16.1pt pitch with 12pt lines: 5.4pt of extra space is
+/// less than half a line height, so it is not space-after even though it recurs.
+#[test]
+fn compute_paragraph_gap_ys_keeps_recurring_advances_less_than_half_a_line_height_above_the_pitch() {
+    let segments = vec![
+        seg_at("one", 56.8, 700.0, 12.0, false),
+        seg_at("two", 56.8, 683.9, 12.0, false),
+        seg_at("three", 56.8, 667.8, 12.0, false),
+        seg_at("four", 56.8, 646.3, 12.0, false),
+        seg_at("five", 56.8, 630.2, 12.0, false),
+        seg_at("six", 56.8, 614.1, 12.0, false),
+        seg_at("seven", 56.8, 592.6, 12.0, false),
+        seg_at("eight", 56.8, 576.5, 12.0, false),
+    ];
+
+    assert_eq!(compute_paragraph_gap_ys(&segments), Vec::<f32>::new());
+}
+
 #[test]
 fn space_after_paragraphs_at_a_loose_pitch_are_not_merged() {
     let segments = libreoffice_text_body_segments();
