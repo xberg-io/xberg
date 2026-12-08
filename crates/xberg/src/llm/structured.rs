@@ -32,7 +32,6 @@ const MAX_PROVIDER_SCHEMA_NAME_LENGTH: usize = 64;
 /// Returns an error if the LLM client cannot be constructed, the request fails,
 /// the response contains no content, or the response is not parseable JSON.
 /// Usage from a decoded response is available through [`super::usage::usage_from_error`].
-#[allow(clippy::field_reassign_with_default)]
 #[cfg_attr(alef, alef(skip))]
 pub async fn complete_with_json_schema(
     llm_config: &LlmConfig,
@@ -41,6 +40,43 @@ pub async fn complete_with_json_schema(
     schema: &Value,
     source: &str,
 ) -> crate::Result<(Value, Option<LlmUsage>)> {
+    let (text, usage) = complete_raw_with_json_schema(llm_config, prompt, schema_name, schema, source).await?;
+
+    let cleaned = strip_markdown_fence(&text);
+    let value = serde_json::from_str(cleaned).map_err(|e| {
+        super::usage::with_usage(
+            crate::XbergError::parsing(format!(
+                "LLM JSON-schema response ({source}) returned invalid JSON (model={}) at line {}, column {}",
+                llm_config.model,
+                e.line(),
+                e.column()
+            )),
+            usage.clone(),
+        )
+    })?;
+
+    Ok((value, usage))
+}
+
+/// Send a JSON-schema-constrained prompt and return the first choice's text with its usage.
+///
+/// The text reaches the caller unchanged after transport decoding. It may contain formatting,
+/// duplicate keys, or malformed JSON. The caller owns validation before using the reply.
+///
+/// # Errors
+///
+/// Returns an error if client construction or the request fails, or the first choice has
+/// no textual content. Usage from a decoded response is available through
+/// [usage_from_error](super::usage::usage_from_error).
+#[allow(clippy::field_reassign_with_default)]
+#[cfg_attr(alef, alef(skip))]
+pub async fn complete_raw_with_json_schema(
+    llm_config: &LlmConfig,
+    prompt: &str,
+    schema_name: &str,
+    schema: &Value,
+    source: &str,
+) -> crate::Result<(String, Option<LlmUsage>)> {
     use liter_llm::LlmClient;
 
     let client = super::client::create_client(llm_config)?;
@@ -85,20 +121,7 @@ pub async fn complete_with_json_schema(
             )
         })?;
 
-    let cleaned = strip_markdown_fence(&text);
-    let value = serde_json::from_str(cleaned).map_err(|e| {
-        super::usage::with_usage(
-            crate::XbergError::parsing(format!(
-                "LLM JSON-schema response ({source}) returned invalid JSON (model={}) at line {}, column {}",
-                llm_config.model,
-                e.line(),
-                e.column()
-            )),
-            usage.clone(),
-        )
-    })?;
-
-    Ok((value, usage))
+    Ok((text, usage))
 }
 
 // ~keep Preserve caller labels, prompts and schema references; canonicalize only the transport identifier.
@@ -323,6 +346,72 @@ async fn validate_structured_output(value: Value, validator: Option<jsonschema::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn raw_json_schema_reply_keeps_first_choice_text_and_usage_before_parsing() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let server = MockServer::start().await;
+        let raw = concat!("  \n```json\n", r#"{"label":"first","label":"second",}"#, "\n```\n ");
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "chatcmpl-raw-schema-fixture",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": { "role": "assistant", "content": raw },
+                        "finish_reason": "stop"
+                    },
+                    {
+                        "index": 1,
+                        "message": { "role": "assistant", "content": r#"{"label":"ignored"}"# },
+                        "finish_reason": "stop"
+                    }
+                ],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let config = LlmConfig {
+            model: "openai/gpt-4o-mini".to_owned(),
+            api_key: Some("test-key".to_owned()),
+            base_url: Some(server.uri()),
+            timeout_secs: Some(5),
+            max_retries: Some(0),
+            ..Default::default()
+        };
+        let schema = serde_json::json!({"type": "object"});
+        let (reply, usage) =
+            complete_raw_with_json_schema(&config, "classify invoice", "label schema", &schema, "test_stage")
+                .await
+                .unwrap();
+        assert_eq!(reply, raw);
+        let parsed = complete_with_json_schema(&config, "classify invoice", "label schema", &schema, "test_stage")
+            .await
+            .unwrap_err();
+        assert!(parsed.to_string().contains("returned invalid JSON"));
+        assert!(!parsed.to_string().contains(r#""label""#));
+        let raw_usage = usage.unwrap();
+        assert_eq!(raw_usage.input_tokens, Some(11));
+        assert_eq!(raw_usage.output_tokens, Some(7));
+        assert_eq!(raw_usage.total_tokens, Some(18));
+        assert_eq!(raw_usage.source, "test_stage");
+        let failed_usage = super::super::usage::usage_from_error(&parsed).unwrap();
+        assert_eq!(
+            serde_json::to_value(failed_usage).unwrap(),
+            serde_json::to_value(raw_usage).unwrap()
+        );
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        let wire: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(wire, serde_json::from_slice::<Value>(&requests[1].body).unwrap());
+    }
+
     use serde_json::json;
 
     #[test]

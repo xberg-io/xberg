@@ -5,6 +5,8 @@
 //! single-label or multi-label classification using
 //! [`crate::llm::structured::complete_with_json_schema`].
 
+use std::future::Future;
+
 use serde_json::{Value, json};
 
 use crate::core::config::PageClassificationConfig;
@@ -309,6 +311,32 @@ pub fn prepare_text_classification(
     }))
 }
 
+/// Prepare and complete one classification request using a caller-owned exchange.
+///
+/// The callback receives the rendered prompt and schema and runs once when preparation
+/// produces a request. Empty input returns None. Xberg returns the callback's text and
+/// usage without parsing the reply, allowing the caller to validate it independently.
+///
+/// # Errors
+///
+/// Propagates callback errors unchanged and converts preparation errors through From.
+#[cfg_attr(alef, alef(skip))]
+pub async fn complete_text_classification_with<F, Fut, E>(
+    text: &str,
+    config: &PageClassificationConfig,
+    complete: F,
+) -> Result<Option<(String, Option<LlmUsage>)>, E>
+where
+    F: FnOnce(PreparedTextClassification) -> Fut,
+    Fut: Future<Output = Result<(String, Option<LlmUsage>), E>>,
+    E: From<crate::XbergError>,
+{
+    match prepare_text_classification(text, config)? {
+        Some(prepared) => complete(prepared).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Classify a single piece of text without requiring an `ExtractedDocument`.
 ///
 /// Use this when the caller already has plain text (e.g. a RAG ingest pipeline
@@ -457,6 +485,73 @@ mod tests {
         let schema = &wire["response_format"]["json_schema"];
         assert_eq!(schema["name"].as_str(), Some(prepared.schema_name()));
         assert_eq!(&schema["schema"], prepared.response_schema());
+
+        let raw = concat!("  \n```json\n", r#"{"label":"memo","label":"invoice",}"#, "\n```\n ");
+        let calls = std::cell::Cell::new(0);
+        let result = complete_text_classification_with(text, &config, |request| {
+            calls.set(calls.get() + 1);
+            assert_eq!(wire["messages"][0]["content"].as_str(), Some(request.prompt()));
+            assert_eq!(schema["name"].as_str(), Some(request.schema_name()));
+            assert_eq!(&schema["schema"], request.response_schema());
+            std::future::ready(Ok::<_, crate::XbergError>((
+                raw.to_owned(),
+                Some(LlmUsage {
+                    source: "caller_classification".to_owned(),
+                    total_tokens: Some(19),
+                    ..Default::default()
+                }),
+            )))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(result.0, raw);
+        let usage = result.1.unwrap();
+        assert_eq!(usage.source, "caller_classification");
+        assert_eq!(usage.total_tokens, Some(19));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn caller_owned_completion_retains_its_error_and_never_runs_for_unprepared_input() {
+        #[derive(Debug)]
+        enum CallerError {
+            Preparation(crate::XbergError),
+            Provider(u8),
+        }
+
+        impl From<crate::XbergError> for CallerError {
+            fn from(error: crate::XbergError) -> Self {
+                Self::Preparation(error)
+            }
+        }
+
+        let mut config = PageClassificationConfig {
+            labels: Vec::new(),
+            prompt_template: None,
+            multi_label: false,
+            llm: crate::LlmConfig::default(),
+        };
+        let calls = std::cell::Cell::new(0);
+        let complete = |_: PreparedTextClassification| {
+            calls.set(calls.get() + 1);
+            std::future::ready(Err::<(String, Option<LlmUsage>), _>(CallerError::Provider(42)))
+        };
+        let invalid = complete_text_classification_with("invoice", &config, complete).await;
+        assert!(matches!(invalid, Err(CallerError::Preparation(error)) if error.to_string().contains("labels")));
+        assert_eq!(calls.get(), 0);
+
+        config.labels.push("invoice".to_owned());
+        let empty = complete_text_classification_with("", &config, complete).await.unwrap();
+        assert!(empty.is_none());
+        assert_eq!(calls.get(), 0);
+
+        let error = complete_text_classification_with("invoice", &config, complete)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CallerError::Provider(42)));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
