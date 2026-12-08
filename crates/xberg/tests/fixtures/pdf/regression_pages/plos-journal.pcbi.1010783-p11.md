@@ -26,7 +26,7 @@ numerically 0 for the Blasi et al., 2016 model, 2.8 10<sup>−11</sup>and 1.6 10
 | --- | --- | --- | --- | --- | --- |
 | Blasi et al., 2016 | 9 | 16 | 288 | post-equilibration | [13] |
 | Zheng et al., 2012 | 46 | 15 | 60 | pre-equilibration | [14] |
-| Froḧlich et al., 2018 | 4088 | 1396 | 143 | post-equilibration | [12] |
+| Fröhlich et al., 2018 | 4088 | 1396 | 143 | post-equilibration | [12] |
 
 Fro¨hlich https://doi.org/10.1371/journal.pcbi.1010783.t001
 

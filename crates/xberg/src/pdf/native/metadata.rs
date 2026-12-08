@@ -11,6 +11,21 @@ use crate::types::{PageBoundary, PageInfo, PageStructure, PageUnitType};
 
 const NO_READABLE_PAGES: &str = "the page tree is damaged or empty; no pages could be read";
 
+/// Maps a failed page count: a page tree the reader rejects, such as a catalog without `/Pages`,
+/// is the same damaged-or-empty document as one whose tree yields no page (#3949). Any other
+/// failure, such as a broken trailer, keeps `other`'s message.
+pub(crate) fn page_count_error(
+    error: xberg_native_pdf::Error,
+    other: impl FnOnce(xberg_native_pdf::Error) -> PdfError,
+) -> PdfError {
+    match error {
+        xberg_native_pdf::Error::InvalidPageTree(detail) => {
+            PdfError::InvalidPdf(format!("{NO_READABLE_PAGES} ({detail})"))
+        }
+        error => other(error),
+    }
+}
+
 /// What grading a document's pages for OCR routing needs: the grade reads every page again.
 pub(crate) struct ScanGrading<'a> {
     pub(crate) min_confidence: f64,
@@ -69,10 +84,11 @@ fn extract_pdf_specific_metadata(
 
     let is_encrypted = Some(doc.doc.is_encrypted());
 
-    let page_count = doc
-        .doc
-        .page_count()
-        .map_err(|e| PdfError::MetadataExtractionFailed(format!("Failed to get page count: {}", e)))?;
+    let page_count = doc.doc.page_count().map_err(|e| {
+        page_count_error(e, |e| {
+            PdfError::MetadataExtractionFailed(format!("Failed to get page count: {}", e))
+        })
+    })?;
 
     let (width, height) = if page_count > 0 {
         match doc.doc.get_page_media_box(0) {
@@ -261,10 +277,11 @@ fn extract_xmp_metadata(doc: &xberg_native_pdf::PdfDocument) -> Option<xberg_nat
 /// case), in which case every page uses its plain 1-based number, which
 /// callers already have via `page_count`/`PageBoundary::page_number`.
 pub(crate) fn extract_page_labels_all(doc: &mut NativeDocument) -> Result<Option<Vec<String>>> {
-    let page_count = doc
-        .doc
-        .page_count()
-        .map_err(|e| PdfError::MetadataExtractionFailed(format!("Failed to get page count for page labels: {}", e)))?;
+    let page_count = doc.doc.page_count().map_err(|e| {
+        page_count_error(e, |e| {
+            PdfError::MetadataExtractionFailed(format!("Failed to get page count for page labels: {}", e))
+        })
+    })?;
 
     let ranges = match xberg_native_pdf::extractors::page_labels::PageLabelExtractor::extract(&doc.doc) {
         Ok(ranges) => ranges,
@@ -358,10 +375,11 @@ pub(crate) fn decode_pdf_string(bytes: &[u8]) -> Option<String> {
 /// boundary count against page count, collects per-page dimensions from
 /// MediaBox, and determines blank status from content slices.
 fn build_page_structure(doc: &mut NativeDocument, boundaries: &[PageBoundary], content: &str) -> Result<PageStructure> {
-    let total_count = doc
-        .doc
-        .page_count()
-        .map_err(|e| PdfError::MetadataExtractionFailed(format!("Failed to get page count: {}", e)))?;
+    let total_count = doc.doc.page_count().map_err(|e| {
+        page_count_error(e, |e| {
+            PdfError::MetadataExtractionFailed(format!("Failed to get page count: {}", e))
+        })
+    })?;
 
     // Tracking writes one boundary per page, so none means the document has no page to read. ~keep
     if total_count == 0 {
@@ -596,5 +614,31 @@ mod tests {
     #[test]
     fn test_decode_pdf_string_whitespace_only() {
         assert_eq!(decode_pdf_string(b"   "), None);
+    }
+
+    #[test]
+    fn page_count_error_names_only_a_damaged_page_tree() {
+        let other =
+            |e: xberg_native_pdf::Error| PdfError::MetadataExtractionFailed(format!("Failed to get page count: {e}"));
+
+        let tree = page_count_error(
+            xberg_native_pdf::Error::InvalidPageTree("Catalog missing /Pages entry".to_string()),
+            other,
+        );
+        assert_eq!(
+            tree.to_string(),
+            "Invalid PDF: the page tree is damaged or empty; no pages could be read (Catalog missing /Pages entry)"
+        );
+
+        let trailer = page_count_error(
+            xberg_native_pdf::Error::InvalidPdf("Trailer is not a dictionary".to_string()),
+            other,
+        );
+        assert!(matches!(trailer, PdfError::MetadataExtractionFailed(_)), "{trailer:?}");
+        assert!(
+            trailer
+                .to_string()
+                .contains("Failed to get page count: Invalid PDF: Trailer is not a dictionary")
+        );
     }
 }

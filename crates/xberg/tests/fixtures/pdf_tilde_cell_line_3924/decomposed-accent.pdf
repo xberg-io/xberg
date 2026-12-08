@@ -1,0 +1,43 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 530 >>
+stream
+BT /F2 18 Tf 78 746 Td (Menu) Tj ET
+/Span << /ActualText <FEFF004300610066006503010020006100750020006C0061006900740020006900730020007300650072007600650064002000610074002000740068006500200063006F0072006E006500720020007400610062006C0065002E> >> BDC
+BT /F1 10 Tf 78 726 Td (Cafe au lait is served at the corner table.) Tj ET
+EMC
+BT /F2 14 Tf 78 698 Td (Drinks) Tj ET
+BT /F1 10 Tf 78 678 Td (- Black tea with lemon.) Tj ET
+BT /F1 10 Tf 78 666 Td (- Green tea without sugar.) Tj ET
+BT /F1 10 Tf 78 654 Td (- Fresh orange juice.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000831 00000 n 
+0000000928 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1030
+%%EOF

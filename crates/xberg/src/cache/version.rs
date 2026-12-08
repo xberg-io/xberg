@@ -141,7 +141,13 @@
 /// Invalidate cached PDFs that dropped a page's placed region shown in codes holding no ASCII word (#3921). ~keep
 /// Invalidate cached PDFs with a damaged page tree whose recovered page could not be rendered for OCR or read for annotations (#3923). ~keep
 /// Invalidate cached PDFs whose bullet items placed a short first word over the next word (#3927). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 38;
+/// Invalidate cached PDFs whose tagged tables were not read from the structure tree and whose closed ruled grids were rejected as prose (#3903). ~keep
+/// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
+/// Invalidate cached PDFs whose spacing tilde opening a word became an accent, and element results that lost their list items (#3925, #3924). ~keep
+/// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
+/// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
+/// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 44;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -330,4 +336,120 @@ mod tests {
     // tarballs are immutable per version, so two builds landing here really do
     // share identical source. That claim is about crates.io's guarantees, not
     // this hasher, and isn't something a unit test in this file can check.
+
+    /// Committed expected extraction output: the golden Markdown that `tests/pdf_regression_pages.rs`
+    /// compares each regression page against.
+    const GOLDEN_OUTPUT_DIR: &str = "tests/fixtures/pdf/regression_pages";
+
+    /// Below the snapshot count; fewer means the read found the wrong set or none.
+    const MIN_GOLDEN_OUTPUTS: usize = 300;
+
+    /// `(CACHE_SCHEMA_VERSION, golden_output_hash)` pairs, oldest first. When the golden outputs
+    /// change, bump `CACHE_SCHEMA_VERSION` and append a pair; never edit an existing one.
+    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] = &[
+        (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
+        (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
+    ];
+
+    /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
+    /// added several lines or none. From then on each bump adds exactly one line.
+    const INVALIDATE_LINES_OVER_VERSION: i64 = 15;
+
+    /// Removes the `\r` of every `\r\n`, so a checkout with `core.autocrlf` hashes as LF.
+    fn crlf_to_lf(bytes: &[u8]) -> Vec<u8> {
+        bytes
+            .iter()
+            .enumerate()
+            .filter(|&(i, &byte)| !(byte == b'\r' && bytes.get(i + 1) == Some(&b'\n')))
+            .map(|(_, &byte)| byte)
+            .collect()
+    }
+
+    /// SHA-256 over the golden outputs sorted by file name, each framed as the little-endian `u64`
+    /// length and bytes of its name, then of its LF-normalized content. Returns the file count too.
+    fn golden_output_hash() -> (usize, String) {
+        use sha2::{Digest, Sha256};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_OUTPUT_DIR);
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+            .map(|entry| entry.unwrap_or_else(|e| panic!("read {}: {e}", dir.display())).path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .map(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_else(|| panic!("non-UTF-8 golden output name {}", path.display()))
+                    .to_owned()
+            })
+            .collect();
+        names.sort();
+
+        let mut hasher = Sha256::new();
+        for name in &names {
+            let path = dir.join(name);
+            let content = crlf_to_lf(&std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())));
+            hasher.update((name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update((content.len() as u64).to_le_bytes());
+            hasher.update(&content);
+        }
+        (names.len(), hex::encode(hasher.finalize()))
+    }
+
+    /// #3946: a change of committed extraction output must come with a cache version bump.
+    #[test]
+    fn golden_output_change_requires_a_pinned_cache_version_bump() {
+        let (count, hash) = golden_output_hash();
+        assert!(
+            count >= MIN_GOLDEN_OUTPUTS,
+            "hashed {count} golden outputs in {GOLDEN_OUTPUT_DIR}, expected at least {MIN_GOLDEN_OUTPUTS}"
+        );
+        let &(pinned_version, pinned_hash) = GOLDEN_OUTPUT_HASHES.last().expect("at least one pinned pair");
+        assert_eq!(
+            hash, pinned_hash,
+            "the expected extraction output in {GOLDEN_OUTPUT_DIR} changed since CACHE_SCHEMA_VERSION \
+             {pinned_version}, so cached results from before the change would still be served. Bump \
+             CACHE_SCHEMA_VERSION in src/cache/version.rs, add a `/// Invalidate cached ... (#issue). ~keep` \
+             line above it, and append `(<new version>, \"{hash}\")` to GOLDEN_OUTPUT_HASHES"
+        );
+    }
+
+    /// A pinned pair cannot record a new hash without a new version, nor a version not yet bumped.
+    #[test]
+    fn golden_output_hashes_advance_with_the_cache_version() {
+        for pair in GOLDEN_OUTPUT_HASHES.windows(2) {
+            let ((older_version, older_hash), (newer_version, newer_hash)) = (pair[0], pair[1]);
+            assert!(
+                newer_version > older_version,
+                "GOLDEN_OUTPUT_HASHES must pair each new hash with a bumped CACHE_SCHEMA_VERSION: \
+                 {newer_version} follows {older_version}"
+            );
+            assert_ne!(
+                older_hash, newer_hash,
+                "GOLDEN_OUTPUT_HASHES entry {newer_version} repeats the hash of {older_version}"
+            );
+        }
+        let &(pinned_version, _) = GOLDEN_OUTPUT_HASHES.last().expect("at least one pinned pair");
+        assert!(
+            pinned_version <= CACHE_SCHEMA_VERSION,
+            "GOLDEN_OUTPUT_HASHES pins version {pinned_version}, but CACHE_SCHEMA_VERSION is \
+             {CACHE_SCHEMA_VERSION}: bump the constant, never lower it"
+        );
+    }
+
+    /// A bump without an `Invalidate` doc line, or a doc line without a bump, fails here.
+    #[test]
+    fn every_cache_version_bump_adds_one_invalidate_line() {
+        let lines = include_str!("version.rs")
+            .lines()
+            .filter(|line| line.starts_with("/// Invalidate"))
+            .count();
+        let lines = i64::try_from(lines).expect("line count fits i64");
+        assert_eq!(
+            lines - i64::from(CACHE_SCHEMA_VERSION),
+            INVALIDATE_LINES_OVER_VERSION,
+            "CACHE_SCHEMA_VERSION is {CACHE_SCHEMA_VERSION} with {lines} `/// Invalidate` lines: each bump \
+             adds exactly one `/// Invalidate cached ... (#issue). ~keep` line above the constant"
+        );
+    }
 }

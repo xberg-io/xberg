@@ -19,6 +19,10 @@ $$
 {}^{X^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{X_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{X^{\infty}}\frac{x^{n}}{(n-1)!}+\cdot\cdot\cdot+A_{r}^{X^{\infty}}
 $$
 
+$$
+{}_{r}(n-r)!
+$$
+
 8. Show that
 
 $$

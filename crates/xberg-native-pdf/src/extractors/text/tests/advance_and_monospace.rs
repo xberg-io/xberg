@@ -925,6 +925,22 @@ fn test_is_monospace_font_recognizes_broad_mono_families() {
 }
 
 #[test]
+fn test_is_monospace_font_recognizes_tex_and_system_typewriter_faces() {
+    assert!(is_monospace_font("ABCDEF+SFTT1000"));
+    assert!(is_monospace_font("ECTT1000"));
+    assert!(is_monospace_font("TeXGyreCursor-Regular"));
+    assert!(is_monospace_font("Monaco"));
+    assert!(is_monospace_font("LucidaConsole"));
+    assert!(is_monospace_font("Lucida Console"));
+    assert!(is_monospace_font("LucidaSansTypewriter-Bold"));
+    assert!(!is_monospace_font("SFRM1000"));
+    assert!(!is_monospace_font("LucidaSans"));
+    assert!(!is_monospace_font("ProjectTitle-Bold"));
+    assert!(!is_monospace_font("ABCDEF+ProjectTitle"));
+    assert!(!is_monospace_font("SFTT"));
+}
+
+#[test]
 fn test_is_monospace_font_recognizes_bare_word_mono_families() {
     // These carry "mono" as an ordinary word/suffix, not the "Monotype" foundry
     // name, and must still match. ~keep
