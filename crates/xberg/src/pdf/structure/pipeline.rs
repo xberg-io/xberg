@@ -2162,11 +2162,12 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
 /// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph, that must run out of room at an edge for it to be the column edge; the edge is
-/// the widest such one. A line always runs out of room at its own end, so one line does not
-/// show where the column ends: the first line of a two-line note may stop anywhere short of
-/// it, and one-line paragraphs ending around it would fill against it. A wide two-line title
-/// does not push the edge out past the paragraph below it either.
+/// paragraph, that must fill an edge, running out of room at it without ending past it, for it
+/// to be the column edge; the edge is the widest such one. A line always fills its own end, so
+/// one line does not show where the column ends: the first line of a two-line note may stop
+/// anywhere short of it, and one-line paragraphs ending around it would fill against it. A
+/// wide title line ends past a narrower edge rather than at it, so it neither sets nor
+/// confirms the edge of the paragraphs below it.
 ///
 /// The cost: a loose block whose only paragraph in its column has two lines has no edge, and
 /// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
@@ -2353,8 +2354,9 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             .map(left_of)
             .fold(f32::INFINITY, f32::min);
         let column_tolerance = median_height * COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR;
-        let ran_out_of_room = |index: usize, edge: f32| {
-            heading_line_ran_out_of_room(&segments[lines[index].last], &segments[lines[index + 1].first], edge)
+        let fills = |index: usize, edge: f32| {
+            right_of(&lines[index]) <= edge + (edge - run_left) * COLUMN_OVERSHOOT_WIDTH_FRACTION
+                && heading_line_ran_out_of_room(&segments[lines[index].last], &segments[lines[index + 1].first], edge)
         };
         let continued: Vec<usize> = (0..advances.len())
             .filter(|&index| {
@@ -2366,17 +2368,11 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         let mut edges: Vec<f32> = continued.iter().map(|&index| right_of(&lines[index])).collect();
         edges.sort_by(|a, b| b.total_cmp(a));
         let Some(column_right_edge) = edges.into_iter().find(|&edge| {
-            continued.iter().filter(|&&index| ran_out_of_room(index, edge)).count() >= COLUMN_EDGE_MIN_WRAPPED_LINES
+            continued.iter().filter(|&&index| fills(index, edge)).count() >= COLUMN_EDGE_MIN_WRAPPED_LINES
         }) else {
             return false;
         };
-        let overshoot = (column_right_edge - run_left) * COLUMN_OVERSHOOT_WIDTH_FRACTION;
-        let filled = run
-            .clone()
-            .filter(|&index| {
-                right_of(&lines[index]) <= column_right_edge + overshoot && ran_out_of_room(index, column_right_edge)
-            })
-            .count();
+        let filled = run.clone().filter(|&index| fills(index, column_right_edge)).count();
         filled * 2 > run.len()
     };
     let at_block_pitch = advances_at_their_block_pitch(
