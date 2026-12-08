@@ -171,9 +171,11 @@ fn margin_columns(
 }
 
 /// Split `notes` into the columns they are set in: spans whose horizontal extents overlap or
-/// stand less than `MIN_TAB_STOP_GAP_EM` apart share a column. A column of line numbers set off
-/// beside a note is a column of its own, not lines of the note. Each column keeps the spans in
-/// `notes` order.
+/// stand less than `MIN_TAB_STOP_GAP_EM` apart share a column, and a column every line of which
+/// lies on a line of the column beside it joins that column: a marker tabbed off a note's first
+/// line, or the second half of a justified note whose word gaps line up, is part of the note. A
+/// column of line numbers set off beside a note shares only some of its lines with the note and
+/// stays a column of its own. Each column keeps the spans in `notes` order.
 fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     let mut left_to_right = notes.to_vec();
     left_to_right.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
@@ -193,6 +195,26 @@ fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     let mut split = vec![Vec::new(); columns];
     for &index in notes {
         split[column_of[index]].push(index);
+    }
+    let lies_on_lines_of = |column: &[usize], other: &[usize]| {
+        column.iter().all(|&a| {
+            other
+                .iter()
+                .any(|&b| (spans[a].bbox.y - spans[b].bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS)
+        })
+    };
+    while let Some(at) = (1..split.len())
+        .find(|&at| lies_on_lines_of(&split[at - 1], &split[at]) || lies_on_lines_of(&split[at], &split[at - 1]))
+    {
+        let right = split.remove(at);
+        split[at - 1].extend(right);
+    }
+    let mut rank = vec![0; spans.len()];
+    for (slot, &index) in notes.iter().enumerate() {
+        rank[index] = slot;
+    }
+    for column in &mut split {
+        column.sort_by_key(|&index| rank[index]);
     }
     split
 }

@@ -866,3 +866,38 @@ fn note_beside_a_paragraph_of_under_six_lines_stays_where_it_is() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+/// [`page`] with the note set 16pt in and a one-letter marker (span 12) tabbed off before its
+/// first line.
+#[test]
+fn marker_tabbed_off_a_note_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 56.0;
+        span.bbox.width = 72.0;
+    }
+    spans.push(span("a", 40.0, 657.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 12, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// A two-line justified note set as word spans whose gaps line up: spans 8 and 10 its first
+/// line, 9 and 12 its second.
+#[test]
+fn justified_note_with_aligned_word_gaps_moves_whole() {
+    let mut spans = page();
+    for index in [8, 9] {
+        spans[index].bbox.width = 40.0;
+    }
+    spans[10].bbox = Rect {
+        x: 96.0,
+        y: 657.0,
+        width: 32.0,
+        height: 8.0,
+    };
+    spans.push(span("words", 96.0, 647.4, 32.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 10, 3, 9, 12, 4, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 10, 9, 12, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
