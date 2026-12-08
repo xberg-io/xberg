@@ -65,12 +65,13 @@ fn tj_offset_word_gaps_without_tc_still_insert_spaces() {
     assert_eq!(extracted_lines(stream), ["Plain offset gaps"]);
 }
 
-/// A word gap drawn as a `TJ` offset past the pull of a negative `Tc` still reads as a space.
+/// In an array that takes back a negative `Tc` glyph by glyph, a word gap drawn as an offset past the
+/// pull still reads as a space: at P = 50 the -250 leaves -200 between the glyph edges.
 #[test]
 fn tj_offset_word_gaps_wider_than_negative_tc_still_insert_spaces() {
-    let stream = "BT /F1 10 Tf -0.5 Tc 20 170 Td [(Tight) -350 (offset) -350 (gaps)] TJ ET";
+    let stream = "BT /F1 10 Tf -0.5 Tc 20 170 Td [(T) -50 (r) -50 (a) -50 (c) -250 (k)] TJ ET";
 
-    assert_eq!(extracted_lines(stream), ["Tight offset gaps"]);
+    assert_eq!(extracted_lines(stream), ["Trac k"]);
 }
 
 /// A positive `Tc` adds no pull: per-glyph -200 offsets past it are judged as written.
