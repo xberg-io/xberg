@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
 
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
+const HEADER: &str = "************************* Running header of a sample page *************************";
 const FOOTER: [&str; 5] = ["kestrelquorum", "amberlynx", "harborfinch", "copperwren", "tidewater"];
 
 fn words(text: &str) -> Vec<String> {
@@ -69,6 +70,14 @@ async fn a_document_of_margin_only_scans_prints_each_band_word_once() {
         assert!(
             count(&found, "committee") >= 1,
             "the scan body is read: {:?}",
+            page.content
+        );
+        // The OCR read lacks the asterisks of the native header: the native line prints whole and the
+        // OCR row that lacks them leaves.
+        assert_eq!(
+            page.content.lines().filter(|line| line.trim() == HEADER).count(),
+            1,
+            "the native header prints whole: {:?}",
             page.content
         );
         for word in ["running", "header", "sample"] {

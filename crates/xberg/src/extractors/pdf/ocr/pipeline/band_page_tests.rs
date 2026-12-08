@@ -294,3 +294,15 @@ async fn a_listed_page_keeps_its_native_band_line_once_on_the_one_run_whole_docu
     assert!(text.contains("kestrel harbor finch"), "{text:?}");
     assert!(text.contains("committee met"), "{text:?}");
 }
+
+/// A mark inside a number is content: a body row `Rev 12` is no read of the band line `Rev 1.2`, so both
+/// print.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_body_row_without_the_decimal_point_of_a_band_line_stays_on_the_selected_page_route() {
+    let text = selected_page_read("Rev 1.2", "Rev 12", &[1]).await;
+    let rows = |key: &str| text.lines().filter(|line| line.trim() == key).count();
+    assert_eq!(rows("Rev 1.2"), 1, "the native band line is kept: {text:?}");
+    assert_eq!(rows("Rev 12"), 1, "the body row stays: {text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
+}

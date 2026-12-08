@@ -3,7 +3,7 @@
 //! heading marker, cell delimiters and backslash escapes are formatting. Each case declares how its OCR
 //! row was made from its native row, and the expected output follows from that declaration alone.
 
-use super::{PlainOcrRows, band_lines_to_put_first, text_with_layer_first};
+use super::{PlainOcrRows, band_lines_to_put_first, lacks_only_marks, markdown_text_key, text_with_layer_first};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
@@ -227,4 +227,59 @@ fn bandacc_note_an_ocr_row_that_adds_a_trailing_period_stays() {
     let text = page_text(&["Quarterly Review 2025"], &["Quarterly Review 2025."], Kind::Plain);
     assert_eq!(lines_equal(&text, "Quarterly Review 2025"), 1, "{text:?}");
     assert_eq!(lines_equal(&text, "Quarterly Review 2025."), 1, "{text:?}");
+}
+
+#[test]
+fn bandacc_a_mark_inside_or_before_a_number_keeps_the_ocr_row_that_lacks_it() {
+    for (native, read) in [
+        ("Rev 1.2", "Rev 12"),
+        ("Total -500", "Total 500"),
+        ("Cost $5", "Cost 5"),
+        ("Count 1,000", "Count 1000"),
+        ("3.5 kg", "35 kg"),
+        ("Pages 1-2", "Pages 12"),
+    ] {
+        let text = page_text(&[native], &[read], Kind::Plain);
+        assert_eq!(lines_equal(&text, native), 1, "{text:?}");
+        assert_eq!(lines_equal(&text, read), 1, "the OCR row {read:?} stays: {text:?}");
+    }
+}
+
+#[test]
+fn bandacc_a_mark_after_a_number_is_lacking_and_its_ocr_twin_leaves() {
+    for (native, read) in [
+        ("Total 500*", "Total 500"),
+        ("Page 7.", "Page 7"),
+        ("Total 500_", "Total 500"),
+    ] {
+        let text = page_text(&[native], &[read], Kind::Plain);
+        assert_eq!(lines_equal(&text, native), 1, "{text:?}");
+        assert_eq!(lines_equal(&text, read), 0, "the OCR twin {read:?} leaves: {text:?}");
+    }
+}
+
+#[test]
+fn bandacc_a_row_with_another_markdown_construct_keeps_every_character() {
+    for row in ["[Scope](x)", "- Scope", "> Scope", "`Scope`"] {
+        assert_eq!(markdown_text_key(row), row, "{row:?}");
+    }
+    assert_eq!(markdown_text_key("## **Scope**"), "Scope");
+}
+
+#[test]
+fn bandacc_a_lacking_read_keeps_every_letter_and_digit_of_the_native_row() {
+    assert!(lacks_only_marks("Total 500", "Total 500*"));
+    assert!(
+        !lacks_only_marks("Total", "Total 500"),
+        "a read without the number lacks a digit"
+    );
+    assert!(
+        !lacks_only_marks("Totals 500", "Total 500*"),
+        "a read with a letter more is no lacking read"
+    );
+    assert!(
+        !lacks_only_marks("**", "***"),
+        "a read of marks alone has no letter to pair by"
+    );
+    assert!(!lacks_only_marks("", "***"));
 }
