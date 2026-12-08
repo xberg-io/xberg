@@ -2154,8 +2154,17 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// (opening hours, a signature block) are told apart by line fill instead: a line of a
 /// wrapped block runs out of room before the line below it starts, a one-line paragraph
 /// ends short. Most lines, not every line, must fill: GH#3943's block sets whole sentences,
-/// and one of its lines ends 33pt short of the longest with a 28pt word below it. ~keep
+/// and one of its lines ends 33pt short of the longest with a 28pt word below it. The edge
+/// the lines fill is the right edge of the other lines in their column, never their own:
+/// one-line paragraphs wider than everything else would otherwise fill against themselves,
+/// and a title or another column wider than the block would push the edge out of reach. A
+/// run with no other line in its column has no edge, and no line of it fills. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
+
+/// How far, as a multiple of the median line height, a line's left edge may sit from a loose
+/// run's leftmost line and still be in the run's column: a first-line indent of up to two
+/// ems. ~keep
+const COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR: f32 = 2.0;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2315,21 +2324,38 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         .map(|pair| pair[0].anchor_y - pair[1].anchor_y)
         .collect();
 
-    let column_right_edge = lines
-        .iter()
-        .map(|line| segments[line.last].upright_advance_extent().1)
-        .filter(|edge| edge.is_finite())
-        .fold(f32::NEG_INFINITY, f32::max);
+    let left_of = |line: &LineBand| segments[line.first].upright_advance_extent().0;
+    let right_of = |line: &LineBand| segments[line.last].upright_advance_extent().1;
+    let run_is_block = |run: std::ops::Range<usize>| {
+        let run_lines = run.start..=run.end;
+        let run_left = lines[run_lines.clone()]
+            .iter()
+            .map(left_of)
+            .fold(f32::INFINITY, f32::min);
+        let column_tolerance = median_height * COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR;
+        let column_right_edge = lines
+            .iter()
+            .enumerate()
+            .filter(|(index, line)| !run_lines.contains(index) && (left_of(line) - run_left).abs() <= column_tolerance)
+            .map(|(_, line)| right_of(line))
+            .filter(|edge| edge.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let wrapped = run
+            .clone()
+            .filter(|&index| {
+                heading_line_ran_out_of_room(
+                    &segments[lines[index].last],
+                    &segments[lines[index + 1].first],
+                    column_right_edge,
+                )
+            })
+            .count();
+        wrapped * 2 > run.len()
+    };
     let at_block_pitch = advances_at_their_block_pitch(
         &advances,
         median_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR,
-        |index| {
-            heading_line_ran_out_of_room(
-                &segments[lines[index].last],
-                &segments[lines[index + 1].first],
-                column_right_edge,
-            )
-        },
+        run_is_block,
     );
 
     let mut gap_ys = Vec::new();
@@ -2362,12 +2388,12 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
 /// advance before the run is tighter, the run's first advance leaves the paragraph above,
 /// so it is the space after that paragraph and not part of the block; when the advance
 /// after the run is tighter, the run's last advance enters the paragraph below and is
-/// space-after too. A long enough run is a block only when most lines above its advances
-/// ran out of room, as `line_ran_out_of_room(index)` says.
+/// space-after too. A long enough run is a block only when `run_is_block` accepts its
+/// advances.
 fn advances_at_their_block_pitch(
     advances: &[f32],
     tolerance: f32,
-    line_ran_out_of_room: impl Fn(usize) -> bool,
+    run_is_block: impl Fn(std::ops::Range<usize>) -> bool,
 ) -> Vec<bool> {
     let mut at_block_pitch = vec![false; advances.len()];
     let mut start = 0;
@@ -2387,11 +2413,8 @@ fn advances_at_their_block_pitch(
         } else {
             end
         };
-        if stop.saturating_sub(inside) >= LOOSE_BLOCK_MIN_PITCH_ADVANCES {
-            let wrapped = (inside..stop).filter(|&index| line_ran_out_of_room(index)).count();
-            if wrapped * 2 > stop - inside {
-                at_block_pitch[inside..stop].fill(true);
-            }
+        if stop.saturating_sub(inside) >= LOOSE_BLOCK_MIN_PITCH_ADVANCES && run_is_block(inside..stop) {
+            at_block_pitch[inside..stop].fill(true);
         }
         start = end;
     }

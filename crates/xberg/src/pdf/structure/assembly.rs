@@ -746,13 +746,7 @@ type TokenCounts = std::collections::HashMap<String, usize>;
 /// The token multisets a table carries, as a whole and per row.
 struct TableTokenCoverage {
     table: TokenCounts,
-    rows: Vec<RowTokens>,
-}
-
-/// The token multiset of one table row, and of each of its cells.
-struct RowTokens {
-    row: TokenCounts,
-    cells: Vec<TokenCounts>,
+    rows: Vec<TokenCounts>,
 }
 
 impl TableTokenCoverage {
@@ -772,29 +766,24 @@ fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
     counts
 }
 
-/// The rows of `table` that hold a token, in row order: the cells when populated, otherwise
-/// the lines of the rendered markdown split at `|`.
-fn table_row_tokens(table: &crate::types::Table) -> Vec<RowTokens> {
-    let rows: Vec<Vec<&str>> = if table.cells.iter().any(|row| !row.is_empty()) {
+/// Token multiset of each row of `table` that holds a token, in row order: the cells when
+/// populated, otherwise the lines of the rendered markdown.
+fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+    if table.cells.iter().any(|row| !row.is_empty()) {
         table
             .cells
             .iter()
-            .map(|row| row.iter().map(String::as_str).collect())
+            .map(|row| token_counts(row.iter().map(String::as_str)))
+            .filter(|counts| !counts.is_empty())
             .collect()
     } else {
-        table.markdown.lines().map(|line| line.split('|').collect()).collect()
-    };
-    rows.into_iter()
-        .map(|cells| RowTokens {
-            row: token_counts(cells.iter().copied()),
-            cells: cells
-                .iter()
-                .map(|cell| token_counts([*cell]))
-                .filter(|counts| !counts.is_empty())
-                .collect(),
-        })
-        .filter(|row| !row.row.is_empty())
-        .collect()
+        table
+            .markdown
+            .lines()
+            .map(|line| token_counts([line]))
+            .filter(|counts| !counts.is_empty())
+            .collect()
+    }
 }
 
 /// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
@@ -813,11 +802,6 @@ fn paragraph_line_texts(
         .collect()
 }
 
-/// How many rows away from the row that holds the rest of a line a cell spanning rows may
-/// sit. The grid holds a spanning cell in its top row and the page prints it level with a
-/// middle row, so a span of up to five rows is in reach. ~keep
-const SPANNING_CELL_MAX_ROW_DISTANCE: usize = 2;
-
 /// Whether `inner` is contained in `outer`, counting repeats.
 fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
     inner
@@ -825,25 +809,21 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
         .all(|(token, count)| outer.get(token).is_some_and(|available| available >= count))
 }
 
-/// Whether the rows carry one printed line: one row holds all its tokens, in any order; or
-/// one row holds some of them and the rest are whole cells of one row at most
-/// [`SPANNING_CELL_MAX_ROW_DISTANCE`] away (a cell spanning rows); or the line is consecutive
-/// whole rows read across (a header row and the row beneath it flattened onto one line). A
-/// line with no token is carried.
-fn line_is_carried_by_rows(line: &str, rows: &[RowTokens]) -> bool {
+/// Whether the rows carry one printed line: one row holds all its tokens, in any order, or
+/// the line is consecutive whole rows read across (a header row and the row beneath it
+/// flattened onto one line). A line with no token is carried. A cell spanning rows printed
+/// level with another row is not carried and its line is kept: a duplicated line is harmless
+/// where a line suppressed on another row's cell can be lost. ~keep
+fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
     let line_counts = token_counts([line]);
     if line_counts.is_empty() {
         return true;
     }
-    rows.iter().any(|row| token_counts_within(&line_counts, &row.row))
-        || rows
-            .iter()
-            .enumerate()
-            .any(|(index, row)| rest_is_whole_cells_nearby(&line_counts, index, &row.row, rows))
+    rows.iter().any(|row| token_counts_within(&line_counts, row))
         || (0..rows.len()).any(|start| {
             let mut joined = TokenCounts::new();
             for row in &rows[start..] {
-                for (token, count) in &row.row {
+                for (token, count) in row {
                     *joined.entry(token.clone()).or_insert(0) += count;
                 }
                 if !token_counts_within(&joined, &line_counts) {
@@ -855,37 +835,6 @@ fn line_is_carried_by_rows(line: &str, rows: &[RowTokens]) -> bool {
             }
             false
         })
-}
-
-/// Whether the tokens of `line_counts` that row `index` does not hold are whole cells of one
-/// other row within [`SPANNING_CELL_MAX_ROW_DISTANCE`]. A word missing from a row is never paid
-/// for by part of a cell.
-fn rest_is_whole_cells_nearby(line_counts: &TokenCounts, index: usize, row: &TokenCounts, rows: &[RowTokens]) -> bool {
-    let mut rest = line_counts.clone();
-    for (token, count) in row {
-        if let Some(remaining) = rest.get_mut(token) {
-            *remaining = remaining.saturating_sub(*count);
-        }
-    }
-    rest.retain(|_, count| *count > 0);
-    if rest.is_empty() || rest == *line_counts {
-        return false;
-    }
-    let low = index.saturating_sub(SPANNING_CELL_MAX_ROW_DISTANCE);
-    let high = (index + SPANNING_CELL_MAX_ROW_DISTANCE).min(rows.len().saturating_sub(1));
-    (low..=high).filter(|&other| other != index).any(|other| {
-        let mut left = rest.clone();
-        for cell in &rows[other].cells {
-            if token_counts_within(cell, &left) {
-                for (token, count) in cell {
-                    if let Some(remaining) = left.get_mut(token) {
-                        *remaining -= count;
-                    }
-                }
-            }
-        }
-        left.values().all(|count| *count == 0)
-    })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -6100,33 +6049,6 @@ mod tests {
         assert_eq!(page_element_labels(&document), ["<table>"]);
     }
 
-    /// A cell spanning three rows is printed on the middle row's line, and the grid holds it in
-    /// the top row: the line is the middle row plus that whole cell.
-    #[test]
-    fn should_suppress_paragraph_whose_line_holds_a_cell_spanning_rows() {
-        let table = cells_table(&[
-            &["Fruit", "Apple", "Red"],
-            &["", "Banana", "Yellow"],
-            &["", "Cherry", "Dark"],
-        ]);
-        let line = |text: &str, baseline_y: f32| line_of(vec![positioned_segment(text, 40.0, 200.0, baseline_y)]);
-        let paragraph = paragraph_of_lines(
-            vec![
-                line("Apple Red", 760.0),
-                line("Fruit Banana Yellow", 748.0),
-                line("Cherry Dark", 736.0),
-            ],
-            724.0,
-            760.0,
-        );
-
-        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
-
-        assert_eq!(page_element_labels(&document), ["<table>"]);
-    }
-
-    /// A header row and two data rows printed on one line read across: no one row, nor one row
-    /// with cells of another, holds the line, but the three consecutive whole rows do.
     #[test]
     fn should_suppress_paragraph_whose_line_is_three_whole_rows_read_across() {
         let table = cells_table(&[
@@ -6147,16 +6069,13 @@ mod tests {
         assert_eq!(page_element_labels(&document), ["<table>"]);
     }
 
-    /// The spanning-cell tolerance takes whole cells only: `(R/W)` inside a longer cell of the
-    /// next row does not carry a line whose own row lost it.
+    /// The grid lost row 0's access cell and row 1 holds `R/W` as a whole cell of its own. The
+    /// printed line is row 0's, so nothing but the paragraph holds its `R/W`.
     #[test]
-    fn should_keep_paragraph_whose_missing_words_are_only_part_of_a_nearby_cell() {
-        let table = cells_table(&[
-            &["0", "Enable PEBS on IA32_PMC0"],
-            &["32", "Enable Load Latency on IA32_PMC0 (R/W)"],
-        ]);
+    fn should_keep_paragraph_whose_lost_cell_another_row_holds_whole() {
+        let table = cells_table(&[&["0", "Enable PEBS on PMC0", ""], &["1", "Enable PEBS on PMC1", "R/W"]]);
         let line = line_of(vec![positioned_segment(
-            "0 Enable PEBS on IA32_PMC0 (R/W)",
+            "0 Enable PEBS on PMC0 R/W",
             40.0,
             200.0,
             760.0,
@@ -6166,7 +6085,10 @@ mod tests {
         let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
 
         let labels = page_element_labels(&document);
-        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
+        assert!(
+            labels.contains(&"0 Enable PEBS on PMC0 R/W"),
+            "row 0's R/W must stay on the page: {labels:?}"
+        );
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but

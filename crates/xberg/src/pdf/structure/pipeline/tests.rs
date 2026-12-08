@@ -9847,6 +9847,78 @@ fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
     assert_eq!(gaps.len(), 1, "only the space after the tight paragraph: {gaps:?}");
 }
 
+fn sized(text: &str, x: f32, y: f32, width: f32) -> SegmentData {
+    let mut segment = seg_at(text, x, y, 12.0, false);
+    segment.width = width;
+    segment
+}
+
+/// Five one-line paragraphs with space-after at the top of a page, then a short indented
+/// two-line note at the 16.1pt pitch. The one-liners are the widest lines on the page and no
+/// line outside their run shares their left edge, so they must not fill against themselves.
+#[test]
+fn compute_paragraph_gap_ys_measures_fill_against_lines_outside_the_run() {
+    let segments = vec![
+        sized("Monday 8 to 12", 56.8, 700.0, 90.0),
+        sized("Tuesday 8 to 12 and 14 to 18", 56.8, 676.9, 120.0),
+        sized("Wednesday 8 to 12", 56.8, 653.8, 105.0),
+        sized("Thursday 14 to 18", 56.8, 630.7, 100.0),
+        sized("Friday 8 to 11", 56.8, 607.6, 85.0),
+        sized("Closed on holidays", 90.0, 584.5, 60.0),
+        sized("and Sundays.", 90.0, 568.4, 45.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// The same one-line paragraphs centred: their left edges are not the column's, so no line of
+/// the column sets an edge for them to fill.
+#[test]
+fn compute_paragraph_gap_ys_breaks_centred_one_line_paragraphs() {
+    let centred = |text: &str, y: f32, width: f32| sized(text, 306.0 - width / 2.0, y, width);
+    let segments = vec![
+        centred("Monday 8 to 12", 700.0, 90.0),
+        centred("Tuesday 8 to 12 and 14 to 18", 676.9, 120.0),
+        centred("Wednesday 8 to 12", 653.8, 105.0),
+        centred("Thursday 14 to 18", 630.7, 100.0),
+        centred("Friday 8 to 11", 607.6, 85.0),
+        sized("The office is closed on public holidays and on", 56.8, 584.5, 140.0),
+        sized("the days between Christmas and New Year.", 56.8, 568.4, 130.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// A centred title wider than the column above a paragraph and a loose block in the column:
+/// the title is not in the column, so it does not push the edge the block's lines fill out.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_narrow_column_block_together_below_a_wide_title() {
+    let segments = vec![
+        sized(
+            "Visitor information for the main office and all branches",
+            106.0,
+            740.0,
+            400.0,
+        ),
+        sized("The office opens at eight in the morning and", 56.8, 700.0, 200.0),
+        sized("closes at noon on weekdays. Visitors bring", 56.8, 683.9, 200.0),
+        sized("their identity card.", 56.8, 667.8, 90.0),
+        sized("Waiting times are longest on Monday, so a later", 56.8, 644.7, 200.0),
+        sized("day is usually quicker. Appointments can be", 56.8, 621.6, 200.0),
+        sized("booked online, by phone, or at the front desk.", 56.8, 598.5, 200.0),
+        sized("Forms are in the entrance hall and online.", 56.8, 575.4, 190.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
+    assert!(
+        gaps[1] > 644.7 && gaps[1] < 667.8,
+        "gap above the loose block: {gaps:?}"
+    );
+}
+
 #[test]
 fn advances_at_their_block_pitch_ends_with_a_negative_tolerance() {
     let at_block_pitch = advances_at_their_block_pitch(&[23.0, 23.0, 23.0, 23.0], -1.0, |_| true);
