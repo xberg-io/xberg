@@ -5,7 +5,8 @@ use super::glyphs::{MathFont, is_relation, spell_glyph};
 use super::{
     ACCENT_SHARE, AXIS_OVERLAP_EM, BASE_REACH_EM, CLUSTER_GAP_EM, COLLISION_SHARE, FRACTION_LEFT_GAP_EM,
     FRACTION_OFFSET_EM, LIMIT_OFFSET_EM, LIMIT_SHARE, MAX_DEPTH, OFF_AXIS_EM, Piece, SAME_ROW_EM, SCRIPT_REACH_EM,
-    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, axis_row, contains, glyphs, is_label_line, is_problem_label,
+    SCRIPT_SIZE_RATIO, STACK_SHARE, STRUCTURE_OFFSET_EM, WORD_SPACE_EM, axis_row, contains, glyphs, is_label_line,
+    is_problem_label,
 };
 
 /// LaTeX writer that separates a command word from a following letter.
@@ -33,8 +34,29 @@ impl Tex {
     }
 }
 
-/// Spell a span's text; upright operator names become their commands.
+/// Spell a span's text; upright operator names become their commands. Words the source set a
+/// space apart keep a control space where [`separates_words`] reads them as words.
 fn spell_text(tex: &mut Tex, text: &str, font: Option<MathFont>) {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    for (index, word) in words.iter().enumerate() {
+        if index > 0
+            && !tex.after_command
+            && separates_words(
+                index.checked_sub(2).map(|prior| words[prior]),
+                words[index - 1],
+                word,
+                words.get(index + 1).copied(),
+                &tex.out,
+            )
+        {
+            tex.raw("\\ ");
+        }
+        spell_run(tex, word, font);
+    }
+}
+
+/// Spell a run of text with no whitespace in it.
+fn spell_run(tex: &mut Tex, text: &str, font: Option<MathFont>) {
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         if font.is_none() && c.is_ascii_alphabetic() {
@@ -652,13 +674,19 @@ fn stacked_script_rows<'p, 'a>(pieces: &[&'p Piece<'a>]) -> Option<(Vec<&'p Piec
 
 /// Write each item with its scripts. Two numbers a wide gap apart on one row are two
 /// quantities, not one: `1` and `3a²`, numerators of two fractions, wrote `13a^{2}`; a thin
-/// space keeps them apart.
+/// space keeps them apart. Two words a word space apart keep a control space (`\ `): math mode
+/// ignores spaces, and a word processor's equation prose has no space glyph to keep (#3971).
 fn write_items(items: &[Item<'_, '_>], depth: usize, size: f32) -> Option<String> {
     let mut tex = Tex::default();
     let mut radicals = Radicals::default();
     let mut previous_x1 = f32::NEG_INFINITY;
+    let base = |index: Option<usize>| match index.and_then(|index| items.get(index)).map(|item| &item.kind) {
+        Some(ItemKind::Base(piece)) => Some(*piece),
+        _ => None,
+    };
     for (index, item) in items.iter().enumerate() {
-        let apart = item.x0 - previous_x1 > size * CLUSTER_GAP_EM;
+        let gap = item.x0 - previous_x1;
+        let apart = gap > size * CLUSTER_GAP_EM;
         previous_x1 = item.x1;
         let subscript = group_scripts(&item.subscripts, depth)?;
         let superscript = group_scripts(&item.superscripts, depth)?;
@@ -673,6 +701,20 @@ fn write_items(items: &[Item<'_, '_>], depth: usize, size: f32) -> Option<String
             && body.out.starts_with(|c: char| c.is_ascii_digit())
         {
             tex.raw("\\;");
+        } else if sign.is_none()
+            && !tex.after_command
+            && radicals.open == 0
+            && let (Some(before), Some(next)) = (base(index.checked_sub(1)), base(Some(index)))
+            && gap >= before.size.min(next.size) * WORD_SPACE_EM
+            && separates_words(
+                base(index.checked_sub(2)).map(|prior| prior.text),
+                before.text,
+                next.text,
+                base(Some(index + 1)).map(|after| after.text),
+                &tex.out,
+            )
+        {
+            tex.raw("\\ ");
         }
         match sign {
             Some(sign) => radicals.sign(&mut tex, &sign, items, index),
@@ -681,6 +723,45 @@ fn write_items(items: &[Item<'_, '_>], depth: usize, size: f32) -> Option<String
     }
     radicals.finish(&mut tex);
     Some(tex.out)
+}
+
+/// Whether a control space goes between source runs `before` and `next`, with `prior` the run
+/// before `before` and `after` the run after `next`, once `written` ends with `before`'s
+/// spelling. Both runs must read as words ([`reads_as_word`]) and `next` must start with a
+/// letter or digit; `before` must end with a letter (`enrollment in 2023`), or with a digit
+/// when `next` is a word of letters (`2023 enrollment`). A lone letter is a variable of the
+/// formula and a number before it its coefficient (`16 x^{2}` in old typesetting).
+fn separates_words(prior: Option<&str>, before: &str, next: &str, after: Option<&str>, written: &str) -> bool {
+    let (Some(last), Some(first)) = (before.trim().chars().next_back(), next.trim().chars().next()) else {
+        return false;
+    };
+    ends_with_a_word(written)
+        && first.is_alphanumeric()
+        && reads_as_word(before, prior)
+        && reads_as_word(next, after)
+        && (last.is_alphabetic() || (last.is_ascii_digit() && is_letter_word(next)))
+}
+
+/// Whether `run` reads as a word: more than one glyph, or one glyph with a word of letters on
+/// its other side `beyond` (`of a school`, `grade 3 students`).
+fn reads_as_word(run: &str, beyond: Option<&str>) -> bool {
+    run.trim().chars().nth(1).is_some() || beyond.is_some_and(is_letter_word)
+}
+
+/// A run of two or more letters.
+fn is_letter_word(run: &str) -> bool {
+    let run = run.trim();
+    run.chars().nth(1).is_some() && run.chars().all(char::is_alphabetic)
+}
+
+/// Whether `written` ends with a spelled word: a letter or digit, or an upright `\mathrm{...}`
+/// word, rather than a script group or a command.
+fn ends_with_a_word(written: &str) -> bool {
+    written.ends_with(char::is_alphanumeric)
+        || written
+            .strip_suffix('}')
+            .and_then(|rest| rest.rsplit_once("\\mathrm{"))
+            .is_some_and(|(_, word)| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 /// Radical signs whose argument is still to come: each takes the item after it, the innermost
@@ -887,5 +968,18 @@ fn write_scripts(tex: &mut Tex, subscript: &str, superscript: &str) {
         tex.raw(superscript);
     } else {
         tex.raw(&format!("^{{{superscript}}}"));
+    }
+}
+
+#[cfg(test)]
+mod spelling_tests {
+    use super::{Tex, spell_text};
+
+    /// Text-font words are written upright, and keep their space as math-font words do.
+    #[test]
+    fn should_space_upright_words_of_a_text_font() {
+        let mut tex = Tex::default();
+        spell_text(&mut tex, "per unit", None);
+        assert_eq!(tex.out, "\\mathrm{per}\\ \\mathrm{unit}");
     }
 }

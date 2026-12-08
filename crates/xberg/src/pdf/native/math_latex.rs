@@ -77,6 +77,10 @@ const LABEL_GAP_EM: f32 = 0.15;
 /// Gap, in ems, wider than any space TeX sets between two glyphs of one formula row: a quad
 /// apart, or two array columns (`2\arraycolsep`, about one em) apart.
 const WORD_GAP_EM: f32 = 2.0;
+/// Smallest gap, in ems, between two words of one formula row: wider than the thin space
+/// (3/18 em) TeX sets in `x\,dx` or after `\sin`, as wide as most of a text font's word space.
+/// A word processor sets each word of an equation's prose as its own run, with no space glyph.
+const WORD_SPACE_EM: f32 = 0.2;
 /// Largest gap, in ems, between a script and its base.
 const SCRIPT_REACH_EM: f32 = 0.6;
 /// How far, in ems, a script may start left of its base's left edge.
