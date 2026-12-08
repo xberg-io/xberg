@@ -620,6 +620,8 @@ fn retain_segments_inside_page_margins(
 fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
+        // A malformed document is reported as itself, with the typed error as the source. ~keep
+        error @ crate::pdf::error::PdfError::InvalidPdf(_) => error.into(),
         error => crate::XbergError::Parsing {
             message: format!("xberg_native_pdf text extraction failed: {error}"),
             source: None,

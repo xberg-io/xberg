@@ -81,6 +81,7 @@ impl<'doc> TextExtractor<'doc> {
             placed_hold: 0,
             placed_hold_scope_start: 0,
             placed_hold_groups: 0,
+            placed_page_group: 0,
             verdict_run: false,
             span_holds: Vec::new(),
             char_holds: Vec::new(),

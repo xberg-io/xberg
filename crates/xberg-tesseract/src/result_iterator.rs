@@ -452,7 +452,9 @@ impl<'api> ResultIterator<'api> {
         unsafe { TessPageIteratorBegin(raw) };
 
         let mut pending_line_start = false;
-        loop {
+        // A page that recognised nothing has no word to drop. ~keep
+        let mut has_element = !handle.past_last_block();
+        while has_element {
             let word = carry_line_start(
                 extract_word_data_unlocked(raw),
                 at_text_line_start_unlocked(raw),
@@ -468,10 +470,7 @@ impl<'api> ResultIterator<'api> {
 
             // SAFETY: The iterator guard is held through advancement at the specified native level.
             // The lock guard proves the handle is live and its recognition result current. ~keep
-            let has_next = unsafe { TessResultIteratorNext(raw, TessPageIteratorLevel::RIL_WORD as c_int) != 0 };
-            if !has_next {
-                break;
-            }
+            has_element = unsafe { TessResultIteratorNext(raw, TessPageIteratorLevel::RIL_WORD as c_int) != 0 };
         }
 
         Ok((WordExtractionOutcome { words, skipped }, line_starts))

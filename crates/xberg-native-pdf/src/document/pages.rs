@@ -53,6 +53,15 @@ impl PdfDocument {
         if let Some(count) = self.page_limit {
             return Ok(count);
         }
+        if let Some(count) = *self.page_count_cache.lock_or_recover() {
+            return Ok(count);
+        }
+        let count = self.count_visible_pages()?;
+        *self.page_count_cache.lock_or_recover() = Some(count);
+        Ok(count)
+    }
+
+    fn count_visible_pages(&self) -> Result<usize> {
         let primary: Result<usize> = match self.get_page_count_standard() {
             Ok(count) => {
                 tracing::debug!(target: LOG_TARGET, "Page count from /Count: {}", count);
@@ -772,6 +781,13 @@ impl PdfDocument {
     /// Get a page by scanning all objects in the PDF (fallback for broken page trees)
     /// This method is used when the standard page tree traversal fails due to malformed structure.
     fn get_page_by_scanning(&self, target_index: usize) -> Result<Object> {
+        let page_ref = self.page_ref_by_scanning(target_index)?;
+        self.load_object(page_ref)
+    }
+
+    /// The reference of the page [`Self::get_page_by_scanning`] returns, so a caller that needs
+    /// the page's reference finds the same page `get_page` does when the page tree is broken.
+    fn page_ref_by_scanning(&self, target_index: usize) -> Result<ObjectRef> {
         let mut current_index = 0;
 
         // Prime the ObjStm recovery cache up front when the xref looks
@@ -795,16 +811,18 @@ impl PdfDocument {
         obj_nums.dedup();
 
         for &obj_num in &obj_nums {
-            if let Ok(obj) = self.load_object(ObjectRef {
+            let obj_ref = ObjectRef {
                 id: obj_num,
                 generation: 0,
-            }) && let Some(dict) = obj.as_dict()
+            };
+            if let Ok(obj) = self.load_object(obj_ref)
+                && let Some(dict) = obj.as_dict()
                 && let Some(type_obj) = dict.get("Type")
                 && let Some(type_name) = type_obj.as_name()
                 && type_name == "Page"
             {
                 if current_index == target_index {
-                    return Ok(obj);
+                    return Ok(obj_ref);
                 }
                 current_index += 1;
             }
@@ -819,10 +837,12 @@ impl PdfDocument {
         // of 253 pages) would silently short pass 2 and fail. ~keep
         let mut heuristic_index = current_index;
         for &obj_num in &obj_nums {
-            if let Ok(obj) = self.load_object(ObjectRef {
+            let obj_ref = ObjectRef {
                 id: obj_num,
                 generation: 0,
-            }) && let Some(dict) = obj.as_dict()
+            };
+            if let Ok(obj) = self.load_object(obj_ref)
+                && let Some(dict) = obj.as_dict()
             {
                 let has_no_type = dict.get("Type").is_none();
                 // Also handle /Type that is an unresolvable reference (Null) ~keep
@@ -839,7 +859,7 @@ impl PdfDocument {
                         obj_num
                     );
                     if heuristic_index == target_index {
-                        return Ok(obj);
+                        return Ok(obj_ref);
                     }
                     heuristic_index += 1;
                 }
@@ -878,7 +898,7 @@ impl PdfDocument {
                                 target_index,
                                 kid_ref.id
                             );
-                            return Ok(kid_obj);
+                            return Ok(kid_ref);
                         }
                         kids_index += 1;
                     }
@@ -1102,8 +1122,22 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
-        self.get_page_ref_recursive(pages_ref, page_index, &mut 0, &mut HashSet::new(), 0)?
-            .ok_or_else(|| Error::InvalidPdf(format!("Page {} not found", page_index)))
+        match self.get_page_ref_recursive(pages_ref, page_index, &mut 0, &mut HashSet::new(), 0) {
+            Ok(Some(page_ref)) => Ok(page_ref),
+            Ok(None) => Err(Error::InvalidPdf(format!("Page {} not found", page_index))),
+            // The same fallback `get_page_shared` takes, so a page it reads from a broken tree
+            // also has a reference to render and annotate (#3923). ~keep
+            Err(
+                error @ (Error::InvalidPdf(_)
+                | Error::InvalidObjectType { .. }
+                | Error::CircularReference(_)
+                | Error::ObjectNotFound(_, _)),
+            ) => {
+                trace_recoverable_pdf_error("traverse_page_tree", &error);
+                self.page_ref_by_scanning(page_index)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Recursively find page reference in the page tree.

@@ -176,7 +176,7 @@ async fn vlm_markdown_renders_as_structure_for_djot_and_html_output() {
     );
     assert_eq!(
         render(page, OutputFormat::Html, true).await,
-        "<h1>MINUTES</h1>\n<table>\n<tbody>\n<tr>\n<td>A</td>\n<td>B</td>\n</tr>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
+        "<h1>MINUTES</h1>\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
     );
 }
 

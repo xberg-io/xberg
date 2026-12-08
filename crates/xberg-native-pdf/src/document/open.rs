@@ -334,6 +334,7 @@ impl PdfDocument {
             table_elements_cache: Mutex::new(None),
             page_cache: Mutex::new(HashMap::new()),
             page_cache_populated: AtomicBool::new(false),
+            page_count_cache: Mutex::new(None),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
             xref_reconstructed,
@@ -740,6 +741,7 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            *self.page_count_cache.lock_or_recover() = None;
             // Every per-page result read before authentication came from
             // undecrypted streams or an empty encrypted-page read. Both caches
             // now refuse a read that started before this clear, so no later read
