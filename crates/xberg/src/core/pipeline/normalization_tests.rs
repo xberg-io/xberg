@@ -289,6 +289,12 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
         .attributes
         .get_or_insert_with(Default::default)
         .insert("src".to_owned(), "cafe\u{301}.png".to_owned());
+    for key in ["caption", "speaker"] {
+        document.elements[0]
+            .attributes
+            .get_or_insert_with(Default::default)
+            .insert(key.to_owned(), "Cafe\u{301}".to_owned());
+    }
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
         tables: vec![table],
@@ -311,6 +317,8 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
         .unwrap();
     assert_eq!(attributes["title"], "Caf\u{e9}");
     assert_eq!(attributes["src"], "cafe\u{301}.png");
+    assert_eq!(attributes["caption"], "Caf\u{e9}");
+    assert_eq!(attributes["speaker"], "Caf\u{e9}");
 }
 
 #[test]

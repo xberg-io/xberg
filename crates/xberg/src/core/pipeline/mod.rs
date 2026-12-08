@@ -2022,7 +2022,7 @@ fn nfc_in_place(text: &mut String) {
 /// Attributes whose values are text for a reader; every other attribute (`src`, `href`,
 /// ids, styles, formats) is an identifier and keeps its exact bytes.
 #[cfg(feature = "quality")]
-const READABLE_ATTRIBUTES: [&str; 4] = ["alt", "title", "description", "label"];
+const READABLE_ATTRIBUTES: [&str; 6] = ["alt", "title", "description", "label", "caption", "speaker"];
 
 #[cfg(feature = "quality")]
 fn nfc_text_attributes<'a, K: AsRef<str> + 'a>(attributes: impl Iterator<Item = (&'a K, &'a mut String)>) {
