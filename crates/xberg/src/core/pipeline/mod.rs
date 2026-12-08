@@ -2006,6 +2006,17 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 nfc_node(node);
             }
         }
+        let internal_images = result
+            .internal_document
+            .iter_mut()
+            .flat_map(|document| document.images.iter_mut());
+        for image in result.images.iter_mut().flatten().chain(internal_images) {
+            image
+                .description
+                .iter_mut()
+                .chain(image.caption.iter_mut())
+                .for_each(nfc_in_place);
+        }
     }
     let _ = result;
 }

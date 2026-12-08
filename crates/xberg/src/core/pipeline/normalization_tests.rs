@@ -295,8 +295,15 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
             .get_or_insert_with(Default::default)
             .insert(key.to_owned(), "Cafe\u{301}".to_owned());
     }
+    let image = crate::types::ExtractedImage {
+        description: Some("Cafe\u{301}".to_owned()),
+        caption: Some("Cafe\u{301}".to_owned()),
+        ..Default::default()
+    };
+    document.images.push(image.clone());
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
+        images: Some(vec![image]),
         tables: vec![table],
         pages: Some(vec![page]),
         internal_document: Some(document),
@@ -311,10 +318,12 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
         assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
         assert!(table.has_header_row());
     }
-    let attributes = result.internal_document.unwrap().elements[0]
-        .attributes
-        .clone()
-        .unwrap();
+    let document = result.internal_document.unwrap();
+    for image in result.images.iter().flatten().chain(&document.images) {
+        assert_eq!(image.description.as_deref(), Some("Caf\u{e9}"));
+        assert_eq!(image.caption.as_deref(), Some("Caf\u{e9}"));
+    }
+    let attributes = document.elements[0].attributes.clone().unwrap();
     assert_eq!(attributes["title"], "Caf\u{e9}");
     assert_eq!(attributes["src"], "cafe\u{301}.png");
     assert_eq!(attributes["caption"], "Caf\u{e9}");
