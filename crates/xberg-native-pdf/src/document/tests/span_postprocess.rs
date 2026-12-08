@@ -829,9 +829,9 @@ fn page_char(glyph: char, origin_x: f32, origin_y: f32, width: f32, rotation_deg
     }
 }
 
-/// The accent and its letters are matched by character on the run's baseline, upright,
-/// nearest where the run places them: the next letter where the accent's advance puts the
-/// pen, so an `h` ending the previous run is not taken for it.
+/// The accent and its letters are matched by character on the run's baseline, upright: the
+/// accent nearest the run's start, the next letter right of the previous run (so an `h`
+/// ending that run is not taken for it), and the previous letter nearest that run's end.
 #[test]
 fn accent_anchors_pick_the_nearest_upright_glyph_on_the_baseline() {
     let spans = vec![
@@ -887,4 +887,41 @@ fn accent_before_a_doubled_letter_composes_with_the_letter_under_it() {
 
     assert_eq!(anchors[&0].next_letter, Some((100.0, 5.56)));
     assert_eq!(composed(spans, &anchors), ["\u{ea}em", "~half"]);
+}
+
+/// A copy of the letter left of the accent is not taken just for being leftmost: the letter
+/// is the copy whose box holds the accent's centre.
+#[test]
+fn accent_composes_with_the_copy_under_its_centre_not_the_leftmost() {
+    let spans = vec![measured_span("\u{2c6}e", &[101.2, 100.0], &[3.33, 5.56])];
+    let chars = vec![
+        page_char('e', 94.0, 98.93, 5.56, 0.0),
+        page_char('\u{2c6}', 101.2, 98.93, 3.33, 0.0),
+        page_char('e', 100.0, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors[&0].next_letter, Some((100.0, 5.56)));
+    assert_eq!(composed(spans, &anchors), ["\u{ea}"]);
+}
+
+/// An accent glyph with no width (a zero `/Widths` entry) drawn at the letter's origin sits
+/// over that letter, before it in the run or as the start of the next run.
+#[test]
+fn zero_width_accent_composes_with_its_letter() {
+    let next = vec![measured_span("\u{b4}e", &[100.0, 100.0], &[0.0, 5.56])];
+    assert_eq!(
+        composed(next, &anchored(0, (100.0, 0.0), (100.0, 5.56), None)),
+        ["\u{e9}"]
+    );
+
+    let previous = vec![
+        measured_span("ca", &[90.0, 95.0], &[5.0, 5.56]),
+        measured_span("\u{b4}fe", &[95.0, 100.56, 103.34], &[0.0, 2.78, 5.56]),
+    ];
+    assert_eq!(
+        composed(previous, &anchored(1, (95.0, 0.0), (100.56, 2.78), Some((95.0, 5.56)))),
+        ["c\u{e1}", "fe"]
+    );
 }

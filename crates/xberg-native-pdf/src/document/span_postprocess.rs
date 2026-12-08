@@ -1098,11 +1098,8 @@ impl PdfDocument {
     /// word (`~half`, `^2`) ends where the next letter starts.
     fn accent_centred_over(mark_x: f32, mark_advance: f32, letter_x: f32, letter_advance: f32, font_size: f32) -> bool {
         let tolerance = 0.02 * font_size.max(1.0);
-        let centre = mark_x + 0.5 * mark_advance;
-        mark_advance > 0.0
-            && letter_advance > 0.0
-            && centre >= letter_x - tolerance
-            && centre <= letter_x + letter_advance + tolerance
+        let centre = mark_x + 0.5 * mark_advance.max(0.0);
+        letter_advance > 0.0 && centre >= letter_x - tolerance && centre <= letter_x + letter_advance + tolerance
     }
 
     /// Whether `span`'s first glyph, a spacing accent, is drawn over its second glyph.
