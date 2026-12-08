@@ -152,7 +152,8 @@
 /// Invalidate cached PDFs whose page tree root declared a `/Count` larger than the pages its `/Kids` hold (#3969). ~keep
 /// Invalidate cached PDFs whose equations in a `*Math` font glued the words of a phrase into one run (#3971). ~keep
 /// Invalidate cached PDFs whose `/Separation` page image was rendered and decoded as a negative (#3972). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 49;
+/// Invalidate cached zipped shapefiles that kept only 20 features and rows, one layer and none of the other members (#3964). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 50;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

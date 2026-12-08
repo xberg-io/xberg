@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:ce75215d1c1f68152f1b206edeb5afb0db52205bf2ecc315648b96bd5d2cc791
-Source-Hash: blake3:755373ddc28ab45f8806bf0804160418a432c5d04493d0558f247e04a156f583
+Content-Hash: blake3:64c77cf26d7a434254e957ff6ba893b22db50fae1ca9806710b4402e775f30aa
+Source-Hash: blake3:688a363df562038c98648f7c93637bc81493feafcfbaaeb46d21d8b1bf89fc18
 Schema-Version: v1
 -->
 
@@ -66,8 +66,8 @@ Xberg supports 112 formats across 140 unique file extensions and accepts 53 comp
 | Format | Extensions | MIME Type           | Capabilities                                          |
 | ------ | ---------- | ------------------- | ----------------------------------------------------- |
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
-| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature sample |
-| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Geometry summary plus dBASE fields and sample rows |
+| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature table |
+| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Every layer's geometry and `.dbf` rows, plus other members |
 | ASCII DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |
