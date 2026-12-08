@@ -716,19 +716,118 @@ fn trim_continuation(
 /// cell/markdown text to actually contain the paragraph's normalized text (mirroring
 /// `pdf::structure::pipeline::filter_segments_by_table_bboxes`, the #1616 fix for the
 /// equivalent native-span path) keeps a paragraph that merely overlaps a table's bbox but
-/// carries text the grid does not. ~keep
+/// carries text the grid does not.
+///
+/// The token multiset is counted over the whole table, so a word the grid dropped from one row
+/// can be matched by the same word in another row. GH#3942: the grid lost `(R/W)` from four
+/// rows, the `R` and `W` of other rows paid for it, and the paragraph that still held it was
+/// deleted. Each line must therefore also be carried by the rows: see
+/// [`line_is_carried_by_rows`]. ~keep
 fn paragraph_is_covered_and_carried_by_table(
     paragraph: &PdfParagraph,
     paragraph_text: &str,
     table: &crate::types::Table,
-    table_token_counts: &std::collections::HashMap<String, usize>,
+    coverage: &TableTokenCoverage,
 ) -> bool {
     let text = paragraph_text.trim();
     !text.is_empty()
         && table
             .bounding_box
             .is_some_and(|bbox| paragraph_is_covered_by_box(paragraph, bbox))
-        && table_carries_every_token(text, table_token_counts)
+        && table_carries_every_token(text, &coverage.table)
+        && paragraph_line_texts(paragraph, text)
+            .iter()
+            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+}
+
+/// The token multisets a table carries, as a whole and per row.
+struct TableTokenCoverage {
+    table: std::collections::HashMap<String, usize>,
+    rows: Vec<std::collections::HashMap<String, usize>>,
+}
+
+impl TableTokenCoverage {
+    fn new(table: &crate::types::Table) -> Self {
+        Self {
+            table: table_coverage_token_counts(table),
+            rows: table_row_token_counts(table),
+        }
+    }
+}
+
+/// Token multiset of each row of `table` that holds a token, in row order: the cells when
+/// populated, otherwise the lines of the rendered markdown.
+fn table_row_token_counts(table: &crate::types::Table) -> Vec<std::collections::HashMap<String, usize>> {
+    let rows: Vec<Vec<String>> = if table.cells.iter().any(|row| !row.is_empty()) {
+        table
+            .cells
+            .iter()
+            .map(|row| row.iter().flat_map(|cell| table_coverage_tokens(cell)).collect())
+            .collect()
+    } else {
+        table.markdown.lines().map(table_coverage_tokens).collect()
+    };
+    rows.into_iter()
+        .filter(|tokens| !tokens.is_empty())
+        .map(|tokens| {
+            let mut counts = std::collections::HashMap::new();
+            for token in tokens {
+                *counts.entry(token).or_insert(0usize) += 1;
+            }
+            counts
+        })
+        .collect()
+}
+
+/// The text of each line of `paragraph`, or `text` alone when it has no lines.
+fn paragraph_line_texts(paragraph: &PdfParagraph, text: &str) -> Vec<String> {
+    if paragraph.lines.is_empty() {
+        return vec![text.to_owned()];
+    }
+    paragraph
+        .lines
+        .iter()
+        .map(|line| {
+            line.segments
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+/// Whether the rows carry one printed line: one row holds all its tokens, in any order, or
+/// the line is consecutive whole rows read across (a header row and the row beneath it
+/// flattened onto one line). A line with no token is carried.
+fn line_is_carried_by_rows(line: &str, rows: &[std::collections::HashMap<String, usize>]) -> bool {
+    let mut line_counts = std::collections::HashMap::new();
+    for token in table_coverage_tokens(line) {
+        *line_counts.entry(token).or_insert(0usize) += 1;
+    }
+    if line_counts.is_empty() {
+        return true;
+    }
+    let within = |row: &std::collections::HashMap<String, usize>, outer: &std::collections::HashMap<String, usize>| {
+        row.iter()
+            .all(|(token, count)| outer.get(token).is_some_and(|available| available >= count))
+    };
+    rows.iter().any(|row| within(&line_counts, row))
+        || (0..rows.len()).any(|start| {
+            let mut joined = std::collections::HashMap::new();
+            for row in &rows[start..] {
+                for (token, count) in row {
+                    *joined.entry(token.clone()).or_insert(0usize) += count;
+                }
+                if !within(&joined, &line_counts) {
+                    return false;
+                }
+                if joined == line_counts {
+                    return true;
+                }
+            }
+            false
+        })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -1097,10 +1196,10 @@ fn assemble_page_elements_with_tables(
     // Tables nested in one table's upper half share its reading top; their own tops order them.
     positioned.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.0.total_cmp(&a.0.0)));
 
-    let table_token_counts: Vec<(&crate::types::Table, std::collections::HashMap<String, usize>)> = tables
+    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
         .iter()
         .filter(|table| !table.markdown.trim().is_empty())
-        .map(|&table| (table, table_coverage_token_counts(table)))
+        .map(|&table| (table, TableTokenCoverage::new(table)))
         .collect();
 
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
@@ -5824,6 +5923,40 @@ mod tests {
             labels,
             ["<table>"],
             "a reordered-but-fully-carried paragraph must still be suppressed, got {labels:?}"
+        );
+    }
+
+    /// GH#3942: the grid dropped `(R/W)` from the PEBS rows, and other rows hold `R` and `W`.
+    /// Counted over the whole table every word of the paragraph is there, yet no row carries a
+    /// line of it, so the paragraph is the only place `(R/W)` survives.
+    #[test]
+    fn should_keep_paragraph_whose_lines_no_single_row_carries() {
+        let mut table = make_table_in_box("| 0 | Enable PEBS on IA32_PMC0 |", 40.0, 560.0, 800.0);
+        table.cells = [
+            ["0", "Enable PEBS on IA32_PMC0"],
+            ["1", "Enable PEBS on IA32_PMC1"],
+            ["32", "Enable Load Latency on IA32_PMC0 (R/W)"],
+            ["33", "Enable Load Latency on IA32_PMC1 (R/W)"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+        let mut paragraph = make_paragraph_in_box("0 Enable PEBS on IA32_PMC0 (R/W)", 760.0, 40.0, 560.0);
+        let mut second_line = paragraph.lines[0].clone();
+        second_line.segments[0].text = "1 Enable PEBS on IA32_PMC1 (R/W)".to_string();
+        second_line.segments[0].baseline_y = 748.0;
+        second_line.baseline_y = Some(748.0);
+        paragraph.lines.push(second_line);
+        paragraph.block_bbox = Some((40.0, 736.0, 560.0, 760.0));
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label.contains("IA32_PMC1 (R/W)")),
+            "the words no row carries must stay on the page: {labels:?}"
         );
     }
 
