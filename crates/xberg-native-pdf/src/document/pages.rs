@@ -520,18 +520,25 @@ impl PdfDocument {
         }
         // A read that `authenticate` overtakes stores nothing. ~keep
         let generation = self.page_cache_generation();
-        // Check page cache first — page tree is static per §7.7.3.2 ~keep
-        let cached = self.page_cache.lock_or_recover().get(&page_index).cloned();
-        if let Some(cached) = cached {
-            return Ok(cached);
-        }
-
-        // Defer bulk page tree walk until enough pages are accessed. ~keep
+        // Defer the bulk page tree walk until enough pages are read, or until a page this far in
+        // is: a single walk to it would pass as many leaves as the bulk walk loads, since no
+        // subtree is skipped by its /Count. ~keep
         const LAZY_THRESHOLD: usize = 64;
-        let cache_misses = self.page_cache.lock_or_recover().len();
+        let populate = {
+            // Check page cache first — page tree is static per §7.7.3.2 ~keep
+            let mut cache = self.page_cache.lock_or_recover();
+            if let Some(cached) = cache.get(&page_index) {
+                return Ok(Arc::clone(cached));
+            }
+            let due =
+                !cache.is_populated(generation) && (cache.len() >= LAZY_THRESHOLD || page_index >= LAZY_THRESHOLD);
+            if due {
+                cache.populated = Some(generation);
+            }
+            due
+        };
 
-        if !self.page_cache_populated.load(Ordering::Acquire) && cache_misses >= LAZY_THRESHOLD {
-            self.page_cache_populated.store(true, Ordering::Release);
+        if populate {
             if let Err(e) = self.populate_page_cache(generation) {
                 trace_recoverable_pdf_error("populate_page_cache", &e);
             }
@@ -824,7 +831,7 @@ impl PdfDocument {
             let Ok(node) = self.load_object(parent_ref) else {
                 break;
             };
-            let Some(node_dict) = node.as_dict() else {
+            let Some(node_dict) = node.as_dict().filter(|node| page_tree_node_type(node) == Some("Pages")) else {
                 break;
             };
             for attr_name in INHERITABLE_PAGE_ATTRIBUTES {
@@ -862,7 +869,7 @@ impl PdfDocument {
         if let Some(pages) = recovered.as_ref() {
             return Arc::clone(pages);
         }
-        let mut pages = self.tree_page_refs();
+        let (mut pages, _) = self.tree_page_refs();
         let reachable: HashSet<ObjectRef> = pages.iter().copied().collect();
         pages.extend(
             self.scan_for_page_refs()
@@ -875,18 +882,21 @@ impl PdfDocument {
     }
 
     /// Every leaf page the tree reaches, in tree order, skipping a branch that fails as the
-    /// per-page walks do. Silent: the walk that triggered recovery has already reported the faults.
-    fn tree_page_refs(&self) -> Vec<ObjectRef> {
+    /// per-page walks do, and whether any branch was skipped. Silent: the walk that triggered
+    /// recovery has already reported the faults.
+    fn tree_page_refs(&self) -> (Vec<ObjectRef>, bool) {
         let mut pages = Vec::new();
+        let mut damaged = true;
         if let Ok(catalog) = self.catalog()
             && let Some(pages_ref) = catalog
                 .as_dict()
                 .and_then(|catalog| catalog.get("Pages"))
                 .and_then(Object::as_reference)
         {
-            self.collect_tree_page_refs(pages_ref, &mut pages, &mut HashSet::new(), 0);
+            damaged = false;
+            self.collect_tree_page_refs(pages_ref, &mut pages, &mut HashSet::new(), &mut damaged, 0);
         }
-        pages
+        (pages, damaged)
     }
 
     fn collect_tree_page_refs(
@@ -894,26 +904,36 @@ impl PdfDocument {
         node_ref: ObjectRef,
         pages: &mut Vec<ObjectRef>,
         visited: &mut HashSet<ObjectRef>,
+        damaged: &mut bool,
         depth: u32,
     ) {
         if depth >= MAX_PAGE_TREE_DEPTH || !visited.insert(node_ref) {
+            *damaged = true;
             return;
         }
         let Ok(node) = self.load_object(node_ref) else {
+            *damaged = true;
             return;
         };
         let Some(node_dict) = node.as_dict() else {
+            *damaged = true;
             return;
         };
         match page_tree_node_type(node_dict) {
             Some("Page") => pages.push(node_ref),
             Some("Pages") => {
-                let kids = node_dict.get("Kids").and_then(Object::as_array).into_iter().flatten();
-                for kid_ref in kids.filter_map(Object::as_reference) {
-                    self.collect_tree_page_refs(kid_ref, pages, visited, depth + 1);
+                let Some(kids) = node_dict.get("Kids").and_then(Object::as_array) else {
+                    *damaged = true;
+                    return;
+                };
+                for kid in kids {
+                    match kid.as_reference() {
+                        Some(kid_ref) => self.collect_tree_page_refs(kid_ref, pages, visited, damaged, depth + 1),
+                        None => *damaged = true,
+                    }
                 }
             }
-            _ => {}
+            _ => *damaged = true,
         }
     }
 
@@ -1188,17 +1208,6 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let inheritable_attrs = ["Resources", "MediaBox", "CropBox", "Rotate"];
-
-                for attr_name in &inheritable_attrs {
-                    if let Some(attr_value) = node_dict
-                        .get(*attr_name)
-                        .filter(|value| self.inheritable_value_is_resolvable(value))
-                    {
-                        inherited.insert(attr_name.to_string(), attr_value.clone());
-                    }
-                }
-
                 let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
                     Some(k) => k,
                     None => {
@@ -1212,6 +1221,19 @@ impl PdfDocument {
                     }
                 };
 
+                // This node's attributes apply to its subtree only: snapshot once per node and
+                // restore after its kids, as `collect_all_pages` does, rather than copy per kid.
+                // A kid hands `inherited` back unchanged whether it is found wanting or fails. ~keep
+                let saved = inherited.clone();
+                for attr_name in INHERITABLE_PAGE_ATTRIBUTES {
+                    if let Some(attr_value) = node_dict
+                        .get(attr_name)
+                        .filter(|value| self.inheritable_value_is_resolvable(value))
+                    {
+                        inherited.insert(attr_name.to_string(), attr_value.clone());
+                    }
+                }
+
                 for kid in kids {
                     let Some(kid_ref) = kid.as_reference() else {
                         walk.skipped_branch = true;
@@ -1219,9 +1241,7 @@ impl PdfDocument {
                         continue;
                     };
 
-                    // ~keep A failed child may alter inheritance while descending; isolate siblings.
-                    let mut child_inherited = inherited.clone();
-                    match self.get_page_from_tree_inner(kid_ref, target_index, &mut child_inherited, walk, depth + 1) {
+                    match self.get_page_from_tree_inner(kid_ref, target_index, inherited, walk, depth + 1) {
                         Ok(Some(page)) => return Ok(Some(page)),
                         // Ordinary traversal: the target is not under this kid. GH#1798:
                         // this used to be an `Err` arm and logged here on every branch
@@ -1258,6 +1278,7 @@ impl PdfDocument {
                     }
                 }
 
+                *inherited = saved;
                 Ok(None)
             }
             _ => Err(Error::InvalidPdf(format!("Unknown page tree node type: {}", node_type))),
@@ -1380,19 +1401,55 @@ impl PdfDocument {
         }
     }
 
-    /// 0-based page-tree position of a page object.
+    /// 0-based page-tree position of a page object: the inverse of [`Self::get_page_ref`].
     ///
-    /// Defers to [`Self::all_page_refs`] rather than walking the tree again:
-    /// that collector already handles the `/Count` fast path, nodes that omit
-    /// `/Type`, and cycles, and sharing it keeps this direction of the
-    /// index <-> reference mapping consistent with the other by construction.
-    /// A page whose object is not in the tree is an error, never a guess —
-    /// a plausible-but-wrong page number is worse than no destination.
+    /// Numbers the leaves the tree reaches as the per-page walks do, and on a damaged tree
+    /// falls back to the same recovered page list they do, so a link, bookmark or tagged `/Pg`
+    /// lands on the page `get_page_ref` names. On an intact tree a page whose object is not in the
+    /// tree is an error, never a guess — a plausible-but-wrong page number is worse than no
+    /// destination.
     pub(crate) fn page_index_of_ref(&self, page_ref: ObjectRef) -> Result<usize> {
-        self.all_page_refs()?
-            .iter()
-            .position(|candidate| *candidate == page_ref)
+        let (tree, damaged) = self.tree_page_refs();
+        let index = match tree.iter().position(|candidate| *candidate == page_ref) {
+            Some(index) => Some(index),
+            None if damaged => self
+                .recovered_page_refs()
+                .iter()
+                .position(|candidate| *candidate == page_ref),
+            None => None,
+        };
+        index
+            .filter(|index| self.page_limit.is_none_or(|count| *index < count))
             .ok_or_else(|| Error::InvalidPdf(format!("object {} is not a page in the page tree", page_ref.id)))
+    }
+}
+
+/// Pages read by index, and the cache generation the bulk walk last ran under.
+#[derive(Default)]
+pub(super) struct PageCache {
+    pages: HashMap<usize, Arc<Object>>,
+    /// The generation whose bulk walk has been claimed. Any other value, including one from
+    /// before `authenticate` moved the generation on, means the walk is still due.
+    pub(super) populated: Option<u64>,
+}
+
+impl PageCache {
+    pub(super) fn is_populated(&self, generation: u64) -> bool {
+        self.populated == Some(generation)
+    }
+}
+
+impl std::ops::Deref for PageCache {
+    type Target = HashMap<usize, Arc<Object>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.pages
+    }
+}
+
+impl std::ops::DerefMut for PageCache {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.pages
     }
 }
 
@@ -1423,7 +1480,7 @@ const PAGE_TREE_REPORTS_SUPPRESSED: &str = "\0suppressed";
 
 /// A page-tree node's kind: its /Type name, or when /Type is absent (a common
 /// producer defect) `Pages` for a node with /Kids and `Page` otherwise.
-fn page_tree_node_type(dict: &HashMap<String, Object>) -> Option<&str> {
+pub(super) fn page_tree_node_type(dict: &HashMap<String, Object>) -> Option<&str> {
     match dict.get("Type") {
         None => Some(if dict.contains_key("Kids") { "Pages" } else { "Page" }),
         Some(value) => value.as_name(),

@@ -428,10 +428,8 @@ impl PdfDocument {
     /// each `get_page_ref(i)` walks the tree from the root and stops at the
     /// i-th leaf, so collecting all n refs walks 1+2+...+n nodes.
     ///
-    /// Optimised for the common flat-tree case: when a `Pages` node's
-    /// `Count` matches `Kids.len()`, every kid is a leaf and we can take
-    /// the references straight from the array without loading each leaf.
-    /// Only when the tree is multi-level do we recurse and load child nodes.
+    /// Every node is loaded and classified by its `/Type` (or, without one, by
+    /// whether it has `/Kids`), and a branch that fails is skipped.
     pub(crate) fn all_page_refs(&self) -> Result<Vec<ObjectRef>> {
         let catalog = self.catalog()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
@@ -473,12 +471,18 @@ impl PdfDocument {
             None => return Ok(()),
         };
 
-        let kids = match dict.get("Kids").and_then(|k| k.as_array()) {
-            Some(k) => k,
-            None => {
+        // Classified as the per-page walks classify a node, so this numbering matches theirs:
+        // only a `Page` is a page, and only a `Pages` node's `/Kids` are walked. ~keep
+        let kids = match super::pages::page_tree_node_type(dict) {
+            Some("Page") => {
                 out.push(node_ref);
                 return Ok(());
             }
+            Some("Pages") => match dict.get("Kids").and_then(|k| k.as_array()) {
+                Some(k) => k,
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
         };
 
         // GH#1755: degrade rather than abort. One unloadable branch (corrupt object,

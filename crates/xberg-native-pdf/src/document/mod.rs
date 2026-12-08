@@ -946,10 +946,9 @@ pub struct PdfDocument {
     /// Page object cache keyed by page index to avoid re-traversing the page tree.
     /// The page tree structure is static (§7.7.3.2), so pages can be safely cached.
     /// Mutex provides interior mutability for `&self` read-path methods.
-    page_cache: Mutex<HashMap<usize, Arc<Object>>>,
-    /// Whether the bulk page tree walk has been attempted (successful or not).
-    /// Prevents re-walking the tree on every cache miss for malformed PDFs.
-    page_cache_populated: AtomicBool,
+    /// Also records the generation whose bulk page tree walk was attempted (successful or not),
+    /// which prevents re-walking the tree on every cache miss for malformed PDFs.
+    page_cache: Mutex<pages::PageCache>,
     /// Moved on by `authenticate` when it clears `page_cache`, so a page read that started before
     /// it does not store a page decoded under the old state afterwards.
     page_cache_generation: AtomicU64,

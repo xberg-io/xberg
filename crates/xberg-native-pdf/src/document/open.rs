@@ -332,8 +332,7 @@ impl PdfDocument {
             mc_actualtext_mcids: Mutex::new(HashMap::new()),
             script_baselines: Mutex::new(HashMap::new()),
             table_elements_cache: Mutex::new(None),
-            page_cache: Mutex::new(HashMap::new()),
-            page_cache_populated: AtomicBool::new(false),
+            page_cache: Mutex::new(pages::PageCache::default()),
             page_cache_generation: AtomicU64::new(0),
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
@@ -751,7 +750,6 @@ impl PdfDocument {
                 page_cache.clear();
                 self.page_cache_generation.fetch_add(1, Ordering::AcqRel);
             }
-            self.page_cache_populated.store(false, Ordering::Release);
             *self.recovered_page_refs.lock_or_recover() = None;
             self.page_tree_reports.lock_or_recover().clear();
             // Every per-page result read before authentication came from

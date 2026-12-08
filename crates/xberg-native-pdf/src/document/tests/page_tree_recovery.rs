@@ -301,15 +301,19 @@ fn page_tree_reports_stop_after_the_cap_with_one_notice() {
 fn authentication_clears_the_page_tree_caches() {
     let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
     doc.page_cache.lock_or_recover().insert(0, Arc::new(Object::Null));
-    doc.page_cache_populated
-        .store(true, std::sync::atomic::Ordering::Release);
+    let generation = doc.page_cache_generation();
+    doc.page_cache.lock_or_recover().populated = Some(generation);
     *doc.recovered_page_refs.lock_or_recover() = Some(Arc::new(vec![ObjectRef::new(1, 0)]));
     assert!(doc.first_page_tree_report("before authentication".to_string()));
 
     assert!(doc.authenticate(b"secret").expect("authenticate"));
 
     assert!(doc.page_cache.lock_or_recover().is_empty());
-    assert!(!doc.page_cache_populated.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        !doc.page_cache
+            .lock_or_recover()
+            .is_populated(doc.page_cache_generation())
+    );
     assert!(doc.recovered_page_refs.lock_or_recover().is_none());
     assert!(doc.page_tree_reports.lock_or_recover().is_empty());
     assert_ne!(*doc.get_page_shared(0).unwrap(), Object::Null);
@@ -421,4 +425,215 @@ fn page_read_before_authentication_is_not_cached_after_it() {
 
     doc.cache_page(0, Arc::new(Object::Null), doc.page_cache_generation());
     assert_eq!(doc.page_cache.lock_or_recover().len(), 1);
+}
+
+/// Root 2 over one Pages node per group, each holding `leaves` pages with their own `/MediaBox`.
+/// A group whose node is not `present` is absent from the file, so its pages are orphans the tree
+/// cannot reach. Returns the PDF and every group's leaf ids in order.
+fn grouped_tree(groups: &[(usize, bool)]) -> (Vec<u8>, Vec<Vec<u32>>) {
+    let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let mut next = 10u32;
+    let mut root_kids = Vec::new();
+    let mut leaf_ids = Vec::new();
+    for (leaves, present) in groups {
+        let node = next;
+        next += 1;
+        let ids: Vec<u32> = (0..*leaves as u32).map(|offset| next + offset).collect();
+        next += *leaves as u32;
+        for id in &ids {
+            objects.insert(
+                *id,
+                format!("<< /Type /Page /Parent {node} 0 R /MediaBox [0 0 612 792] >>").into_bytes(),
+            );
+        }
+        if *present {
+            let kids: Vec<String> = ids.iter().map(|id| format!("{id} 0 R")).collect();
+            objects.insert(
+                node,
+                format!(
+                    "<< /Type /Pages /Parent 2 0 R /Kids [{}] /Count {leaves} >>",
+                    kids.join(" ")
+                )
+                .into_bytes(),
+            );
+        }
+        root_kids.push(format!("{node} 0 R"));
+        leaf_ids.push(ids);
+    }
+    let total: usize = groups.iter().map(|(leaves, _)| leaves).sum();
+    objects.insert(
+        2,
+        format!("<< /Type /Pages /Kids [{}] /Count {total} >>", root_kids.join(" ")).into_bytes(),
+    );
+    (build_pdf(&objects, None, &[]), leaf_ids)
+}
+
+/// Review of #3953: reading one page far into a large tree walks the whole tree once into the
+/// page cache instead of walking every leaf before it on each uncached read.
+#[test]
+fn reading_a_high_page_first_fills_the_page_cache_in_one_walk() {
+    let (pdf, leaf_ids) = grouped_tree(&[(100, true), (100, true), (100, true)]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let page = doc.get_page(250).unwrap();
+    assert_eq!(page, doc.load_object(ObjectRef::new(leaf_ids[2][50], 0)).unwrap());
+    assert_eq!(
+        doc.page_cache.lock_or_recover().len(),
+        300,
+        "one bulk walk caches every page"
+    );
+}
+
+/// Review of #3953: more pages than the bulk-walk threshold with a missing middle subtree. The
+/// bulk walk serves the pages the tree reaches, recovery the orphans after them, and every lookup
+/// agrees, including the reverse mapping links and bookmarks use.
+#[test]
+fn large_tree_with_a_missing_subtree_agrees_across_bulk_walk_and_recovery() {
+    let (pdf, leaf_ids) = grouped_tree(&[(40, true), (10, false), (40, true)]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(doc.page_count().unwrap(), 90);
+
+    let refs: Vec<ObjectRef> = (0..90)
+        .map(|index| {
+            let page_ref = doc.get_page_ref(index).unwrap();
+            assert_eq!(
+                *doc.get_page_shared(index).unwrap(),
+                doc.load_object(page_ref).unwrap(),
+                "page {index}"
+            );
+            assert_eq!(doc.page_index_of_ref(page_ref).unwrap(), index, "page {index}");
+            page_ref
+        })
+        .collect();
+    let expected: Vec<ObjectRef> = [&leaf_ids[0], &leaf_ids[2], &leaf_ids[1]]
+        .into_iter()
+        .flatten()
+        .map(|id| ObjectRef::new(*id, 0))
+        .collect();
+    assert_eq!(refs, expected);
+    assert!(doc.page_cache.lock_or_recover().len() >= 80, "the bulk walk ran");
+    assert!(doc.get_page(90).is_err());
+}
+
+/// Review of #3953: the reverse mapping numbers pages as `get_page_ref` does on every damaged
+/// fixture, so a link, bookmark or tagged `/Pg` lands on its own page.
+#[test]
+fn page_index_of_ref_inverts_get_page_ref_on_damaged_trees() {
+    let mut docs: Vec<(&str, PdfDocument)> = damaged_cases()
+        .into_iter()
+        .map(|(name, _, pdf)| (name, PdfDocument::from_bytes(pdf).unwrap()))
+        .collect();
+    docs.push((
+        "skipped subtree",
+        PdfDocument::from_bytes(tree_with_subtree(None)).unwrap(),
+    ));
+    docs.push((
+        "non-reference kid",
+        tree_with_node_10(
+            "10 0 R 6 0 R",
+            "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 5 0 R] /Count 2 >>",
+        ),
+    ));
+    for (name, doc) in &docs {
+        for index in 0..doc.page_count().unwrap() {
+            let page_ref = doc.get_page_ref(index).unwrap();
+            assert_eq!(doc.page_index_of_ref(page_ref).unwrap(), index, "{name}: page {index}");
+        }
+    }
+}
+
+/// Review of #3953: `all_page_refs` classifies nodes as the lookups do: a `/Type /Pages` node
+/// without `/Kids` is no page, and a `/Type /Page` that carries `/Kids` is a page, not a node.
+#[test]
+fn all_page_refs_classifies_nodes_by_their_type() {
+    let mut objects = page_objects(3);
+    objects.insert(2, b"<< /Type /Pages /Kids [10 0 R 3 0 R 6 0 R] /Count 2 >>".to_vec());
+    objects.insert(10, b"<< /Type /Pages /Parent 2 0 R /Count 0 >>".to_vec());
+    let page_3 = String::from_utf8(objects[&3].clone()).unwrap();
+    objects.insert(
+        3,
+        page_3
+            .replacen("/Type /Page", "/Type /Page /Kids [5 0 R]", 1)
+            .into_bytes(),
+    );
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+
+    let refs: Vec<u32> = doc
+        .all_page_refs()
+        .unwrap()
+        .iter()
+        .map(|page_ref| page_ref.id)
+        .collect();
+    assert_eq!(refs, [3, 6]);
+    assert_eq!(doc.get_page_ref(0).unwrap().id, 3);
+    assert_eq!(doc.get_page_ref(1).unwrap().id, 6);
+}
+
+/// Review of #3953: a bulk walk claimed before `authenticate` does not count as done after it, so
+/// the cache it could not fill is filled again instead of every read walking the tree.
+#[test]
+fn bulk_walk_claimed_before_authentication_is_not_done_after_it() {
+    let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
+    let generation = doc.page_cache_generation();
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+
+    doc.page_cache.lock_or_recover().populated = Some(generation);
+    assert!(
+        !doc.page_cache
+            .lock_or_recover()
+            .is_populated(doc.page_cache_generation())
+    );
+    doc.page_cache.lock_or_recover().populated = Some(doc.page_cache_generation());
+    assert!(
+        doc.page_cache
+            .lock_or_recover()
+            .is_populated(doc.page_cache_generation())
+    );
+}
+
+/// Pages node 2 names missing node 77, so page 3 is served by recovery and inherits through its
+/// `/Parent`, here node 20; `extra` objects are added to the file.
+fn recovered_page_with_parent(extra: &[(u32, &str)]) -> PdfDocument {
+    let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.insert(2, b"<< /Type /Pages /Kids [77 0 R] /Count 1 >>".to_vec());
+    objects.insert(3, b"<< /Type /Page /Parent 20 0 R >>".to_vec());
+    for (number, body) in extra {
+        objects.insert(*number, body.as_bytes().to_vec());
+    }
+    PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap()
+}
+
+/// Review of #3953: a `/Parent` cycle ends the inheritance walk, and the nearest ancestor wins.
+#[test]
+fn recovered_page_inherits_from_the_nearest_parent_through_a_cycle() {
+    let doc = recovered_page_with_parent(&[
+        (20, "<< /Type /Pages /Parent 21 0 R /MediaBox [0 0 100 200] >>"),
+        (
+            21,
+            "<< /Type /Pages /Parent 20 0 R /MediaBox [0 0 300 400] /Rotate 90 >>",
+        ),
+    ]);
+    assert_eq!(doc.get_page_ref(0).unwrap(), ObjectRef::new(3, 0));
+    assert_eq!(doc.get_page_media_box(0).unwrap(), (0.0, 0.0, 100.0, 200.0));
+    assert_eq!(doc.get_page_rotation(0).unwrap(), 90);
+}
+
+/// Review of #3953: only `Pages` nodes pass attributes down; a `/Parent` that is no page-tree node
+/// ends the walk.
+#[test]
+fn recovered_page_does_not_inherit_from_a_parent_that_is_not_a_pages_node() {
+    let doc = recovered_page_with_parent(&[
+        (
+            20,
+            "<< /Type /Font /Subtype /Type1 /Parent 21 0 R /MediaBox [0 0 100 200] >>",
+        ),
+        (21, "<< /Type /Pages /MediaBox [0 0 300 400] >>"),
+    ]);
+    assert_eq!(doc.get_page_ref(0).unwrap(), ObjectRef::new(3, 0));
+    assert!(
+        doc.get_page_media_box(0).is_err(),
+        "no Pages ancestor supplies a /MediaBox"
+    );
 }
