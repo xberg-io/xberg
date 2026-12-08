@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
 
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
+const MARKED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/marked.pdf");
 const HEADER: &str = "************************* Running header of a sample page *************************";
 const FOOTER: [&str; 5] = ["kestrelquorum", "amberlynx", "harborfinch", "copperwren", "tidewater"];
 
@@ -85,6 +86,33 @@ async fn a_document_of_margin_only_scans_prints_each_band_word_once() {
         }
         for word in FOOTER {
             assert_eq!(count(&found, word), 1, "footer word {word} once: {:?}", page.content);
+        }
+    }
+}
+
+/// A native first page sends only the scans after it to OCR, so they take the selected-page read and
+/// not the whole-document read of the test above.
+#[tokio::test]
+async fn a_scan_after_a_native_page_keeps_its_native_band_rows_whole_and_drops_their_ocr_twins() {
+    let document = read(MARKED).await;
+    let pages = document.pages.as_deref().expect("page output requested");
+    assert_eq!(pages.len(), 3);
+    for page in &pages[1..] {
+        let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();
+        assert!(
+            count(&words(&page.content), "committee") >= 1,
+            "the scan body is read: {:?}",
+            page.content
+        );
+        assert_eq!(rows(HEADER), 1, "the native header prints whole: {:?}", page.content);
+        assert_eq!(
+            rows("Total 500*"),
+            1,
+            "the native row keeps its mark: {:?}",
+            page.content
+        );
+        for twin in ["Running header of a sample page", "Total 500", "500*"] {
+            assert_eq!(rows(twin), 0, "no OCR twin or cut row {twin:?}: {:?}", page.content);
         }
     }
 }

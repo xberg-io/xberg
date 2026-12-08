@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Write a three-page PDF in which every page is a scan with native text in its margins only.
 
-    python3 scan_only.py OUT.pdf
+    python3 scan_only.py OUT.pdf [MARKED.pdf]
 
 Each page shows one grey picture of prose over the whole page. The text layer of each page holds a running
 header framed by asterisks in the top margin, a line of words and the page number in the bottom margin.
 The picture is the prose rendered by pdftoppm at 150 dpi, so the script needs pdftoppm.
+
+MARKED.pdf has a first page of native prose and two scans after it, so only the scans go to OCR. The text
+layer of each scan holds the framed header, the row `Total 500*` whose footnote mark is 1 point high, so
+OCR does not read it, and the page number.
 """
 
 import os
@@ -50,8 +54,18 @@ def band_ops(page):
     )
 
 
-def write_pdf(path, contents, image=None):
-    """One page per content stream; with `image` (w, h, grey bytes), each page first paints it over the page."""
+def marked_ops(page):
+    return "\n".join(
+        [
+            f"BT /F1 8 Tf 72 780 Td ({escape(HEADER)}) Tj ET",
+            "BT /F1 9 Tf 72 765 Td (Total 500) Tj /F1 1 Tf (*) Tj ET",
+            f"BT /F1 10 Tf 300 28 Td ({page}) Tj ET",
+        ]
+    )
+
+
+def write_pdf(path, contents, image=None, native_pages=()):
+    """One page per content stream; with `image` (w, h, grey bytes), pages not in `native_pages` paint it first."""
     objs = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
         3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
@@ -69,11 +83,11 @@ def write_pdf(path, contents, image=None):
         )
         xobject = " /XObject << /Im0 4 0 R >>"
     kids, nxt = [], 5
-    for ops in contents:
+    for index, ops in enumerate(contents):
         page, stream = nxt, nxt + 1
         nxt += 2
         kids.append(page)
-        content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n" + ops if image else ops
+        content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n" + ops if image and index not in native_pages else ops
         data = zlib.compress(content.encode("latin-1"), 9)
         objs[stream] = b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"
         objs[page] = (
@@ -113,6 +127,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         image = render_prose(tmp)
     write_pdf(sys.argv[1], [band_ops(page) for page in (1, 2, 3)], image)
+    if len(sys.argv) > 2:
+        write_pdf(sys.argv[2], [prose_ops(), marked_ops(2), marked_ops(3)], image, native_pages={0})
 
 
 if __name__ == "__main__":
