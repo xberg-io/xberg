@@ -545,16 +545,12 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
-        let mut past_root_count = false;
-        if page_index >= LAZY_THRESHOLD {
-            match self.page_by_checked_counts(pages_ref, page_index, generation) {
-                Ok((page_ref, inherited)) => {
-                    let page = Arc::new(self.page_with_inherited(page_ref, &inherited)?);
-                    self.cache_counted_page(page_index, Arc::clone(&page), generation);
-                    return Ok(page);
-                }
-                Err(refused) => past_root_count = refused == CountsRefused::PastTheEnd,
-            }
+        if page_index >= LAZY_THRESHOLD
+            && let Ok((page_ref, inherited)) = self.page_by_checked_counts(pages_ref, page_index, generation)
+        {
+            let page = Arc::new(self.page_with_inherited(page_ref, &inherited)?);
+            self.cache_counted_page(page_index, Arc::clone(&page), generation);
+            return Ok(page);
         }
 
         // The counts cannot be trusted, so a walk to this page would pass every leaf before it:
@@ -569,10 +565,6 @@ impl PdfDocument {
         let page = match self.get_page_from_tree(pages_ref, page_index, &mut inherited, &mut skipped_branch, generation)
         {
             Ok(Some(page)) => {
-                if past_root_count {
-                    // The root's `/Count` understates the leaves. ~keep
-                    self.distrust_page_counts(generation);
-                }
                 if let Some(dict) = page.as_dict() {
                     tracing::debug!(target: LOG_TARGET, "Collected page {}, keys: {:?}", page_index, dict.keys());
                     if let Some(contents) = dict.get("Contents") {
@@ -1548,12 +1540,10 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
         let generation = self.page_cache_generation();
-        let mut past_root_count = false;
-        if page_index >= LAZY_THRESHOLD {
-            match self.page_by_checked_counts(pages_ref, page_index, generation) {
-                Ok((page_ref, _)) => return Ok(page_ref),
-                Err(refused) => past_root_count = refused == CountsRefused::PastTheEnd,
-            }
+        if page_index >= LAZY_THRESHOLD
+            && let Ok((page_ref, _)) = self.page_by_checked_counts(pages_ref, page_index, generation)
+        {
+            return Ok(page_ref);
         }
 
         // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
@@ -1568,13 +1558,7 @@ impl PdfDocument {
         let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
         walk.distrust_counts_if_damaged(self, found.is_err());
         let outcome = match found {
-            Ok(Some(page_ref)) => {
-                if past_root_count {
-                    // The root's `/Count` understates the leaves. ~keep
-                    self.distrust_page_counts(generation);
-                }
-                return Ok(page_ref);
-            }
+            Ok(Some(page_ref)) => return Ok(page_ref),
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
@@ -1713,7 +1697,6 @@ fn declared_count(dict: &HashMap<String, Object>) -> std::result::Result<usize, 
 }
 
 /// Why a `/Count` descent gave no page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CountsRefused {
     /// The index is past the root's `/Count`.
     PastTheEnd,

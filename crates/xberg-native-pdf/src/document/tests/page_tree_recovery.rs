@@ -839,11 +839,11 @@ fn understated_off_path_tree() -> (PdfDocument, Vec<u32>) {
     )
 }
 
-/// Review of #3953: index 66 lies past the root's `/Count`, yet the leaf walk finds it, so the
-/// counts understate and the next lookup does not number index 65 by them. (Asked in the other
-/// order, index 65 is answered by counts no walk has contradicted yet.)
+/// Review of #3953: the leaf walk to index 66, past the root's `/Count`, finishes node 10 and
+/// finds two leaves where it declares one, so the next lookup does not number index 65 by counts.
+/// (Asked in the other order, index 65 is answered by counts no walk has contradicted yet.)
 #[test]
-fn page_found_past_the_root_count_distrusts_the_counts() {
+fn walk_that_finishes_an_understated_node_distrusts_the_counts() {
     let (doc, padding) = understated_off_path_tree();
     let last = doc.get_page_ref(66).unwrap();
     assert_eq!(last.id, padding[63]);
