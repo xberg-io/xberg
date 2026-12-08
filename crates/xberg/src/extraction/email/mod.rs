@@ -297,7 +297,7 @@ pub(crate) fn clean_html_content_within(
 
     let cleaned = script_regex().replace_all(html, "");
     let cleaned = style_regex().replace_all(&cleaned, "");
-    let cleaned = html_tag_regex().replace_all(&cleaned, "");
+    let cleaned = html_tag_regex().replace_all(&cleaned, " ");
     let cleaned = whitespace_regex().replace_all(&cleaned, " ");
 
     cleaned.trim().to_string()

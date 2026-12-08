@@ -4,7 +4,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -57,6 +57,7 @@ impl EmailExtractor {
     /// successful nonblank attachment content under level-two headings.
     fn build_internal_document(
         email_result: &crate::types::EmailExtractionResult,
+        limits: &SecurityLimits,
         extracted_attachments: &[ArchiveEntry],
     ) -> InternalDocument {
         let mut builder = InternalDocumentBuilder::new("email");
@@ -102,7 +103,13 @@ impl EmailExtractor {
             builder.push_metadata_block(&header_entries, None);
         }
 
-        if let Some(ref html) = email_result.html_content {
+        // An HTML body over `max_html_elements` is never parsed into a structure: the body text
+        // in `content` was already produced without conversion (or comes from the plain part).
+        let html_body = email_result
+            .html_content
+            .as_deref()
+            .filter(|html| crate::extraction::html::enforce_html_element_cap(html, limits).is_ok());
+        if let Some(html) = html_body {
             let html_doc = crate::extraction::html::structure::build_document_structure(html);
             for (idx, node) in html_doc.nodes.iter().enumerate() {
                 if node.parent.is_none() {
@@ -168,7 +175,9 @@ impl EmailExtractor {
         config: &ExtractionConfig,
         extracted_attachments: &[ArchiveEntry],
     ) -> Result<InternalDocument> {
-        let mut doc = Self::build_internal_document(email_result, extracted_attachments);
+        let default_limits = SecurityLimits::default();
+        let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
+        let mut doc = Self::build_internal_document(email_result, limits, extracted_attachments);
         doc.mime_type = mime_type.to_string();
         doc.metadata = Self::build_document_metadata(email_result);
 

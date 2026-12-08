@@ -1077,7 +1077,7 @@ fn should_tag_strip_an_html_body_over_the_element_cap_instead_of_converting_it()
     assert!(warnings.is_empty(), "{warnings:?}");
 
     let cleaned = clean_html_content_within(html, 3, &mut warnings);
-    assert_eq!(cleaned, "onetwo", "the regex stripper ran, not the converter");
+    assert_eq!(cleaned, "one two", "the regex stripper ran, not the converter");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].source, "email");
     assert!(
@@ -1098,7 +1098,7 @@ fn should_apply_the_configured_element_cap_to_an_eml_html_body() {
         extract_email_content_with_nested(eml, "message/rfc822", None, None, &limits).expect("parse EML with nesting"),
         extract_email_content(eml, "message/rfc822", None, &limits).expect("parse EML"),
     ] {
-        assert_eq!(parsed.result.content, "onetwo");
+        assert_eq!(parsed.result.content, "one two");
         assert!(
             parsed
                 .warnings
