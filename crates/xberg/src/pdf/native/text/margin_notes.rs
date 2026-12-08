@@ -353,13 +353,18 @@ impl OrderLine {
     }
 
     fn push(&mut self, slot: usize, span: &TextSpan) {
-        self.range.end = slot + 1;
-        if span.font_size > self.em {
-            self.em = span.font_size;
-            self.baseline = span.bbox.y;
+        self.absorb(Self::new(slot, span));
+    }
+
+    /// Extend the line by `next`, the run that follows it in the order.
+    fn absorb(&mut self, next: Self) {
+        self.range.end = next.range.end;
+        if next.em > self.em {
+            self.em = next.em;
+            self.baseline = next.baseline;
         }
-        self.left = self.left.min(span.bbox.left());
-        self.right = self.right.max(span.bbox.right());
+        self.left = self.left.min(next.left);
+        self.right = self.right.max(next.right);
     }
 }
 
@@ -594,26 +599,40 @@ impl Page<'_> {
     /// The positions in `order` of the paragraph that holds `order[anchor]`: the run of lines of
     /// `order` (`OrderLine`) around the anchor's line in which each line continues the paragraph
     /// from the one before it (`continues_paragraph`), reading past margin text
-    /// (`is_margin_text`). A span a tab stop past the one before it starts a line of its own: the
-    /// first line of a column read after the column beside it ends on the same baseline.
+    /// (`is_margin_text`). A span a tab stop past the one before it on its line starts a line of
+    /// its own when the two read as columns (`splits_columns`): the first line of a column read
+    /// after the column beside it ends on the same baseline. Any other tabbed line stays one line,
+    /// so `has_tab_stop` sees its gap.
     fn paragraph(&self, order: &[usize], anchor: usize) -> Option<Range<usize>> {
         let mut lines: Vec<OrderLine> = Vec::new();
+        let mut after_tab: Vec<bool> = Vec::new();
         let mut previous: Option<&TextSpan> = None;
         for (slot, &index) in order.iter().enumerate() {
             if self.is_margin_text[index] {
                 continue;
             }
             let span = &self.spans[index];
+            let on_line = previous.filter(|previous| same_line(previous, span));
             match lines.last_mut() {
-                Some(line)
-                    if previous.is_some_and(|previous| same_line(previous, span) && !is_tab_stop(previous, span)) =>
-                {
-                    line.push(slot, span)
+                Some(line) if on_line.is_some_and(|previous| !is_tab_stop(previous, span)) => line.push(slot, span),
+                _ => {
+                    after_tab.push(on_line.is_some());
+                    lines.push(OrderLine::new(slot, span));
                 }
-                _ => lines.push(OrderLine::new(slot, span)),
             }
             previous = Some(span);
         }
+        let keep: Vec<bool> = (0..lines.len())
+            .map(|at| !after_tab[at] || self.splits_columns(&lines, at))
+            .collect();
+        let mut joined: Vec<OrderLine> = Vec::with_capacity(lines.len());
+        for (line, keep) in lines.into_iter().zip(keep) {
+            match joined.last_mut() {
+                Some(left) if !keep => left.absorb(line),
+                _ => joined.push(line),
+            }
+        }
+        let lines = joined;
         let at = lines.iter().position(|line| line.range.contains(&anchor))?;
         let mut first = at;
         while first > 0 && self.continues_paragraph(&lines[first - 1], &lines[first]) {
@@ -624,6 +643,16 @@ impl Page<'_> {
             last += 1;
         }
         Some(lines[first].range.start..lines[last].range.end)
+    }
+
+    /// Whether `lines[at]`, set a tab stop past `lines[at - 1]` on its baseline, and that line read
+    /// as the ends of two columns: the left part continues the line above it and the right part
+    /// runs on into the line below it.
+    fn splits_columns(&self, lines: &[OrderLine], at: usize) -> bool {
+        at >= 2
+            && at + 1 < lines.len()
+            && self.continues_paragraph(&lines[at - 2], &lines[at - 1])
+            && self.continues_paragraph(&lines[at], &lines[at + 1])
     }
 
     /// Whether `below` continues the paragraph of `above`: it sits no more than `max_step` below

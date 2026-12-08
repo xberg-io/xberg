@@ -1048,7 +1048,7 @@ fn note_with_half_its_lines_level_with_margin_text_moves() {
 }
 
 /// [`page`] with the note's second line set as a word run and a number run (span 12) a word
-/// space apart, read apart from each other.
+/// space apart, read apart from each other. A control: it passes without the tab-stop bounds too.
 #[test]
 fn number_run_on_a_note_line_moves_with_its_note() {
     let mut spans = page();
@@ -1061,7 +1061,8 @@ fn number_run_on_a_note_line_moves_with_its_note() {
 }
 
 /// [`paragraph_with_notes`] with a note in each margin beside the same body lines, the right
-/// one 22pt off the body: the gap to it is no tab stop of the paragraph.
+/// one 22pt off the body: the gap to it is no tab stop of the paragraph. A control: it passes
+/// without the tab-stop bounds too.
 #[test]
 fn notes_beside_the_same_lines_in_both_margins_go_before_their_paragraph() {
     let spans = paragraph_with_notes(&[(40.0, 88.0, 657.0), (540.0, 45.0, 657.0)]);
@@ -1070,7 +1071,8 @@ fn notes_beside_the_same_lines_in_both_margins_go_before_their_paragraph() {
     assert_eq!(order, TWO_NOTES_BEFORE_THE_PARAGRAPH);
 }
 
-/// [`page`] with the heading 3pt above the paragraph's first line.
+/// [`page`] with the heading 3pt above the paragraph's first line. A control: it passes without
+/// the tab-stop bounds too.
 #[test]
 fn heading_just_above_the_paragraph_stays_before_the_note() {
     let mut spans = page();
@@ -1104,4 +1106,41 @@ fn note_sized_run_inside_a_body_line_does_not_hold_the_note_back() {
     let mut order = vec![0, 1, 2, 13, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
     gather(&spans, &mut order);
     assert_eq!(order, [0, 8, 9, 10, 1, 2, 13, 12, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with a box (span 12) tabbed off the paragraph's first line, read after it.
+#[test]
+fn box_tabbed_off_the_first_body_line_keeps_the_note_where_it_is() {
+    let mut spans = page();
+    spans.push(span("Box 1", 540.0, 670.0, 30.0, 10.0));
+    let before = vec![0, 1, 12, 2, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`page`] with the note 6pt off the body and an 8pt run (span 12) on the note's first baseline
+/// starting `gap` points right of the note's first line, over the first body line beside it.
+fn page_with_run_off_the_note(gap: f32) -> (Vec<TextSpan>, Vec<usize>) {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 44.0;
+    }
+    spans.push(span("of the figure", 132.0 + gap, 657.0, 20.0, 8.0));
+    (spans, vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11])
+}
+
+#[test]
+fn run_just_under_a_tab_stop_off_the_note_continues_it() {
+    let (spans, mut order) = page_with_run_off_the_note(7.5);
+    let before = order.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+#[test]
+fn run_just_over_a_tab_stop_off_the_note_is_body_text() {
+    let (spans, mut order) = page_with_run_off_the_note(8.5);
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 12, 3, 4, 5, 6, 7, 11]);
 }
