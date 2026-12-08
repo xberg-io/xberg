@@ -109,6 +109,12 @@ fn row_matches_rules(row: &TableRow, tracks: &[Rect], band: Rect, paths: &[PathC
     remaining.is_empty()
 }
 
+/// Whether `table` has cells and painted rules close every one of them on all four sides.
+pub(crate) fn every_cell_closed(table: &Table, paths: &[PathContent]) -> bool {
+    let mut cells = table.rows.iter().flat_map(|row| &row.cells).peekable();
+    cells.peek().is_some() && cells.all(|cell| cell.bbox.is_some_and(|bounds| closed_cell(paths, bounds)))
+}
+
 fn closed_cell(paths: &[PathContent], bounds: Rect) -> bool {
     bounds.width > 2.0 * SNAP_TOL
         && bounds.height > 2.0 * SNAP_TOL

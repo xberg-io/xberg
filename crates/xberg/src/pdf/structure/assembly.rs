@@ -716,19 +716,125 @@ fn trim_continuation(
 /// cell/markdown text to actually contain the paragraph's normalized text (mirroring
 /// `pdf::structure::pipeline::filter_segments_by_table_bboxes`, the #1616 fix for the
 /// equivalent native-span path) keeps a paragraph that merely overlaps a table's bbox but
-/// carries text the grid does not. ~keep
+/// carries text the grid does not.
+///
+/// The token multiset is counted over the whole table, so a word the grid dropped from one row
+/// can be matched by the same word in another row. GH#3942: the grid lost `(R/W)` from four
+/// rows, the `R` and `W` of other rows paid for it, and the paragraph that still held it was
+/// deleted. Each line must therefore also be carried by the rows: see
+/// [`line_is_carried_by_rows`]. ~keep
 fn paragraph_is_covered_and_carried_by_table(
     paragraph: &PdfParagraph,
     paragraph_text: &str,
     table: &crate::types::Table,
-    table_token_counts: &std::collections::HashMap<String, usize>,
+    coverage: &TableTokenCoverage,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> bool {
     let text = paragraph_text.trim();
     !text.is_empty()
         && table
             .bounding_box
             .is_some_and(|bbox| paragraph_is_covered_by_box(paragraph, bbox))
-        && table_carries_every_token(text, table_token_counts)
+        && table_carries_every_token(text, &coverage.table)
+        && paragraph_line_texts(paragraph, text, hyphen_witnesses)
+            .iter()
+            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+}
+
+type TokenCounts = std::collections::HashMap<String, usize>;
+
+/// The token multisets a table carries, as a whole and per row.
+struct TableTokenCoverage {
+    table: TokenCounts,
+    rows: Vec<TokenCounts>,
+}
+
+impl TableTokenCoverage {
+    fn new(table: &crate::types::Table) -> Self {
+        Self {
+            table: table_coverage_token_counts(table),
+            rows: table_row_tokens(table),
+        }
+    }
+}
+
+fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
+    let mut counts = TokenCounts::new();
+    for token in texts.into_iter().flat_map(table_coverage_tokens) {
+        *counts.entry(token).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Token multiset of each row of `table` that holds a token, in row order: the cells when
+/// populated, otherwise the lines of the rendered markdown.
+fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+    if table.cells.iter().any(|row| !row.is_empty()) {
+        table
+            .cells
+            .iter()
+            .map(|row| token_counts(row.iter().map(String::as_str)))
+            .filter(|counts| !counts.is_empty())
+            .collect()
+    } else {
+        table
+            .markdown
+            .lines()
+            .map(|line| token_counts([line]))
+            .filter(|counts| !counts.is_empty())
+            .collect()
+    }
+}
+
+/// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
+fn paragraph_line_texts(
+    paragraph: &PdfParagraph,
+    text: &str,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> Vec<String> {
+    if paragraph.lines.is_empty() {
+        return vec![text.to_owned()];
+    }
+    paragraph
+        .lines
+        .iter()
+        .map(|line| join_line_texts_plain(std::slice::from_ref(line), hyphen_witnesses))
+        .collect()
+}
+
+/// Whether `inner` is contained in `outer`, counting repeats.
+fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
+    inner
+        .iter()
+        .all(|(token, count)| outer.get(token).is_some_and(|available| available >= count))
+}
+
+/// Whether the rows carry one printed line: one row holds all its tokens, in any order, or
+/// the line is consecutive whole rows read across (a header row and the row beneath it
+/// flattened onto one line). A line with no token is carried. A cell spanning rows printed
+/// level with another row is not carried and its line is kept: a duplicated line is harmless
+/// where a line suppressed on another row's cell can be lost. ~keep
+fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
+    let line_counts = token_counts([line]);
+    if line_counts.is_empty() {
+        return true;
+    }
+    rows.iter().any(|row| token_counts_within(&line_counts, row))
+        || (0..rows.len()).any(|start| {
+            let mut joined = TokenCounts::new();
+            for row in &rows[start..] {
+                for (token, count) in row {
+                    *joined.entry(token.clone()).or_insert(0) += count;
+                }
+                if !token_counts_within(&joined, &line_counts) {
+                    return false;
+                }
+                if joined == line_counts {
+                    return true;
+                }
+            }
+            false
+        })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -1097,10 +1203,10 @@ fn assemble_page_elements_with_tables(
     // Tables nested in one table's upper half share its reading top; their own tops order them.
     positioned.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.0.total_cmp(&a.0.0)));
 
-    let table_token_counts: Vec<(&crate::types::Table, std::collections::HashMap<String, usize>)> = tables
+    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
         .iter()
         .filter(|table| !table.markdown.trim().is_empty())
-        .map(|&table| (table, table_coverage_token_counts(table)))
+        .map(|&table| (table, TableTokenCoverage::new(table)))
         .collect();
 
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
@@ -1111,9 +1217,9 @@ fn assemble_page_elements_with_tables(
                 return false;
             }
             let effective_text = paragraph_effective_text(para, hyphen_witnesses);
-            !table_token_counts
-                .iter()
-                .any(|(table, counts)| paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts))
+            !table_token_counts.iter().any(|(table, counts)| {
+                paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
+            })
         })
         .collect();
     let mut tables_at_slot: Vec<Vec<&crate::types::Table>> =
@@ -1755,11 +1861,39 @@ fn push_paragraph_element_by_kind(
             end: text.len() as u32,
             kind: AnnotationKind::Bold,
         });
-        push_text_with_inline_math(builder, text, annotations.into_iter().collect(), page, bbox)
+        push_paragraph_text(builder, para, text, annotations.into_iter().collect(), page, bbox)
     } else {
         let (text, annotations) = get_annotated_text(para);
-        push_text_with_inline_math(builder, &text, annotations, page, bbox)
+        push_paragraph_text(builder, para, &text, annotations, page, bbox)
     }
+}
+
+/// Push a paragraph's text, reading inline math in it unless a typewriter font sets the whole
+/// paragraph. TeX sets a formula's letters in a math font and code in a typewriter face, so
+/// `int x = 512;` in CMTT is code whatever its relations read as (#3929).
+fn push_paragraph_text(
+    builder: &mut InternalDocumentBuilder,
+    para: &PdfParagraph,
+    text: &str,
+    annotations: Vec<TextAnnotation>,
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
+    if is_typewriter_paragraph(para) && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
+        return builder.push_paragraph(text, annotations, page, bbox);
+    }
+    push_text_with_inline_math(builder, text, annotations, page, bbox)
+}
+
+/// Whether a monospace font sets every segment of `para` that carries text.
+fn is_typewriter_paragraph(para: &PdfParagraph) -> bool {
+    let mut segments = para
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .filter(|segment| !segment.text.trim().is_empty())
+        .peekable();
+    segments.peek().is_some() && segments.all(|segment| segment.is_monospace)
 }
 
 /// Push a paragraph, writing `$..$` around each inline math run in `text`.
@@ -5824,6 +5958,136 @@ mod tests {
             labels,
             ["<table>"],
             "a reordered-but-fully-carried paragraph must still be suppressed, got {labels:?}"
+        );
+    }
+
+    /// GH#3942: the grid dropped `(R/W)` from the PEBS rows, and other rows hold `R` and `W`.
+    /// Counted over the whole table every word of the paragraph is there, yet no row carries a
+    /// line of it, so the paragraph is the only place `(R/W)` survives.
+    #[test]
+    fn should_keep_paragraph_whose_lines_no_single_row_carries() {
+        let mut table = make_table_in_box("| 0 | Enable PEBS on IA32_PMC0 |", 40.0, 560.0, 800.0);
+        table.cells = [
+            ["0", "Enable PEBS on IA32_PMC0"],
+            ["1", "Enable PEBS on IA32_PMC1"],
+            ["32", "Enable Load Latency on IA32_PMC0 (R/W)"],
+            ["33", "Enable Load Latency on IA32_PMC1 (R/W)"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+        let mut paragraph = make_paragraph_in_box("0 Enable PEBS on IA32_PMC0 (R/W)", 760.0, 40.0, 560.0);
+        let mut second_line = paragraph.lines[0].clone();
+        second_line.segments[0].text = "1 Enable PEBS on IA32_PMC1 (R/W)".to_string();
+        second_line.segments[0].baseline_y = 748.0;
+        second_line.baseline_y = Some(748.0);
+        paragraph.lines.push(second_line);
+        paragraph.block_bbox = Some((40.0, 736.0, 560.0, 760.0));
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label.contains("IA32_PMC1 (R/W)")),
+            "the words no row carries must stay on the page: {labels:?}"
+        );
+    }
+
+    fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
+        let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
+        table.cells = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect();
+        table
+    }
+
+    fn positioned_segment(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
+        SegmentData {
+            x,
+            y: baseline_y,
+            width,
+            baseline_y,
+            ..plain_segment(text)
+        }
+    }
+
+    fn line_of(segments: Vec<SegmentData>) -> PdfLine {
+        PdfLine {
+            native_scripts: Vec::new(),
+            baseline_y: segments.first().map(|segment| segment.baseline_y),
+            segments,
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        }
+    }
+
+    fn paragraph_of_lines(lines: Vec<PdfLine>, bottom: f32, top: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_in_box("", top, 40.0, 560.0);
+        paragraph.lines = lines;
+        paragraph.block_bbox = Some((40.0, bottom, 560.0, top));
+        paragraph
+    }
+
+    /// A word printed in two touching runs reads as one word, as the paragraph renders it,
+    /// so the row that holds the word carries the line.
+    #[test]
+    fn should_suppress_paragraph_whose_line_prints_a_word_in_two_runs() {
+        let table = cells_table(&[&["Name", "example value"]]);
+        let line = line_of(vec![
+            positioned_segment("Name ", 40.0, 30.0, 760.0),
+            positioned_segment("ex", 100.0, 12.0, 760.0),
+            positioned_segment("ample value", 112.0, 60.0, 760.0),
+        ]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    #[test]
+    fn should_suppress_paragraph_whose_line_is_three_whole_rows_read_across() {
+        let table = cells_table(&[
+            &["Site", "Samples", "Status"],
+            &["01", "6", "Complete"],
+            &["02", "4", "Pending"],
+        ]);
+        let line = line_of(vec![positioned_segment(
+            "Site Samples Status 01 6 Complete 02 4 Pending",
+            40.0,
+            300.0,
+            760.0,
+        )]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    /// The grid lost row 0's access cell and row 1 holds `R/W` as a whole cell of its own. The
+    /// printed line is row 0's, so nothing but the paragraph holds its `R/W`.
+    #[test]
+    fn should_keep_paragraph_whose_lost_cell_another_row_holds_whole() {
+        let table = cells_table(&[&["0", "Enable PEBS on PMC0", ""], &["1", "Enable PEBS on PMC1", "R/W"]]);
+        let line = line_of(vec![positioned_segment(
+            "0 Enable PEBS on PMC0 R/W",
+            40.0,
+            200.0,
+            760.0,
+        )]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert!(
+            labels.contains(&"0 Enable PEBS on PMC0 R/W"),
+            "row 0's R/W must stay on the page: {labels:?}"
         );
     }
 

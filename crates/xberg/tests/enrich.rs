@@ -55,6 +55,7 @@ async fn enrich_captioning_empty_images_yields_empty_vec() {
 
 /// Classification alone: entities and captions stay `None`.
 #[cfg(feature = "classification")]
+#[cfg_attr(not(any(feature = "ner", feature = "captioning")), allow(unused_variables))]
 #[tokio::test]
 async fn enrich_classification_leaves_other_stages_none() {
     use xberg::core::config::{LlmConfig, PageClassificationConfig};

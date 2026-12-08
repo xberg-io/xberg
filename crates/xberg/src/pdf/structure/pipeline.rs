@@ -2141,6 +2141,60 @@ const PARAGRAPH_SPACING_HEIGHT_FACTOR: f32 = 0.5;
 /// leading is a local layout effect instead (a line pushed down by a taller glyph,
 /// a display line) and is left to the leading rule alone. ~keep
 const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
+
+/// Fewest advances in a row, all within the recurrence tolerance of each other and not
+/// counting the advances into and out of the block, that set a block's own line pitch.
+///
+/// The body leading is the tightest advance on the page, so a block set at a constant
+/// looser pitch below a tight paragraph exceeds it by the space-after margin on every line
+/// and split at each one (GH#3943: four lines at 23pt below a paragraph at 16pt). Inside
+/// such a block an advance is the block's pitch, not space-after. Three, because one-line
+/// paragraphs with space-after also repeat one advance: GH#3906's page sets three of them
+/// in a row, two advances after the one into the run. Longer runs of one-line paragraphs
+/// (opening hours, a signature block) are told apart by line fill instead: a line of a
+/// wrapped block runs out of room before the line below it starts, a one-line paragraph
+/// ends short. Most lines above an advance of the run must fill: a block of whole sentences
+/// (GH#3943) can end one line short of the edge before a word that would have fit. The edge
+/// the lines fill is where wrapped lines of other paragraphs in their column end, never the
+/// run's own lines: one-line paragraphs wider than everything else would otherwise fill
+/// against themselves. A paragraph's last line or a one-liner ended where its text did, not
+/// at the column edge, so it never sets the edge; the first line of a two-line title sets it
+/// only where another wrapped line of the column at its size ends there too, at it or up to
+/// two font sizes before it. ~keep
+const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
+
+/// Fewest lines outside a loose run, in its column and continued by the next line of their
+/// paragraph and set at the size of the line whose end is the edge, that must end at that
+/// edge, at or up to two of its font sizes before it, for it to be the column edge; the edge
+/// is the widest such one. A line set at another size, a title's or one ending in a small
+/// superscript, does not confirm it. A line always ends at its own end, so one line does not
+/// show where the column ends: the first line of a two-line note may stop anywhere short of
+/// it, and one-line paragraphs ending around it would fill against it. A wider line ends past
+/// a narrower edge rather than at it, so it does not confirm it. A line ending further short
+/// does not confirm an edge either, even before a word too long to fit there: that word would
+/// not have fit before a narrower edge too, so it does not show which edge its line ran out
+/// of room at.
+///
+/// The cost: a loose block whose only paragraph in its column has two lines has no edge, and
+/// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
+/// above a two-line note end around the note's first line alike. A block below a ragged
+/// paragraph whose wrapped lines end more than two font sizes apart has no edge either and
+/// breaks the same way, as it did before loose blocks were kept together. ~keep
+const COLUMN_EDGE_MIN_WRAPPED_LINES: usize = 2;
+
+/// How far, as a multiple of the median line height, a line's left edge may sit from a loose
+/// run's leftmost line and still be in the run's column: a first-line indent of up to two
+/// ems. ~keep
+const COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR: f32 = 2.0;
+
+/// How far past its column's edge, as a fraction of the column's width, a loose run's line may
+/// end and still count as filling that column. Only the run's lines get it: a line confirming
+/// the edge itself ends at or before it.
+///
+/// A line ending well past the column edge did not run out of room there. The fraction admits
+/// GH#3943's g09 page, whose block of whole sentences ends up to 35.5pt (12.9%) past the
+/// 276pt-wide paragraph above it. ~keep
+const COLUMN_OVERSHOOT_WIDTH_FRACTION: f32 = 0.15;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2237,6 +2291,10 @@ struct LineBand {
     height: f32,
     monospace: bool,
     anchor_y: f32,
+    /// Index of the segment that starts the line, along the reading direction.
+    first: usize,
+    /// Index of the segment that ends the line, along the reading direction.
+    last: usize,
 }
 
 fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32> {
@@ -2263,6 +2321,12 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 line.bottom = line.bottom.min(bottom);
                 line.height = line.height.max(seg.height);
                 line.monospace &= seg.is_monospace;
+                if seg.upright_advance_extent().0 < segments[line.first].upright_advance_extent().0 {
+                    line.first = i;
+                }
+                if seg.upright_advance_extent().1 > segments[line.last].upright_advance_extent().1 {
+                    line.last = i;
+                }
             }
             _ => lines.push(LineBand {
                 top,
@@ -2270,6 +2334,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 height: seg.height,
                 monospace: seg.is_monospace,
                 anchor_y: baseline,
+                first: i,
+                last: i,
             }),
         }
     }
@@ -2288,11 +2354,65 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         .map(|pair| pair[0].anchor_y - pair[1].anchor_y)
         .collect();
 
+    let pair_height = |index: usize| lines[index].height.max(lines[index + 1].height).max(median_height);
+    let left_of = |line: &LineBand| segments[line.first].upright_advance_extent().0;
+    let right_of = |line: &LineBand| segments[line.last].upright_advance_extent().1;
+    let run_is_block = |run: std::ops::Range<usize>| {
+        let run_left = lines[run.start..=run.end]
+            .iter()
+            .map(left_of)
+            .fold(f32::INFINITY, f32::min);
+        let column_tolerance = median_height * COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR;
+        let ran_out_of_room = |index: usize, edge: f32| {
+            heading_line_ran_out_of_room(&segments[lines[index].last], &segments[lines[index + 1].first], edge)
+        };
+        let continued: Vec<usize> = (0..advances.len())
+            .filter(|&index| {
+                !(run.start..=run.end).contains(&index)
+                    && (left_of(&lines[index]) - run_left).abs() <= column_tolerance
+                    && advances[index] <= leading + pair_height(index) * PARAGRAPH_SPACING_HEIGHT_FACTOR
+            })
+            .collect();
+        let size_of = |index: usize| segments[lines[index].last].font_size;
+        let mut edge_lines = continued.clone();
+        edge_lines.sort_by(|&a, &b| right_of(&lines[b]).total_cmp(&right_of(&lines[a])));
+        let Some(column_right_edge) = edge_lines.into_iter().find_map(|edge_line| {
+            let edge = right_of(&lines[edge_line]);
+            let size = size_of(edge_line);
+            let slack = HEADING_WRAP_RIGHT_EDGE_TOLERANCE_FONT_FACTOR * size.max(1.0);
+            let confirmed = continued
+                .iter()
+                .filter(|&&index| {
+                    let end = right_of(&lines[index]);
+                    (size_of(index) - size).abs() <= HEADING_CONTINUATION_FONT_SIZE_TOLERANCE_PT
+                        && end <= edge
+                        && end >= edge - slack
+                })
+                .count();
+            (confirmed >= COLUMN_EDGE_MIN_WRAPPED_LINES).then_some(edge)
+        }) else {
+            return false;
+        };
+        let overshoot = (column_right_edge - run_left) * COLUMN_OVERSHOOT_WIDTH_FRACTION;
+        let filled = run
+            .clone()
+            .filter(|&index| {
+                right_of(&lines[index]) <= column_right_edge + overshoot && ran_out_of_room(index, column_right_edge)
+            })
+            .count();
+        filled * 2 > run.len()
+    };
+    let at_block_pitch = advances_at_their_block_pitch(
+        &advances,
+        median_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR,
+        run_is_block,
+    );
+
     let mut gap_ys = Vec::new();
     for (index, pair) in lines.windows(2).enumerate() {
         let gap = pair[0].bottom - pair[1].top;
         let advance = advances[index];
-        let pair_height = pair[0].height.max(pair[1].height).max(median_height);
+        let pair_height = pair_height(index);
         let recurs = || {
             let tolerance = pair_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR;
             advances
@@ -2300,7 +2420,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 .enumerate()
                 .any(|(other, &other_advance)| other != index && (other_advance - advance).abs() <= tolerance)
         };
-        let space_after = advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
+        let space_after =
+            !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
         if (gap > gap_threshold || advance > advance_threshold || space_after)
             && !(pair[0].monospace && pair[1].monospace)
         {
@@ -2308,6 +2429,46 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         }
     }
     gap_ys
+}
+
+/// Which advances are the line pitch of a block set at one pitch, per
+/// [`LOOSE_BLOCK_MIN_PITCH_ADVANCES`].
+///
+/// A run is a maximal stretch of advances within `tolerance` of its first one. When the
+/// advance before the run is tighter, the run's first advance leaves the paragraph above,
+/// so it is the space after that paragraph and not part of the block; when the advance
+/// after the run is tighter, the run's last advance enters the paragraph below and is
+/// space-after too. A long enough run is a block only when `run_is_block` accepts its
+/// advances.
+fn advances_at_their_block_pitch(
+    advances: &[f32],
+    tolerance: f32,
+    run_is_block: impl Fn(std::ops::Range<usize>) -> bool,
+) -> Vec<bool> {
+    let mut at_block_pitch = vec![false; advances.len()];
+    let mut start = 0;
+    while start < advances.len() {
+        let pitch = advances[start];
+        let end = advances[start + 1..]
+            .iter()
+            .position(|advance| (advance - pitch).abs() > tolerance)
+            .map_or(advances.len(), |offset| start + 1 + offset);
+        let inside = if start > 0 && advances[start - 1] < pitch {
+            start + 1
+        } else {
+            start
+        };
+        let stop = if end < advances.len() && advances[end] < pitch {
+            end - 1
+        } else {
+            end
+        };
+        if stop.saturating_sub(inside) >= LOOSE_BLOCK_MIN_PITCH_ADVANCES && run_is_block(inside..stop) {
+            at_block_pitch[inside..stop].fill(true);
+        }
+        start = end;
+    }
+    at_block_pitch
 }
 
 /// Estimate the body leading of a page from its own line pitch: the tightest

@@ -74,6 +74,12 @@ pub enum Error {
     #[error("Invalid PDF: {0}")]
     InvalidPdf(String),
 
+    /// The page tree cannot be read: the catalog has no usable `/Pages`, or its root lacks a
+    /// usable `/Count`. Displayed like [`Error::InvalidPdf`]; kept apart so a caller can tell a
+    /// damaged page tree from a damaged trailer or catalog.
+    #[error("Invalid PDF: {0}")]
+    InvalidPageTree(String),
+
     /// Stream decoding error
     #[error("Stream decoding error: {0}")]
     Decode(String),
@@ -145,6 +151,7 @@ impl Error {
             Self::Utf8Error(_) => "utf8_error",
             Self::Unsupported(_) => "unsupported",
             Self::InvalidPdf(_) => "invalid_pdf",
+            Self::InvalidPageTree(_) => "invalid_page_tree",
             Self::Decode(_) => "decode_error",
             Self::Encode(_) => "encode_error",
             Self::UnsupportedFilter(_) => "unsupported_filter",
