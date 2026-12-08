@@ -7809,11 +7809,12 @@ fn segment_is_carried<'t>(seg: &SegmentData, tables: impl IntoIterator<Item = &'
 /// The share of a segment's area inside `bb`. A run with no width has no area: its share is the share of its
 /// height inside the box when its position lies between the box's left and right edges. ~keep
 fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox) -> f32 {
-    let inter_bottom = seg.y.max(bb.y0 as f32);
-    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
-    if seg.height <= 0.0 || inter_bottom >= inter_top {
+    if seg.height <= 0.0 {
         return 0.0;
     }
+    let inter_bottom = seg.y.max(bb.y0 as f32);
+    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
+    // Negative when the run lies outside the box: the half-area threshold then rejects it. ~keep
     let height_share = (inter_top - inter_bottom) / seg.height;
     if seg.width == 0.0 {
         return if (bb.x0 as f32..=bb.x1 as f32).contains(&seg.x) {

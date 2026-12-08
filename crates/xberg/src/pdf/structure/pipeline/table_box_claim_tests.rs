@@ -33,4 +33,14 @@ fn a_run_with_no_width_in_the_table_box_is_carried_by_the_row_that_holds_its_tex
     assert_eq!(kept(run_with_no_width("18,900", 150.0, 10.0)), 1, "right of the box");
     assert_eq!(kept(run_with_no_width("18,900", 10.0, 300.0)), 1, "above the box");
     assert_eq!(kept(run_with_no_width("   ", 10.0, 10.0)), 1, "no text");
+    assert_eq!(
+        kept(run_with_no_width("18,900", 10.0, 96.0)),
+        0,
+        "most of its height is inside the box"
+    );
+    assert_eq!(
+        kept(run_with_no_width("18,900", 10.0, 98.0)),
+        1,
+        "less than half of its height is inside the box"
+    );
 }
