@@ -1035,12 +1035,33 @@ pub(crate) fn is_monospace_font(font_name: &str) -> bool {
         "source code",
         "inconsolata",
         "cmtt", // pdfTeX Computer Modern Typewriter ~keep
+        "texgyrecursor",
+        "tex gyre cursor",
+        "monaco",
+        "lucidaconsole",
+        "lucida console",
+        "lucidasanstypewriter",
+        "lucida sans typewriter",
         "letter gothic",
         "ocr ", // OCR-A, OCR-B ~keep
         "fixedsys",
         "terminal",
     ];
-    MONO_MARKERS.iter().any(|m| lower.contains(m))
+    MONO_MARKERS.iter().any(|m| lower.contains(m)) || is_ec_typewriter(&lower)
+}
+
+/// Whether `lower`, a lowercased base font name, is an EC typewriter face: cm-super's `SFTT1000`
+/// or the EC fonts' `ECTT1000`, after an optional `ABCDEF+` subset tag. The prefix and the digit
+/// after it are anchored, since `sftt` and `ectt` also occur inside words (`ProjectTitle`).
+fn is_ec_typewriter(lower: &str) -> bool {
+    let base = match lower.split_once('+') {
+        Some((tag, base)) if tag.len() == 6 && tag.chars().all(|ch| ch.is_ascii_alphabetic()) => base,
+        _ => lower,
+    };
+    ["sftt", "ectt"].iter().any(|family| {
+        base.strip_prefix(family)
+            .is_some_and(|size| size.starts_with(|ch: char| ch.is_ascii_digit()))
+    })
 }
 
 /// True for codepoints in the main emoji / pictographic blocks.
@@ -2569,6 +2590,10 @@ pub struct TextExtractor<'doc> {
     placed_hold_scope_start: usize,
     /// Number of hold groups opened on this page.
     placed_hold_groups: u32,
+    /// Group that holds the page's own `/PlacedPDF` text, or 0. Opened when the
+    /// page scan finds no ASCII word in the placed operands, so the decoded text
+    /// decides whether the region copies the text beside it.
+    placed_page_group: u32,
     /// This span run only reads verdicts for a char run: it skips the form span
     /// cache, so it opens the groups of the char run, which has no cache.
     verdict_run: bool,

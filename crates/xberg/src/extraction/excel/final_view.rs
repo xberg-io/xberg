@@ -210,7 +210,10 @@ fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Opti
         return None;
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    member.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes).ok()?;
+    member
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
     (bytes.len() <= limit).then_some(bytes)
 }
 
