@@ -10,6 +10,7 @@
 pub(super) mod common;
 pub(super) mod pdf_fixtures;
 
+mod accent_composition;
 mod annotations;
 mod catalog;
 mod columns;
