@@ -9728,6 +9728,84 @@ fn compute_paragraph_gap_ys_breaks_three_one_line_paragraphs_in_a_row() {
     assert_eq!(gaps.len(), 3, "one gap per 23.1pt advance: {gaps:?}");
 }
 
+/// GH#3906's page with an ordinary two-line paragraph below the one-line paragraphs: the
+/// advance into that paragraph leaves the run of 23.1pt advances for the 16.1pt pitch, so
+/// it is space-after, and the run is too short to be a block of its own.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_paragraphs_above_a_tight_paragraph() {
+    let segments = vec![
+        seg_at("Telefon 01234 567-0", 56.8, 700.0, 12.0, false),
+        seg_at("Fax 01234 567-99", 56.8, 683.9, 12.0, false),
+        seg_at("Zimmer 104", 56.8, 667.8, 12.0, false),
+        seg_at("Besuche können online vereinbart werden.", 56.8, 644.7, 12.0, false),
+        seg_at(
+            "Bitte bringen Sie einen gültigen Ausweis mit.",
+            56.8,
+            621.6,
+            12.0,
+            false,
+        ),
+        seg_at("Wartezeiten sind am Montag am längsten.", 56.8, 598.5, 12.0, false),
+        seg_at("Das Bürgerbüro liegt im Erdgeschoss", 56.8, 575.4, 12.0, false),
+        seg_at("des Rathauses.", 56.8, 559.3, 12.0, false),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 4, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// The same one-line paragraphs at the top of a page, with no tighter paragraph above them.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_paragraphs_at_the_top_of_a_page() {
+    let segments = vec![
+        seg_at("Besuche können online vereinbart werden.", 56.8, 700.0, 12.0, false),
+        seg_at(
+            "Bitte bringen Sie einen gültigen Ausweis mit.",
+            56.8,
+            676.9,
+            12.0,
+            false,
+        ),
+        seg_at("Wartezeiten sind am Montag am längsten.", 56.8, 653.8, 12.0, false),
+        seg_at("Das Bürgerbüro liegt im Erdgeschoss", 56.8, 630.7, 12.0, false),
+        seg_at("des Rathauses.", 56.8, 614.6, 12.0, false),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 3, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// Five one-line paragraphs with space-after below a wrapped paragraph, as in a list of
+/// opening hours. Their lines end well short of the column the paragraph above fills, so
+/// the run of 23.1pt advances is space-after, not the pitch of one block.
+#[test]
+fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
+    let short = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 56.8, y, 12.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        seg_at("The office is open on the following days", 56.8, 700.0, 12.0, false),
+        seg_at("and closed on public holidays:", 56.8, 683.9, 12.0, false),
+        short("Monday 8 to 12", 660.8, 90.0),
+        short("Tuesday 8 to 12 and 14 to 18", 637.7, 120.0),
+        short("Wednesday 8 to 12", 614.6, 105.0),
+        short("Thursday 14 to 18", 591.5, 100.0),
+        short("Friday 8 to 11", 568.4, 85.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+#[test]
+fn advances_at_their_block_pitch_ends_with_a_negative_tolerance() {
+    let at_block_pitch = advances_at_their_block_pitch(&[23.0, 23.0, 23.0, 23.0], -1.0, |_| true);
+
+    assert_eq!(at_block_pitch, [false; 4]);
+}
+
 /// An advance 2pt (0.17 line heights) away from a space-after candidate does not make the
 /// candidate recur: the 25.1pt advance breaks on the leading rule, the 23.1pt one stays.
 #[test]

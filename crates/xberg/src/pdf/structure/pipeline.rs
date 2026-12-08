@@ -2143,14 +2143,17 @@ const PARAGRAPH_SPACING_HEIGHT_FACTOR: f32 = 0.5;
 const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 
 /// Fewest advances in a row, all within the recurrence tolerance of each other and not
-/// counting the advance into the block, that set a block's own line pitch.
+/// counting the advances into and out of the block, that set a block's own line pitch.
 ///
 /// The body leading is the tightest advance on the page, so a block set at a constant
 /// looser pitch below a tight paragraph exceeds it by the space-after margin on every line
 /// and split at each one (GH#3943: four lines at 23pt below a paragraph at 16pt). Inside
 /// such a block an advance is the block's pitch, not space-after. Three, because one-line
 /// paragraphs with space-after also repeat one advance: GH#3906's page sets three of them
-/// in a row, two advances after the one into the run. ~keep
+/// in a row, two advances after the one into the run. Longer runs of one-line paragraphs
+/// (opening hours, a signature block) are told apart by line fill instead: a line of a
+/// wrapped block runs out of room before the line below it starts, a one-line paragraph
+/// ends short. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
@@ -2248,6 +2251,10 @@ struct LineBand {
     height: f32,
     monospace: bool,
     anchor_y: f32,
+    /// Index of the segment that starts the line, along the reading direction.
+    first: usize,
+    /// Index of the segment that ends the line, along the reading direction.
+    last: usize,
 }
 
 fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32> {
@@ -2274,6 +2281,12 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 line.bottom = line.bottom.min(bottom);
                 line.height = line.height.max(seg.height);
                 line.monospace &= seg.is_monospace;
+                if seg.upright_advance_extent().0 < segments[line.first].upright_advance_extent().0 {
+                    line.first = i;
+                }
+                if seg.upright_advance_extent().1 > segments[line.last].upright_advance_extent().1 {
+                    line.last = i;
+                }
             }
             _ => lines.push(LineBand {
                 top,
@@ -2281,6 +2294,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 height: seg.height,
                 monospace: seg.is_monospace,
                 anchor_y: baseline,
+                first: i,
+                last: i,
             }),
         }
     }
@@ -2299,8 +2314,22 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         .map(|pair| pair[0].anchor_y - pair[1].anchor_y)
         .collect();
 
-    let at_block_pitch =
-        advances_at_their_block_pitch(&advances, median_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR);
+    let column_right_edge = lines
+        .iter()
+        .map(|line| segments[line.last].upright_advance_extent().1)
+        .filter(|edge| edge.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let at_block_pitch = advances_at_their_block_pitch(
+        &advances,
+        median_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR,
+        |index| {
+            heading_line_ran_out_of_room(
+                &segments[lines[index].last],
+                &segments[lines[index + 1].first],
+                column_right_edge,
+            )
+        },
+    );
 
     let mut gap_ys = Vec::new();
     for (index, pair) in lines.windows(2).enumerate() {
@@ -2330,23 +2359,37 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
 ///
 /// A run is a maximal stretch of advances within `tolerance` of its first one. When the
 /// advance before the run is tighter, the run's first advance leaves the paragraph above,
-/// so it is the space after that paragraph and not part of the block.
-fn advances_at_their_block_pitch(advances: &[f32], tolerance: f32) -> Vec<bool> {
+/// so it is the space after that paragraph and not part of the block; when the advance
+/// after the run is tighter, the run's last advance enters the paragraph below and is
+/// space-after too. Inside a long enough run, an advance is the block's pitch only where
+/// `line_ran_out_of_room(index)` says the line above it wrapped.
+fn advances_at_their_block_pitch(
+    advances: &[f32],
+    tolerance: f32,
+    line_ran_out_of_room: impl Fn(usize) -> bool,
+) -> Vec<bool> {
     let mut at_block_pitch = vec![false; advances.len()];
     let mut start = 0;
     while start < advances.len() {
         let pitch = advances[start];
-        let end = advances[start..]
+        let end = advances[start + 1..]
             .iter()
             .position(|advance| (advance - pitch).abs() > tolerance)
-            .map_or(advances.len(), |offset| start + offset);
+            .map_or(advances.len(), |offset| start + 1 + offset);
         let inside = if start > 0 && advances[start - 1] < pitch {
             start + 1
         } else {
             start
         };
-        if end - inside >= LOOSE_BLOCK_MIN_PITCH_ADVANCES {
-            at_block_pitch[inside..end].fill(true);
+        let stop = if end < advances.len() && advances[end] < pitch {
+            end - 1
+        } else {
+            end
+        };
+        if stop.saturating_sub(inside) >= LOOSE_BLOCK_MIN_PITCH_ADVANCES {
+            for (index, at_pitch) in at_block_pitch.iter_mut().enumerate().take(stop).skip(inside) {
+                *at_pitch = line_ran_out_of_room(index);
+            }
         }
         start = end;
     }

@@ -728,6 +728,7 @@ fn paragraph_is_covered_and_carried_by_table(
     paragraph_text: &str,
     table: &crate::types::Table,
     coverage: &TableTokenCoverage,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> bool {
     let text = paragraph_text.trim();
     !text.is_empty()
@@ -735,91 +736,117 @@ fn paragraph_is_covered_and_carried_by_table(
             .bounding_box
             .is_some_and(|bbox| paragraph_is_covered_by_box(paragraph, bbox))
         && table_carries_every_token(text, &coverage.table)
-        && paragraph_line_texts(paragraph, text)
+        && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .all(|line| line_is_carried_by_rows(line, &coverage.rows))
 }
 
+type TokenCounts = std::collections::HashMap<String, usize>;
+
 /// The token multisets a table carries, as a whole and per row.
 struct TableTokenCoverage {
-    table: std::collections::HashMap<String, usize>,
-    rows: Vec<std::collections::HashMap<String, usize>>,
+    table: TokenCounts,
+    rows: Vec<RowTokens>,
+}
+
+/// The token multiset of one table row, and of each of its cells.
+struct RowTokens {
+    row: TokenCounts,
+    cells: Vec<TokenCounts>,
 }
 
 impl TableTokenCoverage {
     fn new(table: &crate::types::Table) -> Self {
         Self {
             table: table_coverage_token_counts(table),
-            rows: table_row_token_counts(table),
+            rows: table_row_tokens(table),
         }
     }
 }
 
-/// Token multiset of each row of `table` that holds a token, in row order: the cells when
-/// populated, otherwise the lines of the rendered markdown.
-fn table_row_token_counts(table: &crate::types::Table) -> Vec<std::collections::HashMap<String, usize>> {
-    let rows: Vec<Vec<String>> = if table.cells.iter().any(|row| !row.is_empty()) {
+fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
+    let mut counts = TokenCounts::new();
+    for token in texts.into_iter().flat_map(table_coverage_tokens) {
+        *counts.entry(token).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// The rows of `table` that hold a token, in row order: the cells when populated, otherwise
+/// the lines of the rendered markdown split at `|`.
+fn table_row_tokens(table: &crate::types::Table) -> Vec<RowTokens> {
+    let rows: Vec<Vec<&str>> = if table.cells.iter().any(|row| !row.is_empty()) {
         table
             .cells
             .iter()
-            .map(|row| row.iter().flat_map(|cell| table_coverage_tokens(cell)).collect())
+            .map(|row| row.iter().map(String::as_str).collect())
             .collect()
     } else {
-        table.markdown.lines().map(table_coverage_tokens).collect()
+        table.markdown.lines().map(|line| line.split('|').collect()).collect()
     };
     rows.into_iter()
-        .filter(|tokens| !tokens.is_empty())
-        .map(|tokens| {
-            let mut counts = std::collections::HashMap::new();
-            for token in tokens {
-                *counts.entry(token).or_insert(0usize) += 1;
-            }
-            counts
+        .map(|cells| RowTokens {
+            row: token_counts(cells.iter().copied()),
+            cells: cells
+                .iter()
+                .map(|cell| token_counts([*cell]))
+                .filter(|counts| !counts.is_empty())
+                .collect(),
         })
+        .filter(|row| !row.row.is_empty())
         .collect()
 }
 
-/// The text of each line of `paragraph`, or `text` alone when it has no lines.
-fn paragraph_line_texts(paragraph: &PdfParagraph, text: &str) -> Vec<String> {
+/// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
+fn paragraph_line_texts(
+    paragraph: &PdfParagraph,
+    text: &str,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> Vec<String> {
     if paragraph.lines.is_empty() {
         return vec![text.to_owned()];
     }
     paragraph
         .lines
         .iter()
-        .map(|line| {
-            line.segments
-                .iter()
-                .map(|segment| segment.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .map(|line| join_line_texts_plain(std::slice::from_ref(line), hyphen_witnesses))
         .collect()
 }
 
-/// Whether the rows carry one printed line: one row holds all its tokens, in any order, or
-/// the line is consecutive whole rows read across (a header row and the row beneath it
-/// flattened onto one line). A line with no token is carried.
-fn line_is_carried_by_rows(line: &str, rows: &[std::collections::HashMap<String, usize>]) -> bool {
-    let mut line_counts = std::collections::HashMap::new();
-    for token in table_coverage_tokens(line) {
-        *line_counts.entry(token).or_insert(0usize) += 1;
-    }
+/// How many rows away from the row that holds the rest of a line a cell spanning rows may
+/// sit. The grid holds a spanning cell in its top row and the page prints it level with a
+/// middle row, so a span of up to five rows is in reach. ~keep
+const SPANNING_CELL_MAX_ROW_DISTANCE: usize = 2;
+
+/// Whether `inner` is contained in `outer`, counting repeats.
+fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
+    inner
+        .iter()
+        .all(|(token, count)| outer.get(token).is_some_and(|available| available >= count))
+}
+
+/// Whether the rows carry one printed line: one row holds all its tokens, in any order; or
+/// one row holds some of them and the rest are whole cells of one row at most
+/// [`SPANNING_CELL_MAX_ROW_DISTANCE`] away (a cell spanning rows); or the line is consecutive
+/// whole rows read across (a header row and the row beneath it flattened onto one line). A
+/// line with no token is carried.
+fn line_is_carried_by_rows(line: &str, rows: &[RowTokens]) -> bool {
+    let line_counts = token_counts([line]);
     if line_counts.is_empty() {
         return true;
     }
-    let within = |row: &std::collections::HashMap<String, usize>, outer: &std::collections::HashMap<String, usize>| {
-        row.iter()
-            .all(|(token, count)| outer.get(token).is_some_and(|available| available >= count))
-    };
-    rows.iter().any(|row| within(&line_counts, row))
+    rows.iter().any(|row| token_counts_within(&line_counts, &row.row))
+        || rows
+            .iter()
+            .enumerate()
+            .any(|(index, row)| rest_is_whole_cells_nearby(&line_counts, index, &row.row, rows))
         || (0..rows.len()).any(|start| {
-            let mut joined = std::collections::HashMap::new();
+            let mut joined = TokenCounts::new();
             for row in &rows[start..] {
-                for (token, count) in row {
-                    *joined.entry(token.clone()).or_insert(0usize) += count;
+                for (token, count) in &row.row {
+                    *joined.entry(token.clone()).or_insert(0) += count;
                 }
-                if !within(&joined, &line_counts) {
+                if !token_counts_within(&joined, &line_counts) {
                     return false;
                 }
                 if joined == line_counts {
@@ -828,6 +855,37 @@ fn line_is_carried_by_rows(line: &str, rows: &[std::collections::HashMap<String,
             }
             false
         })
+}
+
+/// Whether the tokens of `line_counts` that row `index` does not hold are whole cells of one
+/// other row within [`SPANNING_CELL_MAX_ROW_DISTANCE`]. A word missing from a row is never paid
+/// for by part of a cell.
+fn rest_is_whole_cells_nearby(line_counts: &TokenCounts, index: usize, row: &TokenCounts, rows: &[RowTokens]) -> bool {
+    let mut rest = line_counts.clone();
+    for (token, count) in row {
+        if let Some(remaining) = rest.get_mut(token) {
+            *remaining = remaining.saturating_sub(*count);
+        }
+    }
+    rest.retain(|_, count| *count > 0);
+    if rest.is_empty() || rest == *line_counts {
+        return false;
+    }
+    let low = index.saturating_sub(SPANNING_CELL_MAX_ROW_DISTANCE);
+    let high = (index + SPANNING_CELL_MAX_ROW_DISTANCE).min(rows.len().saturating_sub(1));
+    (low..=high).filter(|&other| other != index).any(|other| {
+        let mut left = rest.clone();
+        for cell in &rows[other].cells {
+            if token_counts_within(cell, &left) {
+                for (token, count) in cell {
+                    if let Some(remaining) = left.get_mut(token) {
+                        *remaining -= count;
+                    }
+                }
+            }
+        }
+        left.values().all(|count| *count == 0)
+    })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -1210,9 +1268,9 @@ fn assemble_page_elements_with_tables(
                 return false;
             }
             let effective_text = paragraph_effective_text(para, hyphen_witnesses);
-            !table_token_counts
-                .iter()
-                .any(|(table, counts)| paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts))
+            !table_token_counts.iter().any(|(table, counts)| {
+                paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
+            })
         })
         .collect();
     let mut tables_at_slot: Vec<Vec<&crate::types::Table>> =
@@ -5958,6 +6016,107 @@ mod tests {
             labels.iter().any(|label| label.contains("IA32_PMC1 (R/W)")),
             "the words no row carries must stay on the page: {labels:?}"
         );
+    }
+
+    fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
+        let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
+        table.cells = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect();
+        table
+    }
+
+    fn positioned_segment(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
+        SegmentData {
+            x,
+            y: baseline_y,
+            width,
+            baseline_y,
+            ..plain_segment(text)
+        }
+    }
+
+    fn line_of(segments: Vec<SegmentData>) -> PdfLine {
+        PdfLine {
+            native_scripts: Vec::new(),
+            baseline_y: segments.first().map(|segment| segment.baseline_y),
+            segments,
+            dominant_font_size: 12.0,
+            is_bold: false,
+            is_monospace: false,
+        }
+    }
+
+    fn paragraph_of_lines(lines: Vec<PdfLine>, bottom: f32, top: f32) -> PdfParagraph {
+        let mut paragraph = make_paragraph_in_box("", top, 40.0, 560.0);
+        paragraph.lines = lines;
+        paragraph.block_bbox = Some((40.0, bottom, 560.0, top));
+        paragraph
+    }
+
+    /// A word printed in two touching runs reads as one word, as the paragraph renders it,
+    /// so the row that holds the word carries the line.
+    #[test]
+    fn should_suppress_paragraph_whose_line_prints_a_word_in_two_runs() {
+        let table = cells_table(&[&["Name", "example value"]]);
+        let line = line_of(vec![
+            positioned_segment("Name ", 40.0, 30.0, 760.0),
+            positioned_segment("ex", 100.0, 12.0, 760.0),
+            positioned_segment("ample value", 112.0, 60.0, 760.0),
+        ]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    /// A cell spanning three rows is printed on the middle row's line, and the grid holds it in
+    /// the top row: the line is the middle row plus that whole cell.
+    #[test]
+    fn should_suppress_paragraph_whose_line_holds_a_cell_spanning_rows() {
+        let table = cells_table(&[
+            &["Fruit", "Apple", "Red"],
+            &["", "Banana", "Yellow"],
+            &["", "Cherry", "Dark"],
+        ]);
+        let line = |text: &str, baseline_y: f32| line_of(vec![positioned_segment(text, 40.0, 200.0, baseline_y)]);
+        let paragraph = paragraph_of_lines(
+            vec![
+                line("Apple Red", 760.0),
+                line("Fruit Banana Yellow", 748.0),
+                line("Cherry Dark", 736.0),
+            ],
+            724.0,
+            760.0,
+        );
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    /// The spanning-cell tolerance takes whole cells only: `(R/W)` inside a longer cell of the
+    /// next row does not carry a line whose own row lost it.
+    #[test]
+    fn should_keep_paragraph_whose_missing_words_are_only_part_of_a_nearby_cell() {
+        let table = cells_table(&[
+            &["0", "Enable PEBS on IA32_PMC0"],
+            &["32", "Enable Load Latency on IA32_PMC0 (R/W)"],
+        ]);
+        let line = line_of(vec![positioned_segment(
+            "0 Enable PEBS on IA32_PMC0 (R/W)",
+            40.0,
+            200.0,
+            760.0,
+        )]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but
