@@ -719,7 +719,7 @@ impl PdfDocument {
         let table_elems: &[Arc<crate::structure::StructElem>] =
             by_page.get(&(page_index as u32)).map(Vec::as_slice).unwrap_or_default();
         let mut tables = Vec::new();
-        for table_elem in table_elems.iter().filter(|elem| accept(&***elem)) {
+        for table_elem in table_elems.iter().filter(|elem| accept(elem)) {
             if let Ok(mut table) =
                 crate::structure::extract_table_from_spans_on_page(table_elem, spans, Some(page_index as u32))
                 && !table.is_empty()
