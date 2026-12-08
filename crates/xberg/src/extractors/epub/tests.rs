@@ -167,3 +167,73 @@ fn test_epub_full_dublin_core_metadata() {
     assert!(!additional.contains_key("type"));
     assert!(!additional.contains_key("cover_image"));
 }
+
+fn epub_with_two_chapters() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        archive.start_file("mimetype", stored).unwrap();
+        std::io::Write::write_all(&mut archive, b"application/epub+zip").unwrap();
+        for (path, content) in [
+            (
+                "META-INF/container.xml",
+                br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice(),
+            ),
+            (
+                "OEBPS/content.opf",
+                br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier>id</dc:identifier><dc:title>Two</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#.as_slice(),
+            ),
+            (
+                "OEBPS/one.xhtml",
+                br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First</p></body></html>"#.as_slice(),
+            ),
+            (
+                "OEBPS/two.xhtml",
+                br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second</p></body></html>"#.as_slice(),
+            ),
+        ] {
+            archive.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut archive, content).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    bytes
+}
+
+fn config_with_html_element_cap(max_html_elements: usize) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_html_elements,
+            ..Default::default()
+        }),
+        ..ExtractionConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn html_element_cap_is_shared_across_the_spine() {
+    let epub = epub_with_two_chapters();
+    let within = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &config_with_html_element_cap(12))
+        .await
+        .expect("two six-tag chapters fit a twelve-tag cap");
+    assert!(!within.elements.is_empty());
+
+    let error = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &config_with_html_element_cap(10))
+        .await
+        .expect_err("each chapter fits a ten-tag cap but the spine does not");
+    let crate::XbergError::Security { source, .. } = &error else {
+        panic!("expected a security error, got {error:?}");
+    };
+    assert!(
+        matches!(
+            source
+                .as_deref()
+                .and_then(|s| s.downcast_ref::<crate::extractors::security::SecurityError>()),
+            Some(crate::extractors::security::SecurityError::TooManyHtmlElements { count: 12, max: 10 })
+        ),
+        "{error:?}"
+    );
+}

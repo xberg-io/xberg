@@ -107,14 +107,14 @@ pub struct SecurityLimits {
     // generates instead of being skipped.
     pub max_pages: Option<usize>,
 
-    /// Maximum number of elements in an HTML document (1,000,000).
+    /// Maximum approximate count of markup tags in HTML input (1,000,000).
     ///
-    /// Checked before conversion with a linear pre-scan that counts start tags (`<` followed by
-    /// an ASCII letter) without building a DOM. The count is approximate and errs high: a
-    /// start-tag-shaped run inside a comment, CDATA section, `<script>` or `<style>` is counted
-    /// too, and implied elements (`<html>`, `<body>`) are not. Conversion memory grows with the
-    /// element count (roughly 0.9 KB per element), so this bounds the peak for large or hostile
-    /// pages. Enforced for HTML documents (`extractors::html`) only.
+    /// A linear pre-scan counts every `<` followed by a letter, `!`, `?` or `/` (start and end
+    /// tags, comments, declarations, processing instructions) before any DOM is built; tag-shaped
+    /// text in scripts counts too. Conversion memory grows with the element count (about 0.9 KB
+    /// each). HTML documents fail with a security error; EPUB spine documents count against one
+    /// shared total and fail the same way; an EML or MSG HTML body over it is reduced to text
+    /// by tag stripping instead of conversion, with a warning.
     pub max_html_elements: usize,
 }
 
@@ -695,6 +695,8 @@ pub(crate) struct SecurityBudget {
     /// Cell counter for tabular extraction (CSV, XLSX, HTML tables).
     /// Threaded alongside the per-event budget but only consumed by table-emitting paths.
     pub(crate) table: TableValidator,
+    #[cfg(feature = "email")]
+    pub(crate) max_html_elements: usize,
 }
 
 impl SecurityBudget {
@@ -709,6 +711,8 @@ impl SecurityBudget {
             entity: EntityValidator::new(limits.max_entity_length),
             growth: StringGrowthValidator::new(limits.max_content_size),
             table: TableValidator::new(limits.max_table_cells),
+            #[cfg(feature = "email")]
+            max_html_elements: limits.max_html_elements,
         }
     }
 

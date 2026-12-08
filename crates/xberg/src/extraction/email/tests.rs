@@ -59,14 +59,14 @@ fn test_parse_content_type() {
 
 #[test]
 fn test_extract_email_content_empty_data() {
-    let result = extract_email_content(b"", "message/rfc822", None);
+    let result = extract_email_content(b"", "message/rfc822", None, &SecurityLimits::default());
     assert!(result.is_err());
     assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
 
 #[test]
 fn test_extract_email_content_invalid_mime_type() {
-    let result = extract_email_content(b"test", "application/pdf", None);
+    let result = extract_email_content(b"test", "application/pdf", None, &SecurityLimits::default());
     assert!(result.is_err());
     assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
@@ -307,8 +307,8 @@ fn test_parse_content_type_case_insensitive() {
 fn test_extract_email_content_mime_variants() {
     let eml_content = b"From: test@example.com\r\n\r\nBody";
 
-    assert!(extract_email_content(eml_content, "message/rfc822", None).is_ok());
-    assert!(extract_email_content(eml_content, "text/plain", None).is_ok());
+    assert!(extract_email_content(eml_content, "message/rfc822", None, &SecurityLimits::default()).is_ok());
+    assert!(extract_email_content(eml_content, "text/plain", None, &SecurityLimits::default()).is_ok());
 }
 
 #[test]
@@ -555,7 +555,7 @@ fn test_parse_msg_content_invalid_with_fallback() {
 #[test]
 fn test_extract_email_content_invalid_codepage_is_silent() {
     let eml = b"From: a@b.com\r\nSubject: Test\r\n\r\nBody";
-    let result = extract_email_content(eml, "message/rfc822", Some(99999));
+    let result = extract_email_content(eml, "message/rfc822", Some(99999), &SecurityLimits::default());
     assert!(result.is_ok());
 }
 
@@ -1067,4 +1067,45 @@ fn test_maybe_transcode_utf16_robustness() {
 
     let long_utf8 = b"Subject: This is a normal UTF-8 string without any null bytes.";
     assert!(maybe_transcode_utf16(long_utf8).is_none());
+}
+
+#[test]
+fn should_tag_strip_an_html_body_over_the_element_cap_instead_of_converting_it() {
+    let html = "<p>one</p><p>two</p>";
+    let mut warnings = Vec::new();
+    assert_eq!(clean_html_content_within(html, 4, &mut warnings), "one\n\ntwo");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let cleaned = clean_html_content_within(html, 3, &mut warnings);
+    assert_eq!(cleaned, "onetwo", "the regex stripper ran, not the converter");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].source, "email");
+    assert!(
+        warnings[0].message.contains("security_limits.max_html_elements"),
+        "{}",
+        warnings[0].message
+    );
+}
+
+#[test]
+fn should_apply_the_configured_element_cap_to_an_eml_html_body() {
+    let eml = b"From: a@example.com\r\nTo: b@example.com\r\nSubject: cap\r\nContent-Type: text/html\r\n\r\n<p>one</p><p>two</p>\r\n";
+    let limits = SecurityLimits {
+        max_html_elements: 3,
+        ..SecurityLimits::default()
+    };
+    for parsed in [
+        extract_email_content_with_nested(eml, "message/rfc822", None, None, &limits).expect("parse EML with nesting"),
+        extract_email_content(eml, "message/rfc822", None, &limits).expect("parse EML"),
+    ] {
+        assert_eq!(parsed.result.content, "onetwo");
+        assert!(
+            parsed
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("security_limits.max_html_elements")),
+            "{:?}",
+            parsed.warnings
+        );
+    }
 }

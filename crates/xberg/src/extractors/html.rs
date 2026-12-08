@@ -5,7 +5,7 @@ mod encoding;
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
 #[cfg(test)]
@@ -1342,31 +1342,6 @@ impl Plugin for HtmlExtractor {
     }
 }
 
-/// Count the start tags in `html`: each `<` immediately followed by an ASCII letter.
-///
-/// One linear pass over the bytes that allocates nothing and builds no DOM, so it can run before
-/// conversion. It approximates the element count `max_html_elements` bounds: start-tag-shaped
-/// text inside comments, CDATA, `<script>` and `<style>` is counted too (erring high), and
-/// elements a parser implies without a tag, such as `<body>`, are not.
-fn count_html_start_tags(html: &str) -> usize {
-    let bytes = html.as_bytes();
-    memchr::memchr_iter(b'<', bytes)
-        .filter(|&at| bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic))
-        .count()
-}
-
-/// Reject an HTML document whose start-tag count exceeds `max_html_elements`.
-fn enforce_html_element_count(html: &str, max_html_elements: usize) -> std::result::Result<(), SecurityError> {
-    let count = count_html_start_tags(html);
-    if count > max_html_elements {
-        return Err(SecurityError::TooManyHtmlElements {
-            count,
-            max: max_html_elements,
-        });
-    }
-    Ok(())
-}
-
 impl SyncExtractor for HtmlExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let _span = tracing::debug_span!("extract_html", element_count = tracing::field::Empty,).entered();
@@ -1406,11 +1381,11 @@ impl SyncExtractor for HtmlExtractor {
             },
         };
 
-        let max_html_elements = config
-            .security_limits
-            .as_ref()
-            .map_or_else(|| SecurityLimits::default().max_html_elements, |l| l.max_html_elements);
-        enforce_html_element_count(&html, max_html_elements)?;
+        let default_limits = SecurityLimits::default();
+        crate::extraction::html::enforce_html_element_cap(
+            &html,
+            config.security_limits.as_ref().unwrap_or(&default_limits),
+        )?;
 
         let html_options = crate::extraction::html::resolve_conversion_options(
             config.html_options.clone(),
@@ -1648,6 +1623,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractors::security::SecurityError;
 
     #[test]
     fn redaction_heading_source_requires_matching_identity_and_exact_markup() {
@@ -2960,8 +2936,8 @@ mod tests {
     fn html_at_the_element_cap_is_extracted() {
         let html = "<html><body><p>one</p><p>two</p></body></html>";
         let doc = HtmlExtractor::new()
-            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(4))
-            .expect("four elements are within a four-element cap");
+            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(8))
+            .expect("eight tags are within an eight-tag cap");
         let text: Vec<&str> = doc.elements.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(text, vec!["one", "two"]);
     }
@@ -2970,48 +2946,18 @@ mod tests {
     fn html_over_the_element_cap_fails_before_conversion() {
         let html = "<html><body><p>one</p><p>two</p><p>three</p></body></html>";
         let error = HtmlExtractor::new()
-            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(4))
-            .expect_err("five elements exceed a four-element cap");
+            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(8))
+            .expect_err("ten tags exceed an eight-tag cap");
         let crate::XbergError::Security { message, source } = &error else {
             panic!("expected a security error, got {error:?}");
         };
         assert!(
             matches!(
                 source.as_deref().and_then(|s| s.downcast_ref::<SecurityError>()),
-                Some(SecurityError::TooManyHtmlElements { count: 5, max: 4 })
+                Some(SecurityError::TooManyHtmlElements { count: 10, max: 8 })
             ),
             "{error:?}"
         );
         assert!(message.contains("security_limits.max_html_elements"), "{message}");
-    }
-
-    #[test]
-    fn test_count_html_start_tags_counts_only_tag_openings() {
-        assert_eq!(count_html_start_tags(""), 0);
-        assert_eq!(count_html_start_tags("plain text"), 0);
-        assert_eq!(
-            count_html_start_tags("<p>a</p><br/><IMG src=x>"),
-            3,
-            "end tags are not counted"
-        );
-        assert_eq!(
-            count_html_start_tags("<!DOCTYPE html><!-- c --><?xml?>a < b <"),
-            0,
-            "declarations, comments, processing instructions and bare `<` are not elements"
-        );
-        assert_eq!(
-            count_html_start_tags("<script>if (a<b) {}</script>"),
-            2,
-            "start-tag-shaped text inside script is counted, so the count errs high"
-        );
-    }
-
-    #[test]
-    fn test_enforce_html_element_count_allows_the_cap_and_rejects_past_it() {
-        assert!(enforce_html_element_count("<p>a</p><p>b</p>", 2).is_ok());
-        assert!(matches!(
-            enforce_html_element_count("<p>a</p><p>b</p><p>c</p>", 2),
-            Err(SecurityError::TooManyHtmlElements { count: 3, max: 2 })
-        ));
     }
 }

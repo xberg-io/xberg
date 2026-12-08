@@ -46,11 +46,11 @@ fn should_keep_legacy_rejection_and_public_validation_boundaries() {
         );
     }
     assert!(matches!(
-        extract_email_content(b"", "message/rfc822", None),
+        extract_email_content(b"", "message/rfc822", None, &SecurityLimits::default()),
         Err(XbergError::Validation { .. })
     ));
     assert!(matches!(
-        extract_email_content(b"plain", "application/pdf", None),
+        extract_email_content(b"plain", "application/pdf", None, &SecurityLimits::default()),
         Err(XbergError::Validation { .. })
     ));
 }
