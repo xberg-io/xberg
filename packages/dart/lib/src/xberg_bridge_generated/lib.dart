@@ -7319,7 +7319,7 @@ class EmbeddedFile {
   /// The filename as stored in the PDF name tree.
   final String name;
 
-  /// Raw file bytes from the embedded stream (already decompressed by lopdf).
+  /// File bytes from the embedded stream, decompressed up to the configured caps.
   final Uint8List data;
 
   /// Compressed byte count of the original stream (before decompression).
