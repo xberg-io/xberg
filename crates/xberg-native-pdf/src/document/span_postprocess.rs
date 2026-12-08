@@ -910,25 +910,23 @@ impl PdfDocument {
             if !Self::leading_glyph_overprints_next(span, anchors) {
                 continue;
             }
-            let in_step = Self::glyph_advances(span).is_some();
+            // The base's own marks may follow in the run (`´ạ`), so the letter, the accent
+            // and the rest are composed together. ~keep
             let rest_start = d.len_utf8() + base.len_utf8();
-            let letter: String = [base, combining].into_iter().nfc().collect();
-            let mut widths = Vec::new();
-            if in_step {
-                widths.push(span.char_widths[1]);
-                if letter.chars().count() == 2 {
-                    widths.push(0.0);
-                }
-            }
-            let rest_widths = span.char_widths.get(2..).filter(|_| in_step).unwrap_or_default();
-            let (rest, rest_widths) = Self::nfc_with_widths(&span.text[rest_start..], rest_widths);
-            if in_step && rest_widths.len() == rest.chars().count() {
-                widths.extend(rest_widths);
+            let unfolded = format!("{base}{combining}{}", &span.text[rest_start..]);
+            let widths: Vec<f32> = Self::glyph_advances(span)
+                .map(|advances| {
+                    [advances[1], 0.0]
+                        .into_iter()
+                        .chain(advances[2..].iter().copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (text, widths) = Self::nfc_with_widths(&unfolded, &widths);
+            if widths.len() == text.chars().count() {
                 span.char_widths = widths;
-            } else if in_step {
-                span.char_widths.clear();
             }
-            span.text = letter + &rest;
+            span.text = text;
             span.char_x_offsets.clear();
         }
 
