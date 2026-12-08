@@ -950,6 +950,10 @@ pub struct PdfDocument {
     /// Whether the bulk page tree walk has been attempted (successful or not).
     /// Prevents re-walking the tree on every cache miss for malformed PDFs.
     page_cache_populated: AtomicBool,
+    /// The visible page count once [`PdfDocument::page_count`] has read it, so a damaged page tree
+    /// is walked, recovered and reported once per document rather than once per caller (#3923).
+    /// Cleared when authentication changes what the page tree decrypts to.
+    page_count_cache: Mutex<Option<usize>>,
     /// Cached object offsets from full file scan (built on first xref miss).
     /// Maps object number to byte offset in file.
     scanned_object_offsets: Mutex<Option<HashMap<u32, u64>>>,

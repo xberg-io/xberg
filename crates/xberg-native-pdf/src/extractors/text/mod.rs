@@ -2569,6 +2569,10 @@ pub struct TextExtractor<'doc> {
     placed_hold_scope_start: usize,
     /// Number of hold groups opened on this page.
     placed_hold_groups: u32,
+    /// Group that holds the page's own `/PlacedPDF` text, or 0. Opened when the
+    /// page scan finds no ASCII word in the placed operands, so the decoded text
+    /// decides whether the region copies the text beside it.
+    placed_page_group: u32,
     /// This span run only reads verdicts for a char run: it skips the form span
     /// cache, so it opens the groups of the char run, which has no cache.
     verdict_run: bool,

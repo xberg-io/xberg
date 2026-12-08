@@ -2115,6 +2115,32 @@ const PARAGRAPH_GAP_HEIGHT_FACTOR: f32 = 1.5;
 /// happens to be. The two rules are OR-ed, so no break the band rule already
 /// finds is lost.
 const PARAGRAPH_BREAK_LEADING_MULTIPLE: f32 = 1.5;
+
+/// Multiple of the line height by which a baseline advance must exceed the body
+/// leading to count as a paragraph break set by space-after, whatever that leading
+/// is. The line height is the taller of the two lines, and never less than the page
+/// median, so small print such as form labels needs no less space than body text.
+///
+/// Word processors separate paragraphs with a fixed space-after in points, not a
+/// blank line, and that space does not grow with the line spacing. Scaling the
+/// required extra space with the leading, as [`PARAGRAPH_BREAK_LEADING_MULTIPLE`]
+/// alone does, misses it once the leading is loose: LibreOffice's "Text body" sets
+/// 12pt text at a 16.1pt pitch with 23.1pt between paragraphs, 7pt of extra space
+/// against the 8.05pt that 1.5x the leading demands (#3906). The extra space is
+/// measured against the two lines' own height where it exceeds the page median, so a
+/// title set larger than the body at its own proportional leading is not cut, and
+/// neither is a body column whose leading was estimated from a smaller column beside
+/// it. ~keep
+const PARAGRAPH_SPACING_HEIGHT_FACTOR: f32 = 0.5;
+
+/// How close, as a multiple of that line height, another advance on the page
+/// must come to a space-after candidate for the candidate to count as a break.
+///
+/// Space-after is a paragraph style property, so it recurs at every paragraph
+/// boundary of a page set in that style. A one-off advance a little above the
+/// leading is a local layout effect instead (a line pushed down by a taller glyph,
+/// a display line) and is left to the leading rule alone. ~keep
+const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2255,13 +2281,29 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
     heights.sort_by(|a, b| a.total_cmp(b));
     let median_height = heights[heights.len() / 2];
     let gap_threshold = median_height * PARAGRAPH_GAP_HEIGHT_FACTOR;
-    let advance_threshold = body_leading(&lines, median_height) * PARAGRAPH_BREAK_LEADING_MULTIPLE;
+    let leading = body_leading(&lines, median_height);
+    let advance_threshold = leading * PARAGRAPH_BREAK_LEADING_MULTIPLE;
+    let advances: Vec<f32> = lines
+        .windows(2)
+        .map(|pair| pair[0].anchor_y - pair[1].anchor_y)
+        .collect();
 
     let mut gap_ys = Vec::new();
-    for pair in lines.windows(2) {
+    for (index, pair) in lines.windows(2).enumerate() {
         let gap = pair[0].bottom - pair[1].top;
-        let advance = pair[0].anchor_y - pair[1].anchor_y;
-        if (gap > gap_threshold || advance > advance_threshold) && !(pair[0].monospace && pair[1].monospace) {
+        let advance = advances[index];
+        let pair_height = pair[0].height.max(pair[1].height).max(median_height);
+        let recurs = || {
+            let tolerance = pair_height * PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR;
+            advances
+                .iter()
+                .enumerate()
+                .any(|(other, &other_advance)| other != index && (other_advance - advance).abs() <= tolerance)
+        };
+        let space_after = advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
+        if (gap > gap_threshold || advance > advance_threshold || space_after)
+            && !(pair[0].monospace && pair[1].monospace)
+        {
             gap_ys.push((pair[0].bottom + pair[1].top) / 2.0);
         }
     }
