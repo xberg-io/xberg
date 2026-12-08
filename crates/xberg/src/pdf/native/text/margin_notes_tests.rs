@@ -923,3 +923,52 @@ fn line_numbers_on_the_note_baselines_stay_where_they_are() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+#[test]
+fn digit_marker_tabbed_off_a_note_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 56.0;
+        span.bbox.width = 72.0;
+    }
+    spans.push(span("1", 40.0, 657.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 12, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// Two stacked notes beside one paragraph, each with its number (spans 18 and 19) tabbed off its
+/// first line.
+#[test]
+fn numbered_sidenotes_keep_their_numbers() {
+    let mut spans = paragraph_with_notes(&[(56.0, 72.0, 657.0), (56.0, 72.0, 592.0)]);
+    spans.push(span("1", 40.0, 657.0, 6.0, 8.0));
+    spans.push(span("2", 40.0, 592.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 18, 11, 3, 12, 4, 13, 5, 6, 7, 19, 14, 8, 15, 9, 16, 10, 17];
+    gather(&spans, &mut order);
+    assert_eq!(
+        order,
+        [0, 18, 11, 12, 13, 19, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17]
+    );
+}
+
+/// A note whose three lines chain, with a line number (spans 12-14) on each of its baselines.
+#[test]
+fn line_numbers_on_each_note_line_stay_where_they_are() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..3 {
+        let mut number = span(&format!("{}", row + 2), 110.0, 657.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let before = vec![0, 1, 2, 12, 8, 3, 13, 9, 4, 14, 10, 5, 6, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
