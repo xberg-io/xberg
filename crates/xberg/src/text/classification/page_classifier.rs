@@ -11,21 +11,35 @@ use crate::core::config::PageClassificationConfig;
 use crate::types::classification::{ClassificationLabel, PageClassification};
 use crate::types::{ExtractedDocument, LlmUsage};
 
+macro_rules! classification_template {
+    ($instruction:expr, $no_match:literal) => {
+        concat!(
+            "You are a precise document classification system. Classify the page text below ",
+            "using ONLY labels from this list: {{ labels }}.\n\n",
+            $instruction,
+            "\n\nPage text:\n{{ page_text }}\n\n",
+            "Respond as JSON that matches the provided schema. Do not invent labels not in ",
+            "the list. If no label fits, ",
+            $no_match,
+        )
+    };
+}
+
 /// Default Jinja2 template used when `PageClassificationConfig::prompt_template`
 /// is `None`. Variables: `labels` (joined comma-separated list), `page_text`,
 /// `multi_label` (bool).
-pub const DEFAULT_CLASSIFICATION_TEMPLATE: &str = "\
-You are a precise document classification system. Classify the page text below \
-using ONLY labels from this list: {{ labels }}.
+pub const DEFAULT_CLASSIFICATION_TEMPLATE: &str = classification_template!(
+    concat!(
+        "{% if multi_label %}Return every label that applies. Order is not significant.",
+        "{% else %}Return exactly one label — the single best fit.{% endif %}"
+    ),
+    "return an empty array{% if not multi_label %} or omit `label`{% endif %}."
+);
 
-{% if multi_label %}Return every label that applies. Order is not significant.\
-{% else %}Return exactly one label — the single best fit.{% endif %}
-
-Page text:
-{{ page_text }}
-
-Respond as JSON that matches the provided schema. Do not invent labels not in \
-the list. If no label fits, return an empty array{% if not multi_label %} or omit `label`{% endif %}.";
+const SINGLE_LABEL_ABSTENTION_TEMPLATE: &str = classification_template!(
+    "Return the single best label if one fits.",
+    "return `{\"label\":null}` without a `confidence` field."
+);
 
 /// Build the JSON schema the LLM is constrained to obey.
 ///
@@ -259,6 +273,7 @@ pub struct PreparedTextClassification {
     prompt: String,
     schema_name: &'static str,
     response_schema: Value,
+    multi_label: bool,
 }
 
 impl PreparedTextClassification {
@@ -276,6 +291,22 @@ impl PreparedTextClassification {
     pub const fn response_schema(&self) -> &Value {
         &self.response_schema
     }
+
+    /// Validate and parse the provider reply. An explicit abstention returns no labels.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the reply violates the schema or supplies confidence for an abstention.
+    pub fn parse_response(&self, reply: &Value) -> crate::Result<Vec<ClassificationLabel>> {
+        let validator = jsonschema::validator_for(&self.response_schema)
+            .map_err(|_| crate::XbergError::validation("Invalid prepared classification schema"))?;
+        if !validator.is_valid(reply)
+            || reply.get("label").is_some_and(Value::is_null) && reply.get("confidence").is_some()
+        {
+            return Err(crate::XbergError::validation("Invalid structured classification reply"));
+        }
+        Ok(parse_response(0, reply, self.multi_label).labels)
+    }
 }
 
 /// Prepare a whole-document classification request without creating an LLM client.
@@ -291,6 +322,36 @@ pub fn prepare_text_classification(
     text: &str,
     config: &PageClassificationConfig,
 ) -> crate::Result<Option<PreparedTextClassification>> {
+    prepare_classification(text, config, false)
+}
+
+/// Prepare a single-label classification request with explicit abstention.
+///
+/// Uses the default classification prompt with instructions to return `{"label":null}`
+/// when no label fits. Pass the reply to [`PreparedTextClassification::parse_response`].
+///
+/// # Errors
+///
+/// Returns an error for multi-label or custom-prompt settings, an empty taxonomy,
+/// or a prompt rendering error.
+#[cfg_attr(alef, alef(skip))]
+pub fn prepare_text_classification_with_abstention(
+    text: &str,
+    config: &PageClassificationConfig,
+) -> crate::Result<Option<PreparedTextClassification>> {
+    if config.multi_label || config.prompt_template.is_some() {
+        return Err(crate::XbergError::validation(
+            "Single-label abstention requires single-label mode and the default prompt",
+        ));
+    }
+    prepare_classification(text, config, true)
+}
+
+fn prepare_classification(
+    text: &str,
+    config: &PageClassificationConfig,
+    allow_abstention: bool,
+) -> crate::Result<Option<PreparedTextClassification>> {
     if config.labels.is_empty() {
         return Err(crate::XbergError::validation(
             "PageClassificationConfig.labels must contain at least one entry",
@@ -300,12 +361,20 @@ pub fn prepare_text_classification(
         return Ok(None);
     }
 
-    let context = ClassifyContext::new(config);
-    let prompt = context.render_prompt(text, config.multi_label)?;
+    let mut context = ClassifyContext::new(config);
+    if allow_abstention {
+        context.template = SINGLE_LABEL_ABSTENTION_TEMPLATE;
+        let properties = &mut context.schema["properties"];
+        let label = properties["label"].take();
+        properties["label"] = json!({ "anyOf": [label, { "type": "null" }] });
+        properties["confidence"]["description"] = json!("Omit when label is null.");
+        context.schema_name = "page_classification_single_abstention";
+    }
     Ok(Some(PreparedTextClassification {
-        prompt,
+        prompt: context.render_prompt(text, config.multi_label)?,
         schema_name: context.schema_name,
         response_schema: context.schema,
+        multi_label: config.multi_label,
     }))
 }
 
@@ -392,6 +461,75 @@ mod tests {
                 "additionalProperties": false,
             }),
         );
+    }
+
+    #[test]
+    fn abstention_profile_aligns_prompt_schema_and_parsing() {
+        let config = PageClassificationConfig {
+            labels: vec!["invoice".to_owned(), "メモ".to_owned()],
+            multi_label: false,
+            prompt_template: None,
+            llm: crate::LlmConfig::default(),
+        };
+        let forced = prepare_text_classification("text", &config).unwrap().unwrap();
+        let abstention = prepare_text_classification_with_abstention("text", &config)
+            .unwrap()
+            .unwrap();
+        assert_eq!(abstention.schema_name(), "page_classification_single_abstention");
+        assert_eq!(
+            abstention.response_schema()["properties"]["label"],
+            json!({"anyOf": [forced.response_schema()["properties"]["label"], {"type": "null"}]})
+        );
+        assert_eq!(
+            abstention.prompt(),
+            concat!(
+                "You are a precise document classification system. Classify the page text below ",
+                "using ONLY labels from this list: invoice, メモ.\n\n",
+                "Return the single best label if one fits.\n\n",
+                "Page text:\ntext\n\n",
+                "Respond as JSON that matches the provided schema. Do not invent labels not in ",
+                "the list. If no label fits, return `{\"label\":null}` without a `confidence` field.",
+            )
+        );
+        assert!(abstention.parse_response(&json!({"label": null})).unwrap().is_empty());
+        assert!(forced.parse_response(&json!({"label": null})).is_err());
+
+        let labels = abstention
+            .parse_response(&json!({"label": "メモ", "confidence": 0.75}))
+            .unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].label, "メモ");
+        assert_eq!(labels[0].confidence, Some(0.75));
+
+        for invalid in [
+            json!({}),
+            json!({"label": "unknown"}),
+            json!({"label": null, "confidence": 0.0}),
+            json!({"label": "invoice", "confidence": 1.1}),
+            json!({"label": "invoice", "extra": true}),
+            json!({"label": ["invoice"]}),
+        ] {
+            assert!(abstention.parse_response(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn abstention_profile_rejects_other_modes_and_custom_prompts() {
+        let mut config = PageClassificationConfig {
+            labels: vec!["invoice".to_owned()],
+            multi_label: true,
+            prompt_template: None,
+            llm: crate::LlmConfig::default(),
+        };
+        assert!(prepare_text_classification_with_abstention("text", &config).is_err());
+        config.multi_label = false;
+        assert!(
+            prepare_text_classification_with_abstention("", &config)
+                .unwrap()
+                .is_none()
+        );
+        config.prompt_template = Some("Return exactly one label".to_owned());
+        assert!(prepare_text_classification_with_abstention("text", &config).is_err());
     }
 
     #[test]
