@@ -141,7 +141,9 @@
 /// Invalidate cached PDFs that dropped a page's placed region shown in codes holding no ASCII word (#3921). ~keep
 /// Invalidate cached PDFs with a damaged page tree whose recovered page could not be rendered for OCR or read for annotations (#3923). ~keep
 /// Invalidate cached PDFs whose bullet items placed a short first word over the next word (#3927). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 38;
+/// Invalidate cached PDFs whose tagged tables were not read from the structure tree and whose closed ruled grids were rejected as prose (#3903). ~keep
+/// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 39;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

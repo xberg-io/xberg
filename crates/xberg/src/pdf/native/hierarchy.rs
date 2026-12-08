@@ -24,6 +24,7 @@ use crate::pdf::hierarchy::SegmentData;
 mod reading_order_memo;
 mod repeated_header_columns;
 pub(crate) mod script_evidence;
+mod side_by_side_listings;
 mod stacked_header_band;
 #[cfg(test)]
 mod test_spans;
@@ -511,23 +512,28 @@ fn reorder_single_page_reading_order(
         return;
     }
     let margin_runs = take_rotated_margin_runs(spans);
-    reorder_upright_columns(spans, page_width, page_height, page_index);
+    // The listing pass reads rows in order, which only a page no column pass reordered keeps. ~keep
+    if !reorder_upright_columns(spans, page_width, page_height, page_index) {
+        side_by_side_listings::read_side_by_side_listings(spans);
+    }
     spans.extend(margin_runs);
 }
 
+/// Order a page's upright spans by its columns; `false` when no column pass reordered them.
 fn reorder_upright_columns(
     spans: &mut Vec<xberg_native_pdf::layout::TextSpan>,
     page_width: f32,
     page_height: f32,
     page_index: usize,
-) {
-    if super::text::reorder_sparse_two_column_page(spans, page_width) {
+) -> bool {
+    let sparse = super::text::reorder_sparse_two_column_page(spans, page_width);
+    if sparse {
         tracing::debug!(target: "xberg::pdf::column_split", page = page_index, "sparse two-column page reordered");
     }
     if super::text::reorder_dense_two_column_page(spans, page_width) {
-        return;
+        return true;
     }
-    apply_xy_cut_if_column_aware(spans, page_width, page_height, page_index);
+    apply_xy_cut_if_column_aware(spans, page_width, page_height, page_index) || sparse
 }
 
 /// Remove and return the rotated runs that stand wholly beside the page's upright text, in
@@ -564,18 +570,18 @@ fn take_rotated_margin_runs(
 }
 
 /// Run xberg_native_pdf's `ColumnAware` XY-Cut pass when `select_reading_order`
-/// judges the page a balanced two-column prose layout.
+/// judges the page a balanced two-column prose layout; `true` when it ran.
 fn apply_xy_cut_if_column_aware(
     spans: &mut Vec<xberg_native_pdf::layout::TextSpan>,
     page_width: f32,
     page_height: f32,
     page_index: usize,
-) {
+) -> bool {
     use xberg_native_pdf::pipeline::XYCutStrategy;
 
     let order = select_reading_order(spans.as_slice(), page_width, page_height);
     if order != xberg_native_pdf::document::ReadingOrder::ColumnAware {
-        return;
+        return false;
     }
     // The gutter is what lets the XY-cut's heading-run pre-pass tell a heading
     // opening the other column apart from a second `Tj` segment of the same
@@ -593,6 +599,7 @@ fn apply_xy_cut_if_column_aware(
         "column-aware XY-cut ordered the page"
     );
     *spans = ordered.into_iter().map(|item| item.span).collect();
+    true
 }
 
 #[cfg(test)]
