@@ -9913,9 +9913,9 @@ fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_two_line_wide_title()
     assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
 }
 
-/// Two wrapped lines that end 100pt apart, the shorter one before a long address: the edge is
-/// the wider one both ran out of room at, and one-line entries ending around the shorter one
-/// do not fill it.
+/// Two wrapped lines that end 100pt apart, the shorter one before a long address: the shorter
+/// line ends too far short of the wider one to confirm it, and alone sets no edge of its own,
+/// so one-line entries ending around it have no edge to fill.
 #[test]
 fn compute_paragraph_gap_ys_measures_fill_against_the_widest_edge_two_lines_reach() {
     let segments = vec![
@@ -10173,6 +10173,69 @@ fn compute_paragraph_gap_ys_breaks_wide_entries_around_a_lone_wrapped_line_below
         6,
         "below the title and one gap per 23.1pt advance: {gaps:?}"
     );
+}
+
+/// A two-line 18pt title ending at 396.8 above a paragraph whose wrapped lines end at 356.8,
+/// one of them before a long word that would not have fit up to the title's end either, and a
+/// GH#3943 block of lines ending around 356.8. A line 40pt short of the title's end does not
+/// confirm it as the edge, so the block fills the paragraph's edge and stays together.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_title_wider_than_its_paragraph() {
+    let title = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 56.8, y, 18.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        title("Visitor information for the main office and", 760.0, 340.0),
+        title("its branch offices", 739.0, 200.0),
+        sized(
+            "The office opens at eight in the morning and closes at noon on all",
+            56.8,
+            700.0,
+            300.0,
+        ),
+        sized(
+            "weekdays. Visitors bring a valid identity card and the letter with",
+            56.8,
+            683.9,
+            300.0,
+        ),
+        sized("information about the opening hours.", 56.8, 667.8, 200.0),
+        sized(
+            "Waiting times are longest on Monday, so a later day is quicker.",
+            56.8,
+            644.7,
+            293.2,
+        ),
+        sized(
+            "Appointments can be booked online, by phone, or at the front desk.",
+            56.8,
+            621.6,
+            300.0,
+        ),
+        sized(
+            "Parking is free for the first hour and costs a small fee after it.",
+            56.8,
+            598.5,
+            295.0,
+        ),
+        sized(
+            "Forms are available in the entrance hall and on the public web site.",
+            56.8,
+            575.4,
+            298.0,
+        ),
+        sized(
+            "The branch offices keep the same hours except on public holidays.",
+            56.8,
+            552.3,
+            296.0,
+        ),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
 }
 
 /// The same entries above an address set with forced line breaks: of its continued lines only

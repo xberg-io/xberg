@@ -2163,12 +2163,14 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
 /// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph, that must run out of room at an edge without ending past it for it to be the
-/// column edge; the edge is the widest such one. A line always runs out of room at its own
-/// end, so one line does not show where the column ends: the first line of a two-line note
-/// may stop anywhere short of it, and one-line paragraphs ending around it would fill against
-/// it. A wider line, a title's say, ends past a narrower edge rather than at it, so it does not
-/// confirm it; the edges are tried widest first, so its own end has already been tried.
+/// paragraph, that must end at an edge, at or up to two font sizes before it, for it to be the
+/// column edge; the edge is the widest such one. A line always ends at its own end, so one
+/// line does not show where the column ends: the first line of a two-line note may stop
+/// anywhere short of it, and one-line paragraphs ending around it would fill against it. A
+/// wider line, a title's say, ends past a narrower edge rather than at it, so it does not
+/// confirm it. A line ending further short does not confirm an edge either, even before a word
+/// too long to fit there: that word would not have fit before a narrower edge too, so it does
+/// not show which edge its line ran out of room at.
 ///
 /// The cost: a loose block whose only paragraph in its column has two lines has no edge, and
 /// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
@@ -2371,7 +2373,9 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         let Some(column_right_edge) = edges.into_iter().find(|&edge| {
             continued
                 .iter()
-                .filter(|&&index| right_of(&lines[index]) <= edge && ran_out_of_room(index, edge))
+                .filter(|&&index| {
+                    right_of(&lines[index]) <= edge && heading_fills_column(&segments[lines[index].last], edge)
+                })
                 .count()
                 >= COLUMN_EDGE_MIN_WRAPPED_LINES
         }) else {
