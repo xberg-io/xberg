@@ -1846,13 +1846,28 @@ fn markdown_text_key(key: &str) -> String {
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-/// Whether `read` is `native` with only characters that are no letter or digit left out. ~keep
+/// Whether `read` is `native` with only characters that are no letter or digit left out, and none
+/// of them before a digit: a mark inside or before a number is content, so `Rev 12` is no read of
+/// `Rev 1.2` and `500` is no read of `-500`. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn lacks_only_marks(read: &str, native: &str) -> bool {
     let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-    let mut rest = native.chars();
     let read_letters = letters(read);
-    !read_letters.is_empty() && read_letters == letters(native) && read.chars().all(|c| rest.any(|n| n == c))
+    if read_letters.is_empty() || read_letters != letters(native) {
+        return false;
+    }
+    let mut rest = native.chars().peekable();
+    read.chars().all(|c| {
+        while let Some(n) = rest.next() {
+            if n == c {
+                return true;
+            }
+            if rest.peek().is_some_and(|next| next.is_numeric()) {
+                return false;
+            }
+        }
+        false
+    })
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and

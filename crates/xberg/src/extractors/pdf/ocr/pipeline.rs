@@ -5670,8 +5670,11 @@ impl MixedOcrContext<'_> {
             let page_doc = self.structured_ocr_pages.get_mut(page_number);
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             let mut page_doc = page_doc;
+            // The band rule already chose which OCR row stands for each native row of a margin-only page:
+            // a second trim by matched occurrences would cut those rows and keep their OCR twins. ~keep
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            if !self.alternative_raster_pages.contains(page_number)
+            if !self.pages.band_kept.contains(page_number)
+                && !self.alternative_raster_pages.contains(page_number)
                 && !self.table_only_xobject_recovery_pages.contains(page_number)
                 && !self.caption_rewrites.contains_key(page_number)
                 && let Some(matched) = self.matched_layer_occurrences.get(page_number)
