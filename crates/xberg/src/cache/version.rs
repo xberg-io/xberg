@@ -346,11 +346,10 @@ mod tests {
 
     /// `(CACHE_SCHEMA_VERSION, golden_output_hash)` pairs, oldest first. When the golden outputs
     /// change, bump `CACHE_SCHEMA_VERSION` and append a pair; never edit an existing one.
-    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] =
-        &[
-            (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
-            (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
-        ];
+    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] = &[
+        (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
+        (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
+    ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
     /// added several lines or none. From then on each bump adds exactly one line.
