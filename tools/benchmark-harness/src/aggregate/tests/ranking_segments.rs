@@ -83,7 +83,7 @@ fn ranking_keys(ranking: &[RankedFramework]) -> Vec<String> {
 }
 
 #[test]
-fn comparison_segments_warm_and_cold_with_warm_as_the_headline() {
+fn comparison_segments_warm_and_cold_with_cold_as_the_headline() {
     let cold_xberg = create_test_result(
         "xberg-markdown-baseline",
         "pdf",
@@ -111,7 +111,7 @@ fn comparison_segments_warm_and_cold_with_warm_as_the_headline() {
 
     assert_eq!(
         comparison.headline_timing_regime,
-        crate::types::TimingRegime::WarmInProcess
+        crate::types::TimingRegime::ColdProcess
     );
     let warm = comparison.warm.as_ref().expect("warm table");
     assert_eq!(warm.timing_regime, crate::types::TimingRegime::WarmInProcess);
@@ -126,11 +126,6 @@ fn comparison_segments_warm_and_cold_with_warm_as_the_headline() {
         warm_keys.iter().any(|key| key.starts_with("docling")),
         "warm docling must rank in the warm table: {warm_keys:?}"
     );
-    assert_eq!(
-        ranking_keys(&comparison.headline.throughput_ranking),
-        warm_keys,
-        "the headline table must be the warm table"
-    );
 
     let cold = comparison.cold.as_ref().expect("cold table");
     assert_eq!(cold.timing_regime, crate::types::TimingRegime::ColdProcess);
@@ -139,10 +134,53 @@ fn comparison_segments_warm_and_cold_with_warm_as_the_headline() {
         vec!["xberg-markdown-baseline:single"]
     );
     assert_eq!(
+        ranking_keys(&comparison.headline.throughput_ranking),
+        ranking_keys(&cold.throughput_ranking),
+        "the headline table must be the cold table"
+    );
+    assert_eq!(
         ranking_keys(&comparison.throughput_ranking),
         vec!["xberg-markdown-baseline:single"],
         "legacy flat fields must mirror the cold table"
     );
+}
+
+#[test]
+fn cold_xberg_rows_headline_the_cold_table_beside_a_warm_docling_row() {
+    let cold_xberg = create_test_result(
+        "xberg-markdown-baseline",
+        "pdf",
+        OcrStatus::NotUsed,
+        2_000,
+        500_000.0,
+        10_000_000,
+    );
+    let cold_tika = create_test_result("tika", "pdf", OcrStatus::NotUsed, 500, 2_000_000.0, 10_000_000);
+    let mut warm_docling = create_test_result("docling", "pdf", OcrStatus::NotUsed, 120, 8_000_000.0, 30_000_000);
+    warm_docling.framework_capabilities.timing_regime = crate::types::TimingRegime::WarmInProcess;
+
+    let aggregated = aggregate_new_format(&[cold_xberg, cold_tika, warm_docling]);
+    let comparison = &aggregated.comparison;
+
+    assert_eq!(
+        comparison.headline_timing_regime,
+        crate::types::TimingRegime::ColdProcess
+    );
+    let cold = comparison.cold.as_ref().expect("cold table");
+    let headline_keys = ranking_keys(&comparison.headline.throughput_ranking);
+    assert_eq!(headline_keys, ranking_keys(&cold.throughput_ranking));
+    assert!(
+        headline_keys
+            .iter()
+            .any(|key| key.starts_with("xberg-markdown-baseline")),
+        "the headline must carry the xberg rows: {headline_keys:?}"
+    );
+    assert!(
+        !headline_keys.iter().any(|key| key.starts_with("docling")),
+        "warm docling must stay out of the cold headline: {headline_keys:?}"
+    );
+    let warm = comparison.warm.as_ref().expect("warm table");
+    assert_eq!(ranking_keys(&warm.throughput_ranking), vec!["docling:markdown:single"]);
 }
 
 #[test]

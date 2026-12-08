@@ -17,7 +17,7 @@ const CONTRACT_CELL_COUNTS: [(Cohort, usize, usize); 13] = [
     (Cohort::OcrStructured, 41, 30),
     (Cohort::ImagesStructured, 23, 12),
     (Cohort::OmnidocbenchNative, 9, 0),
-    (Cohort::OmnidocbenchOcr, 8, 2),
+    (Cohort::OmnidocbenchOcr, 7, 2),
 ];
 
 #[test]
@@ -494,7 +494,7 @@ fn omnidocbench_contracts_stay_markdown_single_file() {
                 "unstructured",
             ])
         } else {
-            HashSet::from(["docling", "liteparse", "markitdown", "mineru", "tika", "unstructured"])
+            HashSet::from(["docling", "liteparse", "mineru", "tika", "unstructured"])
         };
         assert_eq!(
             competitors,
