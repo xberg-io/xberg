@@ -3570,6 +3570,23 @@ mod tests {
         assert_eq!(out.trim_end(), vec!["**word**"; 50].join(" "));
     }
 
+    /// CPU time of the calling thread, so time the scheduler gives other processes is not counted (GH#3958). ~keep
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    fn render_clock() -> std::time::Duration {
+        let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `now` is a live, writable timespec for the whole call. ~keep
+        let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+        assert_eq!(status, 0, "the thread CPU clock must be readable");
+        std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
+    #[cfg(not(unix))]
+    fn render_clock() -> std::time::Duration {
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+    }
+
     /// Annotations of one block are scanned once, not once per annotation (GH#2099). Quadratic
     /// growth makes the large input about 64x slower than the small one; linear growth about 8x.
     /// The floor keeps a fast small run from turning timer noise into a failure. ~keep
@@ -3579,10 +3596,10 @@ mod tests {
         const LARGE: usize = 32_000;
         let time = |words: usize| {
             let doc = bold_word_doc(words);
-            let start = std::time::Instant::now();
+            let start = render_clock();
             let out = render(&doc);
             assert!(out.starts_with("**word** **word**"));
-            start.elapsed()
+            render_clock() - start
         };
         let small = time(SMALL).max(std::time::Duration::from_millis(20));
         let large = time(LARGE);
