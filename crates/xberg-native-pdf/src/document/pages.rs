@@ -574,7 +574,7 @@ impl PdfDocument {
                         | Error::CircularReference(_)
                         | Error::ObjectNotFound(_, _)
                 ) {
-                    trace_recoverable_pdf_error("traverse_page_tree", &error);
+                    self.trace_page_tree_fallback(&error);
                     self.get_page_by_scanning(page_index)
                 } else {
                     Err(error)
@@ -788,7 +788,25 @@ impl PdfDocument {
     /// The reference of the page [`Self::get_page_by_scanning`] returns, so a caller that needs
     /// the page's reference finds the same page `get_page` does when the page tree is broken.
     fn page_ref_by_scanning(&self, target_index: usize) -> Result<ObjectRef> {
-        let mut current_index = 0;
+        self.scanned_page_refs()
+            .get(target_index)
+            .copied()
+            .ok_or_else(|| Error::InvalidPdf(format!("Page index {} not found by scanning", target_index)))
+    }
+
+    /// Every page a scan of the file's objects finds, in the order [`Self::page_ref_by_scanning`]
+    /// indexes them. Built once per document (#3947).
+    fn scanned_page_refs(&self) -> Arc<Vec<ObjectRef>> {
+        if let Some(pages) = self.scanned_page_refs.lock_or_recover().as_ref() {
+            return Arc::clone(pages);
+        }
+        let pages = Arc::new(self.scan_for_page_refs());
+        *self.scanned_page_refs.lock_or_recover() = Some(Arc::clone(&pages));
+        pages
+    }
+
+    fn scan_for_page_refs(&self) -> Vec<ObjectRef> {
+        let mut pages = Vec::new();
 
         // Prime the ObjStm recovery cache up front when the xref looks
         // unreliable. Without this, the first pass below iterates only
@@ -821,10 +839,7 @@ impl PdfDocument {
                 && let Some(type_name) = type_obj.as_name()
                 && type_name == "Page"
             {
-                if current_index == target_index {
-                    return Ok(obj_ref);
-                }
-                current_index += 1;
+                pages.push(obj_ref);
             }
         }
 
@@ -835,7 +850,6 @@ impl PdfDocument {
         // the full page count. Previously this pass only ran when pass 1
         // found zero pages, which meant any partial pass-1 match (e.g. 200
         // of 253 pages) would silently short pass 2 and fail. ~keep
-        let mut heuristic_index = current_index;
         for &obj_num in &obj_nums {
             let obj_ref = ObjectRef {
                 id: obj_num,
@@ -858,16 +872,12 @@ impl PdfDocument {
                         "Heuristic page candidate: object {} (page-like keys without valid /Type)",
                         obj_num
                     );
-                    if heuristic_index == target_index {
-                        return Ok(obj_ref);
-                    }
-                    heuristic_index += 1;
+                    pages.push(obj_ref);
                 }
             }
         }
-        current_index = heuristic_index;
 
-        if current_index == 0
+        if pages.is_empty()
             && let Ok(catalog) = self.catalog()
             && let Some(catalog_dict) = catalog.as_dict()
             && let Some(pages_ref) = catalog_dict.get("Pages").and_then(|p| p.as_reference())
@@ -875,7 +885,6 @@ impl PdfDocument {
             && let Some(pages_dict) = pages_obj.as_dict()
             && let Some(kids) = pages_dict.get("Kids").and_then(|k| k.as_array())
         {
-            let mut kids_index = 0;
             for kid in kids {
                 if let Some(kid_ref) = kid.as_reference() {
                     // Skip self-referencing kids (cycle detection) ~keep
@@ -892,24 +901,36 @@ impl PdfDocument {
                         if is_pages_node {
                             continue;
                         }
-                        if kids_index == target_index {
-                            tracing::warn!(target: LOG_TARGET,
-                                "Found page {} via direct /Kids resolution of object {}",
-                                target_index,
-                                kid_ref.id
-                            );
-                            return Ok(kid_ref);
-                        }
-                        kids_index += 1;
+                        tracing::warn!(target: LOG_TARGET,
+                            "Found page {} via direct /Kids resolution of object {}",
+                            pages.len(),
+                            kid_ref.id
+                        );
+                        pages.push(kid_ref);
                     }
                 }
             }
         }
 
-        Err(Error::InvalidPdf(format!(
-            "Page index {} not found by scanning",
-            target_index
-        )))
+        pages
+    }
+
+    /// Records a page-tree recovery report for this document: `true` only the first time.
+    fn first_page_tree_report(&self, report: String) -> bool {
+        self.page_tree_reports.lock_or_recover().insert(report)
+    }
+
+    fn warn_page_tree_once(&self, message: String) {
+        if self.first_page_tree_report(message.clone()) {
+            tracing::warn!(target: LOG_TARGET, "{message}");
+        }
+    }
+
+    /// Reports a page lookup that leaves the page tree for the scan, once per kind of failure.
+    fn trace_page_tree_fallback(&self, error: &Error) {
+        if self.first_page_tree_report(format!("traverse_page_tree {}", error.telemetry_code())) {
+            trace_recoverable_pdf_error("traverse_page_tree", error);
+        }
     }
 
     /// Recursively traverse page tree to find a specific page.
@@ -950,11 +971,13 @@ impl PdfDocument {
         depth: u32,
     ) -> Result<Option<Object>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
-                object_id = node_ref.id,
-                max_depth = MAX_PAGE_TREE_DEPTH,
-                "page tree depth limit exceeded while resolving a page"
-            );
+            if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
+                tracing::warn!(target: LOG_TARGET,
+                    object_id = node_ref.id,
+                    max_depth = MAX_PAGE_TREE_DEPTH,
+                    "page tree depth limit exceeded while resolving a page"
+                );
+            }
             return Err(Error::RecursionLimitExceeded(MAX_PAGE_TREE_DEPTH));
         }
         if !visited.insert(node_ref) {
@@ -964,11 +987,11 @@ impl PdfDocument {
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {
-                tracing::warn!(target: LOG_TARGET,
+                self.warn_page_tree_once(format!(
                     "Page tree node {} is {} (expected Dictionary), skipping",
                     node_ref.id,
                     node.type_name()
-                );
+                ));
                 return Err(Error::InvalidPdf(format!(
                     "Page tree node {} is not a dictionary",
                     node_ref.id
@@ -1045,7 +1068,7 @@ impl PdfDocument {
                 let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
                     Some(k) => k,
                     None => {
-                        tracing::warn!(target: LOG_TARGET, "Malformed PDF: Pages node missing /Kids array");
+                        self.warn_page_tree_once("Malformed PDF: Pages node missing /Kids array".to_string());
                         // Malformed PDF: Pages node has no /Kids array
                         // Gracefully return without error to allow other recovery paths
                         // The scanning method will find pages eventually ~keep
@@ -1076,7 +1099,10 @@ impl PdfDocument {
                         // the walk passed, which is not a fault. ~keep
                         Ok(None) => continue,
                         Err(Error::CircularReference(obj_ref)) => {
-                            tracing::warn!(target: LOG_TARGET, "Circular reference in page tree at object {}, skipping", obj_ref);
+                            self.warn_page_tree_once(format!(
+                                "Circular reference in page tree at object {}, skipping",
+                                obj_ref
+                            ));
                             continue;
                         }
                         // GH#1755: RecursionLimitExceeded used to get its own arm here,
@@ -1085,11 +1111,17 @@ impl PdfDocument {
                         // arm with the same structured logging `count_pages_recursive`
                         // uses for its equivalent catch-all. ~keep
                         Err(error) => {
-                            tracing::warn!(target: LOG_TARGET,
-                                error_code = error.telemetry_code(),
-                                error_offset = ?error.telemetry_offset(),
-                                "error walking to page in tree; skipping branch"
-                            );
+                            if self.first_page_tree_report(format!(
+                                "skipped branch {} {:?}",
+                                error.telemetry_code(),
+                                error.telemetry_offset()
+                            )) {
+                                tracing::warn!(target: LOG_TARGET,
+                                    error_code = error.telemetry_code(),
+                                    error_offset = ?error.telemetry_offset(),
+                                    "error walking to page in tree; skipping branch"
+                                );
+                            }
                             continue;
                         }
                     }
@@ -1122,22 +1154,22 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
-        match self.get_page_ref_recursive(pages_ref, page_index, &mut 0, &mut HashSet::new(), 0) {
-            Ok(Some(page_ref)) => Ok(page_ref),
-            Ok(None) => Err(Error::InvalidPdf(format!("Page {} not found", page_index))),
-            // The same fallback `get_page_shared` takes, so a page it reads from a broken tree
-            // also has a reference to render and annotate (#3923). ~keep
+        // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
+        // a reference to render and annotate (#3923). A walk that skips a missing or looping kid
+        // ends in "not found", which `get_page_shared` also sends to the scan (#3948). ~keep
+        let error = match self.get_page_ref_recursive(pages_ref, page_index, &mut 0, &mut HashSet::new(), 0) {
+            Ok(Some(page_ref)) => return Ok(page_ref),
+            Ok(None) => Error::InvalidPdf(format!("Page {} not found", page_index)),
             Err(
                 error @ (Error::InvalidPdf(_)
                 | Error::InvalidObjectType { .. }
                 | Error::CircularReference(_)
                 | Error::ObjectNotFound(_, _)),
-            ) => {
-                trace_recoverable_pdf_error("traverse_page_tree", &error);
-                self.page_ref_by_scanning(page_index)
-            }
-            Err(error) => Err(error),
-        }
+            ) => error,
+            Err(error) => return Err(error),
+        };
+        self.trace_page_tree_fallback(&error);
+        self.page_ref_by_scanning(page_index)
     }
 
     /// Recursively find page reference in the page tree.
@@ -1154,11 +1186,13 @@ impl PdfDocument {
         depth: u32,
     ) -> Result<Option<ObjectRef>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
-                object_id = node_ref.id,
-                max_depth = MAX_PAGE_TREE_DEPTH,
-                "page tree depth limit exceeded while resolving a page reference"
-            );
+            if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
+                tracing::warn!(target: LOG_TARGET,
+                    object_id = node_ref.id,
+                    max_depth = MAX_PAGE_TREE_DEPTH,
+                    "page tree depth limit exceeded while resolving a page reference"
+                );
+            }
             return Err(Error::RecursionLimitExceeded(MAX_PAGE_TREE_DEPTH));
         }
         if !visited.insert(node_ref) {
@@ -1168,11 +1202,11 @@ impl PdfDocument {
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {
-                tracing::warn!(target: LOG_TARGET,
+                self.warn_page_tree_once(format!(
                     "Page tree node {} is {} (expected Dictionary), skipping",
                     node_ref.id,
                     node.type_name()
-                );
+                ));
                 return Err(Error::InvalidPdf(format!(
                     "Page tree node {} is not a dictionary",
                     node_ref.id

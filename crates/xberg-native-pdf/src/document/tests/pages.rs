@@ -341,12 +341,13 @@ fn should_return_rather_than_abort_when_page_tree_chain_exceeds_the_depth_cap() 
          - this is what distinguishes the capped walk from the control below"
     );
 
-    let page_ref_error = doc.get_page_ref(0).expect_err("get_page_ref has no scanning fallback");
-    assert!(
-        matches!(page_ref_error, Error::InvalidPdf(_)),
-        "expected the tree walk to run out of kids, got {:?}",
-        page_ref_error
-    );
+    // #3948: the capped walk runs out of kids, and the reference falls back to the same scan,
+    // so the renderer reaches the page `get_page` recovered. ~keep
+    let page_ref = doc
+        .get_page_ref(0)
+        .expect("get_page_ref must degrade to the scanning fallback");
+    assert_eq!(*doc.get_page_shared(0).unwrap(), doc.load_object(page_ref).unwrap());
+    assert!(doc.get_page_ref(1).is_err());
 
     // GH#1755: collect_page_refs (objects.rs) used to be the one page-tree walker that
     // propagated RecursionLimitExceeded with `?` instead of skipping the offending
