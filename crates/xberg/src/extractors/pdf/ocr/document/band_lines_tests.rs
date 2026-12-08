@@ -25,7 +25,8 @@ fn a_band_line_the_ocr_text_holds_is_not_put_first_again() {
     assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every()).is_none());
 }
 
-/// Pairs of a native row and an OCR row that differ as lines only in Markdown formatting markers.
+/// Pairs of a native row and an OCR row that differ as lines only in `*`, `_`, `#` and cell marks. A
+/// mark of the native row is a character of the PDF; a mark of the OCR row is Markdown.
 const TWINS: [(&str, &str); 5] = [
     ("**Quarterly Review 2025**", "Quarterly Review 2025"),
     ("* Quarterly Review 2025 *", "Quarterly Review 2025"),
@@ -207,7 +208,7 @@ fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its
 
 #[cfg(feature = "pdf")]
 #[test]
-fn a_heading_twin_the_words_rule_finds_holds_the_band_line_too() {
+fn a_heading_that_lacks_literal_marks_of_a_band_line_stays_beside_it() {
     use crate::types::internal::ElementKind;
     let mut by_the_words = 0;
     for (layer, twin) in TWINS {
@@ -224,11 +225,7 @@ fn a_heading_twin_the_words_rule_finds_holds_the_band_line_too() {
             (ElementKind::Paragraph, BODY),
         ]);
         let text = page_text_of(layer, &read, &doc);
-        assert_eq!(
-            text.to_lowercase().matches("quarterly").count(),
-            1,
-            "{layer:?} {twin:?}: {text:?}"
-        );
+        assert!(text.contains(layer), "the native line keeps its marks: {text:?}");
         assert!(text.contains(twin), "the heading keeps its row: {text:?}");
     }
     assert!(by_the_words > 0, "no pair is left to the words rule alone");

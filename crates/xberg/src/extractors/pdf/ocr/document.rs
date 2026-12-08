@@ -233,14 +233,52 @@ mod marker_native_ink_layers_tests;
 /// length, so that row is not printed (`MisreadCandidates::take_best`). ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) -> Option<RowsToRestore<'a>> {
-    let (restore, _) = layer_lines_absent_and_ocr_lines_used(layer, ocr_text);
+    let paired = pair_layer_rows(layer, ocr_text, false);
+    let mut restore = RowsToRestore::default();
+    for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
+        match pair {
+            Some((_, RowPairing::Equal)) => {}
+            Some((at, _)) => {
+                restore.misread.push(paired.misread_row(*at, row));
+                restore.rows.push(*row);
+            }
+            None => restore.rows.push(*row),
+        }
+    }
     (!restore.rows.is_empty()).then_some(restore)
 }
-/// `layer_lines_absent_from_ocr` with every native row kept, and the index in `ocr_text` of each OCR
-/// line that an equal or marked native row took. ~keep
+/// How a native row took its OCR row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn layer_lines_absent_and_ocr_lines_used<'a>(layer: &'a str, ocr_text: &str) -> (RowsToRestore<'a>, Vec<usize>) {
-    // Each OCR row key with the index of its line in `ocr_text`. ~keep
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RowPairing {
+    /// Equal keys, or the pattern of a marked row. ~keep
+    Equal,
+    /// Equal once the OCR row reads as Markdown text (`markdown_text_key`). ~keep
+    Formatted,
+    /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
+    Lacking,
+    /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
+    Misread,
+}
+/// The source rows of a layer and, for each, the OCR row it took and how. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct PairedRows<'a> {
+    rows: Vec<&'a str>,
+    pairs: Vec<Option<(usize, RowPairing)>>,
+    lines: Vec<usize>,
+    ocr: Vec<String>,
+}
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl PairedRows<'_> {
+    fn misread_row(&self, at: usize, row: &str) -> MisreadOcrRow {
+        MisreadOcrRow::at_line(self.lines[at], &self.ocr[at], line_key(row))
+    }
+}
+/// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
+/// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
+/// passes, then misreads. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: bool) -> PairedRows<'a> {
     let (lines, ocr): (Vec<usize>, Vec<String>) = ocr_text
         .lines()
         .map(line_key)
@@ -252,50 +290,68 @@ fn layer_lines_absent_and_ocr_lines_used<'a>(layer: &'a str, ocr_text: &str) -> 
         unused.entry(line.as_str()).or_default().push_back(at);
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
+    let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
     let mut used = vec![false; ocr.len()];
-    let mut covered = vec![false; rows.len()];
-    // Equal rows take their OCR occurrences first, so a marked row never takes the read of an
-    // equal one. ~keep
-    for (row, line) in rows.iter().enumerate() {
+    let mut pairs = vec![None; rows.len()];
+    for (row, key) in keys.iter().enumerate() {
         if let Some(at) = unused
-            .get_mut(line_key(line).as_str())
+            .get_mut(key.as_str())
             .and_then(std::collections::VecDeque::pop_front)
         {
             used[at] = true;
-            covered[row] = true;
+            pairs[row] = Some((at, RowPairing::Equal));
         }
     }
-    for (row, line) in rows.iter().enumerate() {
-        if covered[row] {
-            continue;
-        }
-        let Some(pattern) = marked_row_pattern(&line_key(line), true) else {
-            continue;
-        };
-        if let Some(at) = (0..ocr.len()).find(|at| !used[*at] && pattern.is_match(&ocr[*at])) {
-            used[at] = true;
-            covered[row] = true;
-        }
+    let patterns: Vec<Option<regex::Regex>> = keys
+        .iter()
+        .zip(&pairs)
+        .map(|(key, pair)| pair.is_none().then(|| marked_row_pattern(key, true)).flatten())
+        .collect();
+    pair_free_rows(&mut pairs, &mut used, RowPairing::Equal, |row, at| {
+        patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at]))
+    });
+    if band {
+        let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
+        pair_free_rows(&mut pairs, &mut used, RowPairing::Formatted, |row, at| {
+            text[at] == keys[row]
+        });
+        pair_free_rows(&mut pairs, &mut used, RowPairing::Lacking, |row, at| {
+            lacks_only_marks(&text[at], &keys[row])
+        });
     }
-    let used_lines: Vec<usize> = (0..ocr.len()).filter(|at| used[*at]).map(|at| lines[at]).collect();
     let candidates = MisreadCandidates::new(ocr.iter().map(String::as_str));
     let mut pool = candidates.pool(&used);
-    let mut misread = Vec::new();
-    for (row, line) in rows.iter().enumerate() {
-        if covered[row] {
-            continue;
-        }
-        if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&line_key(line), true), row) {
-            misread.push(MisreadOcrRow::at_line(lines[at], &ocr[at], line_key(line)));
+    for (row, key) in keys.iter().enumerate() {
+        if pairs[row].is_none()
+            && let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(key, true), row)
+        {
+            pairs[row] = Some((at, RowPairing::Misread));
         }
     }
-    let rows: Vec<&str> = rows
-        .iter()
-        .zip(&covered)
-        .filter(|(_, covered)| !**covered)
-        .map(|(row, _)| *row)
-        .collect();
-    (RowsToRestore { rows, misread }, used_lines)
+    PairedRows {
+        rows,
+        pairs,
+        lines,
+        ocr,
+    }
+}
+/// Gives each row with no pair the first free OCR occurrence that `matches` it. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn pair_free_rows(
+    pairs: &mut [Option<(usize, RowPairing)>],
+    used: &mut [bool],
+    pairing: RowPairing,
+    matches: impl Fn(usize, usize) -> bool,
+) {
+    for (row, pair) in pairs.iter_mut().enumerate() {
+        if pair.is_some() {
+            continue;
+        }
+        if let Some(at) = (0..used.len()).find(|at| !used[*at] && matches(row, *at)) {
+            used[at] = true;
+            *pair = Some((at, pairing));
+        }
+    }
 }
 /// The native rows to put first on a page, and the OCR rows that misread one of them, which are
 /// not printed beside it. ~keep
@@ -1774,85 +1830,56 @@ pub(crate) fn band_layers(
         })
         .collect()
 }
-/// The key of a row without its Markdown formatting markers: a heading's leading `#` run, and the `*`
-/// and `_` runs of emphasis at each edge of a word (`line_key` already drops the cell delimiter).
-/// Punctuation, signs and combining marks stay, so `Budget -500` and `Budget +500` differ. ~keep
+/// The text an OCR row reads as Markdown, keyed as `line_key` keys it: paired emphasis, a heading marker
+/// and backslash escapes leave it. A row with any other Markdown construct keeps every character. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn unformatted_key(row: &str) -> String {
-    let key = line_key(row);
-    let mut words = key.split(' ').peekable();
-    words.next_if(|word| (1..=6).contains(&word.len()) && word.chars().all(|c| c == '#'));
-    words
-        .map(|word| word.trim_matches(|c| c == '*' || c == '_'))
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+fn markdown_text_key(key: &str) -> String {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut text = String::new();
+    for event in Parser::new(key) {
+        match event {
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Emphasis | Tag::Strong)
+            | Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Emphasis | TagEnd::Strong) => {}
+            Event::Text(part) => text.push_str(&part),
+            _ => return key.to_string(),
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// Whether `read` is `native` with only characters that are no letter or digit left out. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn lacks_only_marks(read: &str, native: &str) -> bool {
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let mut rest = native.chars();
+    let read_letters = letters(read);
+    !read_letters.is_empty() && read_letters == letters(native) && read.chars().all(|c| rest.any(|n| n == c))
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
-/// confirms the layer: the page holds only band text, so no body text can confirm it. An OCR row that
-/// equals a restored row once formatting markers leave both (`unformatted_key`) is that row read
-/// again and leaves the OCR text, so the band prints once. When that OCR row sits in a block of its own
-/// (a heading, a table cell), the block stays and the native row is not restored: the block already
-/// holds the row. An OCR line that an equal native row took is that row's, and no other row takes it. ~keep
+/// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and
+/// the native row prints. A block of its own keeps its row; it holds the native row only when it reads
+/// every character of it as Markdown text. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
-    let (mut restore, used_lines) = layer_lines_absent_and_ocr_lines_used(layer, ocr_text);
+    let paired = pair_layer_rows(layer, ocr_text, true);
+    let mut restore = RowsToRestore::default();
+    for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
+        let Some((at, pairing)) = *pair else {
+            restore.rows.push(*row);
+            continue;
+        };
+        if pairing == RowPairing::Equal {
+            continue;
+        }
+        if plain_rows.take(&paired.ocr[at]) {
+            restore.misread.push(paired.misread_row(at, row));
+        } else if pairing == RowPairing::Formatted {
+            continue;
+        }
+        restore.rows.push(*row);
+    }
     if restore.rows.is_empty() {
         return None;
     }
-    let ocr_rows: Vec<(usize, String)> = ocr_text
-        .lines()
-        .enumerate()
-        .map(|(at, line)| (at, line_key(line)))
-        .filter(|(_, key)| !key.is_empty())
-        .collect();
-    let misread_is_plain: Vec<bool> = restore.misread.iter().map(|row| plain_rows.take(&row.key)).collect();
-    let mut twins: Vec<MisreadOcrRow> = Vec::new();
-    // The OCR lines that equal native rows took are held already. ~keep
-    let mut held: Vec<usize> = used_lines;
-    let mut claimed: Vec<usize> = Vec::new();
-    let mut covered = vec![false; restore.rows.len()];
-    for (index, row) in restore.rows.iter().enumerate() {
-        let native_key = line_key(row);
-        let unformatted = unformatted_key(row);
-        if unformatted.is_empty() {
-            continue;
-        }
-        // A misread block of its own that equals the row but for formatting holds the row. ~keep
-        if let Some(read) = restore
-            .misread
-            .iter()
-            .enumerate()
-            .position(|(at, read)| read.native_key == native_key && !misread_is_plain[at] && !claimed.contains(&at))
-        {
-            claimed.push(read);
-            covered[index] = unformatted_key(&restore.misread[read].key) == unformatted;
-            continue;
-        }
-        if restore.misread.iter().any(|read| read.native_key == native_key)
-            || twins.iter().any(|read| read.native_key == native_key)
-        {
-            continue;
-        }
-        let taken =
-            |at: usize| held.contains(&at) || restore.misread.iter().chain(&twins).any(|read| read.line == Some(at));
-        if let Some((at, key)) = ocr_rows
-            .iter()
-            .find(|(at, key)| !taken(*at) && unformatted_key(key) == unformatted)
-        {
-            if plain_rows.take(key) {
-                twins.push(MisreadOcrRow::at_line(*at, key, native_key));
-            } else {
-                held.push(*at);
-                covered[index] = true;
-            }
-        }
-    }
-    let mut plain = misread_is_plain.into_iter();
-    restore.misread.retain(|_| plain.next().unwrap_or(false));
-    restore.misread.extend(twins);
-    let mut rows = covered.into_iter();
-    restore.rows.retain(|_| !rows.next().unwrap_or(false));
     // Each misread row took its plain row above: every row that remains is plain. ~keep
     layer_first_of(
         restore,
@@ -6000,3 +6027,7 @@ mod vlm_markdown_page_tests {
         );
     }
 }
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/band_rule_acceptance_tests.rs"]
+mod band_rule_acceptance_tests;

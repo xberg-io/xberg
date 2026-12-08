@@ -1,0 +1,230 @@
+//! Acceptance cases of the band-twin rule of a margin-only page that goes to OCR. A native band row is
+//! plain text: every character of it is source evidence. An OCR row is Markdown: paired emphasis, a
+//! heading marker, cell delimiters and backslash escapes are formatting. Each case declares how its OCR
+//! row was made from its native row, and the expected output follows from that declaration alone.
+
+use super::{PlainOcrRows, band_lines_to_put_first, text_with_layer_first};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
+                    Members agreed that the library needs new shelving before the spring.";
+
+/// How the OCR row of a case differs from its native row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Class {
+    /// The rows key alike as lines (`line_key` drops the cell delimiter): the OCR row holds the native row.
+    Equal,
+    /// Only Markdown formatting differs: the OCR row reads every character of the native row.
+    Format,
+    /// The native row holds a literal character that the OCR row lacks.
+    NativeExtra,
+    /// The OCR row holds a literal character, on a number token, that the native row lacks.
+    OcrExtra,
+}
+
+/// The block that holds the OCR row in the structured read of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// No structured read: every OCR row is plain.
+    Plain,
+    /// A plain OCR paragraph element.
+    Paragraph,
+    /// An OCR heading element: a block of its own.
+    Heading,
+}
+
+struct Case {
+    native: String,
+    ocr: String,
+    class: Class,
+}
+
+/// Rows of two unrelated kinds of document: a report's running header and a book's page foot.
+fn cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for p in ["Quarterly Review 2025", "Page 12 of 40"] {
+        let (first, rest) = p.split_once(' ').expect("two words");
+        let mut push = |native: String, ocr: String, class: Class| {
+            if native != ocr {
+                out.push(Case { native, ocr, class });
+            }
+        };
+        for ocr in [
+            format!("**{p}**"),
+            format!("*{p}*"),
+            format!("_{p}_"),
+            format!("__{p}__"),
+            format!("***{p}***"),
+            format!("# {p}"),
+            format!("**{first}** {rest}"),
+        ] {
+            push(p.to_string(), ocr, Class::Format);
+        }
+        push(p.to_string(), format!("| {p} |"), Class::Equal);
+        push(format!("{p}*"), format!("{p}\\*"), Class::Format);
+        push(format!("{p}*"), format!("**{p}\\***"), Class::Format);
+        for native in [
+            format!("{p}*"),
+            format!("{p}."),
+            format!("{p}_"),
+            format!("*{p}"),
+            format!("**{p}**"),
+            format!("{p} *"),
+        ] {
+            for ocr in [p.to_string(), format!("**{p}**")] {
+                push(native.clone(), ocr, Class::NativeExtra);
+            }
+        }
+        for ocr in [format!("{p}*"), format!("{p}."), format!("{p}\\*"), format!("{p}_")] {
+            push(p.to_string(), ocr, Class::OcrExtra);
+        }
+    }
+    out
+}
+
+/// The oracle: how many output lines equal the native row and the OCR row, for `k` copies of each.
+/// A plain OCR row leaves only when it adds nothing to the native row; a heading holds the native row
+/// only when it reads every character of it.
+fn expected(class: Class, kind: Kind, k: usize) -> (usize, usize) {
+    match (class, kind) {
+        (Class::Equal, _) | (Class::Format, Kind::Heading) => (0, k),
+        (Class::Format | Class::NativeExtra, Kind::Plain | Kind::Paragraph) => (k, 0),
+        (Class::NativeExtra, Kind::Heading) | (Class::OcrExtra, _) => (k, k),
+    }
+}
+
+fn structured(rows: &[&str], kind: Kind) -> InternalDocument {
+    let element_kind = match kind {
+        Kind::Heading => ElementKind::Heading { level: 1 },
+        _ => ElementKind::Paragraph,
+    };
+    let mut doc = InternalDocument::new("pdf");
+    for (row, element_kind) in rows
+        .iter()
+        .map(|row| (*row, element_kind))
+        .chain([(BODY, ElementKind::Paragraph)])
+    {
+        let mut element = InternalElement::text(element_kind, row, 0);
+        element.page = Some(1);
+        doc.push_element(element);
+    }
+    doc
+}
+
+/// The page text with the band rows put first, for native rows `layer` and OCR rows `ocr`.
+fn page_text(layer: &[&str], ocr: &[&str], kind: Kind) -> String {
+    let layer = layer.join("\n");
+    let read = format!("{}\n{BODY}", ocr.join("\n"));
+    let doc = structured(ocr, kind);
+    let plain = match kind {
+        Kind::Plain => PlainOcrRows::every(),
+        _ => PlainOcrRows::of_page(Some(&doc), Some(1)),
+    };
+    let first = band_lines_to_put_first(&layer, &read, plain);
+    first.map_or_else(|| read.clone(), |first| text_with_layer_first(&read, &first))
+}
+
+fn lines_equal(text: &str, row: &str) -> usize {
+    text.lines().filter(|line| line.trim() == row).count()
+}
+
+/// The kinds whose OCR rows are plain: a paragraph element is known as plain OCR text only with `pdf`.
+fn plain_kinds() -> Vec<Kind> {
+    let mut kinds = vec![Kind::Plain];
+    if cfg!(feature = "pdf") {
+        kinds.push(Kind::Paragraph);
+    }
+    kinds
+}
+
+#[test]
+fn bandacc_every_generated_case_matches_the_rule() {
+    let mut kinds = plain_kinds();
+    kinds.push(Kind::Heading);
+    let (mut rows, mut red) = (0, 0);
+    for (index, case) in cases().iter().enumerate() {
+        for &kind in &kinds {
+            for k in [1, 2] {
+                let text = page_text(&vec![case.native.as_str(); k], &vec![case.ocr.as_str(); k], kind);
+                let got = (lines_equal(&text, &case.native), lines_equal(&text, &case.ocr));
+                let want = expected(case.class, kind, k);
+                let body = text.contains("committee met") && text.contains("new shelving");
+                let verdict = if got == want && body { "GREEN" } else { "RED" };
+                rows += 1;
+                if verdict == "RED" {
+                    red += 1;
+                }
+                println!(
+                    "BANDACC case={index} kind={kind:?} k={k} class={:?} native={:?} ocr={:?} {}",
+                    case.class,
+                    case.native,
+                    case.ocr,
+                    format_args!("got={got:?} want={want:?} body={body} {verdict}")
+                );
+            }
+        }
+    }
+    println!("BANDACC-SUMMARY rows={rows} red={red}");
+    assert!(rows > 0, "no case ran");
+    assert_eq!(red, 0, "{red} of {rows} rows red");
+}
+
+#[test]
+fn bandacc_point1_a_native_footnote_marker_stays_beside_a_heading_that_lacks_it() {
+    let text = page_text(&["Total 500*"], &["Total 500"], Kind::Heading);
+    assert_eq!(
+        lines_equal(&text, "Total 500*"),
+        1,
+        "the native row keeps its marker: {text:?}"
+    );
+    assert_eq!(lines_equal(&text, "Total 500"), 1, "the heading stays: {text:?}");
+}
+
+#[test]
+fn bandacc_point2_two_repeated_native_rows_pair_with_two_repeated_formatted_rows() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Page 7", "Page 7"], &["**Page 7**", "**Page 7**"], kind);
+        assert_eq!(lines_equal(&text, "Page 7"), 2, "{kind:?}: {text:?}");
+        assert_eq!(
+            lines_equal(&text, "**Page 7**"),
+            0,
+            "{kind:?}: both twins leave: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn bandacc_point2_a_misread_and_a_formatted_twin_of_two_repeated_rows_both_leave() {
+    let text = page_text(&["Total 7", "Total 7"], &["Total: 7", "**Total 7**"], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Total 7"), 2, "{text:?}");
+    assert_eq!(lines_equal(&text, "Total: 7"), 0, "{text:?}");
+    assert_eq!(lines_equal(&text, "**Total 7**"), 0, "{text:?}");
+}
+
+#[test]
+fn bandacc_point2_an_equal_row_and_a_formatted_twin_of_two_repeated_rows() {
+    let text = page_text(&["Total 7", "Total 7"], &["Total 7", "**Total 7**"], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Total 7"), 2, "{text:?}");
+    assert_eq!(lines_equal(&text, "**Total 7**"), 0, "{text:?}");
+}
+
+#[test]
+fn bandacc_note_a_twin_that_lacks_the_native_trailing_period() {
+    let plain = page_text(&["Quarterly Review 2025."], &["Quarterly Review 2025"], Kind::Plain);
+    assert_eq!(lines_equal(&plain, "Quarterly Review 2025."), 1, "{plain:?}");
+    assert_eq!(
+        lines_equal(&plain, "Quarterly Review 2025"),
+        0,
+        "the OCR twin leaves: {plain:?}"
+    );
+    let heading = page_text(&["Quarterly Review 2025."], &["Quarterly Review 2025"], Kind::Heading);
+    assert_eq!(lines_equal(&heading, "Quarterly Review 2025."), 1, "{heading:?}");
+    assert_eq!(lines_equal(&heading, "Quarterly Review 2025"), 1, "{heading:?}");
+}
+
+#[test]
+fn bandacc_note_an_ocr_row_that_adds_a_trailing_period_stays() {
+    let text = page_text(&["Quarterly Review 2025"], &["Quarterly Review 2025."], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Quarterly Review 2025"), 1, "{text:?}");
+    assert_eq!(lines_equal(&text, "Quarterly Review 2025."), 1, "{text:?}");
+}
