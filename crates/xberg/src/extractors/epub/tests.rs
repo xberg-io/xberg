@@ -168,37 +168,49 @@ fn test_epub_full_dublin_core_metadata() {
     assert!(!additional.contains_key("cover_image"));
 }
 
-fn epub_with_two_chapters() -> Vec<u8> {
+fn epub_with_members(manifest: &str, spine: &str, members: &[(&str, &str)]) -> Vec<u8> {
+    let opf = format!(
+        r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier>id</dc:identifier><dc:title>Cap</dc:title><dc:language>en</dc:language></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>"#
+    );
     let mut bytes = Vec::new();
     {
         let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         archive.start_file("mimetype", stored).unwrap();
         std::io::Write::write_all(&mut archive, b"application/epub+zip").unwrap();
+        let container = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
         for (path, content) in [
-            (
-                "META-INF/container.xml",
-                br#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice(),
-            ),
-            (
-                "OEBPS/content.opf",
-                br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier>id</dc:identifier><dc:title>Two</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#.as_slice(),
-            ),
-            (
-                "OEBPS/one.xhtml",
-                br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First</p></body></html>"#.as_slice(),
-            ),
-            (
-                "OEBPS/two.xhtml",
-                br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second</p></body></html>"#.as_slice(),
-            ),
-        ] {
-            archive.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
-            std::io::Write::write_all(&mut archive, content).unwrap();
+            ("META-INF/container.xml", container),
+            ("OEBPS/content.opf", opf.as_str()),
+        ]
+        .into_iter()
+        .chain(members.iter().copied())
+        {
+            archive
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut archive, content.as_bytes()).unwrap();
         }
         archive.finish().unwrap();
     }
     bytes
+}
+
+fn epub_with_two_chapters() -> Vec<u8> {
+    epub_with_members(
+        r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="two.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/><itemref idref="c2"/>"#,
+        &[
+            (
+                "OEBPS/one.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First</p></body></html>"#,
+            ),
+            (
+                "OEBPS/two.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second</p></body></html>"#,
+            ),
+        ],
+    )
 }
 
 fn config_with_html_element_cap(max_html_elements: usize) -> ExtractionConfig {
@@ -233,6 +245,44 @@ async fn html_element_cap_is_shared_across_the_spine() {
                 .as_deref()
                 .and_then(|s| s.downcast_ref::<crate::extractors::security::SecurityError>()),
             Some(crate::extractors::security::SecurityError::TooManyHtmlElements { count: 12, max: 10 })
+        ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn html_element_cap_charges_a_navigation_document_that_is_not_extracted() {
+    let items: String = (0..20)
+        .map(|i| format!(r#"<li><a href="one.xhtml">Part {i}</a></li>"#))
+        .collect();
+    let nav = format!(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><h1>Contents</h1><ol>{items}</ol></nav></body></html>"#
+    );
+    let epub = epub_with_members(
+        r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="nav"/><itemref idref="c1"/>"#,
+        &[
+            ("OEBPS/nav.xhtml", nav.as_str()),
+            (
+                "OEBPS/one.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First</p></body></html>"#,
+            ),
+        ],
+    );
+
+    let error = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &config_with_html_element_cap(50))
+        .await
+        .expect_err("the navigation document alone exceeds a fifty-tag cap");
+    let crate::XbergError::Security { source, .. } = &error else {
+        panic!("expected a security error, got {error:?}");
+    };
+    assert!(
+        matches!(
+            source
+                .as_deref()
+                .and_then(|s| s.downcast_ref::<crate::extractors::security::SecurityError>()),
+            Some(crate::extractors::security::SecurityError::TooManyHtmlElements { max: 50, .. })
         ),
         "{error:?}"
     );

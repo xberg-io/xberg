@@ -40,6 +40,7 @@ struct ResolvedSpineDocument {
 struct SpineReadContext<'a> {
     limits: &'a crate::extractors::security::SecurityLimits,
     depth_limit: usize,
+    html_cap: &'a mut crate::extraction::html::HtmlElementCap,
     warnings: &'a mut Vec<ProcessingWarning>,
 }
 
@@ -109,7 +110,7 @@ fn read_spine_document(
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
     resolved: ResolvedSpineDocument,
     context: &mut SpineReadContext<'_>,
-) -> Option<EpubSpineDocument> {
+) -> crate::Result<Option<EpubSpineDocument>> {
     let raw_xhtml = match read_file_from_zip(archive, &resolved.file_path) {
         Ok(raw_xhtml) => raw_xhtml,
         Err(error) => {
@@ -120,10 +121,13 @@ fn read_spine_document(
                     resolved.file_path, resolved.idref, error
                 ),
             );
-            return None;
+            return Ok(None);
         }
     };
     let normalized_xhtml = normalize_xhtml(&raw_xhtml);
+    // Charged before any parse of the member (depth scan, head and navigation stripping), and for
+    // members dropped later as navigation or empty, since each of those builds a tree too.
+    context.html_cap.charge(&normalized_xhtml)?;
     if nesting_depth_exceeds(&normalized_xhtml, context.depth_limit) {
         push_epub_warning(
             context.warnings,
@@ -137,16 +141,16 @@ fn read_spine_document(
             .or_else(|| normalized_xhtml.find("<BODY"))
             .map_or(normalized_xhtml.as_str(), |start| &normalized_xhtml[start..]);
         let text = strip_html_tags(body);
-        return (!text.is_empty()).then(|| EpubSpineDocument {
+        return Ok((!text.is_empty()).then(|| EpubSpineDocument {
             file_path: resolved.file_path,
             xhtml: format!("<html><body><p>{}</p></body></html>", html_escape::encode_text(&text)),
-        });
+        }));
     }
     let render_xhtml = strip_embedded_media_elements(&strip_specialized_navigation_sections(&strip_document_head(
         &normalized_xhtml,
     )));
     if resolved.navigation_candidate && looks_like_navigation_document(&render_xhtml) {
-        return None;
+        return Ok(None);
     }
     let mut gate_budget = SecurityBudget::from_limits(context.limits);
     let chapter = extract_text_from_xhtml_reporting(&render_xhtml, &mut gate_budget);
@@ -160,12 +164,12 @@ fn read_spine_document(
         );
     }
     if chapter.text.is_empty() && !has_image_markup(&render_xhtml) {
-        return None;
+        return Ok(None);
     }
-    Some(EpubSpineDocument {
+    Ok(Some(EpubSpineDocument {
         file_path: resolved.file_path,
         xhtml: render_xhtml,
-    })
+    }))
 }
 
 /// Read all body documents from the EPUB archive and downgrade per-item I/O
@@ -177,6 +181,9 @@ pub(super) fn read_body_documents(
     limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<(Vec<EpubSpineDocument>, Vec<ProcessingWarning>)> {
     let depth_limit = SecurityBudget::from_limits(limits).depth_limit();
+    // One cap for the whole spine: the archive's compression lets a small EPUB carry far more
+    // markup than its size suggests.
+    let mut html_cap = crate::extraction::html::HtmlElementCap::new(limits);
     let mut documents = Vec::new();
     let mut warnings = Vec::new();
     let mut encrypted_count = 0usize;
@@ -192,9 +199,10 @@ pub(super) fn read_body_documents(
         let mut context = SpineReadContext {
             limits,
             depth_limit,
+            html_cap: &mut html_cap,
             warnings: &mut warnings,
         };
-        if let Some(document) = read_spine_document(archive, resolved, &mut context) {
+        if let Some(document) = read_spine_document(archive, resolved, &mut context)? {
             documents.push(document);
         }
     }

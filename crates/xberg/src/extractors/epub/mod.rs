@@ -795,13 +795,6 @@ impl InternalDocumentExtractor for EpubExtractor {
             content::read_body_documents(&mut archive, &package, &encrypted_members, &security_limits)?;
         processing_warnings.append(&mut body_warnings);
 
-        // One budget for the whole spine: every spine document is parsed into a DOM, and the
-        // archive's compression lets a small EPUB carry far more markup than its size suggests.
-        let mut html_cap = crate::extraction::html::HtmlElementCap::new(&security_limits);
-        for spine_doc in &spine_documents {
-            html_cap.charge(&spine_doc.xhtml)?;
-        }
-
         let metadata_map: AHashMap<Cow<'static, str>, serde_json::Value> = additional_metadata
             .into_iter()
             .map(|(k, v)| (Cow::Owned(k), v))
