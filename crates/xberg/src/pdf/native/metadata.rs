@@ -9,6 +9,8 @@ use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::{CommonPdfMetadata, PdfExtractionMetadata, PdfMetadata};
 use crate::types::{PageBoundary, PageInfo, PageStructure, PageUnitType};
 
+const NO_READABLE_PAGES: &str = "the page tree is damaged or empty; no pages could be read";
+
 /// What grading a document's pages for OCR routing needs: the grade reads every page again.
 pub(crate) struct ScanGrading<'a> {
     pub(crate) min_confidence: f64,
@@ -360,6 +362,11 @@ fn build_page_structure(doc: &mut NativeDocument, boundaries: &[PageBoundary], c
         .doc
         .page_count()
         .map_err(|e| PdfError::MetadataExtractionFailed(format!("Failed to get page count: {}", e)))?;
+
+    // Tracking writes one boundary per page, so none means the document has no page to read. ~keep
+    if total_count == 0 {
+        return Err(PdfError::InvalidPdf(NO_READABLE_PAGES.to_string()));
+    }
 
     if boundaries.is_empty() {
         return Err(PdfError::MetadataExtractionFailed(

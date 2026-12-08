@@ -112,6 +112,26 @@ impl IteratorGuard<'_> {
         }
         Ok(())
     }
+
+    /// Whether the iterator stands past the last block, as it does right after `Begin` on a page
+    /// that recognised no layout at all.
+    pub(crate) fn past_last_block(&self) -> bool {
+        let (mut left, mut top, mut right, mut bottom) = (0, 0, 0, 0);
+        // `PageIterator::Empty(RIL_BLOCK)` holds exactly when there is no current block, and
+        // `BoundingBox` reports it by returning false; the outputs are writable C ints. ~keep
+        // SAFETY: the guard keeps the iterator and its recognition result current. ~keep
+        let found = unsafe {
+            TessPageIteratorBoundingBox(
+                *self.raw,
+                TessPageIteratorLevel::RIL_BLOCK as c_int,
+                &mut left,
+                &mut top,
+                &mut right,
+                &mut bottom,
+            )
+        };
+        found == 0
+    }
 }
 
 ffi_extern! {

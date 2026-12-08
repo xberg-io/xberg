@@ -7,6 +7,10 @@
 
 use super::*;
 
+/// Keep placed text that is mostly unique; suppress it once half or more of it
+/// is also present in the non-placed text (a duplicate overlay). ~keep
+const MAX_DUP_FRACTION: f64 = 0.5;
+
 /// Text of one hold group, or of the page text that is not held, as the
 /// duplicate measure of `placed_text_kept` reads it.
 #[derive(Default, Clone)]
@@ -95,8 +99,22 @@ impl<'doc> TextExtractor<'doc> {
     /// Start the `/PlacedPDF` state of a char run: the page verdict from its own
     /// stream, and group numbers from the start, as in its verdict run.
     pub(super) fn begin_placed_page(&mut self, content_stream: &[u8]) {
-        self.placed_pdf_keep = Self::placed_pdf_text_dominates(content_stream);
         self.placed_hold_groups = 0;
+        self.open_placed_page_verdict(content_stream);
+    }
+
+    /// Set the page verdict for `/PlacedPDF` text. A page whose placed operands
+    /// hold no ASCII word opens a hold group for that text, judged by
+    /// `span_verdicts` on the decoded text (#3921).
+    pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
+        let verdict = Self::placed_pdf_text_dominates(content_stream);
+        self.placed_pdf_keep = verdict == Some(true);
+        self.placed_page_group = if verdict.is_none() {
+            self.placed_hold_groups += 1;
+            self.placed_hold_groups
+        } else {
+            0
+        };
     }
 
     /// Hold group of text emitted now (0 when it is not held), or `None` when
@@ -105,7 +123,11 @@ impl<'doc> TextExtractor<'doc> {
         if self.is_content_suppressed() {
             None
         } else if self.inside_placed_pdf && !self.placed_pdf_keep {
-            Some(self.placed_hold)
+            Some(if self.placed_hold == 0 {
+                self.placed_page_group
+            } else {
+                self.placed_hold
+            })
         } else {
             Some(0)
         }
@@ -202,11 +224,19 @@ impl<'doc> TextExtractor<'doc> {
             }
         }
         held.iter()
-            .map(|group| {
-                Self::placed_text_kept(group.chars, other.chars, || {
+            .enumerate()
+            .map(|(index, group)| {
+                let duplication = || {
                     let words = Self::text_duplication_fraction(&group.txt, &other.txt).unwrap_or(0.0);
                     words.max(Self::copied_line_fraction(&group.lines, &other.lines))
-                })
+                };
+                // The page scan passed the size gates on the operand bytes; only
+                // the duplicate test waited for the decoded text. ~keep
+                if index + 1 == self.placed_page_group as usize {
+                    duplication() < MAX_DUP_FRACTION
+                } else {
+                    Self::placed_text_kept(group.chars, other.chars, duplication)
+                }
             })
             .collect()
     }
@@ -239,6 +269,8 @@ impl<'doc> TextExtractor<'doc> {
         pass.mcid_scope_stack = self.mcid_scope_stack.clone();
         pass.extract_spans = true;
         pass.verdict_run = true;
+        // Opens the page group at the number the char run gave it. ~keep
+        pass.begin_placed_page(content_stream);
         pass.run_content_stream(content_stream)?;
         pass.flush_tj_span_buffer()?;
         let verdicts = pass.span_verdicts();
@@ -302,7 +334,7 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn is_content_suppressed(&self) -> bool {
         self.inside_excluded_layer
             || self.inside_excluded_ink
-            || (self.inside_placed_pdf && !self.placed_pdf_keep && self.placed_hold == 0)
+            || (self.inside_placed_pdf && !self.placed_pdf_keep && self.placed_hold == 0 && self.placed_page_group == 0)
     }
 
     /// Decide whether `/PlacedPDF` text should be kept (not suppressed) for a page.
@@ -328,13 +360,17 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// The scan reads the page stream only. A form with its own `/PlacedPDF` tag
     /// holds its placed text instead, judged by `span_verdicts`. ~keep
-    pub(super) fn placed_pdf_text_dominates(content_stream: &[u8]) -> bool {
+    ///
+    /// Returns `None` when gate 3 is reached and the placed operands hold no
+    /// ASCII word: they are character codes (one-byte codes above 127, or
+    /// Identity-H two-byte codes), and only their decoded text can show a copy.
+    pub(super) fn placed_pdf_text_dominates(content_stream: &[u8]) -> Option<bool> {
         // Escaped names must reach the parser, which decides whether the tag is PlacedPDF. ~keep
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
-            return false;
+            return Some(false);
         }
         let Ok(operators) = parse_content_stream(content_stream) else {
-            return false;
+            return Some(false);
         };
 
         let mut placed_stack: Vec<bool> = Vec::new();
@@ -388,36 +424,38 @@ impl<'doc> TextExtractor<'doc> {
                 _ => {}
             }
         }
+        if let Some(keep) = Self::placed_size_verdict(placed_chars, other_chars) {
+            return Some(keep);
+        }
         // The operands are encoded character codes, not text: under Identity-H the
         // bytes are two-byte CIDs and no ASCII word forms, so `None` is absence of
-        // evidence, not "not a duplicate". Fail closed (suppress) rather than emit
-        // every word twice. ~keep
-        Self::placed_text_kept(placed_chars, other_chars, || {
-            Self::text_duplication_fraction(&placed_txt, &other_txt).unwrap_or(1.0)
-        })
+        // evidence either way. The decoded text decides instead. ~keep
+        Self::text_duplication_fraction(&placed_txt, &other_txt).map(|duplication| duplication < MAX_DUP_FRACTION)
     }
 
     /// The keep/suppress gates of `placed_pdf_text_dominates`, for placed text
     /// judged against the non-placed text beside it.
     fn placed_text_kept(placed_chars: usize, other_chars: usize, duplication: impl FnOnce() -> f64) -> bool {
-        // A substantial placed body; below this a placed region is treated as a
-        // decorative figure, not the page's logical content. ~keep
-        const MIN_PLACED_CHARS: usize = 800;
-        // Keep placed text that is mostly unique; suppress it once half or more
-        // of it is also present in the non-placed text (a duplicate overlay). ~keep
-        const MAX_DUP_FRACTION: f64 = 0.5;
-
-        if placed_chars < MIN_PLACED_CHARS {
-            return false;
-        }
-        if other_chars.saturating_mul(3) < placed_chars {
-            return true;
-        }
         // Gate 3: placed text is substantial but the outside text is comparable
         // or larger. Keep it unless half or more of the placed text also appears
         // outside (a duplicate overlay). Tokenising here (behind gates 1 and 2)
         // keeps the common single-column path allocation-free. ~keep
-        duplication() < MAX_DUP_FRACTION
+        Self::placed_size_verdict(placed_chars, other_chars).unwrap_or_else(|| duplication() < MAX_DUP_FRACTION)
+    }
+
+    /// Gates 1 and 2 of `placed_text_kept`, or `None` when the duplicate test decides.
+    fn placed_size_verdict(placed_chars: usize, other_chars: usize) -> Option<bool> {
+        // A substantial placed body; below this a placed region is treated as a
+        // decorative figure, not the page's logical content. ~keep
+        const MIN_PLACED_CHARS: usize = 800;
+
+        if placed_chars < MIN_PLACED_CHARS {
+            return Some(false);
+        }
+        if other_chars.saturating_mul(3) < placed_chars {
+            return Some(true);
+        }
+        None
     }
 
     /// Fraction of the letters of `a` in lines that `b` shows as well. Each line of
