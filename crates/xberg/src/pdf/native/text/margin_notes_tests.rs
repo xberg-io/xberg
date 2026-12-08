@@ -901,3 +901,25 @@ fn justified_note_with_aligned_word_gaps_moves_whole() {
     gather(&spans, &mut order);
     assert_eq!(order, [0, 8, 10, 9, 12, 1, 2, 3, 4, 5, 6, 7, 11]);
 }
+
+/// [`line_numbers_beside_the_body_do_not_join_a_note_block`] set on a grid: the note's lines sit
+/// on the line numbers' baselines and both are tall enough for their lines to chain.
+#[test]
+fn line_numbers_on_the_note_baselines_stay_where_they_are() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..7 {
+        let mut number = span(&format!("{}", row + 1), 110.0, 670.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let before = vec![0, 1, 12, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 16, 6, 17, 7, 18, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}

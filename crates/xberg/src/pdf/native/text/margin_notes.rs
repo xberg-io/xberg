@@ -171,11 +171,12 @@ fn margin_columns(
 }
 
 /// Split `notes` into the columns they are set in: spans whose horizontal extents overlap or
-/// stand less than `MIN_TAB_STOP_GAP_EM` apart share a column, and a column every line of which
-/// lies on a line of the column beside it joins that column: a marker tabbed off a note's first
-/// line, or the second half of a justified note whose word gaps line up, is part of the note. A
-/// column of line numbers set off beside a note shares only some of its lines with the note and
-/// stays a column of its own. Each column keeps the spans in `notes` order.
+/// stand less than `MIN_TAB_STOP_GAP_EM` apart share a column. A column every line of which lies on
+/// a line of a lettered column beside it joins that column when it carries a letter itself or is
+/// one line: a marker tabbed off a note's first line, or the second half of a justified note whose
+/// word gaps line up, is part of the note. A column of line numbers set off beside a note stays a
+/// column of its own, and so does a note set on the numbers' baselines, which carries the letters
+/// the numbers lack. Each column keeps the spans in `notes` order.
 fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     let mut left_to_right = notes.to_vec();
     left_to_right.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
@@ -196,18 +197,21 @@ fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     for &index in notes {
         split[column_of[index]].push(index);
     }
-    let lies_on_lines_of = |column: &[usize], other: &[usize]| {
-        column.iter().all(|&a| {
+    let joins = |column: &[usize], other: &[usize]| {
+        let on_its_lines = column.iter().all(|&a| {
             other
                 .iter()
                 .any(|&b| (spans[a].bbox.y - spans[b].bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS)
-        })
+        });
+        on_its_lines && has_letter(spans, other) && (has_letter(spans, column) || line_count(spans, column) <= 1)
     };
-    while let Some(at) = (1..split.len())
-        .find(|&at| lies_on_lines_of(&split[at - 1], &split[at]) || lies_on_lines_of(&split[at], &split[at - 1]))
+    let mut from = 1;
+    while let Some(at) =
+        (from..split.len()).find(|&at| joins(&split[at - 1], &split[at]) || joins(&split[at], &split[at - 1]))
     {
         let right = split.remove(at);
         split[at - 1].extend(right);
+        from = at.saturating_sub(1).max(1);
     }
     let mut rank = vec![0; spans.len()];
     for (slot, &index) in notes.iter().enumerate() {
@@ -217,6 +221,24 @@ fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
         column.sort_by_key(|&index| rank[index]);
     }
     split
+}
+
+/// Whether a span of `column` carries a letter.
+fn has_letter(spans: &[TextSpan], column: &[usize]) -> bool {
+    column
+        .iter()
+        .any(|&index| spans[index].text.chars().any(char::is_alphabetic))
+}
+
+/// How many lines the spans of `column` sit on, by lower edge (`LINE_Y_TOLERANCE_PTS`).
+fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
+    let mut lower: Vec<f32> = column.iter().map(|&index| spans[index].bbox.y).collect();
+    lower.sort_by(f32::total_cmp);
+    lower
+        .windows(2)
+        .filter(|pair| pair[1] - pair[0] > super::LINE_Y_TOLERANCE_PTS)
+        .count()
+        + usize::from(!lower.is_empty())
 }
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
@@ -234,9 +256,7 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
         })
     };
     block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
-        && block
-            .iter()
-            .any(|&index| spans[index].text.chars().any(char::is_alphabetic))
+        && has_letter(spans, block)
         && !block.iter().any(|&index| runs_into_measure(&spans[index]))
 }
 
