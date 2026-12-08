@@ -113,7 +113,7 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
     else {
         return;
     };
-    let Some(pitch) = body_line_pitch(spans, &body_lines) else {
+    let Some(pitch) = body_line_pitch(spans, &body_lines, page_width) else {
         return;
     };
     let mut is_body = vec![false; spans.len()];
@@ -157,15 +157,44 @@ fn margin_columns(
             .copied()
             .filter(|&index| is_note[index] && (spans[index].bbox.right() < body_left) == side_is_left)
             .collect();
-        blocks.extend(
-            note_blocks(spans, &notes)
-                .into_iter()
-                .filter(|block| is_margin_column(spans, block, (body_left, body_right)))
-                .map(|block| (block, side_is_left)),
-        );
+        for column in note_columns(spans, &notes) {
+            blocks.extend(
+                note_blocks(spans, &column)
+                    .into_iter()
+                    .filter(|block| is_margin_column(spans, block, (body_left, body_right)))
+                    .map(|block| (block, side_is_left)),
+            );
+        }
     }
     blocks.sort_by(|(a, _), (b, _)| top_edge(spans, b).total_cmp(&top_edge(spans, a)));
     blocks
+}
+
+/// Split `notes` into the columns they are set in: spans whose horizontal extents overlap or
+/// stand less than `MIN_TAB_STOP_GAP_EM` apart share a column. A column of line numbers set off
+/// beside a note is a column of its own, not lines of the note. Each column keeps the spans in
+/// `notes` order.
+fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
+    let mut left_to_right = notes.to_vec();
+    left_to_right.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+    let mut column_of = vec![0; spans.len()];
+    let mut columns = 0;
+    let mut column_right = f32::NEG_INFINITY;
+    for &index in &left_to_right {
+        let span = &spans[index];
+        if columns == 0 || span.bbox.left() - column_right >= MIN_TAB_STOP_GAP_EM * span.font_size {
+            columns += 1;
+            column_right = span.bbox.right();
+        } else {
+            column_right = column_right.max(span.bbox.right());
+        }
+        column_of[index] = columns - 1;
+    }
+    let mut split = vec![Vec::new(); columns];
+    for &index in notes {
+        split[column_of[index]].push(index);
+    }
+    split
 }
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
@@ -279,22 +308,33 @@ fn body_font_size(spans: &[TextSpan]) -> Option<f32> {
         .map(|(_, size, _)| size)
 }
 
-/// The median step between the lower edge of each body line and that of the next body line below
-/// it that shares some of its width, when there are at least `MIN_PITCH_STEPS` of them. Pairing
-/// lines that share width measures each column on its own leading, so two columns set on
-/// offset baselines do not halve the pitch.
-fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine]) -> Option<f32> {
+/// The median step between the lower edge of each run of body text and that of the next run below
+/// it that shares some of its width, when there are at least `MIN_PITCH_STEPS` of them. A run is
+/// a stretch of a body line between tab stops (`line_has_tab_stop`) at least
+/// `MIN_BODY_LINE_WIDTH_FRACTION` of the page wide: a column's line, not a body-size table's
+/// cell, so table rows do not set the pitch. Pairing runs that share width measures each column
+/// on its own leading, so two columns set on offset baselines do not halve it.
+fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine], page_width: f32) -> Option<f32> {
     let lower = |line: &SpanLine| {
         line.iter()
             .map(|&index| spans[index].bbox.y)
             .fold(f32::INFINITY, f32::min)
     };
-    let mut steps: Vec<f32> = body_lines
+    let min_width = page_width * MIN_BODY_LINE_WIDTH_FRACTION;
+    let running: Vec<SpanLine> = body_lines
+        .iter()
+        .flat_map(|line| split_at_tab_stops(spans, line))
+        .filter(|run| {
+            let (left, right) = line_extent(spans, run);
+            right - left >= min_width
+        })
+        .collect();
+    let mut steps: Vec<f32> = running
         .iter()
         .enumerate()
         .filter_map(|(at, line)| {
             let (left, right) = line_extent(spans, line);
-            let below = body_lines[at + 1..].iter().find(|below| {
+            let below = running[at + 1..].iter().find(|below| {
                 let (below_left, below_right) = line_extent(spans, below);
                 below_left < right && below_right > left
             })?;
@@ -514,12 +554,33 @@ fn has_tab_stop(spans: &[TextSpan], paragraph: &[usize]) -> bool {
     let mut order = paragraph.to_vec();
     order.retain(|&index| span_has_ink(&spans[index]));
     order.sort_by(|&a, &b| spans[b].bbox.y.total_cmp(&spans[a].bbox.y));
-    super::group_into_lines(spans, &order).iter().any(|line| {
-        line.windows(2).any(|pair| {
-            let (left, right) = (&spans[pair[0]], &spans[pair[1]]);
-            right.bbox.left() - left.bbox.right() >= MIN_TAB_STOP_GAP_EM * left.font_size.max(right.font_size)
-        })
-    })
+    super::group_into_lines(spans, &order)
+        .iter()
+        .any(|line| line_has_tab_stop(spans, line))
+}
+
+/// Whether two consecutive spans of `line`, sorted left to right, stand at least
+/// `MIN_TAB_STOP_GAP_EM` apart.
+fn line_has_tab_stop(spans: &[TextSpan], line: &[usize]) -> bool {
+    line.windows(2)
+        .any(|pair| is_tab_stop(&spans[pair[0]], &spans[pair[1]]))
+}
+
+/// Whether `right`, the span after `left` on a line, stands at least `MIN_TAB_STOP_GAP_EM` from it.
+fn is_tab_stop(left: &TextSpan, right: &TextSpan) -> bool {
+    right.bbox.left() - left.bbox.right() >= MIN_TAB_STOP_GAP_EM * left.font_size.max(right.font_size)
+}
+
+/// `line`, sorted left to right, cut at each tab stop (`is_tab_stop`).
+fn split_at_tab_stops(spans: &[TextSpan], line: &[usize]) -> Vec<SpanLine> {
+    let mut runs: Vec<SpanLine> = Vec::new();
+    for (at, &index) in line.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if !is_tab_stop(&spans[line[at - 1]], &spans[index]) => run.push(index),
+            _ => runs.push(vec![index]),
+        }
+    }
+    runs
 }
 
 /// The span's upper edge on the page: `bbox.y` is its lower edge in PDF space, where `y` grows

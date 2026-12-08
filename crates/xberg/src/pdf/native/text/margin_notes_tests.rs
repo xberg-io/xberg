@@ -178,15 +178,8 @@ fn right_margin_note_goes_with_the_right_column_of_a_two_column_body() {
 }
 
 #[test]
-fn every_order_of_the_page_stays_a_permutation() {
-    let spans = page();
-    for shift in 0..INTERLEAVED.len() {
-        let mut order = INTERLEAVED.to_vec();
-        order.rotate_left(shift);
-        gather(&spans, &mut order);
-        order.reverse();
-        gather(&spans, &mut order);
-    }
+fn every_order_of_the_page_moves_only_whole_blocks() {
+    assert_every_order_moves_only_whole_blocks(&page(), &INTERLEAVED, &[&[8, 9, 10]]);
 }
 
 #[test]
@@ -319,28 +312,33 @@ fn caption_running_into_the_measure_is_not_a_note() {
     assert_eq!(order, before);
 }
 
+/// A narrow column whose lines reach the body's minimum width only on every third line, so
+/// two pitch steps 39pt long are all there is to measure the leading from, with a note narrow
+/// enough for that 150pt measure.
 #[test]
 fn note_beside_too_few_body_lines_to_measure_their_leading_stays_where_it_is() {
     let mut spans = vec![span("Section heading", 138.0, 700.0, 200.0, 16.0)];
-    for row in 0..3 {
+    for row in 0..7 {
+        let width = if row % 3 == 0 { 150.0 } else { 140.0 };
         spans.push(span(
             &format!("Body {row} {BODY_LINE}"),
             138.0,
             670.0 - row as f32 * 13.0,
-            380.0,
+            width,
             10.0,
         ));
     }
-    for row in 0..2 {
+    for row in 0..3 {
         spans.push(span(
             &format!("Note line {row}"),
-            40.0,
-            657.0 - row as f32 * 9.6,
-            88.0,
+            68.0,
+            631.0 - row as f32 * 9.6,
+            60.0,
             8.0,
         ));
     }
-    let before = vec![0, 1, 2, 4, 3, 5];
+    spans.push(span(&format!("Next {BODY_LINE}"), 138.0, 559.5, 140.0, 10.0));
+    let before = vec![0, 1, 2, 3, 4, 8, 5, 9, 6, 10, 7, 11];
     let mut order = before.clone();
     gather(&spans, &mut order);
     assert_eq!(order, before);
@@ -539,25 +537,127 @@ fn right_margin_note_moves_when_the_columns_baselines_are_offset() {
     assert_eq!(order, expected);
 }
 
-/// Run the pass over every rotation of `order` and its reverse.
-fn assert_every_order_stays_a_permutation(spans: &[TextSpan], order: &[usize]) {
+/// Run the pass over every rotation of `order` and its reverse, and check it moves nothing but
+/// the note `blocks`, each given top to bottom: every other span keeps its order, and each
+/// block either keeps its place among them or ends up as one run, top to bottom.
+fn assert_every_order_moves_only_whole_blocks(spans: &[TextSpan], order: &[usize], blocks: &[&[usize]]) {
     for shift in 0..order.len() {
         let mut rotated = order.to_vec();
         rotated.rotate_left(shift);
-        gather(spans, &mut rotated);
-        rotated.reverse();
-        gather(spans, &mut rotated);
+        for _ in 0..2 {
+            let before = rotated.clone();
+            gather(spans, &mut rotated);
+            assert_moves_only_whole_blocks(&before, &rotated, blocks);
+            rotated.reverse();
+        }
+    }
+}
+
+fn assert_moves_only_whole_blocks(before: &[usize], after: &[usize], blocks: &[&[usize]]) {
+    let in_a_block = |index: usize| blocks.iter().any(|block| block.contains(&index));
+    let view = |order: &[usize], block: &[usize]| -> Vec<usize> {
+        order
+            .iter()
+            .copied()
+            .filter(|&index| !in_a_block(index) || block.contains(&index))
+            .collect()
+    };
+    assert_eq!(
+        view(before, &[]),
+        view(after, &[]),
+        "only note blocks may move: {before:?} -> {after:?}"
+    );
+    for block in blocks {
+        let slots: Vec<usize> = block
+            .iter()
+            .map(|index| after.iter().position(|slot| slot == index).expect("a permutation"))
+            .collect();
+        let one_run_top_to_bottom = slots.windows(2).all(|pair| pair[1] == pair[0] + 1);
+        assert!(
+            one_run_top_to_bottom || view(before, block) == view(after, block),
+            "block {block:?} must stay put or move as one run: {before:?} -> {after:?}"
+        );
     }
 }
 
 #[test]
-fn every_order_of_the_pages_with_two_notes_stays_a_permutation() {
+fn every_order_of_the_pages_with_two_notes_moves_only_whole_blocks() {
+    let two_blocks: &[&[usize]] = &[&[11, 12, 13], &[14, 15, 16]];
     let one_side = paragraph_with_notes(&[(40.0, 88.0, 657.0), (40.0, 88.0, 592.0)]);
-    assert_every_order_stays_a_permutation(&one_side, &TWO_NOTES_INTERLEAVED);
+    assert_every_order_moves_only_whole_blocks(&one_side, &TWO_NOTES_INTERLEAVED, two_blocks);
     let both_sides = paragraph_with_notes(&[(525.0, 45.0, 657.0), (40.0, 88.0, 592.0)]);
-    assert_every_order_stays_a_permutation(&both_sides, &TWO_NOTES_INTERLEAVED);
+    assert_every_order_moves_only_whole_blocks(&both_sides, &TWO_NOTES_INTERLEAVED, two_blocks);
     let (columns, order) = two_columns_with_notes_in_both_margins();
-    assert_every_order_stays_a_permutation(&columns, &order);
+    assert_every_order_moves_only_whole_blocks(&columns, &order, &[&[14, 15, 16], &[17, 18, 19]]);
+}
+
+#[test]
+fn note_read_as_one_run_right_after_its_paragraph_stays_where_it_is() {
+    let spans = page();
+    let before: Vec<usize> = (0..12).collect();
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// A body-size table on 20pt rows above two paragraphs on 12pt leading 18pt apart, with a
+/// three-line note beside the second paragraph's second to fourth lines. Spans 0-29 are the
+/// table's cells, two a row, 30-35 the first paragraph, 36-42 the second, 43-45 the note.
+#[test]
+fn table_rows_do_not_widen_the_leading_a_paragraph_space_is_measured_against() {
+    let mut spans = Vec::new();
+    for row in 0..15 {
+        let y = 750.0 - row as f32 * 20.0;
+        spans.push(span(&format!("Cell {row} a"), 138.0, y, 100.0, 10.0));
+        spans.push(span(&format!("Cell {row} b"), 400.0, y, 118.0, 10.0));
+    }
+    for (top, lines) in [(450.0, 6), (372.0, 7)] {
+        for row in 0..lines {
+            spans.push(span(
+                &format!("Body {top} {row} {BODY_LINE}"),
+                138.0,
+                top - row as f32 * 12.0,
+                380.0,
+                10.0,
+            ));
+        }
+    }
+    for row in 0..3 {
+        spans.push(span(
+            &format!("Note line {row}"),
+            40.0,
+            360.0 - row as f32 * 9.6,
+            88.0,
+            8.0,
+        ));
+    }
+    let mut order: Vec<usize> = (0..38).chain([43, 38, 44, 39, 45]).chain(40..43).collect();
+    gather(&spans, &mut order);
+    let expected: Vec<usize> = (0..36).chain(43..46).chain(36..43).collect();
+    assert_eq!(order, expected);
+}
+
+/// [`page`] with a 60pt note and a column of 8pt line numbers (spans 12-18) set between it
+/// and the body, one beside each body line, read after its line.
+#[test]
+fn line_numbers_beside_the_body_do_not_join_a_note_block() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.width = 60.0;
+    }
+    for row in 0..7 {
+        spans.push(span(
+            &format!("{}", row + 1),
+            110.0,
+            670.0 - row as f32 * 13.0,
+            10.0,
+            8.0,
+        ));
+    }
+    let before = vec![0, 1, 12, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 16, 6, 17, 7, 18, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
 }
 
 /// Two columns of seven lines read column by column, each with a three-line note in its
