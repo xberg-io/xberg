@@ -1229,12 +1229,14 @@ impl PdfDocument {
         combining: char,
         anchors: AccentAnchors,
     ) {
-        use unicode_normalization::UnicodeNormalization;
-
         if let Some(letter) = previous.text.pop() {
-            let composed: String = [letter, combining].into_iter().nfc().collect();
-            if composed.chars().count() == 2 {
-                previous.char_widths.push(0.0);
+            let advance = previous.char_widths.pop();
+            let (composed, widths) =
+                Self::nfc_with_widths(&format!("{letter}{combining}"), &[advance.unwrap_or(0.0), 0.0]);
+            if advance.is_some() && widths.len() == composed.chars().count() {
+                previous.char_widths.extend(widths);
+            } else {
+                previous.char_widths.extend(advance);
             }
             previous.text.push_str(&composed);
         }

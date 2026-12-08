@@ -464,3 +464,19 @@ fn accent_fold_onto_a_decomposing_letter_keeps_one_advance_per_character() {
     assert_eq!(spans[0].text, "\u{915}\u{93c}\u{301}x");
     assert_eq!(spans[0].char_widths.len(), spans[0].text.chars().count());
 }
+
+/// An accent drawn back over a letter whose NFC decomposes (Devanagari qa) leaves the run
+/// before it one advance per character.
+#[test]
+fn accent_folded_into_a_decomposing_previous_letter_keeps_one_advance_per_character() {
+    let mut spans = vec![
+        measured_span("k\u{958}", &[90.0, 95.0], &[5.0, 6.0]),
+        measured_span("\u{b4}x", &[96.5, 101.0], &[3.0, 5.0]),
+    ];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans, &HashMap::new());
+
+    assert_eq!(spans[0].text, "k\u{915}\u{93c}\u{301}");
+    assert_eq!(spans[0].char_widths, [5.0, 6.0, 0.0, 0.0]);
+    assert_eq!(spans[1].text, "x");
+}
