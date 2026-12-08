@@ -514,3 +514,65 @@ fn shared_page_reads_hand_out_the_cached_page_and_owned_reads_stay_independent()
     );
     assert!(doc.get_page_shared(2).is_err(), "out-of-range index must still fail");
 }
+
+/// #3923: a page tree whose `/Pages` node is cut off before `endobj` is walked once per
+/// document, not once per `page_count` caller, so its recovery warnings are logged once.
+#[test]
+fn damaged_page_tree_is_counted_once_per_document() {
+    let pdf = b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj
+trailer<</Root 1 0 R/Size 4>>
+%%EOF
+"
+    .to_vec();
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let (first, first_events) = super::common::capture_events(|| doc.page_count().unwrap());
+    let first_warnings = first_events
+        .iter()
+        .filter(|event| event.level == tracing::Level::WARN)
+        .count();
+    assert_eq!(first, 1);
+    assert!(
+        first_warnings > 0,
+        "the damaged tree must be reported: {first_events:#?}"
+    );
+
+    let (later, later_events) =
+        super::common::capture_events(|| (doc.page_count().unwrap(), doc.page_count().unwrap()));
+    let later_warnings: Vec<_> = later_events
+        .iter()
+        .filter(|event| event.level == tracing::Level::WARN)
+        .collect();
+    assert_eq!(later, (1, 1));
+    assert!(
+        later_warnings.is_empty(),
+        "a repeated count must not walk the tree again: {later_warnings:#?}"
+    );
+}
+
+/// #3923: the page `get_page` recovers from a broken tree also has a reference, so the renderer's
+/// annotation lookup reaches the same page instead of failing on the broken `/Pages` node.
+#[test]
+fn damaged_page_tree_page_ref_matches_the_recovered_page() {
+    let pdf = b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj
+trailer<</Root 1 0 R/Size 4>>
+%%EOF
+"
+    .to_vec();
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    assert_eq!(doc.page_count().unwrap(), 1);
+    assert_eq!(doc.get_page_ref(0).unwrap(), ObjectRef::new(3, 0));
+    assert_eq!(
+        *doc.get_page_shared(0).unwrap(),
+        doc.load_object(ObjectRef::new(3, 0)).unwrap()
+    );
+    assert!(doc.get_annotations(0).unwrap().is_empty());
+    assert!(doc.get_page_ref(1).is_err());
+}
