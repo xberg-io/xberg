@@ -254,8 +254,9 @@ fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
 /// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, no line of it runs on
 /// into the measure in its own size on its own baseline, and no more than half its lines share
-/// a baseline with other text in the same margin. A block whose lines do is a column of a
-/// table set in the margin (GH#1742), its cells level with the cells beside them.
+/// a baseline with other lettered text in the same margin. A block whose lines do is a column of
+/// a table set in the margin (GH#1742), its cells level with the cells beside them; a column of
+/// line numbers beside a note is not.
 fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
     let (block_left, block_right) = line_extent(spans, block);
     let side_is_left = block_right < body_left;
@@ -267,10 +268,14 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
     let lines_level_with_margin_text = lines
         .iter()
         .filter(|line| {
-            let lower = spans[line[0]].bbox.y;
+            let lower = line
+                .iter()
+                .map(|&index| spans[index].bbox.y)
+                .fold(f32::INFINITY, f32::min);
             spans.iter().enumerate().any(|(index, other)| {
                 !in_block[index]
                     && span_has_ink(other)
+                    && other.text.chars().any(char::is_alphabetic)
                     && (other.bbox.y - lower).abs() <= super::LINE_Y_TOLERANCE_PTS
                     && if side_is_left {
                         other.bbox.right() < body_left

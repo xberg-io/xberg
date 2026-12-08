@@ -995,3 +995,54 @@ fn table_column_in_the_margin_is_not_a_note() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+/// [`page`] on a 13pt grid with a column of line numbers (spans 12-18) set in the margin left of
+/// the note, one on each body baseline. The numbers are not lettered text: a note whose every
+/// line sits level with one is still a note, not a table column.
+#[test]
+fn note_level_with_line_numbers_in_its_margin_moves() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..7 {
+        let mut number = span(&format!("{}", row + 1), 10.0, 670.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let mut order = vec![0, 12, 1, 13, 8, 2, 14, 9, 3, 15, 10, 4, 16, 5, 17, 6, 18, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(
+        order,
+        [0, 12, 8, 9, 10, 1, 13, 2, 14, 3, 15, 4, 16, 5, 17, 6, 18, 7, 11]
+    );
+}
+
+/// A four-line note (spans 8-10 and 12) on a 13pt grid with a label in the margin left of it
+/// level with each of its first two lines (spans 13 and 14), kept from joining the note by a
+/// third label above it (span 15). Half its lines level with margin text is not yet a table
+/// column.
+#[test]
+fn note_with_half_its_lines_level_with_margin_text_moves() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    let mut fourth = span("Note line 3", 40.0, 618.0, 60.0, 8.5);
+    fourth.bbox.height = 9.0;
+    spans.push(fourth);
+    for y in [657.0, 644.0, 700.0] {
+        let mut label = span("label", 10.0, y, 20.0, 8.5);
+        label.bbox.height = 9.0;
+        spans.push(label);
+    }
+    let mut order = vec![0, 15, 1, 13, 8, 2, 14, 9, 3, 10, 4, 12, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 15, 8, 9, 10, 12, 1, 13, 2, 14, 3, 4, 5, 6, 7, 11]);
+}
