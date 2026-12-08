@@ -600,7 +600,21 @@ fn test_pdf_truncated() {
 >>
 endobj";
 
-    assert_rejected_as_invalid_pdf(truncated_pdf);
+    // The header and catalog parse, so the open succeeds; the catalog has no /Pages, so
+    // reading the page tree is what rejects it.
+    let config = ExtractionConfig::default();
+    let error = extract_bytes_document_blocking(truncated_pdf, "application/pdf", &config)
+        .expect_err("must be rejected as invalid");
+    assert!(
+        matches!(error, XbergError::Parsing { .. }),
+        "expected a Parsing error, got: {error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("the page tree is damaged or empty; no pages could be read (Catalog missing /Pages entry)"),
+        "error must name the missing page tree, got: {error}"
+    );
 }
 
 #[test]

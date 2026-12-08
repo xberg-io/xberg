@@ -334,19 +334,19 @@ fn should_return_rather_than_abort_when_page_tree_chain_exceeds_the_depth_cap() 
     // still recovers the single leaf page. ~keep
     assert_eq!(doc.page_count().unwrap(), 1, "page_count must degrade, not abort");
 
-    let page = doc.get_page(0).expect("get_page must degrade to the scanning fallback");
-    assert!(
-        !page.as_dict().unwrap().contains_key("MediaBox"),
-        "the page was recovered by scanning, so the root's inheritable /MediaBox is NOT merged \
-         - this is what distinguishes the capped walk from the control below"
+    // The capped walk skips the over-deep branch, so both lookups recover the chain's leaf
+    // from the scan (#3948). ~keep
+    let leaf = ObjectRef::new((2 + levels) as u32, 0);
+    assert_eq!(
+        doc.get_page_ref(0).expect("get_page_ref must degrade to the scan"),
+        leaf
     );
-
-    let page_ref_error = doc.get_page_ref(0).expect_err("get_page_ref has no scanning fallback");
-    assert!(
-        matches!(page_ref_error, Error::InvalidPdf(_)),
-        "expected the tree walk to run out of kids, got {:?}",
-        page_ref_error
+    let page = doc.get_page(0).expect("get_page must degrade to the scan");
+    assert_eq!(
+        page.as_dict().unwrap().get("Parent"),
+        Some(&Object::Reference(ObjectRef::new((1 + levels) as u32, 0)))
     );
+    assert!(doc.get_page_ref(1).is_err());
 
     // GH#1755: collect_page_refs (objects.rs) used to be the one page-tree walker that
     // propagated RecursionLimitExceeded with `?` instead of skipping the offending

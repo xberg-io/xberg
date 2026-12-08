@@ -2,7 +2,10 @@
 //!
 //! - [`extract_ruled_tables`] — strict and relaxed Lines-strategy passes that
 //!   share the same page words and ruling paths. The strict pass requires at least
-//!   three columns and the relaxed pass catches two-column bordered tables.
+//!   three columns and the relaxed pass catches two-column bordered tables. The
+//!   same pass collects, apart from the ruled tables, the tables a tagged PDF's
+//!   structure tree declares outside every ruled region; the heuristic pass still
+//!   runs on their pages and keeps only candidates clear of them.
 //! - [`extract_tables_heuristic`] — text-layer fallback that reuses the same
 //!   spatial reconstruction the layout-detection path uses, but without
 //!   requiring layout hints. Catches tables that xberg_native_pdf's grid detector
@@ -182,6 +185,9 @@ impl TablePagePaths {
 
 pub(crate) struct RuledTableExtraction {
     pub(crate) tables: Vec<NativeTable>,
+    /// Tables a tagged PDF's structure tree declares outside every ruled region. They leave
+    /// their page open to the heuristic pass, which keeps only candidates clear of them.
+    pub(crate) tagged: Vec<NativeTable>,
     pub(crate) warnings: Vec<ProcessingWarning>,
     pub(crate) recovered_only: HashMap<u32, BoundingBox>,
 }
@@ -199,6 +205,11 @@ impl RuledTableExtraction {
         self.recovered_only
             .get(&table.page_number)
             .is_none_or(|ruled| disjoint_table_bounds(table.bounding_box, Some(*ruled)))
+            && self
+                .tagged
+                .iter()
+                .filter(|entry| entry.table.page_number == table.page_number)
+                .all(|entry| disjoint_table_bounds(table.bounding_box, entry.table.bounding_box))
     }
 }
 
@@ -267,6 +278,7 @@ pub(crate) fn extract_ruled_tables(
     let mut bordered = Vec::new();
     let mut strict_warnings = Vec::new();
     let mut recovered_only = HashMap::new();
+    let mut tagged = Vec::new();
     let mut bordered_warnings = Vec::new();
     for page_idx in 0..page_count {
         let _page_span =
@@ -330,6 +342,12 @@ pub(crate) fn extract_ruled_tables(
                         recovered_only.insert(page_number, bounds);
                     }
                 }
+                let ruled_bounds: Vec<_> = strict[strict_start..]
+                    .iter()
+                    .chain(&bordered[bordered_start..])
+                    .map(|entry| entry.table.bounding_box)
+                    .collect();
+                append_tagged_tables(doc, page_idx, &ruled_bounds, &mut tagged, &mut strict_warnings);
                 let covered = (strict.len() > strict_start || bordered.len() > bordered_start)
                     && !recovered_only.contains_key(&page_number);
                 if !covered {
@@ -352,9 +370,67 @@ pub(crate) fn extract_ruled_tables(
     strict_warnings.extend(bordered_warnings);
     Ok(RuledTableExtraction {
         tables: strict,
+        tagged,
         warnings: strict_warnings,
         recovered_only,
     })
+}
+
+/// Append the tables the page's structure tree declares (ISO 32000-1:2008 §14.8.4.3.4) where no
+/// ruled table of the page lies. A ruled detection keeps its region because it recovers merged
+/// cells from the rules, while the structure parser does not read `/ColSpan` or `/RowSpan`.
+fn append_tagged_tables(
+    doc: &NativeDocument,
+    page_idx: usize,
+    ruled_bounds: &[Option<BoundingBox>],
+    tables: &mut Vec<NativeTable>,
+    warnings: &mut Vec<ProcessingWarning>,
+) {
+    let page_number = (page_idx + 1) as u32;
+    let tagged = match doc.doc.extract_tagged_tables(page_idx) {
+        Ok(tagged) => tagged,
+        Err(error) => {
+            tracing::warn!(
+                page = page_idx,
+                "xberg_native_pdf tagged table extraction failed: {error}"
+            );
+            warnings.push(tagged_table_extraction_failure_warning(page_number, &error));
+            return;
+        }
+    };
+    for extracted in tagged {
+        let bounding_box = extracted.bbox.map(|rect| BoundingBox {
+            x0: rect.x as f64,
+            y0: rect.y as f64,
+            x1: (rect.x + rect.width) as f64,
+            y1: (rect.y + rect.height) as f64,
+        });
+        // Without a box the table cannot claim its cells' text from the page's prose. ~keep
+        if !bounding_box.is_some_and(finite_table_bounds)
+            || !ruled_bounds
+                .iter()
+                .all(|ruled| disjoint_table_bounds(bounding_box, *ruled))
+        {
+            continue;
+        }
+        let (cells, markdown, grid) = convert_extracted_table(&extracted);
+        if markdown.trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
+            continue;
+        }
+        tables.push(NativeTable {
+            complete_leading_header: complete_leading_header(&extracted),
+            table: Table {
+                cells,
+                markdown,
+                page_number,
+                bounding_box,
+                ..Default::default()
+            },
+            grid,
+            scripts: None,
+            source_members: None,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -886,6 +962,17 @@ fn bordered_table_extraction_failure_warning(page_number: u32, error: &xberg_nat
         message: std::borrow::Cow::Owned(format!(
             "bordered table extraction failed for page {page_number}: {error}; bordered tables on \
              this page were skipped"
+        )),
+    }
+}
+
+/// Build the `ProcessingWarning` for a page whose structure-tree tables could not be read.
+fn tagged_table_extraction_failure_warning(page_number: u32, error: &xberg_native_pdf::Error) -> ProcessingWarning {
+    ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("pdf_tables"),
+        message: std::borrow::Cow::Owned(format!(
+            "tagged table extraction failed for page {page_number}: {error}; tagged tables on this page \
+             were skipped"
         )),
     }
 }

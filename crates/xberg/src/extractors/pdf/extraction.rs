@@ -830,6 +830,7 @@ pub(crate) fn extract_all_from_native_document(
                         tracing::warn!("xberg_native_pdf ruled table extraction failed: {error}");
                         crate::pdf::native::table::RuledTableExtraction {
                             tables: Vec::new(),
+                            tagged: Vec::new(),
                             warnings: vec![
                                 table_stage_failure_warning("native", &error),
                                 table_stage_failure_warning("bordered", &error),
@@ -879,6 +880,20 @@ pub(crate) fn extract_all_from_native_document(
                         )
                     })
                     .unzip();
+                // A tagged table is declared by the producer, not drawn: it follows the ruled
+                // tables, keeps `ruled` false, and is complete, so no heuristic fragment is
+                // stitched onto it. ~keep
+                for entry in ruled.tagged {
+                    combined.push(entry.table);
+                    native_grids.push(NativeTableMetadata {
+                        ruled: false,
+                        complete_table: true,
+                        grid: entry.grid,
+                        scripts: entry.scripts,
+                        complete_leading_header: entry.complete_leading_header,
+                        source_members: entry.source_members,
+                    });
+                }
                 let hierarchy_segments = match hierarchy_segments {
                     Ok(extraction) => {
                         let table_count = extraction.tables.len();
