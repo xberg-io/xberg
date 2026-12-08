@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Weak};
 
 pub(crate) use crate::cache::MutexExt;
@@ -946,14 +946,23 @@ pub struct PdfDocument {
     /// Page object cache keyed by page index to avoid re-traversing the page tree.
     /// The page tree structure is static (§7.7.3.2), so pages can be safely cached.
     /// Mutex provides interior mutability for `&self` read-path methods.
-    page_cache: Mutex<HashMap<usize, Arc<Object>>>,
-    /// Whether the bulk page tree walk has been attempted (successful or not).
-    /// Prevents re-walking the tree on every cache miss for malformed PDFs.
-    page_cache_populated: AtomicBool,
+    /// Also records the generation whose bulk page tree walk was attempted (successful or not),
+    /// which prevents re-walking the tree on every cache miss for malformed PDFs.
+    page_cache: Mutex<pages::PageCache>,
+    /// Moved on by `authenticate` when it clears `page_cache`, so a page read that started before
+    /// it does not store a page decoded under the old state afterwards.
+    page_cache_generation: AtomicU64,
     /// The visible page count once [`PdfDocument::page_count`] has read it, so a damaged page tree
     /// is walked, recovered and reported once per document rather than once per caller (#3923).
     /// Cleared when authentication changes what the page tree decrypts to.
     page_count_cache: Mutex<Option<usize>>,
+    /// The pages a lookup falls back to when the page tree cannot be walked: those the tree still
+    /// reaches, then every other page a scan of the objects finds. Built once per document under
+    /// this lock, so each fallback neither rescans nor repeats its warnings (#3947).
+    recovered_page_refs: Mutex<Option<Arc<Vec<ObjectRef>>>>,
+    /// The page-tree recovery warnings already logged for this document. Every page lookup walks the
+    /// tree again, so a damaged node would otherwise be reported once per lookup (#3947).
+    page_tree_reports: Mutex<HashSet<String>>,
     /// Cached object offsets from full file scan (built on first xref miss).
     /// Maps object number to byte offset in file.
     scanned_object_offsets: Mutex<Option<HashMap<u32, u64>>>,

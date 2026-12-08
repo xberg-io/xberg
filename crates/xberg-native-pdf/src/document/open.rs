@@ -332,9 +332,11 @@ impl PdfDocument {
             mc_actualtext_mcids: Mutex::new(HashMap::new()),
             script_baselines: Mutex::new(HashMap::new()),
             table_elements_cache: Mutex::new(None),
-            page_cache: Mutex::new(HashMap::new()),
-            page_cache_populated: AtomicBool::new(false),
+            page_cache: Mutex::new(pages::PageCache::default()),
+            page_cache_generation: AtomicU64::new(0),
             page_count_cache: Mutex::new(None),
+            recovered_page_refs: Mutex::new(None),
+            page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
             xref_reconstructed,
@@ -741,7 +743,17 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            // The page tree may decrypt to something else: drop every page read from it. The count
+            // is cleared after the generation moves on, so a count read before either stored first
+            // and is cleared here or fails the generation check in `cache_page_count`. ~keep
+            {
+                let mut page_cache = self.page_cache.lock_or_recover();
+                *page_cache = pages::PageCache::default();
+                self.page_cache_generation.fetch_add(1, Ordering::AcqRel);
+            }
             *self.page_count_cache.lock_or_recover() = None;
+            *self.recovered_page_refs.lock_or_recover() = None;
+            self.page_tree_reports.lock_or_recover().clear();
             // Every per-page result read before authentication came from
             // undecrypted streams or an empty encrypted-page read. Both caches
             // now refuse a read that started before this clear, so no later read
