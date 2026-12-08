@@ -3766,6 +3766,9 @@ fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
             if pos < data.len() {
                 pos += 1;
             }
+        } else if data[pos] == b'%' {
+            // A comment runs to the end of its line: a `>>` or `(` in it neither closes nor opens. ~keep
+            pos = skip_ws(&data[pos..]).map_or(pos + 1, |(rest, _)| data.len() - rest.len());
         } else {
             pos += 1;
         }
@@ -6834,6 +6837,59 @@ mod tests {
         assert_marked_content_cases(&cases);
     }
 
+    /// A `%` comment inside the properties runs to the end of its line, so a `>>` in it does not close
+    /// the properties, and the operator text after that `>>` is not an operator. The prescan of a large
+    /// stream and the parse of a small one both read the comment as the lexer does.
+    #[test]
+    fn test_prescan_marked_content_comment_in_the_properties_holds_a_close() {
+        let comments = [
+            ">>",
+            ">> BDC",
+            ">> q",
+            ">> /X BMC",
+            ">> Q",
+            ">> BT",
+            ">> 2 0 0 2 0 0 cm",
+        ];
+        let tails: Vec<(String, String)> = comments
+            .iter()
+            .map(|c| {
+                let tail = format!("1 0 0 1\n4 4.29 cm /P << /MCID 1 % {c}\n>> BDC\n{MARKED_TEXT}");
+                (format!("comment {c:?}"), tail)
+            })
+            .collect();
+        let cases: Vec<_> = tails
+            .iter()
+            .map(|(name, tail)| (name.clone(), tail.clone(), "P", true))
+            .collect();
+        assert_marked_content_cases(&cases);
+
+        let state_ops = |ops: Vec<Operator>| -> Vec<Operator> {
+            ops.into_iter()
+                .take_while(|op| !matches!(op, Operator::BeginText))
+                .filter(|op| {
+                    is_marked_content_begin(op)
+                        || matches!(op, Operator::Cm { .. } | Operator::SaveState | Operator::RestoreState)
+                })
+                .collect()
+        };
+        let failures: Vec<String> = tails
+            .iter()
+            .filter_map(|(name, tail)| {
+                let want = state_ops(parse_content_stream(tail.as_bytes()).unwrap());
+                let got = state_ops(prescan_ops(tail.as_bytes()));
+                (got != want).then(|| format!("{name}, small stream: want {want:?}, got {got:?}"))
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} of {} cases failed:\n{}",
+            failures.len(),
+            tails.len(),
+            failures.join("\n")
+        );
+    }
+
     /// The operands of the marked-content operator start after the operator before them, also when
     /// that operator is an inline image, `'` or `"`, and the long operands of that operator then lie
     /// outside the window.
@@ -8094,6 +8150,13 @@ mod tests {
     #[test]
     fn test_skip_dict_raw_with_hex_string() {
         let data = b"<< /K <4142> >>";
+        let result = skip_dict_raw(data, 0);
+        assert_eq!(result, Some(data.len()));
+    }
+
+    #[test]
+    fn test_skip_dict_raw_with_comment() {
+        let data = b"<< /K 1 % >> (\n/L 2 % >>\r>>";
         let result = skip_dict_raw(data, 0);
         assert_eq!(result, Some(data.len()));
     }
