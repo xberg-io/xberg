@@ -145,7 +145,8 @@
 /// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
 /// Invalidate cached PDFs whose spacing tilde opening a word became an accent, and element results that lost their list items (#3925, #3924). ~keep
 /// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 42;
+/// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 43;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
