@@ -137,8 +137,14 @@
 /// Invalidate cached PDFs whose middle-dot separated lines were read as list items (#3905). ~keep
 /// Invalidate cached PDFs whose middle-dot separated lines and German date lines were read as lists (#3905, #3904). ~keep
 /// Invalidate cached HTML, EPUB and email results that lacked the HTML conversion's warnings, such as nodes skipped past the depth limit (#3919). ~keep
+/// Invalidate cached PDFs whose paragraphs set apart by space-after at a loose line pitch were merged (#3906). ~keep
+/// Invalidate cached PDFs that dropped a page's placed region shown in codes holding no ASCII word (#3921). ~keep
+/// Invalidate cached PDFs with a damaged page tree whose recovered page could not be rendered for OCR or read for annotations (#3923). ~keep
+/// Invalidate cached PDFs whose bullet items placed a short first word over the next word (#3927). ~keep
+/// Invalidate cached PDFs whose tagged tables were not read from the structure tree and whose closed ruled grids were rejected as prose (#3903). ~keep
+/// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
 /// Invalidate cached PDFs whose spacing tilde opening a word became an accent, and element results that lost their list items (#3925, #3924). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 38;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -1755,11 +1755,39 @@ fn push_paragraph_element_by_kind(
             end: text.len() as u32,
             kind: AnnotationKind::Bold,
         });
-        push_text_with_inline_math(builder, text, annotations.into_iter().collect(), page, bbox)
+        push_paragraph_text(builder, para, text, annotations.into_iter().collect(), page, bbox)
     } else {
         let (text, annotations) = get_annotated_text(para);
-        push_text_with_inline_math(builder, &text, annotations, page, bbox)
+        push_paragraph_text(builder, para, &text, annotations, page, bbox)
     }
+}
+
+/// Push a paragraph's text, reading inline math in it unless a typewriter font sets the whole
+/// paragraph. TeX sets a formula's letters in a math font and code in a typewriter face, so
+/// `int x = 512;` in CMTT is code whatever its relations read as (#3929).
+fn push_paragraph_text(
+    builder: &mut InternalDocumentBuilder,
+    para: &PdfParagraph,
+    text: &str,
+    annotations: Vec<TextAnnotation>,
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
+    if is_typewriter_paragraph(para) && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
+        return builder.push_paragraph(text, annotations, page, bbox);
+    }
+    push_text_with_inline_math(builder, text, annotations, page, bbox)
+}
+
+/// Whether a monospace font sets every segment of `para` that carries text.
+fn is_typewriter_paragraph(para: &PdfParagraph) -> bool {
+    let mut segments = para
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .filter(|segment| !segment.text.trim().is_empty())
+        .peekable();
+    segments.peek().is_some() && segments.all(|segment| segment.is_monospace)
 }
 
 /// Push a paragraph, writing `$..$` around each inline math run in `text`.

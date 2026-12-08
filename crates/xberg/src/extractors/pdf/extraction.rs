@@ -618,6 +618,8 @@ fn retain_segments_inside_page_margins(
 fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
+        // A malformed document is reported as itself, with the typed error as the source. ~keep
+        error @ crate::pdf::error::PdfError::InvalidPdf(_) => error.into(),
         error => crate::XbergError::Parsing {
             message: format!("xberg_native_pdf text extraction failed: {error}"),
             source: None,
@@ -826,6 +828,7 @@ pub(crate) fn extract_all_from_native_document(
                         tracing::warn!("xberg_native_pdf ruled table extraction failed: {error}");
                         crate::pdf::native::table::RuledTableExtraction {
                             tables: Vec::new(),
+                            tagged: Vec::new(),
                             warnings: vec![
                                 table_stage_failure_warning("native", &error),
                                 table_stage_failure_warning("bordered", &error),
@@ -875,6 +878,20 @@ pub(crate) fn extract_all_from_native_document(
                         )
                     })
                     .unzip();
+                // A tagged table is declared by the producer, not drawn: it follows the ruled
+                // tables, keeps `ruled` false, and is complete, so no heuristic fragment is
+                // stitched onto it. ~keep
+                for entry in ruled.tagged {
+                    combined.push(entry.table);
+                    native_grids.push(NativeTableMetadata {
+                        ruled: false,
+                        complete_table: true,
+                        grid: entry.grid,
+                        scripts: entry.scripts,
+                        complete_leading_header: entry.complete_leading_header,
+                        source_members: entry.source_members,
+                    });
+                }
                 let hierarchy_segments = match hierarchy_segments {
                     Ok(extraction) => {
                         let table_count = extraction.tables.len();

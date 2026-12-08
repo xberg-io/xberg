@@ -764,7 +764,11 @@ impl PdfDocument {
             // forward window. Unlike an all-or-nothing contiguous match, a single
             // unmatched glyph (an inserted word-boundary space, a ligature split,
             // a combining mark) no longer discards the whole span — such glyphs
-            // are interpolated below so `char_x_offsets` still fills every index. ~keep
+            // are interpolated below so `char_x_offsets` still fills every index.
+            // A space skips only spaces: the span merger inserts a word-boundary
+            // space the char stream lacks, and letting it reach the next real
+            // space past `AU` left `AU` unmatched and stamped it over the next
+            // word (#3927). ~keep
             let line = |j: usize| &accurate[row[j] as usize];
             // `row` ascends by `safe_float_cmp` (NaN last), so `origin_x < left`
             // holds on a prefix; the first glyph past it is the first at or right
@@ -782,6 +786,9 @@ impl PdfDocument {
                 let mut j = li;
                 let mut steps = 0;
                 while j < row.len() && steps < 6 {
+                    if g.is_whitespace() && !line(j).char.is_whitespace() {
+                        break;
+                    }
                     if line(j).char == g {
                         assigned[k] = Some(line(j).origin_x);
                         li = j + 1;
