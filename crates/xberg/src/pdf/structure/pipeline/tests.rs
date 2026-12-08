@@ -9776,8 +9776,9 @@ fn compute_paragraph_gap_ys_breaks_one_line_paragraphs_at_the_top_of_a_page() {
 }
 
 /// Five one-line paragraphs with space-after below a wrapped paragraph, as in a list of
-/// opening hours. Their lines end well short of the column the paragraph above fills, so
-/// the run of 23.1pt advances is space-after, not the pitch of one block.
+/// opening hours. Their lines end well short of the column the paragraph above fills, before
+/// words that would have fit, so the run of 23.1pt advances is space-after, not the pitch of
+/// one block.
 #[test]
 fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
     let short = |text: &str, y: f32, width: f32| {
@@ -9786,8 +9787,9 @@ fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
         segment
     };
     let segments = vec![
-        seg_at("The office is open on the following days", 56.8, 700.0, 12.0, false),
-        seg_at("and closed on public holidays:", 56.8, 683.9, 12.0, false),
+        seg_at("The office is open on the following days and", 56.8, 716.1, 12.0, false),
+        seg_at("closed on public holidays and between the", 56.8, 700.0, 12.0, false),
+        seg_at("holidays at the end of the year:", 56.8, 683.9, 12.0, false),
         short("Monday 8 to 12", 660.8, 90.0),
         short("Tuesday 8 to 12 and 14 to 18", 637.7, 120.0),
         short("Wednesday 8 to 12", 614.6, 105.0),
@@ -9803,12 +9805,7 @@ fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
 /// 35.5pt past the paragraph above, the only other lines of their column. Each still fills that
 /// column, so the block is one paragraph.
 #[test]
-fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
-    let measured = |text: &str, y: f32, width: f32| {
-        let mut segment = seg_at(text, 72.0, y, 10.0, false);
-        segment.width = width;
-        segment
-    };
+fn compute_paragraph_gap_ys_keeps_a_block_of_sentences_past_the_column_edge_together() {
     let segments = vec![
         measured(
             "The office opens at eight in the morning and closes at noon on",
@@ -9853,6 +9850,197 @@ fn sized(text: &str, x: f32, y: f32, width: f32) -> SegmentData {
     segment
 }
 
+fn measured(text: &str, y: f32, width: f32) -> SegmentData {
+    let mut segment = seg_at(text, 72.0, y, 10.0, false);
+    segment.width = width;
+    segment
+}
+
+/// GH#3943's block with one sentence ending 33pt short of the column edge, before a next word
+/// (24.3pt with its space) that would have fit: most lines fill, so the block stays one
+/// paragraph.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
+    let segments = vec![
+        measured(
+            "The office opens at eight in the morning and closes at noon on",
+            720.0,
+            276.3,
+        ),
+        measured(
+            "weekdays. Visitors bring a valid identity card and the letter",
+            704.0,
+            257.3,
+        ),
+        measured("they received by post.", 688.0, 97.3),
+        measured(
+            "Waiting times are longest on Monday, so a later day is quicker.",
+            665.0,
+            274.0,
+        ),
+        measured("Appointments can be booked online or by phone.", 642.0, 243.3),
+        measured(
+            "Forms are available in the entrance hall and on the web site.",
+            619.0,
+            266.0,
+        ),
+        measured(
+            "Parking is free for the first hour and costs a small fee after.",
+            596.0,
+            270.0,
+        ),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only the space after the tight paragraph: {gaps:?}");
+}
+
+/// Five one-line entries (150-175pt) above a two-line note whose first line is 160pt wide:
+/// that line is the only wrapped line of the column and does not show where it ends, so the
+/// entries ending around it are not a block.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_entries_around_a_lone_wrapped_line() {
+    let segments = vec![
+        sized("Monday from eight to twelve o'clock", 56.8, 700.0, 150.0),
+        sized("Tuesday from eight to six in the evening", 56.8, 676.9, 175.0),
+        sized("Wednesday from eight to twelve noon", 56.8, 653.8, 160.0),
+        sized("Thursday from two to six in the evening", 56.8, 630.7, 170.0),
+        sized("Friday from eight to eleven o'clock", 56.8, 607.6, 155.0),
+        sized("Closed on public holidays and between", 56.8, 584.5, 160.0),
+        sized("Christmas and New Year.", 56.8, 568.4, 100.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// The same entries above an address set with forced line breaks: of its continued lines only
+/// the first runs out of room, the second ends before a word that would have fit, so the
+/// address sets no edge either.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_entries_above_lines_broken_by_hand() {
+    let segments = vec![
+        sized("Monday from eight to twelve o'clock", 56.8, 700.0, 150.0),
+        sized("Tuesday from eight to six in the evening", 56.8, 676.9, 175.0),
+        sized("Wednesday from eight to twelve noon", 56.8, 653.8, 160.0),
+        sized("Thursday from two to six in the evening", 56.8, 630.7, 170.0),
+        sized("Friday from eight to eleven o'clock", 56.8, 607.6, 155.0),
+        sized("Town Hall, Market Square 1, ground floor", 56.8, 584.5, 160.0),
+        sized("12345 Springfield", 56.8, 568.4, 70.0),
+        sized("Room 104", 56.8, 552.3, 40.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// A ragged block below a full-measure paragraph: its lines end 30-50pt short of the
+/// paragraph's edge before words too long to fit there, so the block fills that column and
+/// stays one paragraph.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_ragged_block_together_below_a_wider_paragraph() {
+    let segments = vec![
+        sized(
+            "The office opens at eight in the morning and closes at noon on weekdays, and on",
+            56.8,
+            716.1,
+            450.0,
+        ),
+        sized(
+            "Thursdays it stays open until six in the evening for people who work during the",
+            56.8,
+            700.0,
+            445.0,
+        ),
+        sized("day and cannot come in the morning.", 56.8, 683.9, 200.0),
+        sized(
+            "Visitors bring a valid identity card and the letter they received by",
+            56.8,
+            660.8,
+            415.0,
+        ),
+        sized(
+            "registered post. Waiting times are longest on Monday, so a later",
+            56.8,
+            637.7,
+            400.0,
+        ),
+        sized(
+            "weekday is usually quicker. Appointments can be booked online, by",
+            56.8,
+            614.6,
+            410.0,
+        ),
+        sized(
+            "telephone, or at the front desk on the ground floor of the main",
+            56.8,
+            591.5,
+            395.0,
+        ),
+        sized("administrative building.", 56.8, 568.4, 140.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only the space after the paragraph above: {gaps:?}");
+}
+
+/// Lines ending 32-40pt past a 200pt column edge, more than 15% of its width: they did not run
+/// out of room in that column, so their run is not a block.
+#[test]
+fn compute_paragraph_gap_ys_breaks_lines_ending_past_the_column_overshoot() {
+    let segments = vec![
+        seg_at("The office is open on the following days and", 56.8, 716.1, 12.0, false),
+        seg_at("closed on public holidays and between the", 56.8, 700.0, 12.0, false),
+        sized("holidays at the end of the year:", 56.8, 683.9, 140.0),
+        sized("Monday from eight in the morning until twelve noon", 56.8, 660.8, 236.0),
+        sized(
+            "Tuesday from eight in the morning until six at night",
+            56.8,
+            637.7,
+            240.0,
+        ),
+        sized(
+            "Wednesday from eight in the morning until noon only",
+            56.8,
+            614.6,
+            232.0,
+        ),
+        sized(
+            "Thursday from two in the afternoon until six at night",
+            56.8,
+            591.5,
+            238.0,
+        ),
+        sized("Friday from eight in the morning until eleven only", 56.8, 568.4, 234.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+/// A run in which half the lines fill is not a block: most of them must.
+#[test]
+fn compute_paragraph_gap_ys_breaks_a_run_in_which_half_the_lines_fill() {
+    let segments = vec![
+        seg_at("The office is open on the following days and", 56.8, 716.1, 12.0, false),
+        seg_at("closed on public holidays and between the", 56.8, 700.0, 12.0, false),
+        sized("holidays at the end of the year:", 56.8, 683.9, 140.0),
+        sized("Monday from eight in the morning until twelve noon", 56.8, 660.8, 200.0),
+        sized(
+            "Tuesday from eight in the morning until six at night",
+            56.8,
+            637.7,
+            200.0,
+        ),
+        sized("Wednesday 8 to 12", 56.8, 614.6, 90.0),
+        sized("Thursday 14 to 18", 56.8, 591.5, 90.0),
+        sized("Friday 8 to 11", 56.8, 568.4, 80.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
 /// Five one-line paragraphs with space-after at the top of a page, then a short indented
 /// two-line note at the 16.1pt pitch. The one-liners are the widest lines on the page and no
 /// line outside their run shares their left edge, so they must not fill against themselves.
@@ -9872,8 +10060,8 @@ fn compute_paragraph_gap_ys_measures_fill_against_lines_outside_the_run() {
     assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
-/// Wide one-line paragraphs above an indented note as wide as they are: the note does not
-/// share their left edge, so it sets no column edge for them to fill.
+/// Wide one-line paragraphs above an indented note as wide as they are, with two wrapped
+/// lines: the note does not share their left edge, so it sets no column edge for them to fill.
 #[test]
 fn compute_paragraph_gap_ys_measures_fill_against_lines_at_the_run_left_edge() {
     let segments = vec![
@@ -9882,8 +10070,9 @@ fn compute_paragraph_gap_ys_measures_fill_against_lines_at_the_run_left_edge() {
         sized("Wednesday from eight in the morning to noon", 56.8, 653.8, 190.0),
         sized("Thursday from two in the afternoon to six", 56.8, 630.7, 198.0),
         sized("Friday from eight in the morning to eleven", 56.8, 607.6, 192.0),
-        sized("Closed on public holidays and Sundays,", 90.0, 584.5, 160.0),
-        sized("and between Christmas and New Year.", 90.0, 568.4, 166.0),
+        sized("Closed on public holidays and Sundays, and", 90.0, 584.5, 166.0),
+        sized("between Christmas and New Year, except for", 90.0, 568.4, 166.0),
+        sized("urgent passport matters.", 90.0, 552.3, 90.0),
     ];
 
     let gaps = compute_paragraph_gap_ys(&segments);
@@ -9937,9 +10126,8 @@ fn compute_paragraph_gap_ys_keeps_a_narrow_column_block_together_below_a_wide_ti
     );
 }
 
-/// The opening hours above a two-line note at the same left edge. The note's short first line
-/// is the only edge in the column, and the one-liners end well past it, so they did not run out
-/// of room in that column.
+/// The opening hours above a two-line note at the same left edge. The note's first line is the
+/// only line of the column that wraps, and one line does not show where the column ends.
 #[test]
 fn compute_paragraph_gap_ys_breaks_one_line_paragraphs_wider_than_their_column_edge() {
     let segments = vec![
@@ -9984,26 +10172,24 @@ fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_flush_left_wide_title
     assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
 }
 
-/// A line of the column whose run reports no finite right edge sets no edge.
+/// A wrapped line of the column whose run reports no finite right edge sets no edge; the other
+/// wrapped lines of its paragraph still do.
 #[test]
 fn compute_paragraph_gap_ys_keeps_a_block_together_beside_a_line_without_a_finite_edge() {
-    let unbounded = sized("Visitor information", 56.8, 740.0, f32::INFINITY);
+    let unbounded = sized("Visitor information for the main office:", 56.8, 716.1, f32::INFINITY);
 
     let gaps = compute_paragraph_gap_ys(&narrow_column_with_a_loose_block_below(unbounded));
-    assert_eq!(
-        gaps.len(),
-        2,
-        "below the first line and above the loose block: {gaps:?}"
-    );
+    assert_eq!(gaps.len(), 1, "above the loose block: {gaps:?}");
 }
 
 /// The opening hours with one entry long enough to reach the column edge: one filled line does
-/// not make the run a block, every line above its advances must fill.
+/// not make the run a block, most lines above its advances must fill.
 #[test]
 fn compute_paragraph_gap_ys_breaks_a_run_in_which_one_line_fills() {
     let segments = vec![
-        seg_at("The office is open on the following days", 56.8, 700.0, 12.0, false),
-        seg_at("and closed on public holidays:", 56.8, 683.9, 12.0, false),
+        seg_at("The office is open on the following days and", 56.8, 716.1, 12.0, false),
+        seg_at("closed on public holidays and between the", 56.8, 700.0, 12.0, false),
+        seg_at("holidays at the end of the year:", 56.8, 683.9, 12.0, false),
         sized("Monday 8 to 12", 56.8, 660.8, 90.0),
         sized(
             "Tuesday 8 to 12 and 14 to 18, with late opening until 20",
