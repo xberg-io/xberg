@@ -925,3 +925,72 @@ fn zero_width_accent_composes_with_its_letter() {
         ["c\u{e1}", "fe"]
     );
 }
+
+/// A zero-width accent at the boundary of two letters is drawn at the next letter's origin,
+/// so it composes with that letter, not with the one ending there.
+#[test]
+fn zero_width_accent_at_a_letter_boundary_composes_with_the_next_letter() {
+    let spans = vec![
+        measured_span("ca", &[90.0, 95.0], &[5.0, 5.56]),
+        measured_span("\u{b4}e", &[100.56, 100.56], &[0.0, 5.56]),
+    ];
+
+    assert_eq!(
+        composed(
+            spans.clone(),
+            &anchored(1, (100.56, 0.0), (100.56, 5.56), Some((95.0, 5.56)))
+        ),
+        ["ca", "\u{e9}"]
+    );
+    assert_eq!(composed(spans, &HashMap::new()), ["ca", "\u{e9}"]);
+}
+
+/// A zero-width `~` that a text move carries to the next word widens the run's box past its
+/// advances; without the page's chars that gap shows it is not over the letter.
+#[test]
+fn zero_width_tilde_moved_to_its_word_stays_a_character() {
+    let mut span = measured_span(
+        "~half",
+        &[100.0, 105.84, 111.4, 116.96, 119.18],
+        &[0.0, 5.56, 5.56, 2.22, 2.78],
+    );
+    span.bbox = crate::geometry::Rect::new(100.0, 98.93, 21.96, 8.5);
+
+    assert_eq!(composed(vec![span], &HashMap::new()), ["~half"]);
+}
+
+/// A zero-width `~` followed by a `TJ` kern to the word advances the pen by the kern, with
+/// or without the page's chars.
+#[test]
+fn zero_width_tilde_kerned_to_its_word_stays_a_character() {
+    let spans = vec![measured_span(
+        "~half",
+        &[100.0, 105.84, 111.4, 116.96, 119.18],
+        &[5.84, 5.56, 5.56, 2.22, 2.78],
+    )];
+    let chars = vec![
+        page_char('~', 100.0, 98.93, 0.0, 0.0),
+        page_char('h', 105.84, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(composed(spans.clone(), &anchors), ["~half"]);
+    assert_eq!(composed(spans, &HashMap::new()), ["~half"]);
+}
+
+/// Folding an accent into the next letter also composes the rest of the run, keeping one
+/// advance per character.
+#[test]
+fn accent_fold_composes_the_rest_of_the_run() {
+    let mut spans = vec![measured_span(
+        "\u{b4}Ecafe\u{301}",
+        &[100.0, 100.0, 106.67, 111.67, 117.23, 120.01, 125.57],
+        &[3.33, 6.67, 5.0, 5.56, 2.78, 5.56, 0.0],
+    )];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans, &HashMap::new());
+
+    assert_eq!(spans[0].text, "\u{c9}caf\u{e9}");
+    assert_eq!(spans[0].char_widths, [6.67, 5.0, 5.56, 2.78, 5.56]);
+}

@@ -913,13 +913,22 @@ impl PdfDocument {
             let in_step = Self::glyph_advances(span).is_some();
             let rest_start = d.len_utf8() + base.len_utf8();
             let letter: String = [base, combining].into_iter().nfc().collect();
+            let mut widths = Vec::new();
             if in_step {
-                span.char_widths.remove(0);
+                widths.push(span.char_widths[1]);
                 if letter.chars().count() == 2 {
-                    span.char_widths.insert(1, 0.0);
+                    widths.push(0.0);
                 }
             }
-            span.text = letter + &span.text[rest_start..];
+            let rest_widths = span.char_widths.get(2..).filter(|_| in_step).unwrap_or_default();
+            let (rest, rest_widths) = Self::nfc_with_widths(&span.text[rest_start..], rest_widths);
+            if in_step && rest_widths.len() == rest.chars().count() {
+                widths.extend(rest_widths);
+                span.char_widths = widths;
+            } else if in_step {
+                span.char_widths.clear();
+            }
+            span.text = letter + &rest;
             span.char_x_offsets.clear();
         }
 
@@ -1077,6 +1086,45 @@ impl PdfDocument {
         anchors
     }
 
+    /// NFC `text`, carrying one advance per character through: a letter composed with its
+    /// marks takes their advances, and each mark left combining keeps none of its own. With
+    /// no advances, or text that only composes across letters, the advances come back empty.
+    fn nfc_with_widths(text: &str, widths: &[f32]) -> (String, Vec<f32>) {
+        use unicode_normalization::UnicodeNormalization;
+        use unicode_normalization::char::canonical_combining_class;
+
+        if unicode_normalization::is_nfc(text) {
+            return (text.to_owned(), widths.to_vec());
+        }
+        let composed: String = text.nfc().collect();
+        if widths.len() != text.chars().count() {
+            return (composed, Vec::new());
+        }
+        let mut clusters: Vec<(String, f32)> = Vec::new();
+        for (glyph, width) in text.chars().zip(widths) {
+            match clusters.last_mut() {
+                Some((cluster, advance)) if canonical_combining_class(glyph) != 0 => {
+                    cluster.push(glyph);
+                    *advance += width;
+                }
+                _ => clusters.push((glyph.to_string(), *width)),
+            }
+        }
+        let mut joined = String::with_capacity(composed.len());
+        let mut advances = Vec::with_capacity(widths.len());
+        for (cluster, advance) in clusters {
+            let start = joined.len();
+            joined.extend(cluster.nfc());
+            advances.push(advance);
+            advances.extend(std::iter::repeat_n(0.0, joined[start..].chars().count() - 1));
+        }
+        if joined == composed {
+            (composed, advances)
+        } else {
+            (composed, Vec::new())
+        }
+    }
+
     fn is_horizontal(span: &crate::layout::TextSpan) -> bool {
         span.rotation_degrees == 0.0 && span.wmode == 0
     }
@@ -1130,11 +1178,14 @@ impl PdfDocument {
         // Kerning anywhere in a run moves its box against its advances, so only a pen taken
         // back by the accent itself shows that a word-opening `~` sits over a letter. A `TJ`
         // kern equal to the accent's width leaves float noise, not a zero advance. ~keep
-        let pen_taken_back = mark_advance <= 0.02 * span.font_size.max(1.0);
-        if span.text.starts_with(|mark: char| mark.is_ascii()) {
-            return pen_taken_back;
-        }
+        let tolerance = 0.02 * span.font_size.max(1.0);
+        let pen_taken_back = mark_advance <= tolerance;
         let total: f32 = advances.iter().sum();
+        if span.text.starts_with(|mark: char| mark.is_ascii()) {
+            // A gap moved by `Td`/`Tm` widens the box without an advance of its own, so a
+            // zero-width `~` that a move takes to the next word is not over a letter. ~keep
+            return pen_taken_back && span.bbox.width - total <= tolerance;
+        }
         pen_taken_back || total - span.bbox.width >= 0.5 * mark_advance
     }
 
@@ -1161,8 +1212,13 @@ impl PdfDocument {
         let (letter_x, letter_width) = anchors
             .previous_letter
             .unwrap_or((previous.bbox.x + previous.bbox.width - letter_advance, letter_advance));
+        // A zero-width accent at the boundary between two letters is drawn at the next
+        // letter's origin, so the previous letter's box stops short of its right edge. ~keep
+        let tolerance = 0.02 * span.font_size.max(1.0);
+        let before_boundary = mark_width > tolerance || mark_x < letter_x + letter_width - tolerance;
         same_line
             && previous.text.chars().next_back().is_some_and(char::is_alphabetic)
+            && before_boundary
             && Self::accent_centred_over(mark_x, mark_width, letter_x, letter_width, span.font_size)
     }
 
