@@ -106,6 +106,16 @@ pub struct SecurityLimits {
     // `Option<usize>` maps cleanly to None/nil/null/undefined everywhere, so the field now
     // generates instead of being skipped.
     pub max_pages: Option<usize>,
+
+    /// Maximum number of elements in an HTML document (1,000,000).
+    ///
+    /// Checked before conversion with a linear pre-scan that counts start tags (`<` followed by
+    /// an ASCII letter) without building a DOM. The count is approximate and errs high: a
+    /// start-tag-shaped run inside a comment, CDATA section, `<script>` or `<style>` is counted
+    /// too, and implied elements (`<html>`, `<body>`) are not. Conversion memory grows with the
+    /// element count (roughly 0.9 KB per element), so this bounds the peak for large or hostile
+    /// pages. Enforced for HTML documents (`extractors::html`) only.
+    pub max_html_elements: usize,
 }
 
 impl Default for SecurityLimits {
@@ -121,6 +131,7 @@ impl Default for SecurityLimits {
             max_xml_depth: 1024,
             max_table_cells: 100_000,
             max_pages: None,
+            max_html_elements: 1_000_000,
         }
     }
 }
@@ -211,6 +222,14 @@ pub enum SecurityError {
         max: usize,
     },
 
+    /// HTML document has too many elements
+    TooManyHtmlElements {
+        /// Approximate number of elements (start tags) in the document.
+        count: usize,
+        /// Configured maximum element count.
+        max: usize,
+    },
+
     /// An archive entry could not be read, so its declared sizes could not be
     /// counted towards the archive limits. Reported rather than skipped: an
     /// unaccounted entry makes every aggregate total untrustworthy.
@@ -271,6 +290,14 @@ impl std::fmt::Display for SecurityError {
                     f,
                     "Document has too many pages: {} (max: {}). Raise `security_limits.max_pages` \
                      if this document is legitimate, or split it before extraction.",
+                    count, max
+                )
+            }
+            SecurityError::TooManyHtmlElements { count, max } => {
+                write!(
+                    f,
+                    "HTML document has too many elements: {} (max: {}). Raise \
+                     `security_limits.max_html_elements` if this document is legitimate.",
                     count, max
                 )
             }

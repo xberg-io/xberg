@@ -89,6 +89,38 @@ fn test_too_many_pages_display_names_the_limit() {
 }
 
 #[test]
+fn test_default_max_html_elements() {
+    assert_eq!(SecurityLimits::default().max_html_elements, 1_000_000);
+}
+
+#[test]
+fn test_limits_omitting_max_html_elements_deserialize_to_the_default() {
+    let limits: SecurityLimits =
+        serde_json::from_str(r#"{"max_table_cells": 7}"#).expect("a config without the field still parses");
+    assert_eq!(limits.max_table_cells, 7);
+    assert_eq!(limits.max_html_elements, 1_000_000);
+
+    let round_tripped: SecurityLimits =
+        serde_json::from_str(&serde_json::to_string(&limits).expect("serialize")).expect("deserialize");
+    assert_eq!(round_tripped.max_html_elements, 1_000_000);
+    assert_eq!(round_tripped.max_table_cells, 7);
+}
+
+#[test]
+fn test_too_many_html_elements_display_names_the_limit() {
+    let message = SecurityError::TooManyHtmlElements {
+        count: 2_000_001,
+        max: 1_000_000,
+    }
+    .to_string();
+    assert_eq!(
+        message,
+        "HTML document has too many elements: 2000001 (max: 1000000). Raise \
+         `security_limits.max_html_elements` if this document is legitimate."
+    );
+}
+
+#[test]
 fn test_string_growth_validator_basic() {
     let mut v = StringGrowthValidator::new(100);
     assert!(v.check_append(50).is_ok());
