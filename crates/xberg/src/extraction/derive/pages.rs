@@ -1614,6 +1614,8 @@ fn observe_literal_page(
 /// An element without geometry is kept with a zero bounding box rather than
 /// discarded (#75): backends that report text without word boxes (VLM OCR, hOCR
 /// without `bbox` properties) would otherwise lose their recognised text entirely.
+/// An element without a confidence keeps a `0.0` recognition placeholder and is marked
+/// so confidence aggregates skip it instead of averaging that zero in (#3968).
 pub(crate) fn build_ocr_elements(doc: &InternalDocument) -> Option<Vec<OcrElement>> {
     let ocr_elems: Vec<OcrElement> = doc
         .elements
@@ -1621,20 +1623,23 @@ pub(crate) fn build_ocr_elements(doc: &InternalDocument) -> Option<Vec<OcrElemen
         .filter_map(|elem| {
             if let ElementKind::OcrText { level } = elem.kind {
                 let geometry = elem.ocr_geometry.clone().unwrap_or_default();
-                let confidence = elem.ocr_confidence.clone().unwrap_or(OcrConfidence {
-                    detection: None,
-                    recognition: 0.0,
-                });
-                Some(OcrElement {
+                let mut element = OcrElement {
                     text: elem.text.clone(),
                     geometry,
-                    confidence,
+                    confidence: elem.ocr_confidence.clone().unwrap_or(OcrConfidence {
+                        detection: None,
+                        recognition: 0.0,
+                    }),
                     level,
                     rotation: elem.ocr_rotation.clone(),
                     page_number: elem.page.unwrap_or(1),
                     parent_id: None,
                     backend_metadata: std::collections::HashMap::new(),
-                })
+                };
+                if elem.ocr_confidence.is_none() {
+                    element.mark_recognition_confidence_unavailable();
+                }
+                Some(element)
             } else {
                 None
             }
