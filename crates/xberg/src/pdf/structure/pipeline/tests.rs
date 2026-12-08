@@ -9799,6 +9799,54 @@ fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
     assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
+/// GH#3943's g09 page as the generator sets it: whole sentences at a 23pt pitch, whose third
+/// line ends 33pt short of the longest with a 28pt word below it. Most of the block's lines
+/// run out of room, so it is one block.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
+    let measured = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 72.0, y, 10.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        measured(
+            "The office opens at eight in the morning and closes at noon on",
+            720.0,
+            276.3,
+        ),
+        measured(
+            "weekdays. Visitors bring a valid identity card and the letter",
+            704.0,
+            257.3,
+        ),
+        measured("they received by post.", 688.0, 97.3),
+        measured(
+            "Waiting times are longest on Monday, so a later day is usually quicker.",
+            665.0,
+            311.8,
+        ),
+        measured(
+            "Appointments can be booked online, by phone, or at the front desk.",
+            642.0,
+            297.4,
+        ),
+        measured(
+            "Parking is free for the first hour and costs a small fee after that.",
+            619.0,
+            278.5,
+        ),
+        measured(
+            "Forms are available in the entrance hall and on the public web site.",
+            596.0,
+            296.2,
+        ),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only the space after the tight paragraph: {gaps:?}");
+}
+
 #[test]
 fn advances_at_their_block_pitch_ends_with_a_negative_tolerance() {
     let at_block_pitch = advances_at_their_block_pitch(&[23.0, 23.0, 23.0, 23.0], -1.0, |_| true);

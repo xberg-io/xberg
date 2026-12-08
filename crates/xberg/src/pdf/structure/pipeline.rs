@@ -2153,7 +2153,8 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// in a row, two advances after the one into the run. Longer runs of one-line paragraphs
 /// (opening hours, a signature block) are told apart by line fill instead: a line of a
 /// wrapped block runs out of room before the line below it starts, a one-line paragraph
-/// ends short. ~keep
+/// ends short. Most lines, not every line, must fill: GH#3943's block sets whole sentences,
+/// and one of its lines ends 33pt short of the longest with a 28pt word below it. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
@@ -2361,8 +2362,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
 /// advance before the run is tighter, the run's first advance leaves the paragraph above,
 /// so it is the space after that paragraph and not part of the block; when the advance
 /// after the run is tighter, the run's last advance enters the paragraph below and is
-/// space-after too. Inside a long enough run, an advance is the block's pitch only where
-/// `line_ran_out_of_room(index)` says the line above it wrapped.
+/// space-after too. A long enough run is a block only when most lines above its advances
+/// ran out of room, as `line_ran_out_of_room(index)` says.
 fn advances_at_their_block_pitch(
     advances: &[f32],
     tolerance: f32,
@@ -2387,8 +2388,9 @@ fn advances_at_their_block_pitch(
             end
         };
         if stop.saturating_sub(inside) >= LOOSE_BLOCK_MIN_PITCH_ADVANCES {
-            for (index, at_pitch) in at_block_pitch.iter_mut().enumerate().take(stop).skip(inside) {
-                *at_pitch = line_ran_out_of_room(index);
+            let wrapped = (inside..stop).filter(|&index| line_ran_out_of_room(index)).count();
+            if wrapped * 2 > stop - inside {
+                at_block_pitch[inside..stop].fill(true);
             }
         }
         start = end;
