@@ -21,25 +21,34 @@ You are a precise document classification system. Classify the page text below \
 using ONLY labels from this list: {{ labels }}.
 
 {% if multi_label %}Return every label that applies. Order is not significant.\
-{% else %}Return exactly one label — the single best fit.{% endif %}
+{% else %}Return the single best label if one fits.{% endif %}
 
 Page text:
 {{ page_text }}
 
 Respond as JSON that matches the provided schema. Do not invent labels not in \
-the list. If no label fits, return an empty array{% if not multi_label %} or omit `label`{% endif %}.";
+the list. If no label fits, \
+{% if multi_label %}return `{\"labels\":[]}`.\
+{% else %}return `{\"label\":null}` without a `confidence` field.{% endif %}";
 
 /// Build the JSON schema the LLM is constrained to obey.
 ///
-/// Single-label schema: `{"label": str, "confidence": float?}`. Multi-label
-/// schema: `{"labels": [{"label": str, "confidence": float?}]}`.
+/// Single-label responses require a label field, with `null` indicating no match.
+/// Multi-label responses use an empty `labels` array for no match.
 fn build_schema(labels: &[String], multi_label: bool) -> Value {
-    let label_enum: Vec<Value> = labels.iter().map(|l| Value::String(l.clone())).collect();
+    let taxonomy = json!({ "type": "string", "enum": labels });
+    let mut confidence = json!({ "type": "number", "minimum": 0.0, "maximum": 1.0 });
+    let label = if multi_label {
+        taxonomy
+    } else {
+        confidence["description"] = json!("Omit when label is null.");
+        json!({ "anyOf": [taxonomy, { "type": "null" }] })
+    };
     let label_object = json!({
         "type": "object",
         "properties": {
-            "label": { "type": "string", "enum": label_enum },
-            "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+            "label": label,
+            "confidence": confidence,
         },
         "required": ["label"],
         "additionalProperties": false,
@@ -275,6 +284,10 @@ impl PreparedTextClassification {
     }
 
     /// JSON schema for validating the provider's structured reply.
+    ///
+    /// For strict reply validation, accept a single-label abstention as `{"label":null}` with no
+    /// confidence field. The schema permits optional confidence independently of the label.
+    /// A multi-label abstention is `{"labels":[]}`.
     pub const fn response_schema(&self) -> &Value {
         &self.response_schema
     }
@@ -380,8 +393,13 @@ mod tests {
         let single_schema = json!({
             "type": "object",
             "properties": {
-                "label": { "type": "string", "enum": ["invoice", "メモ"] },
-                "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "label": { "anyOf": [
+                    { "type": "string", "enum": ["invoice", "メモ"] },
+                    { "type": "null" },
+                ] },
+                "confidence": {
+                    "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Omit when label is null.",
+                },
             },
             "required": ["label"],
             "additionalProperties": false,
@@ -396,30 +414,56 @@ mod tests {
             concat!(
                 "You are a precise document classification system. Classify the page text below ",
                 "using ONLY labels from this list: invoice, メモ.\n\n",
-                "Return exactly one label — the single best fit.\n\n",
+                "Return the single best label if one fits.\n\n",
                 "Page text:\nInvoice {{ text }}.\n\n",
                 "Respond as JSON that matches the provided schema. Do not invent labels not in ",
-                "the list. If no label fits, return an empty array or omit `label`.",
+                "the list. If no label fits, return `{\"label\":null}` without a `confidence` field.",
             )
         );
+    }
 
-        let multi = PageClassificationConfig {
+    #[test]
+    fn multi_label_preparation_keeps_string_candidates_and_default_and_custom_prompts() {
+        let mut config = PageClassificationConfig {
+            labels: vec!["invoice".to_owned(), "メモ".to_owned()],
             multi_label: true,
-            prompt_template: Some("{{ multi_label }}|{{ labels }}|{{ page_text }}".to_owned()),
-            ..single
+            prompt_template: None,
+            llm: crate::LlmConfig::default(),
         };
-        let prepared = prepare_text_classification("text", &multi).unwrap().unwrap();
-        assert_eq!(prepared.prompt(), "True|invoice, メモ|text");
+        let prepared = prepare_text_classification("text", &config).unwrap().unwrap();
         assert_eq!(prepared.schema_name(), "page_classification_multi");
         assert_eq!(
             prepared.response_schema(),
             &json!({
                 "type": "object",
-                "properties": { "labels": { "type": "array", "items": single_schema } },
+                "properties": { "labels": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": { "type": "string", "enum": ["invoice", "メモ"] },
+                        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    },
+                    "required": ["label"],
+                    "additionalProperties": false,
+                } } },
                 "required": ["labels"],
                 "additionalProperties": false,
             }),
         );
+        assert_eq!(
+            prepared.prompt(),
+            concat!(
+                "You are a precise document classification system. Classify the page text below ",
+                "using ONLY labels from this list: invoice, メモ.\n\n",
+                "Return every label that applies. Order is not significant.\n\n",
+                "Page text:\ntext\n\n",
+                "Respond as JSON that matches the provided schema. Do not invent labels not in ",
+                "the list. If no label fits, return `{\"labels\":[]}`.",
+            )
+        );
+        config.prompt_template = Some("{{ multi_label }}|{{ labels }}|{{ page_text }}".to_owned());
+        let custom = prepare_text_classification("text", &config).unwrap().unwrap();
+        assert_eq!(custom.prompt(), "True|invoice, メモ|text");
+        assert_eq!(custom.response_schema(), prepared.response_schema());
     }
 
     #[test]
@@ -514,6 +558,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gemini_single_label_request_separates_taxonomy_and_abstention_on_the_wire() {
+        let server = mount_gemini_abstention().await;
+        let config = PageClassificationConfig {
+            labels: vec!["invoice".to_owned(), "メモ".to_owned()],
+            multi_label: false,
+            prompt_template: None,
+            llm: crate::LlmConfig {
+                model: "gemini/gemini-2.5-flash".to_owned(),
+                api_key: Some("synthetic-local-key".to_owned()),
+                base_url: Some(server.uri()),
+                timeout_secs: Some(5),
+                max_retries: Some(0),
+                ..Default::default()
+            },
+        };
+        let text = "No matching page.";
+        let labels = classify_text(text, &config).await.expect("Gemini explicit abstention");
+        assert!(labels.is_empty());
+        let requests = server.received_requests().await.expect("Gemini requests");
+        assert_eq!(requests.len(), 1);
+        let wire: Value = serde_json::from_slice(&requests[0].body).expect("native request JSON");
+        let prompt = wire["contents"][0]["parts"][0]["text"]
+            .as_str()
+            .expect("native Gemini prompt");
+        assert!(prompt.contains(text));
+        assert!(prompt.contains(r#"return `{"label":null}` without a `confidence` field."#));
+        let generation = &wire["generationConfig"];
+        assert_eq!(generation["responseMimeType"], "application/json");
+        assert_eq!(
+            generation["responseJsonSchema"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "label": { "anyOf": [
+                        { "type": "string", "enum": ["invoice", "メモ"] },
+                        { "type": "null" },
+                    ] },
+                    "confidence": {
+                        "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Omit when label is null.",
+                    },
+                },
+                "required": ["label"],
+            }),
+        );
+    }
+
+    async fn mount_gemini_abstention() -> wiremock::MockServer {
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{header, method, path},
+        };
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/models/gemini-2.5-flash:generateContent"))
+            .and(header("x-goog-api-key", "synthetic-local-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "candidates": [{
+                    "content": { "role": "model", "parts": [{ "text": r#"{"label":null}"# }] },
+                    "finishReason": "STOP",
+                }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        server
+    }
+
+    #[tokio::test]
     async fn caller_owned_completion_retains_its_error_and_never_runs_for_unprepared_input() {
         #[derive(Debug)]
         enum CallerError {
@@ -555,22 +669,53 @@ mod tests {
     }
 
     #[test]
-    fn build_schema_single_label_uses_label_field() {
-        let labels = vec!["invoice".to_string(), "memo".to_string()];
-        let schema = build_schema(&labels, false);
-        assert_eq!(schema["properties"]["label"]["type"], "string");
-        assert!(schema["properties"]["labels"].is_null());
+    fn single_label_schema_accepts_candidates_and_explicit_abstention() {
+        let labels = ["invoice".to_owned(), "memo".to_owned()];
+        let schema = jsonschema::validator_for(&build_schema(&labels, false)).unwrap();
+        for valid in [
+            json!({"label": "invoice"}),
+            json!({"label": "memo", "confidence": 0.75}),
+            json!({"label": null}),
+        ] {
+            assert!(schema.is_valid(&valid), "must accept {valid}");
+        }
+        for invalid in [
+            json!({}),
+            json!([]),
+            json!({"labels": []}),
+            json!({"label": "unknown"}),
+            json!({"label": 1}),
+            json!({"label": "invoice", "confidence": null}),
+            json!({"label": "invoice", "confidence": 1.01}),
+            json!({"label": null, "extra": true}),
+        ] {
+            assert!(!schema.is_valid(&invalid), "must reject {invalid}");
+        }
     }
 
     #[test]
-    fn build_schema_multi_label_uses_labels_array() {
-        let labels = vec!["invoice".to_string(), "memo".to_string()];
-        let schema = build_schema(&labels, true);
-        assert_eq!(schema["properties"]["labels"]["type"], "array");
-        assert_eq!(
-            schema["properties"]["labels"]["items"]["properties"]["label"]["type"],
-            "string"
-        );
+    fn multi_label_schema_preserves_empty_arrays_and_string_candidates() {
+        let labels = ["invoice".to_owned(), "memo".to_owned()];
+        let schema = jsonschema::validator_for(&build_schema(&labels, true)).unwrap();
+        assert!(schema.is_valid(&json!({"labels": []})));
+        assert!(schema.is_valid(&json!({"labels": [{"label": "memo", "confidence": 1.0}]})));
+        assert!(!schema.is_valid(&json!({"labels": [{"label": null}]})));
+        assert!(!schema.is_valid(&json!({"label": null})));
+        assert!(parse_response(2, &json!({"labels": []}), true).labels.is_empty());
+    }
+
+    #[test]
+    fn parse_response_single_label_preserves_explicit_and_legacy_no_match() {
+        for response in [
+            json!({"label": null}),
+            json!({"label": null, "confidence": 0.5}),
+            json!({}),
+            json!([]),
+        ] {
+            let parsed = parse_response(3, &response, false);
+            assert_eq!(parsed.page_number, 3);
+            assert!(parsed.labels.is_empty(), "must abstain for {response}");
+        }
     }
 
     #[test]
