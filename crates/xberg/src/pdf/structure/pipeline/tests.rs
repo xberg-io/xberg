@@ -9799,9 +9799,9 @@ fn compute_paragraph_gap_ys_breaks_a_run_of_short_one_line_paragraphs() {
     assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
-/// GH#3943's g09 page as the generator sets it: whole sentences at a 23pt pitch, whose third
-/// line ends 33pt short of the longest with a 28pt word below it. Most of the block's lines
-/// run out of room, so it is one block.
+/// GH#3943's g09 page as the generator sets it: whole sentences at a 23pt pitch that end up to
+/// 35.5pt past the paragraph above, the only other lines of their column. Each still fills that
+/// column, so the block is one paragraph.
 #[test]
 fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
     let measured = |text: &str, y: f32, width: f32| {
@@ -9917,6 +9917,89 @@ fn compute_paragraph_gap_ys_keeps_a_narrow_column_block_together_below_a_wide_ti
         gaps[1] > 644.7 && gaps[1] < 667.8,
         "gap above the loose block: {gaps:?}"
     );
+}
+
+/// The opening hours above a two-line note at the same left edge. The note's short first line
+/// is the only edge in the column, and the one-liners end well past it, so they did not run out
+/// of room in that column.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_paragraphs_wider_than_their_column_edge() {
+    let segments = vec![
+        sized("Monday 8 to 12", 56.8, 700.0, 90.0),
+        sized("Tuesday 8 to 12 and 14 to 18", 56.8, 676.9, 120.0),
+        sized("Wednesday 8 to 12", 56.8, 653.8, 105.0),
+        sized("Thursday 14 to 18", 56.8, 630.7, 100.0),
+        sized("Friday 8 to 11", 56.8, 607.6, 85.0),
+        sized("Closed on holidays", 56.8, 584.5, 60.0),
+        sized("and Sundays.", 56.8, 568.4, 45.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
+fn narrow_column_with_a_loose_block_below(first: SegmentData) -> Vec<SegmentData> {
+    vec![
+        first,
+        sized("The office opens at eight in the morning and", 56.8, 700.0, 200.0),
+        sized("closes at noon on weekdays. Visitors bring", 56.8, 683.9, 200.0),
+        sized("their identity card.", 56.8, 667.8, 90.0),
+        sized("Waiting times are longest on Monday, so a later", 56.8, 644.7, 200.0),
+        sized("day is usually quicker. Appointments can be", 56.8, 621.6, 200.0),
+        sized("booked online, by phone, or at the front desk.", 56.8, 598.5, 200.0),
+        sized("Forms are in the entrance hall and online.", 56.8, 575.4, 190.0),
+    ]
+}
+
+/// A title set flush left above the column but wider than any line of the block: it shares the
+/// column's left edge, not its right one, so it does not push the edge out.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_flush_left_wide_title() {
+    let title = sized(
+        "Visitor information for the main office and all branches",
+        56.8,
+        740.0,
+        450.0,
+    );
+
+    let gaps = compute_paragraph_gap_ys(&narrow_column_with_a_loose_block_below(title));
+    assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
+}
+
+/// A line of the column whose run reports no finite right edge sets no edge.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_block_together_beside_a_line_without_a_finite_edge() {
+    let unbounded = sized("Visitor information", 56.8, 740.0, f32::INFINITY);
+
+    let gaps = compute_paragraph_gap_ys(&narrow_column_with_a_loose_block_below(unbounded));
+    assert_eq!(
+        gaps.len(),
+        2,
+        "below the first line and above the loose block: {gaps:?}"
+    );
+}
+
+/// The opening hours with one entry long enough to reach the column edge: one filled line does
+/// not make the run a block, every line above its advances must fill.
+#[test]
+fn compute_paragraph_gap_ys_breaks_a_run_in_which_one_line_fills() {
+    let segments = vec![
+        seg_at("The office is open on the following days", 56.8, 700.0, 12.0, false),
+        seg_at("and closed on public holidays:", 56.8, 683.9, 12.0, false),
+        sized("Monday 8 to 12", 56.8, 660.8, 90.0),
+        sized(
+            "Tuesday 8 to 12 and 14 to 18, with late opening until 20",
+            56.8,
+            637.7,
+            210.0,
+        ),
+        sized("Wednesday 8 to 12", 56.8, 614.6, 105.0),
+        sized("Thursday 14 to 18", 56.8, 591.5, 100.0),
+        sized("Friday 8 to 11", 56.8, 568.4, 85.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
 #[test]

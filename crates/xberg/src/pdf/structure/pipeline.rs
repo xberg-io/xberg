@@ -2153,18 +2153,26 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// in a row, two advances after the one into the run. Longer runs of one-line paragraphs
 /// (opening hours, a signature block) are told apart by line fill instead: a line of a
 /// wrapped block runs out of room before the line below it starts, a one-line paragraph
-/// ends short. Most lines, not every line, must fill: GH#3943's block sets whole sentences,
-/// and one of its lines ends 33pt short of the longest with a 28pt word below it. The edge
-/// the lines fill is the right edge of the other lines in their column, never their own:
-/// one-line paragraphs wider than everything else would otherwise fill against themselves,
-/// and a title or another column wider than the block would push the edge out of reach. A
-/// run with no other line in its column has no edge, and no line of it fills. ~keep
+/// ends short. Every line above an advance of the run must fill. The edge the lines fill is
+/// the right edge of the other lines in their column, never their own: one-line paragraphs
+/// wider than everything else would otherwise fill against themselves, and a title or another
+/// column wider than the block would push the edge out of reach. A run with no other line in
+/// its column has no edge, and no line of it fills. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
 /// How far, as a multiple of the median line height, a line's left edge may sit from a loose
 /// run's leftmost line and still be in the run's column: a first-line indent of up to two
 /// ems. ~keep
 const COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR: f32 = 2.0;
+
+/// How far past its column's edge, as a fraction of the column's width, a loose run's line may
+/// end and still count as filling that column; never less than the left-edge tolerance.
+///
+/// A line ending well past the edge of every other line in its column did not run out of room
+/// there: one-line paragraphs above a two-line note whose short first line is the only edge
+/// end 30-60pt past it (GH#3906's shape). The fraction admits GH#3943's g09 page, whose block
+/// of whole sentences ends up to 35.5pt (12.9%) past the 276pt-wide paragraph above it. ~keep
+const COLUMN_OVERSHOOT_WIDTH_FRACTION: f32 = 0.15;
 pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 /// How many already-accumulated segments back to look for a sub/superscript's base.
 ///
@@ -2332,25 +2340,31 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             .iter()
             .map(left_of)
             .fold(f32::INFINITY, f32::min);
+        let run_right = lines[run_lines.clone()]
+            .iter()
+            .map(right_of)
+            .filter(|edge| edge.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
         let column_tolerance = median_height * COLUMN_LEFT_EDGE_TOLERANCE_HEIGHT_FACTOR;
         let column_right_edge = lines
             .iter()
             .enumerate()
-            .filter(|(index, line)| !run_lines.contains(index) && (left_of(line) - run_left).abs() <= column_tolerance)
+            .filter(|(index, line)| {
+                !run_lines.contains(index)
+                    && (left_of(line) - run_left).abs() <= column_tolerance
+                    && right_of(line) <= run_right + column_tolerance
+            })
             .map(|(_, line)| right_of(line))
-            .filter(|edge| edge.is_finite())
             .fold(f32::NEG_INFINITY, f32::max);
-        let wrapped = run
-            .clone()
-            .filter(|&index| {
-                heading_line_ran_out_of_room(
+        let overshoot = column_tolerance.max((column_right_edge - run_left) * COLUMN_OVERSHOOT_WIDTH_FRACTION);
+        run.clone().all(|index| {
+            right_of(&lines[index]) <= column_right_edge + overshoot
+                && heading_line_ran_out_of_room(
                     &segments[lines[index].last],
                     &segments[lines[index + 1].first],
                     column_right_edge,
                 )
-            })
-            .count();
-        wrapped * 2 > run.len()
+        })
     };
     let at_block_pitch = advances_at_their_block_pitch(
         &advances,
