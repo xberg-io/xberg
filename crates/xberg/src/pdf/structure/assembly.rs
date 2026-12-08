@@ -6125,6 +6125,28 @@ mod tests {
         assert_eq!(page_element_labels(&document), ["<table>"]);
     }
 
+    /// A header row and two data rows printed on one line read across: no one row, nor one row
+    /// with cells of another, holds the line, but the three consecutive whole rows do.
+    #[test]
+    fn should_suppress_paragraph_whose_line_is_three_whole_rows_read_across() {
+        let table = cells_table(&[
+            &["Site", "Samples", "Status"],
+            &["01", "6", "Complete"],
+            &["02", "4", "Pending"],
+        ]);
+        let line = line_of(vec![positioned_segment(
+            "Site Samples Status 01 6 Complete 02 4 Pending",
+            40.0,
+            300.0,
+            760.0,
+        )]);
+        let paragraph = paragraph_of_lines(vec![line], 748.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
     /// The spanning-cell tolerance takes whole cells only: `(R/W)` inside a longer cell of the
     /// next row does not carry a line whose own row lost it.
     #[test]
