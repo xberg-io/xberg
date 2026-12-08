@@ -443,7 +443,8 @@ impl PdfDocument {
 
         let mut out: Vec<ObjectRef> = Vec::new();
         let mut visited: HashSet<ObjectRef> = HashSet::new();
-        self.collect_page_refs(pages_ref, &mut out, &mut visited, 0)?;
+        let generation = self.page_cache_generation();
+        self.collect_page_refs(pages_ref, &mut out, &mut visited, generation, 0)?;
         Ok(out)
     }
 
@@ -452,6 +453,7 @@ impl PdfDocument {
         node_ref: ObjectRef,
         out: &mut Vec<ObjectRef>,
         visited: &mut HashSet<ObjectRef>,
+        generation: u64,
         depth: u32,
     ) -> Result<()> {
         if depth >= MAX_PAGE_TREE_DEPTH {
@@ -490,12 +492,13 @@ impl PdfDocument {
         // document. Matches `collect_all_pages`'s per-kid handling in `pages.rs`, and
         // brings this walker in line with the other four page-tree walkers, which all
         // skip a bad branch instead of failing the whole traversal. ~keep
+        let first_leaf = out.len();
         for kid in kids {
             if self.page_limit.is_some_and(|count| out.len() >= count) {
                 break;
             }
             if let Some(kid_ref) = kid.as_reference()
-                && let Err(error) = self.collect_page_refs(kid_ref, out, visited, depth + 1)
+                && let Err(error) = self.collect_page_refs(kid_ref, out, visited, generation, depth + 1)
             {
                 tracing::warn!(target: LOG_TARGET,
                     error_code = error.telemetry_code(),
@@ -503,6 +506,9 @@ impl PdfDocument {
                     "error collecting page ref from tree; skipping branch"
                 );
             }
+        }
+        if self.page_limit.is_none_or(|count| out.len() < count) {
+            self.verify_subtree_count(dict, out.len() - first_leaf, generation);
         }
         Ok(())
     }

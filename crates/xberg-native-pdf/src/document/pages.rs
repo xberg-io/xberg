@@ -56,9 +56,18 @@ impl PdfDocument {
         if let Some(count) = *self.page_count_cache.lock_or_recover() {
             return Ok(count);
         }
+        let generation = self.page_cache_generation();
         let count = self.count_visible_pages()?;
-        *self.page_count_cache.lock_or_recover() = Some(count);
+        self.cache_page_count(count, generation);
         Ok(count)
+    }
+
+    /// Caches the page count unless `authenticate` cleared the caches since `generation`.
+    pub(super) fn cache_page_count(&self, count: usize, generation: u64) {
+        let mut cached = self.page_count_cache.lock_or_recover();
+        if self.page_cache_generation() == generation {
+            *cached = Some(count);
+        }
     }
 
     fn count_visible_pages(&self) -> Result<usize> {
@@ -520,8 +529,6 @@ impl PdfDocument {
         }
         // A read that `authenticate` overtakes stores nothing. ~keep
         let generation = self.page_cache_generation();
-        // Defer the bulk page tree walk until enough pages are read. ~keep
-        const LAZY_THRESHOLD: usize = 64;
         if let Some(cached) = self.bulk_walk_if_due(generation, page_index, |cache| cache.len() >= LAZY_THRESHOLD) {
             return Ok(cached);
         }
@@ -538,9 +545,11 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
-        if let Some((page_ref, inherited)) = self.page_by_checked_counts(pages_ref, page_index) {
+        if page_index >= LAZY_THRESHOLD
+            && let Some((page_ref, inherited)) = self.page_by_checked_counts(pages_ref, page_index, generation)
+        {
             let page = Arc::new(self.page_with_inherited(page_ref, &inherited)?);
-            self.cache_page(page_index, Arc::clone(&page), generation);
+            self.cache_counted_page(page_index, Arc::clone(&page), generation);
             return Ok(page);
         }
 
@@ -749,6 +758,7 @@ impl PdfDocument {
                     }
                 }
 
+                let first_leaf = walk.page_index;
                 if let Some(kids) = node_dict.get("Kids").and_then(|obj| obj.as_array()) {
                     for kid in kids {
                         if self.page_limit.is_some_and(|count| walk.page_index >= count) {
@@ -764,6 +774,9 @@ impl PdfDocument {
                             );
                         }
                     }
+                }
+                if self.page_limit.is_none_or(|count| walk.page_index < count) {
+                    self.verify_subtree_count(node_dict, walk.page_index - first_leaf, walk.generation);
                 }
 
                 *inherited = saved;
@@ -875,6 +888,7 @@ impl PdfDocument {
     /// per-page walks do, and whether any branch was skipped. Silent: the walk that triggered
     /// recovery has already reported the faults.
     fn tree_page_refs(&self) -> (Vec<ObjectRef>, bool) {
+        let generation = self.page_cache_generation();
         let mut pages = Vec::new();
         let mut damaged = true;
         if let Ok(catalog) = self.catalog()
@@ -883,8 +897,13 @@ impl PdfDocument {
                 .and_then(|catalog| catalog.get("Pages"))
                 .and_then(Object::as_reference)
         {
-            damaged = false;
-            self.collect_tree_page_refs(pages_ref, &mut pages, &mut HashSet::new(), &mut damaged, 0);
+            let mut walk = LeafRefWalk {
+                visited: HashSet::new(),
+                damaged: false,
+                generation,
+            };
+            self.collect_tree_page_refs(pages_ref, &mut pages, &mut walk, 0);
+            damaged = walk.damaged;
         }
         (pages, damaged)
     }
@@ -893,37 +912,38 @@ impl PdfDocument {
         &self,
         node_ref: ObjectRef,
         pages: &mut Vec<ObjectRef>,
-        visited: &mut HashSet<ObjectRef>,
-        damaged: &mut bool,
+        walk: &mut LeafRefWalk,
         depth: u32,
     ) {
-        if depth >= MAX_PAGE_TREE_DEPTH || !visited.insert(node_ref) {
-            *damaged = true;
+        if depth >= MAX_PAGE_TREE_DEPTH || !walk.visited.insert(node_ref) {
+            walk.damaged = true;
             return;
         }
-        let Ok(node) = self.load_object(node_ref) else {
-            *damaged = true;
+        let Ok(node) = self.load_object_shared(node_ref) else {
+            walk.damaged = true;
             return;
         };
         let Some(node_dict) = node.as_dict() else {
-            *damaged = true;
+            walk.damaged = true;
             return;
         };
         match page_tree_node_type(node_dict) {
             Some("Page") => pages.push(node_ref),
             Some("Pages") => {
                 let Some(kids) = node_dict.get("Kids").and_then(Object::as_array) else {
-                    *damaged = true;
+                    walk.damaged = true;
                     return;
                 };
+                let first_leaf = pages.len();
                 for kid in kids {
                     match kid.as_reference() {
-                        Some(kid_ref) => self.collect_tree_page_refs(kid_ref, pages, visited, damaged, depth + 1),
-                        None => *damaged = true,
+                        Some(kid_ref) => self.collect_tree_page_refs(kid_ref, pages, walk, depth + 1),
+                        None => walk.damaged = true,
                     }
                 }
+                self.verify_subtree_count(node_dict, pages.len() - first_leaf, walk.generation);
             }
-            _ => *damaged = true,
+            _ => walk.damaged = true,
         }
     }
 
@@ -1063,58 +1083,65 @@ impl PdfDocument {
     }
 
     /// The page at `target_index` found by descending through `/Count`s, and the attributes it
-    /// inherits on the way, or `None` when any count on the path cannot be trusted.
+    /// inherits on the way, or `None` when the counts cannot be trusted to number the leaves.
     ///
     /// Each `Pages` node on the path has its direct kids loaded: a `Page` counts 1 and a `Pages`
     /// node its `/Count`. Only when they sum to the node's own `/Count` does the descent skip to
     /// the one kid that holds the target. Any mismatch, missing or non-integer count, kid that
-    /// fails to load, cycle or an index past the node's count gives `None`, and the caller numbers
-    /// the whole lookup by walking the leaves instead, so one lookup never mixes the two schemes.
-    /// O(depth × fanout) instead of O(index). Silent: the full walk reports any fault. ~keep
+    /// fails to load or repeats, cycle, or page past the depth limit gives `None`, and the caller
+    /// numbers the lookup by walking the leaves instead. A node's kids are loaded and checked once
+    /// per generation, and a lookup then costs O(depth × fanout) instead of O(index).
+    ///
+    /// Such a refusal, or a full walk that finds a node whose leaves differ from its `/Count`,
+    /// distrusts the counts for the rest of the generation and drops every page cached by them,
+    /// so lookups converge on leaf numbering. A count that lies only off the path of every lookup
+    /// so far goes unseen until the first full walk: until then lookups number pages as the
+    /// count-descent on main did. Silent: the full walk reports any fault. ~keep
     fn page_by_checked_counts(
         &self,
         root: ObjectRef,
         target_index: usize,
+        generation: u64,
     ) -> Option<(ObjectRef, HashMap<String, Object>)> {
-        let count_of = |dict: &HashMap<String, Object>| {
-            dict.get("Count")
-                .and_then(Object::as_integer)
-                .and_then(|count| usize::try_from(count).ok())
-        };
+        if self.page_cache.lock_or_recover().counts_untrusted {
+            return None;
+        }
+        match self.descend_by_counts(root, target_index, generation) {
+            Ok(found) => Some(found),
+            Err(CountsRefused::PastTheEnd) => None,
+            Err(CountsRefused::Untrusted) => {
+                self.distrust_page_counts(generation);
+                None
+            }
+        }
+    }
+
+    fn descend_by_counts(
+        &self,
+        root: ObjectRef,
+        target_index: usize,
+        generation: u64,
+    ) -> std::result::Result<(ObjectRef, HashMap<String, Object>), CountsRefused> {
+        let untrusted = || CountsRefused::Untrusted;
         let mut node_ref = root;
         let mut remaining = target_index;
         let mut inherited = HashMap::new();
-        let mut path = HashSet::new();
-        for _ in 0..MAX_PAGE_TREE_DEPTH {
-            if !path.insert(node_ref) {
-                return None;
+        let mut path = HashSet::from([root]);
+        for depth in 0..MAX_PAGE_TREE_DEPTH {
+            let node = self.load_object_shared(node_ref).map_err(|_| untrusted())?;
+            let node_dict = node.as_dict().ok_or_else(untrusted)?;
+            if page_tree_node_type(node_dict) != Some("Pages") {
+                return Err(untrusted());
             }
-            let node = self.load_object(node_ref).ok()?;
-            let node_dict = node.as_dict()?;
-            if page_tree_node_type(node_dict)? != "Pages" {
-                return None;
-            }
-            let declared = count_of(node_dict)?;
+            let declared = declared_count(node_dict)?;
             if remaining >= declared {
-                return None;
+                return Err(if depth == 0 {
+                    CountsRefused::PastTheEnd
+                } else {
+                    untrusted()
+                });
             }
-            let mut kids = Vec::new();
-            let mut sum = 0usize;
-            for kid in node_dict.get("Kids")?.as_array()? {
-                let kid_ref = kid.as_reference()?;
-                let kid_object = self.load_object(kid_ref).ok()?;
-                let kid_dict = kid_object.as_dict()?;
-                let (count, is_page) = match page_tree_node_type(kid_dict)? {
-                    "Page" => (1, true),
-                    "Pages" => (count_of(kid_dict)?, false),
-                    _ => return None,
-                };
-                sum = sum.checked_add(count)?;
-                kids.push((kid_ref, count, is_page));
-            }
-            if sum != declared {
-                return None;
-            }
+            let kids = self.checked_kids(node_ref, node_dict, declared, generation)?;
             for attr_name in INHERITABLE_PAGE_ATTRIBUTES {
                 if let Some(value) = node_dict
                     .get(attr_name)
@@ -1124,19 +1151,96 @@ impl PdfDocument {
                 }
             }
             let mut next = None;
-            for (kid_ref, count, is_page) in kids {
+            for &(kid_ref, count, is_page) in kids.iter() {
                 if remaining < count {
-                    if is_page {
-                        return Some((kid_ref, inherited));
+                    if !is_page {
+                        next = Some(kid_ref);
+                    } else if depth + 1 < MAX_PAGE_TREE_DEPTH {
+                        return Ok((kid_ref, inherited));
+                    } else {
+                        // The leaf walks stop before a page this deep. ~keep
+                        return Err(untrusted());
                     }
-                    next = Some(kid_ref);
                     break;
                 }
                 remaining -= count;
             }
-            node_ref = next?;
+            node_ref = next.ok_or_else(untrusted)?;
+            // A kid that is its own ancestor: the leaf walks stop at the cycle. An ancestor among
+            // the kids not taken already broke the node's sum, since it holds this node. ~keep
+            if !path.insert(node_ref) {
+                return Err(untrusted());
+            }
         }
-        None
+        Err(untrusted())
+    }
+
+    /// The kids of `Pages` node `node_ref` with the pages each holds, once their counts are checked
+    /// to sum to the node's `declared` `/Count`, kept for the generation so a wide node's kids are
+    /// loaded once rather than on every lookup through it.
+    fn checked_kids(
+        &self,
+        node_ref: ObjectRef,
+        node: &HashMap<String, Object>,
+        declared: usize,
+        generation: u64,
+    ) -> std::result::Result<CheckedKids, CountsRefused> {
+        if let Some(kids) = self.page_cache.lock_or_recover().checked_kids.get(&node_ref) {
+            return Ok(Arc::clone(kids));
+        }
+        let untrusted = || CountsRefused::Untrusted;
+        let mut kids = Vec::new();
+        let mut seen = HashSet::new();
+        let mut sum = 0usize;
+        for kid in node.get("Kids").and_then(Object::as_array).ok_or_else(untrusted)? {
+            let kid_ref = kid.as_reference().ok_or_else(untrusted)?;
+            // The leaf walks skip a repeated kid, so counting it twice would renumber. ~keep
+            if !seen.insert(kid_ref) || kid_ref == node_ref {
+                return Err(untrusted());
+            }
+            let kid_object = self.load_object_shared(kid_ref).map_err(|_| untrusted())?;
+            let kid_dict = kid_object.as_dict().ok_or_else(untrusted)?;
+            let (count, is_page) = match page_tree_node_type(kid_dict) {
+                Some("Page") => (1, true),
+                Some("Pages") => (declared_count(kid_dict)?, false),
+                _ => return Err(untrusted()),
+            };
+            sum = sum.checked_add(count).ok_or_else(untrusted)?;
+            kids.push((kid_ref, count, is_page));
+        }
+        if sum != declared {
+            return Err(untrusted());
+        }
+        let kids: CheckedKids = kids.into();
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == generation {
+            cache.checked_kids.insert(node_ref, Arc::clone(&kids));
+        }
+        Ok(kids)
+    }
+
+    /// Distrusts the `/Count`s when a walk that finished a `Pages` node's subtree found a number of
+    /// leaves other than the node's declared `/Count`.
+    pub(super) fn verify_subtree_count(&self, node: &HashMap<String, Object>, leaves: usize, generation: u64) {
+        if node
+            .get("Count")
+            .and_then(Object::as_integer)
+            .is_some_and(|count| usize::try_from(count).ok() != Some(leaves))
+        {
+            self.distrust_page_counts(generation);
+        }
+    }
+
+    /// Stops `/Count` descents for this generation and drops the pages they cached.
+    fn distrust_page_counts(&self, generation: u64) {
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() != generation || cache.counts_untrusted {
+            return;
+        }
+        cache.counts_untrusted = true;
+        for page_index in std::mem::take(&mut cache.counted) {
+            cache.pages.remove(&page_index);
+        }
     }
 
     /// The page at `page_ref` with each inheritable attribute it lacks taken from `inherited`.
@@ -1167,7 +1271,17 @@ impl PdfDocument {
     pub(super) fn cache_page(&self, page_index: usize, page: Arc<Object>, generation: u64) {
         let mut cache = self.page_cache.lock_or_recover();
         if self.page_cache_generation() == generation {
-            cache.insert(page_index, page);
+            cache.counted.remove(&page_index);
+            cache.pages.insert(page_index, page);
+        }
+    }
+
+    /// Caches a page found by `/Count` descent, unless the counts were distrusted meanwhile.
+    fn cache_counted_page(&self, page_index: usize, page: Arc<Object>, generation: u64) {
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == generation && !cache.counts_untrusted {
+            cache.counted.insert(page_index);
+            cache.pages.insert(page_index, page);
         }
     }
 
@@ -1417,7 +1531,10 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
-        if let Some((page_ref, _)) = self.page_by_checked_counts(pages_ref, page_index) {
+        if page_index >= LAZY_THRESHOLD
+            && let Some((page_ref, _)) =
+                self.page_by_checked_counts(pages_ref, page_index, self.page_cache_generation())
+        {
             return Ok(page_ref);
         }
 
@@ -1539,13 +1656,39 @@ impl PdfDocument {
     }
 }
 
-/// Pages read by index, and the cache generation the bulk walk last ran under.
+/// Pages read by index, and the cache generation the bulk walk last ran under. `authenticate`
+/// replaces it with a fresh one when it moves the generation on.
 #[derive(Default)]
 pub(super) struct PageCache {
     pages: HashMap<usize, Arc<Object>>,
     /// The generation whose bulk walk has been claimed. Any other value, including one from
     /// before `authenticate` moved the generation on, means the walk is still due.
     pub(super) populated: Option<u64>,
+    /// A walk found a `Pages` node whose leaves differ from its `/Count`: number by leaves only.
+    pub(super) counts_untrusted: bool,
+    /// Indices whose cached page was found by `/Count` descent, dropped when counts are distrusted.
+    counted: HashSet<usize>,
+    /// `Pages` nodes whose kids' counts were checked against the node's `/Count`.
+    checked_kids: HashMap<ObjectRef, CheckedKids>,
+}
+
+/// Each kid of a `Pages` node, the pages it holds, and whether it is itself a page.
+type CheckedKids = Arc<[(ObjectRef, usize, bool)]>;
+
+/// A page-tree node's `/Count` as a page total.
+fn declared_count(dict: &HashMap<String, Object>) -> std::result::Result<usize, CountsRefused> {
+    dict.get("Count")
+        .and_then(Object::as_integer)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or(CountsRefused::Untrusted)
+}
+
+/// Why a `/Count` descent gave no page.
+enum CountsRefused {
+    /// The index is past the root's `/Count`.
+    PastTheEnd,
+    /// The counts on the path do not describe the leaves.
+    Untrusted,
 }
 
 impl PageCache {
@@ -1568,6 +1711,11 @@ impl std::ops::DerefMut for PageCache {
     }
 }
 
+/// Pages read before the bulk page-tree walk runs, and the first index looked up by `/Count`
+/// descent: below it a walk over the leaves before the page is cheap and numbers pages by leaves,
+/// while checking a wide node's kids for the descent would load every one of them. ~keep
+const LAZY_THRESHOLD: usize = 64;
+
 /// Attributes a page inherits from its nearest ancestor that sets one (ISO 32000-1 Table 30).
 const INHERITABLE_PAGE_ATTRIBUTES: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
@@ -1576,6 +1724,15 @@ struct BulkWalk {
     /// Pages cached so far, and the index of the next.
     page_index: usize,
     visited: HashSet<ObjectRef>,
+    /// The page-cache generation the walk started under.
+    generation: u64,
+}
+
+/// The state the walk listing every leaf reference carries down the tree.
+struct LeafRefWalk {
+    visited: HashSet<ObjectRef>,
+    /// Whether a branch failed and was skipped.
+    damaged: bool,
     /// The page-cache generation the walk started under.
     generation: u64,
 }

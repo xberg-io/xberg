@@ -660,3 +660,161 @@ fn recovered_page_does_not_inherit_from_a_parent_that_is_not_a_pages_node() {
         "no Pages ancestor supplies a /MediaBox"
     );
 }
+
+/// Every leaf index, its page and reference, and the reverse mapping agree, and the indices
+/// `0..leaves` name each of `expected` once, in order.
+fn assert_leaf_numbering(doc: &PdfDocument, expected: &[u32]) {
+    let refs: Vec<u32> = (0..expected.len())
+        .map(|index| {
+            let page_ref = doc.get_page_ref(index).unwrap();
+            assert_eq!(
+                *doc.get_page_shared(index).unwrap(),
+                doc.load_object(page_ref).unwrap(),
+                "get_page and get_page_ref must agree on page {index}"
+            );
+            assert_eq!(doc.page_index_of_ref(page_ref).unwrap(), index, "page {index}");
+            page_ref.id
+        })
+        .collect();
+    assert_eq!(refs, expected);
+}
+
+/// Adds `count` plain pages under node 2, numbered from object 1000, and returns their numbers:
+/// enough to put a lookup past the index where `/Count` descent starts.
+fn padding_pages(objects: &mut BTreeMap<u32, Vec<u8>>, count: u32) -> Vec<u32> {
+    let ids: Vec<u32> = (1000..1000 + count).collect();
+    for id in &ids {
+        // `/StructParents` tells the pages apart when they are compared. ~keep
+        let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /StructParents {id} >>");
+        objects.insert(*id, page.into_bytes());
+    }
+    ids
+}
+
+fn kid_refs(ids: &[u32]) -> String {
+    ids.iter().map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ")
+}
+
+/// Review of #3953: the root's `/Count 66` matches its kids' declared counts, but node 10 declares
+/// one page and holds two. Counting past node 10 by its `/Count` named the last page at index 65,
+/// where the leaves put it at 66, so the two schemes disagreed.
+#[test]
+fn a_count_that_lies_off_the_path_does_not_renumber_the_pages_after_a_full_walk() {
+    let mut objects = page_objects(3);
+    let padding = padding_pages(&mut objects, 64);
+    let root = format!(
+        "<< /Type /Pages /Kids [10 0 R 6 0 R {}] /Count 66 >>",
+        kid_refs(&padding)
+    );
+    objects.insert(2, root.into_bytes());
+    objects.insert(
+        10,
+        b"<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 0 R] /Count 1 >>".to_vec(),
+    );
+    let pdf = build_pdf(&objects, None, &[]);
+    let expected: Vec<u32> = [3, 5, 6].into_iter().chain(padding.iter().copied()).collect();
+    let last = ObjectRef::new(padding[63], 0);
+
+    // A full walk first, before any lookup descends past node 10 by its count.
+    let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
+    assert_eq!(doc.page_index_of_ref(last).unwrap(), 66);
+    assert_leaf_numbering(&doc, &expected);
+
+    // A page cached by count descent does not survive a later full walk.
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(
+        doc.get_page_ref(65).unwrap(),
+        last,
+        "numbered by counts before any full walk"
+    );
+    assert_eq!(doc.get_page(65).unwrap(), doc.load_object(last).unwrap());
+    doc.all_page_refs().unwrap();
+    let leaf_65 = ObjectRef::new(padding[62], 0);
+    assert_eq!(
+        doc.get_page(65).unwrap(),
+        doc.load_object(leaf_65).unwrap(),
+        "the counted page was dropped"
+    );
+    assert_leaf_numbering(&doc, &expected);
+}
+
+/// Review of #3953: reading a tree with an understated subtree page by page from the start, each
+/// page keeps the number it was first read under when the bulk walk later fills the cache.
+#[test]
+fn pages_read_in_order_keep_their_numbers_across_the_bulk_walk() {
+    let (mut pdf, leaf_ids) = grouped_tree(&[(40, true), (40, true), (10, true)]);
+    let first = pdf.windows(12).position(|window| window == b"/Count 40 >>").unwrap();
+    pdf.splice(first..first + 12, b"/Count 30 >>".iter().copied());
+    let total = pdf.windows(12).rposition(|window| window == b"/Count 90 >>").unwrap();
+    pdf.splice(total..total + 12, b"/Count 80 >>".iter().copied());
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let first_reads: Vec<Object> = (0..90).map(|index| doc.get_page(index).unwrap()).collect();
+    assert!(doc.page_cache.lock_or_recover().len() >= 80, "the bulk walk ran");
+    for (index, page) in first_reads.iter().enumerate() {
+        assert_eq!(&doc.get_page(index).unwrap(), page, "page {index} changed");
+    }
+    let expected: Vec<u32> = leaf_ids.iter().flatten().copied().collect();
+    assert_leaf_numbering(&doc, &expected);
+}
+
+/// Review of #3953: a `/Kids` array that names one page twice is not descended by counts.
+#[test]
+fn repeated_kid_is_numbered_as_the_leaf_walk_numbers_it() {
+    let mut objects = page_objects(3);
+    let padding = padding_pages(&mut objects, 64);
+    let root = format!(
+        "<< /Type /Pages /Kids [3 0 R 3 0 R 5 0 R 6 0 R {}] /Count 68 >>",
+        kid_refs(&padding)
+    );
+    objects.insert(2, root.into_bytes());
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+    assert_eq!(
+        doc.get_page_ref(66).unwrap().id,
+        padding[63],
+        "the repeat is skipped as the leaf walk skips it"
+    );
+    let expected: Vec<u32> = [3, 5, 6].into_iter().chain(padding.iter().copied()).collect();
+    assert_leaf_numbering(&doc, &expected);
+}
+
+/// Review of #3953: a page count read before `authenticate` that stores after it is dropped.
+#[test]
+fn page_count_read_before_authentication_is_not_cached_after_it() {
+    let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
+    let generation = doc.page_cache_generation();
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+
+    doc.cache_page_count(7, generation);
+    assert!(doc.page_count_cache.lock_or_recover().is_none());
+    doc.cache_page_count(7, doc.page_cache_generation());
+    assert_eq!(*doc.page_count_cache.lock_or_recover(), Some(7));
+}
+
+/// Review of #3953: the leaf walks stop at the depth limit, so the count descent does not return a
+/// page that deep either.
+#[test]
+fn count_descent_stops_at_the_depth_limit_as_the_leaf_walks_do() {
+    let mut objects = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let padding = padding_pages(&mut objects, 64);
+    let root = format!("<< /Type /Pages /Kids [{} 3 0 R] /Count 65 >>", kid_refs(&padding));
+    objects.insert(2, root.into_bytes());
+    // Nodes 3.. sit at depths 1..MAX_PAGE_TREE_DEPTH - 1, so the page sits at the limit.
+    let page = 2 + MAX_PAGE_TREE_DEPTH;
+    for id in 3..page {
+        let node = format!(
+            "<< /Type /Pages /Kids [{} 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            id + 1
+        );
+        objects.insert(id, node.into_bytes());
+    }
+    objects.insert(page, format!("<< /Type /Page /Parent {} 0 R >>", page - 1).into_bytes());
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+
+    assert_eq!(doc.get_page_ref(64).unwrap(), ObjectRef::new(page, 0));
+    assert!(
+        doc.page_cache.lock_or_recover().counts_untrusted,
+        "the descent refused the page"
+    );
+}

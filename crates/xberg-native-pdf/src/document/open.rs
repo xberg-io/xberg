@@ -747,7 +747,7 @@ impl PdfDocument {
             // The page tree itself may decrypt to something else: drop every page read from it. ~keep
             {
                 let mut page_cache = self.page_cache.lock_or_recover();
-                page_cache.clear();
+                *page_cache = pages::PageCache::default();
                 self.page_cache_generation.fetch_add(1, Ordering::AcqRel);
             }
             *self.recovered_page_refs.lock_or_recover() = None;
