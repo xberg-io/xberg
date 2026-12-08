@@ -9872,6 +9872,24 @@ fn compute_paragraph_gap_ys_measures_fill_against_lines_outside_the_run() {
     assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
+/// Wide one-line paragraphs above an indented note as wide as they are: the note does not
+/// share their left edge, so it sets no column edge for them to fill.
+#[test]
+fn compute_paragraph_gap_ys_measures_fill_against_lines_at_the_run_left_edge() {
+    let segments = vec![
+        sized("Monday from eight in the morning to noon only", 56.8, 700.0, 195.0),
+        sized("Tuesday from eight in the morning to six at night", 56.8, 676.9, 200.0),
+        sized("Wednesday from eight in the morning to noon", 56.8, 653.8, 190.0),
+        sized("Thursday from two in the afternoon to six", 56.8, 630.7, 198.0),
+        sized("Friday from eight in the morning to eleven", 56.8, 607.6, 192.0),
+        sized("Closed on public holidays and Sundays,", 90.0, 584.5, 160.0),
+        sized("and between Christmas and New Year.", 90.0, 568.4, 166.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
 /// The same one-line paragraphs centred: their left edges are not the column's, so no line of
 /// the column sets an edge for them to fill.
 #[test]
