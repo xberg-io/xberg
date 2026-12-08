@@ -972,3 +972,26 @@ fn line_numbers_on_each_note_line_stay_where_they_are() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+/// The GH#1742 shape: a table set in the left margin whose last column (spans 8-10, 53pt wide
+/// beside the body) is a column of its own, kept from joining its row labels (spans 13-15) by
+/// an introductory line above the labels (span 12) and a page number below the column (span
+/// 16). The column's cells share every baseline with the labels: they are table cells, not a
+/// note.
+#[test]
+fn table_column_in_the_margin_is_not_a_note() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 75.0;
+        span.bbox.width = 53.0;
+    }
+    spans.push(span("an introductory line", 10.0, 700.0, 55.0, 8.0));
+    for y in [657.0, 647.4, 637.8] {
+        spans.push(span("row label", 10.0, y, 40.0, 8.0));
+    }
+    spans.push(span("6", 75.0, 100.0, 5.0, 8.0));
+    let before = vec![0, 12, 1, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 6, 7, 11, 16];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}

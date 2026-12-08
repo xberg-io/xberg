@@ -252,10 +252,34 @@ fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
 }
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
-/// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, and no line of it
-/// runs on into the measure in its own size on its own baseline.
+/// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, no line of it runs on
+/// into the measure in its own size on its own baseline, and no more than half its lines share
+/// a baseline with other text in the same margin. A block whose lines do is a column of a
+/// table set in the margin (GH#1742), its cells level with the cells beside them.
 fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
     let (block_left, block_right) = line_extent(spans, block);
+    let side_is_left = block_right < body_left;
+    let mut in_block = vec![false; spans.len()];
+    for &index in block {
+        in_block[index] = true;
+    }
+    let lines = super::group_into_lines(spans, block);
+    let lines_level_with_margin_text = lines
+        .iter()
+        .filter(|line| {
+            let lower = spans[line[0]].bbox.y;
+            spans.iter().enumerate().any(|(index, other)| {
+                !in_block[index]
+                    && span_has_ink(other)
+                    && (other.bbox.y - lower).abs() <= super::LINE_Y_TOLERANCE_PTS
+                    && if side_is_left {
+                        other.bbox.right() < body_left
+                    } else {
+                        other.bbox.left() > body_right
+                    }
+            })
+        })
+        .count();
     let runs_into_measure = |note: &TextSpan| {
         spans.iter().any(|other| {
             span_has_ink(other)
@@ -268,6 +292,7 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
     block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
         && has_letter(spans, block)
         && !block.iter().any(|&index| runs_into_measure(&spans[index]))
+        && lines_level_with_margin_text * 2 <= lines.len()
 }
 
 /// The upper edge of the highest span of `block`.
