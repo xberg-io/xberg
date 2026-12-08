@@ -253,9 +253,10 @@ fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
 /// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, no line of it runs on
-/// into the measure in its own size on its own baseline, and no more than half its lines share
-/// a baseline with other lettered text in the same margin. A block whose lines do is a column of
-/// a table set in the margin (GH#1742), its cells level with the cells beside them; a column of
+/// into the measure in its own size on its own baseline less than a tab stop (`is_tab_stop`) off it
+/// (text of its size deeper inside the measure is the body's), and no more than half its lines
+/// share a baseline with other lettered text in the same margin. A block whose lines do is a column
+/// of a table set in the margin (GH#1742), its cells level with the cells beside them; a column of
 /// line numbers beside a note is not.
 fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
     let (block_left, block_right) = line_extent(spans, block);
@@ -292,6 +293,11 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
                 && (other.bbox.y - note.bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS
                 && other.bbox.right() >= body_left
                 && other.bbox.left() <= body_right
+                && if side_is_left {
+                    !is_tab_stop(note, other)
+                } else {
+                    !is_tab_stop(other, note)
+                }
         })
     };
     block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
@@ -588,7 +594,8 @@ impl Page<'_> {
     /// The positions in `order` of the paragraph that holds `order[anchor]`: the run of lines of
     /// `order` (`OrderLine`) around the anchor's line in which each line continues the paragraph
     /// from the one before it (`continues_paragraph`), reading past margin text
-    /// (`is_margin_text`).
+    /// (`is_margin_text`). A span a tab stop past the one before it starts a line of its own: the
+    /// first line of a column read after the column beside it ends on the same baseline.
     fn paragraph(&self, order: &[usize], anchor: usize) -> Option<Range<usize>> {
         let mut lines: Vec<OrderLine> = Vec::new();
         let mut previous: Option<&TextSpan> = None;
@@ -598,7 +605,11 @@ impl Page<'_> {
             }
             let span = &self.spans[index];
             match lines.last_mut() {
-                Some(line) if previous.is_some_and(|previous| same_line(previous, span)) => line.push(slot, span),
+                Some(line)
+                    if previous.is_some_and(|previous| same_line(previous, span) && !is_tab_stop(previous, span)) =>
+                {
+                    line.push(slot, span)
+                }
                 _ => lines.push(OrderLine::new(slot, span)),
             }
             previous = Some(span);

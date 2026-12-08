@@ -1046,3 +1046,62 @@ fn note_with_half_its_lines_level_with_margin_text_moves() {
     gather(&spans, &mut order);
     assert_eq!(order, [0, 15, 8, 9, 10, 12, 1, 13, 2, 14, 3, 4, 5, 6, 7, 11]);
 }
+
+/// [`page`] with the note's second line set as a word run and a number run (span 12) a word
+/// space apart, read apart from each other.
+#[test]
+fn number_run_on_a_note_line_moves_with_its_note() {
+    let mut spans = page();
+    spans[9].text = "See Schedule".to_string();
+    spans[9].bbox.width = 50.0;
+    spans.push(span("2024", 92.0, 647.4, 20.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 3, 9, 4, 10, 5, 12, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 12, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`paragraph_with_notes`] with a note in each margin beside the same body lines, the right
+/// one 22pt off the body: the gap to it is no tab stop of the paragraph.
+#[test]
+fn notes_beside_the_same_lines_in_both_margins_go_before_their_paragraph() {
+    let spans = paragraph_with_notes(&[(40.0, 88.0, 657.0), (540.0, 45.0, 657.0)]);
+    let mut order = vec![0, 1, 2, 11, 14, 3, 12, 15, 4, 13, 16, 5, 6, 7, 8, 9, 10, 17];
+    gather(&spans, &mut order);
+    assert_eq!(order, TWO_NOTES_BEFORE_THE_PARAGRAPH);
+}
+
+/// [`page`] with the heading 3pt above the paragraph's first line.
+#[test]
+fn heading_just_above_the_paragraph_stays_before_the_note() {
+    let mut spans = page();
+    spans[0].bbox.y = 683.0;
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`two_columns_with_a_right_note`] with the left column raised so its last line shares a
+/// baseline with the right column's first.
+#[test]
+fn right_margin_note_goes_before_its_column_when_the_column_above_ends_on_its_first_baseline() {
+    let (mut spans, mut order) = two_columns_with_a_right_note(0.0);
+    for span in &mut spans[0..7] {
+        span.bbox.y += 78.0;
+    }
+    gather(&spans, &mut order);
+    let expected: Vec<usize> = (0..7).chain(14..17).chain(7..14).collect();
+    assert_eq!(order, expected);
+}
+
+/// [`page`] with the note's first body line set with an 8pt run (span 13) far inside it on the
+/// note's baseline: text of the note's size inside the measure that does not continue the note.
+#[test]
+fn note_sized_run_inside_a_body_line_does_not_hold_the_note_back() {
+    let mut spans = page();
+    spans[2].bbox.width = 150.0;
+    spans.push(span("Body 1 rest of the line", 332.0, 657.0, 186.0, 10.0));
+    spans.push(span("SMALL CAPS", 290.0, 657.0, 40.0, 8.0));
+    let mut order = vec![0, 1, 2, 13, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 13, 12, 3, 4, 5, 6, 7, 11]);
+}
